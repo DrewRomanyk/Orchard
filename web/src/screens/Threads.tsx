@@ -14,7 +14,7 @@ import { afterMenu, PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
 import { CLEANS_UP, Composer, Field, Known, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert } from "../text/Text.tsx";
-import { arrive, staysThere } from "../ui/focus.ts";
+import { arrive, onTab, staysThere } from "../ui/focus.ts";
 import { Act, Place, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useClock, useSettings } from "../ui/settings.ts";
@@ -371,7 +371,7 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
   });
   // An agent at work gets the words without the choice, which stays for the next one.
   const starts = written.told ? !written.told.working : !works;
-  useEffect(() => { if (!staysThere()) arrive(document.getElementById(FIELD)); }, [id]);
+  useEffect(() => { if (!staysThere() && !onTab()) arrive(document.getElementById(FIELD)); }, [id]);
   return (
     <Composer to={theAgent(thread)} talk={talk} written={written} id={FIELD} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
       off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} {...(starts && { done: paying.choosing.drop })}

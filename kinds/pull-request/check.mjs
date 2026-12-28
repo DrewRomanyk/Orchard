@@ -277,6 +277,25 @@ for (const action of ["merge", "comment"]) {
   }
   assert.match((await play(step, HERE, null))[0].refused, /no answer/);
 }
+for (const action of ["comment", "answer"]) {
+  const { steps } = read(`${action}.json`);
+  const send = steps[0];
+  const line = "From Orchard, for kim\n\n";
+  send.ask.input.text = line + send.ask.input.text;
+  const body = send.outside.at(-1).sends;
+  body.body = line + body.body;
+  assert.deepEqual(await play(send), send.answers);
+  const recover = steps.find((step) => step.ask.question === "did_it" && step.answers[0].did);
+  const pr = recover.outside[0].body.data.node;
+  const comments = action === "comment" ? pr.comments : pr.reviewThreads.nodes[0].comments;
+  const own = comments.nodes.find((one) => one.viewerDidAuthor);
+  for (const text of [body.body, body.body.slice(line.length)]) {
+    own.body = text;
+    assert.deepEqual(await play(recover), recover.answers);
+  }
+  own.body = send.ask.input.text;
+  assert.ok((await play(recover))[0].unsure);
+}
 await fourAtOnce(FAULTS, withFault);
 await longLists();
 await strangers();

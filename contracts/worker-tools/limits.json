@@ -1,6 +1,6 @@
 {
   "examples": {
-    "request-help/input.schema.json": {"kind": "failure", "goal": "g", "situation": "s", "ask": "a", "safeDefault": "d", "blocking": true, "subjectRevision": "r1", "designRef": {"artifactRef": "a", "revision": "r1"}, "presentation": {"format": "a2ui", "artifactRef": "a"}},
+    "request-help/input.schema.json": {"kind": "failure", "goal": "g", "situation": "s", "ask": "a", "safeDefault": "d", "blocking": true, "subjectRevision": "r1", "designRef": {"artifactRef": "a", "revision": "r1"}, "presentation": {"format": "a2ui", "artifactRef": "a"}, "moreQuestions": []},
     "submit-feedback/input.schema.json": {"expected": "e", "observed": "o", "impact": "i"},
     "worker-tools/save_progress.schema.json": {"note": "n"},
     "worker-tools/finish.schema.json": {"note": "n"},
@@ -27,6 +27,7 @@
     {"schema": "request-help/input.schema.json", "field": "attempts", "kind": "texts", "most": 50},
     {"schema": "request-help/input.schema.json", "field": "evidenceRefs", "kind": "refs", "most": 200},
     {"schema": "request-help/input.schema.json", "field": "options", "kind": "options", "least": 2, "most": 4},
+    {"schema": "request-help/input.schema.json", "field": "moreQuestions", "kind": "questions", "most": 4},
     {"schema": "submit-feedback/input.schema.json", "field": "expected", "kind": "text", "most": 1200},
     {"schema": "submit-feedback/input.schema.json", "field": "observed", "kind": "text", "most": 1200},
     {"schema": "submit-feedback/input.schema.json", "field": "impact", "kind": "text", "most": 1200},

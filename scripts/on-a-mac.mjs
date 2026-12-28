@@ -122,6 +122,8 @@ export const taggedRuns = (root) => Object.keys(CONFIGS).filter(name => pageFile
 
 /** Whether whoever changes this file has to try it on a Mac. `texts` has what stands in it, and what stood there before. */
 export function needsAMac(root, packages, file, texts = [textOf(root, file)]) {
+  // The settings of the panel, which a Mac plays in Safari's engine, are made of these.
+  if (/^web\/playwright(\.host)?\.config\.ts$/.test(file)) return true;
   if (!file.endsWith(".rs")) return /\.(mjs|js|ts|tsx|py|sh)$/.test(file) && texts.some(text => asksForSystem.test(text) || hasTag(text));
   if (texts.some(text => differs(text) || text.includes("on_a_mac_too"))) return true;
   const places = packages.flatMap(one => one.targets).map(one => modulesOf(root, one.src_path).get(file)).filter(Boolean);

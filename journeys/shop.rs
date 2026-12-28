@@ -48,7 +48,7 @@ impl Shop {
             "state": "DISABLED", "variants": { "new": true, "classic": false },
             "defaultVariant": "classic",
             "targeting": { "fractional": [{ "var": "targetingKey" }, ["new", 0], ["classic", 100]] },
-        }}});
+        }, "banner": { "state": "DISABLED", "variants": { "a": 1 }, "defaultVariant": "a" }}});
         fs::write(shop.path("flags.json"), flags.to_string()).unwrap();
         fs::write(shop.path("errors.jsonl"), "").unwrap();
         shop.runs(&[]);

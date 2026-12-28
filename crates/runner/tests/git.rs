@@ -15,7 +15,7 @@ use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
     Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Misplaced, Name, NotRead, OneCommit,
     Onto, Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox,
-    Upstream, author, park, read_file, remove,
+    Upstream, author, begin_repository, park, read_file, remove, take_back_repository,
 };
 
 /// How long GitHub gets to show what was sent, before nobody knows whether it is there. Tests of the whole
@@ -3630,4 +3630,114 @@ fn a_sign_in_is_not_printed() {
         said.contains("GH_TOKEN") && !said.contains("secret"),
         "{said}"
     );
+}
+
+fn names_in(folder: &Path) -> Vec<String> {
+    let all = fs::read_dir(folder).unwrap();
+    let mut names: Vec<_> = all
+        .map(|one| one.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg_attr(on_a_mac_too, doc = "A folder is put in its place by another call")]
+#[test]
+fn a_new_project_gets_a_folder_that_work_can_start_from() {
+    let desk = Desk::new();
+    let home = desk.root().join("home");
+    fs::create_dir(&home).unwrap();
+    let folder = home.join("garden");
+    let made = begin_repository(&folder, "tap one").unwrap();
+    assert_eq!(made.branch.as_deref(), Some("main"));
+    assert!(made.inside && made.commit.is_some());
+    let base = desk.project.fetch_base(&folder, "main").unwrap();
+    assert_eq!(Some(base), made.commit);
+    // It is an ordinary repository for whoever opens it.
+    let said = |args: &[&str]| {
+        let mut git = Command::new("git");
+        let said = git.arg("-C").arg(&folder).args(args).output().unwrap();
+        assert!(said.status.success(), "{said:?}");
+        String::from_utf8(said.stdout).unwrap().trim().to_owned()
+    };
+    assert_eq!(said(&["status", "--porcelain"]), "");
+    let top = folder.canonicalize().unwrap();
+    assert_eq!(Path::new(&said(&["rev-parse", "--show-toplevel"])), top);
+    assert_eq!(said(&["remote"]), "");
+
+    // The same tap again finds it, whatever the owner did there since, and leaves nothing behind.
+    fs::write(folder.join("plan.txt"), "Tomatoes").unwrap();
+    assert_eq!(begin_repository(&folder, "tap one").unwrap(), made);
+    assert_eq!(names_in(&home), ["garden"]);
+    take_back_repository(&folder, "tap one").unwrap();
+    assert_eq!(names_in(&folder), [".git", "plan.txt"]);
+
+    fs::remove_file(folder.join("plan.txt")).unwrap();
+    take_back_repository(&folder, "another tap").unwrap();
+    assert!(folder.exists());
+    // What stands only in the repository is something too.
+    let config = fs::read(folder.join(".git/config")).unwrap();
+    said(&["config", "user.name", "Me"]);
+    take_back_repository(&folder, "tap one").unwrap();
+    assert!(folder.exists());
+    fs::write(folder.join(".git/config"), config).unwrap();
+    fs::write(
+        folder.join(".git/refs/heads/idea"),
+        said(&["rev-parse", "HEAD"]),
+    )
+    .unwrap();
+    take_back_repository(&folder, "tap one").unwrap();
+    assert!(folder.exists());
+    fs::remove_file(folder.join(".git/refs/heads/idea")).unwrap();
+    take_back_repository(&folder, "tap one").unwrap();
+    assert_eq!(names_in(&home), [""; 0]);
+}
+
+#[cfg_attr(on_a_mac_too, doc = "A folder is put in its place by another call")]
+#[test]
+fn a_new_folder_never_takes_the_place_of_anything() {
+    let desk = Desk::new();
+    let home = desk.root().join("home");
+    fs::create_dir(&home).unwrap();
+    begin_repository(&home.join("other"), "another tap").unwrap();
+    fs::create_dir(home.join("empty")).unwrap();
+    fs::write(home.join("file"), "Mine").unwrap();
+    symlink(home.join("nowhere"), home.join("link")).unwrap();
+    // Somebody else's folder can say anything about itself, but a link there leads nowhere.
+    fs::create_dir(home.join("posing")).unwrap();
+    symlink(home.join("other/.git"), home.join("posing/.git")).unwrap();
+    let before = names_in(&home);
+    for taken in ["other", "empty", "file", "link", "posing"] {
+        let why = refused(begin_repository(&home.join(taken), "tap one"));
+        assert!(why.contains("already something"), "{taken}: {why}");
+    }
+    let why = refused(begin_repository(&home.join("posing"), "another tap"));
+    assert!(why.contains("already something"), "{why}");
+    assert_eq!(names_in(&home), before);
+    assert_eq!(names_in(&home.join("empty")), [""; 0]);
+
+    let why = refused(begin_repository(&home.join("no/such"), "tap one"));
+    assert!(why.contains("There is no folder"), "{why}");
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o500)).unwrap();
+    let why = refused(begin_repository(&home.join("new"), "tap one"));
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(why.contains("may not make a folder"), "{why}");
+}
+
+/// Both look before either is there, so only the last step can tell them apart.
+#[test]
+fn of_two_that_make_the_same_folder_one_gets_it() {
+    let desk = Desk::new();
+    for round in 0..5 {
+        let folder = desk.root().join(format!("both-{round}"));
+        let made: Vec<_> = std::thread::scope(|scope| {
+            let folder = &folder;
+            let all =
+                ["one", "two"].map(|mark| scope.spawn(move || begin_repository(folder, mark)));
+            all.into_iter()
+                .map(|one| one.join().unwrap().is_ok())
+                .collect()
+        });
+        assert_eq!(made.iter().filter(|made| **made).count(), 1);
+    }
 }

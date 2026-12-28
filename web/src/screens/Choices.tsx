@@ -5,6 +5,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioG
 import { ChevronDown, Plus } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
 import { OneLine } from "../text/Text.tsx";
+import { NEW } from "../ui/route.ts";
 import { ProjectLine } from "../ui/project.tsx";
 
 /** One thing a list can be narrowed to. */
@@ -65,18 +66,20 @@ const Shown = ({ name, project, detail }: { name: string; project?: Project; det
   <span className="grid min-w-0 grid-cols-[minmax(0,1fr)]"><OneLine text={name} />{project && <> <ProjectLine of={project} className="text-sm text-muted-foreground" /></>}{detail && <> <OneLine text={detail} className="text-sm text-muted-foreground" /></>}</span>
 );
 
-/** Chooses one project of several. Without `value` nothing is chosen yet. */
-export function ProjectChoice({ id, describedBy, projects, value, none = "Pick a project", disabled = false, onChange, onNew, className }: { id?: string; describedBy?: string | undefined; projects: Project[]; value: Project | undefined; /** Said while there is none. */ none?: string; disabled?: boolean; onChange: (id: string) => void; /** For a place where one can add a project too. */ onNew?: (() => void) | undefined; className?: string }) {
+/** Chooses one project of several, or a new one. Without `value` nothing is chosen yet. */
+export function ProjectChoice({ id, describedBy, projects, value, disabled = false, onChange, onNew, className }: { id?: string; describedBy?: string | undefined; projects: Project[]; value: Project | typeof NEW | undefined; disabled?: boolean; onChange: (id: string) => void; /** It is made only by the tap that sends the owner's words there. */ onNew: () => void; className?: string }) {
+  const none = value === NEW ? "New project" : "Choose a project";
+  const known = value === NEW ? undefined : value;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger id={id} aria-describedby={describedBy} disabled={disabled} aria-label={value ? `Project: ${plain(value.name)}` : `Project: ${none}`} render={<Button variant="ghost" className={cn("max-w-full min-w-0 shrink text-muted-foreground", className)} />}>
-        {value ? <ProjectLine of={value} /> : none}<ChevronDown />
+      <DropdownMenuTrigger id={id} aria-describedby={describedBy} disabled={disabled} aria-label={`Project: ${known ? plain(known.name) : none}`} render={<Button variant="ghost" className={cn("max-w-full min-w-0 shrink text-muted-foreground", className)} />}>
+        {known ? <ProjectLine of={known} /> : none}<ChevronDown />
       </DropdownMenuTrigger>
       <DropdownMenuContent className="max-w-[min(24rem,calc(100vw-1rem))]">
-        <DropdownMenuRadioGroup value={value?.id ?? null} onValueChange={(next: string | null) => { if (next !== null) onChange(next); }}>
+        <DropdownMenuRadioGroup value={known?.id ?? null} onValueChange={(next: string | null) => { if (next !== null) onChange(next); }}>
           {projects.map((one) => <DropdownMenuRadioItem key={one.id} value={one.id}><ProjectLine of={one} /></DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup>
-        {onNew && <DropdownMenuItem onClick={onNew}><Plus />New project…</DropdownMenuItem>}
+        <DropdownMenuItem onClick={onNew}><Plus />New project…</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

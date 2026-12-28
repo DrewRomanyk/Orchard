@@ -180,15 +180,20 @@ const TESTS = {
 
   async "a comment whose answer never came is found again and not sent twice"(folder) {
     const jira = new Jira();
-    const { version } = await look(jira, folder);
+    const { version, data } = await look(jira, folder);
+    assert.equal(data.postingName, "Kim Lee");
+    assert.equal(data.account, "acme.atlassian.net/5b10kim");
+    const wrong = { question: "act", account: "another", ...about(jira, version, "comment", { text: "Hello" }) };
+    assert.match((await ask(jira, folder, wrong))[0].refused, /account changed/);
     jira.troubles = [{ on: "POST /comment", does: lost }];
-    assert.deepEqual(await act(jira, folder, version, "comment", { text: "Hello" }), { unsure: "Jira could not be reached, or gave no whole answer in time." });
-    jira.write("kim", "Hello");
-    assert.deepEqual(await didIt(jira, folder, version, "comment", { text: "Hello" }), { did: { says: "The comment is there.", entry: "comment-30000" } });
+    assert.deepEqual(await act(jira, folder, version, "comment", { text: "From Orchard, for Kim Lee\n\nHello" }), { unsure: "Jira could not be reached, or gave no whole answer in time." });
+    assert.equal(plain(jira.ticket.comments[0].body), "From Orchard, for Kim Lee\n\nHello");
+    jira.write("kim", "From Orchard, for Kim Lee\n\nHello");
+    assert.deepEqual(await didIt(jira, folder, version, "comment", { text: "From Orchard, for Kim Lee\n\nHello" }), { did: { says: "The comment is there.", entry: "comment-30000" } });
     assert.equal(changes(jira).length, 1);
     // Somebody else could put the same mark beside a comment.
     jira.ticket.comments[0].author = jira.people.ana;
-    assert.match((await didIt(jira, folder, version, "comment", { text: "Hello" })).unsure, /shows no sign of it/);
+    assert.match((await didIt(jira, folder, version, "comment", { text: "From Orchard, for Kim Lee\n\nHello" })).unsure, /shows no sign of it/);
   },
 
   async "a comment that never arrived stays unknown"(folder) {
@@ -481,6 +486,8 @@ const TESTS = {
 
 /** Without each of these a test has to fail. */
 const FAULTS = [
+  ["a comment whose answer never came is found again and not sent twice", "act.mjs", "account && account !== mine.id", "false"],
+  ["a comment whose answer never came is found again and not sent twice", "look.mjs", "postingName: mine.name ===", "postingName: true || mine.name ==="],
   ["a state that somebody changed before the yes", "act.mjs", "if (versionOf(ticket) !== version) no(", "if (false) no("],
   ["a change of somebody else right after the own one is not called the own one", "act.mjs", "versionOf(now) === versionOf(expected) && ", ""],
   ["a step after which nobody can look", "act.mjs", "if (!now) return", "if (false) return"],

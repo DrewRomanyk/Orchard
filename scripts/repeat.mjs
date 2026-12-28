@@ -3,10 +3,11 @@
 //
 // A test counts if something in its file that decides how it runs is different: its own lines, a loop or a group around
 // it, a function or a value that it names, or what stands there for all tests of the file. Comments and imports between
-// the tests do not. Inside of one every line counts, because a program in another language can stand there.
+// the tests do not. Inside of one every line counts, because a program in another language can stand there. One that only
+// moved, also to another file, is as it was.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { hasTest, inside } from "./on-a-mac.mjs";
 import { modulesOf, TEST } from "./rust-files.mjs";
 
@@ -167,24 +168,56 @@ function bodiesIn(file, text, from) {
         parts.push(said(other.from, other.to));
       }
     }
-    return { ...one, body: parts.join("\n\n") };
+    return { ...one, call: written[one.line - 1].trim(), own: parts[0], body: parts.join("\n\n") };
   });
 }
 
+/** The other files of the same kind that are not at one of these commits as they are here, with what stood there. A test can come from there. */
+const othersAt = (root, commits, file) => once(`${commits} ${file}`, () => {
+  const here = treeOf(root, git(root, "rev-parse", "HEAD").trim()), end = /\.(rs|spec\.ts)$/.exec(file)?.[0];
+  return end ? [...new Set(commits.flatMap(commit => [...treeOf(root, commit)].filter(([name, id]) => name !== file && name.endsWith(end) && here.get(name) !== id).map(([name, id]) => `${id} ${name}`)))]
+    .map(one => ({ name: one.slice(one.indexOf(" ") + 1), text: once(one.split(" ")[0], () => git(root, "cat-file", "blob", one.split(" ")[0])) })) : [];
+});
+
 /**
- * The tests of a file that stand there in another way than at each of these commits: "all", or a list, which can be empty.
- * One that is as it was at one of them ran there.
+ * What a test uses from other files, as it is written there. In a page test each name with the file it comes from. In
+ * Rust the whole of each `use` that has one of its names, or can have it. Nothing if another place would change what it means.
+ */
+function importsOf(file, text, body) {
+  const isRust = file.endsWith(".rs"), uses = name => new RegExp(`(?<![\\w$])${name.replaceAll("$", "\\$")}(?![\\w$])`).test(body);
+  if (!isRust) {
+    return [...text.matchAll(/^import\b(?:([^"';]*?)\bfrom)?\s*(["'][^"']+["'])/gm)].flatMap(([, names, from]) => names === undefined ? [from]
+      : names.replaceAll(/[{}]/g, ",").split(",").map(name => name.trim().replaceAll(/\s+/g, " ")).filter(name => name && uses(name.split(" ").at(-1))).map(name => `${name} ${from}`)).sort();
+  }
+  const all = [...text.matchAll(/^\s*(?:pub(?:\([^)]*\))? )?(use [^;]+;)/gm)].map(([, one]) => one.replaceAll(/\s+/g, " ")).filter(one => one.includes("*") || one.match(/\w+/g).slice(1).some(uses));
+  return [body, ...all].some(one => /\b(self|super|crate)::/.test(one)) ? undefined : [...new Set(all)].sort();
+}
+
+/** Why a test counts as changed, in the order in which they are worth a repeat: it is new, its own lines differ, or only what it uses in its file. */
+const HOWS = ["new", "own", "around"];
+/**
+ * The tests of a file that stand there in another way than at each of these commits, and whether these are all of it.
+ * One that is as it was at one of them ran there, also if it stood in another file.
  */
 function changedIn(root, commits, file, from = () => 0) {
   const text = readFileSync(join(root, file), "utf8"), old = textsAt(root, commits, file);
-  if (old.includes(text)) return [];
-  const known = new Set(old.flatMap(text => bodiesIn(file, text, from)).map(one => one.body)), tests = bodiesIn(file, text, from);
-  const changed = tests.filter(one => !known.has(one.body));
-  return changed.length === tests.length && tests.length !== 1 ? "all" : changed;
+  if (old.includes(text)) return { isAll: false, tests: [] };
+  const before = old.flatMap(text => bodiesIn(file, text, from)), known = new Set(before.map(one => one.body));
+  const has = (text, { call, body }) => text.includes(call) && bodiesIn(file, text, from).some(one => one.body === body);
+  // One that still stands at its old place is a copy, and so new. In another folder the same words can name something else.
+  const isMoved = one => othersAt(root, commits, file).some(other => dirname(other.name) === dirname(file) && has(other.text, one)
+    && !(existsSync(join(root, other.name)) && has(readFileSync(join(root, other.name), "utf8"), one))
+    && importsOf(file, text, one.body) !== undefined && String(importsOf(file, text, one.body)) === String(importsOf(file, other.text, one.body)));
+  const all = bodiesIn(file, text, from), tests = all.filter(one => !known.has(one.body)).flatMap((one) => {
+    const same = before.filter(({ call }) => call === one.call);
+    if (same.length === 0 && isMoved(one)) return [];
+    return [{ ...one, how: same.length === 0 ? "new" : same.some(({ own }) => own === one.own) ? "around" : "own" }];
+  });
+  return { isAll: tests.length === all.length && all.length !== 1, tests };
 }
 
-/** What `rust-tests.mjs --only` needs for the tests of Rust in a file that differ from each of these commits. */
-export function changedRustTests(root, packages, commits, file) {
+/** The tests of Rust in a file that differ from each of these commits: `place` is what `rust-tests.mjs --only` needs, and all of a module has one of its own without `isEach`. */
+function changedInRust(root, packages, commits, file, isEach) {
   if (!file.endsWith(".rs") || !existsSync(join(root, file))) return [];
   const text = readFileSync(join(root, file), "utf8");
   if (!TEST.test(text)) return [];
@@ -199,43 +232,51 @@ export function changedRustTests(root, packages, commits, file) {
     };
     const source = relative(root, target.src_path), module = place.module && place.module + "::";
     const changed = changedIn(root, commits, file, start);
-    if (changed === "all") return [`${source} ${module}*`];
+    if (changed.isAll && !isEach) return [{ place: `${source} ${module}*` }];
     const lines = text.split("\n");
-    return changed.map(({ line, name }) => `${source} ${module}${inside(text, lines.slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0))}${name}`);
+    return changed.tests.map(({ line, name, how }) => ({ how, place: `${source} ${module}${inside(text, lines.slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0))}${name}` }));
   });
 }
 
 /** The same for Playwright, as places in a file of web/tests. */
-export function changedPageTests(root, commits, file) {
+function changedInPage(root, commits, file, isEach) {
   if (!/^web\/tests\/.*\.spec\.ts$/.test(file) || !existsSync(join(root, file))) return [];
   const changed = changedIn(root, commits, file), place = file.slice("web/".length);
-  return changed === "all" ? [place] : changed.map(({ line }) => `${place}:${line}`);
+  return changed.isAll && !isEach ? [{ place }] : changed.tests.map(({ line, how }) => ({ how, place: `${place}:${line}` }));
 }
+const places = some => some.map(one => one.place);
+export const changedRustTests = (root, packages, commits, file) => places(changedInRust(root, packages, commits, file));
+export const changedPageTests = (root, commits, file) => places(changedInPage(root, commits, file));
 
-/** How many tests these places of a file are. One in a loop counts once, and a place without a line or a name is all of them. */
-const count = (root, file, places) => places.some(one => /\*$|\.ts$/.test(one)) ? testsIn(file, readFileSync(join(root, file), "utf8")).length : places.length;
+/** Each changed test of a file by itself, those first that are likeliest to fail now and then. One of a loop stands for all of it. */
+export const eachChanged = (root, packages, commits, file) => [...changedInRust(root, packages, commits, file, true), ...changedInPage(root, commits, file, true)].toSorted(byHow);
+/** The place in this order. What stands for a whole file comes last. */
+export const worth = ({ how }) => how ? HOWS.indexOf(how) : HOWS.length;
+export const byHow = (a, b) => worth(a) - worth(b);
 
 /** So many tests that no pull request ran several times itself does a joint check repeat, which takes it some five minutes. */
 export const MOST_REPEATED = 40;
 /**
- * What a joint check repeats: each test that only the joining made what it is, and as many as fit into `MOST_REPEATED`
- * of those that a pull request brings without a good check of its own. `proven` has the heads that had one. `missed`
- * counts the tests of a file that nobody has repeated.
+ * What a joint check repeats: each test that only the joining made what it is, and `MOST_REPEATED` of those that a pull
+ * request brings without a good check of its own, in the order of `HOWS`. `proven` has the heads that had one. `missed`
+ * names the tests of a file that nobody has repeated, and the whole file if that can have more than anybody can read here.
  */
 export function repeatsOfJoining(root, packages, since, proven, files) {
   const heads = joinedHeads(root, since), good = heads.filter(head => proven.includes(head));
-  const find = (commits, file) => ({ rust: changedRustTests(root, packages, commits, file), page: changedPageTests(root, commits, file) });
-  const size = (file, { rust, page }) => count(root, file, [...rust, ...page]);
   const some = differFrom(root, [since, ...good], files).map((file) => {
-    const all = find([since, ...good], file), joined = find([since, ...heads], file);
-    return { file, all, joined, more: size(file, all) - size(file, joined) };
+    const all = eachChanged(root, packages, [since, ...good], file), joined = new Set(places(eachChanged(root, packages, [since, ...heads], file)));
+    return { file, all, joined, more: all.filter(({ place }) => !joined.has(place)) };
   });
-  let left = MOST_REPEATED;
-  return some.toSorted((a, b) => a.more - b.more).map(({ file, all, joined, more }) => {
-    const fits = more <= left;
-    if (fits) left -= more;
-    return { file, ...(fits ? all : joined), missed: fits ? 0 : more };
-  }).filter(({ rust, page, missed }) => rust.length + page.length + missed > 0);
+  // Of a small file rather all than one of each large one.
+  const chosen = new Set(places(some.toSorted((a, b) => a.more.length - b.more.length).flatMap(one => one.more).toSorted(byHow).slice(0, MOST_REPEATED)));
+  return some.map(({ file, all, joined, more }) => {
+    const missed = places(more).filter(place => !chosen.has(place)), its = places(all).filter(place => joined.has(place) || chosen.has(place));
+    const isRust = file.endsWith(".rs");
+    // Its shorter name also has the tests that nobody can read here, such as those of a macro.
+    const whole = isRust ? changedRustTests(root, packages, [since, ...good], file) : changedPageTests(root, [since, ...good], file), runs = missed.length > 0 ? its : whole;
+    if (missed.length > 0) missed.push(...whole.filter(place => !places(all).includes(place)));
+    return { file, rust: isRust ? runs : [], page: isRust ? [] : runs, missed };
+  }).filter(({ rust, page, missed }) => rust.length + page.length + missed.length > 0);
 }
 
 /** The name that the tests of a part of the page have, such as hand-over.spec.ts for HandOver.tsx. */

@@ -1,9 +1,9 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, doing as besideTask, expect, more, part, test } from "./orchard.ts";
+import { audit, beside, doing as besideTask, expect, more, part, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
-const PULL = "tasks/t-pays?artifact=art-pull";
-const FLAG = "tasks/t-pays?artifact=art-flag";
+const PULL = "tasks/t-pays?panel=artifact.t-pays.art-pull";
+const FLAG = "tasks/t-pays?panel=artifact.t-pays.art-flag";
 // Before Orchard shows it, a tap would not reach it.
 const panelOf = (page: Page, kind: string) => page.frameLocator(`iframe[title="Panel by ${kind}"][data-shown]`);
 const question = (page: Page) => page.getByRole("dialog");
@@ -24,7 +24,7 @@ const READY = `say("ui/initialize", {}, 1); say("ui/notifications/initialized");
 
 test.beforeEach(({ orchard }) => { orchard.mock.artifacts.fill(); });
 
-test("a task lists its artifacts, and each opens beside it or as a page of its own", async ({ page, orchard }) => {
+test("a task lists its artifacts, and each opens in the panel beside it", async ({ page, orchard }) => {
   const small = (page.viewportSize()?.width ?? 0) < 1000;
   await orchard.open("tasks/t-pays");
   // Each has its part of the page and its own steps, and says first what it is.
@@ -44,14 +44,11 @@ test("a task lists its artifacts, and each opens beside it or as a page of its o
   await expect(panelOf(page, "orchard/flag-file").getByText("On. 15 % get “new”")).toBeVisible();
   await audit(page);
   // The way back is one tap, and the keyboard is where it was.
-  if (small) await page.getByRole("link", { name: "Show who pays before every start" }).click();
-  else {
-    await expect(page.getByRole("heading", { name: "Show who pays before every start", level: 1 })).toBeVisible();
-    await page.getByRole("button", { name: "Close what is beside the task" }).click();
-    await expect(list.getByRole("link", { name: "who-pays" })).toBeFocused();
-  }
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(small ? "Flag" : "Show who pays before every start");
+  await page.getByRole("button", { name: "Close the panel" }).click();
   await expect(opened).toHaveCount(0);
   await expect(list).toBeVisible();
+  await expect(list.getByRole("link", { name: "who-pays" })).toBeFocused();
 });
 
 test("where nobody works, one more thing is linked right at the list, and opens beside the task", async ({ page, orchard }) => {
@@ -77,6 +74,8 @@ test("where nobody works, one more thing is linked right at the list, and opens 
   await page.getByRole("button", { name: "Add it to this task" }).click();
   await expect(besideTask(page)).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Artifact overview" }).getByRole("heading", { name: "menu" })).toBeVisible();
+  // It took the place of what added it, so nothing is left to add there.
+  await expect(page.getByRole("tablist", { name: "Open beside the page" }).getByRole("tab", { name: /^Add/ })).toHaveCount(0);
 });
 
 test("the owner changes what an agent prepared, and sends exactly that", async ({ page, orchard }) => {
@@ -667,11 +666,9 @@ test("a panel that takes the keyboard while the owner types is closed, and their
 });
 
 test("an address of an artifact that is gone says so and leaves the task", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-pays?artifact=art-gone");
-  if (test.info().project.name === "phone") {
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("This artifact does not exist");
-    await page.getByRole("link", { name: "Show who pays before every start" }).click();
-  } else await expect(page.getByRole("complementary", { name: "Artifact" })).toContainText("not here any more");
+  await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-gone");
+  await expect(beside(page, "Artifact")).toContainText("not here any more");
+  if (test.info().project.name === "phone") await page.getByRole("button", { name: "Close the panel" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Show who pays before every start");
 });
 
@@ -1529,7 +1526,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const [mine] = place.contains;
     // The merge of another task is none of this one's business.
     place.contains.push({ ...mine!, taskId: "t-index", version: "0".repeat(40), is: "no", says: "Of another task." });
-    await orchard.open("tasks/t-pays?artifact=art-place");
+    await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-place");
     const said = page.getByRole("region", { name: "Does it contain this change?" });
     await expect(said.getByRole("listitem")).toHaveCount(1);
     await expect(said).toContainText("Yes");

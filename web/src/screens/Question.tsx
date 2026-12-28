@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Answer, AskLead as Ask, HelpRequest, Lead, Phase, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -13,29 +13,82 @@ import { lastOfAgent } from "../ui/phases.ts";
 import { nextAs } from "../talk/models.ts";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useDraft, useWords } from "../ui/use.ts";
+import { useChange } from "../ui/use.ts";
 import { askedWord, count, requestWord } from "../ui/words.ts";
 import { AgentWords, BeforeStart, IfNew, NextAgent, NotListed } from "./AgentLine.tsx";
 import { canAskAbout } from "./about.ts";
 import { TalkAbout } from "./Ask.tsx";
 import { AskAgain, askingFirst } from "./AskAgain.tsx";
-import { answering, follows, questionChanged, useAnswering, wentOn, wording } from "./answer.ts";
+import { answering, askedWith, follows, questionChanged, useAnswering, wentOn, wording, type Facts, type ReadBefore } from "./answer.ts";
 import { chosenAccount, instructions, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal } from "./facts.ts";
 import { leadChanged } from "./LeadRun.tsx";
 import { Unread } from "./OlderChecks.tsx";
+import { draftsOf, NONE, saidTo, useBegun, type Begun, type Wording } from "./said.ts";
 import { CLEANS_UP, ranAs } from "../talk/Composer.tsx";
 import type { TaskView } from "./Task.tsx";
 import { DesignWaits, Follows } from "./TaskHead.tsx";
-
-const NONE = -1;
 
 /** Whether the owner decides on this question now, which needs the bar. While `correcting` that is one the Lead answered. */
 export const decides = (r: HelpRequest, phase: Phase, task: Task, correcting: boolean): boolean =>
   task.design.publication?.number === r.publication && task.stage !== "dropped" &&
   (r.state === "open" ? r.with === "owner" : r.state === "answered" && r.answer?.kind === "interpretation" && correcting && !whyFinal(r, phase, task));
 
-export function Question({ request: r, phase, view, focus = false, correcting, correct: setCorrecting }: {
-  request: HelpRequest; phase: Phase; view: TaskView; focus?: boolean; correcting: boolean; correct: (yes: boolean) => void;
+/** The same for all that its worker asked at once, because one button sends the answers. */
+export const decidesAny = (request: HelpRequest, phase: Phase, task: Task, correcting: readonly string[]): boolean =>
+  askedWith(request, task).some((one) => decides(one, phase, task, correcting.includes(one.id)));
+
+/** What one worker asked at once: a single question, or several with one button. `focus` is for the one that somebody came for. */
+export function Questions({ request, phase, view, focus = false, correcting, correct }: {
+  request: HelpRequest; phase: Phase; view: TaskView; focus?: boolean; correcting: readonly string[]; correct: (id: string, yes: boolean) => void;
+}) {
+  const { task } = view;
+  const asked = askedWith(request, task);
+  const begun = useBegun(asked.filter((one) => decides(one, phase, task, correcting.includes(one.id))));
+  // What the owner did to some questions is no news about the others. So the button for those that are left begins anew.
+  const read = useRef<ReadBefore>(undefined);
+  const [{ round, before }, next] = useState<{ round: number; before?: ReadBefore | undefined }>({ round: 0 });
+  const done = (...own: string[]) => {
+    if (read.current) read.current = { ...read.current, own: [...read.current.own, ...own] };
+    next((now) => ({ round: now.round + 1, before: read.current }));
+  };
+  const none = begun.length === 0;
+  useEffect(() => {
+    if (!none) return;
+    read.current = undefined;
+    next((now) => (now.before ? { round: now.round } : now));
+  }, [none]);
+  const several = asked.length > 1;
+  const send = !none && <Send key={round} before={before} reads={(facts) => { read.current = { facts, own: [] }; }} asked={asked} begun={begun} phase={phase} view={view} done={done} leave={(id) => correct(id, false)} />;
+  const all = asked.map((one, i) => (
+    <Question key={one.id} request={one} {...(several && { nth: i + 1 })} phase={phase} view={view} focus={focus && one.id === request.id} begun={begun.find(({ request: { id } }) => id === one.id)} correcting={correcting.includes(one.id)} correct={(yes) => correct(one.id, yes)} done={() => done(one.id)}>
+      {!several && send}
+    </Question>
+  ));
+  if (!several) return all;
+  const open = asked.filter(({ state }) => state === "open").length;
+  const [{ id, askedAt, revision, publication }] = asked as [HelpRequest];
+  return (
+    <section data-questions="" aria-labelledby={`all-${id}`} className="grid scroll-mt-16 grid-cols-[minmax(0,1fr)] gap-5">
+      <div>
+        <h2 id={`all-${id}`} className="text-title font-semibold">The worker {open > 0 ? "asks" : "asked"} {asked.length} questions</h2>
+        <p className="text-sm text-muted-foreground">{open > 0 && open < asked.length && <>{open} still open. </>}Asked <When at={askedAt} />, about design <button type="button" className="link" onClick={() => view.design({ rev: revision })}>r{revision}</button>{task.design.publication?.number !== publication && ", an earlier approval"}</p>
+      </div>
+      {all}
+      <Place id={`questions ${phase.id}`} />
+      {send}
+    </section>
+  );
+}
+
+/** Of several questions, what a button or a field belongs to. The number that says it to the eye stands above. */
+const Nth = ({ nth }: { nth: number | undefined }) => (nth === undefined ? null : <span className="sr-only"> (question {nth})</span>);
+
+/** One question. With a number it is one of several, and its background is folded away. `children` stand below its fields. */
+export function Question({ request: r, nth, phase, view, focus = false, begun, correcting = false, correct, done, children }: {
+  request: HelpRequest; nth?: number; phase: Phase; view: TaskView; focus?: boolean;
+  /** What the owner began to answer, if they decide on it here. */
+  begun?: Begun | undefined;
+  correcting?: boolean; correct?: (yes: boolean) => void; done?: () => void; children?: ReactNode;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -43,21 +96,35 @@ export function Question({ request: r, phase, view, focus = false, correcting, c
     // It is drawn anew when somebody answers it in another window.
     if (writesElsewhere()) return;
     arrive(heading.current);
-    heading.current?.closest("article")?.scrollIntoView({ block: "start" });
+    heading.current?.closest(nth === 1 ? "[data-questions]" : "article")?.scrollIntoView({ block: "start" });
   }, [focus]);
 
+  // The button that was tapped goes.
+  const stays = () => heading.current?.focus();
+  const one = nth === undefined;
   const current = view.task.design.publication?.number === r.publication;
   const byLead = r.answer?.kind === "interpretation";
   const final = r.state === "answered" && byLead ? whyFinal(r, phase, view.task) : undefined;
   const dropped = view.task.stage === "dropped";
-  const canAnswer = decides(r, phase, view.task, correcting);
+  const canAnswer = begun !== undefined;
   const reworded = r.original !== undefined;
   const own = r.original ?? r;
   const asker = view.accounts?.find(({ id }) => id === r.account);
+  const open = r.state === "open" && !dropped;
+  const Heading = one ? "h2" : "h3";
+  const situation = <p className="text-[.9375rem]/[1.6]"><Inert text={r.situation} /></p>;
+  const reading = !canAnswer && <Reading asked={r} byLead={reworded} open={open} />;
+  const tried = (
+    <>
+      <p className="text-sm text-muted-foreground">{asker ? <Agent account={asker} of={[phase.run, ...phase.history].find((run) => run?.generation === r.generation && run.accountId === r.account)} /> : <Inert text={r.account} />} asked it <When at={r.askedAt} />, about design <button type="button" className="link" onClick={() => view.design({ rev: r.revision })}>r{r.revision}</button>.</p>
+      <Said by="The worker’s goal"><Doc text={own.goal} top={5} /></Said>
+      {own.attempts.length > 0 && <Said by="What the worker says it tried"><ul>{own.attempts.map((a, i) => <li key={i}><Prose text={a} /></li>)}</ul></Said>}
+    </>
+  );
 
   return (
-    <article className="grid grid-cols-[minmax(0,1fr)] gap-4" aria-labelledby={`q-${r.id}`}>
-      {(!current || r.state !== "open") && (
+    <article className={`grid grid-cols-[minmax(0,1fr)] gap-4 ${one ? "" : "scroll-mt-16 border-t border-border pt-4"}`} aria-labelledby={`q-${r.id}`}>
+      {one && (!current || r.state !== "open") && (
         <p className="text-sm text-muted-foreground">
           {(r.state === "open" ? requestWord : askedWord)[r.kind]} <When at={r.askedAt} />, about design{" "}
           <button type="button" className="link" onClick={() => view.design({ rev: r.revision })}>r{r.revision}</button>{!current && ", an earlier approval"}
@@ -68,40 +135,50 @@ export function Question({ request: r, phase, view, focus = false, correcting, c
           <b>The Lead reworded this question.</b> The worker’s own question and options are below. Read both{canAnswer && ", and choose which one you answer"}.
         </p>
       )}
-      <Said plain={!reworded} lead={reworded ? canAnswer ? "asks" : "says" : undefined} by={reworded ? "The Lead asks" : "The worker asks"}>
-        <h2 id={`q-${r.id}`} ref={heading} tabIndex={-1} className="text-title font-semibold"><Inert text={r.ask} /></h2>
-        <p className="text-[.9375rem]/[1.6]"><Inert text={r.situation} /></p>
+      <Said plain={!reworded} named={!one} lead={reworded ? canAnswer ? "asks" : "says" : undefined} by={reworded ? "The Lead asks" : "The worker asks"}>
+        <Heading id={`q-${r.id}`} ref={heading} tabIndex={-1} className={one ? "text-title font-semibold" : "text-[1.0625rem] font-semibold"}>{!one && `${nth}. `}<Inert text={r.ask} /></Heading>
+        {one && situation}
         {r.requestedScope && <p><b>Asks to be allowed:</b> <Quote text={r.requestedScope} /></p>}
       </Said>
+      {!one && (
+        <More title={<>Background<Nth nth={nth} /></>}>{() => (
+          <>
+            {situation}
+            {canAnswer && !byLead && <p className="text-muted-foreground"><b>If you do nothing:</b> <Quote text={begun.asked.safeDefault} /></p>}
+            {reading}
+            {tried}
+          </>
+        )}</More>
+      )}
       {r.leadNote && <p><b>The Lead says:</b> <Quote text={r.leadNote} /></p>}
-      {r.ownerBecause && r.state === "open" && !dropped && <p className="text-muted-foreground"><b>Why it is with you:</b> <Inert text={r.ownerBecause} /></p>}
-      {!canAnswer && <Reading asked={r} byLead={reworded} open={r.state === "open" && !dropped} />}
-      {r.original && <Original own={r.original} open={r.state === "open" && !dropped} />}
+      {r.ownerBecause && open && <p className="text-muted-foreground"><b>Why it is with you:</b> <Inert text={r.ownerBecause} /></p>}
+      {one && reading}
+      {r.original && <Original own={r.original} open={open} />}
       <Place id={`question ${r.id}`} />
-      {canAnswer && <Form request={r} phase={phase} view={view} replaces={byLead} cancel={() => setCorrecting(false)} />}
+      {canAnswer && (
+        <>
+          <Fields begun={begun} replaces={byLead} nth={nth} />
+          {!one && byLead && <Button variant="outline" className="justify-self-start" onClick={() => { begun.drop(); correct?.(false); stays(); }}>Keep the Lead’s answer<Nth nth={nth} /></Button>}
+          {!one && !byLead && begun.touched && <Button variant="outline" className="justify-self-start" onClick={() => { begun.drop(); stays(); }}>Leave it open<Nth nth={nth} /></Button>}
+          {children}
+          <ToLead request={r} nth={nth} view={view} done={done} />
+        </>
+      )}
 
       {r.state === "open" && dropped && <p className="note">Nobody had answered this before the task was dropped.</p>}
-      {r.state === "open" && !dropped && !current && <p className="note">The design was approved again after this was asked, so it cannot be answered any more.</p>}
-      {r.state === "open" && r.with === "lead" && !dropped && <WithLead request={r} />}
+      {open && !current && <p className="note">The design was approved again after this was asked, so it cannot be answered any more.</p>}
+      {open && r.with === "lead" && <WithLead request={r} nth={nth} done={done} />}
       {r.state === "closed" && <p className="note"><b>Closed without an answer.</b> <Inert text={r.closedBecause ?? ""} /></p>}
       {r.answer && <Answered request={r} />}
       {final ? <p className="text-muted-foreground"><Inert text={final} /></p>
-        : byLead && !correcting && r.state === "answered" && <Button variant="outline" className="justify-self-start" onClick={() => setCorrecting(true)}>Correct this</Button>}
-      <More title="What it tried">{() => (
-        <>
-          <p className="text-sm text-muted-foreground">{asker ? <Agent account={asker} of={[phase.run, ...phase.history].find((run) => run?.generation === r.generation && run.accountId === r.account)} /> : <Inert text={r.account} />} asked it <When at={r.askedAt} />, about design <button type="button" className="link" onClick={() => view.design({ rev: r.revision })}>r{r.revision}</button>.</p>
-          <Said by="The worker’s goal"><Doc text={own.goal} top={5} /></Said>
-          {own.attempts.length > 0 && <Said by="What the worker says it tried"><ul>{own.attempts.map((a, i) => <li key={i}><Prose text={a} /></li>)}</ul></Said>}
-        </>
-      )}</More>
+        : byLead && !correcting && r.state === "answered" && correct && <Button variant="outline" className="justify-self-start" onClick={() => { correct(true); stays(); }}>Correct this<Nth nth={nth} /></Button>}
+      {one && <More title="What it tried">{() => tried}</More>}
     </article>
   );
 }
 
-type Asked = NonNullable<HelpRequest["original"]>;
-
 /** What the worker wrote before the Lead put other words in its place. Never folded away. */
-function Original({ own, open }: { own: Asked; open: boolean }) {
+function Original({ own, open }: { own: Wording; open: boolean }) {
   return (
     <Said by="The worker asked it like this">
       <p><b><Inert text={own.ask} /></b></p>
@@ -113,7 +190,7 @@ function Original({ own, open }: { own: Asked; open: boolean }) {
 
 const suggests = (byLead: boolean) => (byLead ? "The Lead suggests:" : "The worker suggests:");
 
-function Reading({ asked, byLead, open }: { asked: Asked; byLead: boolean; open: boolean }) {
+function Reading({ asked, byLead, open }: { asked: Wording; byLead: boolean; open: boolean }) {
   return (
     <>
       {asked.options.length > 0 && (
@@ -162,131 +239,157 @@ function Answered({ request: r }: { request: HelpRequest }) {
   );
 }
 
-function WithLead({ request: r }: { request: HelpRequest }) {
+function WithLead({ request: r, nth, done }: { request: HelpRequest; nth: number | undefined; done?: (() => void) | undefined }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-3">
       <p><b>The Lead is looking at it.</b> It answers, or passes it to you.</p>
-      <TakeOver request={r} focus={`q-${r.id}`} />
+      <TakeOver request={r} nth={nth} focus={`q-${r.id}`} done={done} />
     </div>
   );
 }
 
-function TakeOver({ request: r, focus }: { request: HelpRequest; focus: string }) {
+function TakeOver({ request: r, nth, focus, done }: { request: HelpRequest; nth: number | undefined; focus: string; done: (() => void) | undefined }) {
   const change = useChange(`question ${r.id}`);
   const shown = useShown({ question: wording(r) }, { question: questionChanged });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Task, { requestId: string; version: number }>(paths.request(r.id) + "/take", { version: was.question.version }, {
-      say: "The question is yours now", shows: paths.read.task(r.taskId), focus,
-    })}>Answer it myself</Act>
+      say: "The question is yours now", shows: paths.read.task(r.taskId), focus, ...(done && { done }),
+    })}>Answer it myself<Nth nth={nth} /></Act>
   );
 }
 
 const bare = (text: string) => text.trim().replace(/\.$/, "");
 
 /** The one option that the recommendation begins with. Else its words stand below, and none is marked. */
-function suggestedOf({ options, recommendation }: Asked): number {
+function suggestedOf({ options, recommendation }: Wording): number {
   const says = recommendation?.trim().toLowerCase() ?? "";
   const all = options.flatMap(({ label }, i) => { const own = label.trim().toLowerCase(); return own && says.startsWith(own) && !/^[\p{L}\p{N}]/u.test(says.slice(own.length)) ? [i] : []; });
   return all.length === 1 ? all[0]! : NONE;
 }
 
-function Form({ request: r, phase, view, replaces, cancel }: {
-  request: HelpRequest; phase: Phase; view: TaskView; replaces: boolean; cancel: () => void;
-}) {
-  // Each wording has its own draft, so that no choice moves from one to the other.
-  const ownKey = `answer ${r.id} as asked`;
-  const [ownDraft] = useDraft(ownKey);
-  const [own, setOwn] = useState(ownDraft !== undefined);
-  const asked = own && r.original ? r.original : r;
-  const key = asked === r ? `answer ${r.id}` : ownKey;
-  const [words, set, drop] = useWords(key, JSON.stringify([r.wordings, asked.ask, asked.situation, asked.options]));
-  const change = useChange(`question ${r.id}`);
-  const of = { request: r, phase, task: view.task, project: view.project, accounts: view.accounts, outdates: replaces ? undecided(phase) : undefined };
-  const { next, account, receives } = follows(of);
-  const { outdates } = of;
-  const shown = useAnswering(of);
+/** What the owner chooses and writes for one question. The button that sends it stands elsewhere. */
+function Fields({ begun: { request: r, asked, own, words, none, write, answerOwn }, replaces, nth }: { begun: Begun; replaces: boolean; nth: number | undefined }) {
   const free = asked.options.length === 0;
-  const none = free || words.choice === NONE;
   const suggested = suggestedOf(asked);
-  const lead = view.project?.lead;
-  const passedUp = r.leadNote !== undefined || r.original !== undefined;
-  // It can be the words of somebody else, so the Host keeps it from every Lead.
-  const strangers = !canAskAbout(view.task, "question");
-  const canAskLead = r.state === "open" && lead !== undefined && !passedUp && !strangers;
-  const canTalk = lead !== undefined && canAskAbout(view.task, "question");
-  const off =
-    !free && words.choice === undefined ? "Choose an answer first."
-    : none && !words.text.trim() ? "Write your answer first."
-    : undefined;
   const text = (label: string, rows: number) => (
-    <Field label={label}>
-      {(ids) => <Textarea {...ids} rows={rows} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
+    <Field label={<>{label}<Nth nth={nth} /></>}>
+      {(ids) => <Textarea {...ids} rows={rows} value={words.text} onChange={(e) => write({ text: e.target.value })} />}
     </Field>
   );
   return (
     <>
       {r.original && (
         <fieldset>
-          <legend className="font-semibold">Which one you answer</legend>
+          <legend className="font-semibold">Which one you answer<Nth nth={nth} /></legend>
           <Choices>
             {([[false, "What the Lead made of it", r.ask], [true, "What the worker asked", r.original.ask]] as const).map(([which, name, ask]) => (
-              <Choice key={name} group={`${r.id} wording`} checked={own === which} onChoose={() => setOwn(which)} title={name}><Quote text={ask} /></Choice>
+              <Choice key={name} group={`${r.id} wording`} checked={own === which} onChoose={() => answerOwn(which)} title={name}><Quote text={ask} /></Choice>
             ))}
           </Choices>
         </fieldset>
       )}
       {!free && (
         <fieldset>
-          <legend className={replaces ? "font-semibold" : "sr-only"}>{replaces ? "Your answer instead" : "Your answer"}</legend>
+          <legend className={replaces ? "font-semibold" : "sr-only"}>{replaces ? "Your answer instead" : "Your answer"}<Nth nth={nth} /></legend>
           <Choices cards>
             {asked.options.map((o, i) => (
-              <Choice key={i} group={r.id} checked={words.choice === i} onChoose={() => set({ choice: i })} title={<><Inert text={o.label} />{i === suggested && <> <span className="rounded-sm bg-accent px-1.75 py-0.5 text-sm text-primary">Suggested</span></>}</>}><Inert text={o.consequence} /></Choice>
+              <Choice key={i} group={r.id} checked={words.choice === i} onChoose={() => write({ choice: i })} title={<><Inert text={o.label} />{i === suggested && <> <span className="rounded-sm bg-accent px-1.75 py-0.5 text-sm text-primary">Suggested</span></>}</>}><Inert text={o.consequence} /></Choice>
             ))}
-            <Choice group={r.id} checked={words.choice === NONE} onChoose={() => set({ choice: NONE })} title="Something else" />
+            <Choice group={r.id} checked={words.choice === NONE} onChoose={() => write({ choice: NONE })} title="Something else" />
           </Choices>
         </fieldset>
       )}
-      {asked.recommendation && !(suggested >= 0 && bare(asked.recommendation) === bare(asked.options[suggested]!.label)) && <p className="max-w-184 text-muted-foreground"><b>{suggests(r.original !== undefined && asked === r)}</b> <Quote text={asked.recommendation} /></p>}
-      {!replaces && <p className="max-w-184 text-muted-foreground"><b>If you do nothing:</b> <Quote text={asked.safeDefault} /></p>}
-      <OldWords words={words} set={set} />
+      {asked.recommendation && !(suggested >= 0 && bare(asked.recommendation) === bare(asked.options[suggested]!.label)) && <p className="max-w-184 text-muted-foreground"><b>{suggests(r.original !== undefined && !own)}</b> <Quote text={asked.recommendation} /></p>}
+      {nth === undefined && !replaces && <p className="max-w-184 text-muted-foreground"><b>If you do nothing:</b> <Quote text={asked.safeDefault} /></p>}
+      <OldWords words={words} set={write} />
       {/* It stays while the owner writes in it, also if other options took their choice away. */}
       {none ? text("Your answer in your own words", 2) : (words.choice !== undefined || words.old !== undefined || words.text !== "") && text("Add a note (optional)", 1)}
+    </>
+  );
+}
+
+const FIRST = { choice: "Choose an answer", text: "Write your answer" };
+
+/** One button for every question that the owner answered here. Those that they left open wait for another tap, or for the Lead. */
+function Send({ asked, begun, phase, view, before, reads, done, leave }: {
+  asked: HelpRequest[]; begun: Begun[]; phase: Phase; view: TaskView; before: ReadBefore | undefined; reads: (facts: Facts) => void; done: (...own: string[]) => void; leave: (id: string) => void;
+}) {
+  const [only] = begun as [Begun];
+  const several = asked.length > 1;
+  // A single one has the button also while its answer is missing.
+  const ready = several ? begun.filter(({ missing }) => !missing) : begun;
+  const replaces = ready.some(({ request }) => request.state === "answered");
+  const change = useChange(several ? `questions ${phase.id}` : `question ${only.request.id}`);
+  const of = { asked, answers: ready.map(({ request }) => request.id), phase, task: view.task, project: view.project, accounts: view.accounts, replaces };
+  const { next, later, account, receives } = follows(of);
+  const shown = useAnswering(of, before);
+  const { facts } = shown;
+  const waits = account && (isHeld(view.task, view.project) || notReady(account) !== undefined || account.budget === "spent");
+  useEffect(() => { if (facts) reads(facts); }, [facts]);
+  // A question that the owner began and did not finish is no question that they leave open.
+  const half = several ? begun.find(({ touched, missing }) => touched && missing) : only;
+  const off = half?.missing ? `${FIRST[half.missing]}${several ? ` to question ${asked.findIndex(({ id }) => id === half.request.id) + 1}` : ""} first.`
+    : ready.length === 0 ? `${FIRST[begun.every(({ missing }) => missing === "text") ? "text" : "choice"]} first.` : undefined;
+  const label = !several ? undefined : ready.length === 0 ? "Send answers" : `Send ${count(ready.length, "answer")}`;
+  const answers = ready.length > 1 ? "answers" : "answer";
+  const stays = asked.filter(({ id, state }) => state === "open" && !of.answers.includes(id));
+  const act = (read: NonNullable<typeof shown.facts>) => {
+    const said = ready.flatMap((one) => saidTo(one, read.questions.find(({ id }) => id === one.request.id)!) ?? []);
+    const [first, ...others] = said;
+    if (!first || said.length < ready.length) return;
+    void change.send<Task, Answer>(paths.request(first.id) + "/answer", answering(read, next, [first, ...others], replaces), {
+      say: (now) => {
+        const what = said.length > 1 ? `${said.length} answers` : "Answer";
+        if (read.receiver.working) return `${what} sent to the worker.`;
+        return `${what} recorded. ${next === "continues" ? wentOn(now, phase) : ""}`.trim();
+      }, shows: paths.read.task(view.task.id), sent: ready.flatMap(({ request }) => Object.values(draftsOf(request.id))), done: () => done(...said.map(({ id }) => id)),
+      focus: (now) => [...now.requests.filter((one) => stays.some(({ id }) => id === one.id) && one.state === "open" && one.with === "owner").map(({ id }) => `q-${id}`), `a-${first.id}`],
+      // While others are open, all of them stay where they are.
+      ...(!view.beside && stays.length === 0 && { next: () => go(href(["tasks", view.task.id], { phase: phase.id, question: asked[0]!.id }), { replace: true }) }),
+    });
+  };
+  return (
+    <>
       {next === "loads" && view.projectUnread && <Unread />}
-      <Decide next={<Follows view={view} />}>
-        {replaces && <Button variant="outline" onClick={() => { drop(); cancel(); }}>Keep the Lead’s answer</Button>}
-        {next === "loads" && <Act look="go" change={change} shown={shown} off={view.projectUnread ? NO_BRANCHES : "Off until its account has loaded."} onAct={() => undefined}>Answer and continue</Act>}
-        <Act look={next === "loads" ? "plain" : "go"} second={next === "loads"} change={change} shown={shown} off={off} onAct={(shown) => {
-          const { question: was, receiver, outdates } = shown;
-          const note = words.text.trim();
-          const wasAsked = own && was.original ? was.original : was;
-          const option = none ? undefined : wasAsked.options[words.choice!];
-          if (!none && !option) return;
-          void change.send<Task, Answer>(paths.request(r.id) + "/answer", {
-            ...answering(shown, next), ...(wasAsked === was ? {} : { wording: 1 }), ...(option ? { responseId: option.responseId } : {}), ...(note ? { note } : {}),
-            ...(outdates ? { outdates: outdates.id } : {}),
-          }, {
-            say: (now) => {
-              if (receiver.working) return "Answer sent to the worker.";
-              return `Answer recorded. ${next === "continues" ? wentOn(now, phase) : ""}`.trim();
-            }, shows: paths.read.task(view.task.id), sent: key, focus: `a-${r.id}`,
-            ...(!view.beside && { next: () => go(href(["tasks", view.task.id], { phase: phase.id, question: r.id }), { replace: true }) }),
-          });
-        }}>{next === "continues" ? "Answer and continue" : "Answer"}</Act>
+      <Decide next={<Follows view={view} />} {...(several && { about: <span>{ready.length} of {begun.length} ready{next === "continues" && <>, then <Inert text={phase.name} /> {waits ? "waits" : "goes on"}</>}</span> })}>
+        {!several && replaces && <Button variant="outline" onClick={() => { only.drop(); leave(only.request.id); }}>Keep the Lead’s answer</Button>}
+        {next === "loads" && <Act look="go" change={change} shown={shown} off={view.projectUnread ? NO_BRANCHES : "Off until its account has loaded."} onAct={() => undefined}>{label ?? "Answer and continue"}</Act>}
+        <Act look={next === "loads" ? "plain" : "go"} second={next === "loads"} change={change} shown={shown} off={off} onAct={act}>
+          {several && next === "loads" ? "Send without continuing" : label ?? (next === "continues" ? "Answer and continue" : "Answer")}
+        </Act>
       </Decide>
-      {outdates && <Outdates />}
-      {receives && <p className="text-muted-foreground">The worker is at work and gets your answer.</p>}
-      {next === "older" && !receives && <p className="text-muted-foreground">Another worker went on since this was asked. The next one gets your answer.</p>}
-      {next === "asks" && <ContinueYourself phase={phase} account={account} when="when it asked" />}
+      {replaces && undecided(phase) && <Outdates />}
+      {receives && <p className="text-muted-foreground">The worker is at work and gets your {answers}.</p>}
+      {next === "older" && !receives && <p className="text-muted-foreground">Another worker went on since this was asked. The next one gets your {answers}.</p>}
+      {next === "waits" && !receives && (
+        <p className="text-muted-foreground">
+          {ready.length > 0 && stays.length > 0 && <>{count(stays.length, "question")} {stays.length === 1 ? "stays" : "stay"} open. </>}
+          {later === "continues" && <><Inert text={phase.name} /> goes on once you give the last answer.{stays.some((one) => one.with === "lead") && " If the Lead gives it, you continue yourself."}</>}
+        </p>
+      )}
+      {later === "asks" && !receives && <ContinueYourself phase={phase} account={account} when="when it asked" last={next === "waits"} />}
       {next === "continues" && account && <GoesOnWith account={account} phase={phase} view={view} />}
-      {canTalk && <TalkAbout project={view.task.projectId} about={{ kind: "question", taskId: view.task.id, id: r.id }} beside={view.beside} />}
-      {canAskLead && <More title="Ask the Lead instead">{() => <AskLead request={r} view={view} lead={lead} />}</More>}
+    </>
+  );
+}
+
+/** From a question to the Lead: to talk about it, or to have it answered. */
+function ToLead({ request: r, nth, view, done }: { request: HelpRequest; nth: number | undefined; view: TaskView; done: (() => void) | undefined }) {
+  const lead = view.project?.lead;
+  // It can be the words of somebody else, so the Host keeps it from every Lead.
+  if (!lead || !canAskAbout(view.task, "question")) return null;
+  const passedUp = r.leadNote !== undefined || r.original !== undefined;
+  return (
+    <>
+      <TalkAbout project={view.task.projectId} about={{ kind: "question", taskId: view.task.id, id: r.id }} beside={view.beside}>Talk to the Lead about it<Nth nth={nth} /></TalkAbout>
+      {r.state === "open" && !passedUp && <More title={<>Ask the Lead instead<Nth nth={nth} /></>}>{() => <AskLead request={r} nth={nth} view={view} lead={lead} done={done} />}</More>}
     </>
   );
 }
 
 /** Why the next start is the owner's own. */
-export const ContinueYourself = ({ phase, account, when }: { phase: Phase; account: Account | undefined; when: string }) => (
-  <p className="text-muted-foreground">Then you continue <Inert text={phase.name} /> yourself, because {account ? <><Inert text={account.name} /> may work for somebody else now than {when}</> : "its account is not here any more"}.</p>
+export const ContinueYourself = ({ phase, account, when, last = false }: { phase: Phase; account: Account | undefined; when: string; last?: boolean }) => (
+  <p className="text-muted-foreground">{last ? "After the last answer" : "Then"} you continue <Inert text={phase.name} /> yourself, because {account ? <><Inert text={account.name} /> may work for somebody else now than {when}</> : "its account is not here any more"}.</p>
 );
 
 /** Who goes on after the tap, and what is in the way. */
@@ -313,7 +416,7 @@ export function Outdates() {
   return <p className="note">This makes the result that waits for you outdated. The next worker handles your words first, and then proposes a result again.</p>;
 }
 
-function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskView; lead: Lead }) {
+function AskLead({ request: r, nth, view, lead, done }: { request: HelpRequest; nth: number | undefined; view: TaskView; lead: Lead; done: (() => void) | undefined }) {
   const change = useChange(`question ${r.id}`);
   const account = view.accounts?.find((a) => a.id === lead.accountId);
   const { run } = lead;
@@ -352,8 +455,10 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           version: was.question.version, ...chosenAccount(was.lead), generation: was.run?.generation ?? 0,
           working: was.working, waiting: was.waiting.map((m) => m.id), ...was.pause,
         }, {
-          say: "The Lead is looking at it", shows: paths.read.task(view.task.id), focus: "title",
-        })}>{starts && account?.limit ? <>Try anyway with <Inert text={account.name} /></> : "Ask the Lead"}</Act>
+          say: "The Lead is looking at it", shows: paths.read.task(view.task.id), ...(done && { done }),
+          // Of several, the owner goes on with the next one that is theirs.
+          focus: nth === undefined ? "title" : (now) => [...askedWith(r, now).filter((one) => one.state === "open" && one.with === "owner"), r].map(({ id }) => `q-${id}`),
+        })}>{starts && account?.limit ? <>Try anyway with <Inert text={account.name} /></> : "Ask the Lead"}<Nth nth={nth} /></Act>
     </div>
   );
 }

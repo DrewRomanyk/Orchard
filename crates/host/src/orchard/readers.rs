@@ -216,6 +216,11 @@ impl Titles {
 /// notes can quote git or the system, with folders of the owner's, so they stay on the page.
 fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>)> {
     Some(match item.kind {
+        // Only one of them could stand beside it.
+        InboxKind::Question if item.questions.is_some() => (
+            "Answer the questions of one agent. The work waits for all of them. The page has them.",
+            None,
+        ),
         InboxKind::Question => {
             let by = match by_lead {
                 true => WrittenBy::Lead,
@@ -599,6 +604,7 @@ mod tests {
             request_id: None,
             artifact_id: None,
             action_id: None,
+            questions: None,
             why: None,
             step: None,
         }
@@ -622,6 +628,12 @@ mod tests {
             assert_eq!(said, None, "{kind:?}");
         }
         let question = item("t1", Question, Section::NeedsYou);
+        let several = InboxItem {
+            questions: Some(3),
+            ..item("t1", Question, Section::NeedsYou)
+        };
+        let (what, said) = asked(&several, false).unwrap();
+        assert!(what.contains("the questions") && said.is_none(), "{what}");
         for (by_lead, by) in [(false, WrittenBy::Worker), (true, WrittenBy::Lead)] {
             let (_, said) = asked(&question, by_lead).unwrap();
             assert_eq!(said, Some(words(by, "Which one?")));
