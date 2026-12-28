@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, beside, dock, expect, more, needsYou, standing, startLater, step, test, takes, made } from "./orchard.ts";
+import { audit, dock, expect, more, needsYou, standing, startLater, step, test, takes, picker, beside, made } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -131,12 +131,12 @@ test("only what the Lead wrote carries its name", async ({ page, orchard }) => {
   await expect(card).toContainText("Why it is with you: The Lead may not start by itself on this account.");
   await expect(card).not.toContainText(/The Lead (asks|says|suggests)/);
   await card.getByText("Ask the Lead instead").click();
-  await expect(card).toContainText("Asking starts it with Claude Code, Default model, on your Claude plan.");
+  await expect(card).toContainText("Asking starts it with Claude Code, which chooses the model, on your Claude plan.");
   await expect(card.getByRole("button", { name: "Ask the Lead", exact: true })).toBeVisible();
   // Also a Lead that starts by itself can miss one, for example when its last run failed.
   orchard.mock.project("prj-pack").lead!.startsItself = true;
   orchard.mock.changed();
-  await expect(card).toContainText("Asking starts it with Claude Code, Default model, on your Claude plan.");
+  await expect(card).toContainText("Asking starts it with Claude Code, which chooses the model, on your Claude plan.");
 
   // The Lead passed it on with a note, and the words of the question stay the worker's.
   orchard.mock.request("req-cost")[0].recommendation = "Only when it breaks readers, and never for a rename.";
@@ -180,7 +180,7 @@ test("take a question from the Lead, or hand one to a Lead that waits", async ({
   await page.goto(`${orchard.url}#/tasks/t-council`);
   const card = page.getByRole("article", { name: /Is a change to a public contract/ });
   await card.getByText("Ask the Lead instead").click();
-  await expect(card).toContainText("Asking starts it with Claude Code, Default model, on your Claude plan.");
+  await expect(card).toContainText("Asking starts it with Claude Code, which chooses the model, on your Claude plan.");
   await card.getByRole("button", { name: "Ask the Lead", exact: true }).click();
   await expect(card).toContainText("The Lead is looking at it.");
   await expect(card.getByRole("button", { name: "Answer it myself" })).toBeVisible();
@@ -275,8 +275,10 @@ test("start shows who pays first, sends one request, and can be stopped", async 
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await takes(start, /Codex/);
-  await expect(start.getByRole("radio", { name: /Antigravity/ })).toBeDisabled();
-  await expect(start).toContainText("Codex, Default model, on your ChatGPT plan · Change");
+  const open = await picker(start);
+  await expect(open.locator("[data-row]").filter({ hasText: /Antigravity/ }).last()).toHaveAttribute("aria-disabled", "true");
+  await open.press("Escape");
+  await expect(start).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
   await start.getByText("What it gets").click();
   await expect(start).toContainText("Design r1, approved");
   await expect(start).toContainText("No network, and none of your other tools.");
@@ -302,7 +304,7 @@ test("continue shows what was left, and the log is there for who wants it", asyn
   const next = page.getByRole("region", { name: "Continue Build" });
   await expect(next).toContainText("The last worker failed");
   await expect(next).toContainText("The next one starts from save 2.");
-  await expect(next).toContainText("Codex, Default model, on your ChatGPT plan · Change");
+  await expect(next).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
   const go = dock(page).getByRole("button", { name: "Continue with Codex" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
 
@@ -647,7 +649,7 @@ test("choose a Lead, and read what that allows before it is on", async ({ page, 
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await expect(page.getByText("On this account the Lead never starts by itself.")).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
-  await page.getByRole("radio", { name: /Codex/ }).check();
+  await takes(page, /Codex/);
   await expect(page.getByText("a worker’s question may start the Lead on Codex without asking you, up to 10 times without an action from you.")).toBeVisible();
   await page.getByRole("checkbox", { name: "A worker’s question may start the Lead" }).check();
   await audit(page);

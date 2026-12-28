@@ -162,6 +162,12 @@ pub struct Held {
     commit: Commit,
 }
 
+impl Held {
+    pub fn size(&self) -> Result<super::Size> {
+        self.there.size()
+    }
+}
+
 impl Drop for Held {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.there.dir);

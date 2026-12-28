@@ -169,6 +169,20 @@ export async function tapRow(row: Locator): Promise<void> {
   await row.page().mouse.click(at!.x, at!.y);
 }
 
+/** Which project a form is for, and the menu with which one picks another. */
+export const projectChoice = (page: Page): Locator => page.getByRole("button", { name: /^Project: / });
+export async function pickProject(page: Page, name: string): Promise<void> {
+  await projectChoice(page).click();
+  await tapRow(page.getByRole("menuitemradio", { name, exact: true }));
+  await expect(projectChoice(page)).toHaveAccessibleName(`Project: ${name}`);
+}
+
+/** The last row of that menu, where a form lets one add a project. */
+export async function addProject(page: Page): Promise<void> {
+  await projectChoice(page).click();
+  await tapRow(page.getByRole("menuitem", { name: "New project…", exact: true }));
+}
+
 /** One of the things that one can do with a page, in its "…". */
 export async function pick(page: Page, name: string): Promise<void> {
   await page.getByRole("button", { name: "More", exact: true }).click();
@@ -220,7 +234,7 @@ export const beside = (page: Page, name: "Conversation" | "Changes" | "Checks" |
   page.getByRole("complementary", { name }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) }) }));
 
 /** What a task is at. */
-export const standing = (page: Page): Locator => page.locator("#main header p").first();
+export const standing = (page: Page): Locator => page.locator("#main header [data-slot=standing]");
 
 /** Opens the menu of a task, takes this from it, and gives the window that it opens. */
 export async function more(page: Page, name: string | RegExp): Promise<Locator> {
@@ -231,15 +245,50 @@ export async function more(page: Page, name: string | RegExp): Promise<Locator> 
   return window;
 }
 
-/** Takes an agent for a start. The list is there at once only where none stands beside the tap yet. */
-export async function takes(part: Page | Locator, name: string | RegExp): Promise<Locator> {
-  const list = part.getByRole("group", { name: "Which agent?" });
-  const change = part.getByRole("button", { name: /^Change( the agent of .*)?$/ });
-  await expect(list.or(change).first()).toBeVisible();
-  if (!await list.isVisible()) await change.click();
-  const one = list.getByRole("radio", { name });
-  await one.check();
-  return one;
+const PICKER = "(Agent and model|Who answers|Reviewer|Who starts “.*”|Agent for the Lead|Agent for new tasks)";
+
+/** The button of the one place to choose a model. Its name says what is chosen. */
+export const chosen = (part: Page | Locator): Locator => part.getByRole("button", { name: new RegExp(`^${PICKER}: `) });
+
+/** Opens that place, with the whole list, and gives it. */
+export async function picker(part: Page | Locator): Promise<Locator> {
+  const button = chosen(part);
+  if (await button.getAttribute("aria-expanded") !== "true") await button.click();
+  const open = ("keyboard" in part ? part : part.page()).getByRole("dialog", { name: new RegExp(`^${PICKER}$`) });
+  const all = open.getByRole("button", { name: /^All models/ });
+  await expect(all).toBeVisible();
+  if (await all.getAttribute("aria-expanded") === "false") await takeRow(all);
+  return open;
+}
+
+/** A line of a long list. It is in sight before the tap, so that nothing scrolls between the press and the release. */
+export async function takeRow(row: Locator): Promise<void> {
+  await row.scrollIntoViewIfNeeded();
+  await tapRow(row);
+}
+
+/** Takes an agent and leaves the model to its tool, or takes one of the other answers. */
+export async function takes(part: Page | Locator, name: string | RegExp): Promise<void> {
+  const open = await picker(part);
+  await takeRow(open.locator("[data-row]").filter({ hasText: /chooses the model$|^Stand-in$|^Ask me|^Nobody/ }).filter({ hasText: name }).last());
+  await expect(open).toHaveCount(0);
+}
+
+/** Takes a model by its name, and then an effort. */
+export async function asksFor(part: Page | Locator, model: string, effort?: string): Promise<void> {
+  const open = await picker(part);
+  await takeRow(open.getByRole("button", { name: new RegExp(`, ${model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( ·|$)`) }).and(open.locator("[data-row]")).last());
+  await expect(open).toHaveCount(0);
+  if (effort !== undefined) await effortOf(part, effort);
+}
+
+export async function effortOf(part: Page | Locator, effort: string): Promise<void> {
+  const open = await picker(part);
+  const one = open.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: effort, exact: true });
+  await tapRow(one);
+  await expect(one).toBeChecked();
+  await open.press("Escape");
+  await expect(open).toHaveCount(0);
 }
 
 /** Opens what one looks up now and then about a task, and gives it. */

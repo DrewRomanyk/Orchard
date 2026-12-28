@@ -1,10 +1,9 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { Phase, Task, Try } from "../api/types.ts";
 import { Segmented } from "../components/segmented.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { More, Output, When } from "../ui/parts.tsx";
 import { isRunning, triesSay } from "../ui/words.ts";
-import { Changeable } from "./AgentLine.tsx";
 import { AskMeFirst, StartsItself } from "./ByItself.tsx";
 import { CheckSign, ToMade } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -17,13 +16,19 @@ const OFTEN = { 0: "Never", 1: "Once", 2: "Twice", 3: "3 times" };
 /** Beside a start: how often Orchard may send the work back by itself, and how many runs that can be. */
 export function HowOften({ tries, set, ...what }: { tries: number; set: (tries: number) => void } & Omit<Parameters<typeof triesSay>[0], "tries">) {
   const [open, setOpen] = useState(false);
+  const id = useId();
   return (
-    <Changeable changes="how often it tries again" open={open} setOpen={setOpen} choices={() => (
-      <fieldset>
-        <legend className="mb-1.5 font-semibold">How often may it try again by itself?</legend>
-        <Segmented aria-label="How often may it try again by itself?" options={OFTEN} value={String(tries) as `${keyof typeof OFTEN}`} onValueChange={(next) => set(Number(next))} />
-      </fieldset>
-    )}><Inert text={triesSay({ tries, ...what })} /></Changeable>
+    <>
+      <p className="text-muted-foreground">
+        <Inert text={triesSay({ tries, ...what })} /> · <button type="button" aria-label="Change how often it tries again" className="link touch:min-h-touch" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>Change</button>
+      </p>
+      {open && (
+        <fieldset id={id}>
+          <legend className="mb-1.5 font-semibold">How often may it try again by itself?</legend>
+          <Segmented aria-label="How often may it try again by itself?" options={OFTEN} value={String(tries) as `${keyof typeof OFTEN}`} onValueChange={(next) => set(Number(next))} />
+        </fieldset>
+      )}
+    </>
   );
 }
 

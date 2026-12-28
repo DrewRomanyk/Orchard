@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { needsYou, pick, sidebar, turning, turnIntoTask } from "../browser/orchard.ts";
+import { asksFor, needsYou, pick, pickProject, sidebar, turning, turnIntoTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 /**
@@ -67,7 +67,7 @@ test("the played agents, the Lead and the threads name the models that real ones
   const main = page.getByRole("main");
   const atWork = main.getByRole("table", { name: "Working" });
   await expect(atWork.getByText(/(Opus|Sonnet|GPT-|Gemini) ?\d/).first()).toBeAttached();
-  await expect(atWork.getByText("Default model")).toHaveCount(0);
+  await expect(atWork.getByText(/Default model|cho(ose|oses|se) the model/)).toHaveCount(0);
   await task(page, "ridgeline-web", "Sell day passes to guests");
   await expect(main).toContainText(/GPT-6\.\d/);
   await go("needs-you");
@@ -102,10 +102,10 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await tap(page, "Send");
   await expect(main.getByText("make a task of it")).toBeVisible();
   await turnIntoTask(page);
-  await page.getByRole("combobox", { name: "Project" }).selectOption("ridgeline-web");
+  await pickProject(page, "ridgeline-web");
   await page.getByLabel("What do you want from the Lead?").fill("Make a small first task of it.");
   await turning(page).getByRole("button", { name: "Send", exact: true }).click();
-  await expect(main.getByText("I left you a list with one new task: “Make a small first task of it”.")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "The Lead" }).getByText("I left you a list with one new task: “Make a small first task of it”.")).toBeVisible();
 });
 
 /** Orchard looks at a repository once a minute, and at once before a start of what waits for it. This start names a worker that never was, so it is refused after the look. Orchard takes an answer from the last five seconds, so it can take a second one. What was approved beforehand then starts by itself. */
@@ -187,7 +187,7 @@ test("somebody else's pull request gets a review", async ({ page, start }) => {
   await project(page, "ridgeline-web");
   await pick(page, "Review a pull request");
   await page.getByLabel("Pull request link").fill("https://github.com/ridgeline/web/pull/205");
-  await page.getByRole("radio", { name: /^Codex/ }).check();
+  await asksFor(page, "GPT-6.2 Sol");
   await tap(page, "Review #205 with Codex");
   await expect(main.getByText("It rounds to whole euros, so €15.50 shows as €16")).toBeVisible();
 });

@@ -4,15 +4,19 @@ import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Draft, NewTask, Pack, Project, Task, Workflow } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { plain } from "../text/inert.ts";
+import { Choice, Choices } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { arrive, isUnheard, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
+import { phasesInShort } from "../ui/phases.ts";
+import { ProjectName } from "../ui/project.tsx";
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead, useSending, useUnsure, VoiceContext } from "../ui/use.ts";
 import { ONLY_YOU, tooLong } from "../ui/words.ts";
+import { ProjectChoice } from "./Choices.tsx";
 import { AboutDraft, AsksFirst, ThrowAway, useLeft } from "./Drafts.tsx";
+import { PhasesOfFlow } from "./PhaseCards.tsx";
 import { hintOf, holdsOutcome, withOutcome } from "./taskDraft.ts";
 
 interface Words {
@@ -109,7 +113,7 @@ function Lost({ at, projectId, project }: { at: string; projectId: string; proje
   }, [say, troubles, at]);
   return (
     <p className="note" role="status" tabIndex={-1} ref={box}>
-      The answer got lost, and the draft is gone. Your task was probably created. Look in <a href={href(["projects", projectId])}>{project ? <Inert text={project.name} /> : "the project"}</a>.
+      The answer got lost, and the draft is gone. Your task was probably created. Look in <a href={href(["projects", projectId])}>{project ? <ProjectName of={project} /> : "the project"}</a>.
     </p>
   );
 }
@@ -243,12 +247,7 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
       <fieldset className="whole" disabled={change.busy || unsure}>
       {(here ? projects.length > 1 : begun) && (
         <Field label="Project">
-          {(ids) => (
-            <select {...ids} value={here ? projectId : ""} onChange={(e) => move(e.target.value)}>
-              {!here && <option value="" disabled>Pick a project</option>}
-              {projects.map((p) => <option key={p.id} value={p.id}>{plain(p.name)}</option>)}
-            </select>
-          )}
+          {(ids) => <ProjectChoice {...ids} projects={projects} value={here ? projects.find((one) => one.id === projectId) : undefined} onChange={move} className="border border-input text-foreground touch:min-h-touch" />}
         </Field>
       )}
       <Field label="Title">
@@ -264,21 +263,15 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
       </Field>
       <fieldset>
         <legend>Workflow</legend>
-        <ul className="plain options">
+        <Choices>
           {packs.flatMap((pack) => pack.workflows.map((flow) => (
-            <li key={flow.id}>
-              <label>
-                <input type="radio" name="workflow" checked={chosen?.id === flow.id} onChange={() => set({ ...draft, workflow: flow.id })} />
-                <span>
-                  <b><Inert text={flow.name} /></b>
-                  <small><Inert text={flow.description} /></small>
-                  <small>Phases: <Inert text={flow.phases.map((p) => p.name).join(", then ")} /></small>
-                  <small>Pack: <Inert text={pack.name} />{pack.from !== "orchard" && ", not Orchard’s own"}</small>
-                </span>
-              </label>
-            </li>
+            <Choice key={flow.id} group="workflow" checked={chosen?.id === flow.id} onChoose={() => set({ ...draft, workflow: flow.id })} title={<Inert text={flow.name} />} below={<PhasesOfFlow flow={flow} />}>
+              <span className="block"><Inert text={flow.description} /></span>
+              {chosen?.id !== flow.id && <span className="block">Phases: <Inert text={phasesInShort(flow)} /></span>}
+              <span className="block">Pack: <Inert text={pack.name} />{pack.from !== "orchard" && ", not Orchard’s own"}</span>
+            </Choice>
           )))}
-        </ul>
+        </Choices>
       </fieldset>
       {(chosen || draft.design !== undefined && begun) && (
         <>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AgentStep, LogLine, Run } from "../../src/api/types.ts";
+import type { AgentStep, LeadMark, LogLine, Run } from "../../src/api/types.ts";
 import { chunked, type Chunk } from "../../src/talk/chunks.ts";
 import { patchOf, valueIn } from "../../src/talk/data.ts";
 import { beside, inShort, named, newestFrom, reaches, read, rows, tally, within, type Did, type Spoken } from "../../src/talk/steps.ts";
@@ -13,7 +13,7 @@ const run = (generation: number, more: Partial<Run> = {}): Run => ({ generation,
 const owner = (n: number, minute: number, state = "answered"): Spoken => ({ n, from: "owner", by: "Drew", at: at(minute), text: `Asks ${n}`, state });
 const agent = (n: number, minute: number): Spoken => ({ n, from: "agent", by: "acc", at: at(minute), text: `Says ${n}` });
 /** What stands on the page, in short. */
-const shape = (talk: Spoken[], all: Did[], newest: Run | undefined, live = false) => rows(talk, all, newest, live).map((row) =>
+const shape = (talk: Spoken[], all: Did[], newest: Run | undefined, live = false, marks: LeadMark[] = []) => rows(talk, all, newest, live, marks).map((row) =>
   row.kind === "work" ? `work ${row.all.length}${row.live ? " live" : ""}` : row.kind === "owner" || row.kind === "answer" ? row.message.text : row.kind === "said" ? `said ${row.text}` : row.kind);
 
 test("the lines of one step make one, with all that they said of it", () => {
@@ -91,6 +91,22 @@ test("a problem never folds, at work and afterwards", () => {
   assert.deepEqual(shape([], all, run(1, { endedAt: at(5), ending: "finished" })), ["who", "work 2", "problem", "said Done."]);
   // Also in a run that answers, whose other words fold.
   assert.deepEqual(shape([agent(1, 5)], all, run(1, { endedAt: at(6), ending: "finished" })), ["who", "work 3", "problem", "Says 1"]);
+});
+
+test("a line across the conversation stands where the owner drew it, below what it ended", () => {
+  const mark = (n: number, minute: number, ended?: number): LeadMark => ({ n, at: at(minute), what: "refreshed", ...(ended !== undefined && { ended }) });
+  const talk = [owner(1, 0), agent(2, 3), owner(3, 10)];
+  const { all } = read([line(1, "ran", "ls"), line(5, "problem", "Stops."), line(11, "said", "Again.", undefined, { run: 2 })]);
+  const over = run(2, { endedAt: at(12), ending: "finished" });
+  assert.deepEqual(shape(talk, all.slice(0, 1), over, false, [mark(1, 3)]), ["Asks 1", "who", "work 1", "Says 2", "mark", "Asks 3"], "below the message of the same moment");
+  // What a run still did while it was stopped does not stand in the new conversation, and neither does how it ended.
+  assert.deepEqual(shape(talk, all, over, false, [mark(1, 4, 1)]), ["Asks 1", "who", "work 1", "problem", "Says 2", "mark", "Asks 3", "who", "said Again."]);
+  const stopped = run(1, { endedAt: at(5), ending: "stopped" });
+  assert.deepEqual(shape(talk.slice(0, 2), all.slice(0, 2), stopped, false, [mark(1, 4, 1)]).slice(-2), ["ended", "mark"]);
+  assert.deepEqual(shape(talk.slice(0, 2), all.slice(0, 2), stopped, false, [mark(1, 4, 1), mark(2, 8)]).slice(-3), ["ended", "mark", "mark"]);
+  assert.deepEqual(shape(talk.slice(0, 2), all.slice(0, 2), stopped, false, [mark(1, 4)]).slice(-1), ["ended"], "it was drawn before that run ended");
+  // The one that waits is what the fresh conversation begins with, so the page draws it below.
+  assert.deepEqual(shape([owner(1, 0, "waits")], [], undefined, false, [mark(1, 1)]), ["mark"]);
 });
 
 test("the newest five steps are in sight, and one alone is not worth a fold", () => {

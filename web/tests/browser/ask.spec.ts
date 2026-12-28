@@ -1,12 +1,11 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, expect, pickProject, projectChoice, takes, test, type Orchard } from "./orchard.ts";
 
 // A new task is one prompt to the Lead of its project.
 
 const PACK = "/api/projects/prj-pack/lead/messages";
 const phone = () => test.info().project.name === "phone";
 const wish = (page: Page) => page.getByLabel("What should be done?");
-const project = (page: Page) => page.getByLabel("Project", { exact: true });
 const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
 const sentTo = (orchard: Orchard, path: string) => orchard.sent().filter((one) => one.path === path).map(({ body }) => body);
 /** The Lead's conversation, beside the project or in its place. */
@@ -27,7 +26,7 @@ test("a new task that is asked for while the page still loads begins in the proj
   await expect(wish(page)).toHaveCount(0);
   come();
   await expect(wish(page)).toBeFocused();
-  await expect(project(page)).toHaveValue("prj-pack");
+  await expect(projectChoice(page)).toHaveAccessibleName("Project: Engineering pack");
 
   hold();
   await page.goto(`${orchard.url}?again#/tasks/t-council`);
@@ -43,12 +42,12 @@ test("a new task is one prompt, and after it one sees the Lead at work on it", a
   await expect(page.locator("h1")).toHaveText("Say when a council is worth it");
   await page.keyboard.press("Alt+KeyN");
   await expect(wish(page)).toBeFocused();
-  await expect(project(page)).toHaveValue("prj-pack");
+  await expect(projectChoice(page)).toHaveAccessibleName("Project: Engineering pack");
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.type("Say in one line when a council is worth it");
   // What it costs is known, so it does not stand in the way.
   await expect(page.getByText(/^Paid by/)).toHaveCount(0);
-  await page.getByRole("button", { name: /^Claude Code, / }).click();
+  await page.getByRole("button", { name: /^Who answers: Claude Code/ }).click();
   await expect(page.getByRole("dialog").getByText(/^Paid by: Your Claude plan/)).toBeVisible();
   await audit(page);
   await page.keyboard.press("Escape");
@@ -65,10 +64,9 @@ test("a new task is one prompt, and after it one sees the Lead at work on it", a
 test("what is written stays for whichever project one picks", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");
-  await project(page).focus();
-  await project(page).selectOption({ label: "Orchard" });
+  await pickProject(page, "Orchard");
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\/new$/);
-  await expect(project(page)).toBeFocused();
+  await expect(projectChoice(page)).toBeFocused();
   await expect(wish(page)).toHaveValue("Ring only by day");
   await send(page).click();
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=/);
@@ -100,7 +98,7 @@ test("a project without a Lead gets one right there, and what was written is sti
   await wish(page).fill("Ring only by day");
   await expect(page.getByRole("heading", { name: "Engineering pack has no Lead yet" })).toBeVisible();
   await expect(send(page)).toHaveCount(0);
-  await page.getByRole("radio", { name: /^Codex/ }).check();
+  await takes(page, /^Codex/);
   await audit(page);
   await page.getByRole("button", { name: "Make it the Lead" }).click();
   await expect(wish(page)).toBeFocused();
@@ -116,7 +114,7 @@ test("until the end of a tap is known, the prompt stays with its project and doe
   orchard.mock.loseAnswers = orchard.mock.loseNews = true;
   await send(page).click();
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
-  await expect(project(page)).toBeDisabled();
+  await expect(projectChoice(page)).toBeDisabled();
   // Reading the conversation again would tell.
   const { leadTalk } = orchard.mock.world;
   const arrived = leadTalk.get("prj-pack")!;
@@ -153,7 +151,7 @@ test("a tap whose end nobody knows belongs to its project, also once that has no
   delete orchard.mock.project("prj-pack").lead;
   orchard.mock.changed([], ["prj-pack"]);
   await expect(page.getByRole("heading", { name: "Engineering pack has no Lead yet" })).toBeVisible();
-  await project(page).selectOption("prj-orchard");
+  await pickProject(page, "Orchard");
   await expect(wish(page)).toBeEnabled();
   await expect(wish(page)).toHaveValue("Ring only by day");
   await expect(page.getByText("It is not known whether this arrived.")).toHaveCount(0);

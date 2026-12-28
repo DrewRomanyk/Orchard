@@ -1,78 +1,49 @@
-import { useState, type ReactNode } from "react";
-import type { Account, Asks, Run } from "../api/types.ts";
-import { Button } from "../components/button.tsx";
-import { Choice, Choices } from "../components/choice.tsx";
+import type { ReactNode } from "react";
+import type { Account, Agent, Asks, Run } from "../api/types.ts";
 import type { Payer } from "../talk/Composer.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Facts } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
-import { focusOn } from "../ui/use.ts";
-import { AskAgain } from "./AskAgain.tsx";
-import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
-import { accountsChanged, notReady, terms } from "./facts.ts";
+import { type Choosing, sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
+import { accountsChanged, terms } from "./facts.ts";
 
 /** What the last run was asked for, so that the next one is asked for the same. */
 export type Before = Pick<Run, "accountId"> & { asks?: Asks | undefined };
 
+export interface Paying { payer: Payer; choosing: Choosing; /** Who answers next, with what they are asked for. */ agent: Agent | undefined }
+
 /**
- * The account that a tap in a thread starts an agent on. The owner can choose another one each time. `picked` is what they
- * chose, and `reader` the account of the agent at work, which gets the words whatever is chosen.
+ * The account that a tap in a thread starts an agent on. The owner can choose another one each time. `told` is what
+ * nobody knows the end of, and `reader` the account of the agent at work, which gets the words whatever is chosen.
  */
-export function usePayer({ about, accounts, picked, before, reader }: {
-  about: string; accounts: Account[] | undefined; picked: string | undefined; before: Before | undefined; reader?: string | undefined;
-}) {
-  const choosing = useAsks(about, (id) => (before?.accountId === id ? before.asks : undefined));
-  const chosen = picked ?? before?.accountId;
-  const account = accounts?.find((one) => one.id === (reader ?? chosen));
-  const asking = choosing.of(account?.id);
+export function usePayer({ about, accounts, before, reader, told }: {
+  about: string; accounts: Account[] | undefined; before: Before | undefined; reader?: string | undefined; told?: { accountId: string; asks?: Asks } | undefined;
+}): Paying {
+  const plain = ({ accountId, asks }: Before): Agent => ({ accountId, ...sentAsks({ asks }) });
+  const choosing = useChosen(about, before && plain(before));
+  const picked = told ? told.accountId : choosing.picked ? choosing.agent?.accountId : undefined;
+  const agent = told ? plain(told) : reader === undefined ? choosing.agent : before?.accountId === reader ? plain(before) : { accountId: reader };
+  const takes = useTakes(agent, accounts);
+  const account = accounts?.find((one) => one.id === agent?.accountId);
   /** Who gets the words. While an agent is at work it is that one, and once it ends it is the one that the owner chose. */
   const gets = (facts: Payer["facts"]) => facts.reader ?? picked ?? facts.last;
   const payer: Payer = {
     account,
-    facts: { accounts: accounts?.map(terms) ?? [], ...(before && { last: before.accountId }), ...(reader !== undefined && { reader }) },
+    facts: { accounts: accounts?.map(terms) ?? [], ...(before && { last: before.accountId }), ...(reader !== undefined && { reader }), ...(takes && { takes }) },
     changed: (was, now, starts) =>
       (gets(now) !== gets(was) ? starts ? "which account the agent starts on" : "which account the agent at work is on"
-        : starts ? accountsChanged(was.accounts, now.accounts, gets(now) ?? "") : undefined),
+        : starts ? takesChanged(was.takes, now.takes) ?? accountsChanged(was.accounts, now.accounts, gets(now) ?? "") : undefined),
     of: (was) => was.accounts.find(({ id }) => id === gets(was)),
-    off: account?.budget === "spent" ? "This account’s budget is used up." : notNamed(asking),
-    more: sentAsks(asking),
+    off: account?.budget === "spent" ? "This account’s budget is used up." : undefined,
+    more: (was) => sentAsks(was.takes),
   };
-  return { payer, chosen, choosing, asking };
+  return { payer, choosing, agent };
 }
 
-/** Who pays, what the agent can do as the owner, and the way to choose another account, model or effort. */
-export function Pays({ group, accounts, payer: { payer, chosen, choosing, asking }, pick }: {
-  group: string; accounts: Account[] | undefined; payer: ReturnType<typeof usePayer>; pick: (account: string) => void;
-}) {
-  const { account } = payer;
-  const [open, setOpen] = useState(false);
-  const list = `accounts ${group}`;
-  if (!accounts) return <p className="text-muted-foreground">The accounts have not loaded.</p>;
-  if (!accounts.length) return <p>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>.</p>;
-  return (
-    <>
-      {account && <Facts rows={[
-        ["Starts", <>An agent on <Inert text={account.name} /></>],
-        ["Who pays", <Inert text={account.pays} />],
-        // One of a plugin says it in full size.
-        ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />] as [string, ReactNode]] : []),
-      ]} />}
-      {open || !account ? (
-        <fieldset>
-          <legend id={list} tabIndex={-1} className="font-semibold">Which account?</legend>
-          <Choices>
-            {accounts.map((one) => (
-              <Choice key={one.id} group={`account ${group}`} checked={one.id === chosen} disabled={notReady(one) !== undefined} onChoose={() => { setOpen(true); pick(one.id); }} title={<Inert text={one.name} />}>
-                {one.available && "Who pays: "}<Inert text={one.available ? one.pays : one.why ?? "Not available"} />
-              </Choice>
-            ))}
-          </Choices>
-          {accounts.filter((one) => one.id !== account?.id).map((one) => <AskAgain key={one.id} account={one} useful={Boolean(one.asking) && !one.needsRestart} />)}
-        </fieldset>
-      ) : accounts.length > 1 && (
-        <Button variant="outline" size="sm" onClick={() => { setOpen(true); focusOn(list); }}>Choose another account</Button>
-      )}
-      {account && <ChooseAsks group={group} account={account} asking={asking} onAsk={(next) => choosing.ask(account.id, next)} />}
-    </>
-  );
-}
+/** Who pays and what the agent can do as the owner. */
+export const Pays = ({ account }: { account: Account }) => (
+  <Facts rows={[
+    ["Who pays", <Inert text={account.pays} />],
+    // One of a plugin says it in full size.
+    ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />] as [string, ReactNode]] : []),
+  ]} />
+);

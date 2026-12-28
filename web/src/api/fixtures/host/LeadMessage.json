@@ -3,10 +3,39 @@
     "at": "2026-12-21T22:20:00Z",
     "by": "codex",
     "from": "lead",
+    "marks": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "n": 3,
+        "what": "refreshed"
+      },
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "ended": 2,
+        "n": 3,
+        "now": {
+          "accountId": "codex",
+          "asks": {
+            "effort": "high",
+            "model": "big"
+          }
+        },
+        "was": {
+          "accountId": "codex"
+        },
+        "what": "changed"
+      }
+    ],
     "n": 2,
     "text": "What is left?"
   },
   {
+    "about": {
+      "id": "q-1",
+      "kind": "question",
+      "says": "Question: Ring louder?",
+      "taskId": "t-1"
+    },
     "at": "2026-12-21T22:20:00Z",
     "by": "Drew",
     "from": "owner",
@@ -14,6 +43,29 @@
       "initiativeId": "i-1",
       "name": "Quiet nights"
     },
+    "marks": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "n": 3,
+        "what": "refreshed"
+      },
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "ended": 2,
+        "n": 3,
+        "now": {
+          "accountId": "codex",
+          "asks": {
+            "effort": "high",
+            "model": "big"
+          }
+        },
+        "was": {
+          "accountId": "codex"
+        },
+        "what": "changed"
+      }
+    ],
     "n": 2,
     "state": "waits",
     "text": "What is left?",
@@ -24,6 +76,12 @@
     }
   },
   {
+    "about": {
+      "id": "q-1",
+      "kind": "question",
+      "says": "Question: Ring louder?",
+      "taskId": "t-1"
+    },
     "at": "2026-12-21T22:20:00Z",
     "by": "Drew",
     "from": "owner",
@@ -31,6 +89,29 @@
       "initiativeId": "i-1",
       "name": "Quiet nights"
     },
+    "marks": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "n": 3,
+        "what": "refreshed"
+      },
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "ended": 2,
+        "n": 3,
+        "now": {
+          "accountId": "codex",
+          "asks": {
+            "effort": "high",
+            "model": "big"
+          }
+        },
+        "was": {
+          "accountId": "codex"
+        },
+        "what": "changed"
+      }
+    ],
     "n": 2,
     "state": "with_lead",
     "text": "What is left?",
@@ -41,6 +122,12 @@
     }
   },
   {
+    "about": {
+      "id": "q-1",
+      "kind": "question",
+      "says": "Question: Ring louder?",
+      "taskId": "t-1"
+    },
     "at": "2026-12-21T22:20:00Z",
     "by": "Drew",
     "from": "owner",
@@ -48,6 +135,29 @@
       "initiativeId": "i-1",
       "name": "Quiet nights"
     },
+    "marks": [
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "n": 3,
+        "what": "refreshed"
+      },
+      {
+        "at": "2026-12-21T22:20:00Z",
+        "ended": 2,
+        "n": 3,
+        "now": {
+          "accountId": "codex",
+          "asks": {
+            "effort": "high",
+            "model": "big"
+          }
+        },
+        "was": {
+          "accountId": "codex"
+        },
+        "what": "changed"
+      }
+    ],
     "n": 2,
     "state": "answered",
     "text": "What is left?",

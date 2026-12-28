@@ -33,6 +33,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/tasks NewTask → Task
  * POST   /api/projects/:id/reviews StartReview → Task  Makes the task for the pull request that was read last, approves its design and starts it
  * POST   /api/projects/:id/settings ChangeProject → Project
+ * POST   /api/projects/:id/identity SetIdentity → Project  How it looks, and the key of its tasks. The old key still finds them
  * POST   /api/projects/:id/priority SetPriority → Project  Starts nothing, like the next two
  * POST   /api/projects/:id/upstream SetUpstream → Project
  * GET    /api/projects/:id/pause           Pausing     What a tap on one of the next two would be about now
@@ -59,6 +60,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/previews/stop {previewId} → Preview[]
  * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
+ * GET    /api/task-names/:id               FoundTask   By a name such as `RGW-14`, also with a key that its project had before
  * GET    /api/tasks/:id/review-text        ReviewText  For the owner to copy from an accepted review. Asks nobody and sends nothing
  * GET    /api/tasks/:id/pull-request       PullRequest  What would be sent. Asks GitHub, and sends nothing
  * GET    /api/initiatives                  InitiativeSummary[], oldest first
@@ -113,6 +115,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/lead/log/:n     AgentStep
  * GET    /api/projects/:id/lead/notes      Changes
  * GET    /api/projects/:id/lead/messages?before=n LeadMessage[]   The newest 100, or the 100 before message n, oldest first. See below.
+ * POST   /api/projects/:id/lead/refresh RefreshLead → LeadMessage[]  The Lead begins anew. Starts nothing
  * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work
  * GET    /api/projects/:id/proposals      Proposal[]   The Lead's open lists of new tasks, one for each message, and the last decided ones
  * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks, or none
@@ -124,6 +127,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/accounts/:id/at-work         RunsNow[]   On an account of a plugin: who ends with the next one
  * POST   /api/accounts/:id/take-back TakeBackYes → Account   Nothing starts on it before the owner confirms it again
  * POST   /api/accounts/:id/risk AcceptRisk → Account   A run on it may end without a proof, or no longer
+ * GET    /api/favorites                  Favorite[]  The models that the owner marked, in that order
+ * POST   /api/accounts/:id/favorite SetFavorite → Favorite[]  Marks a model or takes the mark away. It permits nothing
  * POST   /api/accounts/:id/budget SetBudget → Account
  * POST   /api/accounts/:id/starts SetStarts → Account   Only one that is paid by use
  * POST   /api/accounts/:id/ask   AskTool → ToolAnswer  Asks the tool now. Takes up to half a minute.
