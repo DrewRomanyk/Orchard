@@ -73,6 +73,14 @@ pub struct Look {
     upstream: Option<UpstreamView>,
 }
 
+/// What was merged before this is in the commits that a look compared. A look that failed later takes
+/// nothing of that back.
+pub struct Searched {
+    until: Instant,
+    base: String,
+    upstream: Option<UpstreamView>,
+}
+
 /// One try to start something of a task.
 pub(super) struct Attempt {
     of: (String, StartedBy),
@@ -341,6 +349,17 @@ impl Orchard {
         same.then_some(look.done)
     }
 
+    /// Whether the branch was read and searched since GitHub said that this one is merged. After a
+    /// start nobody knows when that was, but it was before.
+    pub(super) fn was_searched_for(&self, sending: &str, project: &ProjectView) -> bool {
+        let since = lock(&self.merged_since).get(sending).copied();
+        let since = since.map(Instant::from_std);
+        lock(&self.searched).get(&project.id).is_some_and(|one| {
+            let same = one.base == project.base && one.upstream == project.upstream;
+            same && since.is_none_or(|since| one.until >= since)
+        })
+    }
+
     /// What each phase that can get another worker would start without, by phase.
     pub(super) async fn all_without(
         &self,
@@ -475,7 +494,20 @@ impl Orchard {
             return;
         };
         let began = Instant::now();
+        // What the copy has of the other branch is as old as its last reading that worked.
+        let until = match project.upstream {
+            None => Some(began),
+            Some(_) => self.asked(project).read_began.map(Instant::from_std),
+        };
         let worked = self.look(project, &mut looked).await.is_ok();
+        if let Some(until) = until.filter(|_| worked) {
+            let searched = Searched {
+                until,
+                base: project.base.clone(),
+                upstream: project.upstream.clone(),
+            };
+            lock(&self.searched).insert(project.id.clone(), searched);
+        }
         if !worked {
             *looked = Looked::default();
             let source = Source::Repository;

@@ -623,12 +623,23 @@ export class Mock {
     const rests = { section: "waiting", kind: "waiting", detail: "It is accepted and not merged, and nobody works on it." } as const;
     if (phaseDetails.some(({ delivery }) => delivery?.state === "failed") || wish?.state === "asks") return undefined;
     if (sent) {
-      if (sent.state === "half" ? sent.letBe : sent.stands === "closed") return rests;
-      return sent.state === "opened" && sent.stands === "open" && sent.resultId !== this.#delivered(task) ? opens("What you accepted last is not in its pull request yet.") : undefined;
+      const newest = sent.resultId === this.#delivered(task);
+      if (sent.state !== "opened" && !(sent.state === "half" && sent.letBe)) return undefined;
+      if (sent.stands === "open") return newest ? undefined : opens("What you accepted last is not in its pull request yet.");
+      if (newest && sent.stands === "merged" && !this.#saidNotMerged(task)) {
+        return !this.looked ? undefined : { section: "needs_you", kind: "to_settle", detail: `#${sent.number} was merged at GitHub, but Orchard does not find this work in ${sent.base}. Say whether it is in.` };
+      }
     }
-    if ([...this.artifacts.all.values()].some(({ kindId, links }) => kindId === "orchard/pull-request" && links.some(({ taskId }) => taskId === task.id))) return undefined;
+    const isOpen = ({ id, kindId, fields, links }: Pick<T.Artifact, "id" | "kindId" | "fields" | "links">) => kindId === "orchard/pull-request" && id !== sent?.artifactId
+      && fields.some(({ name, value }) => name === "state" && value === "open") && links.some(({ taskId, confirmed }) => taskId === task.id && confirmed);
+    if ([...this.artifacts.all.values()].some(isOpen)) return undefined;
+    if (sent && (sent.state === "half" || sent.resultId === this.#delivered(task))) return rests;
     return saidNo || !this.project(task.projectId).upstream ? rests : opens(`It is accepted${withoutOf(phaseDetails)}. Its pull request waits for you to open it.`);
   }
+
+  /** Whether Orchard looked for the work in the base branch since GitHub said that it is merged. */
+  looked = true;
+  #saidNotMerged = (task: T.Task) => task.plan.words.findLast(({ by, point, resultId }) => by === "owner" && point === "merged" && resultId === this.#delivered(task))?.reached === false;
 
   /** As `needs` in the Host's `show.rs`: what a paused project would ask is only counted. */
   #inbox(): T.Inbox {
