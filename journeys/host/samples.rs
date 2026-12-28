@@ -1675,7 +1675,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ActOnArtifact",
             json!({"requestId": "1", "action": "set_percent", "input": [{"name": "percent", "value": 25}],
-            "version": "9c1d", "reading": 3, "shown": "f1", "proposal": "action-1", "againOf": "action-0"}),
+            "version": "9c1d", "reading": 3, "shown": "f1", "proposal": "action-1", "againOf": "action-0", "retryOf": "action-2"}),
         ),
         (
             "SetRule",

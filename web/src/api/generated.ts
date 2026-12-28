@@ -194,6 +194,8 @@ export type ActOnArtifact = {
   proposal?: string,
   /** An unsure one that is tried again, or a request without an answer. The question has to name the risk of doing it twice. */
   againOf?: string,
+  /** The unsuccessful action whose text was brought back for a new attempt. */
+  retryOf?: string,
 };
 
 /** Who wanted an action. `kind` is a proposal of the kind in a moment, such as an accepted result. */
