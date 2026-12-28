@@ -20,11 +20,11 @@ export const CHANGED = 0, NEAREST = 1, ALWAYS = 2, GUARD = 3;
 /** Seconds for a test that nobody has timed here yet, for a whole step, for one of the plugins, and for the Host that a step has to build first. They are what Athena took on 2026-12-28, and for the plugins what the server did. */
 export const UNTIMED = { rust: 3, browser: 1.5, host: 9, step: 45, plugin: 115, build: 190 };
 
-/** Which of these fit into so many seconds: by rank, and in their order within one. A smaller one behind can fit where a larger one did not. */
-export function fitting(some, seconds) {
+/** Which of these fit into so many seconds: by rank, and in their order within one. A smaller one behind can fit where a larger one did not. Those that `always` names fit anyway, and the others get what they leave. */
+export function fitting(some, seconds, always = () => false) {
   const fits = new Set();
   for (const one of some.toSorted((a, b) => a.rank - b.rank)) {
-    if (one.seconds > seconds) continue;
+    if (one.seconds > seconds && !always(one)) continue;
     seconds -= one.seconds;
     fits.add(one);
   }
