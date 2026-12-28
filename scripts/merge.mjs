@@ -14,7 +14,8 @@
 //
 // Of a strict change, see strict.mjs, the first one begins with "Strict review", and the second can add areas and take none away. A review
 // still counts if after its commit only next was merged in, without a conflict. Any other last words than "nothing open" stop the merge,
-// until the same reader says "nothing open" of that commit or a later one.
+// until the same reader says "nothing open" of that commit or a later one. So does every other comment of somebody who may write here,
+// because it may say no in words that no script knows. One that says nothing against the merge begins with "Answer".
 //
 // It judges by the scripts of next, so run it in a copy that stands there. docs/decisions/005-join.md has the reasons.
 import { execFileSync, spawn } from "node:child_process";
@@ -96,24 +97,23 @@ const sayRed = red => `next is red for ${red.minutes} minutes, since ${short(red
 const FIRST = /^(strict )?review at ([0-9a-f]{40}) by ([^:]+): *(.+?)[ .]*$/i;
 /** All that was said at a pull request by those who may write to the repository, the oldest first. Nobody else can say yes. */
 const saidAt = ({ comments, reviews }) => [...comments, ...reviews].filter(one => ["OWNER", "MEMBER", "COLLABORATOR"].includes(one.authorAssociation))
-  .map(one => ({ ...one, at: Date.parse(one.createdAt ?? one.submittedAt), body: one.body.replaceAll("\r", "").trim() })).toSorted((a, b) => a.at - b.at);
+  .map(one => ({ ...one, at: Date.parse(one.createdAt ?? one.submittedAt), body: one.body.replaceAll("\r", "").replace(/^(\s*\n)+/, "").trimEnd() })).toSorted((a, b) => a.at - b.at);
 const asReview = (line, body) => {
   const [, kind, commit, by, found] = FIRST.exec(line) ?? [];
   return commit && { isStrict: Boolean(kind), commit: commit.toLowerCase(), by: by.trim(), isGood: found.toLowerCase() === "nothing open", found, body };
 };
-/** What stands for a review to whoever reads it: the word at the beginning, or a commit soon after it. */
-const LOOKS = /^(?!answer\b)(\S+ ){0,3}(re-?)?review(ed)? (at|of) [0-9a-f]{7,40}\b/i, BEGINS = /^(strict )?review\b/i;
 /**
- * The reviews among them. A yes has to be the first line, and a no counts wherever it stands. What looks like a review and
- * is none that anybody can read has no `commit`. What somebody quotes was said elsewhere, and what they dismissed at GitHub is none.
+ * The reviews among them. A yes has to be the first line, and a no counts wherever it stands. Whatever else somebody wrote may be a no
+ * in other words, so it has no `commit`, unless it begins with "Answer", or as this script does. No list of words can tell which is one. What
+ * somebody quotes was said elsewhere, and what they dismissed at GitHub is none.
  */
 const reviewsIn = pull => saidAt(pull).filter(one => one.state !== "DISMISSED").flatMap(({ body }) => {
-  const own = body.split("\n").filter(line => !/^\s*>/.test(line)), text = own.join("\n");
-  const lines = own.map(line => line.replaceAll(/[*_`]+/g, "").replace(/^[^\p{L}\p{N}]+/u, "").trim()).filter(Boolean), [first = "", ...others] = lines, begins = asReview(first, text);
+  const own = body.split("\n").filter(line => !/^\s*>/.test(line)), text = own.join("\n"), raw = own.filter(line => line.trim());
+  const [first = "", ...others] = raw.map(line => line.replaceAll(/[*_`]+/g, "").replace(/^[^\p{L}\p{N}]+/u, "").trim()).filter(Boolean), begins = asReview(first, text);
   const no = others.map(line => asReview(line, text)).filter(one => one && !one.isGood);
-  if (begins) return [begins, ...no];
-  const unread = BEGINS.test(first) ? first : lines.find(line => LOOKS.test(line) && !no.some(one => line.includes(one.commit)));
-  return [...no, ...(unread ? [{ line: unread }] : [])];
+  if (begins && !(begins.isGood && /^(\s*(```|~~~)| {4}|\t)/.test(raw[0]))) return [begins, ...no];
+  if (no.length > 0) return no;
+  return raw.length > 0 && !/^(answer(s|ed)?|next is red for)\b/i.test(first) ? [{ line: first || raw[0] }] : [];
 });
 /** Those with something open that nobody took back: only the same reader does, of the same commit or a later one, and as strictly. */
 const openIn = (reviews, head) => reviews.filter((bad, at) => !bad.isGood && !reviews.slice(at + 1).some(one => one.isGood && one.by.toLowerCase() === bad.by.toLowerCase() && (one.isStrict || !bad.isStrict)
@@ -156,7 +156,7 @@ function merge(number, flag, how) {
   const { areas, guarded } = strictnessOf(pull), missing = guarded.filter(one => !coveredBy(statuses).includes(one));
   if (missing.length > 0) refuse(`#${number} is strict, and its check did not run all that guards ${and(missing)}. Put the line "Strict: ${guarded.join(", ")}" into its text, then take the label "check" off and put it on again. A branch that is older than this rule takes in next first.`);
   const reviews = reviewsIn(pull), unread = reviews.find(one => !one.commit), known = reviews.filter(one => one.commit), [open] = openIn(known, head);
-  if (unread) refuse(`#${number} has a review that nobody can read, so it may say no: "${unread.line.slice(0, 100)}". Whoever wrote it writes it as the top of merge.mjs says, or deletes it.`);
+  if (unread) refuse(`#${number} has a comment that is no review a script can read, so it may say no: "${unread.line.slice(0, 100)}". Whoever wrote it writes it as the top of merge.mjs says, or begins it with "Answer" if it says nothing against the merge.`);
   const no = [...new Map(pull.reviews.filter(one => ["APPROVED", "CHANGES_REQUESTED"].includes(one.state)).toSorted((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt)).map(one => [one.author?.login, one])).values()].find(one => one.state === "CHANGES_REQUESTED");
   if (no) refuse(`${no.author?.login} asked for changes of #${number} at GitHub. Only they take that back, or somebody dismisses it there.`);
   if (open) refuse(`A review of #${number} by ${open.by} does not say "nothing open": ${open.found}. The same reader has to say that of ${short(open.commit)} or a later commit.`);

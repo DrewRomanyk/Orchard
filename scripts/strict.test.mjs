@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { AREAS, areasOf, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
+import { AREAS, areasOf, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, isOrdinary, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const of = (file, { decides = true, testsGone = 0 } = {}) => areasOf([{ file, decides, testsGone }]).join(",");
@@ -17,14 +17,25 @@ test("the files that hold the rules make a change strict, by what they decide", 
   for (const [file, is] of [
     ["crates/store/src/schema.sql", "data"], ["crates/store/src/host.sql", "data"], ["crates/store/src/lib.rs", "data"], ["crates/host/src/orchard/go_back.rs", "data"], ["crates/host/src/data.rs", "data"],
     ["crates/host/src/guard.rs", "rights"], ["crates/host/src/server.rs", "rights"], ["crates/host/src/panel.rs", "rights"], ["crates/host/src/tools.rs", "rights"], ["crates/host/src/orchard/who_may.rs", "rights"], ["crates/store/src/action_rules.rs", "rights"], ["crates/core/src/may_create.rs", "rights"],
-    ["web/src/ui/parts.tsx", "rights"], ["web/src/ui/moved.ts", "rights"], ["scripts/strict.mjs", "rights"], ["scripts/merge.mjs", "rights"], [".github/workflows/check.yml", "rights"],
+    ["web/src/ui/parts.tsx", "rights"], ["web/src/ui/moved.ts", "rights"], ["scripts/strict.mjs", "rights"], ["scripts/strict.test.mjs", "rights"], ["scripts/merge.mjs", "rights"], [".github/workflows/check.yml", "rights"],
     ["crates/host/src/orchard/runs.rs", "start"], ["crates/host/src/orchard/held_room.rs", "start"], ["crates/runner/src/sandbox/mac.rs", "start"], ["contracts/runner/plan.json", "start"], ["runners/t3-code/t3.mjs", "start"],
     ["crates/core/src/lib.rs", "start"], ["crates/core/src/handoff.rs", "start"], ["crates/core/src/phase.rs", "rights,start"], ["crates/core/src/question.rs", "rights"], ["crates/store/src/commands.rs", "rights"], ["crates/store/src/tasks.rs", "rights"], ["crates/store/src/results.rs", "rights"], ["crates/store/src/projects.rs", "rights,start"],
     ["crates/store/src/sendings.rs", "rights"], ["crates/store/src/lead_accepts.rs", "rights"], ["crates/host/src/orchard/sending.rs", "rights"], ["crates/host/src/orchard/reviews.rs", "rights"], ["crates/host/src/orchard/show.rs", "rights"], ["crates/host/src/schema.rs", "rights"], ["crates/host/src/run_file.rs", "rights"], ["contracts/worker-tools/finish.schema.json", "rights"],
     ["crates/host/src/worker.rs", "start"], ["crates/host/src/orchard/worker.rs", "start"], ["runners/t3-code/plugin.json", "start"], ["scripts/check.mjs", "rights"], ["scripts/quick.mjs", "rights"], ["scripts/what-ran.mjs", "rights"], ...["budget", "chance", "check-repo", "nearest", "rust-files", "rust-tests", "what-to-check"].map(name => [`scripts/${name}.mjs`, "rights"]), ["contracts/reader/read_plan.schema.json", "rights"], ["contracts/request-help/input.schema.json", "rights"], ["contracts/proposal/tasks.schema.json", "rights"], ["contracts/submit-feedback/input.schema.json", "rights"], ["contracts/pack/pack.schema.json", ""],
     ["crates/host/src/orchard/checks.rs", "start"], ["crates/host/src/orchard/accounts.rs", "start"], ["crates/host/src/orchard/owner.rs", "rights,start"], ["crates/host/src/owner.rs", "rights"], ["scripts/github/checks.mjs", "rights"], ["scripts/github/before-job.sh", "rights"],
-    ["crates/runner/src/git/publish.rs", ""], ["crates/runner/src/adapter/models.rs", ""], ["crates/store/src/home.rs", ""], ["crates/host/src/orchard/brief.rs", ""], ["crates/host/demo/story.json", ""], ["web/src/screens/Home.tsx", ""], ["scripts/tidy.mjs", ""], ["scripts/lane.mjs", ""], ["docs/handoff.md", ""], ["contracts/runner/README.md", ""],
+    ["crates/runner/src/git/publish.rs", "rights"], ["crates/runner/src/git/command.rs", "rights,start"], ["crates/host/src/orchard/threads.rs", "rights,start"], ["crates/store/src/threads.rs", "rights,start"], ["crates/host/src/orchard/previews.rs", "start"], ["crates/host/src/orchard/previews/linux.rs", "start"], ["crates/host/src/orchard/merges.rs", "rights,start"], ["crates/host/src/orchard/mod.rs", "rights,start"],
+    ["crates/store/src/requests.rs", "rights"], ["crates/store/src/proposals.rs", "rights,start"], ["crates/store/src/artifact_actions.rs", "rights"], ["crates/store/src/drafts.rs", "rights"], ["crates/store/src/host.rs", "rights,start"], ["crates/host/src/orchard/upstream.rs", "rights"], ["crates/host/src/orchard/brief.rs", "rights"], ["crates/store/src/read.rs", "rights"], ["crates/store/src/archives.rs", "data,rights"], ["crates/packs/src/kind.rs", "rights"], ["crates/packs/src/runner.rs", "rights,start"],
+    ["web/src/ui/shown.ts", "rights"], ["web/playwright.config.ts", "rights"], ["web/playwright.panel.config.ts", "rights"], ["web/vite.config.ts", ""], ["scripts/on-a-mac.mjs", "rights"], ["scripts/lane.mjs", "rights"], ["scripts/repeat.mjs", "rights"], ["kinds/deployment/kind.json", "rights"], ["kinds/deployment/look.mjs", "rights"], ["kinds/pull-request/act.mjs", "rights"], ["kinds/flag-file/main.py", "rights"], ["kinds/new/main.mjs", "rights"], ["kinds/jira-ticket/check.mjs", ""], ["kinds/jira-ticket/stand-in.mjs", ""], ["kinds/jira-ticket/panel.html", ""], ["kinds/jira-ticket/cases/a.json", ""], ["extensions/new/main.mjs", "rights"],
+    ["web/src/ui/deciding.tsx", "rights"], ["web/src/ui/panel.ts", "rights"], ["web/src/screens/Panel.tsx", "rights"], ["web/src/components/dropdown-menu.tsx", "rights"], ["web/package.json", "rights"], ...["check.mjs", "try-panel.ts", "typecheck.mjs", "offline.mjs"].map(name => [`web/scripts/${name}`, "rights"]), ["web/scripts/look.ts", ""], ["Cargo.toml", "start"], ["Cargo.lock", ""],
+    ["crates/core/src/initiative.rs", "rights"], ["crates/core/src/document.rs", "rights"], ["crates/host/src/orchard/fault.rs", "start"], ["extensions/run-checks/guard.mjs", "rights"],
+    ["crates/runner/src/adapter/models.rs", "start"], ["crates/runner/src/adapter/left.rs", ""], ["crates/store/src/favorites.rs", ""], ["crates/host/src/types/page.rs", ""], ["crates/host/src/orchard/demo/story.rs", ""], ["crates/host/demo/story.json", ""], ["web/src/screens/Home.tsx", ""], ["scripts/tidy.mjs", ""], ["scripts/near.mjs", ""], ["scripts/tidy.test.mjs", ""], ["scripts/github/checks.test.mjs", ""], ["scripts/github/runner.sh", "rights"], ["scripts/chance-issues.mjs", "rights"], ["scripts/runner_rules.py", "rights"], ["scripts/new.mjs", "rights"], ["scripts/check", "rights"], ["docs/handoff.md", ""], ["contracts/runner/README.md", ""],
   ]) assert.equal(of(file), is, file);
+});
+
+test("whatever of the page holds a stranger's page or a tap back is strict", () => {
+  const files = execFileSync("git", ["ls-files", "web/src/*.ts", "web/src/*.tsx"], { cwd: root, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(root, file)) && of(file) === "");
+  assert(files.length > 50);
+  assert.deepEqual(files.filter(file => /contentWindow|\bsandbox=|srcDoc|Off until you have read|\bmoved\(\)|tap\.inside/.test(readFileSync(join(root, file), "utf8"))), []);
 });
 
 test("a file in crates/ that nobody gave a place counts as all areas", () => {
@@ -42,6 +53,15 @@ test("each file of crates/ that is there has its place, and each name in the tab
       assert(["", ".rs"].some(end => existsSync(join(root, `crates/${crate}/src/${name}${end}`))), `${crate} ${name}`);
     }
   }
+});
+
+test("a file that counts as ordinary has none of the words of a decision", () => {
+  const WORDS = /\boutdated\(|Refusal::Outdated|\b(may|same)_\w+\(|\bsame_(person|repository|earlier)\b|\bself\.launch\(|\b(Network|Sandbox|Access)::|\bhooksPath\b|\btoken_hash\b|\bis_over\b/;
+  /** Why it stands there all the same. */
+  const all_the_same = { "crates/host/src/desk.rs": "the names of what the desk does, with no body", "crates/host/src/types/page.rs": "whether a test may write the types of the page" };
+  const files = execFileSync("git", ["ls-files", "crates/*/src/*.rs"], { cwd: root, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(root, file)) && isOrdinary(file) && !file.endsWith("/tests.rs"));
+  assert(files.length > 5);
+  assert.deepEqual(files.filter(file => WORDS.test(readFileSync(join(root, file), "utf8").replaceAll(/^\s*\/\/.*$/gm, ""))), Object.keys(all_the_same));
 });
 
 /** A folder with these files committed, and what makes its changes strict. */
@@ -65,7 +85,7 @@ function folder(files, use) {
 test("whoever takes away a test of an area or keeps it from running is strict as well, and whoever adds or alters one is not", () => {
   for (const [file, is] of [
     ["journeys/who-accepts.rs", "rights"], ["journeys/one-tap.rs", "start"], ["crates/runner/tests/sandbox.rs", "start"], ["journeys/go-back.rs", "data"], ["web/tests/host/stranger.spec.ts", "rights"], ["web/tests/panel/frame.spec.ts", "rights"],
-    ["scripts/merge.test.mjs", "rights"], ["scripts/check.test.mjs", "rights"], ["scripts/github/checks.test.mjs", "rights"], ["journeys/act-only-once.rs", "rights"], ["journeys/right-repository.rs", "rights"], ["journeys/private-tools.rs", "start"], ["web/tests/host/tries.spec.ts", "start"], ["crates/store/src/lib.rs", "data"], ["crates/host/src/guard/tests.rs", "rights"], ["crates/store/src/home.rs", ""], ["journeys/kinds.rs", ""], ["web/tests/browser/decisions.spec.ts", "rights"], ["web/tests/browser/archive.spec.ts", ""], ["scripts/rust-tests.test.mjs", "rights"], ["scripts/lane.test.mjs", ""],
+    ["scripts/merge.test.mjs", "rights"], ["scripts/check.test.mjs", "rights"], ["scripts/github/checks.test.mjs", "rights"], ["journeys/act-only-once.rs", "rights"], ["journeys/right-repository.rs", "rights"], ["journeys/private-tools.rs", "start"], ["web/tests/host/tries.spec.ts", "start"], ["crates/store/src/lib.rs", "data"], ["crates/host/src/guard/tests.rs", "rights"], ["crates/store/src/favorites.rs", ""], ["journeys/kinds.rs", ""], ["web/tests/browser/decisions.spec.ts", "rights"], ["web/tests/browser/archive.spec.ts", ""], ["scripts/rust-tests.test.mjs", "rights"], ["scripts/lane.test.mjs", "rights"], ["scripts/tidy.test.mjs", ""],
   ]) {
     assert.equal(of(file, { decides: false, testsGone: 1 }), is, file);
     assert.equal(of(file, { decides: false }), "", file);
@@ -85,18 +105,16 @@ test("whoever takes away a test of an area or keeps it from running is strict as
   });
 });
 
-test("of a page's parts, of what waits and of the owner's desk only what decides counts", () => {
-  const parts = "web/src/ui/parts.tsx", desk = "crates/host/src/orchard/owner.rs", shown = "crates/host/src/orchard/show.rs";
+test("of a page's parts and of the owner's desk only what decides counts", () => {
+  const parts = "web/src/ui/parts.tsx", desk = "crates/host/src/orchard/owner.rs";
   folder({
-    [shown]: "fn item() -> InboxItem {\n    title();\n}\nfn page() {\n    layout();\n}\n",
     [parts]: "export function Act({ a }: {\n  a: A;\n}) {\n  return tap(a);\n}\nexport function Dot() { return red; }\nexport function Create({ b }: {\n  b: B;\n}) {\n  return make(b);\n}\nexport function Badge() {\n  return round;\n}\n",
-    [desk]: "pub fn outdated() {\n    said();\n}\nfn refused() {\n    words();\n}\nstruct Seen {\n    n: i64,\n}\nimpl OwnerDesk for Orchard {\n    async fn approve(&self, owner: &str, a: A) -> Reply<T> {\n        on_screen();\n    }\n"
+    [desk]: "pub fn outdated() {\n    said();\n}\nfn refused() {\n    words();\n}\nstruct Seen {\n    n: i64,\n}\nimpl Orchard {\n    async fn look_and_ask(&self, a: A) -> Reply<B> {\n        asks();\n    }\n}\nimpl OwnerDesk for Orchard {\n    async fn approve(&self, owner: &str, a: A) -> Reply<T> {\n        on_screen();\n    }\n"
       + "    async fn stop_check(&self, _: &str, a: A) -> Reply<T> {\n        its_own();\n    }\n    async fn is_still(&self, a: A) -> Reply<()> {\n        same();\n    }\n    async fn look(\n        &self,\n        a: A,\n    ) -> Reply<T> {\n        if x { return Err(outdated(\"x\")); }\n    }\n    async fn task(&self, task: &str) -> Reply<T> {\n        whole();\n    }\n}\n",
   }, ({ git, write, now, its }) => {
     for (const [file, was, will, is] of [
-      [shown, "title()", "secret()", "rights"], [shown, "layout()", "wide()", ""],
       [parts, "tap(a)", "twice(a)", "rights"], [parts, "a: A", "a: C", "rights"], [parts, "function Act", "function Do", "rights"], [parts, "make(b)", "b", "rights"], [parts, "red", "blue", ""], [parts, "round", "square", ""],
-      ...["said()", "n: i64", "on_screen()", "its_own()", "same()", "if x"].map(one => [desk, one, "if y", "rights,start"]), [desk, "words()", "others()", ""], [desk, "whole()", "half()", ""],
+      ...["said()", "asks()", "n: i64", "on_screen()", "its_own()", "same()", "if x"].map(one => [desk, one, "if y", "rights,start"]), [desk, "words()", "others()", ""], [desk, "whole()", "half()", ""],
     ]) {
       const text = readFileSync(join(its, file), "utf8");
       assert(text.includes(was), was);
@@ -108,17 +126,17 @@ test("of a page's parts, of what waits and of the owner's desk only what decides
 });
 
 test("the same in the files as they are: a line more in the body of whatever decides is strict", () => {
-  const real = file => readFileSync(join(root, file), "utf8"), parts = "web/src/ui/parts.tsx", desk = "crates/host/src/orchard/owner.rs", ways = "crates/host/src/owner.rs";
+  const real = file => readFileSync(join(root, file), "utf8"), parts = "web/src/ui/parts.tsx", desk = "crates/host/src/orchard/owner.rs", ways = "crates/host/src/owner.rs", whole = ["mod", "show"].map(name => `crates/host/src/orchard/${name}.rs`);
   /** With a line before the last one of this function, so that a pattern that ends too soon does not see it. */
   const longer = (text, head, close) => {
     const from = text.indexOf(head), end = text.indexOf(`\n${close}\n`, from);
     assert(from >= 0 && end > from, head);
     return `${text.slice(0, end)}\n  more();${text.slice(end)}`;
   };
-  folder(Object.fromEntries([parts, desk, ways].map(file => [file, real(file)])), ({ git, write, now }) => {
+  folder(Object.fromEntries([parts, desk, ways, ...whole].map(file => [file, real(file)])), ({ git, write, now }) => {
     for (const [file, head, close, is] of [
-      ...["Act<", "Create<"].map(name => [parts, `export function ${name}`, "}", "rights"]), [parts, "export function Badge", "}", ""], [parts, "export function When", "}", ""],
-      ...["approve", "resume", "accept_proposal", "ask_lead", "start_by_itself", "start", "answer", "decide_result", "stop_check", "set_starts"].map(name => [desk, `    async fn ${name}(`, "    }", "rights,start"]), [desk, "    async fn projects(", "    }", ""],
+      ...["Act<", "Create<", "Changed("].map(name => [parts, `export function ${name}`, "}", "rights"]), [parts, "export function Badge", "}", ""], [parts, "export function When", "}", ""],
+      ...["approve", "resume", "accept_proposal", "ask_lead", "start_by_itself", "start", "answer", "decide_result", "stop_check", "set_starts"].map(name => [desk, `    async fn ${name}(`, "    }", "rights,start"]), [desk, "    async fn look_and_ask(", "    }", "rights,start"], [desk, "    async fn projects(", "    }", ""], [whole[0], "    async fn ask_before_start(", "    }", "rights,start"], [whole[0], "    fn changed(", "    }", "rights,start"], [whole[1], "fn talk_line", "}", "rights"],
       [ways, "async fn an_evidence_file", "}", "rights"], [ways, "pub(crate) fn routes", "}", "rights"],
     ].filter(([file, head]) => head !== "export function Badge" || real(file).includes(head))) {
       write(file, longer(real(file), head, close));
@@ -140,22 +158,23 @@ test("something new in core or the store that keeps nothing decides nothing unti
   at(core, fn("x();", "fn b(&self)"), "rights");
   at(core, fn("x();", "pub fn a(&self)"), "rights");
   at("crates/host/src/guard.rs", fn("x();"), "rights");
-  folder({ [core]: old }, ({ its, write, now }) => {
+  const users = ["web/src/screens/Home.tsx", "journeys/kinds.rs", "crates/host/src/orchard/brief/tests.rs", "crates/store/src/favorites.rs", "crates/host/src/types.rs"];
+  folder({ [core]: old, ...Object.fromEntries(users.map(file => [file, "fn z() {}\n"])) }, ({ git, write, now }) => {
     write(core, `${old}#[derive(Clone)]\npub struct B {\n    c: u8,\n}\nfn d() {\n    e();\n}\n`);
     assert.equal(now(), "");
     write(core, `${old.replace("one()", "d()")}fn d() {\n    e();\n}\n`);
     assert.equal(now(), "rights", "now a rule uses it");
     // Whoever shows it or hands it on may decide nothing itself.
-    const shows = "crates/host/src/orchard/brief.rs", more = `${old}pub fn d() {\n    e();\n}\n`;
+    const shows = "crates/host/src/types.rs", more = `${old}pub fn d() {\n    e();\n}\n`;
     write(core, more);
-    for (const [file, is] of [["web/src/screens/Home.tsx", ""], ["journeys/kinds.rs", ""], ["crates/host/src/orchard/brief/tests.rs", ""], ["crates/store/src/read.rs", "rights"], [shows, "rights"]]) {
+    for (const [file, is] of [["web/src/screens/Home.tsx", ""], ["journeys/kinds.rs", ""], ["crates/host/src/orchard/brief/tests.rs", ""], ["crates/store/src/favorites.rs", "rights"], [shows, "rights"]]) {
       write(file, "fn a() {\n    d();\n}\n");
       assert.equal(now(), is, file);
-      rmSync(join(its, file));
+      git("checkout", "--quiet", file);
     }
     write(shows, "fn a() {\n    dd();\n}\n");
     assert.equal(now(), "", "another name");
-    rmSync(join(its, shows));
+    git("checkout", "--quiet", shows);
     write(core, old);
     write("crates/core/src/may_create.rs", "pub fn may() {\n    yes();\n}\n");
     assert.equal(now(), "rights", "a file of its own is no addition to one");
@@ -191,6 +210,21 @@ test("a comment or the name of a module decides nothing, and a picture or a new 
     write("crates/host/src/guard/tests.rs", "#[test]\nfn a() {}\n");
     git("add", ".");
     assert.equal(now(), "", "new tests");
+    git("reset", "--quiet", "--hard");
+    // Also among those that decide nothing. Whoever changes one of those that are there is not strict.
+    for (const file of ["crates/host/src/types/new.rs", "crates/host/src/orchard/demo/new.rs", "crates/store/src/favorites.rs", "crates/new/build.rs", "crates/new/Cargo.toml"]) {
+      write(file, "a = 1\n");
+      assert.equal(now(), ALL, file);
+      git("add", ".");
+      assert.equal(now(), ALL, file);
+      git("commit", "--quiet", "-m", "New");
+      write(file, "a = 2\n");
+      assert.equal(now(), "", file);
+      git("checkout", "--quiet", ".");
+    }
+    write("crates/host/tests/new.rs", "a = 1\n");
+    git("add", ".");
+    assert.equal(now(), "", "a new file of tests");
     git("reset", "--quiet", "--hard");
     write("crates/core/src/new.rs", "fn a() {}\n");
     assert.equal(now(), ALL, "also before somebody commits it");
