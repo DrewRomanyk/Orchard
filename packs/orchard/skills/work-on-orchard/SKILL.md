@@ -23,7 +23,7 @@ If your task has checks, Orchard runs them offline on clean saved files. You do 
 
 ## When blocked
 
-Check the repository, design and earlier answers first. Finish independent work, save handled messages, then ask one question with `request_help`. It saves your files and ends this run even if blocking is false. Explain who is affected, what you tried, what each choice changes, your recommendation and what stays safe without an answer. Use decision for product behavior and permission for access. The Lead may see your question first and answers only routine ones. A decision labelled as a clarification only takes longer, because the Lead passes it up. Silence grants nothing.
+Check the repository, design and earlier answers first. Finish independent work, save handled messages, then ask with `request_help`. It saves your files and ends this run even if blocking is false, so ask everything you need now: one question, and up to four more in `moreQuestions` if they are separate decisions. Never split one question or ask what you can find out yourself. For each, explain who is affected, what you tried, what each choice changes, your recommendation and what stays safe without an answer. Use decision for product behavior and permission for access. The Lead may see your question first and answers only routine ones. A decision labelled as a clarification only takes longer, because the Lead passes it up. Silence grants nothing.
 
 If you need an outside event, use `wait_for` once independent work is done. For pull request checks, cover failures and skipped checks as well as passes. Stop your turn after any successful ending call.
 

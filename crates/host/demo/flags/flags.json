@@ -12,6 +12,18 @@
           ["hidden", 85]
         ]
       }
+    },
+    "held-places": {
+      "state": "DISABLED",
+      "variants": { "held": true, "at-once": false },
+      "defaultVariant": "at-once",
+      "targeting": {
+        "fractional": [
+          { "var": "targetingKey" },
+          ["held", 0],
+          ["at-once", 100]
+        ]
+      }
     }
   }
 }

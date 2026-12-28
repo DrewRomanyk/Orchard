@@ -1,6 +1,6 @@
 # 008 · The contract between Orchard and what runs agents
 
-Worked out from [decision 006](006-who-runs-agents.md), not yet accepted by Drew. The contract is in [contracts/runner](../../contracts/runner/README.md). Plugins run through it, and only what the owner started or approved. The built-in runner does not yet. See [issue 3](https://github.com/DrewRomanyk/Orchard/issues/3).
+Worked out from [decision 006](006-who-runs-agents.md), not yet accepted by Drew. The contract is in [contracts/runner](../../contracts/runner/README.md). Plugins run through it, and only what the owner started or approved. The built-in runner does not yet. See issue old-3.
 
 **The shape, and why:**
 
@@ -77,7 +77,7 @@ Omnigent's helpers can outlive its host program, so its plugin could never hones
 - **One session has the tools.** In the trial with Omnigent a second session of the same person started Orchard's tools too. The first idea was one running `orchard mcp` for each session. That takes the tools from an honest run, because a helper of Codex and a return after a long pause each start another one. So the Host goes by `_meta.sessionId`. Codex does not document this field, and a [test with the real Codex](../../crates/runner/tests/long_answers.rs) fails if it goes. What Claude sends is not known yet.
 - **Nothing to write, also no sign-in.** Codex renews its sign-in by putting a new file in the place of the old one. Tried with 0.180.0: if the file is mounted by itself, the renewal uses up the old sign-in and cannot save the new one, and then the owner has to sign in again. To write safely, a room would need the owner's whole `.codex` folder with their history and settings. So the file is there to read, and the server that renews is not among the servers. The price: a run that outlasts the sign-in fails. An agent in the room can still read the file, also the part that renews. How long OpenAI lets an old sign-in work after a newer one was given is not known.
 - **One way out, in the Host.** A socket in the room was tried first, and a second sandbox in there still reached it, while it does not reach a port. The proxy does not check the name inside TLS, because encrypted greetings get around that.
-- **A company's proxy is named when Orchard starts** ([issue 328](https://github.com/DrewRomanyk/Orchard/issues/328)), with `--room-proxy`, because a plugin must not choose where everything goes. What is in the own network or on this computer is reached directly. If the name of such a server is not found for a moment, nothing starts, and it never counts as one behind the proxy because of that.
+- **A company's proxy is named when Orchard starts** (old-328), with `--room-proxy`, because a plugin must not choose where everything goes. What is in the own network or on this computer is reached directly. If the name of such a server is not found for a moment, nothing starts, and it never counts as one behind the proxy because of that.
 - **Nothing but printable ASCII in a room.** The owner agrees to what they read, so two rooms must not look the same. The price: a folder with an umlaut in its name cannot be in a room.
 
 **What stays open:** whoever runs a confirmed server can steer the program in the room, and the owner reads that before they confirm. Orchard compares the paths and not what is in them, and nobody checks what the plugin puts into the home folder of the room. It names the sign-ins of Codex, Claude and Gemini where it finds them, and says of all other places that a sign-in there can be read too.
@@ -105,7 +105,7 @@ For an account Orchard keeps all that the plugin said about it. If something els
 
 ### Taking a yes back
 
-For one account, or for a plugin with all of its accounts ([issue 356](https://github.com/DrewRomanyk/Orchard/issues/356)), also while the plugin is silent or broken.
+For one account, or for a plugin with all of its accounts (old-356), also while the plugin is silent or broken.
 
 - **From the tap on nothing starts there.** The store decides that in the transaction of the start. The page names every worker on it, and the tap ends exactly those.
 - **Orchard still calls the plugin to end them,** with `stop` and `look` only, and only while its folder is what the owner had agreed to. Otherwise the log tells the owner to stop the agent in the product.
@@ -116,7 +116,7 @@ For one account, or for a plugin with all of its accounts ([issue 356](https://g
 
 - **`prepare` without an answer** is asked up to three times. Then the run ends, and nothing was started.
 - **`go` is asked once.** Without a clear answer Orchard looks whether the agent runs. After two minutes without any sign, the run is closed through `stop`.
-- **A start that broke off can leave an agent that nobody noted** ([issue 643](https://github.com/DrewRomanyk/Orchard/issues/643)). Then the plugin's `nothing` is no proof, because it can have lost the note that it would need.
+- **A start that broke off can leave an agent that nobody noted** (old-643). Then the plugin's `nothing` is no proof, because it can have lost the note that it would need.
   - **Only the guard of that call knows**, so it says it, with a file in the run's private folder. The file is there from right before the program starts, and the guard removes it once it surely ended everything. The Host removes it after a clear answer, or when a `look` shows the agent at work. If Orchard dies at any moment in between, the file still stands wherever something can be left. A column would have to guess there, and would ask the owner after each crash during a start.
   - **It names this start of the computer**, because no agent outlasts a restart.
   - **The owner looks and says so for this one run**, on the page where they accept `detached`. What they accepted there for the account does not count here, see point 5 below.
@@ -163,7 +163,7 @@ What each tool could do, looked up on 2026-12-27. Orchard starts every tool once
 
 ## 5. Moving the built-in runner
 
-Put off. [Issue 489](https://github.com/DrewRomanyk/Orchard/issues/489) has the steps, their proof and what it buys. The plugins came first, because the owner wants T3 Code to run the agents soon.
+Put off. Issue old-489 has the steps, their proof and what it buys. The plugins came first, because the owner wants T3 Code to run the agents soon.
 
 **Until then there are two ways to follow a run, and each question has one place that answers it for both.** "Was it let go?" is a view in the store. "May another worker start?" is the column `stopped`, which only `nothing` sets, or the risk that the owner accepted. "How is it repaired?" is one fork in the Host. A new question gets one place too.
 

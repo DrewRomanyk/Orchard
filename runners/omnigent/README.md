@@ -100,7 +100,7 @@ Both sign-ins lie in the room. **Only Codex's sandbox keeps the agent's own comm
 | "New shell", and commands and files through Omnigent's interface, in the run's own session | Nobody | Closed, because the agent that the plugin describes there has neither. |
 | Anything that an admin of the server can do | **Not known.** Assume everything. | Nothing |
 
-All but the last row was tried with the real programs. That the plugin ends the run, after the menu was used or after a `!` that was not refused, was tried only with the made-up Omnigent. [Issue 426](https://github.com/DrewRomanyk/Orchard/issues/426) keeps what is still open. The thorough answer is a room without a sign-in in it.
+All but the last row was tried with the real programs. That the plugin ends the run, after the menu was used or after a `!` that was not refused, was tried only with the made-up Omnigent. Issue old-426 keeps what is still open. The thorough answer is a room without a sign-in in it.
 
 **How `!` is refused.** Codex runs such a command in a login shell, and never gives the agent one. The home folder of the room holds a profile for bash, zsh and sh that ends a login shell before it runs anything, with "Orchard does not let commands with ! run here." The first program in the room tries that with each shell that Codex could take. If one of them goes on, nothing starts, and the run says why. This is one more wall, not a proof: the profile belongs to the person in the room, and somebody with a shell there can delete it.
 
