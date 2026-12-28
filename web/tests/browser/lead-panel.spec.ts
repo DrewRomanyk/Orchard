@@ -314,8 +314,17 @@ test("the owner chooses another Lead where they write to it, and a line says fro
   rests(orchard);
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   await field(page).fill("Begin with the logs.");
-  await page.getByRole("button", { name: /^Who answers: Codex/ }).click();
+  const who = page.getByRole("button", { name: /^Who answers: Codex/ });
   const window = page.getByRole("dialog", { name: /^(Who answers|Change the Lead)$/ });
+  // Escape or a click beside it closes it, and the button has the focus again.
+  for (const close of [() => page.keyboard.press("Escape"), () => talk(page).click({ position: { x: 2, y: 2 } })]) {
+    await who.click();
+    await expect(window).toBeVisible();
+    await close();
+    await expect(window).toHaveCount(0);
+    await expect(who).toBeFocused();
+  }
+  await who.click();
   await window.getByRole("button", { name: "Change the Lead" }).click();
   // What opens inside it closes alone.
   await chosen(window).click();

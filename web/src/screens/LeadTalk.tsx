@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import * as paths from "../api/paths.ts";
 import type { Lead, LeadMessage, Project, RefreshLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -94,18 +94,25 @@ function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; t
 
 const REFRESH = <><Again />Refresh</>;
 
+/** For a menu on its button. A click beside it gives the focus to the box of the page, after the button had it back. A field that got it keeps it. */
+function useFocusBack(): [RefObject<HTMLButtonElement | null>, (open: boolean) => void] {
+  const button = useRef<HTMLButtonElement>(null);
+  return [button, (open) => {
+    const now = document.activeElement;
+    if (!open && (now?.id === "main" || now?.contains(button.current))) button.current?.focus({ preventScroll: true });
+  }];
+}
+
 /** The Lead begins a fresh conversation. One that is at work is only stopped after the owner said so. */
 function Refresh({ project, lead, talk }: { project: string; lead: Lead; talk: LeadMessage[] }) {
   const [asking, ask] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  // A click beside it gives the focus to the box of the page, after the button had it back. A field that got it keeps it.
-  const took = () => { const now = document.activeElement; if (now?.id === "main" || now?.contains(button.current)) button.current?.focus({ preventScroll: true }); };
+  const [button, closed] = useFocusBack();
   const last = talk.at(-1);
   const off = !last ? "Nothing was said yet." : last.marks.some(({ what }) => what === "refreshed") && "Nothing was said since the last time.";
   // Once open it stays, so that whoever reads it sees that the Lead ended meanwhile.
   if (lead.status !== "working" && !asking) return <Begin {...{ project, lead, talk }} off={off} />;
   return (
-    <Popover open={asking} onOpenChange={ask} onOpenChangeComplete={(open) => void (open || took())}>
+    <Popover open={asking} onOpenChange={ask} onOpenChangeComplete={closed}>
       <PopoverTrigger ref={button} render={<Button variant="outline" size="sm" className="touch:min-h-touch" focusableWhenDisabled disabled={!last} title={last ? TITLE : "Nothing was said yet."} />}>{REFRESH}</PopoverTrigger>
       <PopoverContent align="end" aria-label={STOPS} className="grid w-[calc(100vw-1rem)] gap-3 p-4 text-sm sm:w-96">
         <h2 className="text-base font-semibold">{STOPS}</h2>
@@ -145,11 +152,12 @@ export function LeadTool({ project, lead }: { project: Project; lead: Lead }) {
   const account = accounts?.find((one) => one.id === lead.accountId);
   const [changing, change] = useState(false);
   const back = () => { change(false); focusOn(CHANGE); };
+  const [button, closed] = useFocusBack();
   return (
     <>
       <Tool account={account}>
-        <Popover onOpenChange={() => change(false)}>
-          <PopoverTrigger render={<Button variant="ghost" size="sm" className="min-w-0 font-normal text-muted-foreground" />}>
+        <Popover onOpenChange={() => change(false)} onOpenChangeComplete={closed}>
+          <PopoverTrigger ref={button} render={<Button variant="ghost" size="sm" className="min-w-0 font-normal text-muted-foreground" />}>
             <span className="sr-only">Who answers: </span>
             <span className="min-w-0 truncate">{account ? <Agent account={account} of={nextAs(lead.asks)} /> : "The Lead"}</span>
             <ChevronDown />
