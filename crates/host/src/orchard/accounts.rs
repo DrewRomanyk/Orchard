@@ -28,8 +28,8 @@ use crate::{
     data::temporary_around,
     secret::{Deadline, hash},
     types::{
-        Account, AccountKind, KeptAnswer, Models, OfferedModel, PaidByUse, Problem, Refusal,
-        Starts, UsageLimit,
+        Account, AccountKind, Cannot, KeptAnswer, Models, OfferedModel, PaidByUse, Problem,
+        Refusal, Starts, UsageLimit,
     },
 };
 
@@ -989,6 +989,7 @@ impl Tools {
                 until: limit.until.clone(),
                 guessed: limit.guessed,
             }),
+            cannot: cannot(kind),
             plugin: None,
             confirmed_at: None,
             risk: None,
@@ -1005,6 +1006,23 @@ impl Tools {
             runs_as: (!account.kind.says_who() && self.who(&account.id).is_none())
                 .then(|| runs_as(&account.name)),
         }
+    }
+}
+
+/// Every tool is started once with all that it gets, and nothing can be sent to it after that. What
+/// each of them could do instead stands in decision 008.
+fn cannot(kind: AccountKind) -> Cannot {
+    let steer = match kind {
+        AccountKind::Codex => "The way Orchard runs Codex today, it takes no words while it works.",
+        AccountKind::Claude => {
+            "The way Orchard runs Claude Code today, it takes no words while it works."
+        }
+        AccountKind::Antigravity => "Antigravity takes no words before it has finished.",
+        AccountKind::StandIn => "A stand-in takes no words while it works.",
+    };
+    Cannot {
+        steer: steer.into(),
+        interrupt: "Orchard cannot do this yet. You can stop the agent and then write.".into(),
     }
 }
 

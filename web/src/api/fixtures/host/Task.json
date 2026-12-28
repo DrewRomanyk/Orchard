@@ -572,8 +572,15 @@
         "takenUp": [
           {
             "at": "2026-12-21T22:20:00Z",
+            "fate": {
+              "at": "2026-12-21T22:20:00Z",
+              "mayChange": false,
+              "mayTakeBack": false,
+              "state": "read"
+            },
             "id": "m-0",
             "kind": "note",
+            "outdated": true,
             "text": "Keep the old name too."
           }
         ],
@@ -619,8 +626,16 @@
           },
           {
             "at": "2026-12-21T22:20:00Z",
+            "fate": {
+              "mayChange": true,
+              "mayTakeBack": true,
+              "state": "waits"
+            },
+            "first": "m-2",
+            "hasIt": true,
             "id": "m-1",
             "kind": "note",
+            "outdated": true,
             "text": "Keep it."
           },
           {

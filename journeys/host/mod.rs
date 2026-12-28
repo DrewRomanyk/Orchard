@@ -322,12 +322,14 @@ impl OwnerDesk for Desk {
         tap take_back_plugin(TakeBackYes) -> Plugin = samples::plugin();
         tap take_back_account(TakeBackYes) -> Account = samples::an_account();
         tap write_in_thread(WriteInThread) -> Thread = samples::thread(LeadStatus::Idle);
+        tap change_words_in_thread(ChangeWords) -> Thread = samples::thread(LeadStatus::Idle);
         tap stop_thread(Stop) -> Thread = samples::thread(LeadStatus::Idle);
         tap see_thread(SeeThread) -> Thread = samples::thread(LeadStatus::Idle);
         tap put_away(PutAway) -> Thread = samples::thread(LeadStatus::Idle);
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap refresh_lead(RefreshLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
+        tap change_words_to_lead(ChangeWords) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
@@ -364,6 +366,7 @@ impl OwnerDesk for Desk {
         tap ask_at_limit(AskAtLimit) -> Task = samples::full_task();
         tap stop(Stop) -> Task = samples::full_task();
         tap add_note(Note) -> Task = samples::full_task();
+        tap change_note(ChangeNote) -> Task = samples::full_task();
         tap decide_result(ResultDecision) -> Task = samples::full_task();
         tap reopen(Reopen) -> Task = samples::full_task();
         tap add_branch(AddBranch) -> Task = samples::full_task();

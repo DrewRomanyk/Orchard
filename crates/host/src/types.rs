@@ -189,8 +189,18 @@ words! {
     enum With { Lead, Owner, }
     enum AnswerKind { Decision, Interpretation, }
     /// `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
-    /// `with_lead` means that the run that goes on has read it.
+    /// `with_lead` means that the run that goes on got it. One that the owner took back is `answered`.
     enum TalkState { Waits, WithLead, Answered, }
+    /// What became of the owner's words to an agent, as far as anybody can say.
+    ///
+    /// - `waits`: no agent got them.
+    /// - `got`: the agent at work asked for its messages and got them. It did not say more yet.
+    /// - `read`: an agent answered them, or marked them as handled.
+    /// - `unsure`: an agent got them and said nothing about them. They wait for whoever works next.
+    /// - `may_work`: the same, but nobody has confirmed yet that this agent has ended.
+    /// - `unknown`: they are from before Orchard wrote down what an agent got. They wait like `unsure`.
+    /// - `taken_back`: the owner took them back before any agent got them. Their text is empty.
+    enum FateState { Waits, Got, Read, Unsure, MayWork, Unknown, TakenBack, }
     /// What the owner had before them when they wrote to a Lead.
     enum AboutKind { Task, Question, Result, Artifact, }
     /// - `refreshed`: the Lead begins anew. No later run gets what stands above, except what still has
@@ -1091,12 +1101,26 @@ sent! {
         /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
         /// `waits` needs a tap.
         state: TalkState,
+        /// Only for the owner's.
+        fate: Fate,
         /// Only for the owner's: the thread that they handed over with it.
         thread: WithThread,
         /// Only for the owner's.
         about: About,
         /// Only for the owner's: where they want what they ask for.
         initiative: WishedIn,
+    }
+
+    struct Fate {
+        state: FateState,
+        /// `ChangeWords` or `ChangeNote` can give them another wording. Nobody got them yet, and they are not the reason
+        /// of a decision.
+        may_change: bool,
+        /// The same call can take them back. Not the first ones of a thread.
+        may_take_back: bool,
+        ;
+        /// When an agent got them last. Absent if none did, or if that was before Orchard wrote it down.
+        at: String,
     }
 
     /// Something that the owner did to the Lead between two messages.
@@ -1530,6 +1554,15 @@ sent! {
         /// How a check ended that a phase still has to hear of. Only the owner's page gets it, which
         /// names no commit. `text` is for agents and does.
         check: CheckNews,
+        /// Only for a note, and only on the owner's page.
+        fate: Fate,
+        /// The ID that a note had before the owner gave it other words. Only on the owner's page.
+        first: Id,
+        /// A note from before the current approval, or before earlier work was reopened. Where it differs,
+        /// the approved design counts. Only on the owner's page. For an agent, `text` says it.
+        outdated: bool,
+        /// The agent at work has it, so it is not on its way any more. Only on the owner's page.
+        has_it: bool,
     }
 
     /// `output` is the end of what it printed, and empty once a later run on that commit replaced it.
@@ -1792,8 +1825,10 @@ sent! {
         at: String,
         text: String,
         ;
-        /// Only for the owner's. `with_lead` means that the agent at work has read it.
+        /// Only for the owner's. `with_lead` means that the agent at work got it.
         state: TalkState,
+        /// Only for the owner's.
+        fate: Fate,
         /// Only for an agent's, in a thread that reads a folder: what it had of it.
         read: ReadAt,
     }
@@ -1954,6 +1989,7 @@ sent! {
         /// No Lead does. On an account of a plugin nothing does. The owner can change it only if
         /// `by_use` is there.
         starts: Starts,
+        cannot: Cannot,
         ;
         why: String,
         /// True while the tool has not said anything definite yet. Until then nothing is known about it.
@@ -2019,6 +2055,15 @@ sent! {
         ;
         /// Why it cannot be one, in a sentence.
         why_not: String,
+    }
+
+    /// Why the owner cannot do these with their words while an agent on this account works. The words can
+    /// always wait until it has finished what it does then, and the owner can always stop it.
+    struct Cannot {
+        /// The agent reads them at its next step and goes on with its work.
+        steer: String,
+        /// It ends what it does and goes on with them, in the same conversation.
+        interrupt: String,
     }
 
     /// Without a yes to this, a run like that keeps its place and nothing else starts in its task.
@@ -3378,6 +3423,27 @@ received! {
         generation: i64,
         working: bool,
         outdates: Option<Id>,
+    }
+
+    /// The owner changes what they wrote to an agent, or takes it back. It starts nothing. Refused from
+    /// the moment on that an agent got it.
+    struct ChangeWords {
+        request_id: RequestId,
+        /// `n` of a message to a Lead or in a thread, as text.
+        message: String,
+        /// Its text on screen.
+        was: String,
+        /// Left out, it is taken back.
+        text: Option<String>,
+    }
+
+    /// The same for a note to a phase. The new words count under the approval on screen.
+    struct ChangeNote {
+        request_id: RequestId,
+        message: Id,
+        was: String,
+        text: Option<String>,
+        publication: i64,
     }
 
     struct ResultDecision {

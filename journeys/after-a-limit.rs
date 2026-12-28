@@ -172,20 +172,43 @@ fn without_a_choice_the_owner_is_asked() {
 #[test]
 fn an_open_page_hears_when_it_is_asked() {
     let (place, orchard, project) = world();
-    place.script("implement", "limit 4\n");
+    place.script("implement", "limit 10\n");
     let task = limited(&orchard, &project, "Alarms");
     assert_eq!(row(&orchard, &task)["section"], "waiting");
     let events = orchard.events();
-    orchard.until(&task, "Implement", |phase| phase.get("asksAt").is_none());
+    let resets = place.number("SELECT max(limited_until) FROM runs").unwrap();
+    let is_over = || {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        now.unwrap().as_secs() >= u64::try_from(resets).unwrap()
+    };
+    let named = format!("\"{task}\"");
+    // Nothing else changes, and otherwise Orchard looks only once a minute. What came before says nothing.
+    let hears = |line: String| line.contains(&named) && is_over();
+    let mut lines = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(20)).ok());
+    assert!(lines.any(hears), "nobody said that {task} changed");
     let asks = row(&orchard, &task);
     assert_eq!(asks["section"], "needs_you");
     let says = "The limit of Stand-in has reset. Continue when you want.";
     assert_eq!(asks["detail"], says);
-    let named = format!("\"{task}\"");
-    // Nothing else changes, and otherwise Orchard looks only once a minute.
-    let hears = |line: String| line.contains(&named);
-    let mut lines = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(20)).ok());
-    assert!(lines.any(hears), "nobody said that {task} changed");
+    assert_eq!(implement(&orchard, &task).get("asksAt"), None);
+    orchard.stop();
+}
+
+/// Nothing can go on there before the longer one is over, whatever the run of this task heard.
+#[test]
+fn a_longer_limit_of_the_account_is_waited_for_too() {
+    let (place, orchard, project) = world();
+    let first = limited(&orchard, &project, "Alarms");
+    two_hours_later(&place);
+    let over = implement(&orchard, &first);
+    assert_eq!(over["limitIsOver"], true, "{over}");
+    let second = limited(&orchard, &project, "Bells");
+    let longer = implement(&orchard, &second)["asksAt"].clone();
+    assert!(longer.is_string());
+    let waits = implement(&orchard, &first);
+    assert_eq!(waits.get("limitIsOver"), None, "{waits}");
+    assert_eq!(waits["asksAt"], longer);
+    assert_eq!(row(&orchard, &first)["section"], "waiting");
     orchard.stop();
 }
 
@@ -493,6 +516,32 @@ fn a_backup_goes_on_and_ends_with_its_model() {
         (&run["accountId"], &run["asks"]["model"]),
         (&json!("codex"), &json!("six"))
     );
+
+    // The yes is about both accounts, and the page names the one that is in the way.
+    let budget = |now: &str| {
+        place.sql(&format!(
+            "UPDATE accounts SET budget='{now}' WHERE id='stand-in'"
+        ))
+    };
+    place.script(
+        "implement",
+        &LIMITED.replacen("== run 1\n", "== run 1\nwait 2\n", 1),
+    );
+    let waits = new_task(&orchard, &project, "Chimes");
+    orchard.start_phase(&waits, "Implement");
+    budget("spent");
+    let shown = orchard.until(&waits, "Implement", |phase| {
+        phase["afterLimit"]["stuck"].is_string()
+    });
+    let why = text(&phase(&shown, "Implement")["afterLimit"]["stuck"]).to_owned();
+    assert!(
+        why.starts_with("Stand-in has used up what you allowed."),
+        "{why}"
+    );
+    place.script("implement", LIMITED);
+    budget("no_limit");
+    new_task(&orchard, &project, "Wakes it");
+    orchard.until(&waits, "Implement", |phase| phase["run"]["generation"] == 2);
 
     offers("five");
     ask();
