@@ -525,3 +525,16 @@ export async function audit(page: Page): Promise<void> {
   });
   expect(found).toEqual([]);
 }
+
+/** Presses Escape in the page itself, because over the wire nobody can hit one frame. */
+export const ESCAPE = `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`;
+
+/** Closes the open menu, and does this as soon as it begins to fade out. */
+export const asItFades = (page: Page, act: string) => page.evaluate(`new Promise((done) => {
+  const fades = () => document.querySelector("[role=menu][data-closed]");
+  const now = () => { look.disconnect(); ${act}; done(); };
+  const look = new MutationObserver(() => { if (fades()) now(); });
+  look.observe(document, { subtree: true, childList: true, attributes: true });
+  ${ESCAPE};
+  if (fades()) now();
+})`);
