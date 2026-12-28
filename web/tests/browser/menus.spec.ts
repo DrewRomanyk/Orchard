@@ -12,7 +12,7 @@ const row = (menu: Locator, name: string | RegExp) => menu.getByRole("option", {
 test("one tap lets a task wait for another one, from the step it is at", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const menu = await choices(page, WAIT);
-  await expect(menu).toContainText("Build and every step after it wait until the task you tap is merged.");
+  await expect(menu).toContainText("Build and every step after it wait until the task you tap is merged. What you set counts as yours");
   // Which project, and the short name.
   await expect(row(menu, /worth it/)).toHaveText(/^EP-1 .* Engineering pack$/);
   await audit(page);
@@ -264,4 +264,87 @@ test("an answer that comes late closes only its own panel", async ({ page, orcha
   await expect.poll(() => orchard.mock.task("t-aside").stage).toBe("dropped");
   await page.waitForTimeout(700);
   await expect(page).toHaveURL(/panel=task\.t-aside/);
+});
+
+/** The Host does what it is asked, and its answer never arrives. */
+async function losesAnswers(page: Page, path: string) {
+  await page.route(`**${path}`, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fetch();
+    return route.abort();
+  });
+}
+
+for (const [name, task, open, button, path] of [
+  ["Reopen", "t-index", "Reopen Build…", "Reopen Build", "/api/phases/t-index-build/reopen"],
+  ["Drop", "t-aside", "Drop this task…", "Drop this task", "/api/tasks/t-aside/drop"],
+] as const) {
+  test(`${name}: once it happened and its answer is lost, the panel goes and the page says that nobody knows`, async ({ page, orchard }) => {
+    await losesAnswers(page, path);
+    await orchard.open(`tasks/${task}`);
+    const form = await more(page, open);
+    if (name === "Reopen") await form.getByLabel("What should change?").fill("Add the new journey.");
+    await form.getByRole("button", { name: button, exact: true }).click();
+    await expect(page.getByText(/it is not known whether this happened/)).toBeVisible();
+    await expect(form).toHaveCount(0);
+    await expect(page.getByText("That cannot be done now.")).toHaveCount(0);
+  });
+}
+
+for (const [open, name, path] of [[WAIT, new RegExp(LATE), "waits"], ["Put it into an initiative…", "Nothing is lost when a worker stops", "initiative"]] as const) {
+  test(`a lost answer of the menu for ${path} never says that nothing was sent`, async ({ page, orchard }) => {
+    await losesAnswers(page, `/api/tasks/t-logs/${path}`);
+    await orchard.open("tasks/t-logs");
+    const menu = await choices(page, open);
+    await row(menu, name).click();
+    await expect(page.getByText(/it is not known whether this happened/)).toBeVisible();
+    // What the owner chose is there, so there is nothing left to choose.
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByText("Nothing was sent.")).toHaveCount(0);
+  });
+}
+
+test("an answer that comes late closes only its own menu", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  orchard.mock.slow = 1500;
+  let menu = await choices(page, WAIT);
+  await row(menu, new RegExp(LATE)).click();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  menu = await choices(page, "Put it into an initiative…");
+  await expect.poll(() => orchard.mock.task("t-logs").plan.waits.length).toBe(1);
+  await page.waitForTimeout(1700);
+  await expect(row(menu, "New initiative…")).toBeVisible();
+});
+
+test("a new initiative takes the task also if the panel is closed before it is there", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs?panel=do.t-logs.initiative");
+  const form = doing(page);
+  await form.getByLabel("Name").fill("Logs that people read");
+  await form.getByLabel("Goal").fill("Nobody scrolls for an error.");
+  await form.getByLabel("Reached when").fill("The first error is on the first screen.");
+  orchard.mock.slow = 600;
+  await form.getByRole("button", { name: "Create initiative" }).click();
+  await page.getByRole("button", { name: "Close the panel" }).click();
+  await expect(form).toHaveCount(0);
+  await expect.poll(() => orchard.mock.task("t-logs").initiativeId).not.toBe(undefined);
+});
+
+test("the menu says until when it waits and what counts, and its last row is always in sight", async ({ page, orchard }) => {
+  orchard.mock.task("t-council").onlyReads = true;
+  await orchard.open("tasks/t-logs");
+  const menu = await choices(page, WAIT);
+  await expect(menu).toContainText("wait until the task you tap is merged, or accepted if it only reads. What you set counts as yours, so the Lead cannot loosen it. Saving starts nothing.");
+  const last = row(menu, "Set the step and the point yourself…");
+  await expect(last).toBeInViewport({ ratio: 1 });
+  // The keys go through all of them, and each is in sight.
+  await menu.getByRole("combobox").focus();
+  for (let i = await menu.getByRole("option").count(); i > 0; i--) {
+    await page.keyboard.press("ArrowDown");
+    await expect(menu.locator("[data-highlighted]")).toBeInViewport({ ratio: 0.9 });
+  }
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await row(menu, /worth it/).click();
+  await expect(menu).toHaveCount(0);
+  expect(orchard.sent()[0]!.body).toMatchObject({ waits: [{ on: "t-council", until: "accepted" }] });
 });

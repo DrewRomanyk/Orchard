@@ -129,6 +129,16 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
     miss(early);
     if (!early) onPick(item);
   };
+  const draw = (item: Found) => (
+    <Autocomplete.Item key={item.id} value={item} aria-disabled={off && !item.opens || item.off !== undefined || undefined} aria-current={item.on || undefined} className={cn(row, (off && !item.opens || item.off !== undefined) && "text-muted-foreground", item.off !== undefined && "items-start")} onClick={(event) => pick(item, event.detail)}>
+      {item.icon}
+      {item.before}{item.before && " "}
+      <span className="grid min-w-0 grid-cols-[minmax(0,1fr)]"><OneLine text={item.label} />{item.off && <> <span className="text-sm wrap-anywhere"><Inert text={item.off} /></span></>}</span>{" "}
+      {item.detail && <span className="ml-auto max-w-2/5 min-w-0 shrink-0 pl-2 text-sm text-muted-foreground">{item.detail}</span>}
+      {item.shortcut && <kbd className="ml-auto pl-4 font-sans text-xs text-muted-foreground">{item.shortcut}</kbd>}
+      {item.on && <Check className={item.detail ? "" : "ml-auto"} />}
+    </Autocomplete.Item>
+  );
   return (
     <Autocomplete.Root
       items={items} mode="none" value={query} inline open autoHighlight={decides ? true : "always"} keepHighlight
@@ -152,24 +162,19 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
       </div>
       {waits !== undefined && <div className="px-3.5 py-3">{waits}</div>}
       <div role="status">{here && found.length === 0 && <div className={cn("px-3.5 text-muted-foreground", decides ? "py-3" : "py-6 text-center")}>{empty}</div>}</div>
-      <Autocomplete.List ref={list} aria-label="Results" data-slot="command-list" className="min-h-0 scroll-py-1 overflow-y-auto overscroll-contain p-1 empty:hidden">
-        {(group: FoundGroup) => (
-          <Autocomplete.Group key={group.label ?? ""} items={group.items}>
-            {group.label !== undefined ? <Autocomplete.GroupLabel className={heading}>{group.label}</Autocomplete.GroupLabel> : found.length > 0 && <div className={line} />}
-            <Autocomplete.Collection>
-              {(item: Found) => (
-                <Autocomplete.Item key={item.id} value={item} aria-disabled={off && !item.opens || item.off !== undefined || undefined} aria-current={item.on || undefined} className={cn(row, (off && !item.opens || item.off !== undefined) && "text-muted-foreground", item.off !== undefined && "items-start")} onClick={(event) => pick(item, event.detail)}>
-                  {item.icon}
-                  {item.before}{item.before && " "}
-                  <span className="grid min-w-0 grid-cols-[minmax(0,1fr)]"><OneLine text={item.label} />{item.off && <> <span className="text-sm wrap-anywhere"><Inert text={item.off} /></span></>}</span>{" "}
-                  {item.detail && <span className="ml-auto max-w-2/5 min-w-0 shrink-0 pl-2 text-sm text-muted-foreground">{item.detail}</span>}
-                  {item.shortcut && <kbd className="ml-auto pl-4 font-sans text-xs text-muted-foreground">{item.shortcut}</kbd>}
-                  {item.on && <Check className={item.detail ? "" : "ml-auto"} />}
-                </Autocomplete.Item>
-              )}
-            </Autocomplete.Collection>
-          </Autocomplete.Group>
+      <Autocomplete.List ref={list} aria-label="Results" data-slot="command-list" className="flex min-h-0 flex-col empty:hidden">
+        {found.length > 0 && (
+          <div className="min-h-0 scroll-py-1 overflow-y-auto overscroll-contain p-1">
+            {found.map((group, i) => (
+              <Autocomplete.Group key={group.label ?? ""} items={group.items}>
+                {group.label !== undefined ? <Autocomplete.GroupLabel className={heading}>{group.label}</Autocomplete.GroupLabel> : i > 0 && <div className={line} />}
+                {group.items.map(draw)}
+              </Autocomplete.Group>
+            ))}
+          </div>
         )}
+        {/* Always in sight, however many there are above. */}
+        {last && here && <Autocomplete.Group items={last} className={cn("shrink-0 p-1", found.length > 0 && "border-t border-border")}>{last.map(draw)}</Autocomplete.Group>}
       </Autocomplete.List>
       {missed && <p role="status" className="shrink-0 border-t border-border px-3.5 py-2.5 text-sm">The list had just moved, so nothing was sent.</p>}
       {foot && <div className="grid shrink-0 grid-cols-[minmax(0,1fr)] gap-2 border-t border-border px-3.5 py-2.5 text-sm">{foot}</div>}

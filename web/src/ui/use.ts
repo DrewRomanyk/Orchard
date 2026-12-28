@@ -15,7 +15,7 @@ export interface Voice {
 export const VoiceContext = createContext<Voice>({ say: () => {}, troubles: new Troubles() });
 
 /** Told of each change from inside that has happened, as a window is that closes then. */
-export const DoneContext = createContext<((goesOn: boolean) => void) | undefined>(undefined);
+export const DoneContext = createContext<((how: "done" | "goes_on" | "unknown") => void) | undefined>(undefined);
 
 export function useHost(): Host {
   const host = useContext(HostContext);
@@ -225,11 +225,12 @@ export function useChange(near = FRAME, keep = false): Change {
       say(typeof then.say === "string" ? then.say : then.say(outcome.value));
       if (then.sent !== undefined) host.dropDraft(then.sent, draft);
       then.done?.(outcome.value);
-      told?.(then.focus !== undefined);
+      told?.(then.focus === undefined ? "done" : "goes_on");
       if (stayed) then.next?.(outcome.value);
       if (stayed && then.focus && !writesElsewhere(had)) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
     }
     if (outcome.kind === "refused") then.refused?.();
+    if (outcome.kind === "unknown") told?.("unknown");
     const text = outcome.kind === "refused" ? outcome.refusal.message
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +
         "Doing the same thing again here is safe and will not happen twice."

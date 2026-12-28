@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Phase, Task } from "../api/types.ts";
 import { goesElsewhere, PanelTitle } from "../frame/SidePanel.tsx";
@@ -74,6 +74,12 @@ export function thingsFor(view: View, phase?: { is: Phase | undefined }): Thing[
   ];
 }
 
+/** What the page says about the lost answer stays. */
+function Closes({ close }: { close: () => void }): null {
+  useEffect(close, []);
+  return null;
+}
+
 /** `of` is `t12.reopen.p34`. */
 export function DoPanel({ of }: { of: string }) {
   const [, id = "", key = ""] = /^([^.]+)\.(.+)$/.exec(of) ?? [];
@@ -81,7 +87,13 @@ export function DoPanel({ of }: { of: string }) {
   const { value: projects, refusal } = useRead(paths.read.projects);
   const accounts = useAccounts().value;
   const close = () => closeThis(doPanel(id, key));
-  const done = (goesOn: boolean) => { if (goesOn) goesElsewhere(); close(); };
+  // Nobody knows whether the owner's own tap happened. If it cannot be done any more after that, it did, or somebody was faster.
+  const [unknown, setUnknown] = useState(false);
+  const told = (how: "done" | "goes_on" | "unknown") => {
+    if (how === "unknown") return setUnknown(true);
+    if (how === "goes_on") goesElsewhere();
+    close();
+  };
   return (
     <WaitPage of={loaded} name="task">
       {(task) => {
@@ -93,8 +105,9 @@ export function DoPanel({ of }: { of: string }) {
             <PanelTitle name={title}><Inert text={title} /></PanelTitle>
             <div className="@container px-5 pt-4 pb-10">
               <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
-                {thing ? <DoneContext value={thing.leads ? undefined : done}>{thing.draw(close)}</DoneContext>
+                {thing ? <DoneContext value={thing.leads ? undefined : told}>{thing.draw(close)}</DoneContext>
                   : key === "initiative" && !projects ? <p className="quiet" aria-busy="true">Loading the project…</p>
+                  : unknown ? <Closes close={close} />
                   : <p>That cannot be done now. The task went on since.</p>}
               </div>
             </div>

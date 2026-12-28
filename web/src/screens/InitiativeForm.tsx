@@ -87,7 +87,8 @@ const Create = ({ project }: { project: Project }) => (
 );
 
 /** Wherever the owner makes one. What they write is the same everywhere, until it is sent. */
-export function NewInitiativeForm({ project, next }: { project: Project; next: (made: Initiative) => void }) {
+/** `next` is what happens if the owner is still there, and `done` happens in any case. */
+export function NewInitiativeForm({ project, next, done }: { project: Project; next?: (made: Initiative) => void; done?: (made: Initiative) => void }) {
   const key = `new-initiative ${project.id}`;
   const path = paths.project(project.id) + "/initiatives";
   const [aim = EMPTY, keep] = useDraft<Aim>(key);
@@ -104,7 +105,7 @@ export function NewInitiativeForm({ project, next }: { project: Project; next: (
       <Fields change={change} unsure={unsure}><AimFields aim={aim} set={set} half={setHalf} /></Fields>
       {unsure && <Unsure at={path} what="initiative" where="the project" />}
       <Act look="go" change={change} shown={useNothingShown()} off={missing(trimmed(aim), half)} onAct={() => void change.send<Initiative, NewInitiative>(path, sent(trimmed(aim)), {
-        say: "Initiative created. Nothing has started.", sent: key, next,
+        say: "Initiative created. Nothing has started.", sent: key, ...(next && { next }), ...(done && { done }),
       })}>Create initiative</Act>
     </>
   );

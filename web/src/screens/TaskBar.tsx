@@ -77,6 +77,8 @@ interface Reads { exact: boolean; turn: () => void }
 function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
   const button = useRef<HTMLButtonElement>(null);
   const [chooses, choose] = useState<"wait" | "initiative">();
+  // An answer that comes late closes only its own menu.
+  const shut = (own: typeof chooses) => choose((now) => (now === own ? undefined : now));
   const [opened, setOpened] = useState(false);
   const change = useChange("task");
   usePriorityKey(() => setOpened(true));
@@ -121,8 +123,8 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
           <DropdownMenuLink href={href(["projects", task.projectId])}>{view.project?.paused ? "The project is paused" : "Pause its project"}</DropdownMenuLink>
         </DropdownMenuContent>
       </DropdownMenu>
-      <WaitMenu task={task} open={chooses === "wait"} close={() => choose(undefined)} button={button} form={() => { choose(undefined); afterMenu(doPanel(task.id, "waits")); }} />
-      <MoveMenu task={task} open={chooses === "initiative"} close={() => choose(undefined)} button={button} add={() => { choose(undefined); afterMenu(doPanel(task.id, "initiative")); }} />
+      <WaitMenu task={task} open={chooses === "wait"} close={() => shut("wait")} button={button} form={() => { choose(undefined); afterMenu(doPanel(task.id, "waits")); }} />
+      <MoveMenu task={task} open={chooses === "initiative"} close={() => shut("initiative")} button={button} add={() => { choose(undefined); afterMenu(doPanel(task.id, "initiative")); }} />
       {merge?.question}
     </>
   );

@@ -14,6 +14,7 @@ import { Act, Wait, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { requestSaid } from "../ui/asked.ts";
+import { OneOf, type Option } from "./Choices.tsx";
 import { LookThenYes } from "./Different.tsx";
 import { OneInput, valueOf } from "./KindInputs.tsx";
 
@@ -214,10 +215,12 @@ function IfItFails({ again, set }: { again: Again; set: (again: Again) => void }
   );
 }
 
+const HOW: Option<Half["how"]>[] = [{ value: "is", name: "is" }, { value: "atLeast", name: "is at least" }, { value: "atMost", name: "is at most" }];
 type Half = { field: string; how: "is" | "atLeast" | "atMost"; value: string };
 
 function NewCondition({ fields, done }: { fields: KindField[]; done: (one: Condition | undefined) => void }) {
   const [half, setHalf] = useDraft<Half>("new condition");
+  const id = useId();
   const { field, how, value } = half ?? { field: fields[0]?.name ?? "", how: "is", value: "" };
   const of = fields.find((one) => one.name === field) ?? fields[0];
   if (!of) return <p>This kind has no field that can decide.</p>;
@@ -228,10 +231,10 @@ function NewCondition({ fields, done }: { fields: KindField[]; done: (one: Condi
   const end = (one: Condition | undefined) => { setHalf(undefined); done(one); };
   return (
     <div role="group" aria-label="Another condition" className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2.5">
-      <select aria-label="Field" className="w-auto flex-1" value={of.name} onChange={(e) => set({ field: e.target.value, how: "is", value: "" })}>{fields.map((one) => <option key={one.name} value={one.name}>{one.title}</option>)}</select>
-      {number && <select aria-label="Compared how" className="w-auto" value={how} onChange={(e) => set({ how: e.target.value as Half["how"] })}><option value="is">is</option><option value="atLeast">is at least</option><option value="atMost">is at most</option></select>}
+      <div className="min-w-32 flex-1"><OneOf id={`${id}f`} label="Field" options={fields.map((one) => ({ value: one.name, name: one.title }))} value={of.name} onChange={(field) => set({ field, how: "is", value: "" })} /></div>
+      {number && <div className="w-32"><OneOf id={`${id}h`} label="Compared how" options={HOW} value={how} onChange={(how) => set({ how })} /></div>}
       {number ? <Input aria-label="Value" type="number" className="w-24" value={value} onChange={(e) => set({ value: e.target.value })} />
-        : <select aria-label="Value" className="w-auto" value={value} onChange={(e) => set({ value: e.target.value })}><option value="">is…</option>{(of.type === "yes_no" ? ["yes", "no"] : of.values).map((one) => <option key={one} value={one}>{of.type === "yes_no" ? valueSaid(undefined, one === "yes") : valueSaid(of, one)}</option>)}</select>}
+        : <div className="min-w-32 flex-1"><OneOf id={`${id}v`} label="Value" options={[...(value ? [] : [{ value: "", name: "is…" }]), ...(of.type === "yes_no" ? ["yes", "no"] : of.values).map((one) => ({ value: one, name: of.type === "yes_no" ? valueSaid(undefined, one === "yes") : valueSaid(of, one) }))]} value={value} onChange={(value) => set({ value })} /></div>}
       <Button variant="ghost" onClick={() => end(undefined)}>Cancel</Button>
       <Button variant="outline" disabled={!ready} onClick={() => end({ field: of.name, [number ? how : "is"]: meant })}>Add</Button>
     </div>

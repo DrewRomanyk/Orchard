@@ -1,4 +1,4 @@
-import { useId, useState, type RefObject } from "react";
+import { useEffect, useId, useState, type RefObject } from "react";
 import * as paths from "../api/paths.ts";
 import type { Initiative, InitiativeSummary, MoveTask, Project, Task } from "../api/types.ts";
 import { SearchMenu, SearchRows } from "../components/command.tsx";
@@ -44,7 +44,11 @@ function MoveRows({ task, change, close, add }: { task: Task; change: Change; cl
   const field = useId();
   const [ends, end] = useState(false);
   const shown = useShown(all && { was: named(now), names: all.map(({ id, name }) => ({ id, name: loaded.value?.find((one) => one.id === id)?.name ?? name })) }, { was: IT_BELONGS, names: "the name of an initiative" });
-  const { off, says } = useDeciding(change, shown, field, ends);
+  // Its answer can be lost. Once the task is where the owner put it, that is no news to them.
+  const [sent, send] = useState<{ to: string | undefined }>();
+  const there = sent !== undefined && !change.busy && sent.to === task.initiativeId;
+  useEffect(() => { if (there) { end(true); close(); } }, [there]);
+  const { off, says } = useDeciding(change, shown, field, ends || there);
   if (now && over(now) && !ends) {
     return <SearchRows title="Initiative" placeholder="Search the initiatives" empty="" groups={() => []} onPick={() => {}} waits={
       <p>Its initiative <a className="text-primary" href={href(["initiatives", now.id])}><Inert text={now.name} /></a> is complete. Open that again first, then this task can be moved.</p>
@@ -64,7 +68,10 @@ function MoveRows({ task, change, close, add }: { task: Task; change: Change; cl
       onPick={({ id, on }) => {
         if (id === NEW) return add();
         if (on) return close();
-        if (shown.facts) move(change, task, shown.facts.was?.id, id === NOWHERE ? undefined : id, () => { end(true); close(); });
+        if (!shown.facts) return;
+        const to = id === NOWHERE ? undefined : id;
+        send({ to });
+        move(change, task, shown.facts.was?.id, to, () => { end(true); close(); });
       }}
       foot={(
         <>
@@ -84,8 +91,8 @@ export function IntoNew({ task, project }: { task: Task; project: Project }) {
   const shown = useShown(task.initiativeId !== undefined && !now ? undefined : { was: named(now) }, { was: IT_BELONGS });
   const put = (was: { id: string } | undefined, to: Initiative) => move(change, task, was?.id, to.id, () => {});
   if (!made) return <div className="grid w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-4"><p>Orchard puts this task into it.</p>
-    {/* Only what comes after it is the end of this. */}
-    <DoneContext value={undefined}><NewInitiativeForm project={project} next={(one) => { make(one); if (shown.facts && !shown.changed.length) put(shown.facts.was, one); }} /></DoneContext>
+    {/* Only what comes after it is the end of this. It also comes if the owner closed the panel by then, because they tapped for both. */}
+    <DoneContext value={undefined}><NewInitiativeForm project={project} done={(one) => { make(one); if (shown.facts && !shown.changed.length) put(shown.facts.was, one); }} /></DoneContext>
   </div>;
   return (
     <>

@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import * as paths from "../api/paths.ts";
 import type { NewWait, Point, Project, SetPlan, StepKind, Task, TaskSummary } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -18,6 +18,7 @@ import { WaitList } from "./Waits.tsx";
 /** As in `plans.rs` of the Host. */
 const MOST = 20;
 const REASON = 300;
+const COUNTS_AS_YOURS = "What you set counts as yours, so the Lead cannot loosen it. ";
 
 const UNTIL: Record<Point, string> = {
   design_approved: "Its design is approved", accepted: "It is accepted", merged: "It is merged", flag_some: "Its flag is on for some people",
@@ -98,7 +99,11 @@ function WaitRows({ task, change, close, form }: { task: Task; change: Change; c
   const shown = useShown(at && { version: task.plan.version, flag, starts: task.startsBefore ?? { number: 0, holds: false }, at }, {
     version: "what this task waits for", flag: "the flag it ships behind", at: "the step it is at", starts: (_, now) => (now.holds ? "what starts by itself" : undefined),
   });
-  const { off, says } = useDeciding(change, shown, field, over);
+  // Its answer can be lost. Once the task waits as the owner said, that is no news to them.
+  const [sent, send] = useState<string>();
+  const there = sent !== undefined && !change.busy && task.plan.waits.some(({ on }) => on === sent);
+  useEffect(() => { if (there) { end(true); close(); } }, [there]);
+  const { off, says } = useDeciding(change, shown, field, over || there);
   const why = (one: TaskSummary) => {
     const now = tasks.value?.find(({ id }) => id === one.id);
     return !now ? "It is not here any more." : now.stage === "dropped" ? "It was dropped." : now.stage === "done" ? "It is done." : could.value?.not.find(({ taskId }) => taskId === one.id)?.why;
@@ -118,13 +123,14 @@ function WaitRows({ task, change, close, form }: { task: Task; change: Change; c
         if (to === undefined) return form();
         if (!facts || !all) return;
         const until = endOf(all.find((one) => one.id === to));
+        send(to);
         void change.send<Task, SetPlan>(paths.task(task.id) + "/waits", { version: facts.version, ...(facts.flag !== undefined && { flag: facts.flag }), waits: [{ on: to, ...facts.at, until }] }, {
           say: "Saved what this task waits for", shows: paths.read.task(task.id), done: () => { end(true); close(); },
         });
       }}
       foot={(
         <>
-          {step !== undefined && all && all.length > 0 && <p id={field} tabIndex={-1} className="text-muted-foreground"><Inert text={step} /> and every step after it wait until the task you tap is merged.{task.startsItself?.holds && <> <b>Nothing of this task starts by itself after that,</b> until you allow it again.</>}{running.length > 0 && <> <Inert text={list(running)} /> is at work and goes on.</>}</p>}
+          {step !== undefined && all && all.length > 0 && <p id={field} tabIndex={-1} className="text-muted-foreground"><Inert text={step} /> and every step after it wait until the task you tap is merged{all.some((one) => one.onlyReads) && ", or accepted if it only reads"}. {COUNTS_AS_YOURS}Saving starts nothing.{task.startsItself?.holds && <> <b>Nothing of this task starts by itself after that,</b> until you allow it again.</>}{running.length > 0 && <> <Inert text={list(running)} /> is at work and goes on.</>}</p>}
           {says}
         </>
       )}
@@ -203,7 +209,7 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
       {flag !== undefined && <p className="text-muted-foreground">It ships behind the flag <code><Inert text={flag} /></code>. That stays as it is.</p>}
       {!nothing && (
         <div className="grid gap-2">
-          <p>{mine && "What you set counts as yours, so the Lead cannot loosen it. "}Saving starts nothing.</p>
+          <p>{mine && COUNTS_AS_YOURS}Saving starts nothing.</p>
           {frees && <p>After that, no other task holds back <Inert text={frees[0]} />, so {frees[1]}.</p>}
           {task.startsItself?.holds && <p className="note"><b>Nothing of this task starts by itself after that,</b> until you allow it again.</p>}
           {running.length > 0 && <p className="note"><Inert text={list(running)} /> is at work and goes on. No wait stops a worker.</p>}

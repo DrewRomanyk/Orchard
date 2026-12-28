@@ -119,7 +119,7 @@ function Refresh({ project, lead, talk }: { project: string; lead: Lead; talk: L
         <p>The Lead is at work. Refreshing stops it now. Questions that it was looking at come to you. A message of yours without an answer stays, and goes to the Lead with your next tap on Send.</p>
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="outline" className="touch:min-h-touch" onClick={() => ask(false)}>Keep it at work</Button>
-          <DoneContext value={() => ask(false)}><Begin {...{ project, lead, talk }} off={false} stops /></DoneContext>
+          <DoneContext value={(how) => { if (how !== "unknown") ask(false); }}><Begin {...{ project, lead, talk }} off={false} stops /></DoneContext>
         </div>
       </PopoverContent>
     </Popover>
