@@ -1,13 +1,13 @@
 // Which changes get a strict review and every test of their area before they merge: those of the data, of who may do what,
 // and of what starts an agent, its room and the plugins. docs/decisions/005-join.md says why.
 //
-// The table names only the files that hold the rules themselves. It can only be widened, never narrowed: a line `Strict: rights` in the
+// The table names only the files that hold the rules themselves, and of a few the functions that do. It can only be widened, never narrowed: a line `Strict: rights` in the
 // text of a pull request or in a review adds an area, and nothing takes one away. In crates/ a file that stands in neither
 // list counts as all of them.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { GUARDS, GUARDS_OF_PAGE, SLOW } from "./quick.mjs";
+import { GUARDS } from "./quick.mjs";
 
 export const AREAS = ["data", "rights", "start"];
 /** Of quick.mjs, what guards an area. Of the slow ones each has those that found something of it. */
@@ -32,65 +32,90 @@ const DECIDES = [
     // All buttons that say yes come from the first, and the second holds a tap back while what it is about moves.
     /^web\/src\/ui\/(parts\.tsx|moved\.ts)$/,
     // What decides that a change may merge.
-    /^\.github\/|^scripts\/(budget|chance|chance-issues|check|check-repo|merge|quick|repeat|rust-tests|strict|what-ran|what-to-check)\.mjs$|^scripts\/github\//],
+    /^\.github\/workflows\/|^scripts\/(merge|strict)\.mjs$/],
   ["start", core("beforehand|lead|room|run_for|same_agent|tries|wait"),
     store("beforehand|leads|pauses|plugins|runs|tries|waits|workers"),
-    host("by_use|worker|orchard/(accounts|attached|beforehand|first|held_room|lead|plugins|rooms|runs|through|worker)"),
-    /^crates\/runner\/src\/(?!git\/)/, /^crates\/packs\/src\/runner\.rs$/, /^contracts\/runner\//, /^runners\/[^/]+\/[^/]+\.(mjs|sh|json)$/],
+    host("by_use|worker|orchard/(attached|beforehand|first|held_room|lead|plugins|rooms|runs|through|worker)"),
+    /^crates\/runner\/src\/(?!git\/|adapter\/(left|models|stand_in)\.rs$|stand_in\.rs$)/, /^crates\/packs\/src\/runner\.rs$/, /^contracts\/runner\//, /^runners\/[^/]+\/[^/]+\.(mjs|sh|json)$/],
 ];
 /** The other files of crates/. Whoever gives a new one its place here says that it decides none of this, in a strict review. */
 const DECIDES_NOTHING = [
-  /^crates\/[^/]+\/(Cargo\.toml|build\.rs|tests\/|examples\/|demo\/|scripts\/)|^crates\/runner\/src\/git\/|^crates\/packs\/src\//,
+  /^crates\/[^/]+\/(Cargo\.toml|build\.rs|tests\/|examples\/|demo\/|scripts\/)|^crates\/runner\/src\/(git\/|adapter\/(left|models|stand_in)\.rs$|stand_in\.rs$)|^crates\/packs\/src\//,
   core("cases|comment|delivery|document|handoff|identity|initiative|lib|loose_words|own_work|pace|phase|point|priority|question|random|request|review|stack|touched"),
   store("archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|checks|commands|contained|conversations|drafts|drops|events|favorites|home|host|identities|initiatives|lead_marks|left_out|own_words|projects|proposals|read|requests|results|talk|tasks|threads|values|words"),
   host("desk|evidence_file|feed|files|lib|main|own_parts|panel|run_file|schema|server|tools|turns|types"),
-  host(`orchard/(${["agents_outside|artifacts|asks|brief|bundles|checks|conversations|demo|disk_room|downloads|drafts|evidence|fault|fits|follow|found|incoming|kinds_copied|lists|merges|mod|moments|named_entries|newer|places|plans|previews|programs|projects",
+  host(`orchard/(${["accounts|agents_outside|artifacts|asks|brief|bundles|checks|conversations|demo|disk_room|downloads|drafts|evidence|fault|fits|follow|found|incoming|kinds_copied|lists|merges|mod|moments|named_entries|newer|places|plans|previews|programs|projects",
     "reading|repair|review_text|reviews|sending|show|threads|tool_logs|trials|unsaved|upstream"].join("|")})`),
 ];
 
+const areasOfFile = file => DECIDES.filter(([, ...patterns]) => patterns.some(one => one.test(file))).map(([area]) => area);
+
+/** The functions with these names in a file, or those that hold such a word. Of these files nothing else decides, and most of their changes are about something else. */
+const PARTS = [
+  // What a button does with a tap. The rest is how the page looks.
+  [/^web\/src\/ui\/parts\.tsx$/, { names: ["Act", "Create"] }],
+  // Whatever compares here what was on screen says so with this. The rest shows something or hands a tap on, and `refused` only has the words.
+  [/^crates\/host\/src\/orchard\/owner\.rs$/, { word: /^(?!.*fn refused\b)[^]*\boutdated\(/ }],
+];
+const FUNCTIONS = /^( *)(?:export |pub(?:\([^)]*\))? )?(?:async )?(?:function|fn) (\w+)[^]*?^\1\}/gm;
+/** Functions and types with their body, but none without `pub` inside of an `impl`: that may replace what a trait does by itself. */
+const ITEMS = /^(?:( +)(?=pub))?(?:pub(?:\([^)]*\))? )?(?:async )?(?:fn|struct|enum) (\w+)[^;{]*\{\n[^]*?^\1\}/gm;
+/** What in the store may change what is kept: a statement, the end of a transaction, or another function of the store. */
+const WRITES = /\b(INSERT|UPDATE|DELETE|REPLACE|DROP|ALTER)\b|\.(execute|commit)\(|\bself\.(?!0\b)|[(,]\s*&?self\s*[,)]/;
+/** Without what core and store have now and did not have `before`, if it changes nothing that is kept. It decides nothing until a rule uses it, and then that rule changed. */
+function withoutNew(file, before, now) {
+  if (!/^crates\/(core|store)\//.test(file) || before === "") return now;
+  const known = new Set([...before.matchAll(ITEMS)].map(([, , name]) => name));
+  return now.replaceAll(ITEMS, (all, _, name) => known.has(name) || /^crates\/store\//.test(file) && WRITES.test(all.slice(all.indexOf("{"))) ? all : "");
+}
+
+/** What of a file decides something. Two versions with the same are no change of it. The names it uses, comments and its own tests are none of that: `testsGone` counts what is missing of those. */
+function decisive(file, text) {
+  const [, parts] = PARTS.find(([pattern]) => pattern.test(file)) ?? [];
+  const its = /\/tests\.rs$/.test(file) ? "" : parts ? [...text.matchAll(FUNCTIONS)].filter(([all, , name]) => parts.names?.includes(name) || parts.word?.test(all)).map(([all]) => all).join("\n") : file.endsWith(".rs") ? text.replaceAll(/^#\[cfg\(test\)\]\nmod \w+ \{\n[^]*?^\}/gm, "") : text;
+  // Of the ways in, who may use each.
+  if (/^crates\/host\/src\/owner\.rs$/.test(file)) return its.match(/Route::new\(Access::.*/g)?.join("\n") ?? "";
+  const own = file.endsWith(".rs") ? its.replaceAll(/^(pub(\([^)]*\))? )?(use [^;]+|mod \w+);$/gm, "") : its;
+  return own.split("\n").map(line => line.trim()).filter(line => line && !(file.endsWith(".sql") ? /^--/ : /^\/\/|^#\[(derive|must_use|allow|expect)\b/).test(line)).join("\n");
+}
+
 /** Of a file with tests, the areas that it guards. */
 function guardedBy(file) {
-  const [, program] = /^(?:journeys|crates\/[^/]+\/tests)\/([\w-]+)\.rs$/.exec(file) ?? [], [, page] = /^web\/tests\/browser\/([\w-]+)\.spec\.ts$/.exec(file) ?? [];
-  if (GUARDS_OF_PAGE.includes(page) || /^scripts\/.*\.test\.mjs$/.test(file)) return ["rights"];
-  const ofHost = AREAS.filter(one => hostTestsOfAreas([one]).includes(file));
-  if (ofHost.length > 0) return ofHost;
-  return program ? AREAS.filter(one => guardsOfAreas([one]).includes(program)) : [];
+  if (/^web\/tests\/panel\/.*\.ts$|^scripts\/(merge|strict)\.test\.mjs$/.test(file)) return ["rights"];
+  if (/^crates\/[^/]+\/src\//.test(file)) return areasOfFile(file.replace(/\/tests\.rs$/, ".rs"));
+  const [, program] = /^(?:journeys|crates\/[^/]+\/tests)\/([\w-]+)\.rs$/.exec(file) ?? [];
+  return AREAS.filter(one => hostTestsOfAreas([one]).includes(file) || program && guardsOfAreas([one]).includes(program));
 }
-/** What keeps a test from running, or lets it pass without its work. */
-const LEFT_OUT = /#\[(ignore|cfg_attr\b.*\bignore)|\.(skip|fixme|only|todo)\(|\b(skip|todo): /;
+/** The lines that begin a test, and those that keep one from running. */
+const TEST = /^#\[(\w+::)?test\b|^(test|it)\(/, LEFT_OUT = /^#\[(ignore|cfg_attr\b.*\bignore)|\b(test|it|describe)\.(skip|fixme|only|todo)\(|\b(skip|todo): /;
 
-/** What decides nothing: a comment, and a line that only says that a module is there. */
-const SAYS_NOTHING = { rs: /^(\/\/|(pub(\(\w+\))? )?mod \w+;$)/, mjs: /^\/\//, ts: /^\/\//, tsx: /^\/\//, sql: /^--/ };
-
-/** Each file that differs between two commits, with the lines that a change takes away and adds, but for those that decide nothing. Without `to` it is what stands in the folder. */
+/** Each file that differs between two commits, with whether that is more than comments and names, and how many tests it has less. Without `to` it is what stands in the folder. */
 export function changesOf(folder, from, to) {
-  const git = (...args) => execFileSync("git", args, { cwd: folder, encoding: "utf8", maxBuffer: 1 << 28 }), between = to ? [from, to] : [from];
-  const fresh = to ? [] : git("ls-files", "--others", "--exclude-standard", "-z").split("\0").filter(Boolean).map(file => ({ file, gone: [], added: readFileSync(join(folder, file), "utf8").split("\n") }));
-  return [...git("diff", "--no-renames", "--name-only", "-z", ...between).split("\0").filter(Boolean).map((file) => {
-    const lines = git("diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", ...between, "--", file).split("\n"), at = lines.findIndex(line => line.startsWith("@@"));
-    // One without lines, such as a picture, or a file that only got other rights.
-    if (at < 0) return { file, gone: [], added: [""] };
-    const which = sign => lines.slice(at).filter(line => line.startsWith(sign)).map(line => line.slice(1).trim()).filter(line => line && !SAYS_NOTHING[/\w+$/.exec(file)?.[0]]?.test(line));
-    return { file, gone: which("-"), added: which("+") };
-  }), ...fresh];
+  const git = (...args) => execFileSync("git", args, { cwd: folder, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
+  const at = (commit, file) => {
+    try {
+      return commit ? git("show", `${commit}:${file}`) : readFileSync(join(folder, file), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const files = [...git("diff", "--no-renames", "--name-only", "-z", from, ...(to ? [to] : [])).split("\0"), ...(to ? [] : git("ls-files", "--others", "--exclude-standard", "-z").split("\0"))].filter(Boolean);
+  return files.map((file) => {
+    const [before, now] = [at(from, file), at(to, file)], lines = [before, now].map(text => text.split("\n").map(line => line.trim()));
+    const [tests, leftOut] = [TEST, LEFT_OUT].map(pattern => lines.map(its => its.filter(line => pattern.test(line)).length));
+    // Without a word of difference it is something else, such as the right to run it.
+    return { file, decides: before === now || decisive(file, before) !== decisive(file, withoutNew(file, before, now)), testsGone: Math.max(tests[0] - tests[1], leftOut[1] - leftOut[0], 0) };
+  });
 }
-
-/** Each line that begins a test, and each that asks for something in one. */
-const ASKS = [/^#\[(\w+::)?test\b|^(\w+\()?(test|it|describe)\(/, /\b(assert\w*!?|expect\w*|refuses\w*)\b/];
-/**
- * Whether fewer tests or fewer of the lines that ask for something stand there than before, or one no longer runs. Nobody can
- * tell by a line that is only different whether it asks for less, so each reviewer has to say that.
- */
-const isLoosened = ({ gone, added }) => ASKS.some(asks => gone.filter(line => asks.test(line)).length > added.filter(line => asks.test(line)).length)
-  || added.some(line => LEFT_OUT.test(line) && !gone.includes(line));
 
 /** What makes a change strict: each area with the files that do. */
 export function whyStrict(changes) {
   const why = Object.fromEntries(AREAS.map(one => [one, []]));
-  for (const change of changes.filter(({ file, gone, added }) => !file.endsWith(".md") && gone.length + added.length > 0)) {
-    const { file } = change, its = DECIDES.filter(([, ...patterns]) => patterns.some(one => one.test(file))).map(([area]) => area);
-    if (/^crates\//.test(file) && its.length === 0 && !DECIDES_NOTHING.some(one => one.test(file))) its.push(...AREAS);
-    if (isLoosened(change)) its.push(...guardedBy(file));
+  for (const { file, decides, testsGone } of changes.filter(({ file }) => !file.endsWith(".md"))) {
+    const its = decides ? areasOfFile(file) : [];
+    if (decides && /^crates\//.test(file) && its.length === 0 && !DECIDES_NOTHING.some(one => one.test(file))) its.push(...AREAS);
+    // Whether a test that is still there asks for less nobody can tell by its lines, so each reviewer has to say that.
+    if (testsGone > 0) its.push(...guardedBy(file));
     for (const one of new Set(its)) why[one].push(file);
   }
   return why;

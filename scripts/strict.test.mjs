@@ -2,7 +2,7 @@
 // Which changes are strict, with changes that are made up. check.test.mjs and merge.test.mjs have what follows from that.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -10,16 +10,16 @@ import { fileURLToPath } from "node:url";
 import { AREAS, areasOf, changesOf, guardsOfAreas, hostTestsOfAreas, saidStrict } from "./strict.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const of = (file, { gone = [], added = ["x"] } = {}) => areasOf([{ file, gone, added }]).join(",");
+const of = (file, { decides = true, testsGone = 0 } = {}) => areasOf([{ file, decides, testsGone }]).join(",");
 const ALL = AREAS.join(",");
 
 test("the files that hold the rules make a change strict, by what they decide", () => {
   for (const [file, is] of [
     ["crates/store/src/schema.sql", "data"], ["crates/store/src/host.sql", "data"], ["crates/store/src/lib.rs", "data"], ["crates/host/src/orchard/go_back.rs", "data"], ["crates/host/src/data.rs", "data"],
     ["crates/host/src/guard.rs", "rights"], ["crates/host/src/orchard/who_may.rs", "rights"], ["crates/store/src/action_rules.rs", "rights"], ["crates/core/src/may_create.rs", "rights"],
-    ["web/src/ui/parts.tsx", "rights"], ["web/src/ui/moved.ts", "rights"], ["scripts/strict.mjs", "rights"], ["scripts/merge.mjs", "rights"], ["scripts/github/checks.mjs", "rights"], [".github/workflows/check.yml", "rights"],
+    ["web/src/ui/parts.tsx", "rights"], ["web/src/ui/moved.ts", "rights"], ["scripts/strict.mjs", "rights"], ["scripts/merge.mjs", "rights"], [".github/workflows/check.yml", "rights"],
     ["crates/host/src/orchard/runs.rs", "start"], ["crates/host/src/orchard/held_room.rs", "start"], ["crates/runner/src/sandbox/mac.rs", "start"], ["contracts/runner/plan.json", "start"], ["runners/t3-code/t3.mjs", "start"],
-    ["crates/runner/src/git/publish.rs", ""], ["crates/store/src/home.rs", ""], ["crates/host/src/orchard/show.rs", ""], ["crates/host/demo/story.json", ""], ["web/src/screens/Home.tsx", ""], ["scripts/tidy.mjs", ""], ["docs/handoff.md", ""], ["contracts/runner/README.md", ""],
+    ["crates/runner/src/git/publish.rs", ""], ["crates/runner/src/adapter/models.rs", ""], ["crates/store/src/home.rs", ""], ["crates/host/src/orchard/show.rs", ""], ["crates/host/demo/story.json", ""], ["web/src/screens/Home.tsx", ""], ["scripts/tidy.mjs", ""], ["scripts/github/checks.mjs", ""], ["docs/handoff.md", ""], ["contracts/runner/README.md", ""],
   ]) assert.equal(of(file), is, file);
 });
 
@@ -40,45 +40,100 @@ test("each file of crates/ that is there has its place, and each name in the tab
   }
 });
 
-test("whoever takes away or loosens a test of an area is strict as well, and whoever adds one is not", () => {
-  const file = "journeys/who-accepts.rs", page = "web/tests/browser/decisions.spec.ts";
-  for (const [gone, added] of [
-    [["#[test]", "fn nobody_else_may() {", "assert!(no);"], []], [["assert_eq!(a, b);"], ["let _ = a;"]], [["#[tokio::test]"], []], [["assert!(one);", "assert!(two);"], ["assert!(one);"]],
-    [[], ['#[ignore = "slow"]']], [[], ["#[cfg_attr(not(unix), ignore)]"]],
-  ]) assert.equal(of(file, { gone, added }), "rights", `${gone} -> ${added}`);
-  for (const [gone, added] of [[["test('a tap', async () => {"], []], [["await expect(page).toBe(1);"], []], [["test('a', x);"], ["test.skip('a', x);"]], [["test('a', x);"], ["test.fixme('a', x);"]]]) assert.equal(of(page, { gone, added }), "rights", `${gone} -> ${added}`);
-  assert.equal(of(file, { gone: ["let a = 1;"], added: ["#[test]", "assert!(more);"] }), "");
-  assert.equal(of(file, { gone: ["assert!(old);"], added: ["assert!(new);"] }), "", "a reviewer has to say whether it asks for less");
-  assert.equal(of("journeys/one-tap.rs", { gone: ["assert!(x);"], added: [] }), "start");
-  assert.equal(of("crates/runner/tests/sandbox.rs", { gone: ["assert!(x);"], added: [] }), "start");
-  assert.equal(of("journeys/go-back.rs", { gone: ["assert!(x);"], added: [] }), "data");
-  assert.equal(of("web/tests/host/stranger.spec.ts", { gone: ["expect(x)"], added: [] }), "rights");
-  assert.equal(of("scripts/merge.test.mjs", { gone: ["assert(x)"], added: [] }), "rights");
-  assert.equal(of("journeys/kinds.rs", { gone: ["assert!(x);"], added: [] }), "", "it guards none of these");
-});
-
-test("a comment or the name of a module decides nothing, and a picture or a new file may", () => {
-  const folder = mkdtempSync(join(tmpdir(), "strict-")), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "commit.gpgSign=false", ...args], { cwd: folder, encoding: "utf8" }).trim();
+/** A folder with these files committed, and what makes its changes strict. */
+function folder(files, use) {
+  const its = mkdtempSync(join(tmpdir(), "strict-")), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "commit.gpgSign=false", ...args], { cwd: its, encoding: "utf8" }).trim();
   const write = (file, text) => {
-    mkdirSync(dirname(join(folder, file)), { recursive: true });
-    writeFileSync(join(folder, file), text);
+    mkdirSync(dirname(join(its, file)), { recursive: true });
+    writeFileSync(join(its, file), text);
   };
   try {
     git("init", "--quiet");
-    write("crates/store/src/lib.rs", "// Why\nmod a;\npub const X: i64 = 1;\n");
-    write("crates/store/src/schema.sql", "-- Why\nCREATE TABLE a (b);\n");
-    write("crates/host/src/guard.rs", "fn a() {}\n");
-    write("journeys/who-accepts.rs", "#[test]\nfn a() { assert!(b); }\n");
+    for (const [file, text] of Object.entries(files)) write(file, text);
     git("add", ".");
     git("commit", "--quiet", "-m", "Before");
-    const now = () => areasOf(changesOf(folder, "HEAD")).join(",");
+    use({ its, git, write, now: () => areasOf(changesOf(its, "HEAD")).join(",") });
+  } finally {
+    rmSync(its, { recursive: true });
+  }
+}
+
+test("whoever takes away a test of an area or keeps it from running is strict as well, and whoever adds or alters one is not", () => {
+  for (const [file, is] of [
+    ["journeys/who-accepts.rs", "rights"], ["journeys/one-tap.rs", "start"], ["crates/runner/tests/sandbox.rs", "start"], ["journeys/go-back.rs", "data"], ["web/tests/host/stranger.spec.ts", "rights"], ["web/tests/panel/frame.spec.ts", "rights"],
+    ["scripts/merge.test.mjs", "rights"], ["crates/store/src/lib.rs", "data"], ["crates/host/src/guard/tests.rs", "rights"], ["crates/store/src/home.rs", ""], ["journeys/kinds.rs", ""], ["web/tests/browser/decisions.spec.ts", ""],
+  ]) {
+    assert.equal(of(file, { decides: false, testsGone: 1 }), is, file);
+    assert.equal(of(file, { decides: false }), "", file);
+  }
+  const file = "journeys/who-accepts.rs", page = "web/tests/host/stranger.spec.ts", inner = "crates/store/src/lib.rs", one = "#[test]\nfn a() {\n    assert!(b);\n}\n", tap = "test('a', async () => {\n  expect(1);\n});\n", mine = `const A: u8 = 1;\n#[cfg(test)]\nmod tests {\n    #[tokio::test]\n    async fn a() {}\n}\n`;
+  folder({ [file]: one, [page]: tap, [inner]: mine }, ({ git, write, now }) => {
+    for (const [where, text, is] of [
+[file, "fn a() {}\n", "rights"], [file, `#[ignore = "slow"]\n${one}`, "rights"], [file, `#[cfg_attr(not(unix), ignore)]\n${one}`, "rights"], [file, one + one.replace("a()", "c()"), ""], [file, one.replace("assert!(b)", "let _ = b"), ""],
+      [page, "", "rights"], [page, tap.replace("test(", "test.skip("), "rights"], [page, tap.replace("test(", "test.fixme("), "rights"], [page, tap.replace("  expect", "  test.skip(isLate);\n  expect"), "rights"], [page, tap + tap, ""],
+      [inner, mine.replace("    #[tokio::test]\n", ""), "data"], [inner, mine.replace("{}", "{ more(); }"), ""],
+    ]) {
+      write(where, text);
+      assert.equal(now(), is, `${where}: ${text}`);
+      git("checkout", "--quiet", ".");
+    }
+  });
+});
+
+test("of a page's parts and of the owner's desk only what decides on a tap counts", () => {
+  const parts = "web/src/ui/parts.tsx", desk = "crates/host/src/orchard/owner.rs", ways = "crates/host/src/owner.rs";
+  folder({
+    [parts]: "export function Act(p) {\n  return tap(p);\n}\nexport function Badge(p) {\n  return red;\n}\n",
+    [desk]: "impl A {\n    fn accept() {\n        if a != b { return outdated(a); }\n    }\n    fn show() {\n        a();\n    }\n}\n",
+    [ways]: 'fn all() {\n    Route::new(Access::Owner, "/a", a);\n    name("a");\n}\n',
+  }, ({ git, write, now, its }) => {
+    for (const [file, was, will, is] of [
+      [parts, "red", "blue", ""], [parts, "tap(p)", "twice(p)", "rights"], [parts, "function Act", "function Do", "rights"], [desk, "a();", "b();", ""], [desk, "a != b", "false", "rights"], [desk, "outdated(a)", "fine()", "rights"],
+      [ways, 'name("a")', 'name("b")', ""], [ways, "Access::Owner", "Access::Anyone", "rights"],
+    ]) {
+      const text = readFileSync(join(its, file), "utf8");
+      assert(text.includes(was), was);
+      write(file, text.replace(was, will));
+      assert.equal(now(), is, `${was} -> ${will}`);
+      git("checkout", "--quiet", ".");
+    }
+  });
+});
+
+test("something new in core or the store that keeps nothing decides nothing until a rule uses it", () => {
+  const old = "impl Store {\n    pub fn a(&self) {\n        one();\n    }\n}\n", at = (file, more, is) => folder({ [file]: old }, ({ write, now }) => {
+    write(file, old.replace(/\}\n$/, `${more}}\n`));
+    assert.equal(now(), is, `${file}: ${more}`);
+  });
+  const fn = (body, head = "pub async fn b(&self)") => `    ${head} {\n        ${body}\n    }\n`, store = "crates/store/src/sessions.rs", core = "crates/core/src/accept.rs";
+  at(store, fn('query("SELECT 1").fetch(&self.0);'), "");
+  at(core, fn("self.x();"), "");
+  for (const body of ['query("DELETE FROM a").fetch(&self.0);', "x.execute(&self.0);", "tx.commit().await?;", "self.accept();", "accept(self);", "accept(a, &self, b);"]) at(store, fn(body), "rights");
+  at(core, fn("x();", "fn b(&self)"), "rights");
+  at(core, fn("x();", "pub fn a(&self)"), "rights");
+  at("crates/host/src/guard.rs", fn("x();"), "rights");
+  folder({ [core]: old }, ({ write, now }) => {
+    write(core, `${old}#[derive(Clone)]\npub struct B {\n    c: u8,\n}\nfn d() {\n    e();\n}\n`);
+    assert.equal(now(), "");
+    write(core, `${old.replace("one()", "d()")}fn d() {\n    e();\n}\n`);
+    assert.equal(now(), "rights", "now a rule uses it");
+  });
+});
+
+test("a comment or the name of a module decides nothing, and a picture or a new file may", () => {
+  folder({
+    "crates/store/src/lib.rs": "// Why\nmod a;\npub const X: i64 = 1;\n",
+    "crates/store/src/schema.sql": "-- Why\nCREATE TABLE a (b);\n",
+    "crates/host/src/guard.rs": "fn a() {}\n",
+    "journeys/who-accepts.rs": "#[test]\nfn a() { assert!(b); }\n",
+  }, ({ its, git, write, now }) => {
     assert.equal(now(), "");
     write("crates/store/src/lib.rs", "// Another reason\nmod a;\npub(crate) mod b;\npub const X: i64 = 1;\n");
     write("crates/store/src/schema.sql", "-- Another\n\nCREATE TABLE a (b);\n");
     assert.equal(now(), "");
     write("crates/store/src/lib.rs", "mod a;\npub const X: i64 = 2;\n");
     assert.equal(now(), "data");
-    rmSync(join(folder, "crates/host/src/guard.rs"));
+    rmSync(join(its, "crates/host/src/guard.rs"));
     assert.equal(now(), "data,rights", "one that is gone");
     git("checkout", "--quiet", ".");
     // One that moved is gone from its place.
@@ -89,12 +144,10 @@ test("a comment or the name of a module decides nothing, and a picture or a new 
     assert.equal(now(), ALL, "also before somebody commits it");
     git("add", ".");
     git("commit", "--quiet", "-m", "After");
-    assert.equal(areasOf(changesOf(folder, "HEAD~1", "HEAD")).join(","), ALL);
-    execFileSync("chmod", ["+x", join(folder, "crates/host/src/guard.rs")]);
+    assert.equal(areasOf(changesOf(its, "HEAD~1", "HEAD")).join(","), ALL);
+    execFileSync("chmod", ["+x", join(its, "crates/host/src/guard.rs")]);
     assert.equal(now(), "rights", "a change without lines");
-  } finally {
-    rmSync(folder, { recursive: true });
-  }
+  });
 });
 
 test("a word in the text or in a review can only add an area", () => {

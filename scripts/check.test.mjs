@@ -700,7 +700,8 @@ test("a strict change has every guard of its area, without a limit of time but f
   for (const name of ["seven-steps", "wait-for-others", "killed-host", "go-back"]) assert(data.steps[rust].includes(` --only journeys/${name}.rs `), name);
   assert.match(data.said, /^This change is strict, so all that guards data runs, however long it takes: data because of crates\/store\/src\/schema\.sql\.$/m);
   assert.match(data.leftOut, /^ *Guards that take too long for each branch: build-on-others, let-a-bot-merge, open-as-an-artifact, what-is-told$/m);
-  const page = quick("web/src/ui/parts.tsx");
+  const page = comparedBy("\nfunction Act() {\n}\n", "linux", ["web/src/ui/parts.tsx"], "--quick", "HEAD", "--browser");
+  assert.doesNotMatch(quick("web/src/ui/parts.tsx").said, /strict/);
   assert.match(page.steps["Browser: test:browser, the guards"], /tests\/browser\/decisions\.spec\.ts (?!.*--project)/, "on the phone too");
   assert.doesNotMatch(page.leftOut, /screen of a phone/);
   assert.match(page.steps["Browser: test:host"], / tests\/host\/proof\.spec\.ts tests\/host\/stranger\.spec\.ts /);
@@ -708,7 +709,7 @@ test("a strict change has every guard of its area, without a limit of time but f
   const said = compared("linux", ["crates/store/src/home.rs"], "--quick", "HEAD", "--browser", "--strict", "start");
   assert.match(said.said, /all that guards start runs, .*: start because of what somebody said\.$/m);
   for (const name of ["build-on-others", "one-tap", "plugin-runs"]) assert(said.steps[rust].includes(` --only journeys/${name}.rs `), name);
-  assert.match(comparedBy("\nvoid 0;\n", "linux", ["scripts/chance.mjs"], "--quick", "HEAD", "--browser").said, /^This change is strict, so all that guards rights runs: /m, "its own tests always run");
+  assert.match(comparedBy("\nvoid 0;\n", "linux", ["scripts/merge.mjs"], "--quick", "HEAD", "--browser").said, /^This change is strict, so all that guards rights runs: /m, "its own tests always run");
   assert.match(compared("linux", ["README.md"], "--changed", "HEAD", "--strict", "data").stderr, /^Usage: /);
 
   const first = head(), times = { "quick.json": { pages: {}, steps: {} }, "rust-tests.json": { "answer-once one_more": 9000, "seven-steps x": 9000 } };
