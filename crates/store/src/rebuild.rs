@@ -40,6 +40,15 @@ pub(crate) async fn actions(tx: &mut SqliteConnection) -> Result<()> {
     .await
 }
 
+/// Before this, a run asked one question. Each of those keeps everything and is the first of its run.
+pub(crate) async fn requests(tx: &mut SqliteConnection) -> Result<()> {
+    let has = columns(tx, "requests").await?;
+    if has.is_empty() || has.iter().any(|column| column == "place") {
+        return Ok(());
+    }
+    anew(tx, "requests", &[]).await
+}
+
 /// `schema.sql` and `host.sql` make again whatever is in `old`.
 ///
 /// The connection needs foreign keys off, or dropping the old table would delete what refers to it,
