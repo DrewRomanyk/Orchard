@@ -760,6 +760,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/plugins/:id/at-work", "at_work_on_plugin x"),
     ("POST /api/accounts/:id/starts", "Drew set_starts x 1"),
     ("POST /api/accounts/:id/at-limit", "Drew set_at_limit x 1"),
+    ("POST /api/accounts/:id/keeps", "Drew set_keeps x 1"),
     ("POST /api/accounts/:id/risk", "Drew accept_risk x 1"),
     ("POST /api/accounts/:id/lost", "Drew accept_lost x 1"),
     ("POST /api/plugins/:id/agree", "Drew agree_to_plugin x 1"),

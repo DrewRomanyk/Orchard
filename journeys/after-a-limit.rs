@@ -870,7 +870,9 @@ fn after_a_reset_it_waits_for_the_rest_but_a_lighter_model_does_not() {
 
     has_left(&place, 0);
     choose(&orchard, "lighter", STAND_IN, Some("gpt-6-luna"));
-    let other = limited(&orchard, &project, "Bells");
+    // The lighter one follows at once, so nobody sees for sure that the first one stopped.
+    let other = new_task(&orchard, &project, "Bells");
+    orchard.start_phase(&other, "Implement");
     orchard.until(&other, "Implement", |phase| phase["run"]["generation"] == 2);
     orchard.stop();
 }
@@ -967,6 +969,8 @@ fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
     hold.on();
     let third = new_task(&orchard, &project, "Chimes");
     orchard.start_phase(&third, "Implement");
+    // The end of the run before can wake the Lead too, and then this is what waits here.
+    orchard.until_status(&third, "Implement", "asks");
     keeps_while_held();
     until("the owner has it", || {
         orchard.task(&third)["requests"][0]["with"] == "owner"
@@ -976,21 +980,23 @@ fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
         question.to_string().contains("Less is left on the Lead's"),
         "{question:#}"
     );
+    let leads = || {
+        let runs = "SELECT count(*) FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase \
+            WHERE p.task IS NULL AND p.project IS NOT NULL";
+        place.number(runs)
+    };
+    assert_eq!(leads(), Some(0), "one that started would have handed it on");
 
     // And also if they keep nothing any more.
     place.script("lead", "call get_brief {}\nhang\n");
     hold.on();
     let fourth = new_task(&orchard, &project, "Dials");
     orchard.start_phase(&fourth, "Implement");
+    orchard.until_status(&fourth, "Implement", "asks");
     hold.until_there();
     nothing_is_kept();
     hold.go_on();
-    orchard.until_status(&fourth, "Implement", "asks");
-    until("a Lead runs", || {
-        let leads = "SELECT count(*) FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase \
-            WHERE p.task IS NULL AND p.project IS NOT NULL";
-        place.number(leads) == Some(1)
-    });
+    until("a Lead runs", || leads() == Some(1));
     assert_eq!(orchard.task(&fourth)["requests"][0]["with"], "lead");
     orchard.stop();
 }
@@ -1120,6 +1126,8 @@ fn after_a_limit_it_waits_for_the_rest_and_for_the_owner_to_sign_in_again() {
     });
     // It said for certain that nobody is there, so what it had read before counts no more.
     orchard.tap(CODEX_KEEPS, &json!({ "percent": 10 }));
+    // A look from before that tap would ask the tool once more in any case.
+    stays_with(&orchard, &project, &task, 1);
     codex.is_in();
     new_task(&orchard, &project, "Wakes it");
     until("it goes on", || ran(&orchard, &task) > 1);
