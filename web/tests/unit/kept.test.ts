@@ -1,15 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { keptIn } from "../../src/api/kept.ts";
+import { storage } from "./storage.ts";
 
-/** As a browser's own, which several windows share. */
-function storage(): Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length"> & { all: Map<string, string> } {
-  const all = new Map<string, string>();
-  return {
-    all, getItem: (name) => all.get(name) ?? null, setItem: (name, value) => void all.set(name, value), removeItem: (name) => void all.delete(name),
-    key: (i) => [...all.keys()][i] ?? null, get length() { return all.size; },
-  };
-}
 const drew = { owner: "Drew", demo: false };
 
 test("what was kept is read again, whatever it is", () => {
