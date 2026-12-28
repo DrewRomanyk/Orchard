@@ -85,7 +85,7 @@ export function AboutDraft({ draft, gone, project, thrown }: { draft: Draft; gon
 
 const WholeDraft = ({ draft: { title, outcome, design } }: { draft: Draft }) => (
   <>
-    <Facts rows={[["Title", <Inert text={title} />], ["Outcome", <span className="whitespace-pre-wrap"><Inert text={outcome} /></span>], ...(design === undefined ? [["Design", "It wrote none."] as [string, ReactNode]] : [])]} />
+    <Facts rows={[["Title", <Inert text={title} />], ["Outcome", <span className="whitespace-pre-wrap"><Inert text={outcome} /></span>], ...(design === undefined ? [["Brief", "It wrote none."] as [string, ReactNode]] : [])]} />
     {design !== undefined && <div className="w-full rounded-lg border border-border px-4 py-3.5 sm:px-5"><Doc text={design} top={2} /></div>}
   </>
 );

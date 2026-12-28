@@ -3,19 +3,24 @@
 #
 #   scripts/github/runner.sh install    also brings a new version of the service and of before-job.sh, and ends a check that runs
 #   scripts/github/runner.sh remove     stops it, signs it off at GitHub and deletes its folder
+#   scripts/github/runner.sh let <login>...     only these people start something here from now on, and then the repository may be public. The
+#                                       owner decides that. Without a name nobody is on the list, and a public repository stops the runner.
+#   scripts/github/runner.sh whole <computer>   lets that one check main from now on, and no other. This works from any computer with a sign-in
 #
 # Without a sign-in to GitHub on this computer, after either word: --token-from-input. Then a computer that has one asks
 # for the token, which is good for an hour and for nothing but this, and gives it to the input:
 #
 #   gh api -X POST repos/<repository>/actions/runners/registration-token --jq .token | ssh <computer> <folder>/scripts/github/runner.sh install --token-from-input
 #
-# For `remove` that is remove-token. All runners have the same label, so whichever is free takes the next check. Each needs
-# a name of its own at GitHub, which is the one of its computer.
+# For `remove` that is remove-token. All runners have the label orchard-quick, so whichever is free takes the next pull request, and
+# one of them has orchard-whole too, for main. A check that runs goes on where it is. Each needs a name of its own at GitHub, which
+# is the one of its computer.
 #
 # To stop it for now: systemctl --user disable --now orchard-checks. To go on: systemctl --user enable --now orchard-checks
 set -euo pipefail
 repository=DrewRomanyk/Orchard
-label=orchard-athena
+label=orchard-quick
+whole=orchard-whole
 # From the release at https://github.com/actions/runner/releases, which names the sum. Later the runner renews itself,
 # because GitHub gives an old one no more work.
 version=2.339.1
@@ -35,6 +40,37 @@ is_private() {
 }
 
 given=
+if [ "${1:-}" = whole ]; then
+  runners=$(gh api "repos/$repository/actions/runners?per_page=100" --jq '.runners[] | "\(.id) \(.name)"')
+  id=$(awk -v name="${2:-}" '$2 == name { print $1 }' <<< "$runners")
+  [ -n "$id" ] || { printf 'Name the computer that shall check main, one of these:\n%s\n' "$(cut -d" " -f2 <<< "$runners")" >&2; exit 2; }
+  # First the new one, so that main always has a computer.
+  gh api -X POST "repos/$repository/actions/runners/$id/labels" --silent -f "labels[]=$whole"
+  for other in $(cut -d" " -f1 <<< "$runners"); do
+    [ "$other" != "$id" ] || continue
+    if gh api "repos/$repository/actions/runners/$other/labels" --jq '.labels[].name' | grep -qx "$whole"; then gh api -X DELETE "repos/$repository/actions/runners/$other/labels/$whole" --silent; fi
+  done
+  exit 0
+fi
+if [ "${1:-}" = let ]; then
+  shift
+  [ $# -gt 0 ] || { rm -f "$home/may-start" "$home/refused"; echo "Nobody is on the list. A public repository stops this runner."; exit 0; }
+  mkdir -p "$home"
+  people=
+  for login; do
+    [[ $login =~ ^[A-Za-z0-9-]+$ ]] || { echo "Nobody at GitHub can have the name $login." >&2; exit 2; }
+    # Everybody can read the number, so this needs no sign-in.
+    one=$(curl -q -fsS -m 20 "https://api.github.com/users/$login" | jq -er 'select(.type == "User") | "\(.id) \(.login)"') || { echo "GitHub names no person $login. The list stays as it was." >&2; exit 1; }
+    people+=$one$'\n'
+  done
+  # In one step, so that no job reads half of it.
+  printf %s "$people" > "$home/may-start.new"
+  mv "$home/may-start.new" "$home/may-start"
+  # A person has looked, so before-job.sh counts from the beginning.
+  rm -f "$home/refused"
+  printf 'Only these start something here:\n%s' "$people"
+  exit 0
+fi
 case ${2:-} in
 "") ;;
 --token-from-input)
@@ -46,7 +82,7 @@ esac
 
 case ${1:-} in
 install)
-  is_private || { echo "Nobody can tell that $repository is private, so no runner belongs here." >&2; exit 1; }
+  [ -f "$home/may-start" ] || is_private || { echo "Nobody can tell that $repository is private, and no list says who may start something, so no runner belongs here." >&2; exit 1; }
   mkdir -p "$home/runner" "$units"
   if [ ! -x "$home/runner/run.sh" ]; then
     file=$(mktemp)
@@ -55,7 +91,9 @@ install)
     echo "$sum  $file" | sha256sum --check --quiet
     tar -xzf "$file" -C "$home/runner"
   fi
-  install -m 755 "$here/before-job.sh" "$home/before-job.sh"
+  # In one step, because half of it could allow a job.
+  install -m 755 "$here/before-job.sh" "$home/before-job.sh.new"
+  mv "$home/before-job.sh.new" "$home/before-job.sh"
   install -m 644 "$here/orchard-checks.service" "$units/orchard-checks.service"
   if [ ! -f "$home/runner/.runner" ]; then
     (cd "$home/runner" && ACTIONS_RUNNER_INPUT_TOKEN=$(token registration) ./config.sh --unattended --url "https://github.com/$repository" \
@@ -73,7 +111,7 @@ remove)
   systemctl --user daemon-reload
   ;;
 *)
-  echo "Usage: scripts/github/runner.sh install | remove [--token-from-input]" >&2
+  echo "Usage: scripts/github/runner.sh install | remove [--token-from-input], let [<login>...], or whole <computer>" >&2
   exit 2
   ;;
 esac

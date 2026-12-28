@@ -14,8 +14,8 @@ const ADDRESSES: Record<string, Address[]> = {
   ],
   "from when the panel got tabs": [
     ["#/tasks/t-pays?panel=artifact.t-pays.art-pull", PAYS, PAYS, "Pull request #482"],
-    ["#/tasks/t-pays?panel=design.t-pays", PAYS, PAYS, "Design"],
-    ["#/tasks/t-pays?panel=design.t-pays.1", PAYS, PAYS, "Design"],
+    ["#/tasks/t-pays?panel=design.t-pays", PAYS, PAYS, "Brief"],
+    ["#/tasks/t-pays?panel=design.t-pays.1", PAYS, PAYS, "Brief"],
   ],
   "from when an artifact stood beside its task or was a page of its own": [
     ["#/tasks/t-pays?artifact=art-pull", PAYS, PAYS, "Pull request #482"],

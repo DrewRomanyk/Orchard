@@ -111,7 +111,7 @@ function WaitRows({ task, change, close, form }: { task: Task; change: Change; c
     const now = tasks.value?.find(({ id }) => id === one.id);
     return !now ? "It is not here any more." : now.stage === "dropped" ? "It was dropped." : now.stage === "done" ? "It is done." : could.value?.not.find(({ taskId }) => taskId === one.id)?.why;
   };
-  const step = at && (at.step === "designing" ? "Designing" : at.step === "merging" ? "Merging" : at.phase!);
+  const step = at && (at.step === "designing" ? `Writing the ${textAt(task, "design").word}` : at.step === "merging" ? "Merging" : at.phase!);
   const running = task.phaseDetails.filter((p) => p.status === "working").map((p) => p.name);
   const refusal = [tasks, could, projects].find((one) => one.value === undefined && one.refusal)?.refusal;
   return (

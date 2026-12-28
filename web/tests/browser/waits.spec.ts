@@ -535,7 +535,7 @@ test("what another window changed around the list holds the tap", async ({ page,
   const form = await change(page, "Change what it waits for");
   const save = form.getByRole("button", SAVE);
   const row = form.getByRole("group", { name: "Show who pays before every start" });
-  await expect(row.getByLabel("What waits"), "a step that is over stays where it was set").toHaveText("Designing");
+  await expect(row.getByLabel("What waits"), "a step that is over stays where it was set").toHaveText("Writing the brief");
   await expect(form).toContainText("It ships behind the flag long-logs. That stays as it is.");
   await row.getByLabel("Why (optional)").fill("It comes first.");
   await expect(save).toHaveAttribute("aria-disabled", "false");

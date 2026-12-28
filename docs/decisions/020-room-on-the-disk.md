@@ -1,13 +1,13 @@
 # 020 · Room on the disk
 
-[Issue 573](https://github.com/DrewRomanyk/Orchard/issues/573), 2026-12-27. The owner saw one run leave 22 GB of build output. Orchard never fills the disk of its owner, and never ends work badly because there is no room. The numbers and the reason for each stand in [`room.rs`](../../crates/core/src/room.rs).
+Issue old-573, 2026-12-27. The owner saw one run leave 22 GB of build output. Orchard never fills the disk of its owner, and never ends work badly because there is no room. The numbers and the reason for each stand in [`room.rs`](../../crates/core/src/room.rs).
 
 What Orchard keeps in its data folder:
 
 | What | How large | When it goes | What is lost with it |
 |---|---|---|---|
-| Work folder, scratch, readable copy and notes of a run | A checkout with its history, and all that was built in it | Once the run ended and its edits are saved. If that fails, Orchard tries again every minute | What the project ignores. Also what an agent put aside in that folder's own Git, by a stash or on another branch, and what lies in another folder named `.git` that Git does not take for a repository ([#648](https://github.com/DrewRomanyk/Orchard/issues/648)) |
-| Folders of checks and tries | The same, and on Linux the downloads once more | When they end, or when the next Orchard starts | Nothing of Orchard's. What the owner puts into such a folder of Orchard's goes too ([#649](https://github.com/DrewRomanyk/Orchard/issues/649)) |
+| Work folder, scratch, readable copy and notes of a run | A checkout with its history, and all that was built in it | Once the run ended and its edits are saved. If that fails, Orchard tries again every minute | What the project ignores. Also what an agent put aside in that folder's own Git, by a stash or on another branch, and what lies in another folder named `.git` that Git does not take for a repository (old-648) |
+| Folders of checks and tries | The same, and on Linux the downloads once more | When they end, or when the next Orchard starts | Nothing of Orchard's. What the owner puts into such a folder of Orchard's goes too (old-649) |
 | Looks at pull requests | 200 MB each | After an hour, or if all of them take more than 1 GB | One has to look again |
 | What tools wrote about bad ends | 512 KB each | After 7 days, or over 50 MB | Clues |
 | Copies of folders that threads read | The history of a repository | After 30 days, or over a fiftieth of the disk (1 to 10 GB) | A minute, when a thread reads that folder again |

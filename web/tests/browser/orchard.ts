@@ -337,7 +337,7 @@ export async function madeAfter(tap: Locator, name: string): Promise<Locator> {
 }
 
 /** What stands beside the task, and on a phone in its place. */
-export const beside = (page: Page, name: "Thread" | "Changes" | "Checks" | "This task" | "Artifact" | "Design"): Locator =>
+export const beside = (page: Page, name: "Thread" | "Changes" | "Checks" | "This task" | "Artifact" | "Brief"): Locator =>
   page.getByRole("complementary", { name }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) }) }));
 
 /** What a task is at. */

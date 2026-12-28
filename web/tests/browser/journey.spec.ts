@@ -657,7 +657,7 @@ test("the Lead can be watched, read and stopped", async ({ page, orchard }) => {
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/projects/prj-orchard/lead/stop", body: { generation: 4 } });
 });
 
-test("the owner approves the brief of a new task", async ({ page, orchard }) => {
+test("the owner approves the first brief of a new task", async ({ page, orchard }) => {
   await orchard.open();
   await newTask(page, "prj-orchard", { title: "Count what a run costs", outcome: "You see the cost of a run.", workflow: "Build and review" });
   await (await startLater(page)).click();
