@@ -862,8 +862,9 @@ impl Orchard {
         }
         let kinds = self.all_kinds().await?;
         let looks = all.iter().map(|one| self.see_who_has(&kinds, one));
-        if future::try_join_all(looks).await?.contains(&true) {
-            self.changed();
+        let changed = future::try_join_all(looks).await?;
+        for (one, _) in all.iter().zip(changed).filter(|(_, changed)| *changed) {
+            self.flags_soon(&one.task).await?;
         }
         Ok(())
     }

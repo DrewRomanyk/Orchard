@@ -320,6 +320,19 @@ fn opens_by_hand(shop: &Shop) {
     assert_eq!(shop.flag(), (true, 20));
 }
 
+/// The page says "waits" already before it. That look would find what happens to the flag right after.
+fn first_look_is_over(shop: &Shop) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while shop
+        .place
+        .rows("SELECT id FROM rollouts WHERE ended IS NULL AND stands IS NULL")
+        != [""; 0]
+    {
+        assert!(Instant::now() < end, "it does not look");
+        sleep(Duration::from_millis(50));
+    }
+}
+
 /// Orchard looks at such a flag only now and then, so right before nobody watches it any more it looks again.
 #[test]
 fn nothing_ends_the_right_for_a_flag_that_was_opened_since_the_last_look() {
@@ -335,6 +348,7 @@ fn nothing_ends_the_right_for_a_flag_that_was_opened_since_the_last_look() {
         host.tap(&format!("/api/tasks/{task}/initiative"), &to);
         approve(&host, &task);
         until_state(&host, &task, "waits");
+        first_look_is_over(&shop);
         if way == "approve" {
             let text = shop
                 .design()
