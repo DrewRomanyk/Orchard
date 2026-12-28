@@ -34,8 +34,8 @@ export interface Answers extends Partner {
 }
 
 type Body = WriteToLead & WriteInThread;
-/** What was sent. */
-export type Told = Omit<Body, "requestId">;
+/** What was sent. It has its ID if it made something that can have another name by now, so that also after a reload the very same goes out. */
+export type Told = Omit<Body, "requestId"> & { requestId?: string };
 
 /** What the owner writes, and what became of it. */
 export interface Written {
@@ -165,17 +165,24 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   // The answer to a tap can be lost. What it wrote is then in the conversation, and nothing is left to send.
   const arrived = told !== undefined && !change.busy && talk?.findLast((one) => one.from === "owner" && one.n > told.newest && isWhatWasSent(one, told));
   const { next } = send;
+  const begins = send.begins !== undefined;
   useEffect(() => {
     if (!arrived) return;
-    set(undefined);
+    // Words that are part of something else go with all of it.
+    if (!begins) set(undefined);
     tell(undefined);
     troubles.set(undefined);
     done?.(told.about);
     next?.(arrived);
-  }, [arrived, told, set, tell, troubles, done, next]);
-  // Another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
+  }, [arrived, told, begins, set, tell, troubles, done, next]);
+  // After a reload the page only has what it wrote down. Whoever lets go of it wrote that down too.
+  useEffect(() => {
+    const { requestId, ...sent } = told ?? {};
+    if (requestId !== undefined && !host.isUnsure(to.talk) && !host.isBusy(to.talk)) host.recall(to.talk, sent, requestId);
+  }, [host, to.talk]);
+  // Without its ID another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
   const over = told !== undefined && !change.busy && !arrived && talk !== undefined && !unsure && !sending;
-  useEffect(() => { if (over) tell(undefined); }, [over, tell]);
+  useEffect(() => { if (over && !host.isUnsure(to.talk)) tell(undefined); }, [host, to.talk, over, tell]);
   const before = useRef(told);
   useEffect(() => {
     const was = before.current;
@@ -270,6 +277,7 @@ interface Sending {
  * one, for the messages that wait. Of all that can change meanwhile only another payer or reader stops a tap.
  */
 export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, way, reads, thread, about, draft, initiative, begins, without, done, next }: { to: Answers; talk: Line[]; written: Written } & Sending) {
+  const host = useHost();
   const { account } = payer;
   const { run, atWork } = to;
   // The inbox can be ahead of what is read here, which still says that it is at work: nothing to decide on yet.
@@ -316,18 +324,21 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       about={[(written.told ? written.told.about : about && !about.gone) && `${focus}-about`, starts && notesOf(focus, account, paused), starts && reads, thread?.says, draft && `${focus}-draft`].filter(Boolean).join(" ")} onAct={(was) => {
       const by = payer.of(was.payer);
       if (!by) return;
-      const told = written.told ?? {
+      const tapped: Told = written.told ?? {
         ...(text && { text }), ...chosenAccount(by), ...(starts && payer.more?.(was.payer)), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, ...(was.mark !== undefined && { mark: was.mark }), ...was.pause,
         ...(text && was.about?.says !== undefined && { about: { ...was.about, says: was.about.says } }),
         ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }),
         ...(was.draft && { draft: was.draft.number }),
         ...(was.initiative && { initiative: was.initiative.id }),
-        ...(was.begins && { newInitiative: was.begins }),
+        ...(was.begins && { newInitiative: was.begins, requestId: host.newId() }),
       };
+      const { requestId, ...told } = tapped;
+      if (requestId !== undefined) host.recall(to.talk, told, requestId);
+      const { newInitiative: _, ...words } = told;
       const over = () => written.tell(undefined);
-      if (text || draft) written.tell(told);
+      if (text || draft) written.tell(tapped);
       void change.send<unknown, Body>(to.talk, told, {
-        say: begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); done?.(told.about); }, refused: over, copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, told)) : undefined) }), ...(text && { sent: written.key }),
+        say: begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); done?.(told.about); }, refused: over, copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }), ...(text && { sent: written.key }),
       });
     }}>{says ?? SEND}</Act>
   );

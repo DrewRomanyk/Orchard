@@ -172,6 +172,66 @@ test("the same words for another initiative are not taken for a tap whose end no
   expect(page.url()).toContain(made(orchard, "Calm nights")[0]!.id);
 });
 
+test("a lost tap to a Lead that is there stays the very same one after a reload, also if its initiative has another name by now", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const unknown = page.getByText("It is not known whether this arrived.");
+  await orchard.open("projects/prj-orchard/new-initiative");
+  await wish(page).fill("Calm nights");
+  mock.loseAnswers = mock.loseNews = true;
+  await send(page).click();
+  await expect(unknown).toBeVisible();
+  const own = mock.world.leadTalk.get("prj-orchard")!.at(-1)!;
+  own.initiative!.name = made(orchard, "Calm nights")[0]!.name = "Quiet nights";
+  mock.loseAnswers = mock.loseNews = false;
+  await page.reload();
+  await expect(unknown).toBeVisible();
+  for (const one of [wish(page), name(page), projectChoice(page)]) await expect(one).toBeDisabled();
+  await send(page).click();
+  await there(page, "Calm nights", "Quiet nights");
+  const [first, second, ...more] = taps(orchard);
+  expect(second).toEqual(first);
+  expect([more, made(orchard, "Calm nights")]).toEqual([[], []]);
+});
+
+test("whoever lets go of a lost tap can change the words again, also after a reload", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard/new-initiative");
+  await wish(page).fill("Calm nights");
+  // It never reaches the Host.
+  await page.route(`**${TO_LEAD}`, (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
+  await send(page).click();
+  await expect(page.getByRole("button", { name: "Change it" })).toBeVisible();
+  await page.unroute(`**${TO_LEAD}`);
+  await page.reload();
+  await page.getByRole("button", { name: "Change it" }).click();
+  await wish(page).fill("Calm days");
+  await expect(name(page)).toHaveValue("Calm days");
+  await send(page).click();
+  await there(page, "Calm days", "Calm days");
+  expect(mock.initiatives.filter(({ name }) => name.startsWith("Calm"))).toHaveLength(1);
+});
+
+test("a tap that arrived leaves alone what another window began meanwhile", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard/new-initiative");
+  await wish(page).fill("Calm nights");
+  await name(page).fill("Quiet nights");
+  mock.loseAnswers = mock.loseNews = true;
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  await page.evaluate(() => {
+    const place = Object.keys(localStorage).find((key) => key.endsWith(" new initiative"))!;
+    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" } }));
+  });
+  mock.loseAnswers = mock.loseNews = false;
+  mock.changed([], ["prj-orchard"]);
+  await there(page, "Calm nights", "Quiet nights");
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new-initiative`);
+  await page.reload();
+  await expect(wish(page)).toHaveValue("Fewer bells");
+  await expect(name(page)).toHaveValue("Fewer bells");
+});
+
 test("without a Lead a lost tap is found also after a reload, and nothing is made twice", async ({ page, orchard }) => {
   const { mock } = orchard;
   const unknown = page.getByText("It is not known whether this arrived.");

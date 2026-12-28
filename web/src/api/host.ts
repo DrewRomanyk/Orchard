@@ -431,6 +431,7 @@ export class Host {
    */
   recall(at: string, sent: object, requestId: string): void {
     this.#unsure.set(at, { body: JSON.stringify(sent), requestId, sent });
+    this.#tell();
   }
 
   /** What was sent with that change. Only the very same goes out with the ID that it had, and anything else is another change. */
