@@ -178,7 +178,8 @@ impl FromThePage for Store {
             Some(request) => self.shows(&request.phase).await?,
             None => None,
         };
-        let answered = self.answer(tap, &[choice], receiver(shown, outdates));
+        let choices = [choice];
+        let answered = self.answer(tap, &choices, receiver(shown, outdates));
         Ok(match answered.await? {
             Tapped::Done(mut receipts) => Tapped::Done(receipts.remove(0)),
             Tapped::Repeat(about) => Tapped::Repeat(about),
@@ -644,12 +645,12 @@ async fn of_two_answers_one_counts_and_nothing_starts() -> Result<()> {
     assert_eq!(team.statuses().await?[0], Status::Asks);
     let question = team.question(&id).await?;
     let (yes, no_) = (
-        choice(&question, Some(0), ""),
-        choice(&question, Some(1), ""),
+        [choice(&question, Some(0), "")],
+        [choice(&question, Some(1), "")],
     );
     let (a, b) = tokio::try_join!(
-        team.one.answer(tap(), &[yes], ENDED),
-        team.two.answer(tap(), &[no_], ENDED)
+        team.one.answer(tap(), &yes, ENDED),
+        team.two.answer(tap(), &no_, ENDED)
     )?;
     let receipt = match (a, b) {
         (Tapped::Done(mut first), second) | (second, Tapped::Done(mut first)) => {
