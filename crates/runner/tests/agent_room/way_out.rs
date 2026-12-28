@@ -206,6 +206,9 @@ print(json.dumps({{
 
 /// Whoever closes only their own side still waits for the answer, however long the server takes. The
 /// sizes are just below what fits on the way. Then the program is done, and Orchard holds the rest.
+///
+/// Once nobody reads, Linux confirms a small part only after 40 ms. In parts of 8 KB it took longer than the pause to fill
+/// the way on Ubuntu's kernel 6.8, so this never saw that it was full. Those of 64 KB need a few seconds.
 #[test]
 fn a_server_that_pauses_gets_all_of_a_question_that_has_ended() {
     const PAUSE: Duration = Duration::from_secs(15);
@@ -232,7 +235,8 @@ def arrived(one):
 def sends(most):
     one, sent = open_to("CONNECT {name} HTTP/1.1")[0], 0
     while sent < most:
-        one.sendall(bytes(8192)); sent += 8192
+        part = min(65536, most - sent)
+        one.sendall(bytes(part)); sent += part
         if not arrived(one): break
     return one, sent
 first, most = sends(1 << 30)
