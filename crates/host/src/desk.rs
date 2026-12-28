@@ -1084,6 +1084,9 @@ told! {
         state: ProposalState,
         why: String,
         titles: Vec<String>,
+        /// Those of `titles` that the owner left out when they accepted the list. They are no tasks.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<String>,
     }
 
     struct PlannedTask {

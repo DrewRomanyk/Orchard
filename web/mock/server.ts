@@ -1967,12 +1967,13 @@ export class Mock {
   }
 
   /** Everything that the Host refuses, looked at before the first task is made. So a refused tap creates nothing. */
-  #fittingList(projectId: string, { proposal, base, startsFrom, flags, starts, usual, pause }: T.AcceptProposal): T.Proposal {
+  #fittingList(projectId: string, { proposal, leaves = [], base, startsFrom, flags, starts, usual, pause }: T.AcceptProposal): T.Proposal {
     const list = this.#openList(projectId, proposal);
     const no = (why: string) => new Refused("blocked", `Nothing was created. ${why}`);
     for (const { key, accountId, signedIn, asks } of starts) {
       const line = list.tasks.find((one) => one.key === key);
       if (!line) throw new Refused("invalid", "This list has no such task, so nothing of it can start.");
+      if (leaves.includes(key)) throw new Refused("invalid", "A task that you leave out cannot start.");
       const account = this.world.accounts.find(({ id }) => id === accountId);
       if (!account) throw new Refused("not_found", "Orchard has no such account.");
       const cannot = (why: string) => no(`“${line.title}” cannot start by itself. ${why} Or choose “Ask me first” for it.`);
@@ -1993,13 +1994,20 @@ export class Mock {
       throw outdated("This has changed since the page showed it. Look at it again.");
     }
     if (starts.length) this.#samePause(projectId, pause);
+    if (leaves.some((key) => !list.tasks.some((one) => one.key === key))) throw no("This list has no such task, so it cannot be left out.");
+    const kept = list.tasks.filter(({ key }) => !leaves.includes(key));
+    if (!kept.length) throw no("Every task of the list is left out. Take one back, or decline the list.");
+    for (const { title, waits } of kept) {
+      const on = waits.find(({ onNew }) => onNew !== undefined && leaves.includes(onNew))?.onNew;
+      if (on !== undefined) throw no(`“${title}” waits for “${list.tasks.find(({ key }) => key === on)!.title}”, which you leave out. Leave out both, or neither.`);
+    }
     const again = "since the Lead made this list. Ask it for a new one.";
     const flows = this.world.packs.flatMap((pack) => pack.workflows);
-    for (const { workflow } of list.tasks) {
+    for (const { workflow } of kept) {
       if (JSON.stringify(flows.find(({ id }) => id === workflow.id)?.phases) !== JSON.stringify(workflow.phases)) throw no(`The workflow ${workflow.name} has changed ${again}`);
     }
     if (JSON.stringify(list.checks) !== JSON.stringify(this.project(projectId).checks)) throw no(`The checks of this project have changed ${again}`);
-    for (const { title, initiativeId, waits } of list.tasks) {
+    for (const { title, initiativeId, waits } of kept) {
       const into = this.initiatives.find(({ id }) => id === initiativeId);
       if (into?.confirmedAt) throw no(`“${title}” cannot go into “${into.name}”, because that initiative is complete.`);
       const dropped = waits.flatMap(({ on }) => this.world.tasks.filter(({ id, stage }) => id === on && stage === "dropped"))[0];
@@ -2010,11 +2018,13 @@ export class Mock {
     return list;
   }
 
-  /** All of its tasks or none. What waits here says so only, because the story's tasks reach nothing. */
+  /** All of its tasks but those that the owner leaves out, or none. What waits here says so only, because the story's tasks reach nothing. */
   #acceptList(projectId: string, tap: T.AcceptProposal): void {
     const list = this.#fittingList(projectId, tap);
     const flows = this.world.packs.flatMap((pack) => pack.workflows);
-    for (const line of list.tasks) {
+    const kept = list.tasks.filter(({ key }) => !tap.leaves?.includes(key));
+    for (const line of list.tasks) if (!kept.includes(line)) delete line.starts;
+    for (const line of kept) {
       const { id: workflow, fingerprint } = found(flows.find(({ id }) => id === line.workflow.id));
       const task = this.task(this.#newTask(projectId, { requestId: "", title: line.title, outcome: line.outcome, design: line.design, workflow, fingerprint, ...(line.cameFrom && { thread: line.cameFrom.threadId }) }).id);
       line.taskId = task.id;
@@ -2026,7 +2036,7 @@ export class Mock {
       }
     }
     // A line can wait for a later one, so every task is there first.
-    for (const line of list.tasks) {
+    for (const line of kept) {
       const task = this.task(found(line.taskId));
       const holding = line.waits.filter(({ reached }) => !reached);
       task.waits = holding.map(({ on, onNew, says }) => ({ on: on ?? found(list.tasks.find(({ key }) => key === onNew)?.taskId), until: says.includes("merged") ? "merged" as const : "accepted" as const, says }));

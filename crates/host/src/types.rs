@@ -1846,7 +1846,8 @@ sent! {
         message: i64,
     }
 
-    /// New tasks that the Lead proposes. The owner accepts all of them with one tap, or none.
+    /// New tasks that the Lead proposes. The owner accepts them with one tap, without those that they leave
+    /// out, or declines all.
     struct Proposal {
         number: i64,
         project_id: Id,
@@ -1900,7 +1901,7 @@ sent! {
         /// design. Once the list is accepted, what the owner let start, and absent for a line that asks
         /// them first.
         starts: ProposalStarts,
-        /// The task that it became.
+        /// The task that it became. Absent in an accepted list if the owner left it out.
         task_id: Id,
         /// The thread that the Lead made it of. The Host lets it name only one that it was given.
         came_from: CameFrom,
@@ -1915,6 +1916,8 @@ sent! {
         /// It holds nothing back any more, or the tap that accepts the list ends it. So a phase that waits
         /// for nothing else can start right after the tap.
         reached: bool,
+        /// What the other task has to reach.
+        until: Point,
         ;
         /// The other task if it exists already.
         on: Id,
@@ -3672,10 +3675,13 @@ received! {
     /// A thread as far as the page showed it.
     struct UpTo { thread_id: Id, newest: i64, }
 
-    /// All tasks of the list on screen, or nothing.
+    /// All tasks of the list on screen but those that the owner leaves out, or nothing.
     struct AcceptProposal {
         request_id: RequestId,
         proposal: i64,
+        /// The `ProposalLine.key` of each line that becomes no task. Refused if another line waits for one,
+        /// or if none is left. Absent if the owner takes all of them.
+        leaves: Option<Vec<String>>,
         /// Both from `Proposal`. If one is another one now, the tap is outdated.
         base: String,
         flags: Vec<AwaitedFlag>,
