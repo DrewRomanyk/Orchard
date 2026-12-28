@@ -116,8 +116,10 @@ test("the verdict says what is real first, and never calls one that failed once 
   assert.equal(verdict([], [], []), undefined);
   const some = [failure(), failure({ file: "journeys/go-back.rs", name: "c", project: undefined }), failure({ name: "d", tries: { passed: 2, of: 5, why: "It did not end within 9 s" } }), failure({ name: "e", tries: undefined, load: { then: 30 }, why: "no time was left" })];
   judged(some);
-  const said = verdict(some, [], ["Web"]);
-  assert.match(said, /^The verdict: FAILED: 1 test failed again, which is real\. 1 step failed without the name of a test\. 1 test did not run again\. 1 test passed in all tries, and still counts\n/);
+  const said = verdict(some, [], [{ name: "Script: join", tests: ["one", "two"] }, { name: "Web", tests: [] }]);
+  assert.match(said, /\nFailed where no test can run again:\n {2}Script: join › one\n {2}Script: join › two\nFailed without the name of a test, so nothing could run again:\n {2}Web\n/);
+  // Together they are all that failed, and one step.
+  assert.match(said, /^The verdict: FAILED: 1 test failed again, which is real\. 2 tests failed where none can run again\. 1 step failed without the name of a test\. 1 test did not run again\. 1 test passed in all tries, and still counts\n/);
   const order = ["Real,", "Passed 2 of 5. It did not end within 9 s.", "without the name", "no time was left", "Red, although", "it is a safety test", "Failed once."].map(part => said.indexOf(part, said.indexOf("\n")));
   assert.deepEqual(order, order.toSorted((a, b) => a - b), said);
   assert(!order.includes(-1), said);
@@ -133,7 +135,8 @@ function hub() {
   return { issues, gh: (what, path, ...args) => {
     const fields = Object.fromEntries(args.filter((_, at) => args[at - 1] === "-f").map(one => [one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]));
     const its = issues.find(one => path.includes(`/issues/${one.number}`));
-    if (path.includes("?")) return JSON.stringify([issues.slice(0, 1), issues.slice(1)]);
+    // The gh of Ubuntu 24.04 does not know --slurp.
+    if (path.includes("?")) return args.join(" ") === "--paginate --jq .[]" ? issues.map(one => JSON.stringify(one)).join("\n") : assert.fail(args.join(" "));
     if (path.endsWith("/comments")) its.comments.push(fields.body);
     else if (its) Object.assign(its, fields);
     else issues.push({ number: issues.length + 1, html_url: `https://x/${issues.length + 1}`, state: "open", comments: [], ...fields });

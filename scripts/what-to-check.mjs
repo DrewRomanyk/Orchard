@@ -61,7 +61,7 @@ const TABLE = [
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/callers(\.test)?\.mjs$/, { callers: true }],
   // Its tests always run.
-  [/^scripts\/(check-repo\.mjs|(first-wrong|nearest|chance)(\.test)?\.mjs|near\.mjs|rust-files\.mjs|measure\.py)$/, {}],
+  [/^scripts\/(check-repo\.mjs|(first-wrong|nearest|chance|quick)(\.test)?\.mjs|near\.mjs|rust-files\.mjs|measure\.py)$/, {}],
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],

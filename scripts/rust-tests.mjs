@@ -170,6 +170,8 @@ function run(test) {
     test.said = test.said.replace(/^test result: .*\n(?![^]*^test result: )/m, "").trim();
     test.took = (performance.now() - began) / 1000;
     test.isCut = !test.passed && stopped !== undefined;
+    // Its report comes last, and somebody can begin to repair this now.
+    if (!test.passed && !test.isCut) console.log(`Failed just now: ${test.is}`);
     if (!test.passed) test.said += test.isCut ? `\nIt still ran after ${test.took.toFixed(1)} s, when ${stopped} came.` : test.isLate ? `\nIt did not end within ${limit} s, so it was stopped.` : `\nIt ended with ${ended}.`;
   });
 }

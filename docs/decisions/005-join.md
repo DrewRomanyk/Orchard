@@ -212,6 +212,18 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **A repair and a second check are still the way on from a red one.** A second check of the same commit runs what failed, as before, and can pass. It then says what had failed.
 - **A job of GitHub may read the issues and not write them.** That right would also let it close and change every issue. So `join.mjs` writes them, with the sign-in of whoever merges.
 
+## A quick check on a branch
+
+**A branch gets the tests that are likeliest to fail, and the joint change gets all of them before it merges.** Drew asked for this on 2026-12-27. Until then a branch ran everything that its change could reach, which took 10 to 41 minutes that day, and the joint check ran it all again.
+
+- **A branch always gets the tests that guard what it touches,** however unlikely they are to fail. What nobody knows gets every guard. Six programs of guards take five to eight minutes of work each and wait for the joint check. The quick check says so.
+- **A pass is no permission,** and its status says that. `join.mjs merge` asks for the whole, as before.
+- **The price:** a failure of a test far from the change is found only after the joining, where it holds up the others too. The report then says whether it is real, and which test it was.
+
+**New and altered tests repeat, and no longer the whole file they stand in.** A joint check on 2026-12-27 ran 339 page tests ten times for that, in 21 of its 36 minutes. Joining had altered 26. The branch repeats what it brings. But none of the pull requests joined that day had a good check of its own, so nobody had repeated their tests, and no report said so. A joint check now makes up for that as far as 40 tests go, which is some five minutes, and names the rest. It could repeat all of them, but for that joint change this would have been more than a thousand tests, ten times each.
+
+**Nothing else merges while `next` is really red,** because then nobody can tell whose failure it is. A joint change that contains the red commit and passed the whole gets through if whoever merges says how it repairs that. A pass alone is not enough: a fault that shows only now and then can pass too.
+
 ## One check at a time
 
 **On Linux one whole check runs at a time, and builders share what it leaves.** A joint check took 22 to 27 minutes there, and agents that built beside it made tests come too late (2026-12-26). [First tasks](../first-tasks/README.md#the-lane) says how to use it.

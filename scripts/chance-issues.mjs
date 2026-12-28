@@ -15,8 +15,9 @@ const block = text => `~~~~~~~~\n${text.replaceAll("~~~~~~~~", "~~~~~~~").trim()
 
 /** All of them, also closed ones. It fails if one that is open does not say which test it is about. */
 export function readIssues(gh) {
-  const pages = JSON.parse(gh("api", `${ISSUES}?labels=${LABEL}&state=all&per_page=100`, "--paginate", "--slurp"));
-  return pages.flat().filter(one => !one.pull_request).map(({ number, html_url, state, ...one }) => {
+  // One in each line. The gh of Ubuntu 24.04 knows no --slurp, and writes the pages as several lists behind each other.
+  const all = gh("api", `${ISSUES}?labels=${LABEL}&state=all&per_page=100`, "--paginate", "--jq", ".[]").split("\n").filter(Boolean).map(line => JSON.parse(line));
+  return all.filter(one => !one.pull_request).map(({ number, html_url, state, ...one }) => {
     // As GitHub keeps it once somebody changed it in a browser.
     const body = (one.body ?? "").replaceAll("\r\n", "\n");
     let about;

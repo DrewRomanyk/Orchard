@@ -52,6 +52,7 @@ test("one that fails is named with what it said, and the others are counted", ()
   const { status, said } = run({ one: { good: "echo quiet", bad: "echo why it broke; false" }, two: { fine: "true" } });
   assert.equal(status, 1);
   assert.match(said, /^test bad \.\.\. FAILED\n---- one bad stdout ----\nwhy it broke$/m);
+  assert(said.indexOf("Failed just now: one bad\n") >= 0 && said.indexOf("Failed just now: ") < said.indexOf("test bad ... FAILED"), "as soon as it did");
   assert.match(said, /^failures:\n {4}one bad$/m);
   assert.doesNotMatch(said, /quiet/);
   assert.deepEqual(said.match(/^test result: .*?ignored/gm), ["test result: FAILED. 2 passed; 1 failed; 2 ignored"]);
@@ -85,8 +86,13 @@ test("one that dies does not pass, also after its last word, and neither does on
 });
 
 test("what took the longest last time comes first, and nothing stays behind", () => {
-  const programs = { one: { short: "true", long: "sleep 0.3", middle: "sleep 0.1" }, two: { left_out: "false" } };
+  const programs = { one: { short: "true", long: "sleep 0.3", middle: "true" }, two: { left_out: "false" } };
   assert.equal(run(programs, "--at-once", "1", "--without", "two").status, 0);
+  const last = join(root, ".cache/orchard/rust-tests.json"), took = JSON.parse(readFileSync(last, "utf8"));
+  assert.deepEqual(Object.keys(took).sort(), ["one long", "one middle", "one short"]);
+  assert(took["one long"] >= 0.3, `${took["one long"]}`);
+  // Made up, because a busy computer can take longer to start a program than two of them differ.
+  writeFileSync(last, JSON.stringify({ "one short": 1, "one long": 3, "one middle": 2 }));
   rmSync(join(root, "order"));
   run(programs, "--at-once", "1", "--without", "two");
   assert.deepEqual(readFileSync(join(root, "order"), "utf8").trim().split("\n"), ["long", "middle", "short"]);

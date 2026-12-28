@@ -93,7 +93,8 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 
 | When | Who | What |
 |---|---|---|
-| A pull request | [GitHub starts it](#github-starts-the-checks). Its author by hand only while working | `mise exec -- node scripts/check.mjs --changed`. It compares with `origin/next`, so fetch that first. For a step of a stack, name the branch below it after `--changed`. Who changes the page or its tests adds `--browser`. |
+| A pull request | [GitHub starts it](#github-starts-the-checks) | `mise exec -- node scripts/check.mjs --quick --browser`, [the quick check](#the-quick-check). It is no permission to merge. |
+| The same by hand, while working | Its author | `mise exec -- node scripts/check.mjs --changed`. It compares with `origin/next`, so fetch that first. For a step of a stack, name the branch below it after `--changed`. Who changes the page or its tests adds `--browser`. |
 | A stack | Its author | `mise exec -- node scripts/check.mjs`, once, on its top |
 | What differs on a Mac | Its author, on a Mac | `mise exec -- node scripts/check.mjs --mac`. On a Mac `--changed` runs that part by itself where the change needs it, and on Linux it says so. |
 | Finished pull requests, joined | The Lead | [`node scripts/join.mjs`](../../scripts/join.mjs), whose top says how. For the joint commit `check` runs everything once on Linux, and once the Mac's part on a Mac. `merge` wants both and takes neither for the other. |
@@ -106,8 +107,8 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 - `--list` only says what a check would run and what not.
 - A checkout never shares its Cargo target folder with another. Cargo compares only times, so a check could run the other one's code without a word.
 - Nothing runs again only because `next` moved.
-- The author merges after the review.
-- If `next` is broken, that is repaired before anything else merges.
+- After the review, everything goes into `next` through a joint check, also one pull request alone. That is the only check that runs the whole before a merge.
+- If `next` is really red, `join.mjs merge` takes nothing until that is repaired or taken back. Starting its check once more takes nothing away until that has a result. Whoever merges the repair says so: `merge <number> --repairs "<how>"`. Red only by chance stops nobody, and its test gets its issue.
 - If several agents share a computer, only one heavy job runs at a time. The full check is one. `--changed` is not, unless its first line says so. On Linux the full check runs beside them, [in the lane](#the-lane).
 - What touches the runner, a sandbox or a shell command needs its own tests on both a Mac and Linux before it is merged. `--changed` runs only on the system it is on, and Linux names the files that a Mac has to try.
 - The Rust tests run in one queue, each in a process of its own, so no test can count on another one of its file. `mise exec -- node scripts/rust-tests.mjs -- -p orchard-host --test sign-in` runs a part of them the same way.
@@ -124,6 +125,14 @@ mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ign
 ```
 
 With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sandbox of a Codex worker, except the contract check, which a worker cannot run. That needs Codex and asks no model.
+
+### The quick check
+
+`check.mjs --quick` answers in minutes whether a branch is likely to be right. It runs the formatting, the types and lint of what changed, the tests nearest to it, each changed file of tests once, and always the tests that guard what the change touches: rights, the closed room, accounts, saved data and whatever goes outside. If all of that passed, the new and changed tests [run several times](#new-tests-run-several-times).
+
+- [`quick.mjs`](../../scripts/quick.mjs) says which tests guard what. A file that nobody knows gets all of them. A new program of tests runs with every change that has guards, until it has a place there too, also among those that guard nothing.
+- **It names what it left out,** also the six guards that take too long for each branch, and the guards of the page on the screen of a phone.
+- [The decision](../decisions/005-join.md#a-quick-check-on-a-branch) has the reasons and the price.
 
 ### After a repair
 
@@ -178,7 +187,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 
 | What | Gets on Linux |
 |---|---|
-| A push to a pull request into `next` | `check.mjs --changed --browser`. A newer push stops the older check. |
+| A push to a pull request into `next` | [The quick check](#the-quick-check). A newer push stops the older one. |
 | A push to a draft | Nothing, and the status `Linux` stays open. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. Then it gets no second check once it is ready. |
 | A push to a joint pull request | What [`join.mjs check`](../../scripts/join.mjs) does there |
 | A merge into `next` | `check.mjs --browser`. Of those that wait, only the newest runs. |
@@ -186,8 +195,9 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 | The status `Linux` | Which means |
 |---|---|
 | success | Passed. It names whether a Mac still has to run its part, which never runs there. |
-| failure | Failed. `gh run view <run> --log-failed` shows which steps and tests, with the end of each. |
+| failure | Failed. `gh run view <run> --log-failed` shows which steps and tests, with the end of each. At `next` it begins with `Red, and real` or `Red by chance only`. |
 | error | No result: replaced or stopped. Neither a pass nor a failure. |
+| open, `So far: …` | It still runs, and says what failed first or that only the repeats are left. |
 | open, or none | Nobody checked it yet, or the runner refused it, was stopped, or lost it. The job `Check` says which. `gh pr checks` ends with 0 if a job was cancelled before it began, so go by the status. |
 
 - One check runs at a time on each of the two computers, also with those that somebody starts by hand in the lane.
@@ -203,11 +213,13 @@ A test that fails now and then costs most in a joint commit. So the change that 
 
 | What | How often |
 |---|---|
-| A new or changed page test, on both screen sizes | 10 times, with `--browser` |
+| A new or altered page test, on both screen sizes | 10 times, with `--browser` |
 | The page tests with the name of a changed part of the page, such as `hand-over` for `HandOver.tsx` | 3 times, with `--browser` |
-| A new or changed Rust test | 5 times |
+| A new or altered Rust test | 5 times |
 
-A changed line inside a test counts for that test, any other line in a file of tests for the whole file. The check names what it repeats. A joint commit repeats only tests in files that none of its pull requests has like that, and only on Linux.
+- **A test is altered if anything in its file that decides how it runs is:** its own lines, the loop or group around it, a function or value that it names, also through another one, or what runs before each test. Comments and imports between the tests do not count. Inside of one every line does, and in a text also a blank one and how deep each stands, because a program in another language can stand there. A changed helper in another file does not count, nor one that a type of the code has only for its tests.
+- **The branch that brings a test repeats it,** in its own check. The joint check on Linux repeats what only the joining made different. It also repeats what a pull request without a good check of its own brings, up to 40 tests of one joint change.
+- **What nobody repeated is named** as `NOT REPEATED` in the joint report, with the files. The label `check` at a pull request before joining it avoids that.
 
 ### Prepare the downloads once
 

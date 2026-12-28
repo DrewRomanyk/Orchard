@@ -2,7 +2,7 @@
 // What join.mjs does with a repository of its own, and stand-ins for GitHub, the lock and the checks. On Linux the lane is the real one.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -94,7 +94,8 @@ function gitHub(path) {
   const [, check] = /\/check-runs\/(\d+)$/.exec(what) ?? [];
   const [, issue] = /\/issues\/(\d+)/.exec(what) ?? [];
   if (now.isIssuesGone && what.includes("/issues")) process.exit(1);
-  if (what.includes("/issues?")) answer([now.issues.filter(one => one.labels.includes("chance"))]);
+  if (args.includes("--slurp")) process.exit(1); // The gh of Ubuntu 24.04 does not know it.
+  if (what.includes("/issues?")) now.issues.filter(one => one.labels.includes("chance")).forEach(answer);
   else if (what.endsWith("/issues")) {
     now.issues.push({ number: now.issues.length + 100, title: fields.title, body: fields.body, labels: [fields["labels[]"]], state: "open", html_url: `https://example.test/issues/${now.issues.length + 100}`, comments: [] });
     answer(now.issues.at(-1));
@@ -110,7 +111,8 @@ function gitHub(path) {
   }
   else if (group === "api") {
     const [, sha, kind] = /(\w{40})\/?(\w*)/.exec(what);
-    if (what.includes("/statuses/")) now.statuses.unshift({ sha, ...fields });
+    if (kind === "statuses") answer(now.statuses.filter(one => one.sha === sha));
+    else if (what.includes("/statuses/")) now.statuses.unshift({ sha, ...fields });
     else if (kind === "status") answer({ statuses: now.statuses.filter(one => one.sha === sha) });
     else if (fields.body) {
       now.comments.push({ sha, body: fields.body });
@@ -163,7 +165,8 @@ function repair() {
 const logOf = (sha, more, name = "one") => {
   const folder = join(home, ".cache/orchard/join");
   const its = readdirSync(folder).filter(file => file.startsWith(`${name}-${sha.slice(0, 7)}-`) && file.endsWith(`.log${more}`));
-  return readFileSync(join(folder, its.at(-1)), "utf8");
+  // By time, because the names end with the ID of a process, and those begin again after the highest.
+  return readFileSync(its.map(file => join(folder, file)).toSorted((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs).at(-1), "utf8");
 };
 const typesSay = (text) => write(join(root, "types"), text);
 
@@ -180,7 +183,7 @@ beforeEach(() => {
   write(join(repo, "shared.txt"), "first\n");
   write(join(repo, "types.txt"), "types\n");
   mkdirSync(join(repo, "scripts"));
-  for (const name of ["join.mjs", "lane.mjs", "what-ran.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs"]) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), join(repo, "scripts", name));
+  for (const name of ["join.mjs", "lane.mjs", "what-ran.mjs", "first-wrong.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs"]) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), join(repo, "scripts", name));
   git("add", ".");
   git("commit", "--quiet", "-m", "Begin");
   git("push", "--quiet", "origin", "next");
@@ -337,7 +340,7 @@ test("check counts all kinds of tests and writes that down on the commit", () =>
   assert.deepEqual([status.sha, status.context, status.state], [sha, `join/${here}: ${RUNS[here]}`, "success"]);
   assert.equal(description, "87 passed, 0 failed, 56 skipped");
   assert.deepEqual(resultOf(0), { what: RUNS[here], commit: sha, passed: { [sha]: ["Web", "journeys/taps.rs"] }, failed: {}, notRun: [], seen: [] });
-  assert.match(readFileSync(join(root, "asked"), "utf8"), here === "Mac" ? /--mac --joint --write \S+ --known / : /--browser --joint --write \S+ --known /);
+  assert.match(readFileSync(join(root, "asked"), "utf8"), here === "Mac" ? /--mac --joint --repeated \S+ --write \S+ --known / : /--browser --joint --repeated \S+ --write \S+ --known /);
   works("open", "one");
   assert.match(hub().text, /#1: Part 1\n- #2: Part 2\n[^]*87 passed/);
   assert.doesNotMatch(hub().text, /<!--/);
@@ -582,6 +585,92 @@ test("merge says what came into next after the tests", () => {
   for (const name of ["Mac", "Linux"]) passedOn(name, sha);
   git("push", "--quiet", "origin", `${pull(5, "later.txt", "later\n")}:next`);
   assert.match(works("merge", "9"), /next got 1 commits meanwhile/);
+});
+
+const linuxSays = (sha, state, description) => change(now => now.statuses.unshift({ sha, context: "Linux", state, description }));
+
+test("a check is told which pull requests have repeated their tests themselves", () => {
+  const sha = train(), [one, two] = hub().pulls.map(one => one.headRefOid);
+  const told = () => {
+    works("check", "one", "--whole");
+    assert.match(readFileSync(join(root, "asked"), "utf8"), /--repeated \S+\.repeated\.json /);
+    return JSON.parse(logOf(sha, ".repeated.json"));
+  };
+  linuxSays(one, "success", "Passed the quick check: 12 tests, 0 skipped. No permission to merge");
+  linuxSays(two, "failure", "Failed: Web");
+  assert.deepEqual(told(), [one]);
+  linuxSays(one, "pending", "The check runs, or waits in the lane.");
+  assert.deepEqual(told(), [one], "a check once more takes nothing away before it has a result");
+  linuxSays(two, "success", "Passed only what the changes need: 12 tests, 0 skipped");
+  linuxSays(one, "failure", "Failed: Web");
+  assert.deepEqual(told(), [two], "also in the words from before");
+  linuxSays(two, "success", "Passed the whole, for the joint merge");
+  assert.deepEqual(told(), []);
+});
+
+test("merge takes nothing while next is really red, except what repairs it", () => {
+  const first = git("rev-parse", "origin/next"), sha = train();
+  for (const name of [here, other]) passedOn(name, sha);
+  linuxSays(first, "failure", "Red, and real: Browser: test:host");
+  refuses(new RegExp(`next is red at ${first.slice(0, 7)}, and that is real: Red, and real: Browser: test:host\\. Nothing else merges`), "merge", "9");
+  // Whoever starts its check again repairs nothing, and an older commit that passed says nothing about this one.
+  linuxSays(first, "pending", "The check runs, or waits in the lane.");
+  refuses(/next is red at/, "merge", "9");
+  linuxSays(first, "pending", "So far: Web failed. The rest still runs.");
+  refuses(/next is red at/, "merge", "9");
+  linuxSays(first, "error", "No result: it was stopped or cut before its end");
+  refuses(/next is red at/, "merge", "9");
+  linuxSays(first, "success", "Passed the quick check: 12 tests, 0 skipped. No permission to merge");
+  refuses(/next is red at/, "merge", "9");
+  // A later commit without a result changes nothing about that, nor one that only passed as a branch.
+  git("checkout", "--quiet", "--detach", "origin/next");
+  git("commit", "--quiet", "--allow-empty", "-m", "Later");
+  git("push", "--quiet", "origin", "HEAD:next");
+  const later = git("rev-parse", "HEAD");
+  linuxSays(later, "error", "No result: it was stopped");
+  refuses(/next is red at/, "merge", "9");
+  linuxSays(later, "success", "Passed the quick check: 12 tests, 0 skipped. No permission to merge");
+  refuses(/next is red at/, "merge", "9");
+  refuses(/only takes --repairs/, "merge", "9", "--repairs", " ");
+  refuses(/only takes --repairs/, "merge", "9", "--force", "x");
+  // One that was made before the failure cannot say that it is gone.
+  linuxSays(later, "failure", "Failed: Web");
+  refuses(/does not contain \w{7}, where next is red/, "merge", "9", "--repairs", "#1 waits for the page");
+  assert(!isMerged() && !hub().said);
+  change(now => now.statuses = now.statuses.filter(one => one.sha !== later));
+  works("merge", "9", "--repairs", "#1 waits for the page");
+  assert(isMerged());
+  assert.match(hub().said[0], /^next was red at \w{7}: Red, and real: Browser: test:host\. This merges all the same, .*: #1 waits for the page$/);
+});
+
+test("merge goes on if next is red only by chance, or if what repaired it is the last there", () => {
+  const first = git("rev-parse", "origin/next"), sha = train();
+  for (const name of [here, other]) passedOn(name, sha);
+  linuxSays(first, "failure", "Red, and real: Web");
+  // As GitHub merges the repair, whose own check then begins.
+  git("checkout", "--quiet", "--detach", first);
+  git("merge", "--quiet", "--no-ff", "-m", "Merge the repair", sha);
+  git("push", "--quiet", "origin", "HEAD:next");
+  const repaired = git("rev-parse", "HEAD");
+  linuxSays(repaired, "pending", "The check runs, or waits in the lane.");
+  works("merge", "9");
+  change(now => now.pulls.find(one => one.number === 9).state = "OPEN");
+  // With something else in between, the merge has files that nobody checked together.
+  git("checkout", "--quiet", "--detach", first);
+  write(join(repo, "c.txt"), "c\n");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Between");
+  git("merge", "--quiet", "--no-ff", "-m", "Merge the repair", sha);
+  git("push", "--quiet", "--force", "origin", "HEAD:next");
+  refuses(/next is red at/, "merge", "9");
+  git("push", "--quiet", "--force", "origin", `${repaired}:next`);
+  works("merge", "9");
+  change(now => now.pulls.find(one => one.number === 9).state = "OPEN");
+  change(now => now.statuses = now.statuses.filter(one => !one.context.startsWith("join/Linux")));
+  refuses(/next is red at/, "merge", "9");
+  for (const name of [here, other]) passedOn(name, sha);
+  linuxSays(repaired, "failure", "Red by chance only: 1 test passed in all tries");
+  works("merge", "9");
 });
 
 test("merge only takes a joint pull request into next", () => {

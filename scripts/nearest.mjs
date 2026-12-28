@@ -1,7 +1,7 @@
 // The few commands that say soonest whether a change is right. `what-to-check.mjs` has all that it can break.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { EVERY_KIND } from "./what-to-check.mjs";
 import { filesOf, partOf, TEST } from "./rust-files.mjs";
 
@@ -30,12 +30,17 @@ export function touched(root, since, file) {
 export function nearest(root, packages, files, namesIn = () => []) {
   const steps = new Map(), tested = new Set();
   let file;
-  const add = (name, command) => {
-    steps.set(name, { name, command });
+  /** `only` is what rust-tests.mjs calls these tests. */
+  const add = (name, command, only) => {
+    steps.set(name, { name, command, ...(only && { only }) });
     if (!name.startsWith("Types: ")) tested.add(file);
   };
   const node = (...args) => [process.execPath, ...args];
   const text = file => existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "";
+  const chosen = (kind, name, module) => {
+    const { src_path } = packages.flatMap(one => one.targets).find(one => one.kind[0] === kind && one.name === name);
+    return `${relative(root, src_path)}${module ? ` ${module}::*` : ""}`;
+  };
   const libraries = new Set(), programs = new Set();
 
   /** The file of tests that calls these most often. More of them take minutes. Those of the Host only speak HTTP to it. */
@@ -54,13 +59,13 @@ export function nearest(root, packages, files, namesIn = () => []) {
         const names = tests.length === parts.length ? [] : namesIn(file);
         const calls = names.length > 0 && new RegExp(`\\b(${names.join("|")})\\(`, "g");
         for (const { target, module, count } of calls ? callers(calls) : []) {
-          add(`Tests: ${called(target, module)}, which calls ${names.join(" or ")} ${count} times`, testing(["--workspace", "--test", target], module));
+          add(`Tests: ${called(target, module)}, which calls ${names.join(" or ")} ${count} times`, testing(["--workspace", "--test", target], module), chosen("test", target, module));
         }
         continue;
       }
       for (const { crate, kind, target, module } of parts) {
         const which = kind === "test" ? ["--workspace", "--test", target] : ["-p", crate, ...(kind === "lib" ? ["--lib"] : ["--bin", target])];
-        add(`Tests: ${called(target, module)}`, testing(which, module));
+        add(`Tests: ${called(target, module)}`, testing(which, module), chosen(kind, target, module));
       }
     } else if (/^crates\/.*\.(sql|toml|json)$/.test(file)) {
       libraries.add(file);

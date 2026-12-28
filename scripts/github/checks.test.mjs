@@ -8,7 +8,8 @@ import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { choose, judge } from "./checks.mjs";
+import { hasRepeated } from "../what-ran.mjs";
+import { choose, judge, soFar } from "./checks.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const PRIVATE = { repository: { full_name: "DrewRomanyk/Orchard", private: true } };
@@ -50,11 +51,62 @@ test("only a check that says of each step that it passed has passed", () => {
   }
 });
 
+test("a quick check says that it is no permission to merge, and its words fit into a status", () => {
+  const { state, title } = judge({ code: 0, runs: "the quick check", log: report([["pass", "Web", "pass 12345\nfail 0\nskipped 123"]], { runs: "the quick check", left: "The Mac's part, which this change needs. Because of a.mjs. On a Mac: x" }) });
+  assert.deepEqual([state, title], ["success", "Passed the quick check: 12345 tests, 123 skipped. No permission to merge: the joint check runs the whole. A Mac still has to run its part"]);
+  assert(title.length <= 140, `${title.length}`);
+  assert(hasRepeated({ state, description: title }));
+  assert(!hasRepeated({ state: "failure", description: title }) && !hasRepeated(undefined));
+});
+
+test("while a check runs, the status says what it said last on its way", () => inside(async ({ root, write, read, env }) => {
+  assert.equal(soFar("a\nSo far: x failed. The rest still runs.\nb\nSo far: y\n"), "So far: y");
+  assert.equal(soFar(`So far: ${"x".repeat(500)}`).length, 140);
+  assert.equal(soFar("a\n"), "");
+  const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8" }).trim();
+  for (const name of ["first-wrong.mjs", "what-ran.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "github/checks.mjs"]) write(`repo/scripts/${name}`, readFileSync(join(ROOT, "scripts", name), "utf8"));
+  // Without the real lane, so that this also runs on a Mac.
+  write("repo/scripts/lane.mjs", `import { writeFileSync } from "node:fs";
+export const [NO_RESULT, REPLACED] = [76, 75];
+if (process.argv.includes("--with-input")) {
+  writeFileSync(process.env.ORCHARD_CHECK_LOG, "So far: Web failed. The rest still runs.\\n");
+  setTimeout(() => process.exit(1), 6500);
+}`);
+  git("init", "--quiet");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Begin");
+  git("update-ref", "refs/remotes/origin/next", "HEAD");
+  write("event.json", JSON.stringify(ofPull("x")));
+  write("bin/gh", `#!/bin/sh\nprintf '%s\\n' "$@" >> "${root}/said"\n`);
+  mkdirSync(join(root, "temp"));
+  const child = spawn(process.execPath, ["scripts/github/checks.mjs", "run"], { cwd: repo, stdio: "inherit", env: { ...env, SHA: git("rev-parse", "HEAD"), GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: join(root, "event.json"), RUNNER_TEMP: join(root, "temp") } });
+  assert.equal(await new Promise(done => child.on("close", done)), 0);
+  assert.match(read("said"), /^api\nrepos\/a\/b\/statuses\/\w{40}\n--silent\n-f\ncontext=Linux\n-f\nstate=pending\n-f\ndescription=So far: Web failed\. The rest still runs\.\n$/);
+}));
+
 test("a failure names its steps and tests, with a part of what each said", () => {
   const { title, text } = judge({ code: 1, runs: "only what the changes need", log: report([GOOD, BAD, ["not run", "Rust: lint", ""], ["FAIL", "Long", `${"x".repeat(200)}\n`.repeat(5000)]]) });
   assert.equal(title, "Failed: Rust: the tests, Long");
   for (const part of ["failed: one::breaks", "left is not right", "Not run, because something before it failed: Rust: lint", "The Mac's part"]) assert(text.includes(part), text);
   assert(text.length < 6000, `${text.length}`);
+});
+
+test("a test of node that failed is named with why, also where node writes no colors", () => {
+  const folder = mkdtempSync(join(tmpdir(), "orchard-tap-"));
+  try {
+    writeFileSync(join(folder, "a.test.mjs"), `import assert from "node:assert"; import { describe, test } from "node:test";
+      test("good", () => {}); describe("a group", () => { test("one # breaks", () => assert.equal(1, 2, "left is not right")); test("two breaks", () => { throw new Error("why"); }); });`);
+    const { stdout } = spawnSync(process.execPath, ["--test", "--test-reporter", "tap", join(folder, "a.test.mjs")], { encoding: "utf8", env: { PATH: process.env.PATH } });
+    const { text } = judge({ code: 1, runs: "the quick check", log: report([["FAIL", "Script: join", stdout]]) });
+    assert.match(text, /^== Script: join: not ok 1 - one \\# breaks {2}left is not right\nfailed: one # breaks\nfailed: two breaks\n\n/);
+    assert.match(text, /error: 'left is not right'[^]*a\.test\.mjs[^]*error: 'why'/);
+    assert.doesNotMatch(text, /node:internal|duration_ms/);
+    writeFileSync(join(folder, "a.test.mjs"), 'throw new Error("cannot begin");');
+    const ended = spawnSync(process.execPath, ["--test", "--test-reporter", "tap", join(folder, "a.test.mjs")], { encoding: "utf8", env: { PATH: process.env.PATH } });
+    assert.match(judge({ code: 1, runs: "the quick check", log: report([["FAIL", "Script: join", ended.stdout]]) }).text, /^failed: .*a\.test\.mjs$[^]*cannot begin/m);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
 });
 
 test("a failure of a Rust test is told from what a test says that passed", () => {
@@ -81,7 +133,7 @@ failures:
 
 test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s`;
   const { text } = judge({ code: 1, runs: "only what the changes need", log: report([["FAIL", "Rust: the tests", said]]) });
-  assert.match(text, /^== Rust: the tests: thread 'y' panicked at b:2: {2}left is not right\n {2}failed: one a::wrong\n\n/);
+  assert.match(text, /^== Rust: the tests: thread 'y' panicked at b:2: {2}left is not right\nfailed: one a::wrong\n\n/);
   assert.doesNotMatch(text, /on purpose|fine too/);
 });
 
@@ -111,8 +163,12 @@ test("a joint check with a test that failed once has a title of its own, and one
 test("next never passes with a test that failed once, and its report begins with what is real", () => {
   const once = report([GOOD, ["once", "Rust: the tests", "test result: FAILED. 1 passed; 1 failed;"]], { runs: "the whole" });
   assert.equal(judge({ code: 0, log: once, runs: "the whole" }).state, "failure");
-  const { state, text } = judge({ code: 1, log: report([GOOD, BAD], { runs: "the whole" }).replace("\nWhat ran:", "\nThe verdict: FAILED: 1 test passed in all tries, and still counts\nRed\n\nWhat ran:"), runs: "the whole" });
-  assert.equal(state, "failure");
+  const of = verdict => judge({ code: 1, log: report([GOOD, BAD], { runs: "the whole" }).replace("\nWhat ran:", `\nThe verdict: FAILED: ${verdict}\nRed\n\nWhat ran:`), runs: "the whole" });
+  const { state, title, text } = of("1 test passed in all tries, and still counts");
+  assert.deepEqual([state, title], ["failure", "Red by chance only: 1 test passed in all tries"]);
+  for (const verdict of ["1 test failed again, which is real. 1 test passed in all tries, and still counts", "4 tests passed in all tries, and still counts", "1 step failed without the name of a test"]) {
+    assert.equal(of(verdict).title, "Red, and real: Rust: the tests", verdict);
+  }
   assert.match(text, /^The verdict: FAILED: 1 test passed in all tries, and still counts\nRed\n\n== Rust: the tests/);
 });
 
@@ -127,8 +183,8 @@ test("the job leaves what failed by chance on next for join.mjs, and lists what 
     const { status, stdout } = spawnSync(process.execPath, ["scripts/github/checks.mjs", "say"], { cwd: ROOT, encoding: "utf8", env: { ...env, SHA: sha, GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7", GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, "temp") } });
     return { status, stdout, asked: read("said") };
   };
-  const late = [[{ number: 5, state: "open", html_url: "x", body: `x\n\n<!-- chance ${JSON.stringify({ key: "a › b", commits: ["1"], until: "2026-01-01T00:00:00Z" })} -->` }]];
-  write("issues.json", JSON.stringify(late));
+  const late = [{ number: 5, state: "open", html_url: "x", body: `x\n\n<!-- chance ${JSON.stringify({ key: "a › b", commits: ["1"], until: "2026-01-01T00:00:00Z" })} -->` }, { number: 6, state: "closed", html_url: "y", body: null }];
+  write("issues.json", late.map(one => JSON.stringify(one)).join("\n"));
   const one = say({ again }, `cat "${root}/issues.json"`);
   assert.equal(one.status, 1);
   assert.match(one.asked, /repos\/a\/b\/check-runs\n[^]*name=Failed by chance\n-f\nhead_sha=\w{40}\n-f\nconclusion=neutral\n[^]*<!-- again \[.*it --\\u003e breaks.*\] -->\n/);
@@ -139,11 +195,11 @@ test("the job leaves what failed by chance on next for join.mjs, and lists what 
   assert.match(two.stdout, /Nobody could read which tests failed by chance/);
 }));
 
-test("next gets the whole, a joint pull request what a merge asks for, and any other what it changes", () => {
+test("next gets the whole, a joint pull request what a merge asks for, and any other the quick check", () => {
   assert.deepEqual(choose(PRIVATE), { branch: "next", runs: "the whole", flags: ["--browser"], leaves: true });
   assert.deepEqual(choose(ofPull("train/one-2")), { branch: "train/one-2", train: "one-2", runs: "the whole" });
   for (const name of ["web/new", "train/$(id)", "train/one --whole", "train/--whole", "a\ntrain/one"]) {
-    assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "only what the changes need", flags: ["--changed", "origin/next", "--browser"] });
+    assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "the quick check", flags: ["--quick", "origin/next", "--browser"] });
   }
 });
 
@@ -224,6 +280,8 @@ async function inside(what) {
   }
 }
 
+const quick = rows => report(rows, { runs: "the quick check" });
+
 test("a runner is installed with a token from the input, where nobody is signed in to GitHub", () => inside(({ root, write, read, env }) => {
   for (const name of ["gh", "systemctl", "loginctl"]) write(`bin/${name}`, `#!/bin/sh\necho "$*" >> "${root}/${name}"\necho yes\n`);
   write("bin/uname", "#!/bin/sh\necho second\n");
@@ -303,7 +361,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     git("commit", "--quiet", "-m", "Begin");
     git("update-ref", "refs/remotes/origin/next", "HEAD");
     write("event.json", JSON.stringify(ofPull(branch)));
-    write("bin/gh", `#!/bin/sh\nprintf '%s\\n' "$@" > "${root}/said"\n`);
+    write("bin/gh", `#!/bin/sh\n{ printf '%s\\n' "$@"; echo "== the end"; } >> "${root}/said"\n`);
     write("bin/mise", `#!/bin/bash\ncase "$*" in *check.mjs*) shift 4; printf '%s\\n' "$*" "$GH_TOKEN$GITHUB_SHA$CI$RUNNER_TEMP" "$TMPDIR" > "${root}/asked"; . "${root}/check" ;; esac\n`);
     write("check", check);
     write("summary", "");
@@ -322,19 +380,22 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     const first = await step("run", cutAfter), second = await step("say");
     assert.equal(existsSync(join(repo, "owned")), false);
     const [flags, secrets, temporary] = read("asked").split("\n");
-    assert.deepEqual([flags, secrets], ["--verbose --changed origin/next --browser", ""]);
+    assert.deepEqual([flags, secrets], ["--verbose --quick origin/next --browser", ""]);
     assert(temporary.includes("orchard-from-github-") && !existsSync(temporary), "What the check put into its own folder is gone");
-    return { first, second, status: read("said"), summary: read("summary"), left: read("home/left") };
+    // It says the result once, and otherwise only reads the issues.
+    const [status, ...others] = read("said").split("== the end\n").slice(0, -1);
+    assert.deepEqual(others.map(one => one.split("\n").slice(0, 2)), [["api", "repos/{owner}/{repo}/issues?labels=chance&state=all&per_page=100"]]);
+    return { first, second, status, summary: read("summary"), left: read("home/left") };
   });
 
   test("a check that passed says so at the commit", async () => {
-    const { second, status, summary } = await job(`cat <<'END'\n${report([GOOD])}\nEND`);
+    const { second, status, summary } = await job(`cat <<'END'\n${quick([GOOD])}\nEND`);
     assert.equal(second.code, 0, second.said);
-    assert.match(status, /^api\nrepos\/a\/b\/statuses\/\w{40}\n[\s\S]*context=Linux\n-f\nstate=success\n-f\ndescription=Passed only/);
+    assert.match(status, /^api\nrepos\/a\/b\/statuses\/\w{40}\n[\s\S]*context=Linux\n-f\nstate=success\n-f\ndescription=Passed the quick check/);
     assert.match(summary, /The Mac's part/);
   });
   test("a check that failed says which test, and ends badly", async () => {
-    const { first, second, status, summary } = await job(`cat <<'END'\n${report([BAD]).replace("left is not right", "left is not right\n::error::x")}\nEND\nmkdir -p "$TMPDIR/closed/inside"; chmod 0 "$TMPDIR/closed"; exit 1`);
+    const { first, second, status, summary } = await job(`cat <<'END'\n${quick([BAD]).replace("left is not right", "left is not right\n::error::x")}\nEND\nmkdir -p "$TMPDIR/closed/inside"; chmod 0 "$TMPDIR/closed"; exit 1`);
     assert.deepEqual([first.code, second.code], [0, 1]);
     assert.match(status, /state=failure\n-f\ndescription=Failed: Rust: the tests\n/);
     assert.match(summary, /failed: one::breaks/);
@@ -342,12 +403,12 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.match(second.said, /^::stop-commands::(\S+)\n[\s\S]*\n::error::x\n[\s\S]*\n::\1::\n$/);
   });
   test("a check that a newer one of its branch replaced has no result, also if it says that it passed", async () => {
-    const { second, status } = await job(`cat <<'END'\n${report([GOOD])}\nEND\necho '{"own":"another","commit":"${"2".repeat(40)}"}' > "$(ls $HOME/.cache/orchard/lane/branch-*.json)"; sleep 30`);
+    const { second, status } = await job(`cat <<'END'\n${quick([GOOD])}\nEND\necho '{"own":"another","commit":"${"2".repeat(40)}"}' > "$(ls $HOME/.cache/orchard/lane/branch-*.json)"; sleep 30`);
     assert.equal(second.code, 1);
     assert.match(status, /state=error\n-f\ndescription=No result: a newer check/);
   });
   test("a check that GitHub stops has no result, and leaves nothing that runs", async () => {
-    const { second, status, left } = await job(`cat <<'END'\n${report([GOOD])}\nEND\nsleep 97 & echo $! > "$HOME/left"; echo $$ > "$HOME/../runs"; wait`, { cutAfter: "runs" });
+    const { second, status, left } = await job(`cat <<'END'\n${quick([GOOD])}\nEND\nsleep 97 & echo $! > "$HOME/left"; echo $$ > "$HOME/../runs"; wait`, { cutAfter: "runs" });
     assert.equal(second.code, 1);
     assert.match(status, /state=error\n-f\ndescription=No result: it was stopped or cut before its end\n/);
     assert(!existsSync(`/proc/${left.trim()}`), left);
