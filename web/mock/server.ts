@@ -107,8 +107,10 @@ export class Mock {
   readonly left = new Map<string, Partial<T.WhatIsLeft>>([
     ["acc-codex", { limits: [{ name: "Five hours", left: 73 }, { name: "Weekly", left: 42 }] }],
   ]);
+  /** A real agent needs a moment to end after the owner interrupted it. */
+  endsSlowly = false;
   /** Drops every connection after its change was made, so the answer never arrives. */
-loseAnswers = false;
+  loseAnswers = false;
   /**
    * Goes away with the next tap of the owner, before anything was done. `up = false` before a tap can hit a read that the page
    * still waits for. The page then knows that Orchard is away, and takes no tap.
