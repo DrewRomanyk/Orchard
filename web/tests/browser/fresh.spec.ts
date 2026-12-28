@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./orchard.ts";
+import { expect, MOST, test } from "./orchard.ts";
 
 // One worker plays all tests of a kind in one page, see `staysAsItWas`. Each of these leaves something, and the one after it
 // must find none. So these run in this order in one worker, also where one fails.
@@ -59,5 +59,13 @@ for (const [what, leave] of Object.entries(LEAVES)) {
     await page.goto(orchard.url);
     expect(await state(page)).toEqual(NEW);
     expect(await page.evaluate(() => innerWidth)).toBe(test.info().project.use.viewport!.width);
+  });
+}
+
+// The name of a window is the one thing that stays in a page, so it can count.
+for (let one = 1; one <= MOST + 2; one++) {
+  test(`a page is thrown away before it gets large: test ${one}`, async ({ page, orchard }) => {
+    await page.goto(orchard.url);
+    expect(await page.evaluate(() => { window.name = String(Number(window.name) + 1); return Number(window.name); })).toBeLessThanOrEqual(MOST);
   });
 }

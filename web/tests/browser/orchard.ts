@@ -89,7 +89,7 @@ function staysAsItWas(page: Page): () => Promise<void> {
   marks(mouse, "down", () => down.add("mouse"));
   marks(mouse, "up", () => down.delete("mouse"));
   return async () => {
-    if (isMarked || down.size > 0 || page.isClosed()) {
+    if (isMarked || down.size > 0 || page.isClosed() || played.length >= MOST) {
       played.length = 0;
       return context.close();
     }
@@ -97,6 +97,12 @@ function staysAsItWas(page: Page): () => Promise<void> {
     await (await reset(page)).send("Page.resetNavigationHistory");
   };
 }
+
+/**
+ * After so many tests a worker gets a new page. Chrome keeps the pages of earlier tests in memory until it cleans up, which can
+ * take long and then counts against the test that is there: after 80 tests it was 1.2 GB, and after ten less than 0.4.
+ */
+export const MOST = 10;
 
 /** The tests that the page of this worker has played. One that fails names them, because the cause can be what one of them left. */
 const played: string[] = [];

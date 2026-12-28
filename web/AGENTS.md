@@ -4,7 +4,7 @@ The page shows what the Host says and asks the Host to change things. It has no 
 
 Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up story and prints the code, with every component at `/components/`. `node scripts/check.mjs` runs types, unit tests and the build. `pnpm test:browser` runs against the mock, `pnpm test:host` against the real Host. `pnpm test:panel` tries every way out of a panel's frame, in Chrome and in Safari's engine. On Linux that engine needs libraries of the system. Without them it is named as not tried, and a check on a Mac always tries it.
 
-One worker plays the tests of `tests/browser` in one page after the other, because a new one took a seventh of their time. Playwright takes back what a test did there, and `staysAsItWas` in [`orchard.ts`](tests/browser/orchard.ts) the rest. A test that changes something else in the browser needs a line there and one in `fresh.spec.ts`.
+One worker plays the tests of `tests/browser` in one page after the other, because a new one took a seventh of their time, and gets another page after ten, because Chrome keeps the earlier ones in memory. Playwright takes back what a test did there, and `staysAsItWas` in [`orchard.ts`](tests/browser/orchard.ts) the rest. A test that changes something else in the browser needs a line there and one in `fresh.spec.ts`.
 
 ## The Host's words
 
