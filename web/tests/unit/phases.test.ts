@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, Phase, Project, Run, Task, Workflow } from "../../src/api/types.ts";
-import { asksAt, isReviewer, lastOfAgent, phasesInShort, phasesOf, phasesOfFlow } from "../../src/ui/phases.ts";
+import { asksAt, isReviewer, lastOfAgent, phasesOf, phasesOfFlow } from "../../src/ui/phases.ts";
 
 const run = (startedAt: string) => ({ generation: 1, accountId: "a", startedAt });
 const phase = (id: string, status: string, more: object = {}) => ({ id, name: id[0]!.toUpperCase() + id.slice(1), status, ...(["result", "done"].includes(status) && { result: { id: `res-${id}` } }), ...more }) as unknown as Phase;
@@ -116,5 +116,4 @@ test("a workflow says before there is a task which steps are one phase, and wher
   assert.deepEqual(says(work), ["Build: Reproduce new, Verify new, Tidy", "Look back: Write new"], "the agent of the phase goes on after another one looked");
   assert.deepEqual(says(flow(step("Challenge", { partOf: "Decide" }), step("Recommend", { ...build, partOf: "Decide" }))), ["Decide: Challenge new, Recommend new"]);
   assert.deepEqual(says(flow(step("Implement", {}), step("Review", {}))), ["Build: Implement new, Review new"], "in a flat list nobody goes on");
-  assert.equal(phasesInShort(work), "Build (Reproduce, Verify, Tidy), then Look back (Write)");
 });

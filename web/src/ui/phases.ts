@@ -98,10 +98,6 @@ export const phasesOfFlow = ({ phases }: Workflow): { word: string; steps: { ste
     return { word: steps[0]!.partOf ?? UNNAMED, steps: steps.map((step) => ({ step, begins: !step.sharesAgent || step === first })) };
   });
 
-/** The same in one line, to compare workflows by. */
-export const phasesInShort = (flow: Workflow): string =>
-  phasesOfFlow(flow).map(({ word, steps }) => `${word} (${steps.map(({ step }) => step.name).join(", ")})`).join(", then ");
-
 /**
  * The phases that this task has, each with its steps. The workflow says which of them belong together, and a flat list is one
  * phase without a name. Working out a design comes before them, and a flag of the task after them.
