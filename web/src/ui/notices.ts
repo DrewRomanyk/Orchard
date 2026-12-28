@@ -40,7 +40,7 @@ export function placeOf(item: InboxItem): string {
  * a pull request has the try in it.
  */
 function thingOf({ id, kind, taskId, phaseId, requestId, artifactId, actionId, at, detail }: InboxItem): string {
-  const which = kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" || kind === "wish" ? id : kind === "news" || kind === "to_open" ? at : "";
+  const which = kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" || kind === "wish" ? id : kind === "news" || kind === "to_open" || kind === "to_settle" ? at : "";
   return JSON.stringify([kind, taskId, phaseId ?? "", requestId ?? actionId ?? artifactId ?? "", which]);
 }
 

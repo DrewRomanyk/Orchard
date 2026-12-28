@@ -189,6 +189,10 @@ pub struct Parts {
     linking: Mutex<HashMap<String, (u32, tokio::time::Instant)>>,
     /// How asking about each opened pull request went.
     followed: Mutex<HashMap<String, follow::Followed>>,
+    /// When GitHub first said of what was sent that it is merged, by the ID of the record.
+    merged_since: Mutex<HashMap<String, Instant>>,
+    /// Until when each project was searched for merges.
+    searched: Mutex<HashMap<String, merges::Searched>>,
     looked: Mutex<HashMap<String, Arc<tokio::sync::Mutex<merges::Looked>>>>,
     /// The newest look at a pull request in each project, for a while.
     offered: Mutex<HashMap<String, Arc<reviews::Offered>>>,
@@ -407,6 +411,8 @@ impl Orchard {
             accepting: Mutex::default(),
             linking: Mutex::default(),
             followed: Mutex::default(),
+            merged_since: Mutex::default(),
+            searched: Mutex::default(),
             looked: Mutex::default(),
             offered: Mutex::default(),
             looks: Mutex::default(),
