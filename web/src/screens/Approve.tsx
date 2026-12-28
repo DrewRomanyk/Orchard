@@ -4,7 +4,7 @@ import type { Approval, ByItself, CheckCommand, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Decide, Ways } from "../frame/Bar.tsx";
 import { Inert } from "../text/Text.tsx";
-import { nameOf, textAt } from "../ui/design.ts";
+import { nameOf, reviewOf, textAt } from "../ui/design.ts";
 import { Act } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { chosenOf, everyStep, isOn, standsAt, type Switched } from "../ui/optional.ts";
@@ -55,7 +55,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     closes: (edit?.closes ?? (designing && !publication ? task.requests.filter(({ state }) => state === "open").map(({ id }) => id) : [])).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication || designing ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
-    leftOut: leftOut(task), optional: task.optional,
+    leftOut: leftOut(task), optional: task.optional, found: reviewOf(task, revision)?.review,
   };
   const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);
@@ -67,7 +67,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
-    closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, optional: OPTIONAL_CHANGED,
+    closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, optional: OPTIONAL_CHANGED, found: "what the review found",
   });
   // The owner's own tap just below is no news to them. Whatever else changed still is.
   const [taken, setTaken] = useState<CheckCommand[]>();

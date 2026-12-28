@@ -1,4 +1,4 @@
-import type { DesignRevision, Publication, RevisionLine, Task } from "../api/types.ts";
+import type { DesignFinding, DesignReview, DesignRevision, DesignVersion, Publication, RevisionLine, Task } from "../api/types.ts";
 
 // The texts that the owner says yes to. Every task has a brief, which says what somebody wants. Only where an agent designs is
 // there a design besides, which says what will be built. Both are revisions of one text, and the Host says which are designs.
@@ -47,4 +47,25 @@ export function newerIn({ design, designing }: Texts): TextAt | undefined {
   if (design.edit) return "design";
   const accepted = designing?.accepted;
   return !design.publication && accepted && accepted.revision !== designing.brief.number ? "brief" : undefined;
+}
+
+/**
+ * The review that says the most about this version: its own, or else the newest one before it for the same brief, because this one
+ * repairs what that found.
+ */
+export function reviewOf({ designing }: Pick<Task, "designing">, revision: number): { of: DesignVersion; review: DesignReview } | undefined {
+  const all = designing?.versions ?? [];
+  const at = all.findIndex((one) => one.revision === revision);
+  const of = all.slice(0, at + 1).findLast((one) => one.review && one.forBrief === all[at]!.forBrief);
+  return of && { of, review: of.review! };
+}
+
+/** A finding with the number that the agents know it by. */
+export interface Found { number: number; finding: DesignFinding }
+
+/** What became of each finding, as the agent of the design says. Whatever it said nothing about is open. */
+export function answersIn({ findings }: DesignReview): Record<"open" | "notFollowed" | "repaired", Found[]> {
+  const all = findings.map((finding, i) => ({ number: i + 1, finding }));
+  const are = (became: string | undefined) => all.filter(({ finding }) => finding.answer?.became === became);
+  return { open: are(undefined), notFollowed: are("not_followed"), repaired: are("repaired") };
 }

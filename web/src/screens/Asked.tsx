@@ -101,12 +101,12 @@ function DesignAsks({ at, view, phase }: { at: TextAt; view: TaskView; phase: Ph
   const until = at === "brief" ? yes ? `The design goes on with ${nameOf(task, yes.revision)} until then.` : "No agent designs before that."
     : yes ? `The work goes on with ${nameOf(task, yes.revision)} until then.` : task.designing ? "Nothing is built before that." : "No work starts before that.";
   // It has the bar only because the owner went there, and this waits all the same.
-  const waits = (yes || task.designing) && phase && ["asks", "result", "stopped", ...(task.designing && !yes ? ["ready", "continue"] : [])].includes(phase.status) ? phase : undefined;
+  const waits = (yes || task.designing) && phase && phase.id !== task.designing?.reviewAgain && ["asks", "result", "stopped", ...(task.designing && !yes ? ["ready", "continue"] : [])].includes(phase.status) ? phase : undefined;
   return (
     <>
       <div>
         <p className="font-semibold">{draft ? draft.after === 0 ? "Your own design is not saved yet" : `Your edit of ${nameOf(task, draft.after)} is not saved yet` : switches ? "You are changing what this task leaves out" : `${newest ? nameOf(task, newest.number) : "Nothing"} of the ${word} waits for your yes`}</p>
-        <p className="text-muted-foreground">{switches ? "Nothing changes until you approve it." : until} <Button variant="link" className="h-auto px-0" onClick={() => leadTo(at)}>{switches ? "See it below" : "Read it below"}</Button></p>
+        <p className="text-muted-foreground">{switches ? "Nothing changes until you approve it." : until}{at === "design" && task.designing?.reviewAgain && newest && ` Nobody reviewed ${nameOf(task, newest.number)}.`} <Button variant="link" className="h-auto px-0" onClick={() => leadTo(at)}>{switches ? "See it below" : "Read it below"}</Button></p>
       </div>
       {waits && <ul className={ROWS}><li className={LINE}><a className={LINK} href={href(["tasks", task.id], { phase: waits.id })}><Inert text={waits.name} /></a><span className="text-sm text-muted-foreground">Waits for you too</span></li></ul>}
     </>
