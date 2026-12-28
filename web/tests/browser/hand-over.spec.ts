@@ -338,19 +338,22 @@ test("only open initiatives of the chosen project are offered, and each project 
 /** Presses Escape in the page itself, because over the wire nobody can hit one frame. */
 const ESCAPE = `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`;
 
+/** Closes the open menu, and does this as soon as it begins to fade out. */
+const asItFades = (page: Page, act: string) => page.evaluate(`new Promise((done) => {
+  const fades = () => document.querySelector("[role=menu][data-closed]");
+  const now = () => { look.disconnect(); ${act}; done(); };
+  const look = new MutationObserver(() => { if (fades()) now(); });
+  look.observe(document, { subtree: true, childList: true, attributes: true });
+  ${ESCAPE};
+  if (fades()) now();
+})`);
+
 test("Escape means the menu that still fades out, and not the panel behind it", async ({ page, orchard }) => {
   await orchard.open("threads/h2/task?project=prj-orchard");
   await wish(page).fill("Measure it.");
   await initiative(page).click();
   await expect(page.getByRole("menuitemradio", { name: "No initiative" })).toBeVisible();
-  await page.evaluate(`new Promise((done) => {
-    const fades = () => document.querySelector("[role=menu][data-closed]");
-    const again = () => { look.disconnect(); ${ESCAPE}; done(); };
-    const look = new MutationObserver(() => { if (fades()) again(); });
-    look.observe(document, { subtree: true, childList: true, attributes: true });
-    ${ESCAPE};
-    if (fades()) again();
-  })`);
+  await asItFades(page, ESCAPE);
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(wish(page)).toHaveValue("Measure it.");
   await expect(panel(page)).toBeVisible();
@@ -368,6 +371,20 @@ test("Escape right after the tap that opens a menu leaves the panel open", async
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(wish(page)).toHaveValue("Measure it.");
+});
+
+test("Escape closes a panel in the place of the page, also if a menu there never finished closing", async ({ page, orchard }) => {
+  // Without room for both. The page that the panel hides keeps its menu as it was then.
+  await page.setViewportSize({ width: 900, height: 800 });
+  await orchard.open("tasks/t-logs");
+  await expect(page.locator("#bar-end").getByRole("link", { name: /^Lead/ })).toBeVisible();
+  await page.locator("#more").click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await asItFades(page, `[...document.querySelectorAll("#bar-end a")].find((one) => one.href.includes("panel=lead")).click()`);
+  await expect(page.getByRole("textbox", { name: "Write to the Lead" })).toBeVisible();
+  await expect(page.locator("[role=menu]")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/#\/tasks\/t-logs$/);
 });
 
 test("Escape twice at once closes the panel, and goes no step further back", async ({ page, orchard }) => {
