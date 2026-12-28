@@ -560,6 +560,31 @@ fn a_backup_goes_on_and_ends_with_its_model() {
     new_task(&orchard, &project, "Wakes it");
     orchard.until(&waits, "Implement", |phase| phase["run"]["generation"] == 2);
 
+    // By now the backup has reached its own limit, and the end of a pause names the one that is waited for.
+    place.script(
+        "implement",
+        &LIMITED.replacen("== run 1\n", "== run 1\nwait 2\n", 1),
+    );
+    let held = new_task(&orchard, &project, "Dials");
+    orchard.start_phase(&held, "Implement");
+    let path = format!("/api/projects/{project}");
+    let paused = orchard.tap(&format!("{path}/pause"), &json!({ "newest": 0 }));
+    orchard.until(&held, "Implement", |phase| phase["afterLimit"].is_object());
+    place.sql("UPDATE runs SET limited_until=unixepoch()+7200 WHERE account='codex'");
+    let then = orchard.get(&format!("{path}/pause"))["goesOn"].clone();
+    let detail = text(&then[0]["detail"]);
+    assert!(
+        detail.starts_with("The limit of Codex has to reset first, so not before "),
+        "{then}"
+    );
+    place.sql("UPDATE runs SET limited_until=NULL WHERE account='codex'");
+    place.script("implement", LIMITED);
+    orchard.tap(
+        &format!("{path}/go-on"),
+        &json!({ "pause": paused["paused"]["number"], "starts": [] }),
+    );
+    orchard.until(&held, "Implement", |phase| phase["run"]["generation"] == 2);
+
     offers("five");
     ask();
     let task = limited_soon(&orchard, &project, "Bells");

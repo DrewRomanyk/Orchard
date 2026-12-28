@@ -1052,7 +1052,7 @@ impl OwnerDesk for Orchard {
                         let at = self.store.clock(one.at).await?;
                         Some(format!(
                             "The limit of {} has to reset first, so not before {at}.",
-                            self.account(&one.own).await?.name
+                            account.name
                         ))
                     }
                     false => why,

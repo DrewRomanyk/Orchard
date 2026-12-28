@@ -7,6 +7,7 @@
     },
     "at": "2026-12-27T14:00:00Z",
     "generation": 2,
+    "guessed": true,
     "next": "goes_on",
     "step": "reset",
     "stuck": "Codex did not answer."
@@ -18,6 +19,7 @@
       "model": "big"
     },
     "generation": 2,
+    "guessed": false,
     "next": "taps",
     "step": "reset"
   },
@@ -28,6 +30,7 @@
       "model": "big"
     },
     "generation": 2,
+    "guessed": false,
     "next": "asks",
     "says": "Orchard asks you, because the agent went on after two resets and saved nothing.",
     "step": "reset"
@@ -35,6 +38,7 @@
   {
     "accountId": "codex",
     "generation": 2,
+    "guessed": false,
     "next": "taps",
     "step": "reset"
   }

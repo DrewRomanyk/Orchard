@@ -269,6 +269,8 @@ export type AfterLimit = {
   step: LimitStep,
   /** Where it goes on. */
   accountId: string,
+  /** Nobody said when a limit resets that it waits for, so `at` is only the earliest moment. */
+  guessed: boolean,
   /** What the next run asks for. Absent if that is nothing. */
   asks?: Asks,
   /** Not before this moment, only for `goes_on`. Absent if it waits for no time. */
