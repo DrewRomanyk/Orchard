@@ -244,7 +244,7 @@ test("in the lane the page tests run beside the Rust tests, on processors of the
   for (const line of began.filter(line => !isOfHost(line))) assert(line.startsWith(`taskset -c ${isOfPages(line) ? "0-5" : "6-13"} `), line);
   assert.match(began.find(line => line.includes("rust-tests.mjs --at-once")), / --at-once 8 /);
   assert.deepEqual(began.filter(isOfPages).map(line => / (web\/scripts|test:\w+)/.exec(line)[1]), ["web/scripts", "test:browser", "test:panel"]);
-  for (const line of began.filter(isOfPages).slice(1)) assert.match(line, line.includes("test:browser") ? / --reporter list,json --workers 6 --output \S+ \[built\]$/ : / --reporter list,json --workers 4 --output \S+ \[built\]$/);
+  for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, / --reporter list,json --workers 4 --output \S+ \[built\]$/);
   // While one of them reads the page, no other one may build it.
   assert.match(began[0], / env -u ORCHARD_PAGE_IS_BUILT pnpm --dir web built /);
   const { notRun } = runWith(LANE, [["web built", 1]]);
@@ -253,11 +253,11 @@ test("in the lane the page tests run beside the Rust tests, on processors of the
 
 test("in the lane the side that is free first takes the page tests against a real Host, with its processors", () => {
   // Each time the last step of the other side ends only once they began.
-  for (const [last, processors, workers, isOwn] of [["rust-tests.mjs --at-once", "0-5", 4, isOfPages], ["test:panel", "6-13", 6, line => !isOfPages(line)]]) {
+  for (const [last, processors, isOwn] of [["rust-tests.mjs --at-once", "0-5", isOfPages], ["test:panel", "6-13", line => !isOfPages(line)]]) {
     // Cargo's build and all else of its side end before the pages do, and the pages' last step outlives the scripts' tests, as in a real check.
     const { began } = runWith(LANE, [[last, " test:host"], ["test:browser", "rust-tests.mjs --at-once"], ["test:panel", "scripts/join.test.mjs"]]);
     const at = began.findIndex(isOfHost), before = began.slice(0, at);
-    assert.match(began[at], new RegExp(`^taskset -c ${processors} pnpm .* --workers ${workers} --output \\S+ \\[built\\]$`));
+    assert.match(began[at], new RegExp(`^taskset -c ${processors} pnpm .* --workers 4 --output \\S+ \\[built\\]$`));
     // Its side has nothing left, and what it needs is there.
     assert(!began.slice(at + 1).some(line => !line.startsWith("ended: ") && isOwn(line)), began.join("\n"));
     for (const line of before.filter(line => !line.startsWith("ended: ") && isOwn(line))) assert(before.includes("ended: " + line.replace(/ \[built\]$/, "")), line);
@@ -305,14 +305,7 @@ test("outside of the lane the page tests run alone", () => {
   const { began } = run([]);
   const first = began.findIndex(line => /^pnpm .* test:browser/.test(line));
   assert(first > 0 && began.slice(0, first).filter(line => line.startsWith("ended: ")).length === first / 2, "all that began before them had ended");
-  assert(!began.some(line => /taskset|\[built\]/.test(line)));
-});
-test("outside of the lane three quarters of the processors play page tests, and those with a real Host as many as Playwright says", () => {
-  for (const [processors, workers] of [["16", 12], ["10", 8]]) {
-    const began = runWith({ PROCESSORS: processors }, []).began.filter(line => / test:\w+/.test(line) && !line.startsWith("ended: "));
-    assert(began.length > 2);
-    for (const line of began) assert.equal(/ --workers (\d+)/.exec(line)?.[1], line.includes(" test:browser ") ? String(workers) : undefined, line);
-  }
+  assert(!began.some(line => /taskset|--workers|\[built\]/.test(line)));
 });
 
 const NOT_NAMED = "web/tests/browser/search.spec.ts", HELD = "journeys/answer-once.rs", MAY = "web/tests/browser/settings.spec.ts";
@@ -598,7 +591,7 @@ test("a quick check leaves out what finds no time, the guards before all else, a
   const at = (file, line, title, project = "desktop") => ({ file: `tests/${file}.spec.ts`, line, title, project }), key = one => `[${one.project}] web/${one.file} › ${one.title}`;
   const first = head(), spec = "web/tests/browser/ask.spec.ts", NEW = readFileSync(join(root, spec), "utf8").split("\n").length + 1;
   const [added, second, near, slow, small, stranger, thread] = [at("browser/ask", NEW, "one more"), at("browser/ask", NEW + 1, "and another"), at("browser/ask", 7, "a tap", "phone"), at("browser/decisions", 1, "a slow guard"), at("browser/pause", 1, "a small guard"), at("host/stranger", 1, "stays outside"), at("host/thread", 1, "answers")];
-  const lists = [added, second, near, slow, small, stranger, thread], took = seconds => Object.fromEntries(lists.map((one, at) => [key(one), seconds[at]])), workers = 8;
+  const lists = [added, second, near, slow, small, stranger, thread], took = seconds => Object.fromEntries(lists.map((one, at) => [key(one), seconds[at]])), workers = 5;
   // A screen brings the guards of the page, and the store those at a real Host.
   appendFileSync(join(root, spec), '\ntest("one more", async () => {});\n\ntest("and another", async () => {});\n'.replace("\n\ntest(\"and", "\ntest(\"and"));
   appendFileSync(join(root, "web/src/screens/Home.tsx"), "\n");
@@ -639,7 +632,7 @@ test("a quick check leaves out what finds no time, the guards before all else, a
     // On one side Rust leaves the pages the time they need, and in a divided lane each side has its own.
     const until = (its, from) => (Number(/ --until (\d+)/.exec(its.began.find(line => line.includes("Rust-the-nearest")))[1]) - from) / 1000;
     for (const [more, least, most] of [[{}, 200, 275], [LANE, 500, 575]]) {
-      const from = Date.now(), its = quick([1, 1, 1, 1, 1, 1, 300 * workers * (more === LANE ? 6 / 8 : 5 / 8)], [], more), left = until(its, from);
+      const from = Date.now(), its = quick([1, 1, 1, 1, 1, 1, 300 * (more === LANE ? 4 : workers)], [], more), left = until(its, from);
       assert(left > least && left < most, `${left} s for Rust`);
       assert(its.began.filter(line => / test:(browser|host) /.test(line)).every(line => line.startsWith("ended: ") || line.endsWith(" [built]")), "one step built the page for all");
     }
@@ -656,7 +649,7 @@ test("a quick check leaves out what finds no time, the guards before all else, a
   appendFileSync(join(root, "web/tests/host/thread.spec.ts"), "\n");
   try {
     const kept = () => Object.keys(JSON.parse(readFileSync(root + "-home/.cache/orchard/quick.json", "utf8")).steps);
-    const alone = seconds => quick(Array(7).fill(1), [], { times: { "quick.json": { pages: { [key(thread)]: 300 * workers }, steps: { ...(seconds && { "Browser: test:host, with Cargo": seconds }) } } } });
+    const alone = seconds => quick(Array(7).fill(1), [], { times: { "quick.json": { pages: { [key(thread)]: 400 * workers }, steps: { ...(seconds && { "Browser: test:host, with Cargo": seconds }) } } } });
     assert.doesNotMatch(alone(20).said, /NO TIME/);
     assert(!kept().includes("Browser: test:host"));
     for (const seconds of [600, undefined]) assert.match(alone(seconds).said, /^ *NO TIME for 1 tests, .*web\/tests\/host\/thread\.spec\.ts 1$/m, "also where nobody timed it yet");

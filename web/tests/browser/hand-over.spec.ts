@@ -351,7 +351,7 @@ test("only open initiatives of the chosen project are offered, and each project 
   await expect(page.getByRole("menuitemradio", { name: "No initiative" })).toBeVisible();
   await expect(page.getByRole("menuitemradio", { name: one!.name })).toHaveCount(0);
   if (done && done.confirmedAt === undefined) await expect(page.getByRole("menuitemradio", { name: done.name })).toHaveCount(1);
-  // Before the menu has the keyboard, the key would close the panel behind it.
+  // Pressed at once, the key now and then left no panel here either. Nobody knows why yet, and it has not happened since this waits.
   await expect(page.locator("[role=menu]:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(hand(page)).not.toHaveAttribute("aria-disabled", "true");
