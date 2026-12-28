@@ -96,11 +96,12 @@ function bodiesIn(file, text, from) {
   const lines = text.split("\n"), quiet = quietIn(file, text), start = from(text), covered = new Set();
   const tests = testsIn(file, text), named = namesIn(file, lines).filter(one => (one.from >= start || FOR_TESTS.test(lines[one.from - 1])) && !tests.some(test => test.from <= one.from && one.from <= test.to));
   const cover = (from, to) => { for (let at = from; at <= to; at++) covered.add(at); };
-  const said = (from, to) => lines.slice(from, to + 1).map(line => line.trim()).filter(Boolean).join("\n");
+  // How deep a line stands counts too, from the first one on, because it is what a program of Python does.
+  const said = (from, to) => lines.slice(from, to + 1).filter(line => line.trim() !== "").map(line => `${indentOf(line) - indentOf(lines[from])} ${line.trim()}`).join("\n");
   for (const { from, to } of [...tests, ...named]) cover(from, to);
   const around = tests.map(one => above(lines, one.line - 1));
   for (const at of around.flat()) cover(at, at);
-  const forAll = lines.map((line, at) => at < start || covered.has(at) || quiet.has(at) || /^\s*[)\]}]+[;,]?$/.test(line) ? "" : line.trim()).filter(Boolean).join("\n");
+  const forAll = lines.map((line, at) => at < start || covered.has(at) || quiet.has(at) || /^\s*[)\]}]+[;,]?$/.test(line) ? "" : line.trimEnd()).filter(Boolean).join("\n");
   return tests.map((one, at) => {
     const parts = [said(one.from, one.to), ...around[at].map(line => said(line, line)), forAll], used = new Set();
     // The list grows on the way, so it also has what those name.

@@ -170,7 +170,7 @@ test("a program in another language inside of a test counts, also where it looks
   };
   assert.deepEqual(changed(python(1)), ["journeys/way.rs floods"]);
   assert(changed(python(8).replace("wait = 5", "wait = 1")).length > 0);
-  for (const [from, to] of [["import time", "import other as time"], ["import os", "import io"], ["# Why", "# How"]]) assert(changed(python(8).replace(from, to)).length > 0, to);
+  for (const [from, to] of [["import time", "import other as time"], ["import os", "import io"], ["# Why", "# How"], ["        until", "            until"], ["wait = 5", "    wait = 5"]]) assert(changed(python(8).replace(from, to)).length > 0, to);
   assert.deepEqual(changed(python(8).replace("use std::fs;", "use std::{\n    fs, io,\n};\n// Why")), []);
   const page = said => `import { a } from "./a.ts";\n\nconst program = \`\nimport { b } from "b"\nwait(${said})\n\`;\n\ntest("one", async () => {\n  a(program);\n});\n\ntest("two", async () => {\n  a();\n});\n`;
   commit(SPEC, page(5));

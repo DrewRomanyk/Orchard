@@ -9,12 +9,12 @@
 export const GUARDS = {
   rights: ["a-right-to-open", "accept-a-list", "answer-once", "archive-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "pause-a-project",
     "recover-approval", "review-a-pull-request", "show-proof", "sign-in", "survive-handoff", "talk-in-a-thread", "told-once", "who-accepts", "worker-tools"],
-  room: ["agent_room", "checks", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "run-in-a-room", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
+  room: ["agent_room", "checks", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "run-in-a-room", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
   accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
   start: ["first-things-first", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "tries-again"],
   data: ["as-a-service", "go-back", "killed-host", "room-on-the-disk"],
   outside: ["act-on-an-artifact", "act-only-once", "act-without-asking", "ask-to-open", "git", "right-repository"],
-  kinds: ["bring-in-a-kind", "extensions", "kinds", "make-a-kind-yours", "overrides", "packs"],
+  kinds: ["act-on-an-artifact", "bring-in-a-kind", "extensions", "kinds", "make-a-kind-yours", "overrides", "packs"],
   plugins: ["plugin-runs", "run-in-a-room", "run-through-a-plugin", "runner_contract"],
 };
 /** Guards that take five to eight minutes of work each, by the times of Athena on 2026-12-27. */
@@ -29,6 +29,7 @@ const ROWS = [
   [/^crates\/runner\//, ["room", "accounts"]],
   [/^crates\/packs\//, ["kinds", "plugins"]],
   [/^extensions\/.*\//, ["kinds", "plugins", "room"]],
+  [/^crates\/core\/src\/room\.rs$/, ["rights", "room", "start", "outside"]],
   [/^crates\/core\//, ["rights", "start", "outside"]],
   [/^crates\/store\/src\/(action_rules|artifact\w*|requests_outside|reviews|sendings|wishes)\.rs$/, ["rights", "outside"]],
   [/^crates\/store\/src\/(beforehand|conversations|leads|pauses|threads|tries|waits)\.rs$/, ["rights", "start"]],
@@ -41,9 +42,8 @@ const ROWS = [
   [HOST(["fits", "follow", "found", "incoming", "may_create", "merges", "newer", "review_text", "reviews", "sending", "upstream"]), ["rights", "outside"]],
   [HOST(["acting", "agents_outside", "artifacts", "kinds", "kinds_copied", "kinds_different", "named_entries", "panel", "who_may"]), ["rights", "outside", "kinds"]],
   [HOST(["runs"]), ALL],
-  [HOST(["asks", "conversations"]), ["rights", "accounts", "start", "data"]],
+  [HOST(["asks", "beforehand", "brief", "conversations", "first", "lead", "threads"]), ["rights", "accounts", "start", "data"]],
   [HOST(["worker"]), ["rights", "room", "start", "data"]],
-  [HOST(["beforehand", "brief", "first", "lead", "threads"]), ["rights", "start", "data"]],
   [HOST(["attached", "plugins", "through"]), ["rights", "room", "accounts", "plugins"]],
   [/^(crates|contracts)\//, ALL],
   [/^(kinds|packs)\//, ["kinds"]],

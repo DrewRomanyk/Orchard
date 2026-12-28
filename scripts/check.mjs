@@ -268,6 +268,7 @@ if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.t
 else leftOut.push("The tests of scripts/tidy.mjs");
 if (need.join) step("Script: join", [process.execPath, "--test", "scripts/join.test.mjs", "scripts/lane.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs"])]);
 else leftOut.push("The tests of scripts/join.mjs, lane.mjs and github");
+if (need.join && isMac) leftOut.push("The tests of scripts/github, which Linux runs");
 
 if (!flags.quick && need.page && !["orchard-host", "orchard-packs"].every(name => need.rust.includes(name))) {
   step("Rust: what reads the page", ["cargo", "test", "--locked", "--all-features", ...READS_THE_PAGE]);

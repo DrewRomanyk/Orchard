@@ -420,6 +420,8 @@ test("a quick check has what is nearest and what guards it, and names all that i
   for (const { leftOut } of [store, core, quick("web/tests/browser/pause.spec.ts")]) {
     for (const name of ["Tests against a real Host", "The tests of a panel's closed frame", "The tests of scripts/rust-tests.mjs"]) assert(leftOut.split("\n").includes(`  ${name}`), name);
   }
+  assert.match(compared("darwin", ["scripts/github/checks.mjs"], "--quick", "HEAD").leftOut, /^ *The tests of scripts\/github, which Linux runs$/m);
+  assert.doesNotMatch(quick("scripts/github/checks.mjs").leftOut, /scripts\/github/);
   for (const name of ["on-a-mac", "rust-files", "rust-tests"]) assert(quick(`scripts/${name}.mjs`).steps["Script: Rust tests"], name);
   assert.deepEqual(names(quick("docs/handoff.md")), ["Format", "Repository"]);
   assert.match(quick("crates/host/src/door.rs").steps["Browser: test:host"], /test:host tests\/host\/stranger\.spec\.ts --reporter/);

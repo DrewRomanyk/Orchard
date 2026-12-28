@@ -619,6 +619,8 @@ test("merge takes nothing while next is really red, except what repairs it", () 
   refuses(/next is red at/, "merge", "9");
   linuxSays(first, "error", "No result: it was stopped or cut before its end");
   refuses(/next is red at/, "merge", "9");
+  linuxSays(first, "success", "Passed the quick check: 12 tests, 0 skipped. No permission to merge");
+  refuses(/next is red at/, "merge", "9");
   // A later commit without a result changes nothing about that, nor one that only passed as a branch.
   git("checkout", "--quiet", "--detach", "origin/next");
   git("commit", "--quiet", "--allow-empty", "-m", "Later");
