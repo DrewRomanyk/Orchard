@@ -205,13 +205,15 @@ words! {
     /// `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
     /// `to_open` is accepted work whose pull request nobody but the owner opens, or adds to. `detail` says
     /// which of the two.
+    /// `to_settle` is accepted work whose pull request was merged with something else in it. Only the
+    /// owner can say whether the work is in.
     /// `wish` is a pull request that somebody else wants to open for accepted work, see `Task.wish`.
     /// `action` is one of an artifact that waits for the owner's yes, or of which nobody knows whether
     /// it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
     /// it.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch, PullRequest, Unseen, Action, News, Wish, ToOpen,
+        Done, Branch, PullRequest, Unseen, Action, News, Wish, ToOpen, ToSettle,
     }
     /// - `later`: its checks still run. If one fails, the work goes back.
     /// - `again`: it goes back as soon as it can.
