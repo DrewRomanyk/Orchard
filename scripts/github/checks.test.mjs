@@ -263,6 +263,31 @@ async function inside(what) {
 }
 
 const quick = rows => report(rows, { runs: "the quick check" });
+
+test("a runner is installed with a token from the input, where nobody is signed in to GitHub", () => inside(({ root, write, read, env }) => {
+  for (const name of ["gh", "systemctl", "loginctl"]) write(`bin/${name}`, `#!/bin/sh\necho "$*" >> "${root}/${name}"\necho yes\n`);
+  write("bin/uname", "#!/bin/sh\necho second\n");
+  const runner = "home/.local/share/orchard-checks/runner";
+  // Already unpacked, so nothing is downloaded.
+  for (const [name, text] of [["run.sh", "#!/bin/sh\n"], ["config.sh", `#!/bin/sh\necho "$ACTIONS_RUNNER_INPUT_TOKEN $*" >> "${root}/config"\n`]]) {
+    write(`${runner}/${name}`, text);
+    chmodSync(join(root, runner, name), 0o755);
+  }
+  const install = (http, input, ...more) => {
+    write("bin/curl", `#!/bin/sh\nprintf ${http}\n`);
+    return spawnSync("bash", [join(ROOT, "scripts/github/runner.sh"), "install", ...more], { env, input, encoding: "utf8" });
+  };
+  for (const [http, input, ...more] of [["200", "abc\n", "--token-from-input"], ["000", "abc\n", "--token-from-input"], ["404", "", "--token-from-input"], ["404", "a b\n", "--token-from-input"], ["404", "abc\n", "--other"]]) {
+    assert.notEqual(install(http, input, ...more).status, 0, `${http} ${input} ${more}`);
+    assert.equal(read("config") + read("systemctl"), "");
+  }
+  const { status, stderr } = install("404", "abc\n", "--token-from-input");
+  assert.equal(status, 0, stderr);
+  assert.match(read("config"), /^abc --unattended --url https:\/\/github\.com\/DrewRomanyk\/Orchard --name second --no-default-labels --labels orchard-athena /);
+  assert.equal(read("gh"), "");
+  assert.match(read("systemctl"), /restart orchard-checks/);
+}));
+
 const isLinux = process.platform === "linux";
 describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has the lane and the runner" }, () => {
   const cases = [

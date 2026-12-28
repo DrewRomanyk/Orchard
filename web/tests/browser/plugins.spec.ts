@@ -213,6 +213,26 @@ test("an accepted risk that somebody changes meanwhile turns no button round uns
   await expect.poll(() => orchard.sent()[0]?.body).toMatchObject({ accept: false, number: 1 });
 });
 
+test("the owner looks for an agent that nobody noted, and says so about exactly that run", async ({ page, orchard }) => {
+  const { account } = confirmed(orchard);
+  account.lost = { phaseId: "p7", generation: 2, says: "The start of Build of \"Quiet hours\" broke off, and the plugin never showed its agent at work." };
+  await orchard.open("accounts");
+  const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex through t3-code", level: 2 }) });
+  await expect(row).toContainText("An agent may still be working");
+  await expect(row).toContainText("The start of Build of \"Quiet hours\" broke off");
+  await audit(page);
+  const looked = row.getByRole("button", { name: "I looked, and no agent of Codex through t3-code works there" });
+  // Another one waits by now, and nobody has looked for that.
+  account.lost = { ...account.lost, generation: 3 };
+  orchard.mock.changed();
+  await expect(looked).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await looked.click();
+  await expect(row).not.toContainText("An agent may still be working");
+  expect(orchard.sent()).toMatchObject([{ path: "/api/accounts/plugin-t3-code/lost", body: { run: { phaseId: "p7", generation: 3 } } }]);
+  await expect(row.getByRole("button", { name: "Accept that for Codex through t3-code" })).toBeVisible();
+});
+
 test("an account that is confirmed again asks again about the risk", async ({ page, orchard }) => {
   const { plugin, account } = confirmed(orchard);
   Object.assign(plugin.accounts[0]!, { changed: "Since you confirmed this account, this has changed: who pays.", shown: "f2" });

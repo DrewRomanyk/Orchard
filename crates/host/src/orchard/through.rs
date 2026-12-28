@@ -2,14 +2,14 @@
 //! [`super::plugins`]. The store knows each step before the plugin hears of it, so the next Host
 //! finds the run at any moment.
 
-use std::{collections::HashSet, path::Path, pin::pin, time::Duration};
+use std::{collections::HashSet, mem::replace, path::Path, pin::pin, time::Duration};
 
 use orchard_core::RunFor;
 use orchard_runner::{
     Assignment, Effort, Ending as Exit, Failure, Reset,
     contract::{
         self, Ability, FullPath, Limit, Local, Look, Looked, NoAnswer, Place, Prepare, Prepared,
-        Runner, Setup, Started, State, Tools, Wish,
+        Runner, Setup, Started, State, Tools, Wish, may_be_left,
     },
     this_start,
 };
@@ -486,13 +486,15 @@ impl Orchard {
                     self.store_seen(worker, &mut tail, &seen).await?;
                     run.after.clone_from(&tail.after);
                     followed.look.after = Some(seen.next.clone());
-                    match &seen.state {
-                        State::Prepared => {}
-                        State::Working { .. } => {
-                            (followed.is_sure, followed.may_be_cut) = (true, false);
+                    if seen.state.is_at_work() {
+                        followed.is_sure = true;
+                        if replace(&mut followed.may_be_cut, false) {
+                            self.start_is_known(worker).await;
                         }
+                    }
+                    match &seen.state {
+                        State::Prepared | State::Working { .. } => {}
                         State::Waiting { on, .. } => {
-                            (followed.is_sure, followed.may_be_cut) = (true, false);
                             let new = on.iter().filter(|wish| asked.insert(wish_id(wish)));
                             let thread = seen.thread.as_deref();
                             let new: Vec<_> =
@@ -503,14 +505,25 @@ impl Orchard {
                         }
                         State::Over { end, .. } => {
                             let how = match end {
-                                contract::End::Interrupted if followed.may_be_cut => Exit::Failed {
-                                    failure: Failure::Unknown,
-                                    sure: false,
-                                    detail: "It was interrupted. Its start gave no clear answer, \
-                                             and if a start breaks off, Orchard ends all that it \
-                                             had started. So that can be why."
-                                        .into(),
-                                },
+                                contract::End::Interrupted if followed.may_be_cut => {
+                                    let mark = self.places.start_mark(worker);
+                                    let why = match blocking(move || may_be_left(&mark)).await? {
+                                        // What that means for its agent follows once it is closed.
+                                        true => "",
+                                        false => {
+                                            " If a start breaks off, Orchard ends all that it had \
+                                             started, so that can be why."
+                                        }
+                                    };
+                                    Exit::Failed {
+                                        failure: Failure::Unknown,
+                                        sure: false,
+                                        detail: format!(
+                                            "Its start gave no clear answer, and the plugin {id} \
+                                             sees no agent at work.{why}"
+                                        ),
+                                    }
+                                }
                                 _ => exit(id, end),
                             };
                             return Ok(match self.last_calls(worker, patience).await {

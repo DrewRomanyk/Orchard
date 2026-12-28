@@ -14,7 +14,7 @@ export const GUARDS = {
   start: ["first-things-first", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "tries-again"],
   data: ["as-a-service", "go-back", "killed-host", "room-on-the-disk"],
   outside: ["act-on-an-artifact", "act-only-once", "act-without-asking", "ask-to-open", "git", "right-repository"],
-  kinds: ["act-on-an-artifact", "bring-in-a-kind", "extensions", "kinds", "make-a-kind-yours", "overrides", "packs"],
+  kinds: ["act-on-an-artifact", "bring-in-a-kind", "extensions", "kinds", "make-a-kind-yours", "merged-is-live", "overrides", "packs"],
   plugins: ["plugin-runs", "run-in-a-room", "run-through-a-plugin", "runner_contract"],
 };
 /** Guards that take five to eight minutes of work each, by the times of Athena on 2026-12-27. */

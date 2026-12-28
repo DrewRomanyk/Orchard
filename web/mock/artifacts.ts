@@ -13,18 +13,19 @@ const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOStr
 const file = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
 const PULL = "orchard/pull-request";
 const FLAG = "orchard/flag-file";
+const PLACE = "orchard/deployment";
 const HERE = "https://github.example/orchard/orchard/pull/482";
 
 interface Step { title: string; shows?: string; reached: T.Condition[][] }
 
 /** What stands in the `kind.json` of a kind, as far as the mock reads it. */
 interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "description" | "reaches" | "finds"> {
-  name: string; place?: T.KindPlace; parts?: T.KindParts; command: string[]; token?: string[]; moments?: string[]; creates?: Pick<T.KindAction, "title" | "says" | "changes" | "risk" | "seenByOthers" | "canBeUndone"> & { input: Pick<T.KindInput, "name" | "title" | "type">[] };
+  name: string; place?: T.KindPlace; parts?: T.KindParts; command: string[]; token?: string[]; contains?: boolean; moments?: string[]; creates?: Pick<T.KindAction, "title" | "says" | "changes" | "risk" | "seenByOthers" | "canBeUndone"> & { input: Pick<T.KindInput, "name" | "title" | "type">[] };
   fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; valueTitles?: Record<string, string>; tones?: Record<string, T.Tone> })[];
   steps?: Step[];
   entries?: T.KindEntry[];
   events: T.KindEvent[];
-  actions: (Omit<T.KindAction, "input" | "suggests" | "always" | "possibleIf" | "canAsk" | "later" | keyof typeof PLAIN> & { canAsk?: boolean; choices?: T.KindChoice[]; later?: { minutes?: number }; input: (Omit<T.KindInput, "values" | "valueTitles" | "optional" | "entries"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean; entries?: string[] })[]; suggests?: T.Condition[]; always?: T.Condition[]; possibleIf?: T.Condition[]; sets?: string[] })[];
+  actions?: (Omit<T.KindAction, "input" | "suggests" | "always" | "possibleIf" | "canAsk" | "later" | keyof typeof PLAIN> & { canAsk?: boolean; choices?: T.KindChoice[]; later?: { minutes?: number }; input: (Omit<T.KindInput, "values" | "valueTitles" | "optional" | "entries"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean; entries?: string[] })[]; suggests?: T.Condition[]; always?: T.Condition[]; possibleIf?: T.Condition[]; sets?: string[] })[];
 }
 /** An action about which the owner changed nothing. */
 const PLAIN = { shown: "", fixed: [], starts: [], from: {}, choices: [] };
@@ -40,9 +41,9 @@ const withCreate = (kind: T.Kind): T.Kind => (kind.creates ? { ...kind, actions:
 
 /** One of the kinds that come with Orchard, from its own file. */
 function own(name: string): T.Kind {
-  const { version, title, icon, description, reaches, finds, fields, entries = [], events, actions, command, token, moments = [], place, parts, creates, name: id } = manifest(name);
+  const { version, title, icon, description, reaches, finds, fields, entries = [], events, actions = [], command, token, moments = [], place, parts, creates, contains, name: id } = manifest(name);
   return {
-    id, version, title, description, reaches, own: true, uses: [], folder: `/Users/you/orchard/kinds/${name}`, command: command.join(" "), shown: `files-of-${name}`, hasPanel: true, changed: [], people: [], everyone: false,
+    id, version, title, description, reaches, own: true, uses: [], folder: `/Users/you/orchard/kinds/${name}`, command: command.join(" "), shown: `files-of-${name}`, hasPanel: `orchard/${name}` in PANELS, changed: [], people: [], everyone: false, contains: contains === true,
     agreedAt: at(6000), yesAt: at(6000), moments, creates: creates !== undefined, finds: finds.map(({ says, example }) => ({ says, example })), entries, settings: [], ...(place && { place }), ...(parts && { parts }), ...(icon !== undefined && { icon }), ...(token && { token: token.join(" ") }),
     fields: fields.map(({ name: field, title: called, type, values = [], valueTitles = {} }) => ({ name: field, title: called, type, values, valueTitles, closed: type !== "text" && type !== "link" })),
     events: events.map(({ name: event, says, suggests }) => ({ name: event, says, suggests })),
@@ -54,14 +55,15 @@ function kinds(): T.Kind[] {
   return [own("pull-request"), own("flag-file"), {
     id: "acme/ticket", title: "Ticket", icon: "ticket", version: "0.3.1", description: "Tickets of a tracker, with who has them.", own: false,
     folder: "/Users/you/.orchard/kinds/ticket", command: "python3 ./ticket.py", token: "acme token", reaches: ["Reads and moves tickets at tracker.example.com."],
-    shown: "k-ticket-1", hasPanel: true, changed: [], people: [], everyone: false, uses: [], settings: [], moments: [], creates: false, finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
+    shown: "k-ticket-1", hasPanel: true, contains: false, changed: [], people: [], everyone: false, uses: [], settings: [], moments: [], creates: false, finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
     fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" } }], entries: [], events: [],
     actions: [{ ...PLAIN, shown: "k-ticket-1", canAsk: false, name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], always: [], possibleIf: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" }, optional: false, entries: [], startsWith: "column" }] }],
   }];
 }
 
+const OWN = ["pull-request", "flag-file", "deployment"];
 /** Its way, as its kind says it. The mock knows no way of a kind of somebody else. */
-const STEPS = Object.fromEntries(["pull-request", "flag-file"].map((name) => [manifest(name).name, manifest(name).steps ?? []]));
+const STEPS = Object.fromEntries(OWN.map((name) => [manifest(name).name, manifest(name).steps ?? []]));
 function stepsOf({ kindId, fields, reading }: Pick<T.ArtifactSummary, "kindId" | "fields" | "reading">): T.ArtifactStep[] {
   const steps = reading === 0 ? [] : STEPS[kindId] ?? [];
   const is = ({ reached }: Step) => reached.some((all) => all.every((one) => holds(fields, one) === true));
@@ -69,11 +71,11 @@ function stepsOf({ kindId, fields, reading }: Pick<T.ArtifactSummary, "kindId" |
   return steps.map((step) => ({ title: step.title, reached: over || is(step), ...(step.shows !== undefined && { shows: step.shows }) }));
 }
 
-const TONES = Object.fromEntries(["pull-request", "flag-file"].map((name) => [manifest(name).name, Object.fromEntries(manifest(name).fields.map((field) => [field.name, field.tones ?? {}]))]));
+const TONES = Object.fromEntries(OWN.map((name) => [manifest(name).name, Object.fromEntries(manifest(name).fields.map((field) => [field.name, field.tones ?? {}]))]));
 
 /** The fields of a reading, in the order and with the words of its kind. */
 const reading = (kindId: string, values: Record<string, string | number | boolean | undefined>): T.ArtifactField[] =>
-  kinds().find(({ id }) => id === kindId)!.fields.map(({ name, title, type, valueTitles }) => {
+  [...kinds(), own("deployment")].find(({ id }) => id === kindId)!.fields.map(({ name, title, type, valueTitles }) => {
     const value = values[name];
     const valueTitle = valueTitles[String(value)];
     const tone = TONES[kindId]?.[name]?.[String(value)];
@@ -96,7 +98,7 @@ function pullRequest(): Kept {
   const long = entry("line-501", "Comment on a line", "mira", 40, "Does this still fit with a <b>very</b> long account name? It ran over the button for me at 360 px.", { place: "web/src/screens/Limit.tsx:48" });
   const nit = entry("line-502", "Comment on a line", "jonas", 31, "The name says plan, but this holds the account.", { place: "crates/host/src/data.rs:112" });
   const review = entry("review-77", "Review", "mira", 38, "Approved\nReads well now. Two small things inline.");
-  const comment = manifest("pull-request").actions.find(({ name }) => name === "answer")!;
+  const comment = manifest("pull-request").actions!.find(({ name }) => name === "answer")!;
   const text = "Good catch. A long name now wraps cleanly at 360 px. See 9f31c2e.";
   return {
     id: "art-pull", kindId: PULL, kind: "Pull request", icon: "pull_request", title: "Show who pays before every start", link: HERE, place: "github.example/orchard/orchard", state: "known", reading: 14, readAt: at(1), version: VERSION, actsAs: "drew", seen: 3, over: 3,
@@ -105,7 +107,7 @@ function pullRequest(): Kept {
       in_queue: false, auto_merge: false, from_fork: false, files: 6, added: 214, removed: 38, number: 482, repository: "orchard/orchard", base: "main", head: "orchard/show-who-pays", author: "drew", labels: "page", merge_methods: "squash, merge",
     }),
     links: [{ id: "link-pull", taskId: "t-pays", role: "The pull request of this task", wants: [{ event: "checks_failed", how: "wake" }, { event: "line_comment_written", how: "wake" }, { event: "new_commits", how: "observe" }], by: "owner", confirmed: true, number: 1 }],
-    entries: [nit, review, long, entry("line-490", "Comment on a line", "mira", 190, "Could this be a constant?", { place: "web/src/screens/Limit.tsx:20", olderVersion: OLDER })], more: false,
+    contains: [], entries: [nit, review, long, entry("line-490", "Comment on a line", "mira", 190, "Could this be a constant?", { place: "web/src/screens/Limit.tsx:20", olderVersion: OLDER })], more: false,
     news: [
       { id: 5, event: "line_comment_written", says: "Somebody wrote about a line", at: at(31), reading: 14, entry: nit },
       { id: 4, event: "review_written", says: "Somebody reviewed it, or a review was dismissed", at: at(38), reading: 13, entry: review },
@@ -145,16 +147,32 @@ const variants = "new: true, classic: false";
 const flagFields = (state: string, percent: number) => reading(FLAG, { state, default_variant: "classic", targeting: "fractional", variant: "new", percent, variants });
 
 function flag(): Kept {
-  const { title, protects, changes } = manifest("flag-file").actions.find(({ name }) => name === "advance")!;
+  const { title, protects, changes } = manifest("flag-file").actions!.find(({ name }) => name === "advance")!;
   return {
     id: "art-flag", kindId: FLAG, kind: manifest("flag-file").title, icon: "flag", title: "who-pays", place: "/Users/you/shop/flags.json", state: "known", reading: 7, readAt: at(1), version: "v7", seen: 9, over: 9,
     fields: flagFields("on", 15), data: JSON.stringify(shares(15)),
     links: [{ id: "link-flag", taskId: "t-pays", role: "Turns it on for people", wants: [{ event: "full", how: "wake" }], by: "owner", confirmed: true, number: 1 }],
-    entries: [], more: false, news: [[130, 5, 15], [1500, 1, 5], [2900, 0, 1]].map(([minutes, was, is], i) => ({ id: 9 - i, event: "split_changed", says: "The share for the first variant changed", at: at(minutes!), reading: 7 - i, version: `v${7 - i}`, was: was!, is: is! })),
+    contains: [], entries: [], more: false, news: [[130, 5, 15], [1500, 1, 5], [2900, 0, 1]].map(([minutes, was, is], i) => ({ id: 9 - i, event: "split_changed", says: "The share for the first variant changed", at: at(minutes!), reading: 7 - i, version: `v${7 - i}`, was: was!, is: is! })),
     actions: [{
       id: "act-flag", artifactId: "art-flag", artifact: "who-pays", action: "advance", title, state: "did", by: "owner", taskId: "t-pays", at: at(131), decidedAt: at(131), decidedBy: "drew", endedAt: at(130), version: "v6",
       input: [{ name: "variant", value: "new" }, { name: "percent", value: 15 }], changes, protects, seenByOthers: true, canBeUndone: false, says: "The file has the requested setting.",
     }],
+  };
+}
+
+const RUNS = "4e2a8c1f0b7d6935aa21c4de8f7b60913c5d2e18";
+const PLACES = "https://github.example/orchard/orchard";
+
+/** Where the merge of that task runs, or not. */
+function deployment(): Kept {
+  const one = (id: number, minutes: number, says: string, commit: string) => entry(`deployment-${id}`, "Deployment", "release-bot", minutes, `${says}: ${commit.slice(0, 7)}`, { link: `${PLACES}/commit/${commit}` });
+  return {
+    id: "art-place", kindId: PLACE, kind: "Deployment", icon: "deployment", title: "production of orchard", link: `${PLACES}/deployments/production`, place: "github.example/orchard/orchard", state: "known", reading: 9, readAt: at(1), version: RUNS, seen: 0, over: 0,
+    fields: reading(PLACE, { state: "runs", commit: RUNS, since: at(18), address: "https://orchard.example/", went_back: false, newest: "succeeded", environment: "production", repository: "orchard/orchard" }),
+    links: [{ id: "link-place", taskId: "t-pays", role: "Where it runs", wants: [], by: "owner", confirmed: true, number: 1 }],
+    contains: [{ taskId: "t-pays", version: VERSION, is: "yes", says: `Deployment 9002 with commit ${RUNS.slice(0, 7)} is there, and its history has this change.`, link: `${PLACES}/compare/${VERSION}...${RUNS}` }],
+    entries: [one(9002, 20, "Succeeded", RUNS), one(9001, 1500, "Succeeded, and is not active any more", OLDER)], more: false,
+    news: [{ id: 2, event: "change.arrived", says: "It contains the change of this task now", at: at(18), reading: 9, version: RUNS, is: VERSION }], actions: [], data: "null",
   };
 }
 
@@ -201,6 +219,14 @@ export class Artifacts {
     return this;
   }
 
+  /** Where the work of that task runs. Its kind is there only with it. */
+  deploys(): Kept {
+    if (!this.kinds.some(({ id }) => id === PLACE)) this.kinds.push(own("deployment"));
+    const one = deployment();
+    this.all.set(one.id, one);
+    return one;
+  }
+
   /** What of it needs the owner. */
   inbox(titleOf: (task: string) => string | undefined): Omit<T.InboxItem, "id" | "project">[] {
     return [...this.all.values()].flatMap((one) => [
@@ -244,8 +270,8 @@ export class Artifacts {
       const fresh = one.news.filter(({ id, actionId }) => actionId === undefined && !this.settled.has(`${link.id} ${id}`) && id > one.over).reverse();
       const kind = this.kind(one.kindId);
       const passes = (news: T.ArtifactNews) => !news.entry || kind.everyone || kind.people.some(({ id }) => id === news.entry!.byId) || this.settled.has(`${link.id} sent ${news.id}`);
-      // Once the task is over, only what failed still needs a person.
-      const asks = (news: T.ArtifactNews) => (this.isOver(taskId) ? news.event === "request.failed" : !passes(news));
+      // Once the task is over, only what failed or went away again still needs a person.
+      const asks = (news: T.ArtifactNews) => (this.isOver(taskId) ? ["request.failed", "change.left"].includes(news.event) : !passes(news));
       return { linkId: link.id, artifact: this.#summary(one), held: fresh.filter(asks), waiting: fresh.filter((news) => !asks(news)), asksAgain: false };
     }));
   }

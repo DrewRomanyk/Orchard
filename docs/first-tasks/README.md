@@ -18,7 +18,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 47 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test ask-and-hear --test answer-once --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test archive-a-project --test name-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
+| Rust tests, 48 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test ask-and-hear --test answer-once --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test archive-a-project --test name-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -63,6 +63,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `same-agent` | The same |
 | `one-agent-per-phase` | The same |
 | `open-as-an-artifact` | The same, and Node |
+| `merged-is-live` | The same, and Node |
 | `ask-to-open` | The same, and Node |
 | `show-proof` | The same, and Node |
 | `private-tools` | The same |
@@ -199,11 +200,11 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 | open, `So far: …` | It still runs, and says what failed first or that only the repeats are left. |
 | open, or none | Nobody checked it yet, or the runner refused it, was stopped, or lost it. The job `Check` says which. `gh pr checks` ends with 0 if a job was cancelled before it began, so go by the status. |
 
-- One check runs at a time, also with those that somebody starts by hand in the lane.
+- One check runs at a time on each of the two computers, also with those that somebody starts by hand in the lane.
 - To check again, take the label `check` off and put it on again, or start the run again at GitHub.
 - **Nothing starts if the branch conflicts with `next`,** or goes into another branch than `next`. That is GitHub's rule for the first. For a pull request that goes into `next` only later, set the label.
 - A branch without `scripts/github` has to take in `next` first.
-- The whole output of the last check is in `~/.local/share/orchard-checks/work/last-check.log`, until the next one begins.
+- The whole output of the last check is in `~/.local/share/orchard-checks/work/last-check.log` on the computer that ran it, until the next one begins there. The log at GitHub names that computer under "Set up job". Nobody but the owner's Mac reaches the server's, so go by `gh run view --log-failed`.
 - `workflow_dispatch` would need the workflow on `main`, so the label is the way to ask.
 
 ### New tests run several times
