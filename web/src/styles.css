@@ -173,8 +173,8 @@ ins, del { text-decoration: none; }
   .warning { top: auto; bottom: 14px; }
   /* Room to scroll the last button out from under the warning. */
   body:has(.warning .note) .page { padding-bottom: 280px; }
-  /* What the owner decides stays in reach at the bottom. */
-  body:has(#dock:not(:empty)) .warning { top: calc(var(--bar) + 14px); bottom: auto; }
+  /* What the owner decides or writes stays in reach at the bottom. */
+  body:has(#dock:not(:empty), [data-writes]) .warning { top: calc(var(--bar) + 14px); bottom: auto; }
 }
 @media (forced-colors: active) {
   input:checked::before { background: SelectedItem; }

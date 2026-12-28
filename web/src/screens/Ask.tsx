@@ -112,7 +112,7 @@ export function LeadField({ project, label }: { project: Project; label: string 
 /** At the bottom of a page of work, until the panel of the Lead is open. */
 export function AskLead({ project }: { project: Project }) {
   return !useLeadOpen(project.id) && (
-    <div className="sticky bottom-0 z-2 mt-auto grid grid-cols-[minmax(0,1fr)] gap-2 bg-background pt-2 pb-4">
+    <div data-writes className="sticky bottom-0 z-2 mt-auto grid grid-cols-[minmax(0,1fr)] gap-2 bg-background pt-2 pb-4">
       <LeadField project={project} label={`Ask the Lead of ${plain(project.name)}`} />
     </div>
   );
