@@ -152,6 +152,9 @@ pub fn why_asks(why: WhyAsks) -> String {
     })
 }
 
+/// When a start by itself began to look at what is left. `None` if the owner kept nothing then.
+pub(super) type LookedAt = Option<std::time::Instant>;
+
 impl Orchard {
     pub(super) async fn keep_a_rest(&self, owner: &str, account: &str, set: SetKeeps) -> Reply<()> {
         if set.percent.is_some_and(|percent| !KEEPS.contains(&percent)) {
@@ -179,19 +182,25 @@ impl Orchard {
 
     /// Right before something starts by itself on this account. What the owner taps never asks this. Several
     /// starts at once can all see the same rest, so it is no exact line.
-    pub(super) async fn leaves_the_rest(&self, account: &AccountView) -> Reply<()> {
-        let why = match self::keeps(account).percent {
+    pub(super) async fn leaves_the_rest(&self, account: &AccountView) -> Reply<LookedAt> {
+        let since = std::time::Instant::now();
+        let keeps = self::keeps(account).percent;
+        let why = match keeps {
             Some(keeps) => self.why_too_little(account, keeps).await?,
             None => None,
         };
         fault::point("looked at the rest");
-        why.map_or(Ok(()), |why| Err(Refusal::new(Problem::Blocked, why)))
+        why.map_or(Ok(keeps.map(|_| since)), |why| {
+            Err(Refusal::new(Problem::Blocked, why))
+        })
     }
 
-    /// Under the owner's turn, right before the worker is made. False means that the next look asks again.
-    pub(super) fn still_leaves_the_rest(&self, account: &AccountView) -> bool {
-        let keeps = self::keeps(account).percent;
-        keeps.is_none_or(|keeps| self.tools.rest_still_there(&account.id, keeps))
+    /// Under the owner's turn, right before the worker is made. False means that the next look asks again,
+    /// also if the owner keeps something only since the look, and nothing was read for this start.
+    pub(super) fn still_leaves_the_rest(&self, account: &AccountView, looked: LookedAt) -> bool {
+        self::keeps(account).percent.is_none_or(|keeps| {
+            looked.is_some_and(|since| self.tools.rest_still_there(&account.id, keeps, since))
+        })
     }
 
     /// Before anything else is asked for such a start, or whatever waits would ask git and the tool after every
@@ -350,10 +359,11 @@ impl Orchard {
         self.still_has_its_merges(&one.phase).await?;
         let asked = self.ask_right_now(&one.account).await;
         asked.inspect_err(|why| self.asked_in_vain(one, why))?;
-        if counts {
+        let looked = match counts {
             // After the question who is there, or an old "signed out" would be all that it ever hears.
-            self.leaves_the_rest(&account).await?;
-        }
+            true => self.leaves_the_rest(&account).await?,
+            false => None,
+        };
         let asked = self.ask_for_this_start(one, &account).await;
         let Some((who, known)) = asked.inspect_err(|why| self.asked_in_vain(one, why))? else {
             return Ok(());
@@ -364,7 +374,7 @@ impl Orchard {
         }
         let account = self.usable(&one.account).await?;
         let view = self.still_has_its_merges(&one.phase).await?;
-        let has_rest = !counts || self.still_leaves_the_rest(&account);
+        let has_rest = !counts || self.still_leaves_the_rest(&account, looked);
         if self.mark_of(&one.account) != who || !has_rest {
             // Another answer came meanwhile. The next look asks again.
             return Ok(());

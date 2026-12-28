@@ -2,9 +2,9 @@
 //! rule. Nothing here starts one again after a usage limit, a failure or a stop.
 
 use orchard_core::{AccountKind, Budget, RoutePolicy, RunFor, lead::Skip};
-use orchard_store::{AccountView, LeadStarted, LeadView, ToOffer, Worker};
+use orchard_store::{AccountView, Asks, LeadStarted, LeadView, ToOffer, Worker};
 
-use super::{Orchard, Reply, SPACE, asks::For, fault, runner, runs::Why};
+use super::{Orchard, Reply, SPACE, asks::For, fault, limits::LookedAt, runner, runs::Why};
 
 impl Orchard {
     pub(super) async fn account_of(&self, worker: &Worker) -> Reply<AccountView> {
@@ -60,17 +60,17 @@ impl Orchard {
             // Before its tool, and before the store counts a start. It is tried again once there is room.
             true => Some(self.disk_for_start(project).await?),
         };
-        let (lead, ready, _turn) = loop {
+        let (lead, ready, held, _turn) = loop {
             let Some(asked) = self.project_view(project).await?.lead else {
                 return Ok(());
             };
             let held = self.store.pause_holds_lead(SPACE, project).await?;
-            let keeps = self.account(&asked.account).await?.keeps;
+            let before = self.account(&asked.account).await?;
             // If it may not start by itself or the project is paused, the store says no in any case.
             // Then its tool is not asked for nothing.
-            let ready = match asked.starts_itself && !held {
-                true => self.is_ready(&asked).await?,
-                false => Ok(true),
+            let (ready, looked) = match asked.starts_itself && !held {
+                true => self.is_ready(&before, &asked.asks).await?,
+                false => (Ok(true), None),
             };
             let turn = self.owner_turn.lock().await;
             // The owner can end the pause meanwhile, and then the tool has to be asked after all.
@@ -88,13 +88,13 @@ impl Orchard {
             }
             let account = self.account(&lead.account).await?;
             // The owner can keep less by now, and then the Lead gets the question after all.
-            if ready == Err(Skip::KeepsRest) && account.keeps != keeps {
+            if ready == Err(Skip::KeepsRest) && account.keeps != before.keeps {
                 continue;
             }
             // Only one that may start by itself was asked about the rest.
             let starts = asked.starts_itself && !held && ready == Ok(true);
-            if !starts || self.still_leaves_the_rest(&account) {
-                break (lead, ready, turn);
+            if !starts || self.still_leaves_the_rest(&account, looked) {
+                break (lead, ready, held, turn);
             }
         };
         let ready = match ready {
@@ -104,6 +104,11 @@ impl Orchard {
                 return Ok(skipped.await?);
             }
         };
+        if held {
+            fault::point("a pause leaves the Lead nothing");
+            self.store.start_no_lead(SPACE, project).await?;
+            return Ok(());
+        }
         let account = self.account(&lead.account).await?;
         let base = self.empty_notes(project).await?;
         let (mut policy, reach) = (self.policy(&account), self.reach(&account));
@@ -183,20 +188,23 @@ impl Orchard {
 
     /// Whether the Lead's tool can work, before it starts by itself. An error says what else is in the way:
     /// it does not have what the owner chose, or less is left than they keep.
-    async fn is_ready(&self, lead: &LeadView) -> Reply<Result<bool, Skip>> {
-        let account = self.account(&lead.account).await?;
+    async fn is_ready(
+        &self,
+        account: &AccountView,
+        asks: &Asks,
+    ) -> Reply<(Result<bool, Skip>, LookedAt)> {
         // Before the tool, so that it is not asked for nothing again and again.
-        if self.is_known_to_have(&account, &lead.asks).await.is_err() {
-            return Ok(Err(Skip::NotOffered));
+        if self.is_known_to_have(account, asks).await.is_err() {
+            return Ok((Err(Skip::NotOffered), None));
         }
         if self.ask_before_start(&account.id).await.is_err() {
-            return Ok(Ok(false));
+            return Ok((Ok(false), None));
         }
-        if self.leaves_the_rest(&account).await.is_err() {
-            return Ok(Err(Skip::KeepsRest));
-        }
-        let can = self.can_ask(&account, &lead.asks, For::Start).await;
-        Ok(can.map(|_| true).map_err(|_| Skip::NotOffered))
+        let Ok(looked) = self.leaves_the_rest(account).await else {
+            return Ok((Err(Skip::KeepsRest), None));
+        };
+        let can = self.can_ask(account, asks, For::Start).await;
+        Ok((can.map(|_| true).map_err(|_| Skip::NotOffered), looked))
     }
 
     /// Before a tap that starts the Lead.

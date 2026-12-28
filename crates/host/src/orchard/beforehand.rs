@@ -175,7 +175,7 @@ impl Orchard {
         self.is_not_known_to_be_kept(&account).await?;
         let by = StartedBy::Itself;
         let head = self.look_before_first(&one.phase, &one.account, by).await?;
-        self.leaves_the_rest(&account).await?;
+        let looked = self.leaves_the_rest(&account).await?;
         self.can_ask(&account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
@@ -185,7 +185,7 @@ impl Orchard {
         // A merge can have come since it was looked at.
         self.has_its_merges(&ready.view, ready.position, &ready.base, None)
             .await?;
-        if !self.still_leaves_the_rest(&ready.account) {
+        if !self.still_leaves_the_rest(&ready.account, looked) {
             return Ok(());
         }
         let order = Order {
@@ -229,10 +229,11 @@ impl Orchard {
         self.look_before_start(&view, &attempt).await?;
         self.goes_on_with_its_merges(&view, position, one).await?;
         self.ask_right_now(&one.account).await?;
-        // With their answer the owner let this run go on, so it is their own tap.
-        if !one.answers {
-            self.leaves_the_rest(account).await?;
-        }
+        let looked = match one.answers {
+            // With their answer the owner let this run go on, so it is their own tap.
+            true => None,
+            false => self.leaves_the_rest(account).await?,
+        };
         fault::point("may go on");
         self.can_ask(account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
@@ -247,7 +248,7 @@ impl Orchard {
             true => (self.store.to_start(SPACE).await?.iter())
                 .any(|now| (&now.phase, now.approval) == (&one.phase, one.approval)),
             // After git, which can take long.
-            false => self.still_leaves_the_rest(&account),
+            false => self.still_leaves_the_rest(&account, looked),
         };
         if !goes_on {
             return Ok(());
@@ -311,10 +312,11 @@ impl Orchard {
         self.is_known_to_have(&account, &one.asks).await?;
         self.is_not_known_to_be_kept(&account).await?;
         self.ask_before_start(&one.account).await?;
-        self.leaves_the_rest(&account).await?;
+        let looked = self.leaves_the_rest(&account).await?;
         self.can_ask(&account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
-        if self.is_closing() || !self.still_leaves_the_rest(&self.account(&one.account).await?) {
+        let account = self.account(&one.account).await?;
+        if self.is_closing() || !self.still_leaves_the_rest(&account, looked) {
             return Ok(());
         }
         let view = self.task_view(&one.task).await?;

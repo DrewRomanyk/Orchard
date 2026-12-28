@@ -63,7 +63,8 @@ pub struct LeadShown<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum LeadStarted {
     New(Handed),
-    /// It runs, or the last one is not confirmed stopped with its edits kept. Questions wait.
+    /// It runs, the last one is not confirmed stopped with its edits kept, or nobody looked yet if it may
+    /// start for what waits. Questions wait.
     Busy,
     /// No question waits that it has not taken yet.
     NothingWaits,
@@ -91,6 +92,22 @@ impl Store {
         base: &str,
         policy: RoutePolicy,
         reach: Reach,
+    ) -> Result<LeadStarted> {
+        let start = Some((base, policy, reach));
+        self.start_lead_or_not(space, project, start).await
+    }
+
+    /// The same where a pause left the Lead nothing to start for, so that nobody asked its tool. Something
+    /// can have come since, and it waits: whoever brought it wakes the Lead once more.
+    pub async fn start_no_lead(&self, space: &str, project: &str) -> Result<LeadStarted> {
+        self.start_lead_or_not(space, project, None).await
+    }
+
+    async fn start_lead_or_not(
+        &self,
+        space: &str,
+        project: &str,
+        start: Option<(&str, RoutePolicy, Reach)>,
     ) -> Result<LeadStarted> {
         let mut tx = self.write().await?;
         let Some(lead) = Lead::read(&mut tx, space, project).await? else {
@@ -141,8 +158,12 @@ impl Store {
                 _ => why,
             }));
         };
-        let start = For::Phase(&asks);
-        if let Err(why) = lead.may_take(&mut tx, policy, start).await? {
+        let Some((base, policy, reach)) = start else {
+            tx.commit().await?;
+            return Ok(LeadStarted::Busy);
+        };
+        let phase = For::Phase(&asks);
+        if let Err(why) = lead.may_take(&mut tx, policy, phase).await? {
             hand_up(&mut tx, space, project, Which::All, why).await?;
             tx.commit().await?;
             return Ok(LeadStarted::Skipped(why));

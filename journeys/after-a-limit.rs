@@ -956,7 +956,8 @@ fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
     new_task(&orchard, &project, "Wakes it");
     keeps_while_held();
     orchard.until(&second, "Implement", |phase| {
-        phase["afterLimit"]["stuck"].is_string()
+        let why = phase["afterLimit"]["stuck"].as_str();
+        why.is_some_and(|why| why.starts_with("Stand-in has 5% of its limit"))
     });
     assert_eq!(ran(&orchard, &second), 1);
     nothing_is_kept();
@@ -972,19 +973,8 @@ fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
     // The end of the run before can wake the Lead too, and then this is what waits here.
     orchard.until_status(&third, "Implement", "asks");
     keeps_while_held();
-    until("the owner has it", || {
-        orchard.task(&third)["requests"][0]["with"] == "owner"
-    });
-    let question = orchard.task(&third)["requests"][0].clone();
-    assert!(
-        question.to_string().contains("Less is left on the Lead's"),
-        "{question:#}"
-    );
-    let leads = || {
-        let runs = "SELECT count(*) FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase \
-            WHERE p.task IS NULL AND p.project IS NOT NULL";
-        place.number(runs)
-    };
+    the_owner_has_it(&orchard, &third);
+    let leads = || leads(&place);
     assert_eq!(leads(), Some(0), "one that started would have handed it on");
 
     // And also if they keep nothing any more.
@@ -998,6 +988,76 @@ fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
     hold.go_on();
     until("a Lead runs", || leads() == Some(1));
     assert_eq!(orchard.task(&fourth)["requests"][0]["with"], "lead");
+    orchard.stop();
+}
+
+/// Because too little is left for the Lead.
+fn the_owner_has_it(orchard: &Orchard, task: &str) {
+    until("the owner has it", || {
+        orchard.task(task)["requests"][0]["with"] == "owner"
+    });
+    let question = orchard.task(task)["requests"][0].clone();
+    assert!(
+        question.to_string().contains("Less is left on the Lead's"),
+        "{question:#}"
+    );
+}
+
+/// How many runs a Lead had.
+fn leads(place: &Place) -> Option<i64> {
+    place.number(
+        "SELECT count(*) FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase \
+        WHERE p.task IS NULL AND p.project IS NOT NULL",
+    )
+}
+
+/// While a project is paused, Orchard does not ask what is left for a Lead that has nothing to do.
+#[test]
+fn a_question_right_after_that_look_starts_no_lead_that_nobody_looked_for() {
+    let place = Place::lasting();
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "a pause leaves the Lead nothing");
+    let project = settle_in(&place, &orchard);
+    has_left(&place, 5);
+    orchard.tap(KEEPS, &json!({ "percent": 10 }));
+    let path = format!("/api/projects/{project}");
+    let lead = json!({ "accountId": STAND_IN, "startsItself": true });
+    orchard.tap(&format!("{path}/lead"), &lead);
+    orchard.tap(&format!("{path}/pause"), &json!({ "newest": 0 }));
+    let goes_on = |title| {
+        let task = new_task(&orchard, &project, title);
+        let choose = json!({ "pause": 1, "pace": orchard.task(&task)["pace"] });
+        orchard.tap(&format!("/api/tasks/{task}/go-on"), &choose);
+        let shown = orchard.task(&task);
+        let (path, mut body) = start(&shown, "Implement");
+        orchard.choose(&mut body, STAND_IN);
+        body["pause"] = json!(1);
+        body["pace"] = shown["pace"].clone();
+        orchard.tap(&path, &body);
+        task
+    };
+    let (waits, now) = (place.path("waits.sh"), place.path("now"));
+    let until_now = "for _ in $(seq 600); do [ -e \"$1\" ] && exit; sleep 0.1; done";
+    std::fs::write(&waits, until_now).unwrap();
+    let (waits, may_ask) = (waits.display(), now.display());
+    let asks = format!("call get_brief {{}}\nrun sh {waits} {may_ask}\n{ASKS_THE_LEAD}");
+    place.script("implement", &asks);
+    let asks = goes_on("Alarms");
+    until("it has its script", || {
+        place.number("SELECT count(*) FROM log_lines") > Some(0)
+    });
+
+    // The end of another run makes Orchard look.
+    hold.on();
+    let quick = "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n";
+    place.script("implement", quick);
+    goes_on("Bells");
+    hold.until_there();
+    assert_eq!(orchard.task(&asks)["requests"], json!([]));
+    std::fs::write(&now, "").unwrap();
+    orchard.until_status(&asks, "Implement", "asks");
+    hold.go_on();
+    the_owner_has_it(&orchard, &asks);
+    assert_eq!(leads(&place), Some(0));
     orchard.stop();
 }
 
@@ -1084,6 +1144,35 @@ fn what_waits_for_the_rest_asks_the_tool_no_more() {
     );
     stays_with(&orchard, &project, &task, 0);
     assert_eq!(codex.calls(), before);
+    orchard.stop();
+}
+
+/// A page can have read a moment ago that much is left. Nobody read it for this start.
+#[test]
+fn a_mark_that_comes_during_a_start_takes_no_reading_of_a_page() {
+    let place = Place::lasting();
+    let codex = MadeUpCodex::at(&place);
+    codex.uses(50);
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "looked at the rest");
+    let project = orchard.add_project_with(&place, &json!([]));
+    may_use_codex(&orchard);
+    until("a page shows it", || {
+        orchard
+            .get("/api/accounts/codex/left")
+            .to_string()
+            .contains("50")
+    });
+    codex.uses(95);
+    let task = new_task(&orchard, &project, "Alarms");
+    let (path, body) = by_itself(&orchard, &orchard.task(&task), "codex", &["Implement"]);
+    hold.on();
+    orchard.tap(&path, &body);
+    hold.until_there();
+    orchard.tap(CODEX_KEEPS, &json!({ "percent": 20 }));
+    hold.go_on();
+    let why = stuck(&orchard, &task);
+    assert!(why.starts_with("Codex has 5% of its limit"), "{why}");
+    assert_eq!(ran(&orchard, &task), 0);
     orchard.stop();
 }
 

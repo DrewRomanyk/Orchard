@@ -605,6 +605,9 @@ async fn a_question_of_a_paused_task_wakes_no_lead() -> Result<()> {
     assert_eq!(desk.with(&held).await?, held_back());
     let chosen = desk.asks(&workers[2].1).await?;
     assert_eq!(desk.with(&chosen).await?, LEAD);
+    // It came after the Host found nothing to start for, and so asked nobody.
+    let none = desk.store.start_no_lead("home", &desk.project).await?;
+    assert_eq!((none, desk.with(&chosen).await?), (LeadStarted::Busy, LEAD));
     assert!(matches!(desk.start_lead().await?, LeadStarted::New(_)));
     Ok(())
 }
