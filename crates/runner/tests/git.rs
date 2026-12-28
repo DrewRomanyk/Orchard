@@ -3641,6 +3641,7 @@ fn names_in(folder: &Path) -> Vec<String> {
     names
 }
 
+#[cfg_attr(on_a_mac_too, doc = "A folder is put in its place by another call")]
 #[test]
 fn a_new_project_gets_a_folder_that_work_can_start_from() {
     let desk = Desk::new();
@@ -3692,6 +3693,7 @@ fn a_new_project_gets_a_folder_that_work_can_start_from() {
     assert_eq!(names_in(&home), [""; 0]);
 }
 
+#[cfg_attr(on_a_mac_too, doc = "A folder is put in its place by another call")]
 #[test]
 fn a_new_folder_never_takes_the_place_of_anything() {
     let desk = Desk::new();
