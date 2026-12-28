@@ -132,7 +132,17 @@ test("on a phone the top of a task has the whole name of its project", async ({ 
   await orchard.open("tasks/t-late");
   const name = page.getByRole("navigation", { name: "Where you are" }).getByText("orchard-web");
   await expect(name).toBeVisible();
-  expect(await name.evaluate((one) => one.closest(".truncate, [data-one-line]") ?? one).then(() => name.evaluate((one) => one.scrollWidth - one.clientWidth))).toBeLessThanOrEqual(1);
+  const cut = () => name.evaluate((one) => Math.max(one.scrollWidth - one.clientWidth, one.scrollHeight - one.clientHeight));
+  const bar = page.getByRole("banner");
+  const { height } = (await bar.boundingBox())!;
+  // Each computer has another font. Letters further apart stand for a wider one.
+  for (const wider of ["0", "0.1em", "0.2em"]) {
+    await page.evaluate((by) => { document.body.style.letterSpacing = by; }, wider);
+    expect(await cut(), `letters ${wider} further apart`).toBeLessThanOrEqual(1);
+    expect((await bar.boundingBox())!.height).toBe(height);
+    // What stands beside it keeps its place in the window.
+    expect(await bar.evaluate((one) => one.scrollWidth - one.clientWidth)).toBeLessThanOrEqual(0);
+  }
 });
 
 test("what waits for a budget leads to where one chooses it", async ({ page, orchard }) => {
