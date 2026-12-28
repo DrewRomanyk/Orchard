@@ -7,6 +7,7 @@ mod shop;
 
 use std::{
     fs,
+    path::Path,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -454,7 +455,9 @@ fn an_open_flag_of_an_archived_project_is_told_and_holds_its_deletion() {
         sleep(Duration::from_millis(50));
     }
     let told = waits_for_owner(&host);
-    assert!(told[0].contains("bring that back first"), "{told:?}");
+    let which = "Its task “A new menu” is in the archived project “";
+    assert!(told[0].contains(which), "{told:?}");
+    assert!(told[0].contains("Bring that back first."), "{told:?}");
     let items = host.get("/api/inbox")["items"].clone();
     assert_eq!(
         items.as_array().unwrap().len(),
@@ -471,5 +474,78 @@ fn an_open_flag_of_an_archived_project_is_told_and_holds_its_deletion() {
     assert_eq!(waits_for_owner(&host), [""; 0], "that can wait");
     let (status, says) = delete(&archived);
     assert_eq!(status, 200, "{says}");
+    host.stop();
+}
+
+/// Its program answers only once the file `hangs` is gone.
+fn agrees_to_a_flag_that_can_hang(shop: &Shop, host: &Orchard) -> &'static str {
+    const KIND: &str = "cafe/slow-flag";
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds/flag-file");
+    let folder = shop.place.data().join("kinds/slow-flag");
+    fs::create_dir_all(&folder).unwrap();
+    for name in ["main.py", "file.py", "panel.html"] {
+        fs::copy(from.join(name), folder.join(name)).unwrap();
+    }
+    let kind = fs::read(from.join("kind.json")).unwrap();
+    let mut kind: Value = serde_json::from_slice(&kind).unwrap();
+    kind["name"] = KIND.into();
+    kind["command"] = json!(["python3", "-B", "./slow.py"]);
+    fs::write(folder.join("kind.json"), kind.to_string()).unwrap();
+    let program = format!(
+        "import os, runpy, sys, time\nwhile os.path.exists({:?}):\n    time.sleep(0.05)\n\
+         sys.path.insert(0, '.')\nrunpy.run_path('./main.py', run_name='__main__')\n",
+        shop.path("hangs").display().to_string()
+    );
+    fs::write(folder.join("slow.py"), program).unwrap();
+    agree(host, KIND);
+    KIND
+}
+
+/// The owner puts things away while the source of a flag gives no answer. The test itself waits for 30
+/// seconds, and the program of a kind has 60.
+#[test]
+fn a_source_that_hangs_holds_up_no_tap_and_the_owner_hears_the_way_out() {
+    let shop = Shop::new();
+    let soon = ("ORCHARD_LIMITS", "look around=200|look before a tap=1500");
+    let host = Orchard::start_as(&shop.place, Some(soon));
+    let task = shop.task(&host);
+    let kind = agrees_to_a_flag_that_can_hang(&shop, &host);
+    // Two kinds know such a file, so this names the one.
+    let link = json!({ "kindId": kind, "theirs": shop.path("flags.json#menu").display().to_string(),
+        "taskId": task, "role": "What it needs", "wants": [] });
+    host.tap("/api/artifacts", &link);
+    shop.link(&host, places::PLACE, "shop.json", &task);
+    shop.link(&host, NUMBER, "errors.jsonl", &task);
+    approve(&host, &task);
+    let has = |share: Option<&str>| {
+        until_seen(&host, &task, |one| {
+            one.get("share").and_then(Value::as_str) == share
+        })
+    };
+    has(Some("0%"));
+    let project = text(&host.task(&task)["projectId"]).to_owned();
+    let archive = format!("/api/projects/{project}/archive");
+    let drop = format!("/api/tasks/{task}/drop");
+
+    fs::write(shop.path("hangs"), "").unwrap();
+    let card = host.get(&archive);
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
+        "stops": [], "pullRequests": [], "waitedForBy": [] });
+    for (path, body) in [(&drop, dropping(&host.task(&task))), (&archive, seen)] {
+        let (status, says) = host.refused(path, &body);
+        assert_eq!(status, 422, "{says}");
+        assert!(says.contains("move it yourself first"), "{says}");
+    }
+    has(None);
+    // What it says in the end still counts.
+    fs::remove_file(shop.path("hangs")).unwrap();
+    has(Some("0%"));
+
+    fs::write(shop.path("hangs"), "").unwrap();
+    host.refused(&drop, &dropping(&host.task(&task)));
+    let one = has(None);
+    taps(&host, &one, "leave");
+    host.tap(&drop, &dropping(&host.task(&task)));
+    fs::remove_file(shop.path("hangs")).unwrap();
     host.stop();
 }

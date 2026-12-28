@@ -4,6 +4,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    time::Duration,
 };
 
 use futures_util::future;
@@ -20,7 +21,10 @@ use orchard_store::{
     RolloutEnd, RolloutTap, RolloutView, RolloutsOf, Tap,
 };
 
-use tokio::sync::OwnedMutexGuard;
+use tokio::{
+    sync::{OwnedMutexGuard, oneshot},
+    time::timeout,
+};
 
 use super::{
     Orchard, Reply, SPACE,
@@ -39,6 +43,10 @@ use crate::types::*;
 const EVERY: i64 = 60_000;
 /// How often it decides in one go, such as before and after a move.
 const IN_ONE_GO: usize = 6;
+
+/// How long a tap waits for the look at a flag. The page gives up after 40 seconds and then says nothing
+/// of the flag, and a kind may take minutes.
+const LOOK_BEFORE_A_TAP: Duration = Duration::from_secs(20);
 
 /// How much of a text from outside stands in a sentence of Orchard.
 const MOST_QUOTED: usize = 200;
@@ -770,14 +778,17 @@ pub(super) fn asks_owner(one: &RolloutView, titles: &BTreeMap<String, String>) -
         .then(|| now_says(one, &numbers, said))
 }
 
-/// The same for one of an archived project. Nothing else there is told.
+/// The same for one of an archived project. Nothing else there is told, so no list has the names.
 pub(super) fn asks_although_put_away(
     one: &RolloutView,
     titles: &BTreeMap<String, String>,
+    (task, project): (&str, &str),
 ) -> Option<String> {
     let detail = asks_owner(one, titles).filter(|_| one.may_be_open)?;
-    let back = "You archived its project, so bring that back first.";
-    Some(format!("{detail} {back}"))
+    let (task, project) = (quoted(task), quoted(project));
+    Some(format!(
+        "Its task {task} is in the archived project {project}. Bring that back first. {detail}"
+    ))
 }
 
 impl Orchard {
@@ -859,10 +870,24 @@ impl Orchard {
     }
 
     /// Whether somebody else has it than Orchard knew. It moves nothing: whoever puts a task away does not
-    /// want its next step.
+    /// want its next step. If its source takes too long, nobody knows who has it.
     async fn see_who_has(&self, all: &AllKinds, one: &RolloutView) -> Reply<bool> {
-        let turn = self.artifacts.turn(&one.flag).await;
-        let look = self.look_at_flag(&turn, all, &one.flag).await;
+        let (says, said) = oneshot::channel();
+        let flag = one.flag.clone();
+        // It goes on without the tap, so that what it finds later is kept.
+        self.spawn(|orchard| async move {
+            let turn = orchard.artifacts.turn(&flag).await;
+            if says.is_closed() {
+                return;
+            }
+            if let Ok(all) = orchard.all_kinds().await {
+                let look = orchard.look_at_flag(&turn, &all, &flag).await;
+                let _ = says.send((turn, look));
+            }
+        });
+        let limit = fault::limit("look before a tap", LOOK_BEFORE_A_TAP);
+        let looked = timeout(limit, said).await.ok().and_then(Result::ok);
+        let (_turn, look) = looked.map_or((None, None), |(turn, look)| (Some(turn), look));
         let there = self.store.artifact(SPACE, &one.flag).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let known = all.named(&there.kind);

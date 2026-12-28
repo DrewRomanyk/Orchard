@@ -2033,7 +2033,10 @@ pub fn inbox(
         .collect();
     for one in &around.rollouts {
         let task = known.put_away.iter().find(|task| task.id == one.task);
-        let detail = task.and_then(|_| rollouts::asks_although_put_away(one, &around.outside));
+        let detail = task.and_then(|task| {
+            let names = (task.title.as_str(), task.project_name.as_str());
+            rollouts::asks_although_put_away(one, &around.outside, names)
+        });
         items.extend(
             task.zip(detail)
                 .map(|(task, detail)| flag_asks(task, one, detail)),
