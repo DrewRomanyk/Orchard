@@ -43,7 +43,7 @@ mise exec -- target/release/orchard serve --demo
 
 After about half a minute it prints a link, which works once. Scripts play the agents of a made-up company. Ctrl-C ends it and removes what it made.
 
-The first three commands ran on a Mac on December 28, 2026, with the tools and packages already downloaded. The last two are read from the code, and so are the steps below.
+All five commands ran on a Mac on December 28, 2026, with the tools and packages already downloaded. The steps below are read from the code and were not tried again that day.
 
 ## Use it on a project of yours
 
