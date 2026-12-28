@@ -382,12 +382,13 @@ fn a_full_disk_holds_it_back_without_losing_or_doubling_it() {
         free(5_000);
         let (path, body) = story.tap(&orchard);
         orchard.tap(&path, &body);
-        let task = orchard.until(&story.task, PART, |_| {
+        orchard.until(&story.task, PART, |_| {
             let phases = &orchard.task(&story.task)["phases"];
             let mut phases = phases.as_array().unwrap().iter();
             phases.any(|one| one["noRoom"].is_string())
         });
-        let part = phase(&task, PART);
+        // Read after that: what the wait returns can be older.
+        let part = story.part(&orchard);
         assert_eq!(part["run"]["generation"], 2);
         if stops {
             let stop = json!({ "generation": 2 });

@@ -69,7 +69,7 @@ hang
 == run 2
 recall
 call take_messages {}
-call reply_to_owner {"answers": "$last:n", "text": "You wrote: {wish}"}
+among conversation import call reply_to_owner {"answers": "$n", "text": "The import, then."}
 call finish {"note": "Said it"}
 finish
 
@@ -96,8 +96,10 @@ for (const lost of [false, true]) test(`an agent that is interrupted goes on onc
   if (lost) await expect.poll(() => orchard.sent().filter(({ body }) => (body as { interrupt?: boolean }).interrupt).length).toBeGreaterThan(0);
   orchard.loseAnswers = false;
 
-  await expect(talk.getByText("You wrote: Look at the import first")).toBeVisible();
-  await expect(talk).toContainText("the bells");
+  // It answers only if it got these words, and it knows what it kept before them.
+  await expect(talk.getByText("The import, then.")).toBeVisible();
+  await talk.getByText(/^Worked/).last().click();
+  await expect(talk).toContainText(/I remember: .*the bells/);
   await expect(mine(page, "Look at the import first")).toHaveCount(1);
   await expect(mine(page, "Look at the import first")).toContainText(/ · Read \d\d:\d\d/);
   await expect(box).toHaveValue("");
