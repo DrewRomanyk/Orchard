@@ -769,6 +769,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     }
     rebuild::phases(&mut tx).await?;
     rebuild::actions(&mut tx).await?;
+    rebuild::requests(&mut tx).await?;
     // The view says whether it is the old one, because data can have this number from another build.
     let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='phase_owners'
         AND sql NOT LIKE '%threads%')";
