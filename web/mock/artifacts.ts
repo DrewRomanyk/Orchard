@@ -289,7 +289,7 @@ export class Artifacts {
     let address = [...this.#panels].find(([, of]) => of === id)?.[0];
     if (panel && address === undefined) this.#panels.set((address = `/panels/${randomUUID()}`), id);
     const links = one.links.map((link) => {
-      const byItself = link.confirmed ? [] : this.#then(link.taskId, kind, this.#places(kind, one), one);
+      const byItself = link.confirmed || link.beforeYes ? [] : this.#then(link.taskId, kind, this.#places(kind, one), one);
       return byItself.length ? { ...link, byItself } : link;
     });
     const byItself = this.#thenThere(one);
@@ -404,6 +404,16 @@ export class Artifacts {
     one.links.at(-1)!.confirmed = confirmed;
     this.changed(one);
     return id;
+  }
+
+  /** A draft that opened by itself, or got another commit, before the owner accepted its work. Or they accepted it now. */
+  beforeYes(id: string, is: boolean): void {
+    const one = this.get(id);
+    for (const link of one.links) {
+      delete link.beforeYes;
+      if (is) Object.assign(link, { beforeYes: true, confirmed: false, number: link.number + 1 });
+    }
+    this.changed(one);
   }
 
   /** Something happens outside, and the next look finds it. */
@@ -610,6 +620,7 @@ export class Artifacts {
       } else {
         const { number, ...next } = body as T.ChangeLink;
         if (number !== link.number) throw this.#refuse("outdated", "This has changed since the page showed it.");
+        if (part !== "unlink" && link.beforeYes) throw this.#refuse("blocked", "Accept the work first. This draft opened before that, so your choices do not count for it yet.");
         if (part !== "unlink" && !link.confirmed) this.read(next.byItself, this.shown(one.id).links.find((each) => each.id === id)?.byItself ?? []);
         if (part === "unlink") one.links = one.links.filter((each) => each !== link);
         else Object.assign(link, { role: next.role, wants: next.wants, confirmed: true, number: number + 1, phaseId: next.phaseId });

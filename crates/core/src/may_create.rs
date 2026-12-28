@@ -190,8 +190,8 @@ impl Right {
         format!(
             "As soon as the work of {of} is handed in, Orchard opens it as a draft pull request, before \
              anybody accepted it. It goes to {}/{} for {}. {}. The author is {}, and the account {} at {} \
-             opens it. {}. GitHub runs its checks there, and later work of the same task goes onto it. \
-             Everything else waits for you.",
+             opens it. {}. GitHub runs its checks there and can start programs with the repository’s \
+             secrets. Later work of the same task goes onto it. Everything else waits for you.",
             one.host,
             one.repository,
             one.base,
@@ -530,7 +530,8 @@ mod tests {
             "It is private.",
             "Kim <kim@example.com>",
             "the account kim at github.com opens it",
-            "later work of the same task goes onto it",
+            "can start programs with the repository’s secrets",
+            "Later work of the same task goes onto it",
             "Everything else waits for you.",
         ] {
             assert!(one.contains(part), "{part}: {one}");

@@ -594,6 +594,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         phase_id: None,
         by_itself: None,
         made_by: None,
+        before_yes: None,
         ..artifact_link()
     };
     let wait = PhaseWait {

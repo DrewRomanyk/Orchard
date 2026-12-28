@@ -13,9 +13,10 @@ use orchard_core::{
     may_create::{Bound, Right},
 };
 use orchard_store::{
-    ActionWords, Decide, DraftRight, FoundSending, LeadStarted, LinkedSending, NewAction, NewRule,
-    NewSending, NewWish, Old, Refusal, RulePlace, Running, SendingState, Stood, Stops, Store,
-    Tapped, There, ToCreate, UpstreamView, Verdict, WishState, WishView, Wished, Worker,
+    About, ActionWords, Decide, DraftRight, FoundSending, LeadStarted, LinkIds, LinkView,
+    LinkedSending, NewAction, NewRule, NewSending, NewWish, Old, Refusal, RulePlace, Running,
+    SendingState, Stood, Stops, Store, Tapped, There, ToCreate, Undoes, UpstreamView, Verdict,
+    WishState, WishView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -560,6 +561,16 @@ async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
 
 /// With the approval of a design, for its own task alone.
 const DRAFTS: &str = "It opens a draft.";
+const ADDRESS: &str = "https://github.com/tide/timer/pull/7";
+
+fn right(bound: &Bound) -> DraftRight<'_> {
+    DraftRight {
+        bound,
+        kind: KIND,
+        digest: "digest",
+        says: DRAFTS,
+    }
+}
 
 impl Office {
     /// A task whose first phase changes files and whose others only read, approved with that right.
@@ -567,14 +578,89 @@ impl Office {
         let task = self.desk.task(title).await?;
         let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
         reads.bind(&task).execute(&self.desk.raw).await?;
-        let right = DraftRight {
-            bound: &Bound::default(),
-            kind: KIND,
-            digest: "digest",
-            says: DRAFTS,
-        };
-        self.desk.approve_with(&task, Some(right)).await?;
+        self.desk
+            .approve_with(&task, Some(right(&Bound::default())))
+            .await?;
         Ok(task)
+    }
+
+    /// These phases are accepted too, with these files. Gives the last result.
+    async fn accepts_the_rest(&self, task: &str, all: &[usize], files: &str) -> Result<String> {
+        let (desk, store) = (&self.desk, &self.desk.store);
+        let mut last = None;
+        for position in all {
+            let handed = done(desk.start_on(task, *position, files).await?);
+            store.lease(&handed.worker, order().policy).await?;
+            let result = desk.propose_with(&handed, files).await?;
+            done(desk.decide(store, tap(), &result).await?);
+            last = Some(result);
+        }
+        Ok(last.unwrap())
+    }
+
+    /// The first phase is done again, after the owner went on without the others.
+    async fn takes_back(&self, task: &str, result: &str) -> Result<()> {
+        let store = &self.desk.store;
+        let left_out = store.task("home", task).await?.unwrap().left_out;
+        let undoes = Undoes {
+            publication: 1,
+            left_out: left_out.as_ref().map(|one| &*one.id),
+            ..Undoes::default()
+        };
+        done(store.reopen(tap(), result, undoes, "Again").await?);
+        Ok(())
+    }
+
+    async fn leaves_out_the_rest(&self, task: &str) -> Result<()> {
+        let store = &self.desk.store;
+        let rest = store.task("home", task).await?.unwrap().rest;
+        done(store.leave_out(tap(), task, &rest.unwrap()).await?);
+        Ok(())
+    }
+
+    /// The result that what was sent for this task counts as.
+    async fn stands_for(&self, task: &str) -> Result<String> {
+        let one = self.desk.store.task("home", task).await?.unwrap().sending;
+        Ok(one.unwrap().what.result)
+    }
+
+    /// The draft of this task becomes its artifact.
+    async fn is_linked(&self, id: &str) -> Result<()> {
+        let found = FoundSending {
+            kind: KIND,
+            theirs: "7",
+            place: Some("tide/timer"),
+            title: "Alarms",
+            link: Some(ADDRESS),
+        };
+        let linked = self.desk.store.link_sending("home", id, found, 5).await?;
+        assert_eq!(linked, LinkedSending::Linked);
+        Ok(())
+    }
+
+    /// The link of this task, whether the owner confirmed it, and whether they can not yet.
+    async fn link_of(&self, task: &str) -> Result<(LinkView, bool, bool)> {
+        let link = self.desk.store.news_of_task("home", task).await?;
+        let link = link[0].link.clone();
+        let (confirmed, before) = (link.confirmed, link.before_yes);
+        Ok((link, confirmed, before))
+    }
+
+    async fn confirms(&self, task: &str) -> Result<Tapped<LinkIds>> {
+        let (link, ..) = self.link_of(task).await?;
+        let about = About {
+            role: "Mine",
+            wants: &[],
+            phase: None,
+        };
+        let store = &self.desk.store;
+        store.change_link(tap(), &link.id, link.number, about).await
+    }
+
+    /// The tasks for which a rule may act there.
+    async fn rules_count_for(&self) -> Result<Vec<String>> {
+        let of = "SELECT task FROM links_for_rules ORDER BY at, id";
+        sqlx::query_scalar(of).fetch_all(&self.desk.raw).await
     }
 
     async fn hands_in(&self, task: &str, files: &str) -> Result<String> {
@@ -772,26 +858,20 @@ async fn a_repair_goes_onto_the_draft_and_nothing_takes_its_place() -> Result<()
 async fn accepting_the_work_makes_the_draft_its_pull_request() -> Result<()> {
     let office = Office::open(Who::ByItself).await?;
     let (desk, store) = (&office.desk, &office.desk.store);
-    let result_of = async |task: &str| -> Result<String> {
-        let one = store.task("home", task).await?.unwrap().sending.unwrap();
-        Ok(one.what.result)
-    };
     let task = office.drafts("A").await?;
     let first = office.hands_in(&task, "one").await?;
     let of = office.due(&task).await?.expect("it is due");
     office.is_open(&of, "one").await?;
-    assert_eq!(result_of(&task).await?, first);
+    assert_eq!(office.stands_for(&task).await?, first);
     done(desk.decide(store, tap(), &first).await?);
-    assert_eq!(result_of(&task).await?, first, "two phases are left");
-    for position in [1, 2] {
-        let handed = done(desk.start_on(&task, position, "one").await?);
-        store.lease(&handed.worker, order().policy).await?;
-        let result = desk.propose_with(&handed, "one").await?;
-        done(desk.decide(store, tap(), &result).await?);
-    }
-    let last = desk.result(&task).await?.unwrap();
+    assert_eq!(
+        office.stands_for(&task).await?,
+        first,
+        "two phases are left"
+    );
+    let last = office.accepts_the_rest(&task, &[1, 2], "one").await?;
     assert_ne!(last, first);
-    assert_eq!(result_of(&task).await?, last);
+    assert_eq!(office.stands_for(&task).await?, last);
     assert_eq!(office.due(&task).await?, None);
 
     // Other files than the accepted ones are not what was accepted, so the owner sends them.
@@ -805,9 +885,8 @@ async fn accepting_the_work_makes_the_draft_its_pull_request() -> Result<()> {
     done(store.end_drafts(tap(), &task, there.number).await?);
     let second = office.hands_in(&task, "two").await?;
     done(desk.decide(store, tap(), &second).await?);
-    let rest = store.task("home", &task).await?.unwrap().rest;
-    done(store.leave_out(tap(), &task, &rest.unwrap()).await?);
-    assert_eq!(result_of(&task).await?, first);
+    office.leaves_out_the_rest(&task).await?;
+    assert_eq!(office.stands_for(&task).await?, first);
     assert_eq!(office.due(&task).await?, None);
     let new = a_draft(&second, "two", Some(7));
     done(
@@ -815,18 +894,40 @@ async fn accepting_the_work_makes_the_draft_its_pull_request() -> Result<()> {
             .send(tap(), &task, &new, (Some((&id, 1)), None))
             .await?,
     );
-    assert_eq!(result_of(&task).await?, second);
+    assert_eq!(office.stands_for(&task).await?, second);
 
     // The owner went on without the other phases, and only then the draft leaves.
     let task = office.drafts("C").await?;
     let first = office.hands_in(&task, "one").await?;
     let of = office.due(&task).await?.expect("it is due");
     done(desk.decide(store, tap(), &first).await?);
-    let rest = store.task("home", &task).await?.unwrap().rest;
-    done(store.leave_out(tap(), &task, &rest.unwrap()).await?);
+    office.leaves_out_the_rest(&task).await?;
     office.is_open(&of, "one").await?;
-    assert_eq!(result_of(&task).await?, first);
+    assert_eq!(office.stands_for(&task).await?, first);
     assert_eq!(office.due(&task).await?, None);
+
+    // The other phases are accepted before it leaves. Only one of both rights sends the work.
+    let task = office.drafts("D").await?;
+    let first = office.hands_in(&task, "one").await?;
+    done(desk.decide(store, tap(), &first).await?);
+    let last = office.accepts_the_rest(&task, &[1, 2], "one").await?;
+    let due = store.to_create("home").await?.into_iter();
+    let due: Vec<_> = due.filter(|one| one.task == task).collect();
+    assert!(due.len() == 1 && due[0].rule.is_design(), "{due:?}");
+    assert_eq!(due[0].result, first);
+    office.is_open(&due[0], "one").await?;
+    assert_eq!(office.stands_for(&task).await?, last);
+
+    // The owner accepts the second phase too, and goes on without the third.
+    let task = office.drafts("E").await?;
+    let first = office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    office.is_open(&of, "one").await?;
+    done(desk.decide(store, tap(), &first).await?);
+    let last = office.accepts_the_rest(&task, &[1], "one").await?;
+    assert_eq!(office.stands_for(&task).await?, first, "one is left");
+    office.leaves_out_the_rest(&task).await?;
+    assert_eq!(office.stands_for(&task).await?, last);
     Ok(())
 }
 
@@ -863,8 +964,10 @@ async fn data_of_number_58_keeps_what_was_sent_and_gives_no_right() -> Result<()
     let task = office.desk.task("Old").await?;
     office.desk.approve(&task).await?;
     let before =
-        "DROP VIEW links_for_rules; DROP VIEW drafts_before_yes; DROP TRIGGER drafts_accepted;
-        DROP TRIGGER drafts_left_out; DROP TRIGGER drafts_insert; DROP TABLE draft_rights;
+        "DROP TRIGGER drafts_unconfirmed_once_known; DROP TRIGGER drafts_unconfirmed_by_going_back;
+        DROP TRIGGER drafts_unconfirmed_from_the_start; DROP TRIGGER drafts_accepted;
+        DROP TRIGGER drafts_left_out; DROP TRIGGER drafts_insert;
+        DROP VIEW links_for_rules; DROP VIEW drafts_before_yes; DROP TABLE draft_rights;
         ALTER TABLE sendings DROP COLUMN by_design; PRAGMA user_version = 58;";
     sqlx::raw_sql(before).execute(&office.desk.raw).await?;
     office.desk.restart().await?;
@@ -946,18 +1049,270 @@ async fn an_open_draft_is_linked_also_while_its_repair_did_not_arrive() -> Resul
     };
     store.sent("home", (&sent.id, 1), &half, there).await?;
     assert_eq!(unlinked().await?, [&*id]);
-    let found = FoundSending {
-        kind: KIND,
-        theirs: "7",
-        place: Some("tide/timer"),
-        title: "Alarms",
-        link: Some("https://github.com/tide/timer/pull/7"),
-    };
-    let linked = store.link_sending("home", &id, found, 5).await?;
-    assert_eq!(linked, LinkedSending::Linked);
+    office.is_linked(&id).await?;
     assert!(unlinked().await?.is_empty());
     let now = store.task("home", &task).await?.unwrap().sending.unwrap();
     assert_eq!(now.id, sent.id);
     assert!(now.artifact.is_some(), "the page finds it");
+    Ok(())
+}
+
+/// Each of these is asked for every result, and says that the owner sends it or that it waits.
+#[tokio::test]
+async fn a_design_lets_only_its_own_work_out() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let bound = Bound::default();
+
+    // The same design approved once more, without the right.
+    let task = office.drafts("Again without").await?;
+    desk.approve_again(&task, (1, 1), &[], None).await?;
+    assert_eq!(store.draft_right("home", &task).await?, None);
+
+    // And with it, after what was handed in before.
+    let task = desk.task("Again with").await?;
+    let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+    reads.bind(&task).execute(&desk.raw).await?;
+    desk.approve(&task).await?;
+    let first = office.hands_in(&task, "one").await?;
+    done(desk.decide(store, tap(), &first).await?);
+    let again = desk.approve_again(&task, (1, 1), &[], Some(right(&bound)));
+    again.await?;
+    assert!(store.draft_right("home", &task).await?.is_some());
+    assert_eq!(office.due(&task).await?, None);
+
+    // A pause after it ends it, also once the project goes on.
+    let task = office.drafts("Paused").await?;
+    office.hands_in(&task, "one").await?;
+    let pause = store.pause(tap(), &desk.project, 0, Running::MayFinish);
+    done(pause.await?);
+    done(store.go_on(tap(), &desk.project, 1, &[]).await?);
+    assert_eq!(office.due(&task).await?, None);
+
+    // One from before only holds it, also if the owner lets this one work meanwhile.
+    let pause = store.pause(tap(), &desk.project, 1, Running::MayFinish);
+    done(pause.await?);
+    let task = office.drafts("In a pause").await?;
+    office.hands_in(&task, "one").await?;
+    assert_eq!(office.due(&task).await?, None);
+    done(store.go_on(tap(), &desk.project, 2, &[]).await?);
+    assert!(office.due(&task).await?.is_some());
+
+    // Two phases change files, so the first one is not all of the work.
+    let task = office.drafts("Two").await?;
+    let both = sqlx::query("UPDATE phases SET read_only=0 WHERE task=? AND position=2");
+    both.bind(&task).execute(&desk.raw).await?;
+    let first = office.hands_in(&task, "one").await?;
+    assert_eq!(office.due(&task).await?, None);
+    done(desk.decide(store, tap(), &first).await?);
+    let handed = done(desk.start_on(&task, 1, "one").await?);
+    store.lease(&handed.worker, order().policy).await?;
+    let second = desk.propose_with(&handed, "two").await?;
+    assert_eq!(office.due(&task).await?.map(|one| one.result), Some(second));
+
+    // Nothing changed.
+    let task = office.drafts("Nothing").await?;
+    office.hands_in(&task, "base").await?;
+    assert_eq!(office.due(&task).await?, None);
+
+    // What waits for the owner is not tried again, and their no counts for the next approval too.
+    let task = office.drafts("No").await?;
+    let first = office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    let why = (HOW, "GitHub does not answer.");
+    assert!(store.wait_for_owner("home", &of, None, why, 5).await?);
+    assert_eq!(office.due(&task).await?, None);
+    let wish = office.wish(&task).await?.unwrap().id;
+    office.declines(&task, &wish).await?;
+    desk.approve_again(&task, (1, 1), &[first], Some(right(&bound)))
+        .await?;
+    assert!(store.draft_right("home", &task).await?.is_some());
+    office.hands_in(&task, "two").await?;
+    assert_eq!(office.due(&task).await?, None);
+
+    // The owner sent it themselves before, and the work goes on.
+    let task = office.drafts("Mine").await?;
+    let first = office.hands_in(&task, "one").await?;
+    done(desk.decide(store, tap(), &first).await?);
+    office.leaves_out_the_rest(&task).await?;
+    let new = NewSending {
+        draft: false,
+        ..a_draft(&first, "one", None)
+    };
+    done(store.send(tap(), &task, &new, (None, None)).await?);
+    let id = store
+        .task("home", &task)
+        .await?
+        .unwrap()
+        .sending
+        .unwrap()
+        .id;
+    office.stands(&id, Stood::Open, (true, false)).await?;
+    office.takes_back(&task, &first).await?;
+    assert!(store.draft_right("home", &task).await?.is_some());
+    office.hands_in(&task, "two").await?;
+    assert_eq!(office.due(&task).await?, None);
+    Ok(())
+}
+
+/// It was sent, and before it leaves the right ends or rests.
+#[tokio::test]
+async fn what_ends_the_right_also_stops_the_draft_on_its_way() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    for (how, why) in [
+        ("goes on", None),
+        ("taken back", Some(Stops::RuleEnded)),
+        ("design", Some(Stops::RuleEnded)),
+        ("pause", Some(Stops::Paused)),
+    ] {
+        let task = office.drafts(how).await?;
+        let first = office.hands_in(&task, "one").await?;
+        let of = office.due(&task).await?.expect("it is due");
+        let new = a_draft(&first, "one", None);
+        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+        let sent = sent.await?.expect("it goes");
+        match how {
+            "taken back" => {
+                let there = store.draft_right("home", &task).await?.unwrap();
+                done(store.end_drafts(tap(), &task, there.number).await?);
+            }
+            "design" => drop(done(store.revise(tap(), &task, "Other words", 1).await?)),
+            "pause" => {
+                let pause = store.pause(tap(), &desk.project, 0, Running::MayFinish);
+                done(pause.await?);
+            }
+            _ => (),
+        }
+        let may = store.may_push("home", (&sent.id, 1)).await?;
+        assert_eq!(may.err(), why, "{how}");
+    }
+    Ok(())
+}
+
+/// Something that was asked for at the draft would be about another commit then.
+#[tokio::test]
+async fn a_repair_waits_for_what_was_asked_for_at_the_draft() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let store = &office.desk.store;
+    let task = office.drafts("A").await?;
+    let first = office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    let id = office.is_open(&of, "one").await?;
+    office.is_linked(&id).await?;
+    let artifact = office.link_of(&task).await?.0.artifact;
+    let asks = "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,
+            operation,decided_by,state,by,at)
+        VALUES ('home','x',?1,'print','{}','1','digest','{}','o','drew','asked','owner',1);
+        INSERT INTO action_requests(space,action,artifact,name,version,later,holds,seen,state,bound,
+            asked_at,until,new_count)
+        VALUES ('home','x',?1,'print','1','{}',1,'[]','asked','{}',1,2,0)";
+    for one in asks.split(';') {
+        let one = sqlx::query(one).bind(&artifact);
+        one.execute(&office.desk.raw).await?;
+    }
+    office.send_back(&first, "one").await?;
+    let second = office.hands_in(&task, "two").await?;
+    let of = office.due(&task).await?.expect("the repair is due");
+    let new = a_draft(&second, "two", Some(7));
+    let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+    assert_eq!(sent.await?, None);
+    let ends = "UPDATE action_requests SET state='happened', ended_at=3";
+    sqlx::query(ends).execute(&office.desk.raw).await?;
+    let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+    assert!(sent.await?.is_some());
+    Ok(())
+}
+
+/// What the owner allowed to happen there by itself starts with a tap that names it, after they accepted
+/// what is there. No other task gets around that.
+#[tokio::test]
+async fn a_draft_is_confirmed_only_for_accepted_work() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let other = desk.ready("Other").await?;
+    let early = desk.ready("Early").await?;
+    let task = office.drafts("A").await?;
+    let first = office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    let id = office.is_open(&of, "one").await?;
+    let belongs = async |task: &str, link: Option<&str>| -> Result<()> {
+        let mut new = outside::letter("7", task);
+        new.link = link;
+        done(store.link_artifact(tap(), new, 5).await?);
+        Ok(())
+    };
+    // The owner was faster than Orchard, and nobody knows yet what it is.
+    belongs(&early, None).await?;
+    assert!(office.link_of(&early).await?.1);
+    let known = "UPDATE artifacts SET link=? WHERE theirs='7'";
+    let known = sqlx::query(known).bind(ADDRESS.to_uppercase());
+    known.execute(&desk.raw).await?;
+    assert!(office.rules_count_for().await?.is_empty(), "it is known");
+    office.is_linked(&id).await?;
+    assert!(!office.link_of(&early).await?.1);
+    belongs(&other, Some(ADDRESS)).await?;
+    let no = Tapped::Refused(Refusal::NotAcceptedYet);
+    for one in [&early, &task, &other] {
+        let (_, confirmed, before) = office.link_of(one).await?;
+        assert_eq!((confirmed, before), (false, true), "{one}");
+        assert_eq!(office.confirms(one).await?, no, "{one}");
+    }
+
+    // Accepting alone lets nothing happen either.
+    done(desk.decide(store, tap(), &first).await?);
+    assert_eq!(office.confirms(&task).await?, no, "two phases are left");
+    office.leaves_out_the_rest(&task).await?;
+    assert!(office.rules_count_for().await?.is_empty());
+    for one in [&early, &task] {
+        assert!(!office.link_of(one).await?.2);
+        done(office.confirms(one).await?);
+    }
+    let all = office.rules_count_for().await?.len();
+    assert_eq!(all, 2, "the third one was not confirmed");
+
+    // The owner takes it back. A repair, and work that they accept while it did not arrive, change
+    // nothing about that.
+    office.takes_back(&task, &first).await?;
+    assert!(office.rules_count_for().await?.is_empty());
+    assert_eq!(office.confirms(&early).await?, no);
+    let second = office.hands_in(&task, "two").await?;
+    let of = office.due(&task).await?.expect("the repair is due");
+    let new = a_draft(&second, "two", Some(7));
+    let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+    let sent = sent.await?.expect("it goes");
+    let half = SendingState::Half {
+        why: "You paused it.".into(),
+        seen: String::new(),
+    };
+    let there = There {
+        branch: Some(false),
+        request: Some(false),
+    };
+    store.sent("home", (&sent.id, 1), &half, there).await?;
+    done(desk.decide(store, tap(), &second).await?);
+    office.leaves_out_the_rest(&task).await?;
+    assert_eq!(office.stands_for(&task).await?, second);
+    assert_eq!(office.confirms(&task).await?, no, "the first one is there");
+    assert!(office.rules_count_for().await?.is_empty());
+
+    // The owner sends it on, and it arrives.
+    done(store.send_on(tap(), &task, (&sent.id, 1)).await?);
+    let state = SendingState::Opened {
+        number: 7,
+        as_sent: true,
+        draft: true,
+        stood: Stood::Open,
+        merged_as: None,
+        by_us: true,
+    };
+    let there = There {
+        branch: Some(true),
+        request: Some(true),
+    };
+    store.sent("home", (&sent.id, 2), &state, there).await?;
+    assert!(office.rules_count_for().await?.is_empty());
+    done(office.confirms(&task).await?);
+    assert_eq!(office.rules_count_for().await?, [task]);
     Ok(())
 }

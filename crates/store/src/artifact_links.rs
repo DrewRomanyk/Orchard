@@ -68,6 +68,8 @@ pub struct LinkView {
     pub by: LinkedBy,
     /// The owner linked it or saw it. Rules count only then.
     pub confirmed: bool,
+    /// A draft is there whose work nobody accepted yet, so the owner cannot confirm this link either.
+    pub before_yes: bool,
     pub number: i64,
     pub at: i64,
     pub made_by: Option<MadeBy>,
@@ -304,6 +306,9 @@ impl Store {
         };
         if !has_phase(&mut tx, tap.space, &task, about.phase).await? {
             return Ok(Refusal::Missing.into());
+        }
+        if before_yes(&mut tx, tap.space, &ids.artifact).await? {
+            return Ok(Refusal::NotAcceptedYet.into());
         }
         change(&mut tx, tap.space, id, about).await?;
         let project = project_of(&mut tx, tap.space, &task).await?;
@@ -983,7 +988,9 @@ async fn read_links(
     of: Option<&str>,
 ) -> Result<Vec<(LinkView, i64)>> {
     let sql = format!(
-        "SELECT l.*, x.artifact AS from_artifact, f.title AS from_title, x.words AS from_words
+        "SELECT l.*, x.artifact AS from_artifact, f.title AS from_title, x.words AS from_words,
+            EXISTS (SELECT 1 FROM drafts_before_yes d WHERE d.space=l.space AND d.artifact=l.artifact)
+                AS before_yes
         FROM artifact_links l
         LEFT JOIN artifact_actions x ON x.space=l.space AND x.id=l.who AND x.made=l.artifact
         LEFT JOIN artifacts f ON f.space=x.space AND f.id=x.artifact
@@ -1008,6 +1015,7 @@ async fn read_links(
                 _ => LinkedBy::Agent,
             },
             confirmed: row.try_get("confirmed")?,
+            before_yes: row.try_get("before_yes")?,
             number: row.try_get("number")?,
             at: row.try_get("at")?,
             made_by: match row.try_get("from_artifact")? {
@@ -1150,6 +1158,17 @@ pub(crate) async fn link(
     .execute(tx)
     .await?;
     Ok(Linked::New(LinkIds { link: id, artifact }))
+}
+
+/// Whether a draft is there that opened before the owner accepted its work.
+async fn before_yes(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM drafts_before_yes WHERE space=? AND artifact=?)",
+    )
+    .bind(space)
+    .bind(artifact)
+    .fetch_one(tx)
+    .await
 }
 
 async fn change(tx: &mut SqliteConnection, space: &str, id: &str, about: About<'_>) -> Result<()> {

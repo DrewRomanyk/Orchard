@@ -14,12 +14,13 @@ test("without a kind that opens one the design is approved all the same, and the
   await expect(page.locator("h1")).toHaveText("Bells");
   const project = page.url().split("/projects/")[1]!;
   await page.goto(`${orchard.url}#/projects/${project}/settings`);
+  await page.getByRole("button", { name: "Change where it is on GitHub" }).click();
   await page.getByLabel("Repository on GitHub").fill("tide/timer");
   await page.getByLabel("Branch you merge into").fill("main");
   await page.getByRole("button", { name: "Read this branch" }).click();
   await expect(page.getByRole("region", { name: "On GitHub" })).toContainText("Orchard reads the branch main of github.com/tide/timer.");
 
-  await page.goto(`${orchard.url}#/projects/${project}/new`);
+  await page.goto(`${orchard.url}#/projects/${project}/write`);
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByLabel("Outcome").fill("At night nothing rings.");
   await page.getByRole("radio", { name: /^Build a change/ }).check();

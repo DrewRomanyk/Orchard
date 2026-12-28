@@ -75,6 +75,9 @@ pub enum Refusal {
     AlreadySent,
     /// Nor if it is merged.
     AlreadyMerged,
+    /// The draft there is open before its work is accepted. Only after that the owner can say that what
+    /// they allowed to happen by itself counts for it.
+    NotAcceptedYet,
     /// The initiative is complete or being completed. It has to be opened again first.
     /// This is its name.
     InitiativeComplete(String),

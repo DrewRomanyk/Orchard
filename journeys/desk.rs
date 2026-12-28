@@ -164,14 +164,26 @@ impl Desk {
 
     /// The same with the right to open a draft of its work.
     pub async fn approve_with(&self, task: &str, drafts: Option<DraftRight<'_>>) -> Result<()> {
+        self.approve_again(task, (1, 0), &[], drafts).await
+    }
+
+    /// This version of the design, on top of the approval that is there and of results that nobody
+    /// decided.
+    pub async fn approve_again(
+        &self,
+        task: &str,
+        (revision, publication): (i64, i64),
+        outdates: &[String],
+        drafts: Option<DraftRight<'_>>,
+    ) -> Result<()> {
         let shown = Approve {
-            revision: 1,
-            newest: 1,
-            publication: 0,
+            revision,
+            newest: revision,
+            publication,
             plan: self.plan(task).await?.version,
             closes: &[],
             stops: &[],
-            outdates: &[],
+            outdates,
             left_out: None,
             starts: None,
             drafts,
@@ -290,7 +302,13 @@ impl Desk {
         base: &str,
     ) -> Result<Tapped<Handed>> {
         let phases = self.phases(task).await?;
+        let view = self.store.task("home", task).await?.unwrap();
         let order = Order {
+            publication: view
+                .summary
+                .publication
+                .as_ref()
+                .map_or(0, |now| now.number),
             pause: self.sees(task).await?,
             plan: self.plan(task).await?.version,
             ..order()
@@ -300,7 +318,6 @@ impl Desk {
             let start = self.store.start(tap(), phase, base, &[], &[], order);
             return start.await;
         }
-        let view = self.store.task("home", task).await?.unwrap();
         let view = &view.phases[position];
         let waiting: Vec<_> = view.waiting.iter().map(|message| message.id).collect();
         let shown = Shown {

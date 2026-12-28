@@ -163,10 +163,11 @@ Agreed with the owner on 2026-12-26 for [one task, many changes](../proposals/ma
 | What it opens | As the owner chose it | Always a draft |
 | Later commits | Need a tap | Go onto it, while it is open, still a draft, and has nothing from somebody else |
 | Checks | Have to be passed | Are still running, so its text says that nobody accepted it yet |
-| What the owner allowed to happen by itself there | Counts at once | **Counts for nothing.** The link waits for the owner's confirmation, or a rule could make it ready and merge what nobody accepted. |
+| What the owner allowed to happen by itself there | Counts at once | **Counts for nothing** until the owner accepted the work and then confirmed the link. |
 
 - **It gives nothing else:** no start of an agent, no acceptance, not "ready", no answer and no merge.
 - **It ends** with a new version of the design, also one that nobody approved yet, with a pause, and with a word of the owner. What is open stays open. A yes from before, or from an old page, never has it. Going back to an older copy of the data ends it as well, because that copy knows nothing of a draft that is open since.
+- **The owner confirms the link only after they accepted the work** (since 2026-12-27). Before that Orchard refuses it, and says why. If they take the acceptance back, the link needs both again. So whatever a rule does there follows a tap that named it, for exactly the work that is there. That holds for the pull request, not for one task. Otherwise a link to another task would be a way around it. We tried to let an early confirmation wait for the acceptance. Then accepting a repair could merge the commit before it, and nothing beside that tap said that anything would be merged.
 - **A no to a pull request of this task counts here too.** So does one that somebody closed or merged at GitHub: Orchard opens no second one by itself.
 - **What was begun goes to its end,** also if a check fails meanwhile and the work goes back. The next result goes on top of it. Otherwise a branch would stay there without its pull request.
 - **When all of the work is accepted with the same files,** the open pull request counts as the one of the accepted work. So Orchard finds its merge, and nothing is sent again.

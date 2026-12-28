@@ -32,7 +32,7 @@ use super::{
     blocking, fault,
     kinds::{AllKinds, Known, actions, field_type, how, how_of, scalar, shown_fields},
     lock, nothing_here,
-    owner::{Did, did, fits, needs_words, tap},
+    owner::{Did, did, fits, needs_words, refused, tap},
     runs::now,
     show::moment,
     who_may::read_all,
@@ -670,6 +670,10 @@ impl Orchard {
         if let Some(here) = here.filter(|one| !one.confirmed)
             && !self.store.was_made(tap).await?
         {
+            // What acts there is not named before that, so nobody can have read it.
+            if here.before_yes {
+                return Err(refused(store::Refusal::NotAcceptedYet));
+            }
             let at = store::RulesFor::Task(&here.task, Some(&there.id));
             let then = self.acts_then(known, known.places(&there.place), at);
             read_all(new.by_itself.as_deref(), &then.await?)?;
@@ -726,7 +730,10 @@ impl Orchard {
         }
         // The owner's yes to such a link is what lets their rules act.
         if let Some(known) = known {
-            for link in summary.links.iter_mut().filter(|link| !link.confirmed) {
+            for link in summary.links.iter_mut() {
+                if link.confirmed || link.before_yes.is_some() {
+                    continue;
+                }
                 let at = store::RulesFor::Task(&link.task_id, Some(&there.id));
                 let then = self
                     .acts_then(known, known.places(&there.place), at)
@@ -1033,6 +1040,7 @@ fn link(view: &LinkView) -> ArtifactLink {
             artifact: from.of.clone(),
             action: from.action.clone(),
         }),
+        before_yes: view.before_yes.then_some(true),
     }
 }
 

@@ -237,24 +237,60 @@ fn an_approved_design_opens_one_draft_and_every_repair_goes_onto_it() {
     });
 }
 
-/// The owner says that it belongs to the task before they accepted the work. A choice of theirs is about
-/// accepted work, so it acts only after that.
+/// A choice of the owner is about accepted work, so they say only after that whether it counts there. With
+/// that tap they read what it does.
 #[test]
 fn a_choice_that_acts_by_itself_waits_until_the_work_is_accepted() {
     let (desk, orchard, project) = begun(Orchard::start);
-    merges_by_itself(&orchard, &project);
     let task = drafts(&orchard, &project, "Alarms");
+    // It is nothing that the sentence of the design named, so the draft opens as before.
+    merges_by_itself(&orchard, &project);
     let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
-    let linked = link(&orchard, &sent);
-    let confirm = json!({ "number": linked["number"], "role": linked["role"], "wants": [],
-        "byItself": linked["byItself"] });
-    orchard.tap(&format!("/api/links/{}", text(&linked["id"])), &confirm);
+    let confirm = |linked: &Value| {
+        let path = format!("/api/links/{}", text(&linked["id"]));
+        let body = json!({ "number": linked["number"], "role": linked["role"], "wants": [],
+            "byItself": linked["byItself"] });
+        (path, body)
+    };
     let look = format!("/api/artifacts/{}/look", text(&sent["artifactId"]));
+    let linked = link(&orchard, &sent);
+    assert_eq!(
+        (&linked["beforeYes"], &linked["byItself"]),
+        (&json!(true), &Value::Null)
+    );
+    let (path, body) = confirm(&linked);
+    let (status, why) = orchard.refused(&path, &body);
+    assert_eq!(status, 422, "{why}");
+    assert!(why.contains("Accept the work first"), "{why}");
+
+    // Another task that it belongs to is no way around that.
+    let other = orchard.add_task(&project, "Beside it");
+    let would = format!("/api/artifacts/would?task={other}&kind={KIND}&theirs=node-7");
+    let new = json!({ "kindId": KIND, "theirs": "node-7", "taskId": other, "role": "Mine too",
+        "wants": [], "byItself": orchard.get(&would)["byItself"] });
+    orchard.tap("/api/artifacts", &new);
     orchard.tap(&look, &json!({}));
     sleep(Duration::from_millis(1500));
     assert_eq!(desk.merges(), 0, "nobody accepted it");
     orchard.accept(&task, "Implement", true);
     orchard.accept_all(&task);
+    orchard.tap(&look, &json!({}));
+    sleep(Duration::from_millis(1500));
+    assert_eq!(desk.merges(), 0, "accepting it says nothing about that");
+    let there = orchard.get(&format!("/api/artifacts/{}", text(&sent["artifactId"])));
+    let links = there["links"].as_array().unwrap();
+    assert!(
+        links.len() == 2 && links.iter().all(|one| one["confirmed"] == false),
+        "{there:#}"
+    );
+    let linked = links.iter().find(|one| one["taskId"] == *task).unwrap();
+    assert_eq!(linked["beforeYes"], Value::Null);
+    assert!(
+        text(&linked["byItself"][0]["title"]).contains("Merge"),
+        "{linked:#}"
+    );
+    let (path, body) = confirm(linked);
+    orchard.tap(&path, &body);
     orchard.tap(&look, &json!({}));
     until("the choice acts", || desk.merges() == 1);
 }

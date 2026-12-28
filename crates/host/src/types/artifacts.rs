@@ -586,6 +586,9 @@ sent! {
         by_itself: Vec<ActsThen>,
         /// An action through Orchard made the artifact, and so it was linked.
         made_by: MadeBy,
+        /// A draft that opened by itself, and nobody accepted its work yet. Only after that the owner can
+        /// confirm it.
+        before_yes: bool,
     }
 
     struct MadeBy {

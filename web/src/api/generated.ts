@@ -607,6 +607,11 @@ export type ArtifactLink = {
   byItself?: Array<ActsThen>,
   /** An action through Orchard made the artifact, and so it was linked. */
   madeBy?: MadeBy,
+  /**
+   * A draft that opened by itself, and nobody accepted its work yet. Only after that the owner can
+   * confirm it.
+   */
+  beforeYes?: boolean,
 };
 
 export type ArtifactNews = {

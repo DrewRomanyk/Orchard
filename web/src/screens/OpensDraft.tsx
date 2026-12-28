@@ -51,8 +51,8 @@ export function MayStillDraft({ task, of: { number, says, at } }: { task: Task; 
         <p className="text-sm"><Inert text={says} /></p>
         <p className="text-sm text-muted-foreground">You said so <When at={at} />. A new version of the design or a pause ends it.</p>
         <Act change={change} shown={shown} onAct={(was) => void change.send<Task, EndDrafts>(`${paths.task(task.id)}/end-drafts`, { number: was.number }, {
-          say: "Nothing more goes to GitHub without your tap", shows: paths.read.task(task.id), focus: "title",
-        })}>Ask me first</Act>
+          say: "Nothing of it goes to GitHub before you accept it", shows: paths.read.task(task.id), focus: "title",
+        })}>Stop this</Act>
       </div>
     )}</More>
   );

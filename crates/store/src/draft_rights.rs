@@ -115,8 +115,6 @@ pub(crate) async fn due(
                 AND l.position>p.position AND l.read_only=0)
         JOIN results r ON r.space=p.space AND r.phase=p.id AND r.superseded=0
             AND r.publication=a.publication AND r.decision IS NOT 'sent_back'
-            AND r.generation=(SELECT max(w.generation) FROM workers w
-                WHERE w.space=p.space AND w.phase=p.id)
         WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND NOT {PAUSED}
         AND NOT EXISTS (SELECT 1 FROM phase_facts f WHERE f.space=p.space AND f.task=p.task
             AND f.position=1 AND f.started_from IS r.files)

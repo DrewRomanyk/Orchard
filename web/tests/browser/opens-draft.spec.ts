@@ -25,8 +25,8 @@ test("the owner lets the work open as a draft with the same tap, and takes that 
   await expect(panel).toContainText(said);
   await expect(panel).toContainText("A new version of the design or a pause ends it.");
   await audit(page);
-  await panel.getByRole("button", { name: "Ask me first" }).click();
-  await expect(page.getByText("Nothing more goes to GitHub without your tap")).toBeVisible();
+  await panel.getByRole("button", { name: "Stop this" }).click();
+  await expect(page.getByText("Nothing of it goes to GitHub before you accept it")).toBeVisible();
   await expect(panel.getByText("Opens a draft by itself")).toHaveCount(0);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-guide/end-drafts", body: { number: 1 } });
 });
@@ -93,4 +93,30 @@ test("the draft is there while the work is checked, and accepting it sends nothi
   await expect.poll(() => task.pullRequest?.beforeYes).toBe(false);
   expect(body(orchard)).not.toHaveProperty("sends");
   await expect(page.getByRole("main")).not.toContainText("You have not accepted this work yet.");
+});
+
+test("the owner says that a draft belongs to the task only after they accepted its work", async ({ page, orchard }) => {
+  places(orchard);
+  const { mock } = orchard;
+  const task = mock.task("t-late");
+  task.phaseDetails.splice(1);
+  for (const check of task.phaseDetails[0]!.checks) check.state = "pass";
+  task.drafts = { number: 1, says: said, by: "Drew", at: "2026-12-21T09:00:00Z" };
+  mock.draft(task);
+  mock.sent(task);
+  const its = `tasks/t-late?artifact=${task.pullRequest!.artifactId}`;
+  await orchard.open(its);
+  const waits = page.getByText("Orchard opened this by itself, and its work is not accepted yet. Your rules do not count for it before that.");
+  const confirm = page.getByRole("button", { name: "It belongs here" });
+  await expect(waits).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  await audit(page);
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect.poll(() => task.pullRequest?.beforeYes).toBe(false);
+  await orchard.open(its);
+  await expect(waits).toHaveCount(0);
+  await confirm.click();
+  await expect(page.getByText("It belongs to this task")).toBeVisible();
+  await expect(confirm).toHaveCount(0);
 });

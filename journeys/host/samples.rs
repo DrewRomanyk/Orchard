@@ -2595,6 +2595,7 @@ pub fn artifact_link() -> ArtifactLink {
         phase_id: Some(s("p-1")),
         by_itself: Some(vec![acts_then()]),
         made_by: Some(made_by()),
+        before_yes: Some(true),
     }
 }
 

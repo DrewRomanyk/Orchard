@@ -127,7 +127,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const rest = state ? [] : fields.filter((one) => !first.includes(one) && !(flag !== undefined && saidOfFlag(artifact, one.name)));
   const drafts = actions.filter(({ state }) => state === "asks");
   const unsure = actions.filter(isOpen);
-  const movedOrConfirm = artifact.placeBefore !== undefined || Boolean(here && !here.confirmed);
+  const movedOrConfirm = artifact.placeBefore !== undefined || Boolean(here && !here.confirmed && !here.beforeYes);
   const hasNeeds = drafts.length > 0 || unsure.length > 0 || (mine?.held.length ?? 0) > 0 || movedOrConfirm;
   const heldPrimary = !movedOrConfirm && unsure.length === 0 && drafts.length === 0;
   const notes = task.phaseDetails.find((phase) => takesNotes(phase, task) && !isFinished(phase));
@@ -292,7 +292,8 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       {/* What waits for the owner right below the overview, with at most one filled button on the screen. */}
       {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} id={artifact.kindId} />}
       {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
-      {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
+      {here?.beforeYes && <p className="text-sm text-muted-foreground">Orchard opened this by itself, and its work is not accepted yet. Your rules do not count for it before that.</p>}
+      {here && !here.confirmed && !here.beforeYes && <Confirm link={here} artifact={artifact} />}
       {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} open={open} />)}
       {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}
       {mine && mine.held.length > 0 && <Held at={mine} artifact={artifact} task={task} primary={heldPrimary} />}

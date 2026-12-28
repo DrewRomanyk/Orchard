@@ -213,6 +213,7 @@
     "link": "https://shop.test/new-menu",
     "links": [
       {
+        "beforeYes": true,
         "by": "agent",
         "byItself": [
           {
@@ -530,6 +531,7 @@
     "kindId": "example/switch-file",
     "links": [
       {
+        "beforeYes": true,
         "by": "agent",
         "byItself": [
           {

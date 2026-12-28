@@ -1400,7 +1400,7 @@ export class Mock {
     if (!by?.opens) return { why: "No kind of artifact opens pull requests here. Only one that you agreed to can do it without your tap." };
     const { host, repository, branch } = upstream;
     return {
-      says: `As soon as the work of ${task ? "this task" : "each task that you approve here"} is handed in, Orchard opens it as a draft pull request, before anybody accepted it. It goes to ${host}/${repository} for ${branch}. It is private. The author is Drew <drew@example.com>, and the account drew at ${host} opens it. Its title and text are Orchard’s own: the task, its phases and the checks. GitHub runs its checks there, and later work of the same task goes onto it. Everything else waits for you.`,
+      says: `As soon as the work of ${task ? "this task" : "each task that you approve here"} is handed in, Orchard opens it as a draft pull request, before anybody accepted it. It goes to ${host}/${repository} for ${branch}. It is private. The author is Drew <drew@example.com>, and the account drew at ${host} opens it. Its title and text are Orchard’s own: the task, its phases and the checks. GitHub runs its checks there and can start programs with the repository’s secrets. Later work of the same task goes onto it. Everything else waits for you.`,
       shown: JSON.stringify({ ...by, byItself: [] }), ...(this.#rights.get(id)?.who === "by_itself" && { afterYes: true }),
     };
   }
@@ -1569,6 +1569,7 @@ export class Mock {
     const one = found(task.pullRequest);
     one.notLinked = false;
     one.artifactId = this.artifacts.opened(task.id, one, confirmed);
+    if (one.beforeYes) this.artifacts.beforeYes(one.artifactId, true);
     this.changed([task.id], [task.projectId]);
   }
 
@@ -2755,7 +2756,10 @@ export class Mock {
         this.#staged(task);
         if (task.wish?.state === "waits") task.wish.state = "asks";
         const [sent, last] = [task.pullRequest, task.phaseDetails.findLast((p) => !p.readOnly)?.result];
-        if (sent?.beforeYes && last?.commit === sent.work) Object.assign(sent, { beforeYes: false, resultId: this.#delivered(task) });
+        if (sent?.beforeYes && last?.commit === sent.work) {
+          Object.assign(sent, { beforeYes: false, resultId: this.#delivered(task) });
+          if (sent.artifactId !== undefined) this.artifacts.beforeYes(sent.artifactId, false);
+        }
         if (!then) this.#later(20, () => this.merged(task.id));
       }
       this.#unblock(task);

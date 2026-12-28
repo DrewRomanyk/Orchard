@@ -2090,10 +2090,16 @@ CREATE TABLE IF NOT EXISTS draft_rights (
 
 CREATE INDEX IF NOT EXISTS draft_rights_by_task ON draft_rights (space, task);
 
--- The current draft of each task that nobody accepted as it is there.
+-- Each pull request that is open because of `draft_rights`, as long as nobody accepted what arrived there
+-- last. It can stand for other tasks too, or have no `artifact` in `sendings` yet.
 CREATE VIEW IF NOT EXISTS drafts_before_yes AS
-SELECT s.space, s.task, s.id, s.artifact FROM sendings s
-WHERE s.by_design IS NOT NULL AND s.state <> 'set_aside' AND s.later IS NULL
+SELECT s.space, s.task, a.id AS artifact FROM sendings s JOIN artifacts a ON a.space = s.space
+    AND (a.id = s.artifact OR lower(a.link) =
+        lower('https://' || s.host || '/' || s.repository || '/pull/' || s.number))
+WHERE s.state = 'opened' AND s.by_design IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM sendings n WHERE n.space = s.space AND n.task = s.task
+        AND n.rowid > s.rowid
+        AND (n.host, n.repository, n.number) = (s.host, s.repository, s.number))
     AND NOT EXISTS (SELECT 1 FROM task_results t
         WHERE t.space = s.space AND t.task = s.task AND t.result = s.result);
 
@@ -2101,7 +2107,7 @@ WHERE s.by_design IS NOT NULL AND s.state <> 'set_aside' AND s.later IS NULL
 CREATE VIEW IF NOT EXISTS links_for_rules AS
 SELECT l.* FROM artifact_links l WHERE l.ended IS NULL AND l.confirmed = 1
     AND NOT EXISTS (SELECT 1 FROM drafts_before_yes d
-        WHERE d.space = l.space AND d.task = l.task AND d.artifact = l.artifact);
+        WHERE d.space = l.space AND d.artifact = l.artifact);
 
 -- Somebody besides the owner wants to open something for the work of a task. It is about what the run
 -- `generation` of `phase` hands in, and only the owner or a rule of theirs makes anything of it. `by`
@@ -2585,6 +2591,28 @@ CREATE TRIGGER IF NOT EXISTS drafts_insert AFTER INSERT ON sendings WHEN new.by_
     UPDATE sendings SET result = coalesce((SELECT t.result FROM task_results t
         WHERE t.space = new.space AND t.task = new.task AND t.files = new.files), result)
     WHERE space = new.space AND id = new.id;
+END;
+
+-- The owner confirms a draft only after they accepted what is there. If they take that back, the draft
+-- needs both again, and no other commit gets there by itself before that. So whatever a rule does there
+-- follows a yes that named it.
+CREATE TRIGGER IF NOT EXISTS drafts_unconfirmed_once_known AFTER UPDATE OF artifact ON sendings WHEN new.by_design IS NOT NULL BEGIN
+    UPDATE artifact_links SET confirmed = 0, number = number + 1
+    WHERE space = new.space AND confirmed = 1 AND ended IS NULL
+        AND artifact IN (SELECT artifact FROM drafts_before_yes WHERE space = new.space);
+END;
+
+CREATE TRIGGER IF NOT EXISTS drafts_unconfirmed_by_going_back AFTER UPDATE OF superseded ON results
+WHEN new.superseded = 1 AND old.superseded = 0 BEGIN
+    UPDATE artifact_links SET confirmed = 0, number = number + 1
+    WHERE space = new.space AND confirmed = 1 AND ended IS NULL
+        AND artifact IN (SELECT artifact FROM drafts_before_yes WHERE space = new.space);
+END;
+
+CREATE TRIGGER IF NOT EXISTS drafts_unconfirmed_from_the_start AFTER INSERT ON artifact_links WHEN new.confirmed = 1 BEGIN
+    UPDATE artifact_links SET confirmed = 0, number = number + 1
+    WHERE space = new.space AND confirmed = 1 AND ended IS NULL
+        AND artifact IN (SELECT artifact FROM drafts_before_yes WHERE space = new.space);
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_rights_insert AFTER INSERT ON draft_rights BEGIN
