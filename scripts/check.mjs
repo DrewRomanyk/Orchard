@@ -710,7 +710,7 @@ async function again(one, command, report, limit) {
 
 const exactly = text => text.replaceAll(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 async function tryOne(test, one, limit) {
-  const times = Math.max(TRIES, isSplit ? countOf(sideOf(one)) : one.isPlaywright ? TRIES : most), report = reportOf("again");
+  const times = Math.max(TRIES, isSplit ? countOf(sideOf(one)) : !one.isPlaywright ? most : flags.half ? Number(workersOf(one)[1] ?? TRIES) : TRIES), report = reportOf("again");
   const command = one.isPlaywright
     // The names of the screen and the file stand before it, and tags behind.
     ? [...one.command.slice(0, 4), test.file.slice("web/".length), `--project=${test.project}`, "--grep", ` ${exactly(test.title.join(" "))}( @\\S+)*$`,

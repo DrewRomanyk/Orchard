@@ -86,6 +86,17 @@ function gitHub(path) {
   const fs = process.getBuiltinModule("node:fs");
   const now = JSON.parse(fs.readFileSync(path, "utf8"));
   const args = process.argv.slice(2);
+  // GitHub gives each the time at which it came. The oldest status is the last, and a result comes right before the first that names it.
+  const setTimes = () => {
+    const next = () => new Date(Date.UTC(2026, 0, 1, 0, 0, now.clock = (now.clock ?? 0) + 1)).toISOString();
+    for (const one of now.statuses.toReversed().filter(one => !one.updated_at)) {
+      const [, comment, check] = /(?:#commitcomment-(\d+)|\/runs\/(\d+))$/.exec(one.target_url ?? "") ?? [];
+      if (comment && now.comments[comment]) now.comments[comment].created_at ??= next();
+      if (check && now.checks[check]) now.checks[check].completed_at ??= next();
+      one.updated_at = next();
+    }
+  };
+  setTimes();
   const value = (flag) => args[args.indexOf(flag) + 1];
   const fields = Object.fromEntries(args.flatMap((one, at) => args[at - 1] === "-f" ? [[one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]] : []));
   const answer = (what) => console.log(typeof what === "string" ? what : JSON.stringify(what));
@@ -111,7 +122,6 @@ function gitHub(path) {
   }
   else if (group === "api") {
     const [, sha, kind] = /(\w{40})\/?(\w*)/.exec(what);
-    for (const [at, one] of now.statuses.toReversed().entries()) one.updated_at ??= new Date(Date.UTC(2026, 0, 1, 0, 0, at)).toISOString();
     if (kind === "statuses") answer(now.statuses.filter(one => one.sha === sha));
     else if (what.includes("/statuses/")) now.statuses.unshift({ sha, ...fields });
     else if (kind === "status") answer({ statuses: now.statuses.filter(one => one.sha === sha) });
@@ -130,8 +140,7 @@ function gitHub(path) {
     now.text = fs.readFileSync(0, "utf8");
     answer("https://example.test/pull");
   }
-  // The oldest is the last. GitHub gives each the time at which it came.
-  for (const [at, one] of now.statuses.toReversed().entries()) one.updated_at ??= new Date(Date.UTC(2026, 0, 1, 0, 0, at)).toISOString();
+  setTimes();
   fs.writeFileSync(path, JSON.stringify(now));
 }
 
@@ -846,6 +855,113 @@ test("a test may fail by chance once in a joint change, and what failed before i
   // Also with everything anew, and two checks later.
   works("check", "one", "--whole");
   assert.equal(knownIn(repair() && (works("check", "one"), atOrigin("train/one"))).seen.length, 2);
+});
+
+const linuxOnly = { skip: here === "Mac" && "Only Linux shares the whole" };
+/** A half that began again, and that something may have cut: its status is new, and names what it had said before. */
+const beginsAgain = (sha, runs, state = "pending") => change((now) => {
+  const context = `join/Linux: ${runs}`, before = now.statuses.find(one => one.sha === sha && one.context === context);
+  now.statuses.unshift({ sha, context, state, description: "It runs", target_url: before?.target_url });
+});
+const TAP = "web/tests/browser/settings.spec.ts › a tap";
+
+test("what failed by chance in the whole is known while halves of the same commit run, and after they were cut", linuxOnly, () => {
+  const sha = train();
+  passedOn("Linux", sha, RUNS.Linux, { failed: { "Rust: the tests": [] }, again: [ONCE(sha)] });
+  says(sha, `join/Linux: ${RUNS.Linux}`, "failure");
+  for (const runs of [REST, PAGES]) beginsAgain(sha, runs);
+  assert.match(works("chance", sha), /a tap: https/);
+  checkSays(PASSED.replace(RUNS.Linux, PAGES), 0, PUTS_DOWN({ what: PAGES, elsewhere: [] }));
+  works("check", "one", "--half", "pages");
+  assert.deepEqual(knownIn(sha).seen, [TAP]);
+  // Once a half has its result, the whole before it no longer counts, and still says what failed. This half did not know it.
+  halfOn(sha, PAGES);
+  const next = repair();
+  works("check", "one", "--half", "pages");
+  assert.deepEqual(knownIn(next).seen, [TAP]);
+});
+
+test("what failed by chance in either half stays known, and gets its issue before a merge", linuxOnly, () => {
+  for (const [rest, pages] of [[{ again: [] }, { again: [ONCE("HERE")] }], [{ again: [ONCE("HERE")] }, { again: [] }], [{ again: [], seen: [ONCE("HERE")] }, {}], [{}, { again: [], seen: [ONCE("HERE")] }]]) {
+    const sha = train(), at = its => JSON.parse(JSON.stringify(its).replaceAll("HERE", sha));
+    passedOn("Mac", sha);
+    halfOn(sha, REST, at(rest));
+    halfOn(sha, PAGES, at(pages));
+    const issues = hub().issues.length;
+    assert.match(works("merge", "9"), /a tap: https/);
+    assert.equal(hub().issues.length, issues + 1);
+    if (!rest.seen && !pages.seen) assert.match(works("chance", sha), /a tap: https/);
+    // Another check of what comes after it knows that too.
+    change(now => now.pulls.find(one => one.number === 9).state = "OPEN");
+    works("check", "one", "--whole");
+    assert.deepEqual(knownIn(sha).seen, [TAP]);
+    git("push", "--quiet", "origin", ":train/one");
+    change(now => Object.assign(now, { pulls: [], statuses: [], issues: [] }));
+    execFileSync("git", ["worktree", "remove", "--force", join(home, ".cache/orchard/join/one")], { cwd: repo });
+  }
+});
+
+test("an old half that begins again and is cut hides nothing that the whole found after it", linuxOnly, () => {
+  const sha = train();
+  halfOn(sha, REST);
+  passedOn("Linux", sha, RUNS.Linux, { passed: { [sha]: ["Web", "Web: the real Host", "Contracts"] }, failed: { "Rust: the tests": ["breaks"] } });
+  says(sha, `join/Linux: ${RUNS.Linux}`, "failure");
+  for (const state of ["pending", "error"]) {
+    beginsAgain(sha, REST, state);
+    assert.equal(JSON.parse(works("halves", sha)).state, state);
+    works("check", "one");
+    const { passed, failed } = JSON.parse(logOf(sha, ".before.json"));
+    assert.deepEqual([passed[sha], failed], [["Web", "Web: the real Host", "Contracts"], { "Rust: the tests": ["breaks"] }], state);
+    // As if that check had not been.
+    change(now => now.statuses.shift());
+  }
+  // GitHub got the word of an old half late.
+  beginsAgain(sha, REST, "success");
+  assert.equal(JSON.parse(works("halves", sha)).state, "failure");
+  passedOn("Linux", sha);
+  beginsAgain(sha, REST, "success");
+  assert.deepEqual(JSON.parse(works("halves", sha)), { state: "success", says: "5 passed" });
+});
+
+test("a half takes no step from an earlier commit where it did not run, and neither does a merge of halves", linuxOnly, () => {
+  const first = train();
+  halfOn(first, REST);
+  halfOn(first, PAGES, { passed: { [first]: ["Web"] }, failed: { "Web: the real Host": [] } });
+  says(first, `join/Linux: ${PAGES}`, "failure");
+  const sha = repair(), its = { what: PAGES, passed: { [first]: ["Web: the real Host"], HERE: ["Web"] }, elsewhere: ["Rust: the tests", "Contracts"] };
+  passedOn("Mac", sha);
+  checkSays(PASSED.replace(RUNS.Linux, PAGES), 0, PUTS_DOWN(its));
+  assert.equal(run("check", "one", "--half", "pages").code, 1);
+  halfOn(sha, REST);
+  halfOn(sha, PAGES, { passed: { [first]: ["Web: the real Host"], [sha]: ["Web"] } });
+  refuses(/"Web: the real Host" passed at .*, but no result there says that it ran/, "merge", "9");
+  // From the other half it is as good as from its own.
+  halfOn(sha, PAGES, { passed: { [first]: ["Web"], [sha]: ["Web: the real Host"] } });
+  halfOn(sha, REST, { passed: { [first]: ["Contracts"], [sha]: ["Rust: the tests"] } });
+  works("merge", "9");
+});
+
+test("a half that ends without a result says so, and still names what it had said before", linuxOnly, () => {
+  const sha = train();
+  halfOn(sha, PAGES);
+  const before = hub().statuses[0].target_url;
+  checkSays(PASSED, 0, `${PUTS_DOWN()}
+touch new-file`);
+  assert.notEqual(run("check", "one", "--half", "pages").code, 0);
+  const { context, state, target_url } = hub().statuses[0];
+  assert.deepEqual([context, state, target_url], [`join/Linux: ${PAGES}`, "error", before]);
+});
+
+test("a joint commit that passed in two halves is good as next before GitHub has looked at it again", () => {
+  const first = git("rev-parse", "origin/next"), sha = train();
+  passedOn("Mac", sha);
+  for (const runs of [REST, PAGES]) halfOn(sha, runs);
+  linuxSays(first, "failure", "Red, and real: Web");
+  git("checkout", "--quiet", "--detach", first);
+  git("merge", "--quiet", "--no-ff", "-m", "Merge the repair", sha);
+  git("push", "--quiet", "origin", "HEAD:next");
+  linuxSays(git("rev-parse", "HEAD"), "pending", "The check runs, or waits in the lane.");
+  works("merge", "9");
 });
 
 test("a check knows the tests with an open issue, and without an answer no test may fail by chance", () => {

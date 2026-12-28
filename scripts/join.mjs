@@ -239,35 +239,45 @@ function resultOn(commit, computer, statuses = nowOn(commit)) {
   const [, comment, check] = /(?:#commitcomment-(\d+)|\/runs\/(\d+))$/.exec(status?.target_url ?? "") ?? [];
   if (!comment && !check) return { status };
   const its = JSON.parse(again(() => gh("api", comment ? `repos/{owner}/{repo}/comments/${comment}` : `repos/{owner}/{repo}/check-runs/${check}`)));
+  // GitHub's time, because two computers can disagree about it.
+  const came = its.created_at ?? its.completed_at;
   const body = (comment ? its.body : its.output?.text) ?? "", said = body.replace(HIDDEN(), "");
   try {
     const result = JSON.parse(HIDDEN().exec(body)[1]);
     const isWhole = result.commit === commit && result.what === computer.runs && [result.passed, result.failed, result.notRun, ...(Object.values(HALVES).includes(computer) ? [result.elsewhere] : [])].every(Boolean);
-    return { status, said, result: isWhole ? result : undefined };
+    return { status, came, said, result: isWhole ? result : undefined };
   } catch {
-    return { status, said };
+    return { status, came, said };
   }
 }
 
 /**
  * What a computer says of a commit. For the whole that is what one computer or two halves say, whichever came last. Of two
  * halves `state` is only a success if both passed and together name every step that either of them knows.
+ *
+ * A half counts by the time of its result. Its status can be newer, because one that begins again or is lost still names
+ * the result before. Otherwise a half from before the whole could hide what the whole found after it. And whatever counts,
+ * all that ever failed here stays in `seen`, or a test could fail by chance twice.
  */
 function saidOf(commit, computer) {
   const statuses = nowOn(commit), one = resultOn(commit, computer, statuses);
   if (computer !== COMPUTERS.linux) return one;
-  // A half from before the whole counts as none. Otherwise it could hide that the whole failed after it.
-  const isNew = ({ status }) => status && !(one.status && status.updated_at <= one.status.updated_at);
-  const halves = Object.values(HALVES).map(its => ({ runs: its.runs, ...[resultOn(commit, its, statuses)].find(isNew) }));
-  if (!halves.some(one => one.status)) return one;
-  const results = halves.map(one => one.result).filter(Boolean), all = what => results.flatMap(what);
+  const [since, wrote] = [one.status?.updated_at ?? "", one.came ?? one.status?.updated_at ?? ""], both = Object.values(HALVES).map(its => ({ runs: its.runs, ...resultOn(commit, its, statuses) }));
+  const seen = [one, ...both].flatMap(({ result }) => failedIn(result)), whole = one.result && { ...one.result, seen };
+  const halves = both.map(({ runs, status, came, result }) => {
+    const isNew = came > wrote;
+    return { runs, isNew, result: isNew ? result : undefined, status: status?.updated_at > since && (isNew || status.state !== "success") ? status : undefined };
+  });
+  if (!halves.some(half => half.status)) return { ...one, result: whole };
+  const results = halves.map(half => half.result).filter(Boolean), all = what => results.flatMap(what);
   const passed = {};
   for (const [at, names] of all(one => Object.entries(one.passed))) passed[at] = [...new Set([...passed[at] ?? [], ...names])];
   const failed = Object.assign({}, ...all(one => one.failed)), notRun = all(one => one.notRun), known = new Set([...Object.values(passed).flat(), ...Object.keys(failed), ...notRun]);
   // What each leaves to the other has to be there. A step that is in neither half would be missing without a word.
   const lost = [...new Set(all(one => one.elsewhere))].filter(name => !known.has(name));
-  const result = results.length === 0 ? undefined : { commit, what: computer.runs, passed, failed, notRun: [...notRun, ...lost], elsewhere: [], seen: all(one => one.seen ?? []), again: all(one => one.again ?? []) };
-  const states = halves.map(one => one.status?.state), isWhole = results.length === halves.length && lost.length === 0 && isComplete(result);
+  // While no half has ended, the whole before them still says what failed and what a check can go on from.
+  const result = results.length === 0 ? whole : { commit, what: computer.runs, passed, failed, notRun: [...notRun, ...lost], elsewhere: [], seen, again: all(one => one.again ?? []) };
+  const states = halves.map(half => half.status?.state), isWhole = results.length === halves.length && lost.length === 0 && isComplete(result);
   const state = states.includes("failure") ? "failure" : states.includes("error") ? "error" : !states.every(one => one === "success") ? "pending" : isWhole ? "success" : "failure";
   const says = halves.map(({ runs, status }) => `${runs}: ${status?.description ?? "no result yet"}`).join(". ");
   return { status: { state, description: lost.length > 0 && states.every(one => one === "success") ? `In neither half: ${inShort(lost)}` : says }, result, halves };
@@ -329,6 +339,8 @@ function repeatedIn(commit) {
   });
 }
 
+/** What has to be said at the commit if this ends before a result. Otherwise it would look for ever as if it still ran. */
+let withoutResult;
 /** No step of a check ends with this. */
 const CHANGED = 78;
 
@@ -371,7 +383,9 @@ async function check(name, ...given) {
   // What this half said before no longer counts, but it still names what failed there, for whoever reads it meanwhile.
   if (half) {
     const { status } = resultOn(commit, computer);
-    again(() => gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "-f", `context=${statusOf(computer)}`, "-f", "state=pending", "-f", "description=It runs, or waits in the lane", ...(status?.target_url ? ["-f", `target_url=${status.target_url}`] : [])));
+    const put = (state, description) => again(() => gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "-f", `context=${statusOf(computer)}`, "-f", `state=${state}`, "-f", `description=${description}`, ...(status?.target_url ? ["-f", `target_url=${status.target_url}`] : [])));
+    put("pending", "It runs, or waits in the lane");
+    withoutResult = () => put("error", "No result: it ended before it had one");
   }
   // All of it in its turn, because before and after that another check of this branch can use the folder.
   const code = await locked(folder, log, `[ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && `
@@ -424,6 +438,7 @@ async function check(name, ...given) {
     : JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/comments`, "-f", `body=${body}`))).html_url;
   again(() => gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "-f", `context=${statusOf(computer)}`,
     "-f", `state=${good ? "success" : "failure"}`, "-f", `description=${line}`, "-f", `target_url=${url}`));
+  withoutResult = undefined;
   console.log(`Written down: ${url}`);
   if (!good) process.exitCode = 1;
 }
@@ -586,4 +601,5 @@ try {
   const late = error.code === "ETIMEDOUT" ? "It took longer than a minute." : "";
   console.error(error instanceof Refused ? error.message : [error.message, late].filter(Boolean).join("\n"));
   process.exitCode = error instanceof Refused ? error.code : 1;
+  withoutResult?.();
 }

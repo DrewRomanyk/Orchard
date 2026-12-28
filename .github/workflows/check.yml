@@ -46,6 +46,8 @@ jobs:
         run: |
           case $KIND in
             check)
+              # GitHub gives two jobs to whatever begins like a joint change. If its name is none, the first one does all.
+              [ "$PART" = 1 ] || printf %s "$GITHUB_HEAD_REF" | LC_ALL=C grep -qxE 'train/[a-z0-9][a-z0-9-]*' || exit 0
               # The other job of this run may have ended by now, and then this would hide what it said.
               there=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" --jq "[.[] | select(.description // \"\" | startswith(\"$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT, job \"))] | length")
               [ "$there" = 0 ] || exit 0
@@ -82,5 +84,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$(git rev-parse HEAD)" = "$SHA" ] && [ -f scripts/github/checks.mjs ]; then exec mise exec -- node scripts/github/checks.mjs say; fi
+          # If the other job of this run has begun, it says how the check ended.
+          there=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" --jq "[.[] | select(.description // \"\" | startswith(\"$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT, job \"))] | length")
+          [ "$there" = 0 ] || exit 1
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=error -f description='No result: this commit was not there to check. The log says why.'
           exit 1

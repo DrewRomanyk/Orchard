@@ -135,6 +135,8 @@ async function run() {
   const chosen = choose(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")));
   const { branch, train, runs, flags, leaves } = chosen, { SHA: commit } = process.env, target = join(root, "target");
   if (git("rev-parse", "HEAD") !== commit) throw new Error("This copy is not at the commit to check.");
+  // GitHub gives two jobs to whatever begins like a joint change, also if its name is none.
+  if (!train && process.env.PART === "2") return writeFileSync(taken(), JSON.stringify({ commit, its: "nothing" }));
   if (existsSync(target) && Number(execFileSync("du", ["-s", "--block-size=1G", target], { encoding: "utf8" }).split("\t")[0]) > MOST_BUILT) rmSync(target, { recursive: true });
   const own = mkdtempSync(join(tmpdir(), "orchard-from-github-")), log = join(process.env.RUNNER_TEMP, "../last-check.log"), result = join(own, "result.json");
   // Not in the folder that the runner empties at the end, and only ever one.
@@ -195,31 +197,38 @@ function late() {
   }
 }
 
+const both = () => execFileSync(process.execPath, ["scripts/join.mjs", "halves", process.env.SHA], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], timeout: 200_000 });
+
 /** Says how both halves ended. Looks again after that, because the other job may have done the same meanwhile. */
 function sayBoth(title, page) {
-  const both = () => execFileSync(process.execPath, ["scripts/join.mjs", "halves", process.env.SHA], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], timeout: 200_000 });
   for (let now = both(), before; now !== before; [before, now] = [now, both()]) {
     const { state, says } = JSON.parse(now);
     put("Linux", state, state === "success" ? `Passed the whole in two halves, for the joint merge. ${says}` : state === "pending" ? `One half has ended: ${title}` : `One half has no pass. ${says}`, page);
   }
 }
 
+/** A job that never got to its part must not hide how the other one ended. */
+function sayOther(state, title, page) {
+  const now = JSON.parse(both());
+  if (["success", "failure"].includes(now.state)) put("Linux", now.state, `The other job checked it. ${now.says}`, page);
+  else put("Linux", state, title, page);
+}
+
 function say() {
   const { SHA: commit, GITHUB_REPOSITORY: repository, GITHUB_SERVER_URL: server, GITHUB_RUN_ID: id } = process.env;
   const of = path => [existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}].find(one => one.commit === commit);
   const { its } = of(taken()) ?? {}, half = HALVES[its];
-  if (its === "nothing") return console.log("The other job checks the whole, and says how it ended.");
-  const { state, title, text = "", base, again = [] } = of(outcome()) ?? { state: "error", title: `${NONE}: it was stopped or cut before its end` };
+  if (its === "nothing") return console.log("The other job checks all of it, and says how it ended.");
+  const ended = of(outcome()), { state, title, text = "", base, again = [] } = ended ?? { state: "error", title: `${NONE}: it was stopped or cut before its end` };
   const page = `${server}/${repository}/actions/runs/${id}`;
   if (half) {
     // join.mjs writes a half down only with a result. Without one, nothing may stand there as if it still ran. What it
     // names stays: the result before this one, which says what has failed by chance.
-    if (state === "error") {
-      const context = `join/Linux: ${half}`, before = JSON.parse(gh([`repos/${repository}/commits/${commit}/status?per_page=100`])).statuses.find(one => one.context === context);
-      put(context, state, title, before?.target_url);
-    }
+    const context = `join/Linux: ${half}`, now = JSON.parse(gh([`repos/${repository}/commits/${commit}/status?per_page=100`])).statuses.find(one => one.context === context);
+    if (state === "error" || now?.state !== "success" && now?.state !== "failure") put(context, "error", state === "error" ? title : `${NONE}: nobody could write it down`, now?.target_url);
     sayBoth(title, page);
-  } else put("Linux", state, title, page);
+  } else if (!its && !ended && choose(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"))).train) sayOther(state, title, page);
+  else put("Linux", state, title, page);
   // join.mjs reads that, once somebody who may open an issue asks it to.
   if (again.length > 0) execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
     "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/join.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });

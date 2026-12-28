@@ -250,11 +250,34 @@ rmdirSync(path + ".lock");
   assert.equal((await job("say", 2)).code, 1);
   assert.deepEqual([last("join/Linux: the pages").state, last("join/Linux: the pages").target_url, last("Linux").state], ["error", "https://x/#commitcomment-1", "error"]);
 
+  // It has a result, and nobody could write it down.
+  write("statuses.json", JSON.stringify([{ id: 1, context: "join/Linux: the pages", state: "pending", target_url: "https://x/#commitcomment-1" }]));
+  writeFileSync(join(root, "2/temp/outcome.json"), JSON.stringify({ commit: sha, state: "failure", title: "Failed" }));
+  assert.equal((await job("say", 2)).code, 1);
+  assert.deepEqual([last("join/Linux: the pages").state, last("join/Linux: the pages").target_url], ["error", "https://x/#commitcomment-1"]);
+  // One that has a result stays as join.mjs wrote it.
+  write("statuses.json", JSON.stringify([{ id: 1, context: "join/Linux: the pages", state: "failure" }]));
+  await job("say", 2);
+  assert.equal(JSON.parse(read("statuses.json")).filter(one => one.context.startsWith("join/")).length, 1);
+
+  // A job that ended before it had a part hides no end of the other one, and hides no missing one either.
+  for (const name of ["outcome", "taken"]) rmSync(join(root, `2/temp/${name}.json`));
+  for (const [state, says] of [["success", "success"], ["failure", "failure"], ["pending", "error"]]) {
+    both({ state, says: "the whole" });
+    assert.equal((await job("say", 2)).code, 1);
+    assert.equal(last("Linux").state, says);
+  }
+
   // Nobody else came in time, and then this one had nothing to do.
   const word = (part, what) => ({ context: WHO, description: wordFor("7.2", part, what, 99) });
   write("statuses.json", JSON.stringify([word(1, "alone"), word(1, "here")].map((one, at) => ({ id: 2 - at, ...one }))));
   write("asked", "");
   for (const what of ["run", "say"]) assert.equal((await job(what, 2, 2)).code, 0);
+  assert.deepEqual([read("asked"), last("Linux")], ["", undefined]);
+  // A name that begins like a joint change and is none gets two jobs, and one check.
+  write("event.json", JSON.stringify(ofPull("train/a_b")));
+  rmSync(join(root, "2/temp/taken.json"));
+  for (const what of ["run", "say"]) assert.equal((await job(what, 2, 3)).code, 0);
   assert.deepEqual([read("asked"), last("Linux")], ["", undefined]);
 }));
 
@@ -366,16 +389,31 @@ test("a job that has nothing to check says so, and fails if it cannot tell", { s
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8");
   const [, block] = /name: Say what happens\n[\s\S]*?run: \|\n((?: {10}.*\n)+)/.exec(text);
   write("step.sh", block);
-  for (const [kind, there, code, said] of [
+  const RUNS_NOW = /state=pending\n-f\ndescription=The check runs/;
+  for (const [kind, there, code, said, part = 1, ref = ""] of [
+    // GitHub gives two jobs to a name that only begins like a joint change. The second one says nothing.
+    ["check", "0", 0, RUNS_NOW, 2, "train/one-2"], ["check", "0", 0, /^$/, 2, "train/a_b"], ["check", "0", 0, /^$/, 2, "train/a/b"], ["check", "0", 0, /^$/, 2, "Train/a"], ["check", "0", 0, RUNS_NOW, 1, "train/a_b"],
     ["check", "0", 0, /state=pending\n-f\ndescription=The check runs/], ["check", "2", 0, /^$/], ["check", undefined, 1, /^$/], ["draft", "", 0, /state=pending\n-f\ndescription=Not checked, because it is a draft/],
     ["nothing", "0", 0, /state=pending\n-f\ndescription=Not checked\./], ["nothing", "1", 0, /^$/], ["nothing", undefined, 1, /^$/],
   ]) {
     write("said", "");
-    write("bin/gh", `#!/bin/sh\ncase "$2" in */status | */commits/*) ${there === undefined ? "exit 1" : `echo ${there}`} ;; *) printf '%s\\n' "$@" > "${root}/said" ;; esac\n`);
+    write("asked", "");
+    write("bin/gh", `#!/bin/sh\ncase "$2" in */status | */commits/*) printf '%s' "$4" > "${root}/asked"; ${there === undefined ? "exit 1" : `echo ${there}`} ;; *) printf '%s\\n' "$@" > "${root}/said" ;; esac\n`);
     // As GitHub starts it.
-    const { status } = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", join(root, "step.sh")], { env: { ...env, KIND: kind, SHA: "a", GITHUB_REPOSITORY: "a/b", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "1" } });
+    const { status } = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", join(root, "step.sh")], { env: { ...env, KIND: kind, SHA: "a", GITHUB_REPOSITORY: "a/b", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "1", PART: String(part), GITHUB_HEAD_REF: ref } });
     assert.equal(status, code, `${kind} ${there}`);
     assert.match(read("said"), said);
+    // Only what this very try of this run has written.
+    if (kind === "check" && read("asked")) assert.equal(read("asked"), '[.[] | select(.description // "" | startswith("7.1, job "))] | length');
+  }
+  // Where the commit never came, the job says so, but not over what the other job of this run says.
+  write("step.sh", /name: Result\n[\s\S]*?run: \|\n((?: {10}.*\n)+)/.exec(text)[1]);
+  for (const [there, said] of [["0", /state=error/], ["2", /^$/], [undefined, /^$/]]) {
+    write("said", "");
+    write("bin/gh", `#!/bin/sh\ncase "$2" in */commits/*) ${there === undefined ? "exit 1" : `echo ${there}`} ;; *) printf '%s\\n' "$@" > "${root}/said" ;; esac\n`);
+    const { status } = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", join(root, "step.sh")], { cwd: root, env: { ...env, SHA: "a", GITHUB_REPOSITORY: "a/b", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "1" }, stdio: "ignore" });
+    assert.notEqual(status, 0);
+    assert.match(read("said"), said, String(there));
   }
 }));
 

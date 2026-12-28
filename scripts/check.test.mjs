@@ -299,7 +299,11 @@ test("a half goes on from the result of both, and only with its own", () => {
   }
 });
 test("a half is only ever one of the whole", () => {
-  for (const wrong of [["--half", "rest"], ["--browser", "--half", "left"], ["--browser", "--quick", "HEAD", "--half", "pages"]]) assert.equal(list("linux", ...wrong).status, 2, wrong.join(" "));
+  for (const wrong of [["--half", "rest"], ["--browser", "--half", "left"], ["--browser", "--quick", "HEAD", "--half", "pages"]]) {
+    const { status, stderr } = list("linux", ...wrong);
+    assert.equal(status, 2, wrong.join(" "));
+    assert.match(stderr, /^Usage: /);
+  }
 });
 
 test("each step with page tests has a folder of its own, or the next one takes away what the last one says about its failures", () => {
@@ -437,6 +441,13 @@ test("in the lane the tries have the processors of their side, and as many copie
   const { began } = failsOnce({ rust: [[HELD, "it_breaks"]], more: LANE, tries: [0, 6], rustTries: [0, 8] });
   assert.match(began.find(line => line.includes("--grep")), /^taskset -c 0-5 pnpm .* --repeat-each 6 --workers 6 /);
   assert.match(began.find(line => line.includes("--limit")), /^taskset -c 6-13 \S+ scripts\/rust-tests\.mjs --at-once 8 --times 8 --limit \d+ --write \S+ --only journeys\/answer-once\.rs it_breaks -- --workspace --all-features/);
+});
+
+test("a half tries a page test again with as many copies as it plays tests at once", () => {
+  const { began, said } = failsOnce({ flags: ["--joint", "--half", "pages"], more: { PROCESSORS: "16" }, tries: [0, 12] });
+  assert.match(began.find(line => line.includes("test:browser")), / --workers 12 /);
+  assert.match(began.find(line => line.includes("--grep")), / --repeat-each 12 --workers 12 /);
+  assert.match(said, /^The verdict: passed, with 1 test that failed once$/m);
 });
 
 test("in the lane a page test against a real Host is tried again on the side that it ran on", () => {
