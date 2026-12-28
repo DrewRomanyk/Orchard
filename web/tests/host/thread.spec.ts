@@ -1,3 +1,4 @@
+// Guards rights, tap: who may start in a thread, and a thread that becomes a task
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";

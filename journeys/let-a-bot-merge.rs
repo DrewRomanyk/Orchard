@@ -1,3 +1,4 @@
+// Guards rights: who may ask a bot to merge
 //! In some repositories nobody merges but a bot. The demo has one, with the real program for
 //! pull requests and a stand-in for GitHub. The owner only adds the pull requests to a task.
 

@@ -1,3 +1,4 @@
+// Guards tap: one tap accepts the list that was read
 import type { Locator, Page } from "@playwright/test";
 import { audit, expect, needsYou, sidebar, test, type Orchard, takes, chosen, picker } from "./orchard.ts";
 

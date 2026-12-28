@@ -1,3 +1,4 @@
+// Guards room: a hostile program of a kind gets nothing and ends
 //! Real programs, most of them hostile.
 #![cfg(unix)]
 #![cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]

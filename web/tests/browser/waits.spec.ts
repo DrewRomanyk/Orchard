@@ -1,3 +1,4 @@
+// Guards tap: what a change of the waits starts and ends stands there first
 import type { Locator, Page } from "@playwright/test";
 import type { Task, Wait } from "../../src/api/types.ts";
 import { about, audit, choices, dock, doing, expect, more, type Orchard, takes, tapRow, test } from "./orchard.ts";

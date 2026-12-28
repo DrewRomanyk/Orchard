@@ -1,3 +1,4 @@
+// Guards rights: a draft never gives back a network that somebody took away
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";

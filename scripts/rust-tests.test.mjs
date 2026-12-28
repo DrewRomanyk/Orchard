@@ -1,3 +1,4 @@
+// Guards rights: a test that did not run or hangs never passes
 // node --test scripts/rust-tests.test.mjs
 // What rust-tests.mjs does with programs that speak like tests of Rust, and a stand-in for cargo.
 import assert from "node:assert/strict";

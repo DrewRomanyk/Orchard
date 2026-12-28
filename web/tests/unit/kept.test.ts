@@ -1,3 +1,4 @@
+// Guards rights: somebody else reads nothing of what was kept
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { keptIn } from "../../src/api/kept.ts";

@@ -1,3 +1,4 @@
+// Guards tap: only the newest changes have the button that accepts
 import type { Page } from "@playwright/test";
 import type { LogLine, Phase } from "../../src/api/types.ts";
 import { audit, beside, dock, doing, expect, made, more, type Orchard, part, standing, step, styled, takes, tapRow, test } from "./orchard.ts";

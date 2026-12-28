@@ -1,3 +1,4 @@
+// Guards rights, tap: one tap accepts exactly the list that was on screen
 //! The Lead proposes a list of new tasks, and the owner accepts exactly that list, without what they
 //! leave out, or nothing. The contract is in `contracts/proposal`. The Host and the Lead are stand-ins.
 

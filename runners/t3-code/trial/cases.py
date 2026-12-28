@@ -1,3 +1,4 @@
+# Guards data: a run that was cut off starts once and ends for sure
 """What the contract's cases cannot know about T3 Code. Each call is a process of its own, as in
 Orchard, and T3 Code really ends and starts again.
 

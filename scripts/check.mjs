@@ -174,7 +174,7 @@ const isBrief = true;
 step("Repository", [process.execPath, "scripts/check-repo.mjs"], { isBrief });
 step("Format", ["cargo", "fmt", "--all", "--", "--check"], { isBrief });
 if (flags.quick && !files.some(file => file.startsWith("scripts/"))) leftOut.push("The tests of the scripts that choose what runs");
-else step("Script: choice", [process.execPath, "--test", "scripts/budget.test.mjs", "scripts/first-wrong.test.mjs", "scripts/nearest.test.mjs", "scripts/on-a-mac.test.mjs", "scripts/repeat.test.mjs", "scripts/quick.test.mjs", "scripts/strict.test.mjs", "scripts/chance.test.mjs", "scripts/check.test.mjs"]);
+else step("Script: choice", [process.execPath, "--test", "scripts/budget.test.mjs", "scripts/first-wrong.test.mjs", "scripts/nearest.test.mjs", "scripts/on-a-mac.test.mjs", "scripts/repeat.test.mjs", "scripts/quick.test.mjs", "scripts/strict.test.mjs", "scripts/guards.test.mjs", "scripts/chance.test.mjs", "scripts/check.test.mjs"]);
 
 // With half as many again it took 226 s and not 243 s on 16 cores, but some tests then came too late.
 const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : isSplit ? countOf(othersOn) : long ? availableParallelism() : 9;
@@ -220,7 +220,7 @@ if (flags.quick) {
   if (need.unknown.length > 0) step("Rust: lint of libraries and programs", everyCrate);
   for (const { name, command } of lint) if (name !== "Types: libraries and programs" || need.unknown.length === 0) step(name.replace("Types:", "Rust: lint of"), command);
   const testPrograms = allPrograms.filter(one => one.kind === "test").map(one => one.target);
-  const guards = [...new Set([...guardsOf(files, file => needOf([file]).unknown.length > 0, testPrograms), ...guardsOfAreas(guarded).filter(name => testPrograms.includes(name))])];
+  const guards = [...new Set([...guardsOf(files, file => needOf([file]).unknown.length > 0, testPrograms), ...guardsOfAreas(cwd, guarded).filter(name => testPrograms.includes(name))])];
   const guarding = allPrograms.filter(one => one.kind === "test" && guards.includes(one.target)), sourcesOf = names => names.map(name => guarding.find(one => one.target === name).source);
   // A program can have several of these ranks, and each of its tests counts by the first.
   const wants = [...changedOfRust().map(({ what }) => ({ what, rank: CHANGED })),
@@ -329,7 +329,7 @@ function quickBrowser() {
   const isWholePage = EVERY_SPEC.every(name => need.browser.includes(name));
   const guards = [...(isWholePage ? GUARDS_OF_PAGE : []), ...(need.browser.includes("artifacts") ? ["artifacts"] : [])].map(name => `tests/browser/${name}.spec.ts`);
   const others = [...new Set(guards)].filter(file => !own.includes(file));
-  const host = files.some(file => /^web\/(tests\/host\/.*(?<!\.spec)|playwright(\.host)?\.config)\.ts$/.test(file)) ? [""] : [...new Set([...testsOfHost(files), ...hostTestsOfAreas(guarded)])].filter(now).map(file => ` ${file.slice("web/".length)}`);
+  const host = files.some(file => /^web\/(tests\/host\/.*(?<!\.spec)|playwright(\.host)?\.config)\.ts$/.test(file)) ? [""] : [...new Set([...testsOfHost(files), ...hostTestsOfAreas(cwd, guarded)])].filter(now).map(file => ` ${file.slice("web/".length)}`);
   const left = EVERY_SPEC.filter(name => !["host", "panel"].includes(name) && ![...own, ...others].includes(`tests/browser/${name}.spec.ts`));
   leftOut.push(`Page tests in ${left.length} files: ${left.join(", ")}`);
   const isOnPhone = guarded.includes("rights");

@@ -1,3 +1,4 @@
+// Guards rights: what a kind may say and do
 //! The example of the contract, and what a kind must not say.
 #![cfg(unix)]
 

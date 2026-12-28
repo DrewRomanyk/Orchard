@@ -1,3 +1,4 @@
+// Guards data: words that were taken back reach nobody, and none arrive twice
 //! What becomes of the owner's words to an agent, and until when they can change them or take them
 //! back: in a thread, with a project's Lead and with whoever works on a task. Each case runs over real
 //! connections to one SQLite file. The Host and its agents are stand-ins.

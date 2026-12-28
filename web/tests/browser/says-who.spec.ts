@@ -1,3 +1,4 @@
+// Guards nothing
 import type { Orchard } from "./orchard.ts";
 import { audit, dock, doing, expect, standing, step, test } from "./orchard.ts";
 

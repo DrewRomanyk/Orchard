@@ -1,3 +1,4 @@
+// Guards rights, tap: a tap starts what it approved and nothing more
 //! One yes is enough. The owner approves a design and its phases start, one after the other. They answer
 //! a question or send a result back, and the same phase goes on. They accept the last result, and its
 //! pull request opens. Nobody taps a second time, and nothing happens twice.

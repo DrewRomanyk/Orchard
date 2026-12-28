@@ -1,3 +1,4 @@
+// Guards rights: an account that is paid by use starts only after a yes
 import type { Account, LeftOf } from "../../src/api/types.ts";
 import { audit, dock, expect, test, takes } from "./orchard.ts";
 import { CANNOT } from "../../mock/fates.ts";

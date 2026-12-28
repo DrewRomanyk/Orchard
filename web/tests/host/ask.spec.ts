@@ -1,3 +1,4 @@
+// Guards tap: a prompt starts the Lead that the page names
 import { sidebar, tapRow, takes } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 

@@ -1,3 +1,4 @@
+// Guards rights: a check is green only if what it has to run did pass
 // node --test scripts/check.test.mjs
 // What check.mjs would run on each system, and what it makes of how its steps end. It really runs nothing here.
 import assert from "node:assert/strict";

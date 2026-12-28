@@ -1,3 +1,4 @@
+// Guards tap: a tap at the place of Send never lands on Stop
 import type { Page } from "@playwright/test";
 import { audit, expect, more, test, type Orchard } from "./orchard.ts";
 

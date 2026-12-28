@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { wrongGuards } from "./guards.mjs";
 import { markedPrograms, needsAMac, taggedRuns, wrongMarks } from "./on-a-mac.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
@@ -235,6 +236,11 @@ function checkMarks() {
   assert.deepEqual(why("Cargo.lock"), ["Cargo.lock"]);
 }
 
+function checkGuards() {
+  const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").filter(file => file && existsSync(file));
+  assert.deepEqual(wrongGuards(process.cwd(), files), [], "scripts/guards.mjs says how a file of tests names what it guards");
+}
+
 // Whatever changed has to be seen, or the choice above is about too little.
 function checkChanged() {
   const folder = mkdtempSync(join(tmpdir(), "orchard-changed-"));
@@ -287,6 +293,7 @@ checkNumber();
 checkChoice();
 checkChanged();
 checkMarks();
+checkGuards();
 checkCommands();
 checkBoundaries();
 checkDocs();

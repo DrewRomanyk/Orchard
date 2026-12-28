@@ -1,3 +1,4 @@
+// Guards tap, leaves: an action outside needs a tap on what was shown
 import type { Locator, Page } from "@playwright/test";
 import { audit, beside, doing as besideTask, expect, more, part, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";

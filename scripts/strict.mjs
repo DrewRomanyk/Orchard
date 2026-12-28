@@ -5,22 +5,23 @@
 // text of a pull request or in a review adds an area, and nothing takes one away. In crates/ a file that stands in neither
 // list counts as all of them.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { AREA_OF, guardsIn, hasTests, markedFor, whatGuards } from "./guards.mjs";
 import { GUARDS } from "./quick.mjs";
 
 export const AREAS = ["data", "rights", "start"];
-/** Of quick.mjs, what guards an area. Of the slow ones each has those that found something of it. */
+/** What guards an area without a mark for it, by quick.mjs: the word `rights` is also about who may start something. */
 const ITS = {
-  data: { groups: ["data"], slow: ["seven-steps", "wait-for-others"], host: [] },
-  rights: { groups: ["rights"], slow: ["let-a-bot-merge", "open-as-an-artifact", "seven-steps", "what-is-told"], host: ["proof", "stranger"] },
+  data: { groups: ["data"], slow: [], host: [] },
+  rights: { groups: ["rights"], slow: [], host: [] },
   start: { groups: ["start", "room", "plugins"], slow: ["build-on-others", "seven-steps", "wait-for-others"], host: ["one-tap", "tries"] },
 };
-/** The programs of Rust tests that guard these areas, the slow ones too. */
-export const guardsOfAreas = areas => [...new Set(areas.flatMap(one => [...ITS[one].groups.flatMap(group => GUARDS[group]), ...ITS[one].slow]))].sort();
-
+const filesIn = root => execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z", "journeys", "crates", "web/tests/host"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(file => file && existsSync(join(root, file)));
+/** The programs of Rust tests that guard these areas, the slow ones too: those that say so, see guards.mjs, and those above. */
+export const guardsOfAreas = (root, areas) => [...new Set([...areas.flatMap(one => [...ITS[one].groups.flatMap(group => GUARDS[group]), ...ITS[one].slow]), ...markedFor(root, filesIn(root), areas).programs])].sort();
 /** The same against a real Host. */
-export const hostTestsOfAreas = areas => areas.flatMap(one => ITS[one].host).map(name => `web/tests/host/${name}.spec.ts`);
+export const hostTestsOfAreas = (root, areas) => [...new Set([...areas.flatMap(one => ITS[one].host).map(name => `web/tests/host/${name}.spec.ts`), ...markedFor(root, filesIn(root), areas).host])].sort();
 
 const core = names => new RegExp(`^crates/core/src/(${names})(\\.rs|/)`), store = names => new RegExp(`^crates/store/src/(${names})(\\.rs$|/)`), host = names => new RegExp(`^crates/host/src/(${names})(\\.rs|/)`);
 const DECIDES = [
@@ -32,7 +33,7 @@ const DECIDES = [
     // All buttons that say yes come from the first, and the second holds a tap back while what it is about moves.
     /^web\/src\/ui\/(parts\.tsx|moved\.ts)$/,
     // What decides that a change may merge.
-    /^\.github\/workflows\/|^scripts\/(merge|strict)\.mjs$/],
+    /^\.github\/workflows\/|^scripts\/(guards|merge|strict)\.mjs$/],
   ["start", core("beforehand|lead|room|run_for|same_agent|tries|wait"),
     store("beforehand|begin|leads|pauses|plugins|runs|tries|waits|workers"),
     host("by_use|worker|orchard/(attached|beforehand|begin|first|held_room|lead|plugins|rooms|runs|through|worker)"),
@@ -48,7 +49,7 @@ const DECIDES_NOTHING = [
     "reading|repair|review_text|reviews|sending|show|threads|tool_logs|trials|unsaved|upstream"].join("|")})`),
 ];
 
-const areasOfFile = file => DECIDES.filter(([, ...patterns]) => patterns.some(one => one.test(file))).map(([area]) => area);
+export const areasOfFile = file => DECIDES.filter(([, ...patterns]) => patterns.some(one => one.test(file))).map(([area]) => area);
 
 /** The functions with these names in a file, or those that hold such a word. Of these files nothing else decides, and most of their changes are about something else. */
 const PARTS = [
@@ -69,7 +70,7 @@ function withoutNew(file, before, now) {
   return now.replaceAll(ITEMS, (all, _, name) => known.has(name) || /^crates\/store\//.test(file) && WRITES.test(all.slice(all.indexOf("{"))) ? all : "");
 }
 
-/** What of a file decides something. Two versions with the same are no change of it. The names it uses, comments and its own tests are none of that: `testsGone` counts what is missing of those. */
+/** What of a file decides something. Two versions with the same are no change of it. The names it uses, comments and its own tests are none of that: `lostIn` says what is missing of those. */
 function decisive(file, text) {
   const [, parts] = PARTS.find(([pattern]) => pattern.test(file)) ?? [];
   const its = /\/tests\.rs$/.test(file) ? "" : parts ? [...text.matchAll(FUNCTIONS)].filter(([all, , name]) => parts.names?.includes(name) || parts.word?.test(all)).map(([all]) => all).join("\n") : file.endsWith(".rs") ? text.replaceAll(/^#\[cfg\(test\)\]\nmod \w+ \{\n[^]*?^\}/gm, "") : text;
@@ -82,17 +83,23 @@ function decisive(file, text) {
   return own.split("\n").map(line => line.trim()).filter(line => line && !(file.endsWith(".sql") ? /^--/ : /^\/\/|^#\[(derive|must_use|allow|expect)\b/).test(line)).join("\n");
 }
 
-/** Of a file with tests, the areas that it guards. */
-function guardedBy(file) {
-  if (/^web\/tests\/panel\/.*\.ts$|^scripts\/(merge|strict)\.test\.mjs$/.test(file)) return ["rights"];
-  if (/^crates\/[^/]+\/src\//.test(file)) return areasOfFile(file.replace(/\/tests\.rs$/, ".rs"));
-  const [, program] = /^(?:journeys|crates\/[^/]+\/tests)\/([\w-]+)\.rs$/.exec(file) ?? [];
-  return AREAS.filter(one => hostTestsOfAreas([one]).includes(file) || program && guardsOfAreas([one]).includes(program));
-}
 /** The lines that begin a test, and those that keep one from running. */
 const TEST = /^#\[(\w+::)?test\b|^(test|it)\(/, LEFT_OUT = /^#\[(ignore|cfg_attr\b.*\bignore)|\b(test|it|describe)\.(skip|fixme|only|todo)\(|\b(skip|todo): /;
 
-/** Each file that differs between two commits, with whether that is more than comments and names, and how many tests it has less. Without `to` it is what stands in the folder. */
+/** The areas that lost a test or a mark in this file. Whether a test that is still there asks for less nobody can tell by its lines, so each reviewer has to say that. */
+function lostIn(file, before, now) {
+  const [tests, leftOut] = [TEST, LEFT_OUT].map(pattern => [before, now].map(text => text.split("\n").filter(line => pattern.test(line.trim())).length));
+  const isGone = tests[0] > tests[1] || leftOut[1] > leftOut[0];
+  if (/^crates\/[^/]+\/src\//.test(file)) return isGone ? areasOfFile(file.replace(/\/tests\.rs$/, ".rs")) : [];
+  if (!hasTests(file, before)) return [];
+  const [old, its] = [before, now].map(text => guardsIn(file, text)), count = (some, word) => some.tests.filter(one => one.words.includes(word)).length;
+  // One that said nothing yet counts as all, and whoever says now what it guards takes nothing away but with "nothing".
+  const words = isGone || !old.all && its.all?.words.length === 0 ? whatGuards(file, before)?.words ?? [] : [...old.all?.words ?? [], ...old.tests.flatMap(one => one.words)]
+    .filter(word => its.all && !its.all.words.includes(word) && (old.all?.words.includes(word) || count(its, word) < count(old, word)));
+  return AREAS.filter(area => words.some(word => AREA_OF[word] === area));
+}
+
+/** Each file that differs between two commits, with whether that is more than comments and names, and the areas that lost a test. Without `to` it is what stands in the folder. */
 export function changesOf(folder, from, to) {
   const git = (...args) => execFileSync("git", args, { cwd: folder, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
   const at = (commit, file) => {
@@ -104,21 +111,19 @@ export function changesOf(folder, from, to) {
   };
   const files = [...git("diff", "--no-renames", "--name-only", "-z", from, ...(to ? [to] : [])).split("\0"), ...(to ? [] : git("ls-files", "--others", "--exclude-standard", "-z").split("\0"))].filter(Boolean);
   return files.map((file) => {
-    const [before, now] = [at(from, file), at(to, file)], lines = [before, now].map(text => text.split("\n").map(line => line.trim()));
-    const [tests, leftOut] = [TEST, LEFT_OUT].map(pattern => lines.map(its => its.filter(line => pattern.test(line)).length));
+    const before = at(from, file), now = at(to, file);
     // Without a word of difference it is something else, such as the right to run it.
-    return { file, decides: before === now || decisive(file, before) !== decisive(file, withoutNew(file, before, now)), testsGone: Math.max(tests[0] - tests[1], leftOut[1] - leftOut[0], 0) };
+    return { file, decides: before === now || decisive(file, before) !== decisive(file, withoutNew(file, before, now)), lost: lostIn(file, before, now) };
   });
 }
 
 /** What makes a change strict: each area with the files that do. */
 export function whyStrict(changes) {
   const why = Object.fromEntries(AREAS.map(one => [one, []]));
-  for (const { file, decides, testsGone } of changes.filter(({ file }) => !file.endsWith(".md"))) {
+  for (const { file, decides, lost } of changes.filter(({ file }) => !file.endsWith(".md"))) {
     const its = decides ? areasOfFile(file) : [];
     if (decides && /^crates\//.test(file) && its.length === 0 && !DECIDES_NOTHING.some(one => one.test(file))) its.push(...AREAS);
-    // Whether a test that is still there asks for less nobody can tell by its lines, so each reviewer has to say that.
-    if (testsGone > 0) its.push(...guardedBy(file));
+    its.push(...lost);
     for (const one of new Set(its)) why[one].push(file);
   }
   return why;

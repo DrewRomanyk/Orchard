@@ -1,3 +1,4 @@
+// Guards rights, data: a wait never lets a step start too early
 //! What a step waits for is kept, said once, and never lets it start too early. Each case runs over
 //! real connections to one SQLite file. The repository, the flag service and workers are stand-ins.
 

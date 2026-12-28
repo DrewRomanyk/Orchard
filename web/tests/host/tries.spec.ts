@@ -1,3 +1,4 @@
+// Guards rights: how often a failed check starts a run again
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";

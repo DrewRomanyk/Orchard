@@ -1,3 +1,4 @@
+// Guards rights, data: an ended session, and a lost answer that happened once
 import type { Page } from "@playwright/test";
 import { sidebar, takes } from "../browser/orchard.ts";
 import { expect, type Orchard, test } from "./orchard.ts";

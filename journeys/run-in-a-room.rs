@@ -1,3 +1,4 @@
+// Guards room: a plugin's agent works in a closed room
 //! A plugin whose agent works in a closed room: the owner starts a phase on it, Orchard builds the
 //! room and starts the plugin's program in there, the agent works through Orchard's tools, and the
 //! place of the run is free only once its room has ended.

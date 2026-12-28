@@ -1,3 +1,4 @@
+// Guards rights, leaves: an agent only asks, and the owner says what is sent
 //! An agent asks for a pull request, and the owner sends it, changes it or says no. If they gave the right
 //! for it, Orchard opens it once, and everything that they did not say yes to waits for them. A folder
 //! stands in for GitHub.

@@ -1,3 +1,4 @@
+// Guards tap: what is left out of a list and what the tap accepts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askingAbout, leftOut } from "../../src/screens/suggested.ts";

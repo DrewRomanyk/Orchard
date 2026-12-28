@@ -1,3 +1,4 @@
+// Guards rights: which tools can read, and how one ends that
 import { connected } from "../../mock/story.ts";
 import { audit, expect, test } from "./orchard.ts";
 

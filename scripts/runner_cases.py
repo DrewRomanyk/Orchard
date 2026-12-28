@@ -1,3 +1,4 @@
+# Guards data, room: a plugin loses no run, and no program outlives it
 """What every runner has to pass, whatever is behind it.
 
 check-contracts.py runs these against the fake in contracts/runner/fake. For another runner, set

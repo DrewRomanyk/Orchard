@@ -1,3 +1,4 @@
+// Guards tap: a row of a menu takes no tap that was meant for another one
 import { audit, choices, dock, doing, expect, more, test } from "./orchard.ts";
 import type { Locator, Page } from "@playwright/test";
 

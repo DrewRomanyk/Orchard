@@ -1,3 +1,4 @@
+// Guards tap: asking the Lead about a question is one tap and one request
 import { audit, expect, test, type Orchard } from "./orchard.ts";
 
 function pending({ mock }: Orchard) {

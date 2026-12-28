@@ -1,3 +1,4 @@
+// Guards nothing
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { lastToChange, triesSay } from "../../src/ui/words.ts";
