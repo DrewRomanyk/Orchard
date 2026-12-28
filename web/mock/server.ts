@@ -613,19 +613,21 @@ export class Mock {
     if (phaseDetails.some(({ delivery }) => delivery?.state === "failed") || wish?.state === "asks") return undefined;
     if (sent) {
       const newest = sent.resultId === this.#delivered(task);
-      if (sent.state !== "opened") return sent.state === "half" && sent.letBe ? rests : undefined;
+      if (sent.state !== "opened" && !(sent.state === "half" && sent.letBe)) return undefined;
       if (sent.stands === "open") return newest ? undefined : opens("What you accepted last is not in its pull request yet.");
-      if (newest && sent.stands === "merged" && sent.changed && !this.#saidNotMerged(task)) {
-        return { section: "needs_you", kind: "to_settle", detail: `#${sent.number} was merged at GitHub, but Orchard does not find this work in ${sent.base}. Say whether it is in.` };
+      if (newest && sent.stands === "merged" && !this.#saidNotMerged(task)) {
+        return !this.looked ? undefined : { section: "needs_you", kind: "to_settle", detail: `#${sent.number} was merged at GitHub, but Orchard does not find this work in ${sent.base}. Say whether it is in.` };
       }
-      if (newest) return rests;
     }
     const isOpen = ({ id, kindId, fields, links }: Pick<T.Artifact, "id" | "kindId" | "fields" | "links">) => kindId === "orchard/pull-request" && id !== sent?.artifactId
       && fields.some(({ name, value }) => name === "state" && value === "open") && links.some(({ taskId, confirmed }) => taskId === task.id && confirmed);
     if ([...this.artifacts.all.values()].some(isOpen)) return undefined;
+    if (sent && (sent.state === "half" || sent.resultId === this.#delivered(task))) return rests;
     return saidNo || !this.project(task.projectId).upstream ? rests : opens(`It is accepted${withoutOf(phaseDetails)}. Its pull request waits for you to open it.`);
   }
 
+  /** Whether Orchard looked for the work in the base branch since GitHub said that it is merged. */
+  looked = true;
   #saidNotMerged = (task: T.Task) => task.plan.words.findLast(({ by, point, resultId }) => by === "owner" && point === "merged" && resultId === this.#delivered(task))?.reached === false;
 
   /** As `needs` in the Host's `show.rs`: what a paused project would ask is only counted. */

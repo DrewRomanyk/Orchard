@@ -34,7 +34,7 @@ export function Sent({ at, view, looking, look }: {
   );
 }
 
-/** Nobody but the owner can say whether the work came in with a merge that has something else in it. */
+/** GitHub calls it merged and Orchard does not find it, so nobody but the owner can say whether it is in. */
 function Settles({ task, next }: { task: Task; next: ReactNode }) {
   const [asking, ask] = useState(false);
   return (

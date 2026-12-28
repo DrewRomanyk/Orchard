@@ -188,6 +188,8 @@ test("a linked pull request goes on only while it is open and the owner knows it
   const pull = mock.artifacts.get("art-pull");
   const link = { ...pull.links[0]!, id: "link-late", taskId: task.id, confirmed: true };
   pull.links.push(link);
+  // Else its news would ask the owner too.
+  pull.news = [];
   const state = pull.fields.find(({ name }) => name === "state")!;
   const now = async () => {
     mock.changed([task.id], [task.projectId]);
@@ -212,10 +214,15 @@ test("a linked pull request goes on only while it is open and the owner knows it
   await expect(filled(page, "Open pull request")).toBeVisible();
 });
 
-test("work that was merged with something else in it asks the owner whether it is in, once", async ({ page, orchard }) => {
+test("work that GitHub calls merged and Orchard does not find asks the owner whether it is in, once", async ({ page, orchard }) => {
   const task = accepted(orchard);
   opened(task);
-  Object.assign(task.pullRequest!, { stands: "merged", changed: true });
+  Object.assign(task.pullRequest!, { stands: "merged" });
+  orchard.mock.looked = false;
+  await orchard.open("needs-you");
+  await expect(listed(page, "Working", task.title)).toHaveCount(1);
+  orchard.mock.looked = true;
+  orchard.mock.changed([task.id], [task.projectId]);
   const says = "#7 was merged at GitHub, but Orchard does not find this work in main. Say whether it is in.";
   await orchard.open("needs-you");
   await expect(listed(page, "Needs you", task.title)).toContainText(says);

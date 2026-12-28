@@ -488,7 +488,7 @@ test("the card says what is true of a pull request once the task went on", async
   // Only an address at the host that it was sent to is a link.
   await expect(part.getByRole("link", { name: "GitHub" })).toHaveCount(0);
   await says("Closed without merging.", () => { one.stands = "closed"; });
-  await says("GitHub says so, but Orchard has not found this work in next yet.", () => { one.stands = "merged"; });
+  await says("GitHub says so, but Orchard has not found this work in next yet.", () => { one.stands = "merged"; mock.looked = false; });
   const word = { point: "merged" as const, resultId: "res-index-r", at: "2026-12-23T11:00:00Z", readAt: "2026-12-23T11:00:00Z", fresh: true, proof: "" };
   await says("Marked as not merged in next.", () => { task.plan.words = [{ ...word, number: 1, by: "owner", reached: false }]; mock.merged(task.id); });
   expect(task.stage).toBe("on_its_way");

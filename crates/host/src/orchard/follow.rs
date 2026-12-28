@@ -27,7 +27,7 @@ const CLOSED: Duration = Duration::from_secs(600);
 #[derive(Clone)]
 pub struct Followed {
     project: String,
-    pub(super) began: Instant,
+    began: Instant,
     failed: u32,
     /// There was no answer at all, so the others would get none either.
     silent: bool,
@@ -174,13 +174,18 @@ impl Orchard {
                 self.everything_changed();
             }
             if let Ok(state) = answer {
-                merged |= matches!(
+                let is_merged = matches!(
                     &state,
                     SendingState::Opened {
                         stood: Stood::Merged,
                         ..
                     }
                 );
+                if is_merged {
+                    let mut merged = lock(&self.merged_since);
+                    merged.entry(one.id.clone()).or_insert_with(Instant::now);
+                }
+                merged |= is_merged;
                 match self.store.stands(SPACE, &one.id, &state).await {
                     Ok(()) => self.changed(),
                     Err(error) => {

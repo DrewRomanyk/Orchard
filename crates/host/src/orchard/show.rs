@@ -2136,7 +2136,8 @@ pub enum AfterYes {
     Adds,
     /// Somebody is at it, here or at GitHub.
     GoesOn,
-    /// GitHub merged it with something else in it, so only the owner can say whether this work is in.
+    /// GitHub says that it is merged and Orchard does not find it, so only the owner can say whether
+    /// this work is in. `base` is the branch, or words for it.
     Settles { number: i64, base: String },
     /// The owner said no to a pull request or that it is not merged, or there is no place for one.
     Rests,
@@ -2185,10 +2186,13 @@ pub fn after_yes(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
     if way.opens_itself {
         return AfterYes::GoesOn;
     }
-    let opens = match way.has_place && !way.said_no {
-        _ if way.has_other => AfterYes::GoesOn,
-        true => AfterYes::Opens,
+    let rests = match way.has_other {
+        true => AfterYes::GoesOn,
         false => AfterYes::Rests,
+    };
+    let opens = match way.has_place && !way.said_no && !way.has_other {
+        true => AfterYes::Opens,
+        false => rests.clone(),
     };
     let Some(sent) = sent else {
         return opens;
@@ -2204,7 +2208,6 @@ pub fn after_yes(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
         SendingState::Opened { .. } if !sent.newest => opens,
         SendingState::Opened {
             stood: Stood::Merged,
-            as_sent: false,
             number,
             ..
         } if !way.not_merged => match way.looked {
@@ -2215,9 +2218,9 @@ pub fn after_yes(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
                 base: sent.base.into(),
             },
         },
-        SendingState::Opened { .. } => AfterYes::Rests,
+        SendingState::Opened { .. } => rests,
         // Before the owner left it as it is, it asks for itself.
-        SendingState::Half { .. } if sent.let_be => AfterYes::Rests,
+        SendingState::Half { .. } if sent.let_be => rests,
         SendingState::Half { .. } => AfterYes::GoesOn,
     }
 }
@@ -2913,6 +2916,15 @@ mod tests {
             base: "main".into(),
         };
         assert_eq!(says(merged(false), false, true), settles);
+        // Somebody took it over in one of their own.
+        let another = Way {
+            has_other: true,
+            ..there
+        };
+        for (state, let_be) in [(opened(Stood::Closed), false), (half(), true)] {
+            let after = says_with(state, let_be, true, another);
+            assert_eq!(after, AfterYes::GoesOn);
+        }
         let not_yet = Way {
             looked: false,
             ..there
@@ -2923,6 +2935,8 @@ mod tests {
         };
         for (as_sent, way, then) in [
             (false, not_yet, AfterYes::GoesOn),
+            (true, not_yet, AfterYes::GoesOn),
+            (true, there, settles),
             (false, said, AfterYes::Rests),
             (true, said, AfterYes::Rests),
         ] {

@@ -641,6 +641,11 @@ impl Earlier<'_> {
     }
 }
 
+fn is_base(project: &ProjectView, branch: &str) -> bool {
+    let theirs = project.upstream.as_ref();
+    project.base == branch || theirs.is_some_and(|one| one.branch == branch)
+}
+
 impl Orchard {
     pub(super) async fn would_send(
         &self,
@@ -1617,11 +1622,15 @@ impl Orchard {
                 not_merged: by_owner.next().is_some_and(|word| !word.reached),
                 looked: last
                     .zip(project)
-                    .is_some_and(|(one, project)| self.looked_since_asked(&one.id, project)),
+                    .is_some_and(|(one, project)| self.was_searched_for(&one.id, project)),
             };
             let last = last.map(|one| show::LastSent {
                 state: &one.state,
-                base: &one.what.base,
+                // It can be another one since, and only that was searched.
+                base: match project {
+                    Some(project) if is_base(project, &one.what.base) => &one.what.base,
+                    _ => "the project's base branch",
+                },
                 newest: one.what.result == result,
                 let_be: one.let_be,
             });
