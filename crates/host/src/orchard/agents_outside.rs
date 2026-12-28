@@ -135,7 +135,15 @@ impl Orchard {
         let mut earlier = whole.actions;
         earlier.retain(|one| linked.iter().any(|link| one.is_for(&link.task)));
         let earlier = earlier.into_iter().take(MOST_EARLIER).map(proposed);
+        let mut contains = self.contained(known, &whole.artifact).await?;
+        contains.retain(|one| linked.iter().any(|link| link.task == one.task_id));
+        let contains = contains.into_iter().map(|one| ContainsChange {
+            task: one.task_id,
+            version: one.version,
+            is: one.is,
+        });
         Ok(ArtifactToRead {
+            contains: contains.collect(),
             artifact: short.id,
             kind: short.kind,
             reading: short.reading,

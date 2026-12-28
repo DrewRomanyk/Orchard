@@ -15,6 +15,8 @@ export interface Row {
   mark?: string;
   /** Without it nobody knows them. */
   efforts?: string[];
+  /** The one that a tap asks for, where the line names it too. Null leaves it to the tool. Absent if the line is any effort of its model. */
+  effort?: string | null;
   /** The tool takes it if nobody asks for one. */
   usual?: true;
   /** Why it cannot be taken now, in a few words. */
@@ -45,9 +47,9 @@ export function favoriteRow({ model }: Favorite, account: Account, offered: Mode
   return row(account, model, { says: modelName(model), model, mark: model, ...(off !== undefined && { off }) });
 }
 
-/** Whether this line is what is chosen. Without a model that is the one that the tool takes by itself. */
-export function isChosen({ account, model, mark, usual }: Row, chosen: Agent | undefined): boolean {
-  if (chosen?.accountId !== account.id) return false;
+/** Whether this line is what is chosen, with its effort if it names one. Without a model that is the one that the tool takes by itself. */
+export function isChosen({ account, model, mark, usual, effort }: Row, chosen: Agent | undefined): boolean {
+  if (chosen?.accountId !== account.id || effort !== undefined && effort !== (chosen.asks?.effort ?? null)) return false;
   const asked = chosen.asks?.model;
   return asked === undefined ? model === undefined || usual === true : asked === model || asked === mark;
 }

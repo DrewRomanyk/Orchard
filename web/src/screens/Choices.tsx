@@ -81,3 +81,26 @@ export function ProjectChoice({ id, describedBy, projects, value, none = "Pick a
     </DropdownMenu>
   );
 }
+
+/** Chooses one initiative of a project, or none, or begins a new one. */
+export function InitiativeChoice({ id, describedBy, initiatives, value, adding = false, disabled = false, onChange, onNew, className }: {
+  id: string; describedBy?: string | undefined; initiatives: { id: string; name: string }[]; value: string | undefined;
+  /** The new one is being made right now. */
+  adding?: boolean; disabled?: boolean; onChange: (id: string | undefined) => void; onNew: () => void; className?: string;
+}) {
+  const now = adding ? "New initiative" : initiatives.find((one) => one.id === value)?.name ?? "No initiative";
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger id={id} aria-describedby={describedBy} disabled={disabled} aria-label={`Initiative: ${plain(now)}`} render={<Button variant="ghost" className={cn("max-w-full min-w-0 shrink text-muted-foreground", className)} />}>
+        <OneLine text={now} /><ChevronDown />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="max-w-[min(24rem,calc(100vw-1rem))]">
+        <DropdownMenuRadioGroup value={adding ? "+" : value ?? null} onValueChange={(next: string | null) => onChange(next ?? undefined)}>
+          <DropdownMenuRadioItem value={null}>No initiative</DropdownMenuRadioItem>
+          {initiatives.map((one) => <DropdownMenuRadioItem key={one.id} value={one.id}><OneLine text={one.name} /></DropdownMenuRadioItem>)}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuItem onClick={onNew}><Plus />New initiative…</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}

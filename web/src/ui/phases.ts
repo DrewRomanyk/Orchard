@@ -2,7 +2,7 @@ import type { ArtifactSummary, InboxItem, Phase, Project, Task, TaskArtifact, Wo
 import type { LastRun } from "../talk/models.ts";
 import { counts, outside } from "./points.ts";
 import { isLast, wayOf, type WayStep } from "./way.ts";
-import { isRunning } from "./words.ts";
+import { currentTry, isRunning } from "./words.ts";
 
 /** One step in a phase of the timeline. What a workflow calls a phase, one run of an agent with its result, is a step here. */
 export interface PhaseStep {
@@ -112,8 +112,8 @@ function buildSteps(task: Task, project: Project | undefined): PhaseStep[] {
   return way.flatMap(({ at, key, word, is }): PhaseStep[] => {
     if (typeof at !== "string") {
       const phase = task.phaseDetails.find(({ id }) => id === at.phase)!;
-      const now = isRunning(phase) ? phase.tries?.all.at(-1) : undefined;
-      return [{ key, word, is, phase, ...(now && now.summary === undefined && { says: `Try ${now.n} of ${now.of}` }) }];
+      const now = isRunning(phase) ? currentTry(phase) : undefined;
+      return [{ key, word, is, phase, ...(now && { says: `Try ${now.n} of ${now.of}` }) }];
     }
     if (at !== "pull-request") return at === "reviewers" ? [] : [{ key, word, is }];
     // What happens to it at GitHub stands on its own bar, so here it is one step until it is merged.
@@ -156,7 +156,7 @@ export function asksAt(task: Task, { kind, phaseId, artifactId }: Pick<InboxItem
     const about = task.artifacts.find(({ artifact }) => artifact.id === artifactId)?.artifact;
     return about && (isPull(about) ? "pull-request" : isFlag(about) ? "rollout" : undefined);
   }
-  if (kind === "pull_request" || kind === "wish") return "pull-request";
+  if (kind === "pull_request" || kind === "wish" || kind === "to_open") return "pull-request";
   const phase = task.phaseDetails.find(({ id }) => id === phaseId);
   if ((kind === "result" || kind === "branch") && phase && isLast(task, phase)) return "ok";
   return phase && `phase-${phase.id}`;

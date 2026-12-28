@@ -312,6 +312,7 @@ impl OwnerDesk for Desk {
         tap set_starts(SetStarts) -> Account = samples::an_account();
         tap set_favorite(SetFavorite) -> Vec<Favorite> = vec![samples::favorite()];
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
+        tap accept_lost(AcceptLost) -> Account = samples::an_account();
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
         tap take_back_reader(TakeBackReader) -> Vec<Reader> = vec![samples::reader()];
         tap let_draft(LetDraft) -> Vec<Reader> = vec![samples::reader()];
@@ -843,6 +844,7 @@ fn outside() -> ArtifactToRead {
         state: one.state,
         read_at: one.read_at,
         facts: vec![],
+        contains: vec![],
         linked: vec![],
         events: vec![],
         actions: vec![],

@@ -4,11 +4,12 @@
 //! for each run, so nothing of an old run can be taken for a new one's.
 
 use std::{
+    ffi::OsStr,
     fs, io,
     path::{Component, Path, PathBuf},
 };
 
-use orchard_runner::Name;
+use orchard_runner::{Name, contract::StartMark};
 use orchard_store::Worker;
 
 use crate::types::{Problem, Refusal};
@@ -81,6 +82,20 @@ impl Places {
 
     pub fn runs(&self) -> PathBuf {
         self.private().join("runs")
+    }
+
+    /// There while an agent of this run can have got away from the call that started it, so that nobody
+    /// has a note about it.
+    pub fn start_mark(&self, worker: &Worker) -> PathBuf {
+        self.mark_of(run_name(worker).as_ref()).file
+    }
+
+    /// `run` is a [`run_name`].
+    pub fn mark_of(&self, run: &OsStr) -> StartMark {
+        StartMark {
+            file: self.runs().join(run).join("start"),
+            folder: self.root.join("work").join(run),
+        }
     }
 
     /// What a tool keeps of the conversation that began with this run, unless it keeps that beside the

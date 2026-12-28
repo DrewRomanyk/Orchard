@@ -224,12 +224,14 @@ fn data_of_number_44_arrives_with_priorities_that_work() {
         let titles = first(&inbox).into_iter().map(str::to_owned);
         titles.collect::<Vec<_>>()
     };
-    assert_eq!(mine(&orchard), ["Oldest", "Newest"]);
+    // Its work was accepted and nothing of it was sent, so it waits for its owner too.
+    assert_eq!(mine(&orchard), ["Quiet at noon", "Oldest", "Newest"]);
     rank(&orchard, &format!("tasks/{oldest}"), None, Some("low"));
-    assert_eq!(mine(&orchard), ["Newest", "Oldest"]);
+    let sorted = ["Quiet at noon", "Newest", "Oldest"];
+    assert_eq!(mine(&orchard), sorted);
     orchard.stop();
     let orchard = Orchard::start(&place);
-    assert_eq!(mine(&orchard), ["Newest", "Oldest"]);
+    assert_eq!(mine(&orchard), sorted);
     let of_old = orchard.task(text(&old["id"]))["priority"].clone();
     assert_eq!(of_old, json!({"level": "high", "from": "project"}));
 }

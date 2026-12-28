@@ -163,14 +163,21 @@ test("a tap counts for what was on the screen, also if the task went on meanwhil
   expect(orchard.sent()).toEqual([]);
   await menu.getByRole("button", { name: "I read what changed" }).click();
   await expect(menu.getByText("Changed while you were here")).toHaveCount(0);
-  // A task that is dropped meanwhile stays where it was, so no other row comes under the finger.
-  const stands = async () => (await row(menu, /Name branches/).boundingBox())!.y;
-  const before = await stands();
+  // A task that is dropped meanwhile stays in its place and says so. That moves the rows below it, or all of them where the list is at its end, so none takes a tap at once.
+  const order = () => menu.getByRole("option").evaluateAll((rows) => rows.map((one) => /t-council|worth it/.test(one.textContent!)));
+  const before = await order();
+  // Nobody aims at anything in a menu that opened just now.
+  await page.waitForTimeout(400);
+  await row(menu, /Show who pays/).scrollIntoViewIfNeeded();
   mock.task("t-council").stage = "dropped";
   mock.changed(["t-council"], ["prj-pack"]);
+  await menu.locator("[data-moved]").waitFor();
+  const { x, y, width, height } = (await row(menu, /Show who pays/).boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(menu).toContainText("The list had just moved, so nothing was sent.");
+  expect(orchard.sent()).toEqual([]);
+  expect(await order()).toEqual(before);
   await expect(row(menu, /worth it/)).toContainText("It was dropped.");
-  // The reason makes its own row a little higher, and the list may follow that. No other row takes its place with so little.
-  expect(Math.abs(await stands() - before)).toBeLessThan(8);
   await page.keyboard.press("Escape");
 
   // Where the task belongs changed, and the page has not heard of it yet. Then the Host says no, and the menu says why.

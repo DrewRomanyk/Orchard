@@ -147,7 +147,7 @@ test("nothing on the page of a task moves once it is there, also if the inbox an
 
 test("what Orchard sent back by itself is told calmly", async ({ page, orchard }) => {
   const [build, task] = orchard.mock.phase("t-late-build");
-  Object.assign(build, { status: "working", run: { ...build.run!, startedAt: new Date().toISOString(), lastSign: new Date().toISOString() }, tries: { all: [{ n: 1, of: 3, generation: build.run!.generation, at: new Date().toISOString(), because: "Recovery journey failed", failed: [{ name: "Recovery journey", output: "It lost a save." }], from: "a41f09c2be70" }] } });
+  Object.assign(build, { status: "working", run: { ...build.run!, startedAt: new Date().toISOString(), lastSign: new Date().toISOString() }, tries: { now: build.run!.generation, all: [{ n: 1, of: 3, generation: build.run!.generation, at: new Date().toISOString(), because: "Recovery journey failed", failed: [{ name: "Recovery journey", output: "It lost a save." }], from: "a41f09c2be70" }] } });
   delete build.run!.endedAt;
   delete build.run!.ending;
   delete build.result;
@@ -159,6 +159,21 @@ test("what Orchard sent back by itself is told calmly", async ({ page, orchard }
   await expect(tries).toContainText("Try 1 of 3: Recovery journey failed");
   const colors = await page.locator("#main h1, [aria-label=Tries] p, [aria-label=Tries] summary").evaluateAll((all) => new Set(all.flatMap((one) => [one, ...one.querySelectorAll("span, b")]).map((one) => getComputedStyle(one).color)).size);
   expect(colors, "one ink, as for the title").toBe(1);
+});
+
+test("a try that ended without a result is not what the next agent works on", async ({ page, orchard }) => {
+  const [build, task] = orchard.mock.phase("t-late-build");
+  const at = new Date().toISOString();
+  Object.assign(build, { status: "working", run: { ...build.run!, startedAt: at, lastSign: at }, tries: { all: [{ n: 1, of: 3, generation: 1, at, because: "Recovery journey failed", failed: [{ name: "Recovery journey", output: "It lost a save." }], from: "a41f09c2be70" }] } });
+  delete build.run!.endedAt;
+  delete build.run!.ending;
+  delete build.result;
+  await orchard.open(`tasks/${task.id}`);
+  await expect(step(page, "Build")).toHaveText(/now$/);
+  await expect(step(page, "Build")).not.toContainText("Try 1");
+  const tries = page.getByRole("region", { name: "Tries" });
+  await tries.locator("summary").filter({ hasText: "Try 1 of 3: Recovery journey failed" }).click();
+  await expect(tries).toContainText("This try ended without a result.");
 });
 
 for (const twice of [false, true]) {
@@ -283,7 +298,7 @@ test("a check that failed says that and why, and how the older one stands", asyn
   phase.waiting = [ended("m1", "Accessibility", result.commit, "2 fields without a label"), ended("m2", "Links", "77d0e1b4c9aa", "")];
   await orchard.open("tasks/t-late");
   const main = page.getByRole("main");
-  const told = main.locator("section").filter({ has: page.getByRole("heading", { name: "Waiting for the next worker" }) });
+  const told = main.locator("section").filter({ has: page.getByRole("heading", { name: "Only if this result goes back, the next worker gets this" }) });
   await expect(told.getByRole("listitem")).toHaveText([/^Accessibility: failed\s*Output\s*2 fields without a label$/, /^Links: failed, on an older version$/]);
   await audit(page);
   await expect(main).not.toContainText("77d0e1b");

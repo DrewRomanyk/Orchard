@@ -487,6 +487,10 @@
         }
       }
     },
+    "contains": {
+      "description": "It can say whether one contains a change that was made elsewhere, such as the commit of a merge. Orchard then asks with `contains`.",
+      "type": "boolean"
+    },
     "steps": {
       "description": "The way of one from its beginning to its end, which the page shows as a small bar.",
       "type": "array",
