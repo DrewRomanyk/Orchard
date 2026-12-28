@@ -19,7 +19,7 @@ import { AgentWords, BeforeStart, IfNew, NextAgent, NotListed } from "./AgentLin
 import { canAskAbout } from "./about.ts";
 import { TalkAbout } from "./Ask.tsx";
 import { AskAgain, askingFirst } from "./AskAgain.tsx";
-import { answering, askedWith, follows, questionChanged, useAnswering, wentOn, wording } from "./answer.ts";
+import { answering, askedWith, follows, questionChanged, useAnswering, wentOn, wording, type Facts, type ReadBefore } from "./answer.ts";
 import { chosenAccount, instructions, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal } from "./facts.ts";
 import { leadChanged } from "./LeadRun.tsx";
 import { Unread } from "./OlderChecks.tsx";
@@ -44,13 +44,23 @@ export function Questions({ request, phase, view, focus = false, correcting, cor
   const { task } = view;
   const asked = askedWith(request, task);
   const begun = useBegun(asked.filter((one) => decides(one, phase, task, correcting.includes(one.id))));
-  // What the owner did to one question is no news about the others. So the button for those that are left begins anew.
-  const [round, next] = useState(0);
-  const done = () => next((now) => now + 1);
+  // What the owner did to some questions is no news about the others. So the button for those that are left begins anew.
+  const read = useRef<ReadBefore>(undefined);
+  const [{ round, before }, next] = useState<{ round: number; before?: ReadBefore | undefined }>({ round: 0 });
+  const done = (...own: string[]) => {
+    if (read.current) read.current = { ...read.current, own: [...read.current.own, ...own] };
+    next((now) => ({ round: now.round + 1, before: read.current }));
+  };
+  const none = begun.length === 0;
+  useEffect(() => {
+    if (!none) return;
+    read.current = undefined;
+    next((now) => (now.before ? { round: now.round } : now));
+  }, [none]);
   const several = asked.length > 1;
-  const send = begun.length > 0 && <Send key={round} asked={asked} begun={begun} phase={phase} view={view} done={done} leave={(id) => correct(id, false)} />;
+  const send = !none && <Send key={round} before={before} reads={(facts) => { read.current = { facts, own: [] }; }} asked={asked} begun={begun} phase={phase} view={view} done={done} leave={(id) => correct(id, false)} />;
   const all = asked.map((one, i) => (
-    <Question key={one.id} request={one} {...(several && { nth: i + 1 })} phase={phase} view={view} focus={focus && one.id === request.id} begun={begun.find(({ request: { id } }) => id === one.id)} correcting={correcting.includes(one.id)} correct={(yes) => correct(one.id, yes)} done={done}>
+    <Question key={one.id} request={one} {...(several && { nth: i + 1 })} phase={phase} view={view} focus={focus && one.id === request.id} begun={begun.find(({ request: { id } }) => id === one.id)} correcting={correcting.includes(one.id)} correct={(yes) => correct(one.id, yes)} done={() => done(one.id)}>
       {!several && send}
     </Question>
   ));
@@ -295,8 +305,8 @@ function Fields({ begun: { request: r, asked, own, words, none, write, answerOwn
 const FIRST = { choice: "Choose an answer", text: "Write your answer" };
 
 /** One button for every question that the owner answered here. Those that they left open wait for another tap, or for the Lead. */
-function Send({ asked, begun, phase, view, done, leave }: {
-  asked: HelpRequest[]; begun: Begun[]; phase: Phase; view: TaskView; done: () => void; leave: (id: string) => void;
+function Send({ asked, begun, phase, view, before, reads, done, leave }: {
+  asked: HelpRequest[]; begun: Begun[]; phase: Phase; view: TaskView; before: ReadBefore | undefined; reads: (facts: Facts) => void; done: (...own: string[]) => void; leave: (id: string) => void;
 }) {
   const [only] = begun as [Begun];
   const several = asked.length > 1;
@@ -305,8 +315,10 @@ function Send({ asked, begun, phase, view, done, leave }: {
   const replaces = ready.some(({ request }) => request.state === "answered");
   const change = useChange(several ? `questions ${phase.id}` : `question ${only.request.id}`);
   const of = { asked, answers: ready.map(({ request }) => request.id), phase, task: view.task, project: view.project, accounts: view.accounts, replaces };
-  const { next, account, receives } = follows(of);
-  const shown = useAnswering(of);
+  const { next, later, account, receives } = follows(of);
+  const shown = useAnswering(of, before);
+  const { facts } = shown;
+  useEffect(() => { if (facts) reads(facts); }, [facts]);
   // A question that the owner began and did not finish is no question that they leave open.
   const half = several ? begun.find(({ touched, missing }) => touched && missing) : only;
   const off = half?.missing ? `${FIRST[half.missing]}${several ? ` to question ${asked.findIndex(({ id }) => id === half.request.id) + 1}` : ""} first.`
@@ -323,7 +335,7 @@ function Send({ asked, begun, phase, view, done, leave }: {
         const what = said.length > 1 ? `${said.length} answers` : "Answer";
         if (read.receiver.working) return `${what} sent to the worker.`;
         return `${what} recorded. ${next === "continues" ? wentOn(now, phase) : ""}`.trim();
-      }, shows: paths.read.task(view.task.id), sent: ready.flatMap(({ request }) => Object.values(draftsOf(request.id))), done,
+      }, shows: paths.read.task(view.task.id), sent: ready.flatMap(({ request }) => Object.values(draftsOf(request.id))), done: () => done(...said.map(({ id }) => id)),
       focus: (now) => [...now.requests.filter((one) => stays.some(({ id }) => id === one.id) && one.state === "open" && one.with === "owner").map(({ id }) => `q-${id}`), `a-${first.id}`],
       // While others are open, all of them stay where they are.
       ...(!view.beside && stays.length === 0 && { next: () => go(href(["tasks", view.task.id], { phase: phase.id, question: asked[0]!.id }), { replace: true }) }),
@@ -332,7 +344,7 @@ function Send({ asked, begun, phase, view, done, leave }: {
   return (
     <>
       {next === "loads" && view.projectUnread && <Unread />}
-      <Decide next={<Follows view={view} />} {...(several && { about: `${ready.length} of ${begun.length} chosen` })}>
+      <Decide next={<Follows view={view} />} {...(several && { about: <span>{ready.length} of {begun.length} chosen{next === "continues" && <>, then <Inert text={phase.name} /> goes on</>}</span> })}>
         {!several && replaces && <Button variant="outline" onClick={() => { only.drop(); leave(only.request.id); }}>Keep the Lead’s answer</Button>}
         {next === "loads" && <Act look="go" change={change} shown={shown} off={view.projectUnread ? NO_BRANCHES : "Off until its account has loaded."} onAct={() => undefined}>{label ?? "Answer and continue"}</Act>}
         <Act look={next === "loads" ? "plain" : "go"} second={next === "loads"} change={change} shown={shown} off={off} onAct={act}>
@@ -345,10 +357,10 @@ function Send({ asked, begun, phase, view, done, leave }: {
       {next === "waits" && !receives && (
         <p className="text-muted-foreground">
           {ready.length > 0 && stays.length > 0 && <>{count(stays.length, "question")} {stays.length === 1 ? "stays" : "stay"} open. </>}
-          <Inert text={phase.name} /> goes on once you give the last answer.{stays.some((one) => one.with === "lead") && " If the Lead gives it, you continue yourself."}
+          {later === "continues" && <><Inert text={phase.name} /> goes on once you give the last answer.{stays.some((one) => one.with === "lead") && " If the Lead gives it, you continue yourself."}</>}
         </p>
       )}
-      {next === "asks" && <ContinueYourself phase={phase} account={account} when="when it asked" />}
+      {later === "asks" && !receives && <ContinueYourself phase={phase} account={account} when="when it asked" />}
       {next === "continues" && account && <GoesOnWith account={account} phase={phase} view={view} />}
     </>
   );

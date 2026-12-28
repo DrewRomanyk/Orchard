@@ -164,13 +164,13 @@ export function PhaseBody({ phase, view, except, result }: { phase: Phase; view:
 /** What nobody read yet that is for a worker. What failed and stands with the result already is not said again. */
 export function Notes({ phase, view: { task, project, accounts } }: { phase: Phase; view: TaskView }) {
   const { status, tries, result, waiting } = phase;
-  const several = task.requests.filter((one) => one.phaseId === phase.id && one.state === "open").length > 1;
+  const open = task.requests.filter((one) => one.phaseId === phase.id && one.state === "open");
   const there = new Set(failsOf(phase).map(({ name }) => name));
   const messages = waiting.filter(({ check }) => !(check?.state === "fail" && check.commit === result?.commit && there.has(check.name)));
   const next = lastOfAgent(task, phase);
   const who = next ? <Inert text={accountName(accounts, next.accountId)} /> : "An agent";
   // Only here another one comes for sure, so only here somebody waits for it.
-  const comes: ReactNode = status === "asks" ? <>{who} goes on once {several ? "all questions are" : "the question is"} answered.</>
+  const comes: ReactNode = status === "asks" ? <>{who} goes on once {open.length > 1 ? "all questions are" : "the question is"} answered.{open.some((one) => one.with === "lead") && " If the last answer is the Lead’s, you continue yourself."}</>
     : status === "waits" ? <>{who} goes on once there is news of what it waits for.</>
     : status === "blocked" ? <>{who} begins <Inert text={phase.name} /> once nothing is in its way any more.</>
     : status === "result" && tries?.next?.is === "again" ? <>{who} goes on by itself{isHeld(task, project) && " once the project goes on"}, because a check failed.</>

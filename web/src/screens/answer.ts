@@ -65,13 +65,13 @@ export interface Answered {
   replaces?: boolean;
 }
 
-/** Whether somebody `receives` the answer at once or with their first start, and else who goes on after it. It `waits` for the other questions that stay open. */
+/** Whether somebody `receives` the answer at once or with their first start, and else who goes on after it. It `waits` for the other questions that stay open, and `later` says what follows the last of them. */
 export function follows({ asked, answers, phase, task, project, accounts }: Answered) {
   const account = accounts?.find((a) => a.id === phase.run?.accountId);
   // Before the project is there, nobody knows whether a pause holds it or which branches it goes on from.
   const next = goesOn(asked[0]!.generation, phase, account, accounts !== undefined && project !== undefined);
   const waits = next !== "older" && task.requests.some((one) => one.phaseId === phase.id && one.state === "open" && !answers.includes(one.id));
-  return { account, next: waits ? "waits" as const : next, receives: worker(phase).working || !phase.run };
+  return { account, next: waits ? "waits" as const : next, later: next, receives: worker(phase).working || !phase.run };
 }
 type Next = ReturnType<typeof follows>["next"];
 
@@ -88,12 +88,21 @@ function factsOf(of: Answered) {
     run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, account: account && terms(account), pause: loaded ? { now: pauseFor(project, task) } : undefined, from: loaded ? branchesOf(project) : undefined,
   };
 }
-type Facts = ReturnType<typeof factsOf>;
+export type Facts = ReturnType<typeof factsOf>;
+
+/** What the owner had read before a tap of their own on some of these questions, which begins the button anew. */
+export interface ReadBefore { facts: Facts; own: readonly string[] }
+
+/** What they did themselves is no news. Whatever else came with it, or was news already, still is. */
+export const stillRead = ({ facts, own }: ReadBefore, now: Facts): Facts => ({
+  ...facts, outdates: now.outdates, questions: now.questions.map((one) => (own.includes(one.id) ? one : facts.questions.find(({ id }) => id === one.id) ?? one)),
+});
 
 /** What the tap rests on. Without anything to answer nothing can be tapped. */
-export function useAnswering(of: Answered | undefined) {
+export function useAnswering(of: Answered | undefined, before?: ReadBefore) {
   const { next, receives } = of ? follows(of) : { next: "older", receives: true };
-  return useShown(of && factsOf(of), {
+  const now = of && factsOf(of);
+  return useShown(now, {
     questions: questionsChanged, receiver: workerChanged, outdates: () => (of?.replaces ? "the result that waits for you" : undefined), run: "the last worker",
     // One at work gets the answer, whatever it costs and waits for.
     plan: (_, now) => (receives ? undefined : now === undefined ? undefined : "what this task waits for"),
@@ -102,7 +111,7 @@ export function useAnswering(of: Answered | undefined) {
     pause: (was, now) => (next !== "continues" || !was || !now ? undefined : pauseChanged(was.now, now.now)),
     from: (was, now) => (next === "continues" && was && now ? BRANCHES_CHANGED : undefined),
     account: (was, now) => (receives || !was || !now ? undefined : accountsChanged([was], [now])),
-  });
+  }, now && before && stillRead(before, now));
 }
 
 /** What the owner says to one question. Without a `wording` it is about the newest one. */

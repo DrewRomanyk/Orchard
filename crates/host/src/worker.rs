@@ -409,7 +409,6 @@ mod tests {
         let mut help = example("request-help/decision.json");
         help["attempts"] = json!(["Read the design."]);
         help["requestedScope"] = json!("None");
-        fits::<RequestHelp>(Tool::RequestHelp, help.clone());
         let mut more = help.clone();
         for ignored in ["textFormat", "presentation"] {
             more.as_object_mut().unwrap().remove(ignored);

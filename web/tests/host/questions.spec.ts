@@ -55,6 +55,7 @@ test("the owner answers all questions of a worker with one tap, and it goes on o
   await expect(card(page, "Which bell rings").getByRole("textbox")).toHaveValue("The old one.");
   await card(page, "When does the night begin?").getByRole("textbox").fill("At ten.");
   await expect(page.getByText(/^Implement goes on with/)).toBeVisible();
+  await expect(dock(page), "the button stands far from that line").toContainText("3 of 3 chosen, then Implement goes on");
   expect(answers(orchard)).toEqual([]);
   await audit(page);
   await send(page, "Send 3 answers").click();
@@ -114,4 +115,26 @@ test("an answer that is lost is no second one, and another window's answer stops
   await expect(card(page, "When does the night begin?")).toContainText("At ten.");
   await page.getByRole("link", { name: "About this task" }).click();
   await expect(page.getByText(/^2 workers so far$/), "it went on once").toBeVisible();
+});
+
+test("what another window did meanwhile is still news after the owner's own tap", async ({ page, context, orchard }) => {
+  await asked(page, orchard, CLOCK, NIGHT, BELL);
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await card(other, "Which bell rings").getByRole("radio", { name: /^None/ }).check();
+  await card(page, "Which clock counts?").getByRole("radio", { name: /^The phone's/ }).check();
+  orchard.slow = 4000;
+  await send(page, "Send 1 answer").click();
+  await expect.poll(() => answers(orchard).length).toBe(1);
+  orchard.slow = 0;
+  await send(other, "Send 1 answer").click();
+  await expect(card(other, "Which bell rings")).toContainText("Your decision for r1");
+
+  await expect(card(page, "Which clock counts?")).toContainText("Your decision for r1");
+  await card(page, "When does the night begin?").getByRole("textbox").fill("At ten.");
+  await expect(page.getByText("Changed while you were here: question 3.")).toBeVisible();
+  await expect(send(page, "Send 1 answer")).toHaveAccessibleDescription("Off until you have read what changed.");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await send(page, "Send 1 answer").click();
+  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible();
 });
