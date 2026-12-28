@@ -42,6 +42,7 @@ fn workflows() -> BTreeMap<String, Workflow> {
         review: false,
         part_of: None,
         shares_agent: false,
+        designs: false,
         skills: vec!["review".into()],
     });
     let change = Workflow {

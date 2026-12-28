@@ -337,6 +337,7 @@ impl Team {
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -1527,6 +1528,7 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &["review".into()],
         }],
         initiative: None,

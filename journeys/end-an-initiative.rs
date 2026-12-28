@@ -189,6 +189,7 @@ async fn a_task_is_written_into_an_open_initiative_of_its_project_or_not_at_all(
     let phase = NewPhase {
         part_of: None,
         shares_agent: false,
+        designs: false,
         name: "Implement",
         purpose: "",
         proof: "",

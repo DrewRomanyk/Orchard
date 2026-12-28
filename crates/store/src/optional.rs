@@ -141,6 +141,29 @@ pub(crate) async fn insert(
     Ok(())
 }
 
+/// What the newest design recommends takes the place of what one before it did.
+pub(crate) async fn advise(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    advice: &[Advice],
+) -> Result<()> {
+    for one in advice {
+        sqlx::query(
+            "UPDATE optional_parts SET advice=?, why=? WHERE space=? AND task=? AND part=? AND name=?",
+        )
+        .bind(one.on)
+        .bind(&one.why)
+        .bind(space)
+        .bind(task)
+        .bind(one.part.name())
+        .bind(&one.name)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
 /// With an approval. It has to be one choice for each, see [`fits`].
 pub(crate) async fn choose(
     tx: &mut SqliteConnection,

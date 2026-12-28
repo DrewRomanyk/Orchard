@@ -349,7 +349,7 @@ impl Found {
     ) -> Result<Option<Self>> {
         let row = sqlx::query(
             "SELECT r.*, t.project, w.number AS wording, w.version AS worded_at,
-            (SELECT max(number) FROM publications b WHERE b.space=r.space AND b.task=r.task) current,
+            (SELECT max(b.number) FROM step_yeses b WHERE b.space=r.space AND b.phase=r.phase) current,
             EXISTS (SELECT 1 FROM answers a WHERE a.space=r.space AND a.request=r.id
                 AND a.kind='decision') decided
             FROM requests r JOIN tasks t ON t.space=r.space AND t.id=r.task

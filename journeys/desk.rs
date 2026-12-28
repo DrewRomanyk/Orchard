@@ -143,6 +143,7 @@ impl Desk {
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {

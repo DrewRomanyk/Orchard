@@ -544,7 +544,7 @@ impl Store {
             JOIN phases p ON p.space=d.space AND p.id=d.phase
             WHERE d.space=? AND d.phase=? AND d.state='leased' AND d.generation=?
             AND e.kind IN (?,?) AND (r.generation<=p.redo_after OR r.publication<>
-                (SELECT max(b.number) FROM publications b WHERE b.space=r.space AND b.task=r.task))
+                (SELECT max(b.number) FROM step_yeses b WHERE b.space=r.space AND b.phase=r.phase))
             ORDER BY d.seq",
         )
         .bind(space)

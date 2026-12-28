@@ -49,6 +49,15 @@ pub(crate) async fn requests(tx: &mut SqliteConnection) -> Result<()> {
     anew(tx, "requests", &[]).await
 }
 
+/// Before this, whatever started by itself came with the approval of a design. Each of those still does.
+pub(crate) async fn beforehand(tx: &mut SqliteConnection) -> Result<()> {
+    let has = columns(tx, "beforehand").await?;
+    if has.is_empty() || has.iter().any(|column| column == "designs") {
+        return Ok(());
+    }
+    anew(tx, "beforehand", &[]).await
+}
+
 /// `schema.sql` and `host.sql` make again whatever is in `old`.
 ///
 /// The connection needs foreign keys off, or dropping the old table would delete what refers to it,

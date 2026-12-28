@@ -1,0 +1,329 @@
+//! What comes before there is a design to approve: the owner's yes to a brief, and the designs that an
+//! agent writes from it. See decision 021.
+
+use std::collections::BTreeSet;
+
+use orchard_core::delivery::DESIGN;
+use sqlx::{Result, SqliteConnection};
+
+use crate::{
+    Store, Worker,
+    beforehand::{ByItself, Had, Seen, add, is_as_seen, is_as_shown, keep_agent, told},
+    board::{New, settle},
+    commands::{Refusal, Tap, Tapped, Touches},
+    events::HostEvent,
+    optional::{self, Advice},
+    results::{has_unread, starts_anew},
+    tasks::{Published, add_revision, fence_all, open_questions, project_of, working},
+    values::json,
+    workers::is_active,
+};
+
+/// The button that accepts a brief, with everything that was on screen beside it.
+#[derive(Clone, Copy, Debug)]
+pub struct AcceptBrief<'a> {
+    /// Always the newest brief. To go back to an older one, the owner writes it again.
+    pub revision: i64,
+    /// The newest revision, which can be a design that this throws away.
+    pub newest: i64,
+    /// The newest yes to a brief of this task, or 0.
+    pub accepted: i64,
+    /// As in [`crate::Approve::plan`].
+    pub plan: i64,
+    /// The open questions this closes, each with its version, in any order.
+    pub closes: &'a [(String, i64)],
+    /// The workers this stops, each phase with its generation, in any order.
+    pub stops: &'a [(String, i64)],
+    /// The steps that were done for the brief before this one and are done again, in any order.
+    pub undoes: &'a [String],
+    /// The steps of the design that start by themselves from now on.
+    pub starts: Option<ByItself<'a>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Designed {
+    Saved(i64),
+    /// This worker wrote exactly this before.
+    Already(i64),
+    /// Its run is over, so it writes nothing any more.
+    Fenced,
+    /// Only the agent of the phase that designs can, and no reviewer.
+    NotForThis,
+    /// Somebody told it something that it did not read.
+    Unread,
+    /// The text changed since it read it. This is the newest revision now.
+    Outdated(i64),
+}
+
+impl Store {
+    /// Accept a brief, so that agents can design. It stops every one that worked from the brief before
+    /// it and closes their questions. It approves nothing, see [`Store::approve`].
+    pub async fn accept_brief(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: AcceptBrief<'_>,
+    ) -> Result<Tapped<Published>> {
+        let space = tap.space;
+        let closes: BTreeSet<_> = shown.closes.iter().map(|(id, v)| (&**id, *v)).collect();
+        let stops: BTreeSet<_> = shown.stops.iter().map(|(id, g)| (&**id, *g)).collect();
+        let undoes: BTreeSet<_> = shown.undoes.iter().map(String::as_str).collect();
+        let what = json(&(
+            ("brief", task, shown.revision, shown.newest),
+            (shown.accepted, shown.plan),
+            (&closes, &stops, &undoes),
+        )) + &told(shown.starts);
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
+            return Ok(earlier.into());
+        }
+        let Some(project) = project_of(&mut tx, space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let Some(now) = Now::read(&mut tx, space, task).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let open = open_questions(&mut tx, space, task).await?;
+        let open: BTreeSet<_> = open.iter().map(|(id, v)| (&**id, *v)).collect();
+        let at_work = working(&mut tx, space, task).await?;
+        let at_work: BTreeSet<_> = at_work.iter().map(|(id, g)| (&**id, *g)).collect();
+        let done: BTreeSet<_> = now.done.iter().map(String::as_str).collect();
+        let seen = Seen {
+            // Once a design is approved, another brief would say nothing to anybody.
+            publication: 0,
+            newest: shown.newest,
+            plan: shown.plan,
+            phases: shown.starts.map_or(&[], |starts| starts.phases),
+            pause: shown.starts.map(|starts| starts.pause),
+            starts_from: shown.starts.map(|starts| starts.starts_from),
+        };
+        let same = is_as_seen(&mut tx, space, task, seen).await?
+            && match shown.starts {
+                Some(starts) => is_as_shown(&mut tx, space, task, starts).await?,
+                None => true,
+            };
+        if !same
+            || (now.brief, now.accepted) != (shown.revision, shown.accepted)
+            || (open, at_work, done) != (closes, stops, undoes)
+        {
+            return Ok(Refusal::Outdated.into());
+        }
+        let number = shown.accepted + 1;
+        accept(&mut tx, tap, task, number, shown.revision).await?;
+        sqlx::query(
+            "UPDATE requests SET state='closed', closed_by=?
+            WHERE space=? AND task=? AND state='open'",
+        )
+        .bind(number)
+        .bind(space)
+        .bind(task)
+        .execute(&mut *tx)
+        .await?;
+        let fenced = fence_all(&mut tx, space, task).await?;
+        for phase in now.begun {
+            // Whatever it did was for another brief. Its agent goes on, if it can, and hears of this one.
+            starts_anew(&mut tx, space, &phase).await?;
+            let change = HostEvent {
+                artifact: task,
+                kind: DESIGN,
+                revision: &format!("r{}", shown.revision),
+                value: &number.to_string(),
+                author: tap.owner,
+                ..HostEvent::default()
+            };
+            change.send(&mut tx, space, &phase).await?;
+        }
+        settle(&mut tx, space, &[task], New::default()).await?;
+        if let Some(starts) = shown.starts {
+            if starts.keep {
+                keep_agent(&mut tx, space, &project, starts).await?;
+            }
+            if let Err(refusal) = add(&mut tx, tap, task, starts, Had::Workers).await? {
+                return Ok(refusal.into());
+            }
+        }
+        tap.record(&mut tx, &what, task, Some(&project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(Published { number, fenced }))
+    }
+
+    /// Save a design by the agent of this run, on top of revision `after`. It is a proposal: only the
+    /// owner's approval makes it the design. `advice` takes the place of what an earlier one recommended.
+    pub async fn write_design(
+        &self,
+        worker: &Worker,
+        after: i64,
+        text: &str,
+        advice: &[Advice],
+    ) -> Result<Designed> {
+        let Worker {
+            space,
+            phase,
+            generation,
+        } = worker;
+        let mut tx = self.write().await?;
+        if !is_active(&mut tx, worker).await? {
+            return Ok(Designed::Fenced);
+        }
+        let task: Option<String> = sqlx::query_scalar(
+            "SELECT task FROM phases WHERE space=? AND id=? AND designs=1 AND review=0",
+        )
+        .bind(space)
+        .bind(phase)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(task) = task else {
+            return Ok(Designed::NotForThis);
+        };
+        let (newest, is_same): (i64, bool) = sqlx::query_as(
+            "SELECT r.number, r.text=?5 AND EXISTS (SELECT 1 FROM design_versions d
+                WHERE d.space=r.space AND d.task=r.task AND d.revision=r.number
+                AND d.phase=?3 AND d.generation=?4)
+            FROM revisions r WHERE r.space=?1 AND r.task=?2 ORDER BY r.number DESC LIMIT 1",
+        )
+        .bind(space)
+        .bind(&task)
+        .bind(phase)
+        .bind(generation)
+        .bind(text)
+        .fetch_one(&mut *tx)
+        .await?;
+        // Its answer can have been lost, and then it does not know that number.
+        if is_same && (after == newest || after == newest - 1) {
+            optional::advise(&mut tx, space, &task, advice).await?;
+            tx.commit().await?;
+            return Ok(Designed::Already(newest));
+        }
+        if after != newest {
+            return Ok(Designed::Outdated(newest));
+        }
+        if has_unread(&mut tx, space, phase).await? {
+            return Ok(Designed::Unread);
+        }
+        let account: String = sqlx::query_scalar(
+            "SELECT account FROM runs WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .fetch_one(&mut *tx)
+        .await?;
+        let number = newest + 1;
+        add_revision(&mut tx, space, &account, &task, number, text).await?;
+        is_design(&mut tx, space, &task, number, Some(worker)).await?;
+        optional::advise(&mut tx, space, &task, advice).await?;
+        tx.commit().await?;
+        Ok(Designed::Saved(number))
+    }
+}
+
+/// How a task stands before its design is approved. `None` if no agent designs in it.
+struct Now {
+    brief: i64,
+    accepted: i64,
+    /// The steps that had a worker, in order, and those of them that are done.
+    begun: Vec<String>,
+    done: Vec<String>,
+}
+
+impl Now {
+    async fn read(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<Self>> {
+        if !designs(tx, space, task).await? {
+            return Ok(None);
+        }
+        let (brief, accepted) = sqlx::query_as(
+            "SELECT (SELECT max(r.number) FROM revisions r WHERE r.space=?1 AND r.task=?2
+                AND NOT EXISTS (SELECT 1 FROM design_versions d
+                    WHERE d.space=r.space AND d.task=r.task AND d.revision=r.number)),
+            (SELECT coalesce(max(number),0) FROM brief_yes WHERE space=?1 AND task=?2)",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_one(&mut *tx)
+        .await?;
+        let steps: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT f.phase, f.accepted FROM phase_facts f
+            JOIN phases p ON p.space=f.space AND p.id=f.phase
+            WHERE f.space=? AND f.task=? AND p.designs=1 AND f.generation>0 ORDER BY f.position",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_all(&mut *tx)
+        .await?;
+        let done = steps.iter().filter(|(_, done)| *done);
+        Ok(Some(Self {
+            brief,
+            accepted,
+            done: done.map(|(phase, _)| phase.clone()).collect(),
+            begun: steps.into_iter().map(|(phase, _)| phase).collect(),
+        }))
+    }
+}
+
+/// Whether an agent designs in this task before anything is built.
+pub(crate) async fn designs(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM phases WHERE space=? AND task=? AND designs=1)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_one(tx)
+    .await
+}
+
+/// Save the yes to a brief. What it means for the rest of the task is up to the caller.
+pub(crate) async fn accept(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    task: &str,
+    number: i64,
+    revision: i64,
+) -> Result<()> {
+    sqlx::query("INSERT INTO brief_yes(space,task,number,revision,by) VALUES (?,?,?,?,?)")
+        .bind(tap.space)
+        .bind(task)
+        .bind(number)
+        .bind(revision)
+        .bind(tap.owner)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Whether this revision is one, in a task where an agent designs.
+pub(crate) async fn is_a_design(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    revision: i64,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM design_versions WHERE space=? AND task=? AND revision=?)",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(revision)
+    .fetch_one(tx)
+    .await
+}
+
+/// This revision is a design and no brief. `by` is empty if the owner wrote it.
+pub(crate) async fn is_design(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    revision: i64,
+    by: Option<&Worker>,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO design_versions(space,task,revision,phase,generation) VALUES (?,?,?,?,?)",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(revision)
+    .bind(by.map(|worker| &worker.phase))
+    .bind(by.map(|worker| worker.generation))
+    .execute(tx)
+    .await?;
+    Ok(())
+}

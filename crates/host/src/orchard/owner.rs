@@ -171,6 +171,10 @@ pub(super) fn refused(why: No) -> Refusal {
              What is still to do needs another task.",
         ),
         No::PhaseBlocked(Blocker::NotApproved) => (Problem::Blocked, "Approve the brief first."),
+        No::NoDesign => (
+            Problem::Blocked,
+            "This is the brief. An agent designs in this task first, or you write the design yourself.",
+        ),
         No::PhaseBlocked(Blocker::PreviousPhase) => {
             (Problem::Blocked, "Accept the phase before this one first.")
         }
@@ -354,6 +358,7 @@ pub(super) fn new_phase(step: &orchard_packs::Step) -> NewPhase<'_> {
         name: &step.name,
         part_of: step.phase.as_deref(),
         shares_agent: step.shares_agent(),
+        designs: step.is_design(),
         purpose: &step.purpose,
         proof: &step.proof,
         read_only: step.read_only,

@@ -38,6 +38,7 @@ pub fn workflows(list: &ProposeTasks, own: &Pack, packs: &[Pack]) -> Workflows {
         let phases = kept.workflow.steps.into_iter().map(|step| WorkflowPhase {
             review: step.is_review(),
             shares_agent: step.shares_agent(),
+            designs: step.is_design(),
             name: step.name,
             part_of: step.phase,
             purpose: step.purpose,

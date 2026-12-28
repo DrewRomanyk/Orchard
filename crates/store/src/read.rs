@@ -1808,7 +1808,7 @@ async fn phase_summaries(
         "
         FROM runs r JOIN workers w USING(space,phase,generation)
         JOIN phases p ON p.space=r.space AND p.id=r.phase
-        JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
+        JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
         WHERE r.space=?1 AND p.task IS NOT NULL AND (?2 IS NULL OR p.task=?2)
         AND r.generation=(SELECT max(n.generation) FROM workers n
             WHERE n.space=r.space AND n.phase=r.phase)"
@@ -1830,7 +1830,7 @@ async fn phase_summaries(
             AND r.decision IS NULL AND EXISTS (SELECT 1 FROM lead_queue q
                 WHERE q.space=r.space AND q.result=r.id) AS with_lead
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
-        JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
+        JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
         LEFT JOIN result_decisions d ON d.space=r.space AND d.result=r.id
         LEFT JOIN result_offers o ON o.space=r.space AND o.result=r.id
         WHERE r.space=?1 AND (?2 IS NULL OR p.task=?2) AND r.superseded=0 ORDER BY r.generation",
@@ -1909,7 +1909,7 @@ async fn requests(
     }
     let rows = sqlx::query(
         "SELECT r.*, b.revision, t.project, n.account FROM requests r
-        JOIN publications b ON b.space=r.space AND b.task=r.task AND b.number=r.publication
+        JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
         JOIN tasks t ON t.space=r.space AND t.id=r.task
         JOIN runs n ON n.space=r.space AND n.phase=r.phase AND n.generation=r.generation
         WHERE r.space=?1 AND (?2 IS NULL OR r.task=?2) AND (?3 IS NULL OR r.id=?3)
@@ -2041,7 +2041,7 @@ const RUNS: &str = concat!(
     "
     FROM runs r JOIN workers w USING(space,phase,generation)
     JOIN phases p ON p.space=r.space AND p.id=r.phase
-    JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
+    JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
     WHERE r.space=?1 AND p.task=?2 ORDER BY r.generation DESC"
 );
 
@@ -2108,7 +2108,7 @@ macro_rules! said {
             ",
     coalesce(o.consequence,'') AS consequence, '' AS output, '' AS ran_on,
     e.kind='note' AND (d.generation<=p.redo_after OR e.revision<>(SELECT max(b.number)
-        FROM publications b WHERE b.space=p.space AND b.task=p.task)) AS outdated
+        FROM step_yeses b WHERE b.space=p.space AND b.phase=p.id)) AS outdated
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
     JOIN phases p ON p.space=d.space AND p.id=d.phase
     LEFT JOIN requests q ON q.space=d.space AND q.id=e.artifact
@@ -2116,8 +2116,8 @@ macro_rules! said {
     LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
     WHERE d.space=?1 AND e.connection IS NULL
     AND (e.kind='note' OR e.kind IN ('decision','interpretation') AND q.generation>p.redo_after
-        AND q.publication=(SELECT max(b.number) FROM publications b
-            WHERE b.space=p.space AND b.task=p.task))
+        AND q.publication=(SELECT max(b.number) FROM step_yeses b
+            WHERE b.space=q.space AND b.phase=q.phase))
     AND NOT (e.kind='interpretation' AND EXISTS (SELECT 1 FROM answers n
         WHERE n.space=d.space AND n.request=e.artifact AND n.kind='decision'))
     "

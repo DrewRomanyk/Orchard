@@ -39,6 +39,9 @@ const NO_SUCH_RESULT: &str = "No result with this ID waits for you, so nothing w
 const NO_LIST: &str = "Only the review of a pull request has the list `findings`. Leave it out, and \
     name each finding in `gaps`.";
 
+const NO_DESIGN: &str = "There is no design that belongs to this brief yet. Save one with \
+    write_design, then finish the step.";
+
 /// How much a refusal repeats of the name of a file.
 pub(super) const NAME: usize = 100;
 
@@ -1088,6 +1091,7 @@ impl WorkerDesk for Orchard {
             Finished::NotSaved(progress) => return Err(not_saved(&progress)),
             Finished::Misfit(misfit) => return Err(does_not_fit(misfit)),
             Finished::NoList => return Err(not_proposed(NO_LIST)),
+            Finished::NoDesign => return Err(not_proposed(NO_DESIGN)),
             Finished::Proposed(_) | Finished::Already(_) => {}
         }
         fault::point("finished");

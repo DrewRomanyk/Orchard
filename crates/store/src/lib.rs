@@ -6,6 +6,7 @@ mod artifact_moments;
 mod artifacts;
 mod beforehand;
 mod board;
+mod briefs;
 mod checks;
 mod commands;
 mod contained;
@@ -72,6 +73,7 @@ pub use artifacts::{
 };
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
+pub use briefs::{AcceptBrief, Designed};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use contained::Change;
@@ -199,7 +201,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 66;
+pub const VERSION: i64 = 68;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -696,6 +698,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0
                 CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
         ),
+        // Nobody designed in a task from before, and none of its steps becomes one that does.
+        (
+            "phases",
+            "designs",
+            "INTEGER NOT NULL DEFAULT 0
+                CHECK (designs = 0 OR (designs = 1 AND read_only = 1 AND part_of IS NOT NULL))",
+        ),
         ("tasks", "number", "INTEGER"),
         (
             "workers",
@@ -770,18 +779,25 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     rebuild::phases(&mut tx).await?;
     rebuild::actions(&mut tx).await?;
     rebuild::requests(&mut tx).await?;
+    rebuild::beforehand(&mut tx).await?;
+    // It knew only questions about an approval. Now one can be about a brief.
+    tx.execute("DROP TRIGGER IF EXISTS a_question_is_about_an_approval")
+        .await?;
     // The view says whether it is the old one, because data can have this number from another build.
     let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='phase_owners'
         AND sql NOT LIKE '%threads%')";
     if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
         tx.execute("DROP VIEW phase_owners").await?;
     }
-    // These did not know of steps that are off.
-    for view in ["phase_facts", "task_results"] {
-        let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?
-            AND sql NOT LIKE '%steps_off%')";
+    // These did not know of steps that design, or that are off.
+    for (view, knows) in [
+        ("phase_facts", "%step_yeses%"),
+        ("task_results", "%steps_off%"),
+    ] {
+        let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=? AND sql NOT LIKE ?)";
         if sqlx::query_scalar(old)
             .bind(view)
+            .bind(knows)
             .fetch_one(&mut *tx)
             .await?
         {

@@ -89,6 +89,7 @@ async fn task(desk: &Desk, title: &str) -> Result<String> {
         review: false,
         part_of: Some(part_of),
         shares_agent: false,
+        designs: false,
         skills: &[],
     };
     let parts = [ROLLOUT, LOGS];
