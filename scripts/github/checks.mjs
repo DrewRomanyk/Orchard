@@ -46,7 +46,7 @@ export function judge({ code, log, runs }) {
   const wrong = steps.filter(one => one.is === "FAIL"), notRun = steps.filter(one => one.is === "not run").map(one => one.name);
   const left = [steps.length > 0 && `How long each step took:\n${steps.map(({ is, took, name }) => `${is.padEnd(7)} ${took.padStart(9)}  ${name}`).join("\n")}`, ...result.match(new RegExp("^(Repeated: |All that guards |No test is needed ).+$", "gm")) ?? [], leftOut && `Left out here:\n${leftOut}`].filter(Boolean).join("\n\n");
   // No tests at all are right only if the quick check says so itself, and names as many steps as are here. Otherwise it lost what they said.
-  const needsNone = runs === QUICK && passed + skipped === 0 && Number(NEEDS_NO_TEST.exec(result)?.[1]) === steps.length;
+  const needsNone = runs === QUICK && steps.length > 0 && passed + skipped === 0 && Number(NEEDS_NO_TEST.exec(result)?.[1]) === steps.length;
   if (code === 0 && ran === runs && (passed > 0 || needsNone) && failed === 0 && steps.every(one => one.is === "pass")) {
     const mac = /^ +The Mac's part, which this change needs/m.test(leftOut) ? "The Mac's part matters here" : "Without the Mac's part", tests = needsNone ? "0 tests, because this change needs none" : `${passed} tests, ${skipped} skipped, in ${minutes} min`;
     if (runs !== QUICK) return { state: "success", title: `Passed ${runs}: ${tests}. ${mac}`, text: left };
