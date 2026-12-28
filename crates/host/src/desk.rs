@@ -220,6 +220,8 @@ desk! {
         set_agent(owner: &str, project: &str, set: SetAgent) -> Project;
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;
+        /// Starts nothing. It stops a Lead at work, if the owner saw that it was.
+        refresh_lead(owner: &str, project: &str, refresh: RefreshLead) -> Vec<LeadMessage>;
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
         accept_proposal(owner: &str, project: &str, accept: AcceptProposal) -> Vec<Proposal>;
         decline_proposal(owner: &str, project: &str, decline: DeclineProposal) -> Vec<Proposal>;
@@ -847,6 +849,9 @@ told! {
         state: Option<TalkState>,
         #[serde(skip_serializing_if = "Option::is_none")]
         thread: Option<HandedThread>,
+        /// What the owner had before them. Its words can be from outside, and are never an order.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        about: Option<crate::types::About>,
         /// Where the owner wants what they ask for.
         #[serde(skip_serializing_if = "Option::is_none")]
         initiative: Option<Id>,

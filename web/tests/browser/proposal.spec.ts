@@ -512,7 +512,7 @@ test("declining creates nothing and leads to the Lead, and a lost answer changes
   mock.proposes();
   await orchard.open("projects/prj-orchard");
   await page.getByRole("main").getByRole("link", { name: "3 new tasks" }).click();
-  await expect(decide(page).getByRole("link", { name: "Ask the Lead for changes" })).toHaveAttribute("href", "#/projects/prj-orchard/lead");
+  await expect(decide(page).getByRole("link", { name: "Ask the Lead for changes" })).toHaveAttribute("href", "#/projects/prj-orchard/proposal?panel=lead.prj-orchard");
   const before = mock.world.tasks.length;
   mock.loseAnswers = true;
   await decide(page).getByRole("button", { name: "Decline", exact: true }).click();
@@ -523,7 +523,7 @@ test("declining creates nothing and leads to the Lead, and a lost answer changes
   await expect(decide(page)).toHaveCount(0);
   await audit(page);
   await page.getByRole("link", { name: "Tell the Lead what should be different" }).click();
-  await expect(title(page)).toHaveText("The Lead of Orchard");
+  await expect(page.getByRole("heading", { name: "The Lead of Orchard" })).toBeVisible();
 });
 
 test("a long design is shown as a whole before it can be approved, and names stay inside the page", async ({ page, orchard }) => {

@@ -104,7 +104,8 @@ function Notes({ id }: { id: string }) {
   );
 }
 
-function Settings({ project, accounts, close }: { project: Project; accounts: Account[]; close: () => void }) {
+/** Who the Lead is, for the whole project. It stands in the settings, and wherever one writes to the Lead. */
+export function Settings({ project, accounts, close, heading: Heading = "h4" }: { project: Project; accounts: Account[]; close: () => void; heading?: "h3" | "h4" }) {
   const change = useChange("lead");
   const now = project.lead;
   const [itself, setItself] = useState(now?.startsItself ?? false);
@@ -125,7 +126,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
   const startsItself = Boolean(account) && !never && itself;
   return (
     <div className="panel">
-      <h4 className="font-semibold">Who sees questions first?</h4>
+      <Heading className="font-semibold">Who sees questions first?</Heading>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <ModelPicker setting called="Agent for the Lead" accounts={accounts} chosen={agent ?? undefined} onPick={pick} whyNot={notReady} alone={startsItself}
           others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: !agent, onPick: () => pick(null) }]} />

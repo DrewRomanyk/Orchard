@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
-import { Again, ArrowLeft, Build, Chart, MoreHorizontal, Outside, Page, PullRequest, Switch, Thing, Ticket } from "../components/icons.tsx";
+import { Again, ArrowLeft, Build, Chart, MoreHorizontal, Outside, Page, PullRequest, Switch, Talk, Thing, Ticket } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, Where } from "../text/Text.tsx";
 import { actionColor, outcomeSaid, requestSaid } from "../ui/asked.ts";
@@ -18,7 +18,9 @@ import { go, href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "../ui/use.ts";
 import { actsMore, actsThen, isFinished, list } from "../ui/words.ts";
+import { canAskAbout } from "./about.ts";
 import { AskToAct, Draft, inputSaid, isOpen, keyOf, Unsure, type Question } from "./ActOn.tsx";
+import { TalkAbout } from "./Ask.tsx";
 import { CameOf } from "./CameOf.tsx";
 import { inPull } from "./Drop.tsx";
 import { Note, takesNotes } from "./Note.tsx";
@@ -96,6 +98,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const can = artifact.can.map((one) => possible(one, fields));
   const here = artifact.links.find(({ taskId }) => taskId === task.id);
   const mine = task.artifacts.find((one) => one.artifact.id === artifact.id);
+  const lead = useRead(paths.read.projects).value?.find((one) => one.id === task.projectId)?.lead;
   const newest = useSeen(artifact);
   const lookAgain = () => void look.send<Artifact, LookAgain>(`${paths.artifact(artifact.id)}/look`, {}, { say: "Orchard looked again", shows: paths.read.artifact(artifact.id) });
   const busy = question !== undefined || link !== undefined || choosing !== undefined;
@@ -198,6 +201,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
                 ? <Button variant="ghost" size="sm" aria-label="Open outside" onClick={() => open(artifact.link)}><span className="max-sm:sr-only"><Inert text={artifact.kind} /></span><Outside /></Button>
                 : <Button variant="ghost" size="icon" aria-label="Open outside" title="Open outside" onClick={() => open(artifact.link)}><Outside /></Button>
             )}
+            {lead && mine && canAskAbout(task, "artifact") && <TalkAbout project={task.projectId} about={{ kind: "artifact", taskId: task.id, id: artifact.id }} aria-label="Talk to the Lead about it" title="Talk to the Lead about it" className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "text-foreground")}><Talk /></TalkAbout>}
             <Button variant="ghost" size="icon" aria-label="Look again" disabled={look.busy || kind?.agreedAt === undefined} focusableWhenDisabled onClick={lookAgain}><Again className={look.busy ? "animate-spin motion-reduce:animate-none" : ""} /></Button>
             <DropdownMenu>
               <DropdownMenuTrigger ref={menu} render={<Button variant="ghost" size="icon" aria-label={`More actions for ${plain(title)}`} title="More actions" />}><MoreHorizontal /></DropdownMenuTrigger>

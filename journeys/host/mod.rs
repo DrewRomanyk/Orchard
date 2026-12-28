@@ -323,6 +323,7 @@ impl OwnerDesk for Desk {
         tap see_thread(SeeThread) -> Thread = samples::thread(LeadStatus::Idle);
         tap put_away(PutAway) -> Thread = samples::thread(LeadStatus::Idle);
         tap stop_lead(Stop) -> Project = samples::project(None);
+        tap refresh_lead(RefreshLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];

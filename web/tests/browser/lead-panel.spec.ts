@@ -1,0 +1,390 @@
+import type { Page } from "@playwright/test";
+import { audit, expect, sidebar, takes, tapRow, test, type Orchard } from "./orchard.ts";
+
+// The Lead answers in the panel that every page shares: what a message is about, and how it begins a fresh conversation.
+
+const phone = () => test.info().project.name === "phone";
+const TALK = "/api/projects/prj-orchard/lead/messages";
+const LATE = "Task: Refuse late saves from a stopped worker";
+const field = (page: Page) => page.getByRole("textbox", { name: "Write to the Lead" });
+const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+const panel = (page: Page) => page.getByRole("complementary", { name: "The Lead" });
+const talk = (page: Page) => page.getByRole("log", { name: "What you and the Lead wrote" });
+const refresh = (page: Page) => page.getByRole("button", { name: "Refresh", exact: true });
+/** What stands above the field of what the message is about. */
+const chip = (page: Page) => page.locator("#to-lead-about");
+const drop = (page: Page) => page.getByRole("button", { name: "Do not send what it is about" });
+const line = (page: Page, name = "The Lead was refreshed") => talk(page).getByRole("group", { name });
+const last = (orchard: Orchard) => orchard.sent().at(-1)!;
+/** The Lead rests, and its last run is over. */
+const rests = ({ mock }: Orchard) => {
+  const lead = mock.project("prj-orchard").lead!;
+  lead.status = "idle";
+  Object.assign(lead.run!, { ending: "finished", endedAt: new Date().toISOString() });
+};
+/** Opens the Lead from the task, as one does there. */
+async function fromTask(page: Page): Promise<void> {
+  if (!phone()) return page.locator("#bar-end").getByRole("link", { name: /^Lead\b/ }).click();
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Ask the Lead" }));
+  await expect(page.getByRole("menu")).toHaveCount(0);
+}
+
+test("the Lead opens from a task with what it is about, and gets the very same words", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  await fromTask(page);
+  await expect(page).toHaveURL(/#\/tasks\/t-late\?panel=lead\.prj-orchard\.task\.t-late$/);
+  // On a phone the keys would hide the conversation.
+  await expect(phone() ? page.locator("h1").filter({ visible: true }) : field(page)).toBeFocused();
+  await expect(chip(page)).toHaveText(`About ${LATE}`);
+  await audit(page);
+  await field(page).fill("Is this still needed?");
+  await expect(send(page)).toHaveAccessibleDescription(new RegExp(`About ${LATE}`));
+  // Its address says it too. The browser asks before it forgets words.
+  await page.reload();
+  await expect(chip(page)).toContainText(LATE);
+  await field(page).fill("Is this still needed?");
+  expect(orchard.sent()).toEqual([]);
+  await send(page).click();
+  await expect(talk(page).getByRole("group", { name: "You" }).last()).toContainText(`About ${LATE}`);
+  expect(last(orchard)).toMatchObject({ path: TALK, body: { text: "Is this still needed?", about: { kind: "task", taskId: "t-late", says: LATE } } });
+  // The next message is about nothing, unless one opens it from there once more.
+  await expect(chip(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/tasks\/t-late\?panel=lead\.prj-orchard$/);
+  await expect(field(page)).toBeFocused();
+  await talk(page).getByRole("link", { name: LATE }).last().click();
+  await expect(page).toHaveURL(/#\/tasks\/t-late$/);
+});
+
+test("the owner takes away what a message is about, and keeps their words and the panel", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  await fromTask(page);
+  await field(page).fill("How are you?");
+  await drop(page).click();
+  await expect(chip(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("How are you?");
+  await expect(field(page)).toBeFocused();
+  await send(page).click();
+  await expect(field(page)).toHaveValue("");
+  expect(last(orchard).body).not.toHaveProperty("about");
+  // Closing it leads to the task, and to nothing in between.
+  await page.getByRole("button", { name: "Close the panel" }).click();
+  await expect(page).toHaveURL(/#\/tasks\/t-late$/);
+  await expect(page.locator("h1")).toHaveText("Refuse late saves from a stopped worker");
+  await expect(field(page)).toHaveCount(0);
+});
+
+test("a question and a result lead to the Lead with their own words, and that decides nothing", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [question] = mock.task("t-aside").requests.filter(({ id }) => id === "req-keep");
+  await orchard.open("tasks/t-aside?question=req-keep");
+  await page.getByRole("link", { name: "Talk to the Lead about it" }).first().click();
+  await expect(chip(page)).toHaveText(`About Question: ${question!.ask}`);
+  await field(page).fill("What do you think?");
+  await send(page).click();
+  await expect(field(page)).toHaveValue("");
+  expect(last(orchard).body).toMatchObject({ about: { kind: "question", taskId: "t-aside", id: "req-keep", says: `Question: ${question!.ask}` } });
+  expect(mock.task("t-aside").requests.find(({ id }) => id === "req-keep")!.state).toBe(question!.state);
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await page.getByRole("link", { name: "Talk to the Lead about it" }).filter({ visible: true }).first().click();
+  await expect(page).toHaveURL(/panel=lead\.prj-orchard\.result\.t-late\.res-late$/);
+  await expect(chip(page)).toHaveText("About Result of Build: Refuse late saves from a stopped worker");
+  // Beside Home the same decision leads there too, to its task.
+  await page.goto(`${orchard.url}#/home?panel=phase.t-late.t-late-build`);
+  await page.getByRole("link", { name: "Talk to the Lead about it" }).filter({ visible: true }).first().click();
+  await expect(page).toHaveURL(/#\/tasks\/t-late\?panel=lead\.prj-orchard\.result\.t-late\.res-late$/);
+  expect(orchard.sent()).toHaveLength(1);
+});
+
+test("what a message is about can change or go while one writes, and nobody sends the old words", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  rests(orchard);
+  await orchard.open("tasks/t-late");
+  await fromTask(page);
+  await field(page).fill("Is this still needed?");
+  const renamed = () => { mock.task("t-late").title = "Refuse every late save"; };
+  renamed();
+  mock.changed(["t-late"]);
+  await expect(chip(page)).toHaveText("About Task: Refuse every late save");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  // It was opened from a question that is gone.
+  await page.goto(`${orchard.url}#/tasks/t-late?panel=lead.prj-orchard.question.t-late.req-gone`);
+  await expect(page.getByText("What you opened this from is not there any more, so the Lead gets only your words.")).toBeVisible();
+  await expect(chip(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("Is this still needed?");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("what a message is about goes while one writes, and only the owner's own tap sends the rest", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-late?panel=lead.prj-orchard.result.t-late.res-late");
+  await expect(chip(page)).toContainText("Result of Build");
+  await field(page).fill("Is this good enough?");
+  mock.task("t-late").phaseDetails.find(({ result }) => result?.id === "res-late")!.result!.id = "res-later";
+  mock.changed(["t-late"]);
+  await expect(page.getByText("What you opened this from is not there any more, so the Lead gets only your words.")).toBeVisible();
+  if (!phone()) await field(page).press("Enter");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  expect(orchard.sent()).toEqual([]);
+  // The task beside it asks about its own result.
+  await page.getByRole("region", { name: "Write to the Lead" }).getByRole("button", { name: "I read what changed" }).click();
+  await send(page).click();
+  await expect(field(page)).toHaveValue("");
+  expect(last(orchard).body).toMatchObject({ text: "Is this good enough?" });
+  expect(last(orchard).body).not.toHaveProperty("about");
+  // The next one is about nothing, so there is nothing more to say of it.
+  await expect(page.getByText("What you opened this from is not there any more")).toHaveCount(0);
+});
+
+test("a message on its way takes nothing from what was opened since", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard");
+  await page.getByRole("textbox", { name: "Ask the Lead of Orchard" }).fill("How are you?");
+  mock.slow = 1500;
+  await send(page).click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  await page.goto(`${orchard.url}#/tasks/t-late?panel=lead.prj-orchard.task.t-late`);
+  await expect(talk(page)).toContainText("How are you?");
+  await expect(field(page)).toHaveValue("");
+  await expect(field(page)).toBeEnabled();
+  await expect(chip(page)).toHaveText(`About ${LATE}`);
+  await expect(page).toHaveURL(/#\/tasks\/t-late\?panel=lead\.prj-orchard\.task\.t-late$/);
+});
+
+test("words that did not arrive keep what they were about, wherever one takes them back", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-late?panel=lead.prj-orchard.task.t-late");
+  const lost = async () => {
+    await field(page).fill("Is this still needed?");
+    mock.leavesAtTap = true;
+    await send(page).click();
+    await expect(page.getByRole("alert")).toContainText("not known whether this happened");
+    mock.up = true;
+    await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  };
+  await lost();
+  await page.goto(`${orchard.url}#/projects/prj-orchard?panel=lead.prj-orchard`);
+  await page.getByRole("button", { name: "Change it" }).click();
+  await expect(drop(page)).toBeVisible();
+  await expect(chip(page)).toHaveText(`About ${LATE}`);
+  await expect(field(page)).toHaveValue("Is this still needed?");
+  // From the field below the page they lead to the panel, which shows it.
+  await lost();
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await page.getByRole("button", { name: "Change it" }).click();
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=lead\.prj-orchard\.task\.t-late$/);
+  await expect(chip(page)).toHaveText(`About ${LATE}`);
+  await expect(field(page)).toHaveValue("Is this still needed?");
+});
+
+test("a message that may have arrived goes out again with what it was about, whatever was opened since", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-late");
+  await fromTask(page);
+  await field(page).fill("Is this still needed?");
+  mock.leavesAtTap = true;
+  await send(page).click();
+  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
+  mock.up = true;
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  await expect(drop(page)).toHaveCount(0);
+  await page.goto(`${orchard.url}#/tasks/t-aside?panel=lead.prj-orchard.task.t-aside`);
+  await expect(chip(page)).toHaveText(`About ${LATE}`);
+  await send(page).click();
+  await expect(field(page)).toHaveValue("");
+  expect(last(orchard).body).toMatchObject({ text: "Is this still needed?", about: { taskId: "t-late", says: LATE } });
+  // What was opened since was not sent, so it is there for the next one.
+  await expect(chip(page)).toHaveText("About " + `Task: ${mock.task("t-aside").title}`);
+});
+
+test("nobody asks the Lead about what a review of somebody else's work says", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-aside");
+  task.review = {
+    host: "github.com", id: { scope: "sam/timer", name: "7" }, version: "a41f09c2be70", base: "77d0e1b4c9aa", link: "https://github.com/sam/timer/pull/7", readAt: new Date().toISOString(), whose: "others_copy", checks: [],
+  };
+  await orchard.open("tasks/t-aside?question=req-keep");
+  await expect(page.locator("h1")).toHaveText(task.title);
+  await expect(page.getByRole("link", { name: "Talk to the Lead about it" })).toHaveCount(0);
+  await page.goto(`${orchard.url}#/tasks/t-aside?panel=lead.prj-orchard.question.t-aside.req-keep`);
+  await expect(field(page)).toBeVisible();
+  await expect(chip(page)).toHaveCount(0);
+});
+
+test("one tap refreshes a Lead at rest, a line says so, and nothing starts", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  rests(orchard);
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await field(page).fill("Begin with the logs.");
+  await refresh(page).click();
+  await expect(line(page)).toHaveText(/^You refreshed the Lead at .*\. It begins anew, without what stands above\.$/);
+  await expect(talk(page)).toContainText("The question about kept edits.");
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue("Begin with the logs.");
+  await audit(page);
+  expect(orchard.sent()).toEqual([expect.objectContaining({ path: "/api/projects/prj-orchard/lead/refresh", body: expect.objectContaining({ generation: 4, working: false, newest: 2 }) })]);
+  expect(mock.project("prj-orchard").lead!.status).toBe("idle");
+  // Once more says nothing new.
+  await expect(refresh(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(refresh(page)).toHaveAccessibleDescription("Nothing was said since the last time.");
+  await send(page).click();
+  await expect(talk(page).getByRole("group", { name: "You" }).last()).toContainText("Begin with the logs.");
+  expect(last(orchard).body).toMatchObject({ working: false, newest: 2, mark: 1 });
+  await page.reload();
+  await expect(line(page)).toHaveCount(1);
+});
+
+test("a Lead at work is only refreshed after the owner said yes to stopping it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = () => mock.project("prj-orchard").lead!;
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await refresh(page).click();
+  const ask = page.getByRole("dialog", { name: "Stop the Lead and begin a fresh conversation?" });
+  await expect(ask).toContainText("The Lead is at work.");
+  await audit(page);
+  await ask.getByRole("button", { name: "Keep it at work" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(refresh(page)).toBeFocused();
+  expect(orchard.sent()).toEqual([]);
+  expect(lead().status).toBe("working");
+  await refresh(page).click();
+  await ask.getByRole("button", { name: "Stop it and refresh" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(line(page)).toBeVisible();
+  await expect(field(page)).toBeFocused();
+  expect(orchard.sent()).toEqual([expect.objectContaining({ body: expect.objectContaining({ generation: 4, working: true, newest: 2 }) })]);
+  expect(lead().status).toBe("stopped");
+});
+
+test("the Lead that ends while the owner reads the question is no Lead to stop any more", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await refresh(page).click();
+  const stop = page.getByRole("dialog").getByRole("button", { name: "Stop it and refresh" });
+  await expect(stop).toBeEnabled();
+  rests(orchard);
+  mock.changed([], ["prj-orchard"]);
+  await expect(page.getByRole("dialog").getByText(/whether the Lead is at work/)).toBeVisible();
+  await expect(stop).toHaveAttribute("aria-disabled", "true");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("another run of the Lead is not stopped by a yes that was meant for the last one", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await refresh(page).click();
+  const stop = page.getByRole("dialog").getByRole("button", { name: "Stop it and refresh" });
+  await expect(stop).toBeEnabled();
+  mock.project("prj-orchard").lead!.run!.generation += 1;
+  mock.changed([], ["prj-orchard"]);
+  await expect(page.getByRole("dialog").getByText(/which run of the Lead this is/)).toBeVisible();
+  await expect(stop).toHaveAttribute("aria-disabled", "true");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("a Lead to whom nobody wrote has nothing to forget", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack?panel=lead.prj-pack");
+  await expect(refresh(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(refresh(page)).toHaveAccessibleDescription("Nothing was said yet.");
+});
+
+test("the owner chooses another Lead where they write to it, and a line says from whom to whom", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  rests(orchard);
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await field(page).fill("Begin with the logs.");
+  await page.getByRole("button", { name: /^Who answers: Codex/ }).click();
+  const window = page.getByRole("dialog", { name: /^(Who answers|Change the Lead)$/ });
+  await window.getByRole("button", { name: "Change the Lead" }).click();
+  await takes(window, "Claude Code");
+  await audit(page);
+  await window.getByRole("button", { name: /^Save/ }).click();
+  await expect(window.getByRole("button", { name: "Change the Lead" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(window).toHaveCount(0);
+  // Both take what their tool chooses, so in sight only their names tell them apart.
+  for (const name of ["Codex", "Claude Code"]) await expect(line(page, "The Lead was changed").getByText(name, { exact: true })).not.toHaveClass(/sr-only/);
+  await expect(line(page, "The Lead was changed")).toHaveText(/^You changed the Lead at .*, from .*Codex.* to .*Claude Code.*\.$/);
+  await expect(field(page)).toHaveValue("Begin with the logs.");
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/lead"]);
+  expect(mock.project("prj-orchard").lead!.status).toBe("idle");
+});
+
+test("only one field to the Lead is on a project's page, and both hold the same words", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard");
+  const below = page.getByRole("textbox", { name: "Ask the Lead of Orchard" });
+  await below.fill("Only by day");
+  await page.locator("#bar-end").getByRole("link", { name: /^Lead\b/ }).click();
+  await expect(field(page)).toHaveValue("Only by day");
+  await expect(page.getByRole("textbox").filter({ visible: true })).toHaveCount(1);
+  await field(page).fill("Only by day, please");
+  await page.getByRole("button", { name: "Close the panel" }).click();
+  await expect(below).toHaveValue("Only by day, please");
+  await expect(field(page)).toHaveCount(0);
+  // Whoever sends it below reads the answer beside it.
+  await below.press("End");
+  await page.locator("#main").getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page).toHaveURL(/panel=lead\.prj-orchard$/);
+  await expect(talk(page)).toContainText("Only by day, please");
+  await expect(below.filter({ visible: true })).toHaveCount(0);
+});
+
+test("the first words in an empty project go to the Lead from the page or from its panel, and are the same", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.world.tasks = mock.world.tasks.filter((one) => one.projectId !== "prj-pack");
+  await orchard.open("projects/prj-pack");
+  const first = page.getByRole("textbox", { name: "Describe it" });
+  await first.fill("Fold the list");
+  await page.goto(`${orchard.url}#/projects/prj-pack?panel=lead.prj-pack`);
+  await expect(field(page)).toHaveValue("Fold the list");
+  await expect(first).toHaveCount(0);
+  await page.getByRole("button", { name: "Close the panel" }).click();
+  await expect(first).toHaveValue("Fold the list");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("on a phone the Lead takes the place of the task, and Back leads there again", async ({ page, orchard }) => {
+  test.skip(!phone(), "Elsewhere it stands beside the task.");
+  await orchard.open("tasks/t-late");
+  await fromTask(page);
+  await expect(page.locator("h1").filter({ visible: true })).toHaveText("The Lead of Orchard");
+  await expect(panel(page)).toHaveCount(0);
+  await field(page).fill("Later");
+  await page.goBack();
+  await expect(page.locator("h1")).toHaveText("Refuse late saves from a stopped worker");
+  await page.goForward();
+  await expect(field(page)).toHaveValue("Later");
+  await expect(chip(page)).toContainText(LATE);
+});
+
+test("opened from the sidebar it is beside the project, and closing gives the focus back", async ({ page, orchard }) => {
+  test.skip(phone(), "The drawer is closed there.");
+  await orchard.open("tasks/t-late");
+  const link = page.locator("#bar-end").getByRole("link", { name: /^Lead\b/ });
+  await link.click();
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+  await expect(link).toBeFocused();
+  const aside = (await sidebar(page)).getByRole("link", { name: /^Ask the Lead\b/ }).first();
+  await aside.click();
+  await expect(field(page)).toBeFocused();
+  await expect(chip(page)).toHaveCount(0);
+  // It is the same Lead, whatever it is asked about, and both ways to it say that it is open.
+  for (const way of [link, aside]) await expect(way).toHaveAttribute("aria-current", "true");
+  await link.click();
+  await expect(chip(page)).toContainText(LATE);
+  for (const way of [link, aside]) await expect(way).toHaveAttribute("aria-current", "true");
+});
+
+test("what the Lead does now stays in sight above the field, however much one writes", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late?panel=lead.prj-orchard.task.t-late");
+  const free = async () => {
+    const [does, foot] = [await talk(page).getByText(/^Working for/).boundingBox(), await page.locator(".sticky", { has: field(page) }).last().boundingBox()];
+    return foot!.y - does!.y - does!.height;
+  };
+  await expect(chip(page)).toContainText(LATE);
+  await expect.poll(free).toBeGreaterThanOrEqual(0);
+  await field(page).fill("One\nmore\nline\nand\nanother\none");
+  await expect.poll(free).toBeGreaterThanOrEqual(0);
+});

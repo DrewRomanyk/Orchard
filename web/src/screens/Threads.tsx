@@ -35,7 +35,7 @@ import { type Paying, Pays, usePayer } from "./Payer.tsx";
 
 const PAGE = "mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-5 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7";
 /** As high as the window, so that the field stands at its end. */
-export const TALK = "mx-auto flex w-full grow max-w-[calc(var(--col-reading)+2*var(--gutter))] flex-col bg-background px-(--gutter) pt-4 font-sans text-base sm:pt-7";
+const TALK = "mx-auto flex w-full grow max-w-[calc(var(--col-reading)+2*var(--gutter))] flex-col bg-background px-(--gutter) pt-4 font-sans text-base sm:pt-7";
 
 /** What the owner began to write, and what the agent may read. */
 interface Draft { text: string; folder?: string }

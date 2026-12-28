@@ -6,7 +6,7 @@ import type { Account, Agent, InitiativeSummary, Lead, LeadMessage, Project, Set
 import { Button } from "../components/button.tsx";
 import { Talk } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
-import { PanelTitle, useRoomForPanel } from "../frame/SidePanel.tsx";
+import { PanelLink, PanelTitle, useRoomForPanel } from "../frame/SidePanel.tsx";
 import { Composer, useWish } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { atBeginning } from "../talk/history.ts";
@@ -21,6 +21,7 @@ import { focusOn, useChange, useDemo, useDraft, useHost, useRead } from "../ui/u
 import { accountName } from "../ui/words.ts";
 import { NotListed, PaidBy } from "./AgentLine.tsx";
 import { sentAsks } from "./Asks.tsx";
+import { leadPanel } from "./about.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { NewInitiativeForm } from "./InitiativeForm.tsx";
@@ -202,26 +203,26 @@ function ForTheLead(to: ToLead) {
 function Wish({ thread, talk, project, lead, said, accounts, initiative, off }: ToLead & { said: LeadMessage[] }) {
   const written = useWish(aboutThread(thread.id)).to(project.id);
   const change = useChange(undefined, true);
-  // What the Lead writes while the owner is here. What stood there before is on its page.
+  // What the Lead writes while the owner is here. What stood there before is in its conversation.
   const [before] = useState(() => said.at(-1)?.n ?? 0);
   const since = said.filter(({ n, from }) => n > before && from === "lead");
   const last = talk.at(-1);
   if (!last) return null;
   const newest = written.told?.thread?.newest ?? last.n;
-  const theirs = () => go(href(["projects", project.id, "lead"]));
+  const theirs = () => go(href(["projects", project.id], { panel: leadPanel(project.id) }));
   const sending = toLead(project.paused, lead, accounts?.find((one) => one.id === lead.accountId));
   return (
     <>
       <p className="text-muted-foreground">You say what you want, and the Lead of the project proposes tasks. None is there before you accept them. The thread stays.</p>
       {since.length > 0 && (
         <section aria-label="What the Lead wrote meanwhile" className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
-          <p>The Lead wrote meanwhile. The rest stands on <a className={LINK} href={href(["projects", project.id, "lead"])}>its page</a>.</p>
+          <p>The Lead wrote meanwhile. The rest stands in <a className={LINK} href={href(["projects", project.id], { panel: leadPanel(project.id) })}>its conversation</a>.</p>
           {since.map((one) => <Said key={one.n} lead="says" by={`The Lead, with ${accountName(accounts, one.by)}`}><Words text={one.text} /></Said>)}
         </section>
       )}
       <Handed thread={thread} upTo={talk.find(({ n }) => n === newest)} talk={talk} later={newest !== last.n} others={said.some((one) => one.state !== undefined && one.state !== "answered" && one.thread && one.thread.threadId !== thread.id)} lead={lead} accounts={accounts} />
       <Also project={project.id} talk={said} />
-      <Composer to={theLead(project.id, lead)} talk={said} written={written} change={change} id={WISH} label="What do you want from the Lead?" placeholder="What do you want from the Lead?" done={theirs} next={theirs}
+      <Composer to={theLead(project.id, lead)} talk={said} written={written} change={change} id={WISH} label="What do you want from the Lead?" placeholder="What do you want from the Lead?" next={theirs}
         {...sending} initiative={initiative && { ...initiative, off }} thread={{ id: thread.id, newest: last.n, says: HANDED }} tools={<LeadTool project={project} lead={lead} />} />
     </>
   );
@@ -229,7 +230,7 @@ function Wish({ thread, talk, project, lead, said, accounts, initiative, off }: 
 
 /** What else a start gives to the Lead, where one does not see it. */
 export const Also = ({ project, talk }: { project: Project["id"]; talk: LeadMessage[] }) => talk.some(isWaiting) &&
-  <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands on <a className={LINK} href={href(["projects", project, "lead"])}>its page</a>.</p>;
+  <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands in <a className={LINK} href={href(["projects", project], { panel: leadPanel(project) })}>its conversation</a>.</p>;
 
 /** What the Lead gets, and what it does not. After a lost answer that is what was sent, and not what came since. */
 function Handed({ thread, upTo, talk, later, others, lead, accounts }: { thread: Thread; upTo: ThreadMessage | undefined; talk: ThreadMessage[]; later: boolean; others: boolean; lead: Lead; accounts: Account[] | undefined }) {
@@ -285,7 +286,7 @@ export function Became({ thread: { became, handedTo, newest } }: { thread: Threa
       {became.length > 0 && <p>Became {became.map(({ taskId, title }, i) => <span key={taskId}>{i > 0 && ", "}<a className={LINK} href={href(["tasks", taskId])}><Inert text={title} /></a></span>)}.</p>}
       {handedTo.map((to) => {
         const project = projects?.find((one) => one.id === to.projectId);
-        return <p key={to.projectId} className="text-muted-foreground">Handed to <a className={LINK} href={href(["projects", to.projectId, "lead"])}>the Lead of {project ? <Inert text={project.name} /> : "a project"}</a> at <When at={to.at} />{to.newest < newest && ", without what came later"}.</p>;
+        return <p key={to.projectId} className="text-muted-foreground">Handed to <PanelLink className={LINK} panel={leadPanel(to.projectId)}>the Lead of {project ? <Inert text={project.name} /> : "a project"}</PanelLink> at <When at={to.at} />{to.newest < newest && ", without what came later"}.</p>;
       })}
     </>
   );

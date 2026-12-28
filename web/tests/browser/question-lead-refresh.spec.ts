@@ -90,7 +90,7 @@ test("a Lead is not asked while Orchard still cleans up after its last run", asy
 test("the owner can ask the tool again where they write to the Lead, and goes on with what they wrote", async ({ page, orchard }) => {
   const { mock } = orchard;
   pending(orchard);
-  await orchard.open("projects/prj-pack/lead");
+  await orchard.open("projects/prj-pack?panel=lead.prj-pack");
   const field = page.getByRole("textbox", { name: "Write to the Lead" });
   const send = page.getByRole("button", { name: "Send", exact: true });
   await field.fill("Look at the guide too.");

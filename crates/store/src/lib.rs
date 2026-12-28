@@ -19,6 +19,7 @@ mod host;
 mod initiatives;
 mod kinds;
 mod lead_accepts;
+mod lead_marks;
 mod leads;
 mod left_out;
 mod overrides;
@@ -85,6 +86,7 @@ pub use host::{
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use kinds::{ChosenPerson, KindYes};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
+pub use lead_marks::{Mark, MarkKind, MarkedLead};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use overrides::OverrideView;
@@ -115,8 +117,8 @@ pub use sendings::{
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{
-    Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView, ThreadForLead, UpTo, WishedIn,
-    WithThread, Word,
+    AboutKind, MessageAbout, Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView,
+    ThreadForLead, UpTo, WishedIn, WithThread, Word,
 };
 pub use tasks::{Approve, Began, NewPhase, NewTask, Published};
 pub use threads::{
@@ -189,7 +191,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 61;
+pub const VERSION: i64 = 62;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;

@@ -6,12 +6,14 @@ use orchard_core::{
     handoff::Blocked,
     lead::{LastRun, may_start_for_owner},
 };
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     initiatives::takes_no_more,
+    lead_marks::{self, Mark},
     leads::{Lead, allow_time, end_overdue, may_act},
     pauses::{For, is_same},
     projects::dispatch,
@@ -33,8 +35,30 @@ pub struct Word<'a> {
     pub says: &'a str,
     /// They hand over this thread with it. The words are the wish, and the thread is only to read.
     pub thread: Option<UpTo<'a>>,
+    /// What they had before them, as the page showed it above their words.
+    pub about: Option<&'a MessageAbout>,
     /// They want it in this initiative of the project.
     pub initiative: Option<&'a str>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AboutKind {
+    Task,
+    Question,
+    Result,
+    Artifact,
+}
+
+/// What a message to a Lead is about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageAbout {
+    pub kind: AboutKind,
+    pub task: String,
+    /// The question, the result or the artifact. `None` for the task itself.
+    pub thing: Option<String>,
+    /// The words that the owner saw, and the only ones that the Lead gets about it.
+    pub says: String,
 }
 
 impl<'a> From<&'a str> for Word<'a> {
@@ -42,6 +66,7 @@ impl<'a> From<&'a str> for Word<'a> {
         Self {
             says,
             thread: None,
+            about: None,
             initiative: None,
         }
     }
@@ -72,7 +97,7 @@ pub struct WishedIn {
 }
 
 /// What the owner saw of the Lead and of the conversation when they wrote.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TalkShown {
     /// Its newest run's, or 0.
     pub generation: i64,
@@ -80,6 +105,9 @@ pub struct TalkShown {
     pub working: bool,
     /// The last message on screen, or 0. "Yes, do that" is about that one.
     pub newest: i64,
+    /// The last line across a Lead's conversation below that message, or 0. It says what the Lead
+    /// still gets. See [`Mark`].
+    pub mark: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +132,9 @@ pub struct TalkView {
     pub read: Option<ReadAt>,
     /// What the owner handed to the Lead with this.
     pub thread: Option<WithThread>,
+    pub about: Option<MessageAbout>,
+    /// The lines that stand below this message, oldest first.
+    pub marks: Vec<Mark>,
     pub initiative: Option<WishedIn>,
 }
 
@@ -163,9 +194,15 @@ impl Talk {
         let what = match self {
             Self::Lead => {
                 "NULL, NULL, t.id, x.newest, (SELECT b.says FROM thread_messages b
-                    WHERE b.space=x.space AND b.phase=x.phase ORDER BY b.seq LIMIT 1), i.id, i.name"
+                    WHERE b.space=x.space AND b.phase=x.phase ORDER BY b.seq LIMIT 1),
+                (SELECT json_object('kind', o.kind, 'task', o.task, 'thing', o.thing,
+                    'says', o.says) FROM lead_abouts o WHERE o.message=m.seq),
+                (SELECT json_group_array(json_object('number', k.number, 'at', k.at,
+                    'what', k.what, 'was', json(k.was), 'now', json(k.now), 'ended', k.ended)
+                    ORDER BY k.number) FROM lead_marks k WHERE k.after=m.seq),
+                i.id, i.name"
             }
-            Self::Thread => "f.branch, f.version, NULL, NULL, NULL, NULL, NULL",
+            Self::Thread => "f.branch, f.version, NULL, NULL, NULL, NULL, NULL, NULL, NULL",
         };
         format!(
             "SELECT m.seq, m.written_by, m.says, m.at, CASE
@@ -200,10 +237,27 @@ pub(crate) type Row = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 pub(crate) fn view(row: Row) -> TalkView {
-    let (seq, by, says, at, state, branch, commit, thread, newest, begins, initiative, name) = row;
+    let (
+        seq,
+        by,
+        says,
+        at,
+        state,
+        branch,
+        commit,
+        thread,
+        newest,
+        begins,
+        about,
+        marks,
+        initiative,
+        name,
+    ) = row;
     TalkView {
         seq,
         by,
@@ -222,8 +276,15 @@ pub(crate) fn view(row: Row) -> TalkView {
             begins: one_line(&begins).into(),
             newest,
         }),
+        about: about.map(|about| read(&about)),
+        marks: marks.map_or_else(Vec::new, |marks| read(&marks)),
         initiative: (initiative.zip(name)).map(|(initiative, name)| WishedIn { initiative, name }),
     }
+}
+
+/// What this file itself wrote as JSON.
+fn read<T: DeserializeOwned>(written: &str) -> T {
+    serde_json::from_str(written).expect("the database made it of its own columns")
 }
 
 /// What a Lead reads of the conversation, oldest first.
@@ -269,6 +330,7 @@ impl Store {
             .map(|word| word.says.trim())
             .filter(|says| !says.is_empty());
         let thread = word.and_then(|word| word.thread);
+        let about = word.and_then(|word| word.about);
         let initiative = word.and_then(|word| word.initiative);
         let what = json(&(
             ("write-to-lead", project, says, order.account),
@@ -277,6 +339,10 @@ impl Store {
         let what = match thread {
             None => what,
             Some(UpTo { thread, newest }) => json(&(what, thread, newest)),
+        };
+        let what = match (shown.mark, about) {
+            (0, None) => what,
+            (mark, about) => json(&(what, "below", mark, about)),
         };
         let what = match initiative {
             None => what,
@@ -317,14 +383,22 @@ impl Store {
         .await?;
         let generation = lead.worker.as_ref().map_or(0, |last| last.generation);
         let working = lead.last == LastRun::Working;
-        let now = (generation, working, newest);
-        if now != (shown.generation, shown.working, shown.newest) || lead.account != order.account {
+        let mark = lead_marks::below(&mut tx, newest).await?;
+        let now = (generation, working, newest, mark);
+        let seen = (shown.generation, shown.working, shown.newest, shown.mark);
+        if now != seen || lead.account != order.account {
             return Ok(Refusal::Outdated.into());
         }
         if !working && !is_same(&mut tx, space, project, order.pause.number).await? {
             return Ok(Refusal::Outdated.into());
         }
-        if says.is_none() && (working || !unanswered || thread.is_some() || initiative.is_some()) {
+        if says.is_none()
+            && (working
+                || !unanswered
+                || thread.is_some()
+                || about.is_some()
+                || initiative.is_some())
+        {
             return Ok(Refusal::NoteNeeded.into());
         }
         let owner = Trigger::OwnerRequest;
@@ -355,6 +429,11 @@ impl Store {
             .await?;
             if let Some(up_to) = thread
                 && !hand_over(&mut tx, space, message, up_to).await?
+            {
+                return Ok(Refusal::Missing.into());
+            }
+            if let Some(about) = about
+                && !keep_about(&mut tx, space, project, message, about).await?
             {
                 return Ok(Refusal::Missing.into());
             }
@@ -476,8 +555,9 @@ impl Store {
     }
 
     /// What a Lead or the agent of a thread reads: the last `limit` messages and every one without an
-    /// answer. If too many wait, it gets the oldest first and nothing after them. The page shows from
-    /// now on that this run read them. `None` means it was fenced.
+    /// answer. If too many wait, it gets the oldest first and nothing after them. Of what stands above
+    /// the line where the owner let a Lead begin anew, it gets only what has no answer. The page shows
+    /// from now on that this run read them. `None` means it was fenced.
     pub async fn talk_for_lead(&self, lead: &Worker, limit: i64) -> Result<Option<TalkForLead>> {
         let mut tx = self.write().await?;
         if !may_act(&mut tx, lead).await? {
@@ -510,6 +590,10 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         allow_time(&mut tx, lead).await?;
+        let began = match talk {
+            Talk::Lead => lead_marks::began_after(&mut tx, &lead.space, &lead.phase).await?,
+            Talk::Thread => 0,
+        };
         let all: i64 = sqlx::query_scalar(&format!(
             "SELECT count(*) FROM {table} WHERE space=? AND phase=? AND seq<=?",
         ))
@@ -522,13 +606,14 @@ impl Store {
             "{lines} WHERE m.space=?1 AND m.phase=?2 AND m.seq<=?4
             AND ((m.speaker='owner' AND m.answer IS NULL)
                 OR m.seq IN (SELECT seq FROM {table} WHERE space=?1 AND phase=?2
-                    AND seq<=?4 ORDER BY seq DESC LIMIT ?3))
+                    AND seq<=?4 AND seq>?5 ORDER BY seq DESC LIMIT ?3))
             ORDER BY m.seq"
         ))
         .bind(&lead.space)
         .bind(&lead.phase)
         .bind(limit.max(0))
         .bind(last)
+        .bind(began)
         .fetch_all(&mut *tx)
         .await?;
         let left_out = all - rows.len() as i64;
@@ -634,6 +719,36 @@ impl Store {
         .await?;
         Ok(rows.into_iter().map(view).collect())
     }
+}
+
+/// Keep what the owner had before them with this message. `false` if the project has no such task.
+async fn keep_about(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    message: i64,
+    about: &MessageAbout,
+) -> Result<bool> {
+    let kept = sqlx::query(
+        "INSERT INTO lead_abouts(message,space,kind,task,thing,says)
+        SELECT ?1, space, ?2, id, ?3, ?4 FROM tasks
+        WHERE space=?5 AND project=?6 AND id=?7",
+    )
+    .bind(message)
+    .bind(match about.kind {
+        AboutKind::Task => "task",
+        AboutKind::Question => "question",
+        AboutKind::Result => "result",
+        AboutKind::Artifact => "artifact",
+    })
+    .bind(&about.thing)
+    .bind(&about.says)
+    .bind(space)
+    .bind(project)
+    .bind(&about.task)
+    .execute(tx)
+    .await?;
+    Ok(kept.rows_affected() > 0)
 }
 
 /// A message of the owner has no answer, whether this run read it or not, and it may still write.

@@ -400,7 +400,7 @@ for (const width of [360, 480, 600]) {
     await audit(page);
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeInViewport({ ratio: 1 });
     // However much there is to say about the account, the button stays at the right end.
-    await orchard.open("projects/prj-orchard/lead");
+    await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
     await page.getByRole("textbox", { name: "Write to the Lead" }).fill("And the list?");
     await expect(page.getByText(/^Orchard cannot tell who is signed in/)).toBeVisible();
     const right = (one: Locator) => one.evaluate((it) => it.getBoundingClientRect().right);
@@ -411,7 +411,7 @@ for (const width of [360, 480, 600]) {
 test("a short conversation fills the window below the bar, which says that it is a demo", async ({ page, orchard }) => {
   orchard.mock.demo = true;
   const { one } = atWork(orchard, [says(1, "I look at it.")]);
-  for (const [address, box] of [[`threads/${one.id}`, field(page)], ["projects/prj-pack/lead", page.getByRole("textbox")], ["projects/prj-pack?panel=lead.prj-pack", page.getByRole("textbox").last()]] as const) {
+  for (const [address, box] of [[`threads/${one.id}`, field(page)], ["projects/prj-pack?panel=lead.prj-pack", page.getByRole("textbox").last()]] as const) {
     await orchard.open(address);
     await expect(box, address).toBeVisible();
     // In place of the page it is there without a tap, as on a page of its own.
