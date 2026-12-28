@@ -10,7 +10,7 @@
 //   and any other is that of the command, which failed
 //
 // Checks of other branches wait in line. A newer one of the same branch stops the older one, also while that waits. The
-// newer one is the one that came later. Whoever starts it knows which commit counts, as join.mjs looks right before.
+// newer one is the one that came later. Whoever starts it knows which commit counts.
 //
 // The lane has all but the last two processors, which stay free for everybody else. On its own ones
 // others only get what it leaves, because it runs in a systemd scope with a thousand times the weight of what T3 Code
@@ -145,7 +145,7 @@ async function run({ branch, commit, withInput, command }) {
       "sh", "-c", guarded, "lane", ...command], {
       // In a group of its own, so that a stop reaches what the command started before all of it is killed.
       detached: true, stdio: ["ignore", "inherit", "inherit", "pipe"],
-      env: { XDG_RUNTIME_DIR: `/run/user/${process.getuid()}`, ...outside(process.env), ...(parts && { ORCHARD_PAGES_ON: parts.pages, ORCHARD_OTHERS_ON: parts.others }) },
+      env: { XDG_RUNTIME_DIR: `/run/user/${process.getuid()}`, ...outside(process.env), ORCHARD_IN_LANE: "1", ...(parts && { ORCHARD_PAGES_ON: parts.pages, ORCHARD_OTHERS_ON: parts.others }) },
     });
     const line = child.stdio[3].on("error", () => {});
     const over = new Promise(done => child.on("error", error => done({ error: error.message })).on("exit", (code, signal) => done({ code, signal })));

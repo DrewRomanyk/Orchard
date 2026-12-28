@@ -49,9 +49,9 @@ test("a failure is chance only if every try passed, and there were enough of the
   }
 });
 
-test("all tries passed, and it still counts outside of a joint check, near the change, or if it did that before", () => {
+test("all tries passed, and it still counts as every failure does, near the change, or if it did that before", () => {
   for (const [how, why] of [
-    [{ isJoint: false }, /only a joint check/],
+    [{ isJoint: false }, /no check passes with a test that failed/],
     [{ near: () => "it is new or changed here" }, /new or changed/],
     [{ known: undefined }, /nobody could read/],
     [{ known: { open: [{ key: `${LOOK} › a › b`, number: 7 }], seen: [] } }, /see #7/],
@@ -102,7 +102,7 @@ test("a change stands near to a test through its file, its helpers and the page 
     ["web/tests/browser/components.spec.ts", "web/components/main.tsx"], ["web/tests/browser/components.spec.ts", "web/src/components/menu.tsx"], ["web/tests/browser/components.spec.ts", "web/src/ui/copy.ts"], [LOOK, "crates/host/src/panel/policy.txt"], ["web/tests/browser/hand-over.spec.ts", "web/src/screens/HandOver.tsx"], ["web/tests/host/proof.spec.ts", "web/src/screens/Proof.tsx"],
     ["web/tests/host/proof.spec.ts", "crates/host/demo/story.json"],
     ["journeys/one.rs", "journeys/one.rs"], ["journeys/one.rs", "journeys/desk.rs"], ["journeys/one.rs", "journeys/from-41.sql"], ["journeys/one.rs", "journeys/gone.rs"],
-    [LOOK, "Cargo.lock"], [LOOK, "scripts/chance.mjs"], [LOOK, "scripts/near.mjs"],
+    [LOOK, "Cargo.lock"], [LOOK, "scripts/chance.mjs"], [LOOK, "scripts/near.mjs"], [LOOK, "web/playwright.config.ts"], ["web/tests/host/proof.spec.ts", "web/playwright.host.config.ts"],
   ]) assert(near(file, "README.md", changed), `${changed} for ${file}`);
   assert.equal(near(LOOK, "web/mock/server.ts", LOOK), "it is new or changed here");
   assert(near(LOOK), "nobody knows the change");

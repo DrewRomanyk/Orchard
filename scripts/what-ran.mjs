@@ -1,15 +1,26 @@
-// Reads the output of check.mjs, for join.mjs and for github/checks.mjs.
+// Reads the output of check.mjs, for merge.mjs and for github/checks.mjs.
 import { brief } from "./first-wrong.mjs";
+import { AREAS } from "./strict.mjs";
 
-/** What check.mjs calls the check of a branch. It is no permission to merge. */
+/** What check.mjs calls the check of a branch. */
 export const QUICK = "the quick check";
-/** Whether the status `Linux` of a pull request says that its own check repeated the tests that it brings. The other words are older than 2026-12-28. */
-export const hasRepeated = (status) => status?.state === "success" && [QUICK, "only what the changes need"].some(runs => status.description.startsWith(`Passed ${runs}:`));
-/** Of `next` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
+/** The line of check.mjs that counts what it repeated of the tests that a change brings. */
+export const REPEATED = /^Repeated: (\d+) of (\d+) new and changed tests/m;
+/** The line of check.mjs that names the areas of strict.mjs of which it ran every test, however long that took. */
+export const GUARDED = /^All that guards (.+) ran\.$/m;
+/** The same, from the status of a commit. */
+export const coveredBy = ({ state, description }) => state !== "success" ? [] : description.startsWith(PASSED_THE_WHOLE) ? AREAS
+  : new RegExp(`^Passed ${QUICK}, all of ([a-z, ]+?)(?:, repeated |:)`).exec(description)?.[1].split(", ") ?? [];
+/**
+ * Whether the status `Linux` of a pull request says that its own check repeated the tests that it brings. One that did
+ * so with only some of them says that before the colon. "only what the changes need" is older than 2026-12-28.
+ */
+export const hasRepeated = (status) => status?.state === "success" && /^Passed (the quick check|only what the changes need)(, all of [a-z, ]+)?:/.test(status.description);
+/** Of `main` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
 export const PASSED_THE_WHOLE = "Passed the whole";
 /** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */
 export const lastLinux = statuses => statuses.find(one => one.context === "Linux" && ["success", "failure"].includes(one.state));
-/** How the status of `next` begins if each test that failed passed in all tries. Any other failure is real. */
+/** How the status of `main` begins if each test that failed passed in all tries. Any other failure is real. */
 export const ONLY_BY_CHANCE = "Red by chance only";
 
 /** The end of an output. */
@@ -24,11 +35,11 @@ export function read(log) {
     const from = log.indexOf(`\n== ${name}: `);
     // One that failed once had failed when its output ended.
     const said = from < 0 ? "" : log.slice(from + 1, log.indexOf(`\n${is === "once" ? "FAIL" : is} ${took}  ${name}\n`, from));
-    return { is, name, said, ...count(said) };
+    return { is, name, took: took.trim(), said, ...count(said) };
   });
   const sum = (what, some = steps) => some.reduce((all, one) => all + one[what], 0);
-  const ran = /^\nWhat ran: (.+), [\d.]+ s:$/m.exec(table)?.[1];
-  return { steps, ran, passed: sum("passed"), failed: sum("failed", steps.filter(one => one.is !== "once")), once: sum("failed", steps.filter(one => one.is === "once")), verdict: judged < 0 ? "" : log.slice(judged + 1, at).trimEnd(), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
+  const [, ran, took] = /^\nWhat ran: (.+), ([\d.]+) s:$/m.exec(table) ?? [];
+  return { steps, ran, minutes: Math.max(1, Math.round((took ?? 0) / 60)), passed: sum("passed"), failed: sum("failed", steps.filter(one => one.is !== "once")), once: sum("failed", steps.filter(one => one.is === "once")), verdict: judged < 0 ? "" : log.slice(judged + 1, at).trimEnd(), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
 }
 
 /** The tests in the output of cargo, node, playwright and unittest. */

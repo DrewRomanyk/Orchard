@@ -329,10 +329,12 @@ impl Desk {
             note: "",
             handled: &[],
         };
+        let asking = [asking];
         let asked = self.store.ask(worker, saving, &asking, order().policy);
-        let Asked::New(question) = asked.await? else {
+        let Asked::New(mut asked) = asked.await? else {
             panic!("no question")
         };
+        let question = asked.remove(0);
         self.store.confirm_stopped(worker).await?;
         Ok(question)
     }

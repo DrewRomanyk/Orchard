@@ -590,11 +590,15 @@ impl Orchard {
     /// The questions behind a Lead's messages, with the approval each is about.
     async fn questions(&self, worker: &Holder) -> Reply<Vec<Question>> {
         let around = self.around(None).await?;
-        let mut questions = Vec::new();
+        let mut questions: Vec<Question> = Vec::new();
         for handed in self.store.handling(worker).await? {
             let Some(id) = handed.question.filter(|_| !handed.done) else {
                 continue;
             };
+            // The owner can take one and give it back, and then two messages are about it.
+            if questions.iter().any(|one| one.request.id == id) {
+                continue;
+            }
             let Some(request) = self.store.request(SPACE, &id).await? else {
                 continue;
             };
@@ -605,14 +609,15 @@ impl Orchard {
             }
             let task = self.task_view(&request.task).await?;
             if let Some(design) = self.design_of(&task).await? {
+                let has = |one: &Question| one.request.task_id == shown.task_id;
+                let known = questions.iter().any(has);
                 questions.push(Question {
                     request: shown,
-                    design,
+                    design: (!known).then_some(design),
                     origin: task.drafted_by.as_deref().map(brief::origin),
                 });
             }
         }
-        questions.dedup_by(|a, b| a.request.id == b.request.id);
         Ok(questions)
     }
 }
@@ -972,11 +977,17 @@ impl WorkerDesk for Orchard {
             return asked(&made);
         }
         let note = match help.kind {
+            _ if !help.more_questions.is_empty() => "Saved with several questions.",
             HelpKind::Failure => "Saved with a report of a failure.",
             _ => "Saved with a question.",
         };
         let standing = self.standing(&worker).await?;
-        let asking = self.asking(&standing, help).await?;
+        let mut help = help;
+        let more = std::mem::take(&mut help.more_questions);
+        let mut asking = Vec::new();
+        for one in std::iter::once(help).chain(more) {
+            asking.push(self.asking(&standing, one).await?);
+        }
         let written = self.write(&worker, note, &[]).await?;
         let left_out = written.left_out.clone();
         let begun = self.begin_call(&worker, call, Tool::RequestHelp, left_out);
