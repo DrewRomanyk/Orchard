@@ -335,8 +335,8 @@ test("a message that is written while the agent works waits in line until the ag
   await expect(mine.getByRole("button")).toHaveCount(0);
   await stop!.click();
   await expect(page.getByText(/^It was stopped/)).toBeVisible();
-  // It ended without a word about it, so nobody can say that it was read or that it was not.
-  await expect(mine).toContainText(/An agent got it at \d\d:\d\d and ended\. Nobody knows whether it read it/);
+  // It said nothing about it, so nobody can say that it was read or that it was not.
+  await expect(mine).toContainText(/An agent got it at \d\d:\d\d\. Nobody knows whether it read it/);
 });
 
 test("Enter sends where one has keys, and makes a line where a finger types", async ({ page, orchard }) => {

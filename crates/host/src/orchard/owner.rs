@@ -112,7 +112,7 @@ pub(super) fn refused(why: No) -> Refusal {
         ),
         No::AlreadyGiven => (
             Problem::Outdated,
-            "An agent already got this message, so it stays as it is. Write another one.",
+            "An agent got this message or can have got it, so it stays as it is. Write another one.",
         ),
         No::ThreadBegins => (
             Problem::Invalid,

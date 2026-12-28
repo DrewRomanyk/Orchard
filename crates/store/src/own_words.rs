@@ -20,8 +20,12 @@ pub enum FateState {
     Got,
     /// An agent said that it dealt with it.
     Read,
-    /// An agent got it and ended without a word about it. The next one gets it again.
+    /// An agent got it and said nothing about it. The next one gets it again.
     Unsure,
+    /// The same, but nobody has confirmed that this agent has ended. Before that no other one gets it.
+    MayWork,
+    /// From before Orchard wrote down what an agent got. Nobody knows whether one got this.
+    Unknown,
     TakenBack,
 }
 
@@ -44,6 +48,8 @@ impl Fate {
                 "read" => FateState::Read,
                 "got" => FateState::Got,
                 "unsure" => FateState::Unsure,
+                "may_work" => FateState::MayWork,
+                "unknown" => FateState::Unknown,
                 _ => FateState::Waits,
             },
             at: given.filter(|at| !at.is_empty()),
@@ -233,6 +239,9 @@ async fn reword(
 /// What became of a note to a phase, as a query says it of the delivery `d` and its event `e`.
 /// Everything else in there is not the owner's to change, and gets `NULL`. Beside it stands when it was
 /// given, which delivery it took the place of, and of every message whether the agent at work has it.
+///
+/// A delivery does not keep whom it was given to once that run was cut off. It was the last run if it was
+/// given since that one began.
 macro_rules! note_fate {
     () => {
         "iif(e.kind='note' AND e.connection IS NULL, CASE
@@ -240,6 +249,10 @@ macro_rules! note_fate {
             WHEN d.state='done' THEN 'read'
             WHEN d.state='leased' AND EXISTS (SELECT 1 FROM workers v WHERE v.space=d.space
                 AND v.phase=d.phase AND v.generation=d.generation AND v.state='active') THEN 'got'
+            WHEN EXISTS (SELECT 1 FROM workers v JOIN runs n USING(space,phase,generation)
+                WHERE v.space=d.space AND v.phase=d.phase AND v.state<>'active' AND v.stopped=0
+                AND (d.generation=v.generation OR d.given>=n.started_at)) THEN 'may_work'
+            WHEN d.state='pending' AND d.given='' THEN 'unknown'
             WHEN d.state='leased' OR d.given IS NOT NULL THEN 'unsure'
             WHEN e.key<>'' THEN 'stays' ELSE 'waits' END, NULL) AS fate, d.given, d.first,
         d.state='leased' AND EXISTS (SELECT 1 FROM workers v WHERE v.space=d.space

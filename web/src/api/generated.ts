@@ -1462,10 +1462,13 @@ export type Fate = {
  * - `waits`: no agent got them.
  * - `got`: the agent at work asked for its messages and got them. It did not say more yet.
  * - `read`: an agent answered them, or marked them as handled.
- * - `unsure`: an agent got them and ended without a word about them. The next one gets them again.
+ * - `unsure`: an agent got them and said nothing about them. The next one gets them again.
+ * - `may_work`: the same, but nobody has confirmed yet that this agent has ended. Before that no other
+ * one gets them, and the owner may have to look at it first.
+ * - `unknown`: they are from before Orchard wrote down what an agent got. The next one gets them.
  * - `taken_back`: the owner took them back before any agent got them. Their text is empty.
  */
-export type FateState = "waits" | "got" | "read" | "unsure" | "taken_back";
+export type FateState = "waits" | "got" | "read" | "unsure" | "may_work" | "unknown" | "taken_back";
 
 /** A model that the owner marked. It stands first wherever they choose one, and permits nothing. */
 export type Favorite = {
@@ -5407,7 +5410,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   EvidenceFile: { sort: "EvidenceSort" },
   EvidenceSort: ["picture", "video", "text", "table", "data", "page"],
   Fate: { state: "FateState" },
-  FateState: ["waits", "got", "read", "unsure", "taken_back"],
+  FateState: ["waits", "got", "read", "unsure", "may_work", "unknown", "taken_back"],
   FieldType: ["number", "choice", "time", "yes_no", "text", "long_text", "link"],
   FileChange: { becomes: "FileKind" },
   FileHolds: ["ordinary", "program", "link", "submodule"],
