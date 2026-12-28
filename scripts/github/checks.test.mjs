@@ -212,12 +212,28 @@ test("next gets the whole and a pull request the quick check, with all of an are
 
 test("only trunk.mjs says what every change merges into, and the workflow begins for that one", () => {
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8"), named = event => new RegExp(`^ {2}${event}:\\n {4}branches: \\[(.+)\\]$`, "m").exec(text)[1].split(", ");
-  for (const event of ["pull_request", "push"]) assert.deepEqual(named(event), [TRUNK], event);
+  // `next` was the one of the repository before this.
+  for (const event of ["pull_request", "push"]) assert.deepEqual(named(event), ["next", TRUNK], event);
   assert(text.includes(` +refs/heads/${TRUNK}:refs/remotes/${ORIGINS} `));
   const others = execFileSync("git", ["ls-files", "scripts/*.mjs"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(ROOT, file)) && !/\.test\.mjs$|\/trunk\.mjs$/.test(file));
   assert(others.length > 20);
   assert.deepEqual(others.filter(file => /origin\/(next|main)\b|heads\/(next|main)\b/.test(readFileSync(join(ROOT, file), "utf8").replaceAll(/^\s*\/\/.*$/gm, ""))), []);
 });
+
+test("the workflow fetches the trunk where next is there, and where it is gone", () => inside(({ root, env }) => {
+  const line = /^ +(git .* fetch .*) "\$SHA"$/m.exec(readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8"))[1], git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd, encoding: "utf8", env }).trim();
+  for (const branches of [[TRUNK], [TRUNK, "next"]]) {
+    const [from, copy] = ["from", "copy"].map(name => join(root, `${name}-${branches.length}`));
+    git(root, "init", "--quiet", "-b", TRUNK, from);
+    git(from, "commit", "--quiet", "--allow-empty", "-m", "Begin");
+    if (branches.length > 1) git(from, "branch", "next");
+    git(root, "init", "--quiet", copy);
+    git(copy, "remote", "add", "origin", from);
+    const { status, stderr } = spawnSync("bash", ["-c", line], { cwd: copy, env, encoding: "utf8" });
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(git(copy, "for-each-ref", "--format=%(refname)").split("\n"), branches.map(name => `refs/remotes/origin/${name}`));
+  }
+}));
 
 test("the workflow has the least rights and puts nothing from outside into a command", () => {
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8").replaceAll(/^ *#.*$/gm, "");
@@ -352,12 +368,12 @@ test("before-job.sh runs a push of the branch that every change merges into", ()
   assert.equal(/^trunk=(.+)$/m.exec(readFileSync(join(ROOT, "scripts/github/before-job.sh"), "utf8"))[1], TRUNK);
 });
 
-test("one computer checks next, and it has that label before the other one loses it", () => inside(({ root, write, read, env }) => {
+test("one computer checks the trunk, and it has that label before the other one loses it", () => inside(({ root, write, read, env }) => {
   write("bin/gh", `#!/bin/sh\necho "$*" >> "${root}/gh"\ncase "$*" in *per_page*) printf '7 athena\\n9 server\\n' ;; *runners/7/labels\\ --jq*) printf 'orchard-quick\\norchard-whole\\n' ;; esac\n`);
   const whole = (...more) => spawnSync("bash", [join(ROOT, "scripts/github/runner.sh"), "whole", ...more], { env, encoding: "utf8" });
   for (const more of [[], ["elsewhere"]]) {
     const { status, stderr } = whole(...more);
-    assert.deepEqual([status, stderr], [2, "Name the computer that shall check next, one of these:\nathena\nserver\n"]);
+    assert.deepEqual([status, stderr], [2, "Name the computer that shall check main, one of these:\nathena\nserver\n"]);
   }
   assert.doesNotMatch(read("gh"), /-X/);
   assert.equal(whole("server").status, 0);

@@ -38,7 +38,7 @@ function gitHub(path) {
   } else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => one.sha === sha) });
   else if (group === "api" && what.includes("/statuses/")) now.statuses.unshift({ sha, created_at: new Date().toISOString(), ...fields });
   else if (group === "api") answer(now.statuses.filter(one => one.sha === sha));
-  else if (what === "list") answer(now.pulls.filter(one => one.state === "OPEN"));
+  else if (what === "list") answer(now.pulls.filter(one => one.state === "OPEN" && (!args.includes("--base") || one.baseRefName === value("--base"))));
   else if (what === "view") answer(now.pulls.find(one => one.number === Number(args[2])));
   else if (what === "comment") now.said.push(value("--body"));
   else if (what === "merge") {
@@ -64,22 +64,22 @@ function commit(files, { onto, branch }) {
   git("commit", "--quiet", "--allow-empty", "-m", `Change ${Object.keys(files)}`);
   git("push", "--quiet", "--force", "origin", `HEAD:refs/heads/${branch}`);
   const sha = git("rev-parse", "HEAD");
-  git("fetch", "--quiet", "origin", "+refs/heads/next:refs/remotes/origin/next");
-  git("checkout", "--quiet", "--detach", "origin/next");
+  git("fetch", "--quiet", "origin", "+refs/heads/trunk:refs/remotes/origin/trunk");
+  git("checkout", "--quiet", "--detach", "origin/trunk");
   return sha;
 }
 /** #1 at a new commit, with a green check and a review unless something else is said. */
-function pull(files = { "a.txt": "a\n" }, { onto = "origin/next", check = GREEN, isRead = true, ...more } = {}) {
+function pull(files = { "a.txt": "a\n" }, { onto = "origin/trunk", check = GREEN, isRead = true, ...more } = {}) {
   const headRefOid = commit(files, { onto, branch: "part" });
   change((now) => {
     const old = now.pulls.find(one => one.number === 1);
-    now.pulls = [{ number: 1, title: "Part", state: "OPEN", isDraft: false, baseRefName: "next", headRefName: "part", body: "Why\n", comments: old?.comments ?? [], reviews: [], ...more, headRefOid }];
+    now.pulls = [{ number: 1, title: "Part", state: "OPEN", isDraft: false, baseRefName: "trunk", headRefName: "part", body: "Why\n", comments: old?.comments ?? [], reviews: [], ...more, headRefOid }];
   });
   if (check) says(headRefOid, "success", check);
   if (isRead) review(headRefOid);
   return headRefOid;
 }
-const next = (files, onto = "origin/next") => commit(files, { onto, branch: "next" });
+const trunk = (files, onto = "origin/trunk") => commit(files, { onto, branch: "trunk" });
 
 const SCRIPTS = ["merge.mjs", "strict.mjs", "quick.mjs", "what-ran.mjs", "first-wrong.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs"];
 beforeEach(() => {
@@ -87,17 +87,17 @@ beforeEach(() => {
   [repo, home] = [join(root, "repo"), join(root, "home")];
   write(join(home, ".gitconfig"), "[user]\nname = Somebody\nemail = somebody@example.test\n");
   execFileSync("git", ["init", "--quiet", "--bare", join(root, "origin")]);
-  execFileSync("git", ["init", "--quiet", "-b", "next", repo]);
+  execFileSync("git", ["init", "--quiet", "-b", "trunk", repo]);
   git("config", "user.name", "Somebody");
   git("config", "user.email", "somebody@example.test");
   git("remote", "add", "origin", join(root, "origin"));
   write(join(repo, "shared.txt"), "first\n");
   for (const name of SCRIPTS) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), (mkdirSync(join(repo, "scripts"), { recursive: true }), join(repo, "scripts", name)));
-  // So that these tests hold whatever the real one is called.
-  write(join(repo, "scripts/trunk.mjs"), readFileSync(join(repo, "scripts/trunk.mjs"), "utf8").replace(/TRUNK = "\w+"/, 'TRUNK = "next"'));
+  // So that these tests hold whatever the real one is called, and see a name that a script has for itself.
+  write(join(repo, "scripts/trunk.mjs"), readFileSync(join(repo, "scripts/trunk.mjs"), "utf8").replace(/TRUNK = "\w+"/, 'TRUNK = "trunk"'));
   git("add", ".");
   git("commit", "--quiet", "-m", "Begin");
-  git("push", "--quiet", "origin", "next");
+  git("push", "--quiet", "origin", "trunk");
   git("fetch", "--quiet", "origin");
   write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], checks: [], issues: [], said: [] }));
   program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(join(root, "hub.json"))});\n`);
@@ -125,11 +125,11 @@ function refuses(why, ...args) {
   assert(!isMerged());
 }
 
-test("a pull request with a green check and a review merges by itself, also if next moved", () => {
+test("a pull request with a green check and a review merges by itself, also if trunk moved", () => {
   const head = pull();
-  next({ "b.txt": "b\n" });
+  trunk({ "b.txt": "b\n" });
   const out = works("merge", "1");
-  assert.match(out, /^Passed the quick check: .*\nReview by Opus at \w{7}\. next got 1 commits meanwhile, /m);
+  assert.match(out, /^Passed the quick check: .*\nReview by Opus at \w{7}\. trunk got 1 commits meanwhile, /m);
   assert.match(out, new RegExp(`^#1 is merged at ${head.slice(0, 7)}\\.`, "m"));
   assert(isMerged());
   change(now => now.pulls[0].state = "CLOSED");
@@ -138,15 +138,15 @@ test("a pull request with a green check and a review merges by itself, also if n
 
 test("nothing merges that is a draft, goes elsewhere, moved on or conflicts", () => {
   pull();
-  for (const [how, why] of [[{ isDraft: true }, /^#1 is a draft\.$/m], [{ baseRefName: "main" }, /goes into main, and this only merges into next/], [{ headRefOid: git("rev-parse", "origin/next") }, /^part has moved on from /]]) {
+  for (const [how, why] of [[{ isDraft: true }, /^#1 is a draft\.$/m], [{ baseRefName: "main" }, /goes into main, and this only merges into trunk/], [{ headRefOid: git("rev-parse", "origin/trunk") }, /^part has moved on from /]]) {
     const before = hub().pulls[0];
     edit(one => Object.assign(one, how));
     refuses(why);
     edit(one => Object.assign(one, before));
   }
   pull({ "shared.txt": "mine\n" });
-  next({ "shared.txt": "theirs\n" });
-  refuses(/^#1 conflicts with next in shared\.txt\./);
+  trunk({ "shared.txt": "theirs\n" });
+  refuses(/^#1 conflicts with trunk in shared\.txt\./);
   for (const args of [[], ["x"], ["1", "--force"], ["1", "--repairs"], ["1", "--repairs", " "]]) refuses(/^Name the number/, "merge", ...args);
 });
 
@@ -272,37 +272,37 @@ test("a pull request that has another open one in it does not take that along", 
   pull({ "b.txt": "b\n" }, { onto: below });
   change(now => now.pulls.push(other));
   refuses(/^#1 has all of #2 in it, /);
-  change(now => now.pulls[1].headRefOid = git("rev-parse", "origin/next"));
+  change(now => now.pulls[1].headRefOid = git("rev-parse", "origin/trunk"));
   works("merge", "1");
 });
 
-test("a review counts after next was merged in without a conflict, and after nothing else", () => {
-  const read = pull(undefined, { isRead: false }), moved = next({ "b.txt": "b\n" });
+test("a review counts after trunk was merged in without a conflict, and after nothing else", () => {
+  const read = pull(undefined, { isRead: false }), moved = trunk({ "b.txt": "b\n" });
   review(read);
   const merged = (onto, message, more = () => {}) => {
     git("checkout", "--quiet", "--detach", onto);
     git("merge", "--quiet", "--no-ff", "--no-commit", message);
     more();
     git("add", ".");
-    git("commit", "--quiet", "-m", "Merge next");
+    git("commit", "--quiet", "-m", "Merge trunk");
     git("push", "--quiet", "--force", "origin", "HEAD:refs/heads/part");
     const headRefOid = git("rev-parse", "HEAD");
-    git("checkout", "--quiet", "--detach", "origin/next");
+    git("checkout", "--quiet", "--detach", "origin/trunk");
     edit(one => one.headRefOid = headRefOid);
     says(headRefOid, "success", GREEN);
     return headRefOid;
   };
   merged(read, moved, () => write(join(repo, "a.txt"), "something else\n"));
-  refuses(/^The last review of #1 read \w{7}, and more than next came after that\. Somebody has to read \w{7}\.$/m);
-  // Another branch is no next.
-  const other = commit({ "c.txt": "c\n" }, { onto: "origin/next", branch: "other" });
+  refuses(/^The last review of #1 read \w{7}, and more than trunk came after that\. Somebody has to read \w{7}\.$/m);
+  // Another branch is no trunk.
+  const other = commit({ "c.txt": "c\n" }, { onto: "origin/trunk", branch: "other" });
   merged(read, other);
-  refuses(/more than next came after that/);
+  refuses(/more than trunk came after that/);
   const clean = merged(read, moved);
   const twice = commit({}, { onto: clean, branch: "part" });
   edit(one => one.headRefOid = twice);
   says(twice, "success", GREEN);
-  refuses(/more than next came after that/);
+  refuses(/more than trunk came after that/);
   merged(read, moved);
   works("merge", "1");
 });
@@ -328,8 +328,8 @@ test("a change of only the scripts that decide needs a strict review, and no gua
 
 test("only what the branch itself changed makes it strict", () => {
   const head = pull();
-  next(DATA);
-  assert.equal(git("diff", "--name-only", "origin/next", head).includes("schema.sql"), true);
+  trunk(DATA);
+  assert.equal(git("diff", "--name-only", "origin/trunk", head).includes("schema.sql"), true);
   works("merge", "1");
 });
 
@@ -352,7 +352,7 @@ test("a change of what starts an agent also needs the Mac's part on the same com
   const head = pull({ "crates/host/src/orchard/runs.rs": "fn a() {}\n" }, { check: STRICT.replace("data", "start") });
   review(head, { kind: "Strict review", strict: "Strict: start" });
   refuses(/^#1 can alter how an agent starts, and no Mac ran its part at \w{7}\. On a Mac: node scripts\/merge\.mjs mac 1$/m);
-  says(git("rev-parse", "origin/next"), "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
+  says(git("rev-parse", "origin/trunk"), "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
   refuses(/no Mac ran its part/);
   says(head, "failure", "Failed: Rust: the Mac's part", { context: "Mac" });
   refuses(/the Mac's part did not pass at \w{7}: Failed: Rust/);
@@ -363,64 +363,64 @@ test("a change of what starts an agent also needs the Mac's part on the same com
   works("merge", "1");
 });
 
-test("after an hour of a red next only a repair merges, and one that contains the fault", () => {
-  const begin = git("rev-parse", "origin/next");
+test("after an hour of a red trunk only a repair merges, and one that contains the fault", () => {
+  const begin = git("rev-parse", "origin/trunk");
   says(begin, "success", "Passed the whole: 5 tests", { minutes: 300 });
-  const bad = next({ "bad.txt": "bad\n" });
+  const bad = trunk({ "bad.txt": "bad\n" });
   says(bad, "failure", "Red, and real: Web", { minutes: 90 });
   // Asked for once more, and red again. It counts from the first time, and from the first commit.
   says(bad, "failure", "Red, and real: Web", { minutes: 5 });
-  says(next({ "more.txt": "more\n" }), "failure", "Red, and real: Web", { minutes: 1 });
+  says(trunk({ "more.txt": "more\n" }), "failure", "Red, and real: Web", { minutes: 1 });
   pull(undefined, { onto: begin });
-  refuses(new RegExp(`^next is red for (89|90) minutes, since ${bad.slice(0, 7)}: Red, and real: Web\\. After 60 only a repair merges\\.`));
-  refuses(/^#1 does not contain \w{7}, where next became red/, "merge", "1", "--repairs", "It takes it back");
+  refuses(new RegExp(`^trunk is red for (89|90) minutes, since ${bad.slice(0, 7)}: Red, and real: Web\\. After 60 only a repair merges\\.`));
+  refuses(/^#1 does not contain \w{7}, where trunk became red/, "merge", "1", "--repairs", "It takes it back");
   pull(undefined, { onto: bad });
-  assert.match(works("merge", "1", "--repairs", "It takes it back"), /next is red for/);
+  assert.match(works("merge", "1", "--repairs", "It takes it back"), /trunk is red for/);
   // What it says itself does not stand in its own way, if GitHub was busy.
   change((now) => {
     now.pulls[0].state = "OPEN";
     now.pulls[0].comments.push({ authorAssociation: "OWNER", createdAt: ago(0), body: `${now.said[0]} See review-a-pull-request.` });
   });
   works("merge", "1", "--repairs", "It takes it back");
-  assert.match(hub().said[0], /^next is red for .*says whoever merges: It takes it back$/);
+  assert.match(hub().said[0], /^trunk is red for .*says whoever merges: It takes it back$/);
 });
 
-test("a next that is red for less than an hour, only by chance or no longer stops nobody", () => {
-  const at = next({ "bad.txt": "bad\n" });
+test("a trunk that is red for less than an hour, only by chance or no longer stops nobody", () => {
+  const at = trunk({ "bad.txt": "bad\n" });
   for (const [first, second] of [[["failure", "Red, and real: Web", 50]], [["failure", "Red by chance only: 1 test passed in all tries", 500]], [["failure", "Red, and real: Web", 500], ["success", "Passed the whole: 5 tests", 5]]]) {
     change(now => now.statuses = []);
     for (const [state, says_, minutes] of [first, second].filter(Boolean)) says(at, state, says_, { minutes });
     pull();
-    assert.equal(/next is red/.test(works("merge", "1")), !second && first[1].startsWith("Red, and"));
+    assert.equal(/trunk is red/.test(works("merge", "1")), !second && first[1].startsWith("Red, and"));
   }
   // Less than the whole ends no fault.
   change(now => now.statuses = []);
   says(at, "failure", "Red, and real: Web", { minutes: 90 });
   says(at, "success", GREEN, { minutes: 5 });
   pull();
-  refuses(/^next is red for/);
+  refuses(/^trunk is red for/);
 });
 
-test("it judges only by the scripts of next, and says so if GitHub did not merge", () => {
+test("it judges only by the scripts of trunk, and says so if GitHub did not merge", () => {
   pull();
   write(join(repo, "scripts/strict.mjs"), readFileSync(join(repo, "scripts/strict.mjs"), "utf8").replace('"data", "rights", "start"', '"data", "rights", "start" '));
-  refuses(/^The scripts of this copy are not those of next\./);
+  refuses(/^The scripts of this copy are not those of trunk\./);
   git("checkout", "--quiet", ".");
   change(now => now.isBusy = true);
   refuses(/^GitHub took the order, but #1 is not merged yet/);
 });
 
-test("status says how next stands and what is in the way of each pull request", () => {
-  const good = git("rev-parse", "origin/next");
+test("status says how trunk stands and what is in the way of each pull request", () => {
+  const good = git("rev-parse", "origin/trunk");
   pull({ ...DATA, "shared.txt": "mine\n" });
-  assert.match(works("status"), /^Nobody knows whether next is red.*\nnext is not red\.\nNone of the last 50 commits of next has passed everything/);
+  assert.match(works("status"), /^Nobody knows whether trunk is red.*\ntrunk is not red\.\nNone of the last 50 commits of trunk has passed everything/);
   says(good, "success", "Passed the whole: 5 tests", { minutes: 300 });
   assert.match(works("status"), /^None of the last 50/m, "without the Mac's part");
   says(good, "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
-  says(next({ "shared.txt": "theirs\n" }), "failure", "Red, and real: Web", { minutes: 7 });
+  says(trunk({ "shared.txt": "theirs\n" }), "failure", "Red, and real: Web", { minutes: 7 });
   const out = works("status");
-  assert.match(out, new RegExp(`^next is red for [67] minutes, .*\\nThe newest commit of next that passed everything, also the Mac's part: ${good}\\n`));
-  assert.match(out, /^#1 Part\n {2}\w{7}: Passed the quick check: .*\n {2}strict: data\n {2}conflicts with next in shared\.txt$/m);
+  assert.match(out, new RegExp(`^trunk is red for [67] minutes, .*\\nThe newest commit of trunk that passed everything, also the Mac's part: ${good}\\n`));
+  assert.match(out, /^#1 Part\n {2}\w{7}: Passed the quick check: .*\n {2}strict: data\n {2}conflicts with trunk in shared\.txt$/m);
 });
 
 const MACS = (is = "pass") => `\n== Rust: the Mac's part: x\ntest result: ok. 5 passed; 0 failed; 1 ignored; 0 measured\n\n${is}   60.0 s  Rust: the Mac's part\n\nWhat ran: the Mac's part, 1320.0 s:\n${is.padEnd(7)}${is === "not run" ? "          " : "    60.0 s"}  Rust: the Mac's part\n`;
@@ -447,10 +447,10 @@ test("the Mac's part runs on exactly the last commit, and only a whole pass is o
     assert.equal(ofMac(head)[0], says_);
     rmSync(join(folder, "new.txt"), { force: true });
   }
-  // The copy stays, and takes what next has now.
-  const now = next({ "b.txt": "b\n" });
+  // The copy stays, and takes what trunk has now.
+  const now = trunk({ "b.txt": "b\n" });
   macSays(MACS());
-  works("mac", "next");
+  works("mac", "trunk");
   assert.match(ofMac(now)[0], /^success /);
   assert.match(run("mac", "x").error, /^Name the number/);
 });
@@ -470,9 +470,9 @@ test("only a Mac runs that part", { skip: process.platform === "darwin" && "This
   assert.deepEqual([status, stderr], [1, "Only a Mac can run the Mac's part.\n"]);
 });
 
-test("what GitHub's check of next left there gets its issue", () => {
-  const at = next({ "b.txt": "b\n" }), one = { commit: at, file: "journeys/go-back.rs", name: "goes back", step: "Rust: the tests", is: "held", why: "it is a safety test", tries: { of: 9, passed: 9 }, load: { then: 31, again: 9 }, first: "it broke", said: "it broke\nand more" };
-  assert.match(works("chance", "next"), /^No test failed by chance at \w{7}\.$/m);
+test("what GitHub's check of trunk left there gets its issue", () => {
+  const at = trunk({ "b.txt": "b\n" }), one = { commit: at, file: "journeys/go-back.rs", name: "goes back", step: "Rust: the tests", is: "held", why: "it is a safety test", tries: { of: 9, passed: 9 }, load: { then: 31, again: 9 }, first: "it broke", said: "it broke\nand more" };
+  assert.match(works("chance", "trunk"), /^No test failed by chance at \w{7}\.$/m);
   change(now => now.checks.push({ sha: at, output: { text: `What it reads:\n\n<!-- again ${JSON.stringify([one])} -->` } }));
   assert.match(works("chance", at), /^journeys\/go-back\.rs › goes back: https:\/\/example\.test\/issues\/100$/m);
   assert.match(hub().issues[0].title, /^Fails by chance: journeys\/go-back\.rs/);
@@ -486,7 +486,7 @@ test("it asks GitHub over HTTPS, also in a copy that was made over SSH", () => {
     // Nobody listens there, so nothing leaves this computer.
     git("config", "http.proxy", "http://127.0.0.1:9");
     git("config", "core.sshCommand", `touch "${root}/ssh"; false`);
-    assert.match(run("chance", "next").error, /https:\/\/github\.com\/somebody\/some\.git/);
+    assert.match(run("chance", "trunk").error, /https:\/\/github\.com\/somebody\/some\.git/);
     assert(!existsSync(join(root, "ssh")));
   }
 });

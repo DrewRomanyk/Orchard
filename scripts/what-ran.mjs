@@ -16,11 +16,11 @@ export const coveredBy = ({ state, description }) => state !== "success" ? [] : 
  * so with only some of them says that before the colon. "only what the changes need" is older than 2026-12-28.
  */
 export const hasRepeated = (status) => status?.state === "success" && /^Passed (the quick check|only what the changes need)(, all of [a-z, ]+)?:/.test(status.description);
-/** Of `next` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
+/** Of `main` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
 export const PASSED_THE_WHOLE = "Passed the whole";
 /** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */
 export const lastLinux = statuses => statuses.find(one => one.context === "Linux" && ["success", "failure"].includes(one.state));
-/** How the status of `next` begins if each test that failed passed in all tries. Any other failure is real. */
+/** How the status of `main` begins if each test that failed passed in all tries. Any other failure is real. */
 export const ONLY_BY_CHANCE = "Red by chance only";
 
 /** The end of an output. */

@@ -409,7 +409,7 @@ test("a joint check stays red although all tries passed, where a failure by chan
     [{ changes: "Cargo.lock" }, /Cargo\.lock changed, which can reach every test/],
     [{ known: null }, /nobody could read which tests/],
     [{ known: { open: [{ key: `${MAY} › group › a (tap)`, number: 12 }], seen: [] } }, /see #12/],
-    [{ flags: [] }, /only a joint check into next/],
+    [{ flags: [] }, /no check passes with a test that failed/],
     [{ page: [[MAY, "a (tap)", "unexpected"], [MAY, "a (tap)", "unexpected", "desktop"]], tries: [0, 5, 0, { both: true }] }, /it failed on more than one screen/],
   ]) {
     const { status, said, began, again } = failsOnce(how);

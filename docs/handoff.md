@@ -4,7 +4,7 @@ As of December 25, 2026, half past midnight. What was decided on the way is in [
 
 **A number like `old-593` is an issue or a pull request of the old repository,** which is archived. This one counts from 1 again.
 
-**The limits that hold:** the repository is private. Changes go into `next` by pull request, and `main` waits for the owner. Nothing is released, deployed or bought, and no global setting changes. Orchard starts nothing on a Claude plan without the owner's own tap or an approval for exactly that work.
+**The limits that hold:** the repository is private. Changes go into `main` by pull request. Nothing is released, deployed or bought, and no global setting changes. Orchard starts nothing on a Claude plan without the owner's own tap or an approval for exactly that work.
 
 ## Start
 

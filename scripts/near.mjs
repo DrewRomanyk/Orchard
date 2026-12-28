@@ -1,6 +1,6 @@
 // The quickest answer after a change: its types, and the tests that stand nearest to it.
 //
-//   node scripts/near.mjs    what nobody committed yet, or else what differs from origin/next
+//   node scripts/near.mjs    what nobody committed yet, or else what differs from origin/main
 //
 // It leaves out most of what a change can break. `check.mjs --changed` belongs before the handoff.
 import { execFileSync, spawn } from "node:child_process";

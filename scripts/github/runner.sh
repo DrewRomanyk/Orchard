@@ -5,7 +5,7 @@
 #   scripts/github/runner.sh remove     stops it, signs it off at GitHub and deletes its folder
 #   scripts/github/runner.sh let <login>...     only these people start something here from now on, and then the repository may be public. The
 #                                       owner decides that. Without a name nobody is on the list, and a public repository stops the runner.
-#   scripts/github/runner.sh whole <computer>   lets that one check next from now on, and no other. This works from any computer with a sign-in
+#   scripts/github/runner.sh whole <computer>   lets that one check main from now on, and no other. This works from any computer with a sign-in
 #
 # Without a sign-in to GitHub on this computer, after either word: --token-from-input. Then a computer that has one asks
 # for the token, which is good for an hour and for nothing but this, and gives it to the input:
@@ -13,7 +13,7 @@
 #   gh api -X POST repos/<repository>/actions/runners/registration-token --jq .token | ssh <computer> <folder>/scripts/github/runner.sh install --token-from-input
 #
 # For `remove` that is remove-token. All runners have the label orchard-quick, so whichever is free takes the next pull request, and
-# one of them has orchard-whole too, for next. A check that runs goes on where it is. Each needs a name of its own at GitHub, which
+# one of them has orchard-whole too, for main. A check that runs goes on where it is. Each needs a name of its own at GitHub, which
 # is the one of its computer.
 #
 # To stop it for now: systemctl --user disable --now orchard-checks. To go on: systemctl --user enable --now orchard-checks
@@ -43,8 +43,8 @@ given=
 if [ "${1:-}" = whole ]; then
   runners=$(gh api "repos/$repository/actions/runners?per_page=100" --jq '.runners[] | "\(.id) \(.name)"')
   id=$(awk -v name="${2:-}" '$2 == name { print $1 }' <<< "$runners")
-  [ -n "$id" ] || { printf 'Name the computer that shall check next, one of these:\n%s\n' "$(cut -d" " -f2 <<< "$runners")" >&2; exit 2; }
-  # First the new one, so that next always has a computer.
+  [ -n "$id" ] || { printf 'Name the computer that shall check main, one of these:\n%s\n' "$(cut -d" " -f2 <<< "$runners")" >&2; exit 2; }
+  # First the new one, so that main always has a computer.
   gh api -X POST "repos/$repository/actions/runners/$id/labels" --silent -f "labels[]=$whole"
   for other in $(cut -d" " -f1 <<< "$runners"); do
     [ "$other" != "$id" ] || continue

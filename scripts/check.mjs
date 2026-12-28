@@ -759,7 +759,7 @@ function next() {
   finish();
 }
 
-/** The change that a joint check is about, against `next`. */
+/** The change that a joint check is about, against `main`. */
 const changeOfJoint = () => {
   since ??= ask("git", "merge-base", ORIGINS, "HEAD").trim();
   const files = changedFiles(cwd, since);

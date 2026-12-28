@@ -22,7 +22,7 @@ allowed=DrewRomanyk/Orchard
 service=orchard-checks.service
 home=$HOME/.local/share/orchard-checks
 # The branch that every change merges into, as in scripts/trunk.mjs. A push of any other runs nothing where the list below is.
-trunk=next
+trunk=main
 # Who may start something here, each in a line with the number and the name at GitHub. runner.sh writes it. While it is not there, a public
 # repository gets nothing at all, and stops the runner.
 may=$home/may-start
