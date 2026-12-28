@@ -948,6 +948,31 @@ async fn an_interrupted_lead_keeps_its_questions() -> Result<()> {
     Ok(())
 }
 
+/// A question that it had for almost too long goes to the owner, and takes no time from their words.
+#[tokio::test]
+async fn an_old_question_leaves_the_lead_time_for_the_words() -> Result<()> {
+    let scene = Scene::begin(Kind::Lead).await?;
+    let (desk, store) = (&scene.desk, &scene.desk.store);
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let task = desk.ready("Bells").await?;
+    let question = desk.ask(&task).await?;
+    let batch = store.lease(&scene.agent, order().policy).await?.unwrap();
+    assert_eq!(batch.messages.len(), 1, "its question");
+    scene.interrupts().await?;
+    scene.is_over(None).await?;
+    sqlx::query("UPDATE requests SET lead_deadline=unixepoch()+1 WHERE id=?")
+        .bind(&question)
+        .execute(&desk.raw)
+        .await?;
+    let next = scene.goes_on(goes_on()).await?.unwrap().worker;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let batch = store.lease(&next, order().policy).await?;
+    let batch = batch.expect("it still works");
+    assert_eq!(batch.messages.len(), 0, "the owner has it now");
+    assert_eq!(scene.gets(&next).await?.last().unwrap(), WORDS);
+    Ok(())
+}
+
 /// The owner opened earlier work again, which ends what its phases were at.
 #[tokio::test]
 async fn work_that_is_undone_or_left_out_does_not_go_on() -> Result<()> {

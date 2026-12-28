@@ -624,8 +624,9 @@ pub(crate) async fn may_act(tx: &mut SqliteConnection, worker: &Worker) -> Resul
 }
 
 /// Give a Lead's run as long as the questions it has may wait, but never past its own limit and
-/// never less than before. Once it read a message of the owner, it has all the time that a run may
-/// have, and so does the agent of a thread. Does nothing for a task's worker.
+/// never less than before. Once it read a message of the owner, or if it goes on with the words of an
+/// interrupt, it has all the time that a run may have, and so does the agent of a thread. Does nothing for a
+/// task's worker.
 pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Result<()> {
     sqlx::query(
         "INSERT INTO run_deadlines(space,phase,generation,at)
@@ -647,7 +648,8 @@ pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Re
         WHERE space=?2 AND phase=?3 AND generation=?4 AND (EXISTS (SELECT 1 FROM lead_messages
             WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner')
             OR EXISTS (SELECT 1 FROM thread_messages
-            WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner'))
+            WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner')
+            OR EXISTS (SELECT 1 FROM interrupts WHERE space=?2 AND phase=?3 AND started=?4))
         ON CONFLICT DO UPDATE SET at=max(at,excluded.at)",
     )
     .bind(RUN_MINUTES)
