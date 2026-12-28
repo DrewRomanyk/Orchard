@@ -182,7 +182,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const below = send.without === undefined && send.thread === undefined;
   return (
     <section aria-label={`Write to the ${to.is}`}>
-      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} above={about && <Chip id={`${id}-about`} says={about.says} {...(!about.sent && !change.busy && { take: send.about!.take })} />} tools={tools} ways={!told && ways} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && Boolean(talk?.some(isWaiting))}>
+      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} above={about && <Chip id={`${id}-about`} says={about.says} {...(!about.sent && !change.busy && { take: send.about!.take })} />} tools={tools} ways={!told && ways} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && !isGoingOn(to.run) && Boolean(talk?.some(isWaiting))}>
         {/* What was on screen belongs to one conversation. In the prompt for a new task the owner picks another. */}
         {below && (to.atWork || isGoingOn(to.run)) && <Stop key={`${to.stop.path} ${to.run?.generation}`} to={to} focus={id} />}
         <Send key={to.stop.path} to={to} talk={talk ?? []} written={written} change={change} tap={tap} focus={id} way={told ? undefined : off} interrupts={interrupts} {...send} done={(about) => { clear(); done?.(about); }} />
@@ -246,7 +246,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   const starts = !atWork;
   const text = written.text.trim();
   // Until there is something to send, nobody decides about anything, so nothing can change under them.
-  const idle = !text && (without !== undefined || thread !== undefined || !(starts && talk.some(isWaiting)));
+  const idle = !text && (without !== undefined || isGoingOn(run) || thread !== undefined || !(starts && talk.some(isWaiting)));
   const silent = () => undefined;
   const shown = useShown(account ? {
     payer: payer.facts, run: { working: !starts, ...ranAs(run) }, newest: talk.at(-1)?.n ?? 0, pause: paused && { pause: paused.number }, thread: thread && { newest: written.told?.thread?.newest ?? thread.newest },

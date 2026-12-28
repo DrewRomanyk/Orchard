@@ -68,14 +68,14 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
   const tap = useRef<HTMLButtonElement>(null);
   const id = `tell-${phase.id}`;
   const text = words.text.trim();
-  const { off, ways, interrupts, clear } = useWays(noteKey(phase), account, true);
+  const { off, ways, interrupts } = useWays(noteKey(phase), account, true);
   return (
     <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
       <OldWords words={words} set={set} />
       <Field id={id} label="Tell the worker something" placeholder="Tell the worker something" busy={change.busy} tap={tap} written={{ text: words.text, told: undefined, set: (text = "") => set({ text }) }} ways={!again && ways}
         tools={account && <span title={OTHER} className="min-w-0 px-2"><Agent account={account} of={phase.run ?? {}} /><span className="sr-only">. {OTHER}</span></span>}>
         <Stop phase={phase} task={task} />
-        <Act look="go" className={ROUND} button={tap} change={change} shown={shown} hush={!words.old} onAct={(was) => send(was, { focus: [id, "talk"], interrupts, done: clear })}
+        <Act look="go" className={ROUND} button={tap} change={change} shown={shown} hush={!words.old} onAct={(was) => send(was, { focus: [id, "talk"], interrupts })}
           off={text ? (again ? undefined : off) : words.old ? "Use what you wrote again, or throw it away." : "Write your message first."}>{SEND}</Act>
       </Field>
     </div>

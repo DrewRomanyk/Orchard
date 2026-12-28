@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Note as NoteBody, Phase, Task } from "../api/types.ts";
 import { Textarea } from "../components/textarea.tsx";
 import { Act, Field, OldWords } from "../ui/parts.tsx";
-import { useOnlyWaits } from "../talk/Ways.tsx";
+import { useOnlyWaits, wayKey } from "../talk/Ways.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useUnsure, useWords } from "../ui/use.ts";
 import { GOES_ON_SOON } from "../ui/words.ts";
@@ -34,17 +34,19 @@ export function useNote(phase: Phase, task: Task) {
   const unsure = useUnsure(at);
   // The answer to a tap can be lost. Then its words are here already, and a second tap would end another run with them.
   const arrived = told !== undefined && !change.busy && [...phase.waiting, ...phase.takenUp].some(({ id, first = id, text }) => text === told.text && !told.had.includes(first));
-  const clear = useEffectEvent(() => { if (text === told?.text) set({ text: "" }); tell(undefined); });
+  const [, choose] = useDraft<string>(wayKey(key));
+  const over = () => tell(undefined);
+  const isSent = () => { over(); choose(undefined); };
+  const clear = useEffectEvent(() => { if (text === told?.text) set({ text: "" }); isSent(); });
   useEffect(() => { if (arrived) clear(); }, [arrived]);
   /** The same words go out again as they did, so that nobody gets them twice. */
   const again = unsure && told?.text === text ? told : undefined;
-  const send = (was: NonNullable<typeof shown.facts>, { focus, interrupts = false, done }: { focus?: string[]; interrupts?: boolean; done?: () => void } = {}) => {
+  const send = (was: NonNullable<typeof shown.facts>, { focus, interrupts = false }: { focus?: string[]; interrupts?: boolean } = {}) => {
     const now = again ?? { text, interrupts, had: [...phase.waiting, ...phase.takenUp].map(({ id, first = id }) => first) };
     tell(now);
-    const over = () => tell(undefined);
     void change.send<Task, NoteBody>(at, {
       text, publication: was.design.number, ...was.receiver, ...(was.outdates ? { outdates: was.outdates.id } : {}), ...(now.interrupts && { interrupt: true }),
-    }, { say: now.interrupts ? `Interrupted. ${GOES_ON_SOON}` : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: () => { over(); done?.(); }, refused: over, ...(focus !== undefined && { focus }) });
+    }, { say: now.interrupts ? `Interrupted. ${GOES_ON_SOON}` : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: isSent, refused: over, ...(focus !== undefined && { focus }) });
   };
   return { words, set, receiver, outdates, change, shown, send, again: again !== undefined, reaches: design !== undefined };
 }

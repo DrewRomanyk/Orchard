@@ -15,12 +15,15 @@ const DOES: Record<Way, string> = {
   interrupt: "It stops what it does now and goes on with these words, in the same conversation.",
 };
 
+/** Where the choice for the words at `key` is kept. */
+export const wayKey = (key: string) => `${key} way`;
+
 /**
  * The choice, and why nothing can go out that way. Whatever cannot be done stays chosen for as long as the words at `key`,
  * so Orchard never does another one in its place, also not after the agent ended.
  */
 export function useWays(key: string, account: Account | undefined, atWork: boolean, words = true) {
-  const [way = "queue", set] = useDraft<Way>(`${key} way`);
+  const [way = "queue", set] = useDraft<Way>(wayKey(key));
   const choose = (way: Way) => set(way === "queue" ? undefined : way);
   const over = !atWork && way !== "queue";
   useEffect(() => { if (over && !words) set(undefined); }, [over, words, set]);
@@ -36,7 +39,7 @@ export function useWays(key: string, account: Account | undefined, atWork: boole
 
 /** Where these words can only wait, such as in a window beside the conversation. Whoever chose another way for them there says first that they may. */
 export function useOnlyWaits(key: string) {
-  const [way = "queue", set] = useDraft<Way>(`${key} way`);
+  const [way = "queue", set] = useDraft<Way>(wayKey(key));
   if (way === "queue") return {};
   return { off: "Say first that these words may wait.", ways: (
     <p role="status" className="text-sm">You chose {NAMES[way]} for these words. Here they can only wait for the worker. <button type="button" className="link" onClick={() => set(undefined)}>Let them wait</button></p>

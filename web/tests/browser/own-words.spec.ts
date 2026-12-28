@@ -448,7 +448,9 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) {
     orchard.mock.goesOnIn(IDS[who]);
     await expect(box).toHaveValue("");
     await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
-    expect(taps(orchard)).toHaveLength(1);
+    // Whoever tapped again meanwhile sent the very same thing.
+    expect(new Set(taps(orchard).map(({ body }) => JSON.stringify(body))).size).toBe(1);
+    expect(taps(orchard)[0]!.body).toMatchObject({ interrupt: true });
   });
 }
 
@@ -459,7 +461,7 @@ test("the page of a task asks for no start while an interrupted agent is about t
   await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
   await page.goto(`${orchard.url}#/tasks/t-pays`);
   await expect(page.getByRole("heading", { name: "You interrupted the worker" })).toBeVisible();
-  await expect(page.getByText(SOON)).toBeVisible();
+  await expect(page.getByText(SOON, { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /^(Continue|Start)/ })).toHaveCount(0);
   await audit(page);
   orchard.mock.goesNotOnIn("t-pays-review", "It is not confirmed that it ended.");
