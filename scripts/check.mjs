@@ -992,7 +992,7 @@ function write(what, failures) {
 /** For github/parts.mjs, which joins it with the other parts. */
 function tell(what) {
   writeFileSync(flags.tell, JSON.stringify({
-    commit: head, part: flags.part, what, everyStep, guarded, leftOut, isStopped: Boolean(stopped),
+    commit: head, since, part: flags.part, what, everyStep, guarded, leftOut, isStopped: Boolean(stopped),
     steps: [...steps, ...dropped.map(one => ({ ...one, is: one.isEmpty ? "none" : "no time" }))].map(({ name, is, took, said = "", command, share, isPlaywright, all, last }) =>
       ({ name, is, took, said, command: command.join(" "), share: share ?? (all && { all, ran: [] }), isRepeat: Boolean(last), isPlaywright })),
     late: late.map(({ step, test, file, name }) => ({ step: step.name, key: test ? keyOfPage(test) : name && `${file} ${name}` })),
@@ -1009,7 +1009,7 @@ if (flags.plan) {
     const program = allPrograms.find(({ source }) => source === what.split(" ")[0])?.target;
     return what.includes(" ") ? what.endsWith("*") ? 30 : secondsOfRust(`${program} ${what.split(" ")[1]}`) : WEIGHTS.programs[program] ?? 30;
   })) * (one.repeats ?? 1) : kindOf(one.name) !== "rust" ? WEIGHTS.steps[one.name] ?? 0 : sum(one.parts.map(({ program }) => WEIGHTS.programs[program?.target] ?? 0));
-  writeFileSync(flags.plan, JSON.stringify({ commit: head, needsMac: Boolean(macWants) || guarded.includes("start"), steps: everyStep.map(name => ({ name, kind: kindOf(name), seconds: secondsOf(steps.find(one => one.name === name)) })) }));
+  writeFileSync(flags.plan, JSON.stringify({ commit: head, since, guarded, steps: everyStep.map(name => ({ name, kind: kindOf(name), seconds: secondsOf(steps.find(one => one.name === name)) })) }));
 } else if (flags.list) {
   for (const { name, command } of steps) console.log(`would run  ${name}: ${command.join(" ")}`);
   sayKept();

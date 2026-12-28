@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
+import { TRUNK } from "../trunk.mjs";
 import { choose, judge } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -53,6 +54,8 @@ export function gaps({ plan, told, commit }) {
     if (!wanted.includes(one.part)) wrong.push(`nobody asked for ${one.part}`);
     if (one.commit !== commit) wrong.push(`${one.part} ran ${one.commit?.slice(0, 7)}`);
     if (one.isStopped) wrong.push(`${one.part} was stopped`);
+    // `main` can move while a check runs, and then another choice can have steps of the same names.
+    if (!one.since || one.since !== plan.since || !isSame(one.guarded, plan.guarded)) wrong.push(`${one.part} compared with another state of the trunk`);
     if (!isSame(one.everyStep, plan.steps.map(step => step.name))) wrong.push(`${one.part} chose other steps than the plan`);
   }
   if (wrong.length > 0) return wrong;
@@ -83,14 +86,14 @@ export function gaps({ plan, told, commit }) {
 }
 
 /**
- * The areas whose guards did not all run, because a test in Rust found that this computer lacks what it needs. It passes then,
- * and only its line "Not tried: " says so. The own computers try all of these. A line without a program, or with a
- * crate, whose own tests stand in no table, counts for all.
+ * The areas whose guards did not all run, because a test found that this computer lacks what it needs. It passes then or is skipped, and
+ * only says so. The own computers try all of these. What is not in a program at all, such as the tests for a Mac, is missing there too
+ * and counts for nothing here. The tests inside of a crate stand in no table of guards, nor do those of other languages, so these count for all.
  */
 export function unsure(told) {
-  const lines = unique(told.flatMap(one => one.leftOut)).filter(one => /^Rust: .*Not tried: /.test(one));
-  const programs = lines.map(one => /^Rust: .*, (\S+) \S+\. Not tried: /.exec(one)?.[1]);
-  return AREAS.filter(area => programs.some(one => !one || /^orchard(_|$)/.test(one) || guardsOfAreas([area]).includes(one)));
+  const steps = told.flatMap(one => one.steps), programs = steps.flatMap(one => one.share?.untried ?? []).map(one => one.split(" ")[0]);
+  if (steps.some(one => /\bNOT TRIED\b/.test(one.said)) || programs.some(one => /^orchard(_|$)/.test(one))) return AREAS;
+  return AREAS.filter(area => programs.some(one => guardsOfAreas([area]).includes(one)));
 }
 
 /** One output in the words of check.mjs, which `judge` reads. A divided step stands in it once for each part. */
@@ -102,7 +105,7 @@ export function joined({ plan, told, seconds, what }) {
     .filter((one, at, all) => one.name !== "Web: build the page" || one.is !== "pass" || all.findIndex(other => other.name === one.name) === at)
     .map(one => ({ ...one, name: one.from.of > 1 && isDivided(one.name) ? `${one.name}, ${one.from.at} of ${one.from.of}` : one.name, took: one.took ?? " ".repeat(8) }));
   const missed = unique(told.flatMap(one => one.repeated.missed)), brought = unique(told.flatMap(one => one.repeated.all));
-  const without = unsure(told), guarded = unique(told.flatMap(one => one.guarded)).filter(one => !without.includes(one)), leftOut = unique(told.flatMap(one => one.leftOut));
+  const without = unsure(told), guarded = plan.guarded.filter(one => !without.includes(one)), leftOut = unique(told.flatMap(one => one.leftOut));
   return [
     ...all.filter(one => one.is !== "not run").map(one => `\n== ${one.name}: ${one.command}\n${one.said}\n${one.is} ${one.took}  ${one.name}`),
     `\nWhat ran: ${what}, ${seconds.toFixed(1)} s:`,
@@ -120,7 +123,7 @@ export function result({ plan, told, commit, seconds, what }) {
   const isRed = told.some(one => one.commit === commit && one.steps.some(step => step.is === "FAIL"));
   if (wrong.length > 0 && !isRed) return { state: "error", title: `No result: ${wrong[0]}${wrong.length > 1 ? `, and ${wrong.length - 1} more` : ""}`, text: wrong.join("\n") };
   const said = judge({ code: isRed ? 1 : 0, log, runs: what });
-  const asked = unique(told.flatMap(one => one.guarded)), missing = unsure(told).filter(one => asked.includes(one));
+  const missing = unsure(told).filter(one => plan.guarded.includes(one));
   if (said.state === "success" && missing.length > 0) said.title += `. Not all that guards ${missing.join(", ")} can run here`;
   return wrong.length > 0 ? { ...said, text: `Besides: ${wrong.join("; ")}\n\n${said.text}` } : said;
 }
@@ -150,7 +153,9 @@ async function plan() {
   if (code !== 0) return process.exitCode = code;
   const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now() };
   writeFileSync(PLAN, JSON.stringify(said));
-  for (const [name, value] of Object.entries(partsOf(said))) {
+  // The trunk as it is now, for all parts, because it can move until they begin.
+  const trunk = execFileSync("git", ["rev-parse", `origin/${TRUNK}`], { cwd: root, encoding: "utf8" }).trim();
+  for (const [name, value] of Object.entries({ ...partsOf(said), trunk })) {
     console.log(`${name}: ${JSON.stringify(value)}`);
     appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${JSON.stringify(value)}\n`);
   }

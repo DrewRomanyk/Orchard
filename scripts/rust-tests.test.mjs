@@ -221,11 +221,11 @@ test("the shares of several computers have each test once, and say of all of the
   assert.deepEqual(ran.sort(), all);
   // With more computers than tests one has nothing to do, and that is no failure.
   const empty = run({ one: { a: "true" } }, "--part", "2/2", "--write", report);
-  assert.deepEqual([empty.status, JSON.parse(readFileSync(report, "utf8")).share], [0, { all: [all[0]], ran: [], late: [] }]);
+  assert.deepEqual([empty.status, JSON.parse(readFileSync(report, "utf8")).share], [0, { all: [all[0]], ran: [], late: [], untried: [] }]);
   assert.equal(run({ one: { a: "true" } }, "--part", "3/2").status, 1);
   // One that found no time for its repeats is named and did not run.
   run({ one: { a: "true" } }, "--only", source("one"), "--part", "1/1", "--until", "0", "--write", report);
-  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share, { all: [all[0]], ran: [], late: [all[0]] });
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share, { all: [all[0]], ran: [], late: [all[0]], untried: [] });
 });
 
 test("what another computer built runs here without Cargo", () => {

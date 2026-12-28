@@ -2,11 +2,11 @@
 // Whether a check that was divided over several computers says what really ran.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as path } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, share } from "../divide.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { coveredBy, hasRepeated } from "../what-ran.mjs";
@@ -16,7 +16,7 @@ const SHA = "a".repeat(40), OLD = "b".repeat(40);
 const NAMES = ["Web: build the page", "Repository", "Format", "Rust: build the tests", "Rust: the nearest tests and the guards", "Browser: test:browser, the guards", "Browser: test:host",
   "Rust: new and changed tests, 5 times", "Rust: build the Host for the page"];
 const RUST = NAMES[4], AGAIN = NAMES[7], PAGES = NAMES[5];
-const plan = { commit: SHA, steps: NAMES.map(name => ({ name, kind: kindOf(name), seconds: name === RUST ? 2500 : 0 })) };
+const plan = { commit: SHA, since: OLD, guarded: ["rights"], steps: NAMES.map(name => ({ name, kind: kindOf(name), seconds: name === RUST ? 2500 : 0 })) };
 const TESTS = Array.from({ length: 10 }, (_, at) => `journeys/a.rs test_${at}`);
 const said = { rust: many => `test result: ok. ${many} passed; 0 failed; 1 ignored; 0 measured`, other: "ℹ pass 3\nℹ fail 0\nℹ skipped 0" };
 
@@ -25,10 +25,10 @@ function good(its = plan) {
   const { build, behind, alone } = partsOf(its);
   return [...build, ...behind, ...alone].map((text) => {
     const part = readPart(text), names = NAMES.filter(name => kindOf(name) === part.kind && (part.at === 1 || isDivided(name)));
-    return { commit: SHA, part: text, what: "the quick check", everyStep: NAMES, guarded: ["rights"], leftOut: ["Contracts"], isStopped: false, late: [], repeated: { all: ["a", "b"], missed: [] },
+    return { commit: SHA, since: OLD, part: text, what: "the quick check", everyStep: NAMES, guarded: its.guarded, leftOut: ["Contracts"], isStopped: false, late: [], repeated: { all: ["a", "b"], missed: [] },
       steps: names.map((name) => {
         const all = isDivided(name) ? TESTS : undefined, ran = all && share(all, part, { keyOf: one => one, secondsOf: () => 1 });
-        return { name, is: "pass", took: "   1.0 s", command: "x", said: all ? said.rust(ran.length) : said.other, isRepeat: name === AGAIN, ...(all && { share: { all, ran, late: [] } }) };
+        return { name, is: "pass", took: "   1.0 s", command: "x", said: all ? said.rust(ran.length) : said.other, isRepeat: name === AGAIN, ...(all && { share: { all, ran, late: [], untried: [] } }) };
       }) };
   });
 }
@@ -52,7 +52,7 @@ test("without any one of its parts a check has no result", () => {
 });
 
 test("a part that was cut, ran another commit, came twice or that nobody asked for is no pass", () => {
-  for (const spoil of [one => one.isStopped = true, one => one.commit = OLD, one => one.everyStep = NAMES.slice(1), (one, all) => all.push(one), (one, all) => all.push({ ...one, part: "rust:4/4" })]) {
+  for (const spoil of [one => one.isStopped = true, one => one.commit = OLD, one => one.everyStep = NAMES.slice(1), one => one.since = SHA, one => delete one.since, one => one.guarded = [], one => one.guarded = ["rights", "data"], (one, all) => all.push(one), (one, all) => all.push({ ...one, part: "rust:4/4" })]) {
     for (let at = 0; at < good().length; at++) {
       const told = good();
       spoil(told[at], told);
@@ -137,27 +137,27 @@ test("every test belongs to exactly one share, in whatever order they come", () 
 });
 
 test("a test that this computer could not try takes away the word of its area, and of no other", () => {
-  const withLine = (line, guarded = ["data", "rights", "start"]) => {
-    const told = good().map(one => ({ ...one, guarded }));
-    told[1].leftOut.push(line);
-    return result({ plan, told, commit: SHA, seconds: 1, what: "the quick check" });
+  const strict = { ...plan, guarded: ["data", "rights", "start"] };
+  const after = (spoil, its = strict) => {
+    const told = good(its);
+    spoil(told);
+    return result({ plan: its, told, commit: SHA, seconds: 1, what: "the quick check" });
   };
-  const room = withLine(`${RUST}, sandbox a_run_stays_inside. Not tried: this computer has no such service`);
-  assert.deepEqual([room.state, coveredBy({ state: room.state, description: room.title })], ["success", ["data", "rights"]]);
+  const covers = ({ state, title }) => coveredBy({ state, description: title }), untried = one => told => stepOf(told, "rust:2/3", RUST).share.untried.push(one);
+  const room = after(untried("sandbox a_run_stays_inside"));
+  assert.deepEqual([room.state, covers(room)], ["success", ["data", "rights"]]);
   assert.match(room.title, /Not all that guards start can run here$/);
-  assert.match(room.text, /sandbox a_run_stays_inside\. Not tried: this computer has no such service/);
-  // Nobody can say what these would have guarded.
-  for (const line of [`${RUST}, orchard_runner room::tests::it_holds. Not tried: no systemd`, `${RUST}. Not tried: sandbox has no test that runs on this computer by itself.`]) {
-    assert.deepEqual(coveredBy({ state: "success", description: withLine(line).title }), [], line);
-  }
+  // Those of a crate stand in no table, and a word of the tests in Python names no area.
+  assert.deepEqual(covers(after(untried("orchard_runner room::tests::it_holds"))), []);
+  assert.deepEqual(covers(after(told => stepOf(told, "small", "Repository").said += "\nskipped 'NOT TRIED: there is no /usr/bin/tmux'")), []);
   // It guards nothing by that table.
-  assert.deepEqual(coveredBy({ state: "success", description: withLine(`${RUST}, long_answers a_long_brief. Not tried: x`).title }), ["data", "rights", "start"]);
-  // The own computers cannot try Safari's engine either, and still say this.
-  const safari = withLine("Browser: test:panel. Not tried: Safari's engine");
-  assert.deepEqual(coveredBy({ state: safari.state, description: safari.title }), ["data", "rights", "start"]);
+  assert.deepEqual(covers(after(untried("long_answers a_long_brief"))), strict.guarded);
+  // Nothing is missing here that the own computers would run: Safari's engine, and programs that only a Mac has tests in.
+  const same = ["Browser: test:panel. Not tried: Safari's engine", `${RUST}. Not tried: locks has no test that runs on this computer by itself.`, `${RUST}. Not tried: process hidden::mac::* is no test that runs on this computer by itself.`];
+  assert.deepEqual(covers(after(told => told[1].leftOut.push(...same))), strict.guarded);
   // It has to fit into a status, which takes 140 letters.
   assert(room.title.length <= 139, String(room.title.length));
-  assert.doesNotMatch(withLine(`${RUST}, sandbox a. Not tried: x`, []).title, /Not all/);
+  assert.doesNotMatch(after(untried("sandbox a"), { ...plan, guarded: [] }).title, /Not all/);
 });
 
 test("a step that nobody placed stops the check, and so does an unknown part", () => {
@@ -242,15 +242,16 @@ test("the only actions are GitHub's own, each by its full commit, and nothing is
 });
 
 /** Runs one command of parts.mjs as a job does, with a played `gh`, and says what that was asked. */
-function asJob(command, { event, told = [], its = plan }) {
+function asJob(command, { event, told = [], its = plan, here = new URL(".", import.meta.url), programs = {} }) {
   const folder = mkdtempSync(path(tmpdir(), "parts-")), at = name => path(folder, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     mkdirSync(at("told"));
     writeFileSync(at("gh"), `#!/bin/sh\nprintf '%s\\n' "$@" >> "${at("asked")}"\n`, { mode: 0o755 });
+    for (const [name, text] of Object.entries(programs)) writeFileSync(at(name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
     writeFileSync(at("event.json"), JSON.stringify(event));
     if (command === "join") writeFileSync(at("told/plan.json"), JSON.stringify({ ...its, began: Date.now() }));
     told.forEach((one, number) => writeFileSync(at(`told/${number}.json`), JSON.stringify(one)));
-    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("parts.mjs", import.meta.url)), command], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
+    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("parts.mjs", here)), command], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
       RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
     return { status, said: stdout + stderr, asked: read("asked").split("\n"), output: read("output"), summary: read("summary") };
   } finally {
@@ -278,6 +279,49 @@ test("a fork gets no status and no green mark, and is told why", () => {
     assert.match(said, /This comes from a fork/);
     assert.match(summary, /Passed the quick check/);
   }
+});
+
+test("the runner takes no order from what a test said", () => {
+  const told = good();
+  told[1].steps[0].said += "\n::add-path::/tmp/of-somebody";
+  const { said: all } = asJob("join", { event: pullOf(OWN), told });
+  const [, word] = /^::stop-commands::(\S{20,})$/m.exec(all) ?? [];
+  assert(word, all);
+  const from = all.indexOf("::stop-commands::"), to = all.indexOf(`\n::${word}::`), its = all.indexOf("Passed the quick check");
+  assert(from >= 0 && from < its && its < to, "it is deaf from before the first word to after the last");
+  // The same around the check itself, whose output comes from the tests.
+  assert.match(readFileSync(new URL("parts.mjs", import.meta.url), "utf8"), /^const check = \(\.\.\.more\) => quietly\(/m);
+});
+
+test("no part runs what was built from another commit", () => {
+  const folder = realpathSync(mkdtempSync(path(tmpdir(), "parts-copy-")));
+  try {
+    cpSync(new URL("../", import.meta.url), path(folder, "scripts"), { recursive: true });
+    mkdirSync(path(folder, "target/check"), { recursive: true });
+    for (const [commit, status] of [[SHA, 0], [OLD, 1]]) {
+      const its = asJob("unpack", { event: pullOf(OWN), here: pathToFileURL(path(folder, "scripts/github/")), programs: {
+        zstd: `mkdir -p "$RUNNER_TEMP/built"; : > "$RUNNER_TEMP/built/built.tar.zst"`, tar: `cat > /dev/null; echo '{"commit":"${commit}"}' > target/check/built.json` } });
+      assert.equal(its.status, status, its.said);
+      if (status) assert.match(its.said, /These programs were built from b+, and not from a+/);
+    }
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});
+
+test("a last job that cannot begin leaves no status behind that says the check runs", () => {
+  const steps = stepsOf("result"), last = steps.at(-1);
+  assert.match(steps.at(-2), /parts\.mjs join/);
+  assert.match(last, /if: failure\(\) && steps\.join\.outcome == 'skipped' && env\.IS_FORK == 'false'\n/);
+  assert.match(last, /-f context=Linux -f state=error /);
+  assert(/-f description='(.+)'/.exec(last)[1].length <= 139);
+});
+
+test("every part compares with the trunk that the plan saw", () => {
+  assert.match(jobs.plan, /^ {6}trunk: \$\{\{ steps\.plan\.outputs\.trunk \}\}$/m);
+  assert.match(anchored.fetch, /^ {10}AT: \$\{\{ needs\.plan\.outputs\.trunk \}\}$/m);
+  assert.match(anchored.fetch, new RegExp(`\\[ -z "\\$AT" \\] \\|\\| git update-ref refs/remotes/origin/${TRUNK} `));
+  for (const name of Object.keys(jobs)) assert.equal(stepsOf(name).filter(step => step === anchored.fetch).length, 1 - (name === "plan"), name);
 });
 
 test("ready.sh changes no computer that stays", () => {

@@ -8,7 +8,7 @@ version=2026.10.25
 kind=linux-x64 sum=5d362ecc578dc7c146679b841dda949d6472cbf86ff5635db7afdca1b6b3fd87
 if [ "${1:-}" = room ]; then
   sudo apt-get update -qq
-  sudo apt-get install -y -qq bubblewrap socat > /dev/null
+  sudo apt-get install -y -qq bubblewrap socat tmux > /dev/null
   # Ubuntu lets no program do much in a namespace of its own, and these tests need it as on a Linux without that limit. Its narrower
   # way, in docs/start-on-linux.md, is not enough for the tests that play a network. An owner never needs this and should not do it.
   sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -26,8 +26,10 @@ echo "$bin" >> "$GITHUB_PATH"
 # Only mise asks GitHub something.
 unset GITHUB_TOKEN
 if [ "${1:-}" = room ]; then
-  # Two programs of tests run the real Codex against a played model. Without it they say "Not tried".
-  "$bin/mise" exec -- npm install --global --silent --ignore-scripts @openai/codex@0.179.0
+  # Two programs of tests run the real Codex against a played model. Without it they say "Not tried". It may not stand beside Node,
+  # where the journeys want no agent.
+  "$bin/mise" exec -- npm install --global --prefix "$HOME/.local/share/codex" --silent --ignore-scripts @openai/codex@0.179.0
+  ln -s "$HOME/.local/share/codex/bin/codex" "$bin/codex"
   # A test builds with packages that were downloaded before.
   "$bin/mise" exec -- cargo fetch --quiet --locked
 fi
