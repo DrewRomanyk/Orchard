@@ -50,7 +50,7 @@ export class Limits {
 const isClaudePlan = ({ kind, byUse, plugin }: T.Account) => kind === "claude" && byUse === undefined && plugin === undefined;
 const noRest = (account: T.Account) => (account.plugin !== undefined ? "Its plugin does not tell Orchard what is left."
   : account.byUse !== undefined ? "It is paid by use, so it has no plan of which something could be left."
-  : isClaudePlan(account) ? "Its tool does not tell Orchard what is left. On a Claude plan only what you approved beforehand starts by itself." : undefined);
+  : isClaudePlan(account) ? "Its tool does not tell Orchard what is left. So what you approved beforehand starts there however little that is." : undefined);
 const UNKNOWN = "A plugin starts its agents, so Orchard cannot tell which company is behind it.";
 const WAITS = "Waits until the reset, then asks you.";
 const NEVER_SAYS_WHEN = "Asks you at once. That is fixed for Codex paid by use, because it never says for certain when a limit resets.";

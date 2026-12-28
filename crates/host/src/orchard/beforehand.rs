@@ -172,6 +172,7 @@ impl Orchard {
         }
         // Before the tool, so that it is not asked for nothing again and again.
         self.is_known_to_have(&account, &one.asks).await?;
+        self.is_not_known_to_be_kept(&account).await?;
         let by = StartedBy::Itself;
         let head = self.look_before_first(&one.phase, &one.account, by).await?;
         self.leaves_the_rest(&account).await?;
@@ -220,6 +221,9 @@ impl Orchard {
         self.is_known_to_have(account, &one.asks).await?;
         if let Some(why) = self.just_said_no(&one.account) {
             return Err(Refusal::new(Problem::Blocked, why));
+        }
+        if !one.answers {
+            self.is_not_known_to_be_kept(account).await?;
         }
         let (view, position) = self.phase_in_task(&one.phase).await?;
         let attempt = self.attempt(&view, StartedBy::Itself);
@@ -299,6 +303,7 @@ impl Orchard {
         let project = self.task_view(&one.task).await?.summary.project;
         let room = self.disk_for_start(&project).await?;
         self.is_known_to_have(&account, &one.asks).await?;
+        self.is_not_known_to_be_kept(&account).await?;
         self.ask_before_start(&one.account).await?;
         self.leaves_the_rest(&account).await?;
         self.can_ask(&account, &one.asks, For::Start).await?;

@@ -17,7 +17,7 @@ export function Keeps({ account }: { account: Account }) {
   if (!keeps) return null;
   const area = `keeps-${id}`;
   if (keeps.locked !== undefined) return <Setting id={area} name={NAME} says={<>Not possible here. <Inert text={keeps.locked} /></>} />;
-  const says = keeps.percent === undefined ? "Off. Nothing is held back before the limit is reached." : `Nothing new starts by itself once less than ${keeps.percent}% is left.`;
+  const says = keeps.percent === undefined ? "Off. You keep nothing." : `Nothing new starts by itself once less than ${keeps.percent}% is left.`;
   return (
     <Fold id={area} name={NAME} called={`how much you keep of the limit of ${name}`} says={says}>
       {() => <Choosing key={keeps.percent ?? 0} account={account} now={keeps.percent} />}
@@ -35,15 +35,15 @@ function Choosing({ account, now }: { account: Account; now: number | undefined 
   return (
     <>
       <fieldset>
-        <legend className="mb-1.5">On <Inert text={account.name} />, Orchard starts nothing new by itself</legend>
+        <legend className="mb-1.5">How much of the limit of <Inert text={account.name} /> do you keep for yourself?</legend>
         <Choices>
-          <Choice group={group} checked={percent === undefined} onChoose={() => choose(undefined)} title="Only once the limit is reached" />
-          {all.map((one) => <Choice key={one} group={group} checked={percent === one} onChoose={() => choose(one)} title={`Once less than ${one}% is left`} />)}
+          <Choice group={group} checked={percent === undefined} onChoose={() => choose(undefined)} title="Nothing" />
+          {all.map((one) => <Choice key={one} group={group} checked={percent === one} onChoose={() => choose(one)} title={`${one}%`} />)}
         </Choices>
       </fieldset>
       <p className="note">
-        This also holds back what you approved beforehand and what goes on after a reset. A project’s Lead does not start either, and its questions come to you. Whatever runs goes on, and your own taps still work.
-        {" "}The limit with the least left counts, whatever model the work needs. If the tool does not say what is left, nothing starts by itself. Only a lighter model that you chose for a reached limit still starts.
+        Once less than that is left, nothing new starts by itself, also not what you approved beforehand or a project’s Lead. What runs goes on, and your own taps still work.
+        {" "}The limit with the least left counts. If the tool does not say how much that is, nothing starts by itself. Only a lighter model that you chose for a reached limit still does.
       </p>
       <Act change={change} shown={shown} off={percent === now && "This holds now."} onAct={(was) => void change.send<Account, SetKeeps>(paths.account(account.id) + "/keeps", {
         ...(percent !== undefined && { percent }), ...(was.now !== undefined && { was: was.now }),

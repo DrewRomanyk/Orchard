@@ -312,13 +312,16 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     let keeps = "/api/accounts/stand-in/keeps";
     host.tap(keeps, &json!({ "percent": 10 }));
     let detail = then()["goesOn"][0]["detail"].clone();
-    assert!(text(&detail).starts_with("Only 5% is left"), "{detail}");
+    assert!(
+        text(&detail).starts_with("Stand-in has 5% of its limit"),
+        "{detail}"
+    );
     let on = json!({ "pause": paused["paused"]["number"], "starts": [] });
     host.tap(&format!("{project}/go-on"), &on);
     until("held back", || {
         let now = host.task(&task);
         let waits = phase(&now, "Implement")["waitsFor"].to_string();
-        waits.contains("Only 5% is left").then_some(())
+        waits.contains("Stand-in has 5% of its limit").then_some(())
     });
     assert_eq!(run(&host.task(&task)), 1);
     host.tap(keeps, &json!({ "was": 10 }));

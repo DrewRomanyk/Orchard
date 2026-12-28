@@ -172,18 +172,18 @@ Before, every run started fresh. The price of going on is that an agent keeps it
 - **A lighter model says nothing about the first one.** So a run on it that ends well does not end the limit of the account.
 - [One journey](../../journeys/at-a-limit.rs) has each rule in the data, and [another one](../../journeys/after-a-limit.rs) the whole Host, also when it dies in between.
 
+**The company behind the backup gets the work.** It cannot take over the conversation of the first one. So the new agent gets the brief and what was saved, and the page says that before the choice.
+
 #### The owner keeps some of a limit for themselves
 
 **Asked for by the owner on 2026-12-27.** Each account has a soft mark there too, off at first. Once less than that share of its limit is left, nothing new starts by itself on it.
 
-- **It holds back everything that nobody taps:** what the owner approved beforehand, [a try](#a-failed-check-goes-back), news that an agent waited for, what goes on after a reset, and the Lead, whose questions then go to the owner. The task says why, and Orchard looks again each minute.
+- **It holds back everything that nobody taps:** what the owner approved beforehand, [a try](#a-failed-check-goes-back), news that an agent waited for, what goes on after a reset, and the Lead, whose questions then go to the owner. The task says why.
 - **What runs goes on,** also with messages that come meanwhile. The owner's own taps never ask it, and an answer that lets a step go on is such a tap.
 - **Only a lighter model that they chose for a reached limit still starts,** because it is for the time when nothing is left, and no tool says which limit a model draws on. For the same reason the limit with the least left counts for all models of an account.
-- **Orchard reads it from the tool right before the start,** no more than a minute old. If the tool does not say it, or something in its answer could be yet another limit, nothing starts, and the page says so.
-- **It is no exact line.** Several starts at the same moment can all see the same number, and one long run can use more than what was kept. It permits nothing, so it needs no consent and survives every change of the account.
+- **Orchard reads it from the tool right before the start,** no more than a minute old. What waits is held back by the last reading for ten minutes, or until a limit in it resets, so that the tool is not started each minute all night. If the tool does not say it, or something in its answer could be yet another limit, nothing starts, and the page says so.
+- **It is no exact line.** Several starts at the same moment can all see the same number, one long run can use more than what was kept, and a run that began and only waits for room on the disk is not looked at again. A tool that takes long to say what is left delays the other starts of that moment. It permits nothing, so it needs no consent and survives every change of the account.
 - **Only a plan whose tool says what is left can have it.** Claude Code does not say it, an account that is paid by use has no such limit, and a plugin tells Orchard nothing. The page says that there.
-
-**The company behind the backup gets the work.** It cannot take over the conversation of the first one. So the new agent gets the brief and what was saved, and the page says that before the choice.
 
 ### A question may start the project Lead
 

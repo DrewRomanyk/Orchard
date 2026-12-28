@@ -170,8 +170,8 @@ impl NoRest {
             Self::ByUse => "It is paid by use, so it has no plan of which something could be left.",
             Self::Plugin => "Its plugin does not tell Orchard what is left.",
             Self::ClaudePlan => {
-                "Its tool does not tell Orchard what is left. On a Claude plan only what you \
-                 approved beforehand starts by itself."
+                "Its tool does not tell Orchard what is left. So what you approved beforehand starts \
+                 there however little that is."
             }
         }
     }

@@ -36,6 +36,9 @@ use crate::{
 
 /// Tools change rarely, and asking one takes up to half a minute.
 const FRESH: Duration = Duration::from_secs(60);
+/// So long a reading counts that keeps a start waiting, or that a page promises one on. A meter that is read each
+/// minute for something that waits would start the tool all night.
+const HOLDS_BACK: Duration = Duration::from_secs(600);
 
 /// How long a list of models counts if its tool does not say who is signed in. Orchard would not
 /// notice that it is somebody else, with other models.
@@ -150,6 +153,7 @@ pub struct Read {
     by: By,
     /// Until then a page that is open does not start the tool again.
     counts: Deadline,
+    holds_back: Deadline,
     pub at: String,
     /// The same in seconds since 1970, to compare with.
     pub read: i64,
@@ -785,6 +789,7 @@ impl Tools {
                 let last = Read {
                     by: (None, None),
                     counts: Deadline::after(FRESH),
+                    holds_back: Deadline::after(HOLDS_BACK),
                     at: now.into(),
                     read: seconds(),
                     found: Ok(left),
@@ -827,6 +832,7 @@ impl Tools {
             return;
         };
         let (counts, read) = (Deadline::after(FRESH), seconds());
+        let holds_back = Deadline::after(HOLDS_BACK);
         // A page asks again as soon as it hears that nothing is known, so this has to be an answer too.
         let found = catch_unwind(AssertUnwindSafe(|| adapter.what_is_left(&self.stop)));
         let found = found.unwrap_or_else(|_| {
@@ -841,6 +847,7 @@ impl Tools {
             left.last = Some(Read {
                 by,
                 counts,
+                holds_back,
                 at,
                 read,
                 found,
@@ -874,14 +881,30 @@ impl Tools {
         ))
     }
 
-    /// The same from the last reading, if there was one.
-    pub fn rest_known(&self, id: &str, keeps: u8) -> Option<RestNow> {
+    /// The same from a reading of the last minutes, for the account that is signed in now. `None` if there is
+    /// none, or if a limit started again since then. Asks nobody.
+    pub fn rest_known(&self, id: &str, keeps: u8) -> Option<Result<RestNow, String>> {
         let tool = self.find(id)?;
-        let read = match tool.how {
-            How::Script { .. } => self.left(id, "").ok()?.last,
-            _ => lock(&tool.left).last.clone(),
-        }?;
-        Some(rest_of(read.read, read.found.ok()?, keeps))
+        if let How::Script { .. } = tool.how {
+            return Some(self.rest(id, "", keeps));
+        }
+        let by = {
+            let known = lock(&tool.answer);
+            let definite = known.definite.as_ref()?;
+            if definite.why_not.is_some() {
+                return None;
+            }
+            (definite.version.clone(), definite.who.clone())
+        };
+        let read = lock(&tool.left).last.clone().filter(|read| read.by == by)?;
+        match read.found {
+            // What passes is over in a minute.
+            Err(why) if why.passing => (!read.counts.passed()).then_some(Err(why.text)),
+            _ if read.holds_back.passed() => None,
+            Err(why) => Some(Err(why.text)),
+            Ok(found) if found.limits.iter().any(|one| started_again(one, read.read)) => None,
+            Ok(found) => Some(Ok(rest_of(read.read, found, keeps))),
+        }
     }
 
     /// An answer that is no older than a minute, and asks the tool for it if there is none. `None` if it gives
@@ -1295,7 +1318,6 @@ impl Tool {
     }
 }
 
-/// The full name of the default, in the list of a tool.
 /// What a tool said about a limit, next to what the owner keeps of it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum RestNow {
@@ -1307,16 +1329,19 @@ pub enum RestNow {
 
 /// `read` is when the tool said it, in Unix seconds.
 fn rest_of(read: i64, found: orchard_runner::WhatIsLeft, keeps: u8) -> RestNow {
-    let now = seconds();
-    // What was left of a limit that started again since then says nothing.
-    let holds = |one: &LeftOf| !one.resets.is_some_and(|at| at > read && at <= now);
-    let mut limits: Vec<_> = found.limits.into_iter().filter(holds).collect();
+    let mut limits = found.limits;
+    limits.retain(|one| !started_again(one, read));
     let left: Vec<_> = limits.iter().map(|one| one.left).collect();
     match limit::rest(keeps, &left, found.unsure) {
         Rest::Enough => RestNow::Enough,
         Rest::Below(place) => RestNow::Below(limits.swap_remove(place)),
         Rest::Unknown => RestNow::Unknown,
     }
+}
+
+/// What was left of it when the tool said that says nothing any more.
+fn started_again(one: &LeftOf, read: i64) -> bool {
+    one.resets.is_some_and(|at| at > read && at <= seconds())
 }
 
 /// Whatever the file `left` beside the scripts of a stand-in says: the percent, and in how many seconds that
@@ -1342,6 +1367,7 @@ fn played_left(scripts: &Path) -> Option<orchard_runner::WhatIsLeft> {
     })
 }
 
+/// The full name of the default, in the list of a tool.
 fn full_default(models: &[OfferedModel]) -> Option<String> {
     let one = models.iter().find(|one| one.is_default == Some(true))?;
     Some(one.stands_for.as_ref().unwrap_or(&one.name).clone())
@@ -1898,6 +1924,7 @@ mod tests {
         assert!(tools.rest("codex", AT, 20).is_err(), "nobody asked it yet");
         assert_eq!(tools.rest_known("codex", 20), None);
         tools.ask("codex", Ask::Now, AT);
+        assert_eq!(tools.rest_known("codex", 20), None, "it did not say it yet");
         *lock(&tool.left) = Some(Ok(weekly(20)));
         assert_eq!(tools.rest("codex", AT, 20), Ok(RestNow::Enough));
         // A minute has not gone by, so the tool is not asked again.
@@ -1906,10 +1933,25 @@ mod tests {
         let below = RestNow::Below(weekly(19).limits.remove(0));
         lock(&tools.known[0].left).last.as_mut().unwrap().counts = Deadline::after(Duration::ZERO);
         assert_eq!(tools.rest("codex", AT, 20), Ok(below), "never an old one");
-        assert!(matches!(
-            tools.rest_known("codex", 20),
-            Some(RestNow::Below(_))
-        ));
+        let known = || tools.rest_known("codex", 20);
+        let change =
+            |how: &dyn Fn(&mut Read)| how(lock(&tools.known[0].left).last.as_mut().unwrap());
+        let over = || Deadline::after(Duration::ZERO);
+        // It holds a start back for longer than a minute, and nobody is asked for that.
+        change(&|read| read.counts = over());
+        assert!(matches!(known(), Some(Ok(RestNow::Below(_)))));
+        change(&|read| read.by = (None, Some("somebody else".into())));
+        assert_eq!(known(), None, "it is about another person");
+        tools.ask("codex", Ask::Now, AT);
+        lock(&tools.known[0].left).forget();
+        tools.rest("codex", AT, 20).unwrap();
+        change(&|read| read.read -= 30);
+        change(&|read| read.found.as_mut().unwrap().limits[0].resets = Some(seconds() - 10));
+        assert_eq!(known(), None, "the limit started again");
+        change(&|read| read.found = Ok(weekly(19)));
+        assert!(known().is_some());
+        change(&|read| read.holds_back = over());
+        assert_eq!(known(), None, "never an old one");
         lock(&tools.known[0].left).forget();
         let why = WhyNot {
             text: "It took too long".into(),
@@ -1918,7 +1960,9 @@ mod tests {
         *lock(&tool.left) = Some(Err(why));
         let said = tools.rest("codex", AT, 20);
         assert_eq!(said, Err("It took too long".into()));
-        assert_eq!(tools.rest_known("codex", 20), None);
+        assert_eq!(known(), Some(said));
+        change(&|read| read.counts = over());
+        assert_eq!(known(), None, "that can have passed");
 
         // It started again after the reading, so what was left says nothing, and another one decides.
         let now = seconds();

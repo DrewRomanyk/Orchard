@@ -721,12 +721,9 @@ fn nothing_new_starts_by_itself_below_what_the_owner_keeps() {
     };
     let task = approved("Alarms");
     let why = stuck(&orchard, &task);
-    let says = "Only 19% is left of the limit \u{201c}Weekly\u{201d} of Stand-in until ";
+    let says = "Stand-in has 19% of its limit \u{201c}Weekly\u{201d} left, and you keep 20%. It resets at ";
     assert!(why.starts_with(says), "{why}");
-    assert!(
-        why.ends_with("and you keep 20% of it. You can still start it yourself."),
-        "{why}"
-    );
+    assert!(why.ends_with("You can still start it yourself."), "{why}");
     stays_with(&orchard, &project, &task, 0);
     // The owner's own tap asks nobody.
     let other = new_task(&orchard, &project, "Bells");
@@ -777,7 +774,7 @@ fn after_a_reset_it_waits_for_the_rest_but_a_lighter_model_does_not() {
         phase["afterLimit"]["stuck"].is_string()
     });
     let why = text(&phase(&shown, "Implement")["afterLimit"]["stuck"]).to_owned();
-    assert!(why.starts_with("Only 5% is left"), "{why}");
+    assert!(why.starts_with("Stand-in has 5% of its limit"), "{why}");
     stays_with(&orchard, &project, &task, 1);
     has_left(&place, 100);
     new_task(&orchard, &project, "Wakes it");
@@ -808,7 +805,7 @@ fn what_follows_a_run_waits_for_the_rest_but_an_answer_does_not() {
     orchard.tap(KEEPS, &json!({ "percent": 10 }));
     until_settled(&orchard, &task, 1);
     let why = stuck(&orchard, &task);
-    assert!(why.starts_with("Only 5% is left"), "{why}");
+    assert!(why.starts_with("Stand-in has 5% of its limit"), "{why}");
     stays_with(&orchard, &project, &task, 1);
 
     place.script("implement", ASKS);
@@ -848,7 +845,7 @@ fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
     hold.on();
     orchard.tap(&path, &body);
     keeps_while_held();
-    assert!(stuck(&orchard, &first).starts_with("Only 5% is left"));
+    assert!(stuck(&orchard, &first).starts_with("Stand-in has 5% of its limit"));
     assert_eq!(ran(&orchard, &first), 0);
     nothing_is_kept();
     until("it runs", || ran(&orchard, &first) == 1);
@@ -856,7 +853,7 @@ fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
     // The try that follows it.
     hold.on();
     keeps_while_held();
-    assert!(stuck(&orchard, &first).starts_with("Only 5% is left"));
+    assert!(stuck(&orchard, &first).starts_with("Stand-in has 5% of its limit"));
     assert_eq!(ran(&orchard, &first), 1);
     nothing_is_kept();
     orchard.until_status(&first, "Implement", "result");
@@ -891,6 +888,137 @@ fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
         question.to_string().contains("Less is left on the Lead's"),
         "{question:#}"
     );
+    orchard.stop();
+}
+
+/// A signed-in Codex whose meters show this percent of its limit as used, and what it was asked.
+struct MadeUpCodex<'a> {
+    place: &'a Place,
+    says: Box<dyn Fn(&str)>,
+}
+
+impl<'a> MadeUpCodex<'a> {
+    fn at(place: &'a Place) -> Self {
+        let made = Self {
+            place,
+            says: Box::new(made_up_codex(place)),
+        };
+        is_there(place, "anna");
+        made.is_in();
+        made
+    }
+
+    fn is(&self, status: &str) {
+        let limit = "{\"type\":\"turn.failed\",\"error\":{\"message\":\"You have hit your usage limit. \
+            Try again at 3:00 PM.\"}}";
+        (self.says)(&format!(
+            "echo \"$1\" >> \"$(dirname \"$0\")/calls\"\n\
+             case $1 in exec) echo '{limit}'; exit 1;; {APP_SERVER} *) {status};; esac"
+        ));
+    }
+
+    fn is_in(&self) {
+        self.is("echo Logged in using ChatGPT");
+    }
+
+    fn uses(&self, percent: u32) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let soon = now.unwrap().as_secs() + 3600;
+        let window = json!({ "usedPercent": percent, "windowDurationMins": 300, "resetsAt": soon });
+        let meters = json!({ "rateLimits": { "primary": window } });
+        answers(self.place, "meters", &meters);
+    }
+
+    fn calls(&self) -> String {
+        std::fs::read_to_string(self.place.path("tools/calls")).unwrap()
+    }
+}
+
+fn may_use_codex(orchard: &Orchard) {
+    orchard.tap("/api/accounts/codex/ask", &json!({}));
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    orchard.tap("/api/accounts/codex/budget", &budget);
+}
+
+const CODEX_KEEPS: &str = "/api/accounts/codex/keeps";
+
+/// Every change makes Orchard look at what waits, and each look would start the tool.
+#[test]
+fn what_waits_for_the_rest_asks_the_tool_no_more() {
+    let place = Place::lasting();
+    let codex = MadeUpCodex::at(&place);
+    codex.uses(95);
+    let orchard = Orchard::start_with_old_answers(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    may_use_codex(&orchard);
+    orchard.tap(CODEX_KEEPS, &json!({ "percent": 10 }));
+    let pause = format!("/api/projects/{project}/pause");
+    orchard.tap(&pause, &json!({ "newest": 0 }));
+    let task = new_task(&orchard, &project, "Alarms");
+    let (path, mut body) = by_itself(&orchard, &orchard.task(&task), "codex", &["Implement"]);
+    body["pause"] = json!(1);
+    orchard.tap(&path, &body);
+    let first = orchard.get(&pause)["starts"][0].clone();
+    let says = "Orchard first asks Codex how much of its limit is left";
+    assert!(text(&first["detail"]).starts_with(says), "{first}");
+    let starts = json!([{ "phaseId": first["phaseId"], "approval": 1 }]);
+    let on = format!("/api/projects/{project}/go-on");
+    orchard.tap(&on, &json!({ "pause": 1, "starts": starts }));
+    let why = stuck(&orchard, &task);
+    assert!(why.starts_with("Codex has 5% of its limit"), "{why}");
+
+    let before = codex.calls();
+    assert!(
+        before.contains("app-server"),
+        "it read the meters: {before}"
+    );
+    stays_with(&orchard, &project, &task, 0);
+    assert_eq!(codex.calls(), before);
+    orchard.stop();
+}
+
+/// The old answer of the tool says why it waits, and only a new one can end that.
+#[test]
+fn after_a_limit_it_waits_for_the_rest_and_for_the_owner_to_sign_in_again() {
+    let place = Place::lasting();
+    let codex = MadeUpCodex::at(&place);
+    codex.uses(100);
+    let orchard = Orchard::start_with_old_answers(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    may_use_codex(&orchard);
+    let now = account(&orchard, "codex")["atLimit"].clone();
+    let then = json!({ "step": "reset", "accountId": "codex" });
+    let reset = json!({ "requestId": new_id(), "number": now["number"], "holds": now["holds"], "then": then });
+    orchard.tap("/api/accounts/codex/at-limit", &reset);
+    let task = new_task(&orchard, &project, "Alarms");
+    let (path, mut body) = start(&orchard.task(&task), "Implement");
+    orchard.choose(&mut body, "codex");
+    orchard.tap(&path, &body);
+    until_settled(&orchard, &task, 1);
+    assert_eq!(after(&orchard, &task)["next"], "goes_on");
+
+    // What it read when the run ended still says that nothing is left, so it is not asked again.
+    orchard.tap(CODEX_KEEPS, &json!({ "percent": 10 }));
+    two_hours_later(&place);
+    let before = codex.calls();
+    stays_with(&orchard, &project, &task, 1);
+    let why = || after(&orchard, &task)["stuck"].as_str().map(str::to_owned);
+    until("it waits for the rest", || {
+        why().is_some_and(|why| why.starts_with("Codex has 0% of its limit"))
+    });
+    assert_eq!(codex.calls(), before);
+
+    codex.uses(40);
+    codex.is("echo Not logged in; exit 1");
+    orchard.tap(CODEX_KEEPS, &json!({ "was": 10 }));
+    until("nobody is there", || {
+        why().is_some_and(|why| !why.starts_with("Codex has 0% of its limit"))
+    });
+    // It said for certain that nobody is there, so what it had read before counts no more.
+    orchard.tap(CODEX_KEEPS, &json!({ "percent": 10 }));
+    codex.is_in();
+    new_task(&orchard, &project, "Wakes it");
+    until("it goes on", || ran(&orchard, &task) > 1);
     orchard.stop();
 }
 

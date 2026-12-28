@@ -173,8 +173,6 @@ impl Orchard {
         let done = self.store.set_keeps(tap, account, set.percent, set.was);
         did(done.await?)?;
         self.changed();
-        // What waited for it can start now.
-        self.maybe_free.notify_one();
         Ok(())
     }
 
@@ -189,6 +187,21 @@ impl Orchard {
         why.map_or(Ok(()), |why| Err(Refusal::new(Problem::Blocked, why)))
     }
 
+    /// Before anything else is asked for such a start, or whatever waits would ask git and the tool after every
+    /// change. It says no only from a reading that still holds. [`Self::leaves_the_rest`] says yes.
+    pub(super) async fn is_not_known_to_be_kept(&self, account: &AccountView) -> Reply<()> {
+        let Some((keeps, known)) = self.rest_known(account) else {
+            return Ok(());
+        };
+        let why = self.too_little(&account.name, keeps, known).await?;
+        why.map_or(Ok(()), |why| Err(Refusal::new(Problem::Blocked, why)))
+    }
+
+    fn rest_known(&self, account: &AccountView) -> Option<(u8, Result<RestNow, String>)> {
+        let keeps = self::keeps(account).percent?;
+        Some((keeps, self.tools.rest_known(&account.id, keeps)?))
+    }
+
     async fn why_too_little(&self, account: &AccountView, keeps: u8) -> Reply<Option<String>> {
         let (orchard, id) = (self.clone(), account.id.clone());
         let at = self.store.now().await?;
@@ -196,16 +209,15 @@ impl Orchard {
         self.too_little(&account.name, keeps, found).await
     }
 
-    /// The same from what was read last, for a page that says what will start. Nobody is asked.
+    /// The same for a page that says what will start. Nobody is asked, so it says if that is still to come.
     pub(super) async fn known_to_be_kept(&self, account: &AccountView) -> Reply<Option<String>> {
-        let keeps = self::keeps(account).percent;
-        let known = keeps.and_then(|keeps| {
-            let known = self.tools.rest_known(&account.id, keeps)?;
-            Some((keeps, known))
-        });
-        match known {
-            Some((keeps, known)) => self.too_little(&account.name, keeps, Ok(known)).await,
-            None => Ok(None),
+        match (self.rest_known(account), self::keeps(account).percent) {
+            (Some((keeps, known)), _) => self.too_little(&account.name, keeps, known).await,
+            (None, Some(keeps)) => Ok(Some(format!(
+                "Orchard first asks {} how much of its limit is left, because you keep {keeps}% of it.",
+                account.name
+            ))),
+            (None, None) => Ok(None),
         }
     }
 
@@ -220,12 +232,12 @@ impl Orchard {
             Ok(RestNow::Below(one)) => {
                 let of = one.of.map(|of| format!(" for {of}")).unwrap_or_default();
                 let again = match one.resets {
-                    Some(at) => format!(" until {}", self.store.clock(at).await?),
+                    Some(at) => format!(" It resets at {}.", self.store.clock(at).await?),
                     None => String::new(),
                 };
                 return Ok(Some(format!(
-                    "Only {}% is left of the limit \u{201c}{}\u{201d}{of} of {name}{again}, and you keep \
-                     {keeps}% of it. You can still start it yourself.",
+                    "{name} has {}% of its limit \u{201c}{}\u{201d}{of} left, and you keep {keeps}%.{again} \
+                     You can still start it yourself.",
                     one.left, one.name
                 )));
             }
@@ -322,11 +334,17 @@ impl Orchard {
         if let Some(why) = self.just_said_no(&one.account) {
             return Err(Refusal::new(Problem::Blocked, why));
         }
+        let counts = limit::counts_the_rest(one.step);
+        if counts {
+            self.is_not_known_to_be_kept(&account).await?;
+        }
         let attempt = self.attempt(&view, StartedBy::Itself);
         self.look_before_start(&view, &attempt).await?;
         self.still_has_its_merges(&one.phase).await?;
-        let counts = limit::counts_the_rest(one.step);
+        let asked = self.ask_right_now(&one.account).await;
+        asked.inspect_err(|why| self.asked_in_vain(one, why))?;
         if counts {
+            // After the question who is there, or an old "signed out" would be all that it ever hears.
             self.leaves_the_rest(&account).await?;
         }
         let asked = self.ask_for_this_start(one, &account).await;
@@ -373,7 +391,6 @@ impl Orchard {
         one: &ToGoOn,
         account: &AccountView,
     ) -> Reply<Option<(Option<String>, Known)>> {
-        self.ask_right_now(&one.account).await?;
         if let Err(why) = self.can_ask(account, &one.asks, For::Start).await {
             self.has_it_no_more(one, why).await?;
             return Ok(None);
