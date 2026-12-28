@@ -138,7 +138,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
           </>
         ) : <p className="quiet" aria-busy="true">Loading what was said…</p>}
       </div>
-      <div ref={under} className={foot ? "sticky bottom-0 z-1 -mx-1 grid grid-cols-[minmax(0,1fr)] gap-1 bg-background px-1 pt-2 pb-4" : "sticky bottom-[calc(var(--dock,0px)+1rem)] z-1 h-0"}>
+      <div ref={under} data-writes={foot ? true : undefined} className={foot ? "sticky bottom-0 z-1 -mx-1 grid grid-cols-[minmax(0,1fr)] gap-1 bg-background px-1 pt-2 pb-4" : "sticky bottom-[calc(var(--dock,0px)+1rem)] z-1 h-0"}>
         {away && <Button variant="outline" size="sm" className="absolute -top-9 left-1/2 -translate-x-1/2 rounded-lg bg-popover shadow-pop" onClick={down}><ArrowDown />Latest</Button>}
         {foot && <Beside all={all} to={to} />}
         {foot}
