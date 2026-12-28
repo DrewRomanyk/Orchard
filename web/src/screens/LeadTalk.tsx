@@ -153,7 +153,7 @@ export function LeadTool({ project, lead }: { project: Project; lead: Lead }) {
           </PopoverTrigger>
           <PopoverContent aria-label={changing ? CHANGE : "Who answers"} className="grid w-[calc(100vw-1rem)] grid-cols-[minmax(0,1fr)] gap-2 p-3 text-sm sm:w-96">
             {changing && accounts ? (
-              <div id={CHANGING} tabIndex={-1} className="outline-none [&>.panel]:border-0 [&>.panel]:p-1"><Settings heading="h3" project={project} accounts={accounts} close={back} /></div>
+              <div id={CHANGING} tabIndex={-1} className="outline-none [&>.panel]:border-0 [&>.panel]:p-1"><Settings heading="h2" project={project} accounts={accounts} close={back} /></div>
             ) : (
               <>
                 {account && <><Starts account={account} /><Known account={account} who="Lead" /></>}
