@@ -107,7 +107,9 @@ pub fn named(design: &str) -> Result<Vec<Schedule>, String> {
 /// The text of each block. One that a reader could take for a schedule and Orchard not is refused, so
 /// that nobody approves a schedule that is none.
 fn blocks(design: &str) -> Result<Vec<String>, String> {
-    let design = design.replace("\r\n", "\n").replace('\r', "\n");
+    // The page draws each of these as the end of a line.
+    let design = design.replace("\r\n", "\n");
+    let design = design.replace(['\r', '\u{2028}', '\u{2029}'], "\n");
     let mut all = Vec::new();
     let mut open: Option<Vec<&str>> = None;
     for line in design.lines() {
@@ -132,11 +134,16 @@ fn blocks(design: &str) -> Result<Vec<String>, String> {
     }
 }
 
+/// Also one in a list, with another word beside it, or with no word at all.
 fn looks_like_one(line: &str) -> bool {
-    let line = line.trim_start_matches([' ', '\t', '>', '-', '*', '+']);
+    let of_a_list = |c: char| c.is_whitespace() || c.is_ascii_digit() || ">-*+.)".contains(c);
+    let line = line.trim_start_matches(of_a_list);
     let rest = line.trim_start_matches(['`', '~']);
-    let word = rest.trim_start().to_lowercase();
-    line.len() - rest.len() >= 3 && word.split_whitespace().next() == Some("rollout")
+    let word = rest.to_lowercase();
+    let mut words = word.split(|c: char| !c.is_alphanumeric());
+    let has_steps = |text: &str| steps(text.trim()).is_ok();
+    line.len() - rest.len() >= 3 && words.any(|word| word == "rollout")
+        || line.strip_prefix("steps:").is_some_and(has_steps)
 }
 
 const FLAG: &str = "flag";
@@ -480,8 +487,8 @@ pub enum Live {
     Not(String),
     /// Also if nobody looked.
     CannotTell(String),
-    /// The design names no source.
-    OwnerSays,
+    /// The design names no source. This is the change that the owner is asked about.
+    OwnerSays(String),
     Yes,
 }
 
@@ -532,6 +539,18 @@ pub struct Now<'a> {
     pub numbers: &'a [Option<Measured>],
     pub hold: Option<Hold>,
     pub tried: Option<Tried>,
+    pub off: Off,
+}
+
+/// Whether Orchard may turn the flag off by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Off {
+    /// It does what the owner agreed to, or the owner said off since.
+    Agreed,
+    /// The kind does something else for it now.
+    Changed,
+    /// The kind is gone, has no yes any more, or cannot do it.
+    Impossible,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -584,8 +603,8 @@ pub enum Why {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
-    /// Whether the merged change runs where it has to.
-    IsLive,
+    /// Whether this merged change runs where it has to.
+    IsLive(String),
     /// The time of the step is over, and the design names no number.
     NextStep(f64),
     /// It is off, and going up again begins with this step.
@@ -598,6 +617,10 @@ pub enum Ask {
     Unsure,
     /// It could not move it several times.
     CannotMove,
+    /// It has to be off, and what turns it off is another thing than the owner agreed to.
+    MayTurnOff(Option<Crossed>),
+    /// It has to be off, and nothing of its kind can do that any more.
+    CannotTurnOff(Option<Crossed>),
 }
 
 /// The most that people can have now. If nobody can read the flag, that is also what the last move would
@@ -634,21 +657,23 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     let most = open_at_most(given.share, &at, tried.as_ref());
     // It stays wrong until it was seen off, also if somebody opened it by hand after that.
     let turns_off = at.off && at.share > SAME;
-    if let Some(crossed) = crossed(schedule, given.numbers)
-        && most > SAME
-        && !turns_off
-    {
+    let crossed = crossed(schedule, given.numbers);
+    if crossed.is_some() && most > SAME && !turns_off {
         at.off = true;
         at.share = at.share.max(most);
-        return (at, turn_off(given, Some(crossed)));
+        return (at, turn_off(given, crossed));
     }
     if turns_off && given.share.is_none_or(|share| share > SAME) {
-        return (at, turn_off(given, None));
+        return (at, turn_off(given, crossed));
     }
     let Some(share) = given.share else {
-        return match given.as_agreed {
-            true => (at, Next::Stands(Why::FlagUnknown)),
-            false => (begins_again(at), Next::Asks(Ask::ChangedByHand)),
+        return match given.hold {
+            _ if !given.as_agreed => (begins_again(at), Next::Asks(Ask::ChangedByHand)),
+            // Nobody can read it because of this, so it does not pass by itself.
+            Some(hold @ (Hold::KindChanged | Hold::LinkEnded)) => {
+                (at, Next::Stands(Why::Hold(hold)))
+            }
+            _ => (at, Next::Stands(Why::FlagUnknown)),
         };
     };
     if share <= SAME && (at.off || at.share <= SAME) {
@@ -699,7 +724,7 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
         Live::NotMerged => Some(Next::Stands(Why::NotMerged)),
         Live::Not(says) => Some(Next::Stands(Why::NotLive(says.clone()))),
         Live::CannotTell(says) => Some(Next::Stands(Why::CannotTellLive(says.clone()))),
-        Live::OwnerSays => Some(Next::Asks(Ask::IsLive)),
+        Live::OwnerSays(change) => Some(Next::Asks(Ask::IsLive(change.clone()))),
     });
     if let Some(ask) = ask {
         return (begins_again(at), ask);
@@ -820,6 +845,11 @@ fn crossed(schedule: &Schedule, numbers: &[Option<Measured>]) -> Option<Crossed>
 
 /// Off twice is off, so this needs no proof that the last try did nothing.
 fn turn_off(given: &Now<'_>, crossed: Option<Crossed>) -> Next {
+    match given.off {
+        Off::Agreed => {}
+        Off::Changed => return Next::Asks(Ask::MayTurnOff(crossed)),
+        Off::Impossible => return Next::Asks(Ask::CannotTurnOff(crossed)),
+    }
     let waits = given.tried.filter(|tried| tried.to <= SAME);
     let at = waits.as_ref().map_or(given.now, tries_at);
     // A pause that is longer than any of ours is from a clock that went back.

@@ -565,6 +565,8 @@ CREATE TABLE IF NOT EXISTS rollouts (
     since INTEGER NOT NULL,
     read_to INTEGER NOT NULL,
     is_off INTEGER NOT NULL DEFAULT 0 CHECK (is_off IN (0, 1)),
+    -- The owner said off since, so what its kind does for that now counts as well.
+    off_by_owner INTEGER NOT NULL DEFAULT 0 CHECK (off_by_owner IN (0, 1)),
     next INTEGER NOT NULL DEFAULT 0 CHECK (next IN (0, 1)),
     asked_at INTEGER NOT NULL,
     paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),

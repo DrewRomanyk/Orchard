@@ -19,7 +19,7 @@ use orchard_core::{
         Value, Values,
     },
     point::Point,
-    rollout::{Ask, Hold, Next, Why},
+    rollout::{Ask, Crossed, Hold, Next, Why},
 };
 use orchard_store::{
     About, ActionEnd, ActionState, ActionWords, Allowed, Approve, AtPlace, ByRule, FlagMove, Kept,
@@ -120,6 +120,8 @@ struct Menu {
     /// Whether the change runs, if anybody can say it.
     runs: Contains,
     digest: &'static str,
+    /// Whether the kind of the flag can do anything.
+    is_usable: bool,
     /// Each write to the flag outside, as its share.
     wrote: Vec<f64>,
 }
@@ -163,6 +165,7 @@ impl Menu {
             measures: 0,
             runs: Contains::No,
             digest: DIGEST,
+            is_usable: true,
             wrote: vec![],
         };
         menu.look_at_flag().await?;
@@ -218,17 +221,29 @@ impl Menu {
 
     async fn merge(&self) -> Result<()> {
         // The result that was merged is of no interest here, so nobody made one.
+        self.merge_of("r", "c1").await
+    }
+
+    /// The newest merge of this task is one of this result, as this commit.
+    async fn merge_of(&self, result: &str, commit: &str) -> Result<()> {
         let mut raw = self.desk.raw.acquire().await?;
         sqlx::query("PRAGMA foreign_keys=OFF")
             .execute(&mut *raw)
             .await?;
+        sqlx::query("UPDATE sendings SET later=? WHERE later IS NULL")
+            .bind(commit)
+            .execute(&mut *raw)
+            .await?;
         sqlx::query(
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
-                files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as)
-            VALUES('home','s1',?,'r','github','github.com','cafe/shop',0,'main','b','p','[]','Kim','A','',
-                '',1,'Kim','w','opened','yes',1,'merged','c1')",
+                files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as,
+                merge)
+            SELECT 'home',?2,?1,?3,'github','github.com','cafe/shop',0,'main','b','p','[]','Kim','A','',
+                '',1,'Kim','w','opened','yes',1,'merged',?2,count(*) FROM sendings",
         )
         .bind(&self.task)
+        .bind(commit)
+        .bind(result)
         .execute(&mut *raw)
         .await?;
         sqlx::query("PRAGMA foreign_keys=ON")
@@ -295,6 +310,11 @@ impl Menu {
         Ok(self.view().await?.stands.unwrap().0)
     }
 
+    /// What a page sends back for a yes to the question of now.
+    async fn asked(&self) -> Result<String> {
+        Ok(orchard_store::asks(&self.view().await?.stands.unwrap()).unwrap())
+    }
+
     /// One decision after a look at everything, as the Host makes it.
     async fn decide(&self, turn: i64, place: AtPlace) -> Result<FlagMove> {
         let look = self.look_at_flag().await?;
@@ -328,7 +348,7 @@ impl Menu {
             flag: self.outside.share.map(|_| flag),
             place,
             measured: measures.then_some(&numbers),
-            way: Some(Way {
+            way: self.is_usable.then_some(Way {
                 share: &share,
                 with: &with,
                 shows: &shows,
@@ -646,7 +666,7 @@ async fn a_lost_answer_is_neither_done_again_nor_taken_for_done() -> Result<()> 
     let asks = Next::Asks(Ask::Unsure);
     assert_eq!(menu.later(DAY).await?, asks);
     assert_eq!(menu.started().await?, 1);
-    let shown = orchard_store::asks(&asks).unwrap();
+    let shown = menu.asked().await?;
     done(menu.taps(RolloutTap::Yes(&shown)).await?);
     assert_eq!(menu.tick().await?, watching(0, DAY));
     assert_eq!(menu.wrote, [10.0]);
@@ -778,7 +798,7 @@ async fn a_yes_forgets_no_number_that_nobody_read_yet() -> Result<()> {
     assert_eq!(menu.later(HOUR).await?, asks);
     let read_to = menu.now;
     menu.now += HOUR;
-    let shown = orchard_store::asks(&asks).unwrap();
+    let shown = menu.asked().await?;
     done(menu.taps(RolloutTap::Yes(&shown)).await?);
     let at = menu.view().await?.at;
     assert_eq!((at.since, at.read_to), (menu.now, read_to));
@@ -801,6 +821,124 @@ async fn a_yes_forgets_no_number_that_nobody_read_yet() -> Result<()> {
     menu.now += HOUR;
     done(menu.taps(RolloutTap::Yes(&shown)).await?);
     assert_eq!(menu.later(2 * HOUR).await?, watching(2 * HOUR, DAY));
+    Ok(())
+}
+
+/// The owner reopened the work, such as for a design that only now brings the flag.
+#[tokio::test]
+async fn a_merge_of_work_that_is_done_again_opens_nothing() -> Result<()> {
+    let mut menu = Menu::designed("# First, without a flag\n").await?;
+    menu.desk.approve(&menu.task).await?;
+    let result = menu.desk.accept_all(&menu.task).await?;
+    menu.merge_of(&result, "c1").await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    let store = &menu.desk.store;
+    assert!(store.is_merged("home", &menu.task).await?);
+    done(
+        store
+            .revise(tap(), &menu.task, &design(&block(STEPS)), 1)
+            .await?,
+    );
+    let undoes = orchard_store::Undoes {
+        publication: 1,
+        ..orchard_store::Undoes::default()
+    };
+    let again = store.reopen(tap(), &result, undoes, "Now with the flag");
+    done(again.await?);
+    assert!(!store.is_merged("home", &menu.task).await?);
+    done(menu.approve(2, 2, 1, true).await?);
+    assert_eq!(menu.tick().await?, Next::Stands(Why::NotMerged));
+    assert_eq!(menu.wrote, [0.0; 0]);
+    Ok(())
+}
+
+/// Something happened after the page was drawn, and the new question reads like the old one.
+#[tokio::test]
+async fn a_yes_counts_only_for_the_question_that_was_shown() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.worst = 0.2;
+    let asks = Next::Asks(Ask::Again(10.0));
+    assert_eq!(menu.later(HOUR).await?, asks);
+    let old = menu.asked().await?;
+    assert_eq!(menu.later(HOUR).await?, asks);
+    assert_eq!(menu.asked().await?, old, "nothing happened");
+    done(menu.taps(RolloutTap::Yes(&old)).await?);
+    menu.worst = 0.05;
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    menu.worst = 0.9;
+    assert_eq!(menu.later(HOUR).await?, asks);
+    let refused = Tapped::Refused(Refusal::Outdated);
+    assert_eq!(menu.taps(RolloutTap::Yes(&old)).await?, refused);
+
+    // "It runs" is about one merge.
+    let ask_me = |text: &str| text.replace("runs in: production", "runs in: ask me");
+    let mut menu = Menu::designed(&ask_me(&design(&block(STEPS)))).await?;
+    let schedule = ask_me(&block(STEPS));
+    let mut right = menu.may_move(&schedule);
+    right.place = None;
+    let shown = Approve {
+        revision: 1,
+        newest: 1,
+        publication: 0,
+        plan: menu.desk.plan(&menu.task).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts: None,
+        rollouts: &[right],
+    };
+    done(menu.desk.store.approve(tap(), &menu.task, shown).await?);
+    menu.merge_of("r1", "c1").await?;
+    let is_live = |change: &str| Next::Asks(Ask::IsLive(change.into()));
+    assert_eq!(menu.tick().await?, is_live("c1"));
+    let old = menu.asked().await?;
+    menu.merge_of("r2", "c2").await?;
+    assert_eq!(menu.later(1).await?, is_live("c2"));
+    assert_eq!(menu.taps(RolloutTap::Yes(&old)).await?, refused);
+    done(menu.taps(RolloutTap::Yes(&menu.asked().await?)).await?);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    Ok(())
+}
+
+/// Its kind got a new version, or the owner took back the yes to it.
+#[tokio::test]
+async fn only_what_the_owner_agreed_to_turns_it_off() -> Result<()> {
+    let bad = Some(Crossed {
+        watch: 0,
+        value: 0.3,
+    });
+    // Another way up is none of the way down.
+    let mut menu = Menu::at_ten().await?;
+    menu.digest = "what another set and off do";
+    menu.worst = 0.3;
+    assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::Again(10.0)));
+
+    let mut menu = Menu::at_ten().await?;
+    menu.digest = "what set and off are";
+    menu.worst = 0.3;
+    let asks = Next::Asks(Ask::MayTurnOff(bad));
+    assert_eq!(menu.later(HOUR).await?, asks);
+    assert_eq!(menu.wrote, [10.0]);
+    done(menu.taps(RolloutTap::Yes(&menu.asked().await?)).await?);
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+
+    let mut menu = Menu::at_ten().await?;
+    menu.is_usable = false;
+    menu.digest = "";
+    let held = Next::Stands(Why::Hold(Hold::KindChanged));
+    assert_eq!(menu.later(HOUR).await?, held);
+    menu.worst = 0.3;
+    let asks = Next::Asks(Ask::CannotTurnOff(bad));
+    assert_eq!(menu.later(HOUR).await?, asks);
+    done(menu.taps(RolloutTap::Off).await?);
+    assert_eq!(menu.tick().await?, asks, "a tap cannot do it either");
+    assert_eq!(menu.wrote, [10.0]);
+    (menu.is_usable, menu.digest) = (true, DIGEST);
+    assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [10.0, 0.0]);
     Ok(())
 }
 
@@ -889,7 +1027,7 @@ async fn a_crossed_limit_turns_it_off_and_only_the_owner_begins_again() -> Resul
     // An old page asked something else.
     let old = menu.taps(RolloutTap::Yes("is_live")).await?;
     assert_eq!(old, Tapped::Refused(Refusal::Outdated));
-    let shown = orchard_store::asks(&asks).unwrap();
+    let shown = menu.asked().await?;
     done(menu.taps(RolloutTap::Yes(&shown)).await?);
     assert_eq!(menu.tick().await?, watching(0, DAY));
     assert_eq!(menu.wrote, [10.0, 0.0, 10.0]);
@@ -929,7 +1067,7 @@ async fn somebody_else_who_moves_it_makes_orchard_ask() -> Result<()> {
     let asks = Next::Asks(Ask::MovedByHand(30.0));
     assert_eq!(menu.later(DAY).await?, asks);
     assert_eq!(menu.later(10 * DAY).await?, asks);
-    let shown = orchard_store::asks(&asks).unwrap();
+    let shown = menu.asked().await?;
 
     // It moved once more after the page was drawn.
     menu.outside.share = Some(31.0);
@@ -937,7 +1075,7 @@ async fn somebody_else_who_moves_it_makes_orchard_ask() -> Result<()> {
     menu.tick().await?;
     let old = menu.taps(RolloutTap::Yes(&shown)).await?;
     assert_eq!(old, Tapped::Refused(Refusal::Outdated));
-    let shown = orchard_store::asks(&Next::Asks(Ask::MovedByHand(31.0))).unwrap();
+    let shown = menu.asked().await?;
     done(menu.taps(RolloutTap::Yes(&shown)).await?);
     assert_eq!(menu.tick().await?, watching(0, DAY));
     menu.later(DAY).await?;

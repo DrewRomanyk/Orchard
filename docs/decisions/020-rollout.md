@@ -22,7 +22,9 @@ clean up: 14 days after everyone has it
 
 **Text, and not a form,** because the design is one text that the owner reads, compares and approves. Its lines are fixed, so Orchard reads them without a model. A block that leaves a line out cannot be approved, on any way that approves a design. The store says so, not the page.
 
-**The owner reads Orchard's sentence and not only the block.** It stands beside the tap, is made of what Orchard understood, and the tap carries it. A design can be approved without giving this right.
+**The owner reads Orchard's sentence and not only the block.** It stands beside the tap, is made of what Orchard understood, and the tap carries it, together with what the kind of the flag does then. Titles and reasons from outside stand in quotes that they cannot end. If the change is merged already, the sentence says so, because the flag can then open at once. A design can be approved without giving this right.
+
+**What a reader would take for a schedule is one, or the design is refused.** That is also so for a block in a list, with another word beside `rollout`, and for steps without such a line.
 
 ## The right
 
@@ -40,18 +42,22 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 
 | | Then |
 |---|---|
-| The change is not merged, or the place where it has to run does not say that it has it | Stands still. "Cannot tell" is no yes. Orchard asks the place itself each time it looks at the flag. |
+| The change is not merged, its work was reopened since, or the place where it has to run does not say that it has it | Stands still. "Cannot tell" is no yes. Orchard asks the place itself each time it looks at the flag. |
 | The design names no place | The owner is asked once for each merge |
 | Every number was good for the whole time of the step, and there is enough data | The next step, and never more than one |
 | A number is not good, but its limit is not crossed | The time begins again |
 | A number is unknown, too old, has a gap or too little data | Holds, and says so. For its first 15 minutes a step needs no number, because many sources know the first one only later. |
 | The design names no number | The owner is asked after the time of each step |
 | A limit is crossed | Off at once. Going up again needs the owner and begins with the first step. |
+| It has to be off, and its kind now does something else for that than the owner agreed to | Orchard asks, and the owner's tap counts for the new way. If the kind cannot be used at all, it says that the owner has to do it there. |
+| The owner took back the yes to the kind of an open flag or of its number | That is always possible, because it is about what may run here. The Inbox says that nobody watches the flag any more: at once for the flag, and after 15 minutes for a number. |
 | What ran does not have the change any more, or nobody can tell | Stands still, and the time begins again once it is there |
 | Somebody else moved the flag, or it gives another variant | Stands still and asks. A crossed limit still turns it off, also if the first step had not come yet. |
 | The owner paused it, the project is paused, or a newer version of the design is there | Stands still. A crossed limit still turns it off. |
 
-**Turning off needs less than going up.** It is the direction that harms nobody more, and the owner agreed to it with the schedule. So a pause and a move by hand do not stop it.
+**Turning off needs less than going up.** It is the direction that harms nobody more, and the owner agreed to it with the schedule. So a pause and a move by hand do not stop it. If it does not work, it is tried again and again, and from the second try on it stands in the Inbox.
+
+**A yes is for the question that was shown.** The same question gets another ID if something happened in between, such as a second crossed limit or another merge.
 
 **Others hear of it.** Orchard says itself how far the flag is, so a task that waits for "on for everyone" goes on, and the task gets the flag's name unless somebody named one before.
 
@@ -75,7 +81,8 @@ Two small things that name no product, both in [the format](../../contracts/arti
 1. In a paused project a crossed limit still turns a flag off.
 2. After a crossed limit the owner is asked, also if little happened. A repair that starts by itself needs [several changes in one task](../proposals/many-changes.md#order).
 3. A number that is not good makes the time of the step begin again. The other way would be to ask at once.
-4. A step is a share in percent. A group such as "the team" needs a word in the contract, and comes with the first real product that has them.
+4. By itself Orchard turns a flag off only in the way that the owner agreed to. The other way would be to run whatever a new version of the kind does for "off", which is quicker and lets another program act without a yes.
+5. A step is a share in percent. A group such as "the team" needs a word in the contract, and comes with the first real product that has them.
 
 ## Not taken
 

@@ -13,7 +13,7 @@ import { Plan } from "./Begin.tsx";
 import { Starting, starting, startingFacts, startingNames, useStarting, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, olderOf, undecided } from "./facts.ts";
-import { isReady, Plans } from "./MovedFlag.tsx";
+import { isReady, Plans, readPlans } from "./MovedFlag.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 
@@ -43,7 +43,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
     leftOut: leftOut(task),
-    rollouts: plans.map(({ says, missing }) => ({ says, missing })), wrong,
+    rollouts: plans.map(({ says, shown, missing }) => ({ says, shown, missing })), wrong,
   };
   const { chosen, agent: { choosing, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);
@@ -73,7 +73,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
-      ...(startsItself && { startsItself }), ...(moves && { rollouts: was.rollouts.map(({ says }) => says) }),
+      ...(startsItself && { startsItself }), ...(moves && { rollouts: readPlans(was.rollouts) }),
     }, {
       say: (now) => `Approved r${was.revision}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
       shows: paths.read.task(task.id), sent: choosing.draft, next: () => view.open(), refused: () => setRefused(startsItself !== undefined),

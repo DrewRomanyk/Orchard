@@ -1354,12 +1354,12 @@ export class Mock {
   plans(task: T.Task, missing: string[] = []): void {
     const { flag, says, cleanUp, steps } = this.rolls(task);
     task.rollouts = [];
-    task.rolloutPlans = { plans: [{ flag, says, cleanUp, missing, steps: steps.map(({ share, lasts }) => ({ share, lasts })) }] };
+    task.rolloutPlans = { plans: [{ flag, says, cleanUp, missing, ...(missing.length === 0 && { shown: "k1 k2" }), steps: steps.map(({ share, lasts }) => ({ share, lasts })) }] };
   }
 
   #letMove(task: T.Task, { rollouts }: Pick<T.LetMove, "rollouts">): void {
     const plans = task.rolloutPlans?.plans ?? [];
-    if (JSON.stringify(plans.map(({ says }) => says)) !== JSON.stringify(rollouts) || plans.some(({ missing }) => missing.length > 0)) throw outdated("What Orchard would do with a flag has changed.");
+    if (JSON.stringify(plans.map(({ says, shown }) => ({ says, shown }))) !== JSON.stringify(rollouts.map(({ says, shown }) => ({ says, shown }))) || plans.some(({ missing }) => missing.length > 0)) throw outdated("What Orchard would do with a flag has changed.");
     delete task.rolloutPlans;
     this.rolls(task, { state: "waits", share: "0%", now: "It waits until this change is merged.", moves: [], steps: plans[0]!.steps.map((step) => ({ ...step, is: "next" })), can: ["pause", "leave"] });
   }

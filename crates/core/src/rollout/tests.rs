@@ -51,6 +51,7 @@ fn now(numbers: &[Option<Measured>]) -> Now<'_> {
         numbers,
         hold: None,
         tried: None,
+        off: Off::Agreed,
     }
 }
 
@@ -367,6 +368,80 @@ fn a_crossed_limit_turns_it_off_whatever_else_holds_it() {
     assert_eq!(next(&schedule(), &given).1, Next::Up(10.0));
 }
 
+/// The owner agreed to what turned it off then. Another program can do anything.
+#[test]
+fn what_turns_it_off_is_what_the_owner_agreed_to() {
+    let numbers = [Some(Measured {
+        highest: 0.2,
+        ..good()
+    })];
+    let bad = Some(Crossed {
+        watch: 0,
+        value: 0.2,
+    });
+    for (off, ask) in [
+        (Off::Changed, Ask::MayTurnOff(bad)),
+        (Off::Impossible, Ask::CannotTurnOff(bad)),
+    ] {
+        for share in [Some(10.0), None] {
+            let given = Now {
+                off,
+                share,
+                hold: Some(Hold::KindChanged),
+                ..now(&numbers)
+            };
+            let (then, said) = next(&schedule(), &given);
+            assert_eq!((said, then.off), (Next::Asks(ask.clone()), true));
+            // The same question stays until somebody did it.
+            let given = Now { at: then, ..given };
+            assert_eq!(next(&schedule(), &given).1, Next::Asks(ask.clone()));
+            let given = Now {
+                off: Off::Agreed,
+                ..given
+            };
+            assert_eq!(next(&schedule(), &given).1, Next::Off(bad));
+        }
+    }
+    let given = Now {
+        share: None,
+        off: Off::Impossible,
+        hold: Some(Hold::KindChanged),
+        ..now(&[])
+    };
+    let held = Next::Stands(Why::Hold(Hold::KindChanged));
+    assert_eq!(next(&schedule(), &given).1, held);
+}
+
+/// Whoever reads the design would believe that Orchard has a schedule.
+#[test]
+fn nothing_that_looks_like_a_schedule_is_passed_over() {
+    let whole = format!("# Menu\n\n{BEGINS}\n{BLOCK}\n{ENDS}\n");
+    assert_eq!(named(&whole).map(|all| all.len()), Ok(1));
+    for line in ["\r", "\r\n", "\u{2028}", "\u{2029}"] {
+        assert_eq!(named(&whole.replace('\n', line)), named(&whole), "{line:?}");
+    }
+    for begins in [
+        "1. ```rollout",
+        "  2) ```rollout",
+        "```rollout:",
+        "```rollout-plan",
+        "```yaml rollout",
+        "~~~~ Rollout",
+        "```",
+        "",
+    ] {
+        let design = whole.replace(BEGINS, begins);
+        assert!(named(&design).is_err(), "{begins}");
+    }
+    for other in [
+        "```ts rolloutPlan.ts",
+        "The steps: 10% first, then all.",
+        "steps: read it",
+    ] {
+        assert_eq!(named(other), Ok(vec![]), "{other}");
+    }
+}
+
 #[test]
 fn only_the_owner_lets_it_go_up_again() {
     let numbers = [Some(good())];
@@ -546,7 +621,10 @@ fn it_goes_nowhere_unless_its_change_runs() {
             Live::CannotTell(says()),
             Next::Stands(Why::CannotTellLive(says())),
         ),
-        (Live::OwnerSays, Next::Asks(Ask::IsLive)),
+        (
+            Live::OwnerSays("c1".into()),
+            Next::Asks(Ask::IsLive("c1".into())),
+        ),
     ] {
         for share in [0.0, 10.0] {
             let at = At { share, ..at() };

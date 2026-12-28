@@ -36,6 +36,20 @@ const EVERY: i64 = 60_000;
 /// How often it decides in one go, such as before and after a move.
 const IN_ONE_GO: usize = 6;
 
+/// How much of a text from outside stands in a sentence of Orchard.
+const MOST_QUOTED: usize = 200;
+
+/// Text of somebody else in a sentence that the owner takes for one of Orchard. It cannot end its own
+/// quotes or begin a new line, so whatever it says stays theirs.
+fn quoted(text: &str) -> String {
+    let words: Vec<_> = text.split_whitespace().collect();
+    let text = words.join(" ").replace(['“', '”', '„', '‟', '"'], "'");
+    match text.char_indices().nth(MOST_QUOTED) {
+        Some((end, _)) => format!("“{}…”", &text[..end]),
+        None => format!("“{text}”"),
+    }
+}
+
 /// How the kind of a flag does what a schedule says.
 struct Way {
     share: orchard_core::artifact::ByShare,
@@ -134,7 +148,13 @@ fn is_called(there: &ArtifactView, text: &str) -> bool {
     same(&there.theirs) || there.link.as_deref().is_some_and(same)
 }
 
-fn plan(schedule: Schedule, task: &str, all: &AllKinds, linked: &[ArtifactView]) -> Planned {
+fn plan(
+    schedule: Schedule,
+    task: &str,
+    is_merged: bool,
+    all: &AllKinds,
+    linked: &[ArtifactView],
+) -> Planned {
     let mut missing = Vec::new();
     let mut find =
         |what: &str, text: &str, fits: &dyn Fn(&Known, &ArtifactView) -> Option<String>| {
@@ -142,7 +162,8 @@ fn plan(schedule: Schedule, task: &str, all: &AllKinds, linked: &[ArtifactView])
             let link = there.and_then(|one| one.links.iter().find(|link| link.task == task));
             let (Some(there), Some(link)) = (there, link) else {
                 missing.push(format!(
-                    "Link {what} to this task. The design calls it {text}."
+                    "Link {what} to this task. The design calls it {}.",
+                    quoted(text)
                 ));
                 return None;
             };
@@ -152,7 +173,7 @@ fn plan(schedule: Schedule, task: &str, all: &AllKinds, linked: &[ArtifactView])
                 Some(known) => known.why_not().or_else(|| fits(known, there)),
             };
             if let Some(why) = why {
-                missing.push(format!("“{}”: {why}", there.title));
+                missing.push(format!("{}: {why}", quoted(&there.title)));
                 return None;
             }
             Some(there)
@@ -208,7 +229,7 @@ fn plan(schedule: Schedule, task: &str, all: &AllKinds, linked: &[ArtifactView])
     let says = says(
         &schedule,
         &flag_title,
-        place_title.as_deref(),
+        (is_merged, place_title.as_deref()),
         &number_titles,
         share.unwrap_or(0.0),
     );
@@ -228,6 +249,7 @@ fn plan(schedule: Schedule, task: &str, all: &AllKinds, linked: &[ArtifactView])
     };
     Planned {
         shown: RolloutPlan {
+            shown: ready.as_ref().map(|ready| ready.digest.clone()),
             flag: flag_title,
             steps: steps(&schedule, None),
             says,
@@ -245,36 +267,39 @@ fn plan(schedule: Schedule, task: &str, all: &AllKinds, linked: &[ArtifactView])
 fn says(
     schedule: &Schedule,
     flag: &str,
-    place: Option<&str>,
+    (is_merged, place): (bool, Option<&str>),
     numbers: &[String],
     share: f64,
 ) -> String {
     let mut says = vec![format!(
-        "Orchard moves “{flag}” by itself: {}.",
+        "Orchard moves {} by itself: {}.",
+        quoted(flag),
         schedule.way()
     )];
     if !schedule.with.is_empty() {
         let with = schedule.with.iter();
         let with: Vec<_> = with
-            .map(|(name, value)| format!("{name} is “{value}”"))
+            .map(|(name, value)| format!("{} is {}", quoted(name), quoted(value)))
             .collect();
         says.push(format!("For them, {}.", with.join(" and ")));
     }
     if share > 0.0 {
         says.push(format!("{} have it already.", percent(share)));
     }
-    says.push(match place {
-        Some(place) => {
-            format!("It begins once this change is merged and “{place}” says that it runs there.")
-        }
-        None => "It begins once this change is merged and you said that it runs.".into(),
+    let runs = place.map_or_else(
+        || "you said that it runs".into(),
+        |place| format!("{} says that it runs there", quoted(place)),
+    );
+    says.push(match is_merged {
+        true => format!("The change of this task is merged already, so it begins once {runs}."),
+        false => format!("It begins once this change is merged and {runs}."),
     });
     if numbers.is_empty() {
         says.push("It asks you before each further step.".into());
     } else {
         let watch = numbers.iter().zip(&schedule.watch);
         let watch: Vec<_> = watch
-            .map(|(title, watch)| format!("“{title}” {}", watch.says()))
+            .map(|(title, watch)| format!("{} {}", quoted(title), watch.says()))
             .collect();
         says.push(format!(
             "It goes up only if this was good for the whole time of a step: {}.",
@@ -283,7 +308,10 @@ fn says(
         says.push("If a limit is crossed, it turns the flag off at once and asks you.".into());
     }
     if let Some(why) = &schedule.not_enough {
-        says.push(format!("Turning it off is not enough: {why}."));
+        says.push(format!(
+            "Turning it off is not enough. The design says: {}.",
+            quoted(why)
+        ));
     }
     says.join(" ")
 }
@@ -307,19 +335,27 @@ fn clean_up(schedule: &Schedule) -> String {
     match &schedule.clean_up {
         CleanUp::After(1) => "1 day after everyone has it".into(),
         CleanUp::After(days) => format!("{days} days after everyone has it"),
-        CleanUp::Stays(why) => format!("The flag stays: {why}"),
+        CleanUp::Stays(why) => format!("The flag stays. The design says: {}", quoted(why)),
     }
 }
 
 /// Why it is where it is.
 fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
-    let title = |watch: usize| titles.get(watch).map_or("a number", |title| &**title);
+    let title = |watch: usize| match titles.get(watch) {
+        Some(title) => quoted(title),
+        None => "A number".into(),
+    };
+    let was = |crossed: Option<Crossed>| {
+        crossed.map_or_else(String::new, |Crossed { watch, value }| {
+            format!("{} was {value}. ", title(watch))
+        })
+    };
     match said {
         Next::Done => "All of its steps are over.".into(),
         Next::Up(to) => format!("Orchard moves it to {}.", percent(*to)),
         Next::Off(None) => "Orchard turns it off.".into(),
         Next::Off(Some(Crossed { watch, value })) => {
-            format!("“{}” was {value}, so Orchard turns it off.", title(*watch))
+            format!("{} was {value}, so Orchard turns it off.", title(*watch))
         }
         Next::Stands(why) => match why {
             Why::Moving => "Orchard moves it, and waits until the flag shows that.".into(),
@@ -338,35 +374,38 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             }
             Why::Hold(Hold::TaskIsOver) => "Its task is over.".into(),
             Why::Hold(Hold::KindChanged) => {
-                "What Orchard would do at this flag is not what you agreed to any more. Approve the \
-                 design again, or move the flag yourself."
+                "Its kind does something else for this flag than you agreed to, or cannot be used any \
+                 more. Agree to the kind or approve the design again, or move the flag yourself."
                     .into()
             }
             Why::Hold(Hold::LinkEnded) => {
                 "The flag, its place or a number is not linked to this task any more.".into()
             }
             Why::NotMerged => "It waits until this change is merged.".into(),
-            Why::NotLive(says) => format!("The change does not run there yet. {says}"),
+            Why::NotLive(says) => format!("The change does not run there yet. There it says: {}", quoted(says)),
             Why::CannotTellLive(says) => {
-                format!("Nobody can tell whether the change runs there. {says}")
+                format!(
+                    "Nobody can tell whether the change runs there. There it says: {}",
+                    quoted(says)
+                )
             }
             Why::Watching { over, of } => {
                 format!("{} of {} are over, and all was good.", long(*over), long(*of))
             }
             Why::NotGood(Crossed { watch, value }) => format!(
-                "“{}” was {value}, which is not good. The time of this step begins again.",
+                "{} was {value}, which is not good. The time of this step begins again.",
                 title(*watch)
             ),
             Why::NumberUnknown(watch) => format!(
-                "Nobody knows “{}” right now, so it stands still.",
+                "Nobody knows {} right now, so it stands still.",
                 title(*watch)
             ),
             Why::Gap(watch) => format!(
-                "“{}” is unknown for a part of the time, so the time of this step begins after that.",
+                "{} is unknown for a part of the time, so the time of this step begins after that.",
                 title(*watch)
             ),
             Why::TooLittle { watch, has } => format!(
-                "The time is over, but only {has} were measured for “{}”. It waits for more.",
+                "The time is over, but only {has} were measured for {}. It waits for more.",
                 title(*watch)
             ),
             Why::ClockWentBack => {
@@ -374,20 +413,24 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             }
         },
         Next::Asks(ask) => match ask {
-            Ask::IsLive => {
-                "The change is merged. Say when it runs where people use it.".into()
+            Ask::IsLive(change) => {
+                let is_commit = change.len() == 40 && change.chars().all(|c| c.is_ascii_hexdigit());
+                let commit = match is_commit {
+                    true => format!(" as {}", &change[..7]),
+                    false => String::new(),
+                };
+                format!("The change is merged{commit}. Say when it runs where people use it.")
             }
             Ask::NextStep(to) => format!(
                 "The time of this step is over, and no number says how it went. Shall it go to {}?",
                 percent(*to)
             ),
             Ask::Again(to) => {
-                let crossed = one.moves.iter().find_map(|one| one.crossed);
-                let why = crossed.map_or_else(String::new, |Crossed { watch, value }| {
-                    format!(" “{}” was {value}.", title(watch))
-                });
+                // Only what turned it off this time.
+                let crossed = turned_off(one).find_map(|one| one.crossed);
                 format!(
-                    "It is off for everyone.{why} Shall it begin again with {}?",
+                    "{}It is off for everyone. Shall it begin again with {}?",
+                    was(crossed),
                     percent(*to)
                 )
             }
@@ -405,25 +448,43 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 last_said(one)
             ),
             Ask::CannotMove => format!("It could not be moved.{}", last_said(one)),
+            Ask::MayTurnOff(crossed) => format!(
+                "{}It has to be off, and its kind does something else for that than you agreed to. \
+                 Shall it do that now?",
+                was(*crossed)
+            ),
+            Ask::CannotTurnOff(crossed) => format!(
+                "{}It has to be off, and Orchard cannot do that, because its kind cannot be used any \
+                 more. Turn it off there yourself, or agree to the kind again.",
+                was(*crossed)
+            ),
         },
     }
 }
 
+/// The last tries to turn it off, the newest one first.
+fn turned_off(one: &RolloutView) -> impl Iterator<Item = &MoveView> {
+    one.moves.iter().take_while(|one| one.becomes <= 0.0)
+}
+
 fn last_said(one: &RolloutView) -> String {
     let says = one.moves.first().and_then(|one| one.says.as_deref());
-    says.map_or_else(String::new, |says| format!(" Its program said: “{says}”"))
+    says.map_or_else(String::new, |says| {
+        format!(" Its program said: {}", quoted(says))
+    })
 }
 
 fn yes_to(said: &Next) -> Option<String> {
     let Next::Asks(ask) = said else { return None };
     Some(match ask {
-        Ask::IsLive => "It runs".into(),
+        Ask::IsLive(_) => "It runs".into(),
         Ask::NextStep(to) => format!("Go to {}", percent(*to)),
         Ask::Again(to) => format!("Begin again with {}", percent(*to)),
         Ask::MovedByHand(share) => format!("Go on from {}", percent(*share)),
         Ask::Unsure => "I looked, go on".into(),
         Ask::CannotMove => "Try again".into(),
-        Ask::ChangedByHand => return None,
+        Ask::MayTurnOff(_) => "Turn off for everyone".into(),
+        Ask::ChangedByHand | Ask::CannotTurnOff(_) => return None,
     })
 }
 
@@ -469,8 +530,8 @@ fn move_says(one: &MoveView, titles: &[String]) -> RolloutMove {
         false => "off".into(),
     };
     let crossed = one.crossed.map(|Crossed { watch, value }| {
-        let title = titles.get(watch).map_or("A number", |title| title);
-        format!("{title} was {value}")
+        let title = titles.get(watch).map(|title| quoted(title));
+        format!("{} was {value}", title.unwrap_or_else(|| "A number".into()))
     });
     let ended = match one.ended {
         _ if one.seen_at.is_some() => None,
@@ -479,7 +540,7 @@ fn move_says(one: &MoveView, titles: &[String]) -> RolloutMove {
         Ended::Unsure => Some("Nobody knows whether it happened."),
     };
     let ended = ended.map(|ended| match &one.says {
-        Some(says) => format!("{ended} Its program said: “{says}”"),
+        Some(says) => format!("{ended} Its program said: {}", quoted(says)),
         None => ended.into(),
     });
     RolloutMove {
@@ -551,10 +612,10 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         paused: one.paused,
         can: can(one),
         since: said.map(|(_, since)| moment(*since)),
-        asks: said.and_then(|(said, _)| {
+        asks: said.and_then(|said| {
             Some(RolloutAsks {
                 id: store::asks(said)?,
-                yes: yes_to(said),
+                yes: yes_to(&said.0),
             })
         }),
         not_enough: one.schedule.not_enough.clone(),
@@ -563,16 +624,22 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
 
 /// What the owner reads in the Inbox, if this needs them.
 pub(super) fn asks_owner(one: &RolloutView, titles: &BTreeMap<String, String>) -> Option<String> {
-    let (said, _) = one.stands.as_ref()?;
+    let (said, since) = one.stands.as_ref()?;
     let numbers = one.numbers.iter();
     let numbers: Vec<_> = numbers
         .map(|id| titles.get(id).unwrap_or(id).clone())
         .collect();
-    let is_stuck = matches!(
-        said,
-        Next::Stands(Why::Hold(Hold::KindChanged | Hold::LinkEnded))
-    );
-    (matches!(said, Next::Asks(_)) || is_stuck && one.at.share > 0.0)
+    // As long as somebody has it, nobody may believe that it is watched.
+    let is_stuck = match said {
+        Next::Stands(Why::Hold(Hold::KindChanged | Hold::LinkEnded)) => true,
+        Next::Stands(Why::FlagUnknown | Why::NumberUnknown(_)) => {
+            one.at.asked_at - since > rule::FRESH
+        }
+        Next::Stands(Why::TriesAt(_)) => one.at.off,
+        Next::Off(_) => turned_off(one).count() > 1,
+        _ => false,
+    };
+    (matches!(said, Next::Asks(_)) || is_stuck && one.may_be_open())
         .then(|| now_says(one, &numbers, said))
 }
 
@@ -780,8 +847,10 @@ impl Orchard {
         let mut linked = self.store.artifacts(SPACE).await?;
         linked.retain(|one| one.links.iter().any(|link| link.task == task));
         let all = self.all_kinds().await?;
+        let is_merged = self.store.is_merged(SPACE, task).await?;
         let plans = schedules.into_iter();
-        Ok(plans.map(|one| plan(one, task, &all, &linked)).collect())
+        let plans = plans.map(|one| plan(one, task, is_merged, &all, &linked));
+        Ok(plans.collect())
     }
 
     /// The part of a task about its flags.
@@ -818,13 +887,14 @@ impl Orchard {
         Ok(task)
     }
 
-    /// The rights that this tap gives. The owner read a sentence for each, and it has to be the one of now.
+    /// The rights that this tap gives. The owner read a sentence for each, and it has to be the one of now,
+    /// with a kind that still does the same.
     pub(super) async fn rights<'a>(
         &self,
         tap: Tap<'_>,
         task: &str,
         revision: i64,
-        read: &'a [String],
+        read: &'a [ReadPlan],
     ) -> Reply<Rights<'a>> {
         if read.is_empty() || self.store.was_made(tap).await? {
             return Ok(Rights::ReadBefore(read));
@@ -841,7 +911,8 @@ impl Orchard {
             })?;
             all.push((one.schedule, ready, one.shown.says));
         }
-        if !read.iter().eq(all.iter().map(|(.., says)| says)) {
+        let read = read.iter().map(|one| (&one.says, &one.shown));
+        if !read.eq(all.iter().map(|(_, ready, says)| (says, &ready.digest))) {
             return Err(outdated("What Orchard would do with a flag has changed."));
         }
         Ok(Rights::New(all, self.clock()))
@@ -914,27 +985,28 @@ impl Orchard {
 pub(super) enum Rights<'a> {
     New(Vec<(Schedule, Ready, String)>, i64),
     /// For the same tap once more. Only what the owner read says whether it is the same.
-    ReadBefore(&'a [String]),
+    ReadBefore(&'a [ReadPlan]),
+}
+
+fn read_before(read: &ReadPlan) -> MayMove<'_> {
+    MayMove {
+        schedule: "",
+        flag: "",
+        name: None,
+        place: None,
+        numbers: &[],
+        says: &read.says,
+        digest: &read.shown,
+        share: 0.0,
+        now: 0,
+    }
 }
 
 impl Rights<'_> {
     pub fn given(&self) -> Vec<MayMove<'_>> {
         let (all, now) = match self {
             Self::New(all, now) => (all.iter(), *now),
-            Self::ReadBefore(read) => {
-                let one = |says| MayMove {
-                    schedule: "",
-                    flag: "",
-                    name: None,
-                    place: None,
-                    numbers: &[],
-                    says,
-                    digest: "",
-                    share: 0.0,
-                    now: 0,
-                };
-                return read.iter().map(|says| one(says)).collect();
-            }
+            Self::ReadBefore(read) => return read.iter().map(read_before).collect(),
         };
         all.map(|(schedule, ready, says)| MayMove {
             schedule: &schedule.text,
@@ -956,4 +1028,157 @@ pub(super) fn own_actions(all: &[RolloutView]) -> BTreeSet<&str> {
     let moves = all.iter().filter(|one| one.ended.is_none());
     let moves = moves.flat_map(|one| &one.moves);
     moves.map(|one| &*one.action).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use orchard_core::rollout::At;
+
+    use super::*;
+
+    const LINES: &str = "flag: menu\nwith: variant = new\nneeds: this change\nruns in: ask me\n\
+        steps: 10% for 24 hours, 100% for 1 day\n\
+        watch: errors, good up to 0.1, off from 0.2, at least 500\n\
+        if a number turns bad: turn it off\noff is enough: yes\n\
+        clean up: 14 days after everyone has it";
+
+    fn at(share: f64, said: Next) -> RolloutView {
+        RolloutView {
+            id: "o1".into(),
+            task: "t1".into(),
+            project: "p1".into(),
+            publication: 1,
+            flag: "a1".into(),
+            flag_title: "menu".into(),
+            place: None,
+            numbers: vec!["a2".into()],
+            schedule: Schedule::read(LINES).unwrap(),
+            says: String::new(),
+            digest: String::new(),
+            by: "Kim".into(),
+            set_at: 0,
+            ended: None,
+            turn: 1,
+            at: At {
+                share,
+                since: 0,
+                read_to: 0,
+                off: false,
+                next: false,
+                asked_at: 0,
+            },
+            paused: false,
+            stands: Some((said, 0)),
+            measured: vec![None],
+            moves: vec![],
+        }
+    }
+
+    fn moved(becomes: f64, value: f64) -> MoveView {
+        MoveView {
+            action: "x1".into(),
+            was: 10.0,
+            becomes,
+            crossed: (becomes <= 0.0).then_some(Crossed { watch: 0, value }),
+            at: 0,
+            seen_at: None,
+            ended: Ended::Refused,
+            says: None,
+        }
+    }
+
+    fn asks(one: &RolloutView) -> Option<String> {
+        asks_owner(one, &BTreeMap::new())
+    }
+
+    #[test]
+    fn an_open_flag_that_nobody_watches_reaches_the_owner() {
+        let unknown = [Why::FlagUnknown, Why::NumberUnknown(0)];
+        for why in unknown.map(Next::Stands) {
+            let mut one = at(10.0, why);
+            assert_eq!(asks(&one), None, "it can pass");
+            one.at.asked_at = rule::FRESH + 1;
+            assert!(asks(&one).is_some());
+        }
+        for hold in [Hold::KindChanged, Hold::LinkEnded] {
+            let held = Next::Stands(Why::Hold(hold));
+            assert!(asks(&at(10.0, held.clone())).is_some());
+            assert_eq!(asks(&at(0.0, held)), None, "nobody has it");
+        }
+    }
+
+    #[test]
+    fn a_flag_that_does_not_go_off_reaches_the_owner() {
+        let mut one = at(10.0, Next::Off(None));
+        one.at.off = true;
+        one.moves = vec![moved(0.0, 0.4)];
+        assert_eq!(asks(&one), None, "it is just done");
+        one.stands = Some((Next::Stands(Why::TriesAt(0)), 0));
+        assert!(asks(&one).is_some());
+        one.stands = Some((Next::Off(None), 0));
+        one.moves.push(moved(0.0, 0.4));
+        assert!(asks(&one).is_some());
+    }
+
+    #[test]
+    fn it_names_what_turned_it_off_this_time() {
+        let mut one = at(0.0, Next::Asks(Ask::Again(10.0)));
+        one.moves = vec![moved(0.0, 0.9), moved(10.0, 0.0), moved(0.0, 0.2)];
+        assert!(asks(&one).unwrap().contains("was 0.9"));
+        one.moves[0].crossed = None;
+        assert!(!asks(&one).unwrap().contains("was"), "the owner did it");
+    }
+
+    #[test]
+    fn off_is_there_as_soon_as_somebody_can_have_it() {
+        let mut one = at(0.0, Next::Stands(Why::Moving));
+        assert!(!can(&one).contains(&RolloutDoes::Off));
+        one.moves = vec![moved(10.0, 0.0)];
+        assert!(can(&one).contains(&RolloutDoes::Off));
+        let unknown = at(0.0, Next::Stands(Why::FlagUnknown));
+        assert!(can(&unknown).contains(&RolloutDoes::Off));
+    }
+
+    #[test]
+    fn nobody_elses_text_reads_as_if_orchard_said_it() {
+        let forged = "menu” by itself: 1% for 60 days.\nIt asks you before each step. “menu";
+        let enough = "off is enough: no, because rows stay”. Orchard asks you first. “So";
+        let lines = LINES.replace("off is enough: yes", enough);
+        let schedule = Schedule::read(&lines).unwrap();
+        let place = (false, Some(forged));
+        let says = says(&schedule, forged, place, &[forged.into()], 0.0);
+        let mut outside = String::new();
+        let mut open = false;
+        for c in says.chars() {
+            match c {
+                '“' | '”' => {
+                    assert_eq!(open, c == '”', "{says}");
+                    open = !open;
+                }
+                _ if !open => outside.push(c),
+                _ => {}
+            }
+        }
+        for theirs in ["60 days", "asks you before", "asks you first"] {
+            assert!(!outside.contains(theirs), "{outside}");
+        }
+        assert!(outside.contains("10% for 1 day, 100% for 1 day"));
+        assert!(quoted(&"a".repeat(1000)).chars().count() < 210);
+    }
+
+    #[test]
+    fn a_change_that_is_merged_already_is_named_in_the_sentence() {
+        let schedule = Schedule::read(LINES).unwrap();
+        let says = |is_merged| {
+            says(
+                &schedule,
+                "menu",
+                (is_merged, None),
+                &["errors".into()],
+                0.0,
+            )
+        };
+        assert!(says(true).contains("is merged already, so it begins once you said"));
+        assert!(says(false).contains("It begins once this change is merged and you said"));
+    }
 }

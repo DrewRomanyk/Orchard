@@ -1723,15 +1723,19 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
-            "rollouts": ["Orchard moves “menu” by itself."]}),
+            "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
+        ),
+        (
+            "ReadPlan",
+            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}),
         ),
         (
             "LetMove",
-            json!({"requestId": "1", "publication": 1, "revision": 2, "rollouts": ["Orchard moves “menu” by itself."]}),
+            json!({"requestId": "1", "publication": 1, "revision": 2, "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
         ),
         (
             "MoveRollout",
-            json!({"requestId": "1", "does": "yes", "asks": "again 10%"}),
+            json!({"requestId": "1", "does": "yes", "asks": "again 10% 1800000000000"}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
@@ -2341,6 +2345,7 @@ pub fn rollout_plan() -> RolloutPlan {
             "Link the number to this task. The design calls it /home/kim/errors.jsonl.",
         )],
         clean_up: s("14 days after everyone has it"),
+        shown: Some(s("k1 k2")),
         not_enough: Some(s("orders that were made have to be sent again")),
     }
 }

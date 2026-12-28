@@ -14,7 +14,7 @@ test("a design says what Orchard would do with its flag, and the yes to it is a 
   await audit(page);
   await (await startLater(page)).click();
   await expect(flag(page)).toContainText("It waits until this change is merged.");
-  expect(orchard.sent().at(-1)?.body).toMatchObject({ rollouts: ["Orchard moves “who-pays” by itself: 10% for 1 day, 50% for 2 days, 100% for 1 day."] });
+  expect(orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ says: "Orchard moves “who-pays” by itself: 10% for 1 day, 50% for 2 days, 100% for 1 day.", shown: "k1 k2" }] });
 });
 
 test("a design whose flag is not there yet can be approved, and the flag gets its yes later", async ({ page, orchard }) => {
@@ -32,7 +32,15 @@ test("a design whose flag is not there yet can be approved, and the flag gets it
   mock.plans(task);
   await expect(yes).toBeEnabled();
   await audit(page);
+  // Its kind does something else now, with the same sentence.
+  task.rolloutPlans!.plans[0]!.shown = "k1 k3";
+  mock.changed([task.id], [task.projectId]);
+  await expect(yes).toBeDisabled();
+  await expect(rollout).toContainText("what Orchard would do with the flag");
+  await rollout.getByRole("button", { name: "I read what changed" }).click();
+  await expect(yes).toBeEnabled();
   await yes.click();
+  expect(orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ shown: "k1 k3" }] });
   await expect(flag(page)).toContainText("It waits until this change is merged.");
 });
 

@@ -374,10 +374,10 @@ export type Approval = {
   /** With the same tap: these phases start by themselves from now on. */
   startsItself?: ByItself,
   /**
-   * `RolloutPlan.says` of each, in that order. With it Orchard moves these flags from now on.
+   * Each flag of the design, in that order. With it Orchard moves these flags from now on.
    * Absent approves the design without that.
    */
-  rollouts?: Array<string>,
+  rollouts?: Array<ReadPlan>,
 };
 
 /**
@@ -2239,8 +2239,8 @@ export type LetMove = {
   /** Both of the approval on screen. It has to be the one of the newest version. */
   publication: number,
   revision: number,
-  /** `RolloutPlan.says` of each, in that order. */
-  rollouts: Array<string>,
+  /** Each flag of the design, in that order. */
+  rollouts: Array<ReadPlan>,
 };
 
 /** The owner's right counts for this task again, for what they accept or somebody asks for from now on. */
@@ -3313,6 +3313,12 @@ export type ReadAt = {
   commit: string,
 };
 
+/** One flag of a design, as the owner read it before the yes: `RolloutPlan.says` and `.shown`. */
+export type ReadPlan = {
+  says: string,
+  shown: string,
+};
+
 /**
  * A connected tool: any tool that the owner lets read what needs them and how every project
  * stands. It can change nothing, and leaves drafts only if the owner allows that too. Whoever can
@@ -3604,6 +3610,11 @@ export type RolloutPlan = {
   /** What has to be done first. Orchard gets no right for this flag as long as there is something. */
   missing: Array<string>,
   cleanUp: string,
+  /**
+   * Stands for what the kind of the flag does for it. It is there once nothing is missing, and
+   * `ReadPlan` sends it back.
+   */
+  shown?: string,
   /** What else has to happen after it is off, if that is not enough. */
   notEnough?: string,
 };
@@ -5260,7 +5271,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Answer: { continues: "Continues" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
-  Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
+  Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", rollouts: "ReadPlan" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
   Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
@@ -5357,6 +5368,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LeaveOut: { rest: "Rest" },
   LeavePullRequest: { shown: "SendingShown" },
   LeftOf: { pace: "Pace" },
+  LetMove: { rollouts: "ReadPlan" },
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
   LineStart: { kind: "AccountKind", asks: "Asks" },
   LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },

@@ -3009,9 +3009,9 @@ received! {
         left_out: Option<Id>,
         /// With the same tap: these phases start by themselves from now on.
         starts_itself: Option<ByItself>,
-        /// `RolloutPlan.says` of each, in that order. With it Orchard moves these flags from now on.
+        /// Each flag of the design, in that order. With it Orchard moves these flags from now on.
         /// Absent approves the design without that.
-        rollouts: Option<Vec<String>>,
+        rollouts: Option<Vec<ReadPlan>>,
     }
 
     /// The phases that start by themselves, and the account for that. One that had a worker goes on

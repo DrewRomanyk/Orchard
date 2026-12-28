@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
-import type { LetMove, MoveRollout, NumberIs, Rollout, RolloutDoes, RolloutPlan, RolloutStep, Task } from "../api/types.ts";
+import type { LetMove, MoveRollout, NumberIs, ReadPlan, Rollout, RolloutDoes, RolloutPlan, RolloutStep, Task } from "../api/types.ts";
 import { Check } from "../components/icons.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -138,20 +138,27 @@ export function Plans({ plans }: { plans: RolloutPlan[] }) {
   ));
 }
 
+/** What the owner read of each. What its kind does is known once nothing is missing, and only then there is a yes. */
+export const readPlans = (plans: { says: string; shown?: string | undefined }[]): ReadPlan[] => plans.map(({ says, shown }) => ({ says, shown: shown ?? "" }));
+
+/** Before nothing is missing any more nobody knows what its kind does. That is what the owner waits for, and no news. */
+const whatItDoes = (was: ReadPlan[], now: ReadPlan[]) =>
+  was.length === now.length && was.every(({ says, shown }, i) => says === now[i]!.says && (shown === "" || shown === now[i]!.shown)) ? undefined : "what Orchard would do with the flag";
+
 export const isReady = (plans: RolloutPlan[]) => plans.length > 0 && plans.every(({ missing }) => missing.length === 0);
 
 /** The yes for a design that is approved already, such as when its flag was made only with the change. */
 export function LetMoves({ task, plans }: { task: Task; plans: RolloutPlan[] }) {
   const change = useChange();
   const publication = approved(task);
-  const says = plans.map((one) => one.says);
-  const shown = useShown(publication && { publication: publication.number, revision: publication.revision, says }, {
-    publication: "the approval of the design", revision: "the approved revision", says: "what Orchard would do with the flag",
+  const read = readPlans(plans);
+  const shown = useShown(publication && { publication: publication.number, revision: publication.revision, read }, {
+    publication: "the approval of the design", revision: "the approved revision", read: whatItDoes,
   });
   return (
     <>
       <Plans plans={plans} />
-      <div><Act look="go" change={change} shown={shown} off={!isReady(plans) && "Off until nothing above is missing."} onAct={(was) => void change.send<Task, LetMove>(`${paths.task(task.id)}/rollouts`, { publication: was.publication, revision: was.revision, rollouts: was.says }, {
+      <div><Act look="go" change={change} shown={shown} off={!isReady(plans) && "Off until nothing above is missing."} onAct={(was) => void change.send<Task, LetMove>(`${paths.task(task.id)}/rollouts`, { publication: was.publication, revision: was.revision, rollouts: was.read }, {
         say: "Orchard moves it from now on", shows: paths.read.task(task.id), focus: "rollout",
       })}>Let Orchard move it</Act></div>
     </>

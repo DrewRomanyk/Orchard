@@ -7,7 +7,7 @@ use orchard_core::{
     artifact::{ByShare, Contains, Measured, Value, Values},
     point::{Point, Reading, Source},
     rollout::{
-        Ask, At, Crossed, Ended, Hold, Live, Next, Now, Schedule, Tried, Why, is, may_be_open,
+        Ask, At, Crossed, Ended, Hold, Live, Next, Now, Off, Schedule, Tried, Why, is, may_be_open,
         named, next, open_at_most, percent,
     },
 };
@@ -45,7 +45,8 @@ pub struct MayMove<'a> {
     pub numbers: &'a [String],
     /// The sentence that the owner read.
     pub says: &'a str,
-    /// Stands for what the actions of the kind do, see [`crate::CanAct::digest`].
+    /// Stands for what the actions of the kind do, see [`crate::CanAct::digest`]: the one that sets the
+    /// share, a space, and the one that turns it off.
     pub digest: &'a str,
     /// What the task calls it from then on, unless somebody gave that flag a name before.
     pub name: Option<&'a str>,
@@ -106,7 +107,11 @@ impl RolloutView {
         let not_seen = last.is_some_and(|last| last.becomes > 0.0 && last.seen_at.is_none());
         let by_hand = matches!(
             self.stands,
-            Some((Next::Asks(Ask::MovedByHand(_) | Ask::ChangedByHand), _))
+            Some((
+                Next::Asks(Ask::MovedByHand(_) | Ask::ChangedByHand)
+                    | Next::Stands(Why::FlagUnknown),
+                _
+            ))
         );
         self.at.share > 0.0 || not_seen || by_hand
     }
@@ -259,13 +264,17 @@ fn stored(said: &Next) -> Stands {
         Next::Off(None) => word("off"),
         Next::Off(Some(crossed)) => number("off", *crossed),
         Next::Asks(ask) => match ask {
-            Ask::IsLive => word("is_live"),
+            Ask::IsLive(change) => says("is_live", change),
             Ask::NextStep(to) => share("next_step", *to),
             Ask::Again(to) => share("again", *to),
             Ask::MovedByHand(to) => share("moved_by_hand", *to),
             Ask::ChangedByHand => word("changed_by_hand"),
             Ask::Unsure => word("unsure"),
             Ask::CannotMove => word("cannot_move"),
+            Ask::MayTurnOff(Some(crossed)) => number("may_turn_off", *crossed),
+            Ask::MayTurnOff(None) => word("may_turn_off"),
+            Ask::CannotTurnOff(Some(crossed)) => number("cannot_turn_off", *crossed),
+            Ask::CannotTurnOff(None) => word("cannot_turn_off"),
         },
         Next::Stands(why) => match why {
             Why::Moving => word("moving"),
@@ -326,13 +335,15 @@ fn read(text: &str) -> Result<Next> {
         "done" => Next::Done,
         "up" => Next::Up(share()?),
         "off" => Next::Off(number().ok()),
-        "is_live" => Next::Asks(Ask::IsLive),
+        "is_live" => Next::Asks(Ask::IsLive(says())),
         "next_step" => Next::Asks(Ask::NextStep(share()?)),
         "again" => Next::Asks(Ask::Again(share()?)),
         "moved_by_hand" => Next::Asks(Ask::MovedByHand(share()?)),
         "changed_by_hand" => Next::Asks(Ask::ChangedByHand),
         "unsure" => Next::Asks(Ask::Unsure),
         "cannot_move" => Next::Asks(Ask::CannotMove),
+        "may_turn_off" => Next::Asks(Ask::MayTurnOff(number().ok())),
+        "cannot_turn_off" => Next::Asks(Ask::CannotTurnOff(number().ok())),
         "moving" => Next::Stands(Why::Moving),
         "tries_at" => Next::Stands(Why::TriesAt(one.at.ok_or_else(other)?)),
         "flag_unknown" => Next::Stands(Why::FlagUnknown),
@@ -355,14 +366,13 @@ fn read(text: &str) -> Result<Next> {
     })
 }
 
-/// What it asks the owner, as a word that a tap can bring back. Another question has another one.
-pub fn asks(said: &Next) -> Option<String> {
+/// What it asks the owner, as a word that a tap can bring back. Another question has another one, also if
+/// it reads the same: something happened in between, and nobody saw that on an old page.
+pub fn asks((said, since): &(Next, i64)) -> Option<String> {
     let Next::Asks(_) = said else { return None };
     let one = stored(said);
-    Some(match one.share {
-        Some(share) => format!("{} {}", one.is, percent(share)),
-        None => one.is,
-    })
+    let share = one.share.map(percent).unwrap_or_default();
+    Some(format!("{} {share} {since}", one.is))
 }
 
 /// Whether both say the same but for the time that passed.
@@ -426,7 +436,7 @@ fn ended_as(state: &str) -> Ended {
 /// For the tap that approves, as it is stored. It has what the owner read and nothing that can change
 /// until the same tap comes again. Without one it says what it always said.
 pub(crate) fn moves(rollouts: &[MayMove<'_>]) -> String {
-    let all = rollouts.iter().map(|one| one.says);
+    let all = rollouts.iter().map(|one| (one.says, one.digest));
     match rollouts {
         [] => String::new(),
         _ => json(&("rollouts", all.collect::<Vec<_>>())),
@@ -670,33 +680,49 @@ pub(crate) async fn is_moved(tx: &mut SqliteConnection, space: &str, flag: &str)
     .await
 }
 
+/// How the change of a task got into its repository.
+enum Merged {
+    /// As this commit.
+    As(String),
+    /// On a way that Orchard did not see, so nobody can ask a place about its commit. This is its result.
+    Elsewhere(String),
+}
+
+/// Only a merge of work that is still accepted counts. If the owner reopened it, such as for a design that
+/// brings the flag, the change is still to be made.
+async fn merged(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<Merged>> {
+    let commit: Option<String> = sqlx::query_scalar(
+        "SELECT merged_as FROM sendings s WHERE space=? AND task=? AND merged_as IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM results r WHERE r.space=s.space AND r.id=s.result
+            AND (r.decision IS NOT 'accepted' OR r.superseded=1))
+        ORDER BY merge DESC, rowid DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(commit) = commit {
+        return Ok(Some(Merged::As(commit)));
+    }
+    let board = Board::read(tx, space).await?;
+    let words = board.words();
+    let task = board.look(&words).find(task);
+    let task = task.filter(|task| task.reads(Point::Merged) == Reading::Reached);
+    Ok(task.map(|task| Merged::Elsewhere(task.result.unwrap_or_default().to_owned())))
+}
+
 /// The change of the task that has to run, and whether it does.
 async fn live(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<(Live, Option<String>)> {
     let (space, task): (String, String) = (row.try_get("space")?, row.try_get("task")?);
-    let merged: Option<String> = sqlx::query_scalar(
-        "SELECT merged_as FROM sendings WHERE space=? AND task=? AND merged_as IS NOT NULL
-        ORDER BY merge DESC, rowid DESC LIMIT 1",
-    )
-    .bind(&space)
-    .bind(&task)
-    .fetch_optional(&mut *tx)
-    .await?;
     let said: Option<String> = row.try_get("is_live")?;
     let by_owner = |change: String| match said.as_ref() == Some(&change) {
         true => (Live::Yes, Some(change)),
-        false => (Live::OwnerSays, Some(change)),
+        false => (Live::OwnerSays(change.clone()), Some(change)),
     };
-    let Some(merged) = merged else {
-        // Somebody merged it on another way, so nobody can ask a place about its commit.
-        let board = Board::read(tx, &space).await?;
-        let words = board.words();
-        let task = board.look(&words).find(&task);
-        return Ok(match task {
-            Some(task) if task.reads(Point::Merged) == Reading::Reached => {
-                by_owner(task.result.unwrap_or_default().to_owned())
-            }
-            _ => (Live::NotMerged, None),
-        });
+    let merged = match merged(tx, &space, &task).await? {
+        Some(Merged::As(commit)) => commit,
+        Some(Merged::Elsewhere(result)) => return Ok(by_owner(result)),
+        None => return Ok((Live::NotMerged, None)),
     };
     let Some(place) = row.try_get::<Option<String>, _>("place")? else {
         return Ok(by_owner(merged));
@@ -881,6 +907,11 @@ struct There {
     as_agreed: bool,
 }
 
+/// The part of [`MayMove::digest`] about turning it off.
+fn off_of(digest: &str) -> &str {
+    digest.rsplit(' ').next().unwrap_or_default()
+}
+
 async fn there(
     tx: &mut SqliteConnection,
     space: &str,
@@ -917,6 +948,12 @@ async fn there(
 }
 
 impl Store {
+    /// Whether the change that a flag of this task waits for is merged.
+    pub async fn is_merged(&self, space: &str, task: &str) -> Result<bool> {
+        let mut tx = self.0.begin().await?;
+        Ok(merged(&mut tx, space, task).await?.is_some())
+    }
+
     pub async fn rollout(&self, space: &str, id: &str) -> Result<Option<RolloutView>> {
         let all = self.rollouts_where(space, "r.id=?2", Some(id)).await?;
         Ok(all.into_iter().next())
@@ -1029,6 +1066,12 @@ impl Store {
             numbers: looked.measured.unwrap_or_default(),
             hold: held(&mut tx, &row, looked.digest).await?,
             tried: last.map(|(_, tried)| tried),
+            off: match looked.way {
+                None => Off::Impossible,
+                Some(_) if row.try_get("off_by_owner")? => Off::Agreed,
+                Some(_) if off_of(row.try_get("digest")?) == off_of(looked.digest) => Off::Agreed,
+                Some(_) => Off::Changed,
+            },
         };
         if looked.measured.is_none()
             && !schedule.watch.is_empty()
@@ -1204,13 +1247,14 @@ impl Store {
         let mut at = at_of(&row)?;
         let mut paused: bool = row.try_get("paused")?;
         let mut is_live: Option<String> = row.try_get("is_live")?;
+        let mut by_owner: bool = row.try_get("off_by_owner")?;
         let mut left = None;
         match wants {
             RolloutTap::Pause => paused = true,
             RolloutTap::GoOn => paused = false,
             RolloutTap::Leave => left = Some("left"),
             RolloutTap::Off => {
-                at.off = true;
+                (at.off, by_owner) = (true, true);
                 // Somebody else can have opened it, and then it is not what Orchard gave.
                 let last = last_move(&mut tx, space, id).await?;
                 let most = open_at_most(None, &at, last.as_ref().map(|(_, tried)| tried));
@@ -1220,17 +1264,25 @@ impl Store {
             RolloutTap::Yes(shown) => {
                 let stands: Option<&str> = row.try_get("stands")?;
                 let asked = stands.map(read).transpose()?;
+                let asked =
+                    asked.map(|asked| Ok::<_, Error>((asked, row.try_get("stands_since")?)));
+                let asked = asked.transpose()?;
                 let asked = asked.filter(|asked| asks(asked).as_deref() == Some(shown));
-                let Some(Next::Asks(asked)) = asked else {
+                let Some((Next::Asks(asked), _)) = asked else {
                     return Ok(Refusal::Outdated.into());
                 };
                 match asked {
-                    Ask::IsLive => is_live = live(&mut tx, &row).await?.1,
+                    Ask::IsLive(_) => is_live = live(&mut tx, &row).await?.1,
                     Ask::NextStep(_) => at.next = true,
-                    Ask::Again(_) => (at.off, at.share) = (false, 0.0),
-                    Ask::MovedByHand(share) => (at.off, at.share) = (false, share),
-                    // Only the flag itself can be brought back to what the design says.
-                    Ask::ChangedByHand => return Ok(Refusal::Outdated.into()),
+                    Ask::Again(_) => (at.off, by_owner, at.share) = (false, false, 0.0),
+                    Ask::MovedByHand(share) => {
+                        (at.off, by_owner, at.share) = (false, false, share);
+                    }
+                    Ask::MayTurnOff(_) => by_owner = true,
+                    // Only at the flag itself or at its kind can this be done.
+                    Ask::ChangedByHand | Ask::CannotTurnOff(_) => {
+                        return Ok(Refusal::Outdated.into());
+                    }
                     Ask::Unsure | Ask::CannotMove => {}
                 }
                 if !matches!(asked, Ask::NextStep(_)) {
@@ -1244,7 +1296,7 @@ impl Store {
         sqlx::query(
             "UPDATE rollouts SET share=?3, since=?4, read_to=?5, is_off=?6, next=?7, paused=?8,
             is_live=?9, ended=?10, ended_by=iif(?10 IS NULL,NULL,?11),
-            ended_at=iif(?10 IS NULL,NULL,?12), turn=turn+1 WHERE space=?1 AND id=?2",
+            ended_at=iif(?10 IS NULL,NULL,?12), off_by_owner=?13, turn=turn+1 WHERE space=?1 AND id=?2",
         )
         .bind(space)
         .bind(id)
@@ -1258,6 +1310,7 @@ impl Store {
         .bind(left)
         .bind(tap.owner)
         .bind(now)
+        .bind(by_owner)
         .execute(&mut *tx)
         .await?;
         let task: String = row.try_get("task")?;

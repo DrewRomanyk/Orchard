@@ -57,6 +57,16 @@
       "says": "A schedule begins with a line that is only “```rollout”, and the design has “- ```rollout”."
     },
     {
+      "why": "one with another word beside it",
+      "design": ["```yaml rollout", "flag: menu", "```"],
+      "says": "A schedule begins with a line that is only “```rollout”, and the design has “```yaml rollout”."
+    },
+    {
+      "why": "the steps of one that has no such line",
+      "design": ["```", "flag: menu", "steps: 10% for 24 hours, 100% for 1 day", "```"],
+      "says": "A schedule begins with a line that is only “```rollout”, and the design has “steps: 10% for 24 hours, 100% for 1 day”."
+    },
+    {
       "why": "one without an end",
       "design": ["```rollout", "flag: menu"],
       "says": "The design has a schedule for a flag that does not end."

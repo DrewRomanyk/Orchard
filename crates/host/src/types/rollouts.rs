@@ -37,6 +37,9 @@ sent! {
         missing: Vec<String>,
         clean_up: String,
         ;
+        /// Stands for what the kind of the flag does for it. It is there once nothing is missing, and
+        /// `ReadPlan` sends it back.
+        shown: String,
         /// What else has to happen after it is off, if that is not enough.
         not_enough: String,
     }
@@ -119,14 +122,20 @@ sent! {
 }
 
 received! {
+    /// One flag of a design, as the owner read it before the yes: `RolloutPlan.says` and `.shown`.
+    struct ReadPlan {
+        says: String,
+        shown: String,
+    }
+
     /// For a design that is approved already. `Approval.rollouts` does it with the approval.
     struct LetMove {
         request_id: RequestId,
         /// Both of the approval on screen. It has to be the one of the newest version.
         publication: i64,
         revision: i64,
-        /// `RolloutPlan.says` of each, in that order.
-        rollouts: Vec<String>,
+        /// Each flag of the design, in that order.
+        rollouts: Vec<ReadPlan>,
     }
 
     struct MoveRollout {

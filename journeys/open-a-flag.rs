@@ -169,7 +169,7 @@ fn read_plans(task: &Value) -> Value {
     plans
         .map(|plan| {
             assert_eq!(plan["missing"], json!([]), "{plan}");
-            plan["says"].clone()
+            json!({ "says": plan["says"], "shown": plan["shown"] })
         })
         .collect()
 }
@@ -337,10 +337,19 @@ fn the_yes_for_a_flag_can_come_later_and_hands_move_it_too() {
     shop.merged(&task);
 
     let shown = host.task(&task);
-    body = json!({ "publication": 1, "revision": 1, "rollouts": ["Orchard moves something."] });
+    body = json!({ "publication": 1, "revision": 1, "rollouts": [{ "says": "Orchard moves something.", "shown": "k1 k2" }] });
     let to = format!("/api/tasks/{task}/rollouts");
     assert_eq!(host.refused(&to, &body).0, 409, "nobody read that");
     body["rollouts"] = read_plans(&shown);
+    let says = text(&body["rollouts"][0]["says"]).to_owned();
+    assert!(says.contains("is merged already"), "{says}");
+    let mut other = body.clone();
+    other["rollouts"][0]["shown"] = "what its kind did before".into();
+    assert_eq!(
+        host.refused(&to, &other).0,
+        409,
+        "its kind does something else"
+    );
     host.tap(&to, &body);
     until_share(&shop, &host, &task, 10);
 

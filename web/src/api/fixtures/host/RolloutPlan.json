@@ -7,6 +7,7 @@
     ],
     "notEnough": "orders that were made have to be sent again",
     "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "shown": "k1 k2",
     "steps": [
       {
         "lasts": "1 day",

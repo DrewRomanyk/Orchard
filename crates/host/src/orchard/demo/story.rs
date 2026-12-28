@@ -1011,7 +1011,12 @@ impl Visitor {
                     request_id: Self::tap(),
                     publication: approved.number,
                     revision: approved.revision,
-                    rollouts: plans.iter().map(|plan| plan.says.clone()).collect(),
+                    rollouts: (plans.iter())
+                        .map(|plan| ReadPlan {
+                            says: plan.says.clone(),
+                            shown: plan.shown.clone().unwrap_or_default(),
+                        })
+                        .collect(),
                 };
                 match desk.let_move_by_owner(&self.owner, id, new).await {
                     Err(refusal) if is_for_now(&refusal) => {}

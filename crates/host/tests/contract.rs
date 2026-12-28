@@ -133,6 +133,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let states = all(RolloutState::ALL, |state| json(&rollout(state)));
     add("Rollout", [vec![json(&quiet)], states].concat());
     let enough = RolloutPlan {
+        shown: None,
         not_enough: None,
         ..rollout_plan()
     };
@@ -937,6 +938,7 @@ fn the_host_reads_what_the_client_sends() {
             "NewRevision" => reads::<NewRevision>(name, &body, required),
             "Approval" => reads::<Approval>(name, &body, required),
             "LetMove" => reads::<LetMove>(name, &body, required),
+            "ReadPlan" => reads::<ReadPlan>(name, &body, required),
             "MoveRollout" => reads::<MoveRollout>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
