@@ -701,6 +701,42 @@ test("the page waits with loading again while the owner is writing, and says so"
   assert.equal(host.draft("note"), "half a sen");
 });
 
+test("what the owner began to answer is there after a reload, and nothing else is", async () => {
+  let kept: string | undefined;
+  const begun = { read: () => kept, write: (text: string | undefined) => { kept = text; return true; } };
+  const { host } = await open({ begun });
+  host.setDraft("answer q-1", { about: "x", text: "At ten.", choice: -1 });
+  assert.equal(host.losesDrafts(), false);
+  host.setDraft("note", "half a sen");
+  assert.equal(host.losesDrafts(), true);
+  assert.ok(!kept!.includes("half a sen"));
+
+  const { host: next } = await open({ begun });
+  assert.deepEqual(next.draft("answer q-1"), { about: "x", text: "At ten.", choice: -1 });
+  assert.equal(next.draft("note"), undefined);
+  assert.equal(next.losesDrafts(), false);
+  next.dropDraft("answer q-1", next.draft("answer q-1"));
+  assert.equal(kept, undefined, "what was sent does not come back");
+
+  next.setDraft("answer q-2", { about: "x", text: "Private." });
+  await next.signOut();
+  assert.equal(kept, undefined);
+});
+
+test("answers that somebody else began, or that no page of Orchard wrote, are not taken", async () => {
+  const draft = ["answer q-1", { about: "x", text: "Theirs." }];
+  for (const text of [JSON.stringify({ owner: "Somebody", drafts: [draft] }), "{", "null", JSON.stringify({ owner: "Drew", drafts: [["note", {}], ["answer q-1"], 7] })]) {
+    const { host } = await open({ begun: { read: () => text, write: () => true } });
+    assert.equal(host.hasDrafts(), false, text);
+  }
+});
+
+test("a browser that keeps nothing asks before the page is left", async () => {
+  const { host } = await open({ begun: { read: () => undefined, write: () => false } });
+  host.setDraft("answer q-1", { about: "x", text: "At ten." });
+  assert.equal(host.losesDrafts(), true);
+});
+
 test("signing out here ends the session in every tab", async () => {
   const wire = new Wire();
   const tabs = [tab(), tab()];

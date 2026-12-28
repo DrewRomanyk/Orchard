@@ -1,3 +1,4 @@
+import type { Begun } from "./begun.ts";
 import { eventReader } from "./events.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
@@ -80,9 +81,13 @@ interface Options {
   renew?: () => void;
   /** Where the page's half of the sign-in stays while no page is open. */
   keep?: Keep;
+  /** Where answers that the owner has begun stay while this tab loads again. */
+  begun?: Begun;
 }
 
 const NOTHING: Loaded<never> = {};
+/** Several questions take a while to answer, so what the owner began there outlives a reload. Every other draft is asked about first. */
+const isAnswer = (key: string) => key.startsWith("answer ");
 /** So that a day of looking at results does not fill the memory. */
 const MOST_FILES = 40;
 
@@ -130,6 +135,7 @@ export class Host {
   #tabs: Options["tabs"];
   #renew: Options["renew"];
   #keep: Keep;
+  #begun: Begun | undefined;
 
   /** How far the Host's clock is ahead of this device's, in milliseconds. Known from its last answer. */
   #ahead: number | undefined;
@@ -139,6 +145,8 @@ export class Host {
   #entries = new Map<string, Entry>();
   #listeners = new Set<() => void>();
   #drafts = new Map<string, unknown>();
+  /** Whether the next page of this tab finds the answers among them. */
+  #lasts = false;
   /** Whose drafts these are. */
   #owner: string | undefined;
   /**
@@ -172,11 +180,12 @@ export class Host {
     this.#tabs = options.tabs;
     this.#renew = options.renew;
     this.#keep = options.keep ?? inMemory();
+    this.#begun = options.begun;
     if (this.#tabs) {
       this.#tabs.onmessage = ({ data }) => {
         const { kind } = this.#status.phase;
         if (data === "ended") {
-          this.#drafts.clear();
+          this.#forgetDrafts();
           if (kind === "signed_in") this.#end("elsewhere");
         }
         if (data === "began" && kind === "signed_in") this.#lost(); // Coming back finds out whose session this is.
@@ -208,7 +217,7 @@ export class Host {
 
   /**
    * Text the owner is still writing. It survives refusals, new answers and a session that ended by itself.
-   * It goes when the owner signs out, or when somebody else signs in.
+   * It goes when the owner signs out, or when somebody else signs in. An answer to a worker also survives a reload.
    */
   draft<T>(key: string): T | undefined {
     return this.#drafts.get(key) as T | undefined;
@@ -217,6 +226,7 @@ export class Host {
   setDraft(key: string, value: unknown): void {
     if (value === undefined) this.#drafts.delete(key);
     else this.#drafts.set(key, value);
+    if (isAnswer(key)) this.#keepBegun();
     this.#tell();
   }
 
@@ -235,6 +245,30 @@ export class Host {
 
   hasDrafts(): boolean {
     return this.#drafts.size > 0;
+  }
+
+  /** Whether something would be gone if the page were loaded again. */
+  losesDrafts(): boolean {
+    return [...this.#drafts.keys()].some((key) => !isAnswer(key) || !this.#lasts);
+  }
+
+  #keepBegun(): void {
+    const drafts = [...this.#drafts].filter(([key]) => isAnswer(key));
+    this.#lasts = this.#begun?.write(drafts.length ? JSON.stringify({ owner: this.#owner, drafts }) : undefined) ?? false;
+  }
+
+  /** What this tab kept before it was loaded again, if it is still the same owner. */
+  #findBegun(owner: string): void {
+    const kept = begunIn(this.#begun?.read());
+    if (!kept) return;
+    if (kept.owner !== owner) return void this.#begun?.write(undefined);
+    for (const [key, value] of kept.drafts) this.#drafts.set(key, value);
+    this.#lasts = true;
+  }
+
+  #forgetDrafts(): void {
+    this.#drafts.clear();
+    this.#begun?.write(undefined);
   }
 
   /** Finds out who is signed in, and signs in with a code if there is one. */
@@ -333,7 +367,7 @@ export class Host {
       this.#lost();
       return { kind: "unknown" };
     }
-    this.#drafts.clear();
+    this.#forgetDrafts();
     this.#end();
     this.#tabs?.postMessage("ended");
     return { kind: "done", value: undefined };
@@ -684,7 +718,8 @@ export class Host {
   #enter(session: Session, key = session.pageKey ?? this.#key): void {
     if (session.pageKey !== undefined) this.#keep.write(session.pageKey);
     const owner = session.owner ?? "You";
-    if (this.#owner !== owner) this.#drafts.clear();
+    if (this.#owner === undefined) this.#findBegun(owner);
+    else if (this.#owner !== owner) this.#forgetDrafts();
     this.#owner = owner;
     // Loading a page again that cannot keep its key would only sign the owner out.
     const old = (this.#old || this.#status.phase.kind === "signed_in") && this.#keep.read() === key;
@@ -803,6 +838,18 @@ export class Host {
 
   #tell(): void {
     for (const listener of this.#listeners) listener();
+  }
+}
+
+/** Anything else than what a page of Orchard wrote counts as nothing. */
+function begunIn(text: string | undefined): { owner: string; drafts: [string, unknown][] } | undefined {
+  try {
+    const { owner, drafts } = JSON.parse(text ?? "") as { owner?: unknown; drafts?: unknown };
+    if (typeof owner !== "string" || !Array.isArray(drafts)) return undefined;
+    const fits = (one: unknown): one is [string, unknown] => Array.isArray(one) && typeof one[0] === "string" && isAnswer(one[0]) && one[1] !== null && ["object", "boolean"].includes(typeof one[1]);
+    return { owner, drafts: drafts.filter(fits) };
+  } catch {
+    return undefined;
   }
 }
 

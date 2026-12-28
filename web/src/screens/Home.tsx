@@ -75,9 +75,9 @@ function useWhole({ inbox, tasks }: Work): boolean {
     paths.read.artifacts,
     ...inbox.proposals.map(({ projectId }) => paths.read.proposals(projectId)), ...decided.map(({ taskId }) => paths.read.task(taskId)),
     ...(decided.length ? [paths.read.accounts, paths.read.allTasks] : []), ...goOn.filter(hasLimits).map(({ id }) => paths.read.left(id)),
-    ...decided.flatMap(({ taskId, phaseId, requestId }) => {
+    ...decided.flatMap(({ taskId, phaseId, requestId, questions }) => {
       const task = said(paths.read.task(taskId));
-      const asked = task?.requests.find(({ id }) => id === requestId);
+      const asked = questions === undefined ? task?.requests.find(({ id }) => id === requestId) : undefined;
       const run = asked && inRow(asked, task!) ? task!.phaseDetails.find(({ id }) => id === phaseId)?.run : undefined;
       return run ? namedBy(accounts?.find(({ id }) => id === run.accountId), run.asks) : [];
     }),
@@ -252,7 +252,8 @@ interface Draws { decides: Decides; plainly: ReactNode; draw: (about: ReactNode,
 function OfTask({ item, project, decides, plainly, draw }: Draws & { item: InboxItem; project: Project | undefined }) {
   const task = useRead(paths.read.task(item.taskId)).value;
   const phase = task?.phaseDetails.find(({ id }) => id === item.phaseId);
-  const request = task?.requests.find(({ id }) => id === item.requestId);
+  // Several questions are answered beside their task, with one button for all of them.
+  const request = item.questions === undefined ? task?.requests.find(({ id }) => id === item.requestId) : undefined;
   const asks = task && phase && request && inRow(request, task) ? request : undefined;
   const ready = task && phase && project && acceptable(phase, task);
   const answer = useAnswerInRow(asks && phase && task && { request: asks, phase, task }, project, decides);

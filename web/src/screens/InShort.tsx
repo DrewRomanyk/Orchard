@@ -33,7 +33,7 @@ export function saysOf({ line, item, list: waits, thread, draft, initiative }: W
     const name = phase === undefined ? "the next phase" : phase;
     // Until its task is here, the Host's own line stands there.
     const title = <Inert text={task?.title ?? (item.kind === "question" ? item.detail : item.kind === "news" ? updateWords(item.title) : item.title)} />;
-    const about = item.kind === "question" || item.kind === "action" ? <Inert text={item.title} />
+    const about = item.kind === "question" || item.kind === "action" ? <>{item.questions !== undefined && `${count(item.questions, "question")}: `}<Inert text={item.title} /></>
       : item.kind === "news" ? <News item={item} />
       : item.kind === "result" || item.kind === "to_open" ? <Inert text={item.detail} />
       : item.kind === "approve_design" ? "Brief to approve"

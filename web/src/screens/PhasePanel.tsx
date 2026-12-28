@@ -11,7 +11,7 @@ import { go, href } from "../ui/route.ts";
 import { focusOn, useRead } from "../ui/use.ts";
 import { hasBar, PhaseBody, TalkAboutResult, useNamed } from "./Asked.tsx";
 import { useAccounts } from "./Limit.tsx";
-import { Question } from "./Question.tsx";
+import { Questions } from "./Question.tsx";
 import { Result } from "./Result.tsx";
 import { ToMade } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -51,7 +51,7 @@ function Beside({ task, project, projectUnread, named }: { task: Task; project: 
         <Head beside task={task} accounts={accounts} />
         {!phase ? <p>This step is not here any more.</p> : (
           <>
-            {question && <Question key={question.request.id} request={question.request} phase={question.phase} view={view} focus correcting={question.correcting} correct={question.correct} />}
+            {question && <Questions key={question.request.id} request={question.request} phase={question.phase} view={view} focus correcting={question.correcting} correct={question.correct} />}
             {!hasBar(question, task) && <PhaseBody key={phase.id} phase={phase} view={view} except={question?.request} result={result} />}
             {phase.status === "done" && result}
             {phase.run && !isReviewer(task, phase) && <p><ToMade what="talk" phase={phase} beside className="font-semibold text-primary">See its conversation</ToMade></p>}
