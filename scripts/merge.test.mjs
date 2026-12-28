@@ -38,7 +38,7 @@ function gitHub(path) {
   } else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => one.sha === sha) });
   else if (group === "api" && what.includes("/statuses/")) now.statuses.unshift({ sha, created_at: new Date().toISOString(), ...fields });
   else if (group === "api") answer(now.statuses.filter(one => one.sha === sha));
-  else if (what === "list") answer(now.pulls.filter(one => one.state === "OPEN"));
+  else if (what === "list") answer(now.pulls.filter(one => one.state === "OPEN" && (!args.includes("--base") || one.baseRefName === value("--base"))));
   else if (what === "view") answer(now.pulls.find(one => one.number === Number(args[2])));
   else if (what === "comment") now.said.push(value("--body"));
   else if (what === "merge") {
@@ -413,7 +413,7 @@ test("it judges only by the scripts of trunk, and says so if GitHub did not merg
 test("status says how trunk stands and what is in the way of each pull request", () => {
   const good = git("rev-parse", "origin/trunk");
   pull({ ...DATA, "shared.txt": "mine\n" });
-  assert.match(works("status"), /^Nobody knows whether trunk is red.*\nnext is not red\.\nNone of the last 50 commits of trunk has passed everything/);
+  assert.match(works("status"), /^Nobody knows whether trunk is red.*\ntrunk is not red\.\nNone of the last 50 commits of trunk has passed everything/);
   says(good, "success", "Passed the whole: 5 tests", { minutes: 300 });
   assert.match(works("status"), /^None of the last 50/m, "without the Mac's part");
   says(good, "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
