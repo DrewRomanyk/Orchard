@@ -122,3 +122,14 @@ test("in a list of the Lead each task has its own switches, and nothing that is 
   expect(made("Write a month as CSV")).toEqual(["Build", "Review", "Switch it on"]);
   expect(made("Name the kept edits in the export")).toEqual(["Build", "Review"]);
 });
+
+test("the page of a workflow says what is off, and when it is worth having", async ({ page, orchard }) => {
+  optional(orchard.mock);
+  await orchard.open("packs");
+  await page.getByRole("button", { name: "Build and review" }).click();
+  await expect(page.getByText("Off until you switch it on for a task:")).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: /^Rollout/ })).toHaveText("Rollout optional phase “When members get the change behind a feature flag.”");
+  await expect(page.getByText("Switch it on optional", { exact: true })).toBeVisible();
+  await expect(page.getByText("Build optional")).toHaveCount(0);
+  await audit(page);
+});

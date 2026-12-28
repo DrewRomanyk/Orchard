@@ -4,7 +4,7 @@ import { Inert } from "../text/Text.tsx";
 import { Quote } from "../ui/parts.tsx";
 import { insideOf, keyOf, standsAt, type Switched } from "../ui/optional.ts";
 
-const KIND = { phase: "optional phase", step: "optional step" };
+export const KIND = { phase: "optional phase", step: "optional step" };
 const QUIET = "text-sm text-muted-foreground";
 
 /** What changed for `useShown`, where the workflow leaves something to the owner. */

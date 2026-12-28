@@ -259,13 +259,14 @@ CREATE TABLE IF NOT EXISTS optional_choices (
 
 -- The steps that are off now, because the owner did not switch on the step itself or its phase.
 CREATE VIEW IF NOT EXISTS steps_off AS
-SELECT DISTINCT p.space, p.task, p.id AS phase
-FROM optional_parts o JOIN phases p ON p.space = o.space AND p.task = o.task
+SELECT p.space, p.task, p.id AS phase
+FROM phases p
+WHERE EXISTS (SELECT 1 FROM optional_parts o WHERE o.space = p.space AND o.task = p.task
     AND iif(o.part = 'step', p.name, p.part_of) = o.name
-WHERE NOT EXISTS (SELECT 1 FROM optional_choices c
-    WHERE c.space = o.space AND c.task = o.task AND c.part = o.part AND c.name = o.name
-    AND c.is_on = 1 AND c.publication = (SELECT max(b.number) FROM publications b
-        WHERE b.space = o.space AND b.task = o.task));
+    AND NOT EXISTS (SELECT 1 FROM optional_choices c
+        WHERE c.space = o.space AND c.task = o.task AND c.part = o.part AND c.name = o.name
+        AND c.is_on = 1 AND c.publication = (SELECT max(b.number) FROM publications b
+            WHERE b.space = o.space AND b.task = o.task)));
 
 -- A phase has one worker. A fenced worker keeps its place until someone replaces it. `automatic`
 -- means that Orchard started it by itself, without a tap of the owner. Nobody reads `reviewed_by` any
@@ -1319,6 +1320,7 @@ CREATE TABLE IF NOT EXISTS joined (
 -- so nothing starts it, lists it or waits for it. `is_first` is 1 if none that is on comes before it.
 -- `base` is the commit the previous phase was accepted at, or the one that a review is about. `save` and
 -- `files` are the latest save that counts, and `started_from` is where the work that counts began.
+-- `task_began` is where the first work on the whole task began, whether it still counts or not.
 CREATE VIEW IF NOT EXISTS phase_facts AS
 SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
     NOT EXISTS (SELECT 1 FROM phases e WHERE e.space = p.space AND e.task = p.task
@@ -1347,6 +1349,9 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
         WHERE j.space = p.space AND j.phase = p.id ORDER BY j.save DESC LIMIT 1),
     (SELECT n.base FROM runs n WHERE n.space = p.space AND n.phase = p.id
         AND n.generation > p.redo_after ORDER BY n.generation LIMIT 1)) AS started_from,
+    (SELECT n.base FROM phases q JOIN runs n ON n.space = q.space AND n.phase = q.id
+        WHERE q.space = p.space AND q.task = p.task AND q.position <= p.position
+        ORDER BY q.position, n.generation LIMIT 1) AS task_began,
     EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
         AND r.decision = 'accepted' AND r.superseded = 0) AS accepted,
     EXISTS (SELECT 1 FROM left_out_now o WHERE o.space = p.space AND o.task = p.task

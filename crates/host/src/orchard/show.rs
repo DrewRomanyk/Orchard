@@ -1750,16 +1750,20 @@ pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
         name: skill.name.clone(),
         description: skill.description.clone(),
     });
-    let workflows = pack.workflows.iter().map(|workflow| Workflow {
-        id: workflow.id.clone(),
-        name: workflow.name.clone(),
-        version: workflow.version.clone(),
-        description: workflow.description.clone(),
-        fingerprint: brief::kept(pack, &workflow.id, own)
-            .expect("the pack has its own workflows")
-            .fingerprint,
-        design_template: workflow.design_template.clone(),
-        phases: workflow.steps.iter().map(workflow_step).collect(),
+    let workflows = pack.workflows.iter().map(|workflow| {
+        let phases: Vec<_> = workflow.steps.iter().map(workflow_step).collect();
+        Workflow {
+            id: workflow.id.clone(),
+            name: workflow.name.clone(),
+            version: workflow.version.clone(),
+            description: workflow.description.clone(),
+            fingerprint: brief::kept(pack, &workflow.id, own)
+                .expect("the pack has its own workflows")
+                .fingerprint,
+            design_template: workflow.design_template.clone(),
+            optional: optional::of(&optional::parts(workflow), &phases, &[], &[]),
+            phases,
+        }
     });
     Pack {
         from,
@@ -1783,8 +1787,8 @@ pub fn blocked(why: Blocked) -> &'static str {
         Blocked::EditsNotKept => "Orchard is still keeping the last worker's unfinished edits.",
         Blocked::OtherPhaseRuns => {
             "The agent of another phase of this task may still be working, so nothing starts here \
-             before that is settled. The log of that phase says why. If nobody can prove that it \
-             has ended, you can accept that once for its account, on the Agents and plans page."
+             before that is settled. The log of that phase says why, unless you left the phase out \
+             since. If nobody can prove that it has ended, you can accept that once for its account, on the Agents and plans page."
         }
         Blocked::AskOwner => "This needs your tap.",
         Blocked::Paused => "The project is paused.",

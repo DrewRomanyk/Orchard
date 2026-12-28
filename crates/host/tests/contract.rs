@@ -414,7 +414,9 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Pack",
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
     );
-    add("Workflow", vec![json(&pack().workflows[0])]);
+    let mut plain = pack().workflows.remove(0);
+    plain.optional = None;
+    add("Workflow", vec![json(&pack().workflows[0]), json(&plain)]);
     add("SkillText", vec![json(&skill_text())]);
     add("Bundles", vec![json(&bundles())]);
     add("Refused", bundles().refused.iter().map(json).collect());

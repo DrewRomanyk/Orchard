@@ -1527,6 +1527,7 @@ pub fn pack() -> Pack {
                     needs: vec![AcceptNeed::ChecksPassed, AcceptNeed::IndependentReview],
                 }),
             }],
+            optional: Some(vec![optional()]),
         }],
     }
 }

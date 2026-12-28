@@ -3,11 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use orchard_core::point::Point;
 use serde::{Deserialize, Serialize};
 use sqlx::{Error, Result, Row, SqliteConnection};
 
-use crate::{board::Board, values::json};
+use crate::{results::starts_anew, values::json};
 
 /// The kind of what is optional. The two can have the same name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -68,6 +67,8 @@ pub enum Fixed {
     Done,
     /// It is off, and work that comes after it has begun.
     Passed,
+    /// The same, and nothing that is on comes before it. So there is no result to reopen for it.
+    PassedFirst,
     /// It is off, and the task was sent without it.
     Sent,
     /// Nor if it is merged.
@@ -293,26 +294,29 @@ impl Standing {
                 has_begun,
             });
         let steps = steps.collect();
-        let sent: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM sendings s JOIN task_results t
-                ON t.space=s.space AND t.result=s.result
-            WHERE t.space=? AND t.task=? AND NOT (s.state IN ('half','set_aside')
-                AND s.branch_there='no' AND s.request_there='no'))",
+        // Not through the result of the whole task. An approval ends that it goes on without its last
+        // step, and what was sent or merged before is there all the same.
+        let (sent, merged): (bool, bool) = sqlx::query_as(
+            "WITH its AS (SELECT r.id FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+                WHERE p.space=?1 AND p.task=?2 AND r.decision='accepted' AND r.superseded=0)
+            SELECT EXISTS (SELECT 1 FROM sendings s WHERE s.space=?1 AND s.task=?2
+                AND s.result IN (SELECT id FROM its) AND NOT (s.state IN ('half','set_aside')
+                AND s.branch_there='no' AND s.request_there='no')),
+            -- Somebody can have merged the branch in the owner's folder.
+            EXISTS (SELECT 1 FROM words w WHERE w.space=?1 AND w.task=?2 AND w.point='merged'
+                AND w.reached=1 AND w.result IN (SELECT id FROM its) AND NOT EXISTS (
+                    SELECT 1 FROM words n WHERE n.space=w.space AND n.task=w.task AND n.point='merged'
+                    AND n.result=w.result AND n.reached=0 AND (n.at,n.id)>(w.at,w.id)))",
         )
         .bind(space)
         .bind(task)
         .fetch_one(&mut *tx)
         .await?;
-        if sent {
-            let over = Some(Fixed::Sent);
-            return Ok(Self { steps, over });
-        }
-        let board = Board::read(tx, space).await?;
-        let words = board.words();
-        let merged = board.look(&words).find(task);
-        // Somebody can have merged the branch in the owner's folder.
-        let merged = merged.is_some_and(|known| known.stands(Point::Merged));
-        let over = merged.then_some(Fixed::Merged);
+        let over = match (sent, merged) {
+            (true, _) => Some(Fixed::Sent),
+            (_, true) => Some(Fixed::Merged),
+            _ => None,
+        };
         Ok(Self { steps, over })
     }
 
@@ -332,7 +336,11 @@ impl Standing {
         let last = self.steps.iter().rposition(begun);
         let first = its.find(|(_, step)| is_its(step)).map(|(at, _)| at)?;
         if last.is_some_and(|last| first < last) {
-            return Some(Fixed::Passed);
+            let has_before = self.steps[..first].iter().any(|step| step.is_on);
+            return Some(match has_before {
+                true => Fixed::Passed,
+                false => Fixed::PassedFirst,
+            });
         }
         self.over
     }
@@ -368,6 +376,45 @@ pub(crate) async fn off(
         all.entry(row.try_get("task")?).or_default().push(step);
     }
     Ok(all)
+}
+
+pub(crate) async fn off_in(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Vec<OffStep>> {
+    let mut all = off(tx, space, Some(task)).await?;
+    Ok(all.remove(task).unwrap_or_default())
+}
+
+/// After an approval. What a later step did while one before it was off is not built on that one, so it
+/// counts no more once that one is on. Only a later step that is off itself can have done anything, see
+/// [`Fixed::Passed`].
+pub(crate) async fn came_in(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    was_off: &[OffStep],
+) -> Result<()> {
+    let still = off_in(tx, space, task).await?;
+    let came = (was_off.iter()).filter(|step| still.iter().all(|one| one.id != step.id));
+    let Some(first) = came.map(|step| step.number).min() else {
+        return Ok(());
+    };
+    let later: Vec<String> = sqlx::query_scalar(
+        "SELECT p.id FROM phases p WHERE p.space=? AND p.task=? AND p.position>?
+        AND EXISTS (SELECT 1 FROM workers w WHERE w.space=p.space AND w.phase=p.id
+            AND w.generation>p.redo_after)",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(first)
+    .fetch_all(&mut *tx)
+    .await?;
+    for phase in &later {
+        starts_anew(tx, space, phase).await?;
+    }
+    Ok(())
 }
 
 /// The names of all steps of a workflow, in order. `on` has those that are on.

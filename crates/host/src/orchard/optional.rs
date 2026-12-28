@@ -150,6 +150,7 @@ fn fixed(why: Fixed) -> String {
         Fixed::Passed => {
             "Later work has begun without it. To switch it on, open the result before it again first."
         }
+        Fixed::PassedFirst => "Later work has begun without it. Make a new task for it.",
         Fixed::Sent => "The task was sent without it. Make a new task for it.",
         Fixed::Merged => "The task was merged without it. Make a new task for it.",
     }

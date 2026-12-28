@@ -5048,6 +5048,8 @@ export type Workflow = {
   /** Markdown a new design starts from. */
   designTemplate: string,
   phases: Array<WorkflowPhase>,
+  /** What it leaves to the owner of each task, all of it off. Absent if that is nothing. */
+  optional?: Array<Optional>,
 };
 
 /** One text, or one list of names, of a workflow or of a skill that it names. */
@@ -5408,7 +5410,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   WishToSend: { by: "WishBy" },
   With: ["lead", "owner"],
   Word: { by: "SaidBy", point: "Point" },
-  Workflow: { phases: "WorkflowPhase" },
+  Workflow: { phases: "WorkflowPhase", optional: "Optional" },
   WorkflowPhase: { accept: "SuggestedAccept" },
   WouldAct: { byItself: "ActsThen" },
   WriteInThread: { asks: "Asks" },

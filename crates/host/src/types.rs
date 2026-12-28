@@ -2208,6 +2208,9 @@ sent! {
         /// Markdown a new design starts from.
         design_template: String,
         phases: Vec<WorkflowPhase>,
+        ;
+        /// What it leaves to the owner of each task, all of it off. Absent if that is nothing.
+        optional: Vec<Optional>,
     }
 
     struct WorkflowPhase {

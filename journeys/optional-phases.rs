@@ -7,8 +7,9 @@ mod desk;
 use desk::*;
 use orchard_core::{phase::Status, point::Point, wait::Step};
 use orchard_store::{
-    Advice, Approve, ByItself, Chosen, Decide, Fixed, NewPhase, NewTask, NewWait, Optional, Order,
-    Part, PauseShown, Published, StartsShown, Tapped, Undoes, Verdict,
+    Advice, Approve, ByItself, Chosen, Decide, Finished, Fixed, Handed, NewPhase, NewSending,
+    NewTask, NewWait, Optional, Order, Part, PauseShown, Published, Saving, Shown, StartsShown,
+    Tapped, Undoes, UpstreamView, Verdict,
 };
 use sqlx::Result;
 
@@ -38,15 +39,17 @@ async fn approves(
     chosen: &[Chosen],
     starts: Option<&[(String, i64)]>,
 ) -> Result<Tapped<Published>> {
-    approves_with(desk, tap(), task, chosen, starts).await
+    approves_with(desk, tap(), task, chosen, starts, &[]).await
 }
 
+/// `outdates` are the results that nobody decided yet.
 async fn approves_with(
     desk: &Desk,
     tap: orchard_store::Tap<'_>,
     task: &str,
     chosen: &[Chosen],
     starts: Option<&[(String, i64)]>,
+    outdates: &[String],
 ) -> Result<Tapped<Published>> {
     let view = desk.store.task("home", task).await?.unwrap();
     let from = desk.starts_from().await?;
@@ -57,7 +60,7 @@ async fn approves_with(
         plan: desk.plan(task).await?.version,
         closes: &[],
         stops: &[],
-        outdates: &[],
+        outdates,
         left_out: None,
         starts: starts.map(|phases| ByItself {
             account: "codex",
@@ -252,10 +255,11 @@ async fn a_tap_that_does_not_choose_each_one_approves_nothing() -> Result<()> {
 
     // One request is for one choice.
     let yes = chosen(true, false);
-    done(approves_with(&desk, named("yes"), &task, &yes, None).await?);
+    done(approves_with(&desk, named("yes"), &task, &yes, None, &[]).await?);
     let count = "SELECT count(*) FROM optional_choices WHERE is_on=1";
     for _ in 0..2 {
-        let other = approves_with(&desk, named("yes"), &task, &chosen(true, true), None).await?;
+        let other =
+            approves_with(&desk, named("yes"), &task, &chosen(true, true), None, &[]).await?;
         assert!(matches!(other, Tapped::Refused(_)), "{other:?}");
         let on: i64 = sqlx::query_scalar(count).fetch_one(&desk.raw).await?;
         assert_eq!(on, 1);
@@ -393,6 +397,310 @@ async fn a_choice_that_work_was_built_on_stays() -> Result<()> {
     assert_eq!(fixed(&desk, &task).await?, [None, None]);
     done(approves(&desk, &task, &chosen(false, false), None).await?);
     assert_eq!(on_and_off(&desk, &task).await?.0, ["Build", "Report"]);
+    Ok(())
+}
+
+/// Starts or continues a step, and gives the commit that it begins from.
+async fn begins(desk: &Desk, task: &str, name: &str) -> Result<(Handed, String)> {
+    let id = id(desk, task, name).await?;
+    let view = desk.store.task("home", task).await?.unwrap();
+    let phase = view.phases.iter().find(|phase| phase.id == id).unwrap();
+    let order = Order {
+        publication: view.summary.publication.unwrap().number,
+        plan: desk.plan(task).await?.version,
+        ..order()
+    };
+    let started = match phase.runs.first() {
+        None => (desk.store).start(tap(), &phase.id, "main", &[], &[], order),
+        Some(run) => {
+            let waiting: Vec<_> = phase.waiting.iter().map(|message| message.id).collect();
+            let shown = Shown {
+                generation: run.generation,
+                base: phase.base.as_deref().unwrap(),
+                save: phase.save.as_ref().map_or(0, |save| save.number),
+                set_aside: None,
+                earlier: &[],
+                waiting: &waiting,
+                newer: None,
+                joins: None,
+            };
+            let handed = done(desk.store.resume(tap(), &phase.id, shown, order).await?);
+            let from = handed.files.clone();
+            desk.store.lease(&handed.worker, order_policy()).await?;
+            return Ok((handed, from));
+        }
+    };
+    let handed = done(started.await?);
+    let from = handed.files.clone();
+    desk.store.lease(&handed.worker, order_policy()).await?;
+    Ok((handed, from))
+}
+
+/// Ends the work of a step with this commit, and accepts it if `accepts`.
+async fn ends(desk: &Desk, handed: &Handed, commit: &str, accepts: bool) -> Result<String> {
+    let saving = Saving {
+        after: handed.after,
+        files: commit,
+        note: "",
+        handled: &[],
+    };
+    let finished = (desk.store).finish(&handed.worker, saving, "", &[], None);
+    let Finished::Proposed(result) = finished.await? else {
+        panic!("no result")
+    };
+    desk.store.confirm_stopped(&handed.worker).await?;
+    if accepts {
+        let publication = "SELECT max(number) FROM publications WHERE task=(SELECT task FROM phases
+            WHERE id=?)";
+        let publication = sqlx::query_scalar(publication).bind(&handed.worker.phase);
+        let decide = Decide {
+            result: &result,
+            commit,
+            publication: publication.fetch_one(&desk.raw).await?,
+            checks: &[],
+            verdict: Verdict::Accept {
+                despite_checks: false,
+            },
+            note: "",
+        };
+        done(desk.store.decide(tap(), decide).await?);
+    }
+    Ok(result)
+}
+
+/// A step that comes in between makes what a later one did without it as old as a reopened one does.
+#[tokio::test]
+async fn work_that_was_built_without_a_step_counts_no_more_once_it_comes_in() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Times").await?;
+    // Each can be on without the other.
+    let apart = "UPDATE phases SET part_of='Report' WHERE task=? AND name='Check the logs'";
+    sqlx::query(apart).bind(&task).execute(&desk.raw).await?;
+    done(approves(&desk, &task, &chosen(false, true), None).await?);
+    let (build, _) = begins(&desk, &task, "Build").await?;
+    ends(&desk, &build, "built", true).await?;
+    let (logs, from) = begins(&desk, &task, "Check the logs").await?;
+    assert_eq!(from, "built");
+    let result = ends(&desk, &logs, "without rollout", false).await?;
+    done(
+        approves_with(
+            &desk,
+            tap(),
+            &task,
+            &chosen(false, false),
+            None,
+            std::slice::from_ref(&result),
+        )
+        .await?,
+    );
+
+    done(approves(&desk, &task, &chosen(true, false), None).await?);
+    let (rollout, _) = begins(&desk, &task, "Switch it on").await?;
+    ends(&desk, &rollout, "rolled out", true).await?;
+    done(approves(&desk, &task, &chosen(true, true), None).await?);
+    let (_, from) = begins(&desk, &task, "Check the logs").await?;
+    assert_eq!(from, "rolled out");
+    Ok(())
+}
+
+/// Switched off and on again, a step goes on from what it had, if nothing came in between.
+#[tokio::test]
+async fn a_step_that_is_on_again_goes_on_from_its_own_work() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Times").await?;
+    done(approves(&desk, &task, &chosen(true, false), None).await?);
+    let (build, _) = begins(&desk, &task, "Build").await?;
+    ends(&desk, &build, "built", true).await?;
+    let (rollout, _) = begins(&desk, &task, "Switch it on").await?;
+    let result = ends(&desk, &rollout, "half of it", false).await?;
+    done(
+        approves_with(
+            &desk,
+            tap(),
+            &task,
+            &chosen(false, false),
+            None,
+            std::slice::from_ref(&result),
+        )
+        .await?,
+    );
+    done(approves(&desk, &task, &chosen(true, false), None).await?);
+    let (_, from) = begins(&desk, &task, "Switch it on").await?;
+    assert_eq!(from, "half of it");
+    Ok(())
+}
+
+/// The first step can be off too. Nothing of it stays in what comes next.
+#[tokio::test]
+async fn without_its_first_step_a_task_begins_again_where_it_began() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Times").await?;
+    let first = "UPDATE phases SET part_of=iif(name='Build','Rollout',name) WHERE task=?";
+    sqlx::query(first).bind(&task).execute(&desk.raw).await?;
+    done(approves(&desk, &task, &chosen(true, false), None).await?);
+    let (build, from) = begins(&desk, &task, "Build").await?;
+    assert_eq!(from, "main");
+    let built = ends(&desk, &build, "built", true).await?;
+    let (next, from) = begins(&desk, &task, "Switch it on").await?;
+    assert_eq!(from, "built");
+    ends(&desk, &next, "more", false).await?;
+
+    let id = &next.worker.phase;
+    let save = desk.store.task("home", &task).await?.unwrap();
+    let save = save.phases.iter().find(|phase| phase.id == *id).unwrap();
+    let saves = [(id.clone(), save.save.as_ref().unwrap().number)];
+    let undoes = Undoes {
+        publication: 1,
+        saves: &saves,
+        ..Undoes::default()
+    };
+    done((desk.store.reopen(tap(), &built, undoes, "No")).await?);
+    done(approves(&desk, &task, &chosen(false, false), None).await?);
+    let (_, from) = begins(&desk, &task, "Switch it on").await?;
+    assert_eq!(from, "main");
+    Ok(())
+}
+
+/// Puts the steps in this order.
+async fn in_order(desk: &Desk, task: &str, names: [&str; 4]) -> Result<()> {
+    let away = "UPDATE phases SET position=position+10 WHERE task=?";
+    sqlx::query(away).bind(task).execute(&desk.raw).await?;
+    for (at, name) in (1_i64..).zip(names) {
+        sqlx::query("UPDATE phases SET position=? WHERE task=? AND name=?")
+            .bind(at)
+            .bind(task)
+            .bind(name)
+            .execute(&desk.raw)
+            .await?;
+    }
+    Ok(())
+}
+
+/// A page that shows such a result can still be open.
+#[tokio::test]
+async fn nobody_decides_about_a_result_of_what_is_off_now() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Times").await?;
+    done(approves(&desk, &task, &chosen(true, false), None).await?);
+    does(&desk, &task, "Build").await?;
+    let (rollout, _) = begins(&desk, &task, "Switch it on").await?;
+    let result = ends(&desk, &rollout, "rolled out", false).await?;
+    let waits = desk.store.waits_for_owner("home", &result, "rolled out");
+    assert!(waits.await?);
+    let outdates = std::slice::from_ref(&result);
+    let off = chosen(false, false);
+    done(approves_with(&desk, tap(), &task, &off, None, outdates).await?);
+    let waits = desk.store.waits_for_owner("home", &result, "rolled out");
+    assert!(!waits.await?);
+    let undoes = Undoes::default();
+    let opened = desk.store.reopen(tap(), &result, undoes, "Again").await?;
+    assert!(matches!(opened, Tapped::Refused(_)), "{opened:?}");
+    Ok(())
+}
+
+/// Another approval ends that a task goes on without its last step, and it was sent all the same.
+#[tokio::test]
+async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -> Result<()> {
+    for merged in [false, true] {
+        let desk = Desk::open().await?;
+        let task = task(&desk, "Times").await?;
+        let reads = "UPDATE phases SET read_only=1 WHERE task=? AND name='Report'";
+        sqlx::query(reads).bind(&task).execute(&desk.raw).await?;
+        let steps = ["Build", "Report", "Switch it on", "Check the logs"];
+        in_order(&desk, &task, steps).await?;
+        let off = chosen(false, false);
+        done(approves(&desk, &task, &off, None).await?);
+        let result = does(&desk, &task, "Build").await?;
+        assert_eq!(fixed(&desk, &task).await?, [None, None]);
+        let view = desk.store.task("home", &task).await?.unwrap();
+        done(
+            desk.store
+                .leave_out(tap(), &task, &view.rest.unwrap())
+                .await?,
+        );
+        let over = if merged {
+            desk.merged(&task, true).await?;
+            Fixed::Merged
+        } else {
+            let place = UpstreamView {
+                host: "github.com".into(),
+                repository: "tide/timer".into(),
+                branch: "main".into(),
+                opens: None,
+            };
+            let set = desk
+                .store
+                .set_upstream(tap(), &desk.project, Some(&place), None);
+            done(set.await?);
+            let new = sending(&result);
+            done(desk.store.send(tap(), &task, &new, (None, None)).await?);
+            Fixed::Sent
+        };
+        assert_eq!(fixed(&desk, &task).await?, [Some(over); 2]);
+
+        let view = desk.store.task("home", &task).await?.unwrap();
+        let shown = Approve {
+            revision: 1,
+            newest: 1,
+            publication: 1,
+            plan: desk.plan(&task).await?.version,
+            closes: &[],
+            stops: &[],
+            outdates: &[],
+            left_out: view.left_out.as_ref().map(|one| &*one.id),
+            starts: None,
+            optional: &off,
+        };
+        done(desk.store.approve(tap(), &task, shown).await?);
+        assert_eq!(fixed(&desk, &task).await?, [Some(over); 2]);
+        let late = approves(&desk, &task, &chosen(true, false), None).await?;
+        assert!(matches!(late, Tapped::Refused(_)));
+    }
+    Ok(())
+}
+
+fn sending(result: &str) -> NewSending {
+    NewSending {
+        result: result.into(),
+        host: "github.com".into(),
+        repository: "tide/timer".into(),
+        public: false,
+        internal: false,
+        base: "main".into(),
+        branch: "orchard/times".into(),
+        parent: "base".into(),
+        files: "base".into(),
+        author: "Kim <kim@example.com>".into(),
+        title: "Times".into(),
+        request_title: None,
+        text: String::new(),
+        credit: "Made with Orchard".into(),
+        at: 1,
+        commit: "sent".into(),
+        onto: None,
+        joined: None,
+        draft: false,
+        chose: None,
+        shown: None,
+        opens: None,
+        confirms: None,
+        operation: String::new(),
+    }
+}
+
+/// There is no result before it that one could reopen, so the page must not say so.
+#[tokio::test]
+async fn a_first_step_that_was_passed_needs_a_new_task() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Times").await?;
+    let steps = ["Switch it on", "Build", "Check the logs", "Report"];
+    in_order(&desk, &task, steps).await?;
+    done(approves(&desk, &task, &chosen(false, false), None).await?);
+    does(&desk, &task, "Build").await?;
+    assert_eq!(fixed(&desk, &task).await?, [Some(Fixed::PassedFirst), None]);
+    does(&desk, &task, "Report").await?;
+    let passed = [Some(Fixed::PassedFirst), Some(Fixed::Passed)];
+    assert_eq!(fixed(&desk, &task).await?, passed);
     Ok(())
 }
 

@@ -103,6 +103,9 @@ pub(crate) struct PhaseFacts {
     /// The commit the previous phase was accepted at, or the one that a review is about. `None` for
     /// any other first phase.
     pub base: Option<String>,
+    /// Where the work on the task began, if this one is the first step now and what it was built on was
+    /// undone. That can be the work of a step that is off since.
+    pub begins_again: Option<String>,
     /// The newest worker's, or 0.
     pub generation: i64,
     /// The latest save that counts, or 0.
@@ -181,14 +184,22 @@ impl PhaseFacts {
     pub fn from(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<Self> {
         let facts = Self::rules(row, look)?;
         let base: Option<String> = row.try_get("base")?;
+        let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
+        let is_anew = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
+        let begins_again = match is_anew && row.try_get("is_first")? {
+            true => row.try_get("task_began")?,
+            false => None,
+        };
         Ok(Self {
             is_for: is_for(row.try_get("project")?, row.try_get("task")?),
             publication: row.try_get("publication")?,
             started_from: row
                 .try_get::<Option<_>, _>("started_from")?
-                .or(base.clone()),
+                .or(base.clone())
+                .or_else(|| begins_again.clone()),
             base,
-            generation: row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0),
+            begins_again,
+            generation,
             save: row.try_get::<Option<i64>, _>("save")?.unwrap_or(0),
             files: row.try_get("files")?,
             status: status(facts),

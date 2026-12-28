@@ -287,7 +287,9 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         let number = shown.publication + 1;
+        let was_off = optional::off_in(&mut tx, space, task).await?;
         publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;
+        optional::came_in(&mut tx, space, task, &was_off).await?;
         sqlx::query(
             "UPDATE requests SET state='closed', closed_by=?
             WHERE space=? AND task=? AND state='open'",

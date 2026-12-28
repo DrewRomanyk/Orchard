@@ -60,6 +60,7 @@ export class Parts {
 export function optional(mock: Mock): T.Task {
   const flow = mock.world.packs[0]!.workflows[0]!;
   flow.phases = structuredClone(STEPS);
+  flow.optional = PARTS.map(({ advice: _, ...one }) => one);
   mock.parts.of.set(flow.id, PARTS);
   const task = mock.task("t-guide");
   const [first] = task.phaseDetails;

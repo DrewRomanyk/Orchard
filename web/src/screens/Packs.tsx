@@ -4,10 +4,12 @@ import * as paths from "../api/paths.ts";
 import type { Bundle, BundlePart, Bundles, Pack, Refused, Skill, Workflow } from "../api/types.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
 import { Inert, Said } from "../text/Text.tsx";
+import { keyOf } from "../ui/optional.ts";
 import { Quote, Wait } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { count, packFrom, suggestionWords } from "../ui/words.ts";
+import { KIND } from "./Optional.tsx";
 
 /** What is unfolded stands in the address, so that Back and a bookmark find it again. */
 export function PacksSection({ params }: { params: URLSearchParams }) {
@@ -163,20 +165,27 @@ function Row({ id, name, about, fold, children }: { id: string; name: string; ab
 }
 
 function Phases({ flow }: { flow: Workflow }) {
-  return (
+  return (<>
+    {flow.optional && (
+      <div className="mb-3 text-sm">
+        <p className="text-muted-foreground">Off until you switch it on for a task:</p>
+        <ul className="list-disc pl-5">
+          {flow.optional.map((one) => <li key={keyOf(one)}><b className="font-semibold"><Inert text={one.name} /></b> <span className="text-muted-foreground">{KIND[one.part]}</span> <Quote text={one.worth} /></li>)}
+        </ul>
+      </div>
+    )}
     <ol className="grid list-decimal gap-2.5 pl-5">
       {flow.phases.map((phase, i) => (
         <li key={i}>
-          <p><b className="font-semibold"><Inert text={phase.name} /></b>{phase.readOnly && <span className={QUIET}> {phase.review ? "independent review, changes no files" : "reads only, changes no files"}</span>}</p>
+          <p><b className="font-semibold"><Inert text={phase.name} /></b>{phase.optional && <span className={QUIET}> optional{phase.readOnly && ","}</span>}{phase.readOnly && <span className={QUIET}> {phase.review ? "independent review, changes no files" : "reads only, changes no files"}</span>}</p>
           <p><Inert text={phase.purpose} /></p>
-          {phase.optional && <p className={QUIET}>Optional: off until you switch it on for a task.</p>}
           <p className={QUIET}>Done when: <Inert text={phase.proof} /></p>
           {phase.skills.length > 0 && <p className={QUIET}>Skills: <Inert text={phase.skills.join(", ")} /></p>}
           {phase.accept && <p className={QUIET}>Suggests: {suggestionWords(phase.accept)}</p>}
         </li>
       ))}
     </ol>
-  );
+  </>);
 }
 
 function SkillRow({ skill, pack, fold }: { skill: Skill; pack: string; fold: Fold }) {
