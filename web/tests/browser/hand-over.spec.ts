@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { about, addInitiative, addProject, asksFor, audit, expect, initiativeChoice, pickInitiative, pickProject, projectChoice, takes, test, turning, turnIntoTask, type Orchard } from "./orchard.ts";
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks, or they write the task themselves.
