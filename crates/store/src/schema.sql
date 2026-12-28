@@ -1197,12 +1197,20 @@ CREATE TABLE IF NOT EXISTS requests (
     PRIMARY KEY (space, id),
     UNIQUE (space, phase, generation, place),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
-    FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number),
     CHECK (state = 'closed' OR closed_by IS NULL),
     CHECK (with_lead = 0 OR lead_deadline IS NOT NULL)
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS requests_by_task ON requests (space, task);
+
+-- A trigger and no foreign key, because a question before the first approval will be about something
+-- else, and a trigger can change without making the table anew.
+CREATE TRIGGER IF NOT EXISTS a_question_is_about_an_approval BEFORE INSERT ON requests
+WHEN NOT EXISTS (SELECT 1 FROM publications p WHERE p.space = new.space AND p.task = new.task
+    AND p.number = new.publication)
+BEGIN
+    SELECT RAISE(ABORT, 'a question needs an approval that it is about');
+END;
 
 -- Old wordings stay, because an answer may still refer to them. `version` is the question's version
 -- that this wording came with.
