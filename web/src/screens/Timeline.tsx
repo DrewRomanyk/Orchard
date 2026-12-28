@@ -11,6 +11,7 @@ import { asksAt, type PhaseStep, type TaskPhase } from "../ui/phases.ts";
 import { opensElsewhere } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { accountName, isRunning, stateWord } from "../ui/words.ts";
+import { PhaseCard, PhaseCards, StepLine } from "./PhaseCards.tsx";
 import { panelOf } from "./Shown.tsx";
 import { useStanding } from "./TaskHead.tsx";
 
@@ -39,9 +40,6 @@ function wordOf(steps: { at: At; step?: PhaseStep }[]): string | undefined {
   return all.some(({ is }) => is === "now") ? "Waiting" : undefined;
 }
 
-/** So many phases stand side by side. More of them would leave no room for the words, so they wrap. */
-const ABREAST = 4;
-
 /** The phases that the task has, each with its steps, so that one look says where it stands. Nothing here has to be opened. */
 export function Timeline({ task, phases, accounts, parts }: { task: Task; phases: TaskPhase[]; accounts: Account[] | undefined; parts: Record<TaskPhase["part"], { to: string; lead: () => void }> }) {
   const now = useStanding(task);
@@ -52,7 +50,7 @@ export function Timeline({ task, phases, accounts, parts }: { task: Task; phases
   }
   const lastWork = phases.findLast(({ part }) => part === "build")?.key;
   return (
-    <ol aria-label="The way of this task" className={cn("grid list-none grid-cols-[minmax(0,1fr)] gap-3", phases.length > ABREAST ? "@2xl:grid-cols-3" : "@2xl:auto-cols-fr @2xl:grid-flow-col @2xl:grid-cols-none")}>
+    <PhaseCards label="The way of this task" count={phases.length}>
       {phases.map(({ key, part, word, steps, talk }) => {
         const all = steps.map((step) => ({ step, at: task.stage === "dropped" && step.is === "now" ? { is: "left", state: "dropped" } as const : atOf(step, asks, now?.state) }));
         // Something in the inbox can be about a flag or a pull request itself, and not about one of these steps.
@@ -60,38 +58,31 @@ export function Timeline({ task, phases, accounts, parts }: { task: Task; phases
         const own = about !== undefined && !steps.some((step) => step.key === about) ? asks.get(about) : undefined;
         const says = wordOf([...all, ...(own ? [{ at: { is: "needs", state: own } } as const] : [])]);
         return (
-          <li key={key} className={cn("flex min-w-0 flex-col gap-1.5 rounded-lg border bg-background px-3.5 pt-2.5 pb-3", says ? phaseEdge[says] ?? "border-border" : "border-border")}>
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="min-w-0 text-base font-semibold">
-                <a href={parts[part].to} onClick={(event) => {
-                  if (opensElsewhere(event)) return;
-                  event.preventDefault();
-                  parts[part].lead();
-                }} className="text-foreground no-underline hover:underline touch:flex touch:min-h-touch touch:items-center"><Inert text={word} /></a>
-              </h2>
-              {says && <span className={cn("shrink-0 text-sm font-semibold", phaseInk[says] ?? "text-muted-foreground")}>{says}</span>}
-            </div>
-            <ol aria-label={`Steps of ${word}`} className="flex list-none flex-wrap gap-x-4 gap-y-0.5 text-sm @2xl:grid @2xl:grid-cols-[minmax(0,1fr)]">
-              {all.map(({ step, at }) => <Step key={step.key} step={step} at={at} />)}
-            </ol>
+          <PhaseCard key={key} word={word} edge={says && phaseEdge[says]} steps={all.map(({ step, at }) => <Step key={step.key} step={step} at={at} />)} head={<>
+            <h2 className="min-w-0 text-base font-semibold">
+              <a href={parts[part].to} onClick={(event) => {
+                if (opensElsewhere(event)) return;
+                event.preventDefault();
+                parts[part].lead();
+              }} className="text-foreground no-underline hover:underline touch:flex touch:min-h-touch touch:items-center"><Inert text={word} /></a>
+            </h2>
+            {says && <span className={cn("shrink-0 text-sm font-semibold", phaseInk[says] ?? "text-muted-foreground")}>{says}</span>}
+          </>}>
             {part === "design" && task.cameFrom && <FromThread task={task} accounts={accounts} />}
             {talk && <ToTalk phase={talk} accounts={accounts} />}
-          </li>
+          </PhaseCard>
         );
       })}
-    </ol>
+    </PhaseCards>
   );
 }
 
 function Step({ step: { word, says, is: own }, at: { is, state } }: { step: PhaseStep; at: At }) {
   const end = is === "needs" ? stateWord[state as keyof typeof stateWord] : is === "left" ? own === "left" && says || "Left out" : says;
   return (
-    <li aria-current={is === "now" || is === "needs" ? "step" : undefined} className={cn("flex min-h-6 max-w-full items-center gap-2", is === "later" && "text-muted-foreground")}>
-      {state && !(is === "later") ? <Glyph state={state} /> : <span aria-hidden="true" className="m-0.25 size-3.5 shrink-0 rounded-full border-[1.5px] border-border" />}
-      <span className={cn("min-w-0 flex-1 truncate", (is === "now" || is === "needs") && "font-semibold")}><Inert text={word} /></span>
-      {end !== undefined && <span className={cn("max-w-3/5 shrink-0 truncate", is === "needs" ? cn("font-semibold", phaseInk["Needs you"]) : "text-muted-foreground")}><Inert text={end} /></span>}
+    <StepLine word={word} mark={state && is !== "later" && <Glyph state={state} />} now={is === "now" || is === "needs"} later={is === "later"} end={end} urgent={is === "needs" && phaseInk["Needs you"]}>
       <span className="sr-only">, {SAYS[is]}</span>
-    </li>
+    </StepLine>
   );
 }
 
