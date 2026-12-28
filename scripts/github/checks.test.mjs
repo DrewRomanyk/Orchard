@@ -449,7 +449,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
   }
   cases.push(
     // It waited while the repository was opened, or somebody starts it again.
-    ...[["200", "is public by now"], ["429", "is private or not, which nobody can tell,"], ["000", "does not answer"]].map(([http, what]) => (
+    ...[["200", "is public by now"], ["429", "is private or not, which nobody can tell"], ["000", "does not answer"]].map(([http, what]) => (
       { name: `a pull request of the owner from before the opening, where the repository ${what}, with a list,`, code: 1, http, ...pull, list: LIST, event: asked({ repository: { ...OPEN, private: true } }), more: by(OWNER) })),
     { name: "a pull request where nobody knows whether the repository is public, with a list,", code: 1, http: "404", ...pull, list: LIST, event: asked({ repository: { ...OPEN, private: undefined } }), more: by(OWNER), counts: true },
     { name: "the owner after one refusal, with a list,", code: 0, http: "000", list: LIST, event: pushed, more: by(OWNER), before: true, counts: true },
