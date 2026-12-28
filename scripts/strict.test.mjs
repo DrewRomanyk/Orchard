@@ -17,7 +17,7 @@ test("the files that hold the rules make a change strict, by what they decide", 
   for (const [file, is] of [
     ["crates/store/src/schema.sql", "data"], ["crates/store/src/host.sql", "data"], ["crates/store/src/lib.rs", "data"], ["crates/host/src/orchard/go_back.rs", "data"], ["crates/host/src/data.rs", "data"],
     ["crates/host/src/guard.rs", "rights"], ["crates/host/src/server.rs", "rights"], ["crates/host/src/panel.rs", "rights"], ["crates/host/src/tools.rs", "rights"], ["crates/host/src/orchard/who_may.rs", "rights"], ["crates/store/src/action_rules.rs", "rights"], ["crates/core/src/may_create.rs", "rights"],
-    ["web/src/ui/parts.tsx", "rights"], ["web/src/ui/moved.ts", "rights"], ["scripts/strict.mjs", "rights"], ["scripts/merge.mjs", "rights"], [".github/workflows/check.yml", "rights"],
+    ["web/src/ui/parts.tsx", "rights"], ["web/src/ui/moved.ts", "rights"], ["scripts/strict.mjs", "rights"], ["scripts/strict.test.mjs", "rights"], ["scripts/merge.mjs", "rights"], [".github/workflows/check.yml", "rights"],
     ["crates/host/src/orchard/runs.rs", "start"], ["crates/host/src/orchard/held_room.rs", "start"], ["crates/runner/src/sandbox/mac.rs", "start"], ["contracts/runner/plan.json", "start"], ["runners/t3-code/t3.mjs", "start"],
     ["crates/core/src/lib.rs", "start"], ["crates/core/src/handoff.rs", "start"], ["crates/core/src/phase.rs", "rights,start"], ["crates/core/src/question.rs", "rights"], ["crates/store/src/commands.rs", "rights"], ["crates/store/src/tasks.rs", "rights"], ["crates/store/src/results.rs", "rights"], ["crates/store/src/projects.rs", "rights,start"],
     ["crates/store/src/sendings.rs", "rights"], ["crates/store/src/lead_accepts.rs", "rights"], ["crates/host/src/orchard/sending.rs", "rights"], ["crates/host/src/orchard/reviews.rs", "rights"], ["crates/host/src/orchard/show.rs", "rights"], ["crates/host/src/schema.rs", "rights"], ["crates/host/src/run_file.rs", "rights"], ["contracts/worker-tools/finish.schema.json", "rights"],
@@ -152,7 +152,8 @@ test("something new in core or the store that keeps nothing decides nothing unti
   at(core, fn("x();", "fn b(&self)"), "rights");
   at(core, fn("x();", "pub fn a(&self)"), "rights");
   at("crates/host/src/guard.rs", fn("x();"), "rights");
-  folder({ [core]: old }, ({ its, write, now }) => {
+  const users = ["web/src/screens/Home.tsx", "journeys/kinds.rs", "crates/host/src/orchard/brief/tests.rs", "crates/store/src/favorites.rs", "crates/host/src/types.rs"];
+  folder({ [core]: old, ...Object.fromEntries(users.map(file => [file, "fn z() {}\n"])) }, ({ git, write, now }) => {
     write(core, `${old}#[derive(Clone)]\npub struct B {\n    c: u8,\n}\nfn d() {\n    e();\n}\n`);
     assert.equal(now(), "");
     write(core, `${old.replace("one()", "d()")}fn d() {\n    e();\n}\n`);
@@ -163,11 +164,11 @@ test("something new in core or the store that keeps nothing decides nothing unti
     for (const [file, is] of [["web/src/screens/Home.tsx", ""], ["journeys/kinds.rs", ""], ["crates/host/src/orchard/brief/tests.rs", ""], ["crates/store/src/favorites.rs", "rights"], [shows, "rights"]]) {
       write(file, "fn a() {\n    d();\n}\n");
       assert.equal(now(), is, file);
-      rmSync(join(its, file));
+      git("checkout", "--quiet", file);
     }
     write(shows, "fn a() {\n    dd();\n}\n");
     assert.equal(now(), "", "another name");
-    rmSync(join(its, shows));
+    git("checkout", "--quiet", shows);
     write(core, old);
     write("crates/core/src/may_create.rs", "pub fn may() {\n    yes();\n}\n");
     assert.equal(now(), "rights", "a file of its own is no addition to one");
@@ -203,6 +204,21 @@ test("a comment or the name of a module decides nothing, and a picture or a new 
     write("crates/host/src/guard/tests.rs", "#[test]\nfn a() {}\n");
     git("add", ".");
     assert.equal(now(), "", "new tests");
+    git("reset", "--quiet", "--hard");
+    // Also among those that decide nothing. Whoever changes one of those that are there is not strict.
+    for (const file of ["crates/host/src/types/new.rs", "crates/host/src/orchard/demo/new.rs", "crates/store/src/favorites.rs", "crates/new/build.rs", "crates/new/Cargo.toml"]) {
+      write(file, "a = 1\n");
+      assert.equal(now(), ALL, file);
+      git("add", ".");
+      assert.equal(now(), ALL, file);
+      git("commit", "--quiet", "-m", "New");
+      write(file, "a = 2\n");
+      assert.equal(now(), "", file);
+      git("checkout", "--quiet", ".");
+    }
+    write("crates/host/tests/new.rs", "a = 1\n");
+    git("add", ".");
+    assert.equal(now(), "", "a new file of tests");
     git("reset", "--quiet", "--hard");
     write("crates/core/src/new.rs", "fn a() {}\n");
     assert.equal(now(), ALL, "also before somebody commits it");

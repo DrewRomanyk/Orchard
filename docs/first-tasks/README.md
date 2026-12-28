@@ -150,7 +150,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 - [`strict.mjs`](../../scripts/strict.mjs) says which files make a change strict. Who sees that one is and the files do not say so puts the line `Strict: rights` into the text of the pull request, then takes the label `check` off and puts it on again.
 - A pull request that has all of another open one in it waits for that one.
-- A new file in `crates/` counts as all three until it has a place in that table.
+- A new file in `crates/` counts as all three, and afterwards by its place in that table.
 - **If your change made `next` red,** you repair it. If that takes long, take the change out of `next` first and bring it again later, with a new review and quick check.
 - **A failed quick check stops the merge,** whoever made the fault. Nothing passes yet because `next` has it too, and a failed test of the areas above never will.
 - A review also counts after `next` was merged in without a conflict. After anything else somebody reads the pull request again.

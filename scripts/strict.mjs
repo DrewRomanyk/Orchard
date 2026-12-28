@@ -24,7 +24,7 @@ export const guardsOfAreas = areas => [...new Set(areas.flatMap(one => [...ITS[o
 export const hostTestsOfAreas = areas => areas.flatMap(one => ITS[one].host).map(name => `web/tests/host/${name}.spec.ts`);
 
 const core = names => new RegExp(`^crates/core/src/(${names})(\\.rs|/)`), store = names => new RegExp(`^crates/store/src/(${names})(\\.rs$|/)`), host = names => new RegExp(`^crates/host/src/(${names})(\\.rs|/)`);
-const SCRIPTS = /^\.github\/workflows\/|^scripts\/((budget|chance|check|check-repo|lane|merge|nearest|on-a-mac|quick|repeat|rust-files|rust-tests|strict|what-ran|what-to-check)\.mjs|github\/(checks\.mjs|before-job\.sh))$/;
+const SCRIPTS = /^\.github\/workflows\/|^scripts\/((budget|chance|check|check-repo|lane|merge|nearest|on-a-mac|quick|repeat|rust-files|rust-tests|strict(\.test)?|what-ran|what-to-check)\.mjs|github\/(checks\.mjs|before-job\.sh))$/;
 const DECIDES = [
   ["data", /^crates\/store\/src\/(schema|host)\.sql$/, store("archives|copy|drops|lib|rebuild"), host("data|orchard/(before_upgrade|go_back|unsaved)")],
   ["rights", core("accept|artifact|comment|delivery|effective|loose_words|may_create|own_work|phase|question|request|review|rollout|stack|touched"),
@@ -122,16 +122,17 @@ export function changesOf(folder, from, to) {
     // What the Host shows or hands on of something new reaches somebody, also if the file that does it decides nothing.
     const others = pairs.filter(one => one.file !== file && /^crates\/[^/]+\/src\/(?!.*\/tests\.rs$)/.test(one.file)).map(one => one.now);
     const [was, is] = changed.get(file) ?? [], mayRun = was !== is && ![was, is].includes("000000");
-    return { file, decides: mayRun || decisive(file, before) !== decisive(file, withoutNew(file, before, now, others)), testsGone: Math.max(tests[0] - tests[1], leftOut[1] - leftOut[0], 0) };
+    return { file, isNew: was === "000000" || !changed.has(file), decides: mayRun || decisive(file, before) !== decisive(file, withoutNew(file, before, now, others)), testsGone: Math.max(tests[0] - tests[1], leftOut[1] - leftOut[0], 0) };
   });
 }
 
 /** What makes a change strict: each area with the files that do. */
 export function whyStrict(changes) {
   const why = Object.fromEntries(AREAS.map(one => [one, []]));
-  for (const { file, decides, testsGone } of changes.filter(({ file }) => !file.endsWith(".md"))) {
+  for (const { file, isNew, decides, testsGone } of changes.filter(({ file }) => !file.endsWith(".md"))) {
     const its = decides ? areasOfFile(file) : [];
-    if (decides && /^crates\//.test(file) && its.length === 0 && !DECIDES_NOTHING.some(one => one.test(file))) its.push(...AREAS);
+    // A new one also where the others decide nothing, because nobody has read it yet.
+    if (decides && /^crates\//.test(file) && its.length === 0 && (!DECIDES_NOTHING.some(one => one.test(file)) || isNew && /^crates\/[^/]+\/(src\/|build\.rs$|Cargo\.toml$)/.test(file))) its.push(...AREAS);
     // Whether a test that is still there asks for less nobody can tell by its lines, so each reviewer has to say that.
     if (testsGone > 0) its.push(...guardedBy(file));
     for (const one of new Set(its)) why[one].push(file);
