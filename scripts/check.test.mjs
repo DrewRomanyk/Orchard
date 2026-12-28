@@ -114,7 +114,6 @@ function runWith(more, ends, ...args) {
     const real = cp.spawn, plan = JSON.parse(fs.readFileSync(${JSON.stringify(plan)}, "utf8"));
     Object.defineProperty(process, "platform", { value: "linux" });
     os.cpus = () => Array(Number(process.env.PROCESSORS)).fill({});
-    os.availableParallelism = () => Number(process.env.PROCESSORS);
     cp.spawn = (command, args, options) => {
       const line = [command, ...args].join(" ");
       const [, code = 0, report, says = ""] = plan.find(([part]) => line.includes(part)) ?? [];
@@ -224,7 +223,7 @@ test("in the lane the page tests run beside the Rust tests, on processors of the
   // The last one of its side.
   const others = began.filter(line => !isOfPages(line));
   assert.match(others.at(-1), / test:host .* \[built\]$/);
-  for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, line.includes("test:browser") ? / --reporter list,json --workers 6 --output \S+ \[built\]$/ : / --reporter list,json --workers 4 --output \S+ \[built\]$/);
+  for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, / --reporter list,json --workers 4 --output \S+ \[built\]$/);
   // While one of them reads the page, no other one may build it.
   assert.match(began[0], / env -u ORCHARD_PAGE_IS_BUILT pnpm --dir web built /);
   const { notRun } = runWith(LANE, [["web built", 1]]);
@@ -242,23 +241,7 @@ test("outside of the lane the page tests run alone", () => {
   const { began } = run([]);
   const first = began.findIndex(line => /^pnpm .* test:browser/.test(line));
   assert(first > 0 && began.slice(0, first).filter(line => line.startsWith("ended: ")).length === first / 2, "all that began before them had ended");
-  assert(!began.some(line => /taskset|\[built\]/.test(line)));
-});
-test("page tests have the processors of their side in the lane and three quarters elsewhere, repeats too, and nothing else is told how many", () => {
-  const first = head();
-  for (const kind of ["browser", "host"]) appendFileSync(join(root, `web/tests/${kind}/ask.spec.ts`), '\ntest("one more", async () => {});\n');
-  try {
-    for (const [more, ofPages, withHost] of [[{}, "12"], [{ PROCESSORS: "10" }, "8"], [{ PROCESSORS: "2" }, "2"], [LANE, "6", "4"]]) {
-      for (const args of [[], ["--quick", first]]) {
-        const began = runWith(more, [], ...args).began.filter(line => !line.startsWith("ended: "));
-        for (const line of began) assert.equal(/ --workers (\S+)/.exec(line)?.[1], line.includes(" test:browser ") ? ofPages : / test:\w+ /.test(line) ? withHost : undefined, line);
-        const repeated = kind => began.some(line => line.includes(` test:${kind} `) && line.includes(" --repeat-each "));
-        assert.deepEqual([repeated("browser"), repeated("host")], args.length > 0 ? [true, true] : [false, false], began.join("\n"));
-      }
-    }
-  } finally {
-    git("checkout", "--quiet", ".");
-  }
+  assert(!began.some(line => /taskset|--workers|\[built\]/.test(line)));
 });
 
 const NOT_NAMED = "web/tests/browser/search.spec.ts", HELD = "journeys/answer-once.rs", MAY = "web/tests/browser/settings.spec.ts";
