@@ -101,6 +101,7 @@ The [runner's notes](crates/runner/README.md#what-each-tools-sandbox-stops) say 
 
 ## More
 
-- [Contributing](CONTRIBUTING.md), with the checks and how the code is laid out
+- You are welcome to read, use and fork Orchard. Issues and pull requests are [closed for now](CONTRIBUTING.md).
+- [Working on the code](CONTRIBUTING.md): the checks and how the code is laid out
 - [Glossary](docs/glossary.md), [decisions with their reasons](docs/decisions), and [where the work stands](docs/handoff.md)
 - Licence: [Apache-2.0](LICENSE). [NOTICE](NOTICE) names what was copied from others. The signs of Claude and OpenAI are their trademarks.

@@ -1,11 +1,11 @@
 # Contributing
 
-Only the owner of this repository writes to it today, with agents. Pull requests from others are switched off, because Orchard still changes too fast to review them well.
+Read Orchard, use it, fork it and change it as you like: the [licence](LICENSE) allows it.
 
-<!-- The owner's choice, one line: "Issues are welcome: say what you did, what happened, your system and the commit." or "Please open no issues for now." -->
-Issues are welcome: say what you did, what happened, your system and the commit.
+<!-- To open up later, change the next line, and the one in README.md that says the same. -->
+**Issues and pull requests are closed for now.** Agents work on this repository and read its issues, so text from strangers is a risk that we do not take yet.
 
-Report a security problem [privately](SECURITY.md), never in an issue.
+Report a weakness [privately](SECURITY.md).
 
 A number such as `old-593` in a document or a commit message is an issue or a pull request of an earlier repository, which is not public.
 
