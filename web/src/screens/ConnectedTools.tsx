@@ -201,7 +201,7 @@ function MayDraft({ reader: { id, name, mayDraft, choice } }: { reader: Reader }
       <Summary className="text-sm font-medium text-muted-foreground">Allow task drafts</Summary>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 pt-2">
         <p className="text-sm text-muted-foreground">
-          They wait for you and start nothing. This tool reads what workers wrote, so a worker’s words can end up in a draft. Read all of it before you create the task.
+          They wait for you and start nothing. This tool reads what workers wrote, so a worker’s words can end up in a draft. Read all of it before you give it to a Lead.
         </p>
         <Act change={change} shown={shown} onAct={set(true)}>
           <span>Allow <Inert text={name} /> to leave drafts</span>

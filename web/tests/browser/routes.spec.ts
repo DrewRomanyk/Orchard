@@ -7,8 +7,12 @@ const THREAD = "Why do people leave the first run?";
 /** In the sidebar it is a sign without a word. */
 const NEW_THREAD = "$";
 const ADDRESSES: Record<string, Address[]> = {
+  "from when a new task could begin a new project": [
+    ["#/new", "New task", undefined],
+    ["#/drafts/1", "This draft is not here any more", undefined],
+  ],
   "from when a page got a panel": [
-    ["#/projects/prj-orchard/write", "Write a task", undefined],
+    ["#/projects/prj-orchard/write", "New task", undefined],
     ["#/projects/prj-orchard/proposal?message=3", "No new tasks from the Lead", "Orchard"],
   ],
   "from when artifacts came": [

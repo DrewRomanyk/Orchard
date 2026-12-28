@@ -5,6 +5,7 @@ mod artifact_links;
 mod artifact_moments;
 mod artifacts;
 mod beforehand;
+mod begin;
 mod board;
 mod checks;
 mod commands;
@@ -71,6 +72,7 @@ pub use artifacts::{
     OwnAction, Seen, ToLook, WholeArtifact,
 };
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
+pub use begin::{Begin, BegunWithLead, In};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
@@ -80,7 +82,9 @@ pub use copy::{
     NotStopped, RunThere, copy_data, data_number, end_what_was_allowed, not_stopped,
     now_on_the_clock, on_the_clock, runs_there,
 };
-pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
+pub use drafts::{
+    DRAFTS_FOR_LEAD, DraftForLead, DraftView, GivenDraft, Left, MOST_DRAFTS, NewDraft, WithDraft,
+};
 pub use drops::{Dropping, TakingUp};
 pub use favorites::Favorite;
 pub use home::{Ranks, Step};
@@ -792,6 +796,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         AND sql NOT LIKE '%threads%')";
     if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
         tx.execute("DROP VIEW phase_owners").await?;
+    }
+    let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='open_drafts'
+        AND sql NOT LIKE '%given_drafts%')";
+    if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
+        tx.execute("DROP VIEW open_drafts").await?;
     }
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))

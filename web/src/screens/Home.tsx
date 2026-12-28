@@ -15,7 +15,7 @@ import { namedBy } from "../talk/models.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { ProjectLine, TaskName } from "../ui/project.tsx";
-import { href, parse } from "../ui/route.ts";
+import { href, NEW, parse, promptAt } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useAnswered, useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, every, priorityWord, short } from "../ui/words.ts";
@@ -176,7 +176,7 @@ function NeedsYou({ work, lines, artifacts }: { work: Work; lines: Waiting[] | u
               }} />;
             })}
           </Table>
-        ) : projects?.length === 0 && <p>Nothing here yet. <a href={href(["projects", "new"])} className="text-primary">Add a project</a>, a git repository on this computer.</p>}
+        ) : projects?.length === 0 && <p>Nothing here yet. <a href={promptAt(NEW)} className="text-primary">Say what you want</a>, and Orchard makes a project for it. Or <a href={href(["projects", "new"])} className="text-primary">add a repository</a> that you have.</p>}
       </Wait>
     </section>
   );

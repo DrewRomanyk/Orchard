@@ -882,6 +882,7 @@ impl Visitor {
                 thread: None,
                 about: None,
                 initiative: None,
+                draft: None,
                 account_id: LEAD.into(),
                 signed_in: desk.tools.who(LEAD),
                 generation: run.map_or(0, |run| run.generation),

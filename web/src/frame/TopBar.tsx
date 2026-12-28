@@ -39,7 +39,7 @@ const Up = ({ step, className, two = false }: { step: Step; className?: string |
 const Name = ({ of: { name, own, project }, two = false }: { of: Step; two?: boolean }) => (project ? <ProjectLine of={project} two={two} /> : own ? <span title={name} className="block truncate">{name}</span> : <OneLine text={name} />);
 
 /** The pages with a bar of their own, and the forms for something new, whose names are long in large text. They need the room from their first moment, or something else would come under a finger. */
-const FILLS = /^(tasks|projects|initiatives|threads)\/[^/]+$|\/(new|write|new-initiative)$/;
+const FILLS = /^(tasks|projects|initiatives|threads)\/[^/]+$|(^|\/)(new|new-initiative)$/;
 
 /** What a small screen has instead of the sidebar, which it opens as a drawer. */
 export function TopBar({ place, steps, searching, needs, target, onSearch, children }: { place: string; steps: Step[]; searching: boolean; needs: number | undefined; target: string | undefined; onSearch: () => void; children: ReactNode }) {

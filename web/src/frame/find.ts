@@ -1,7 +1,7 @@
 import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
 import { taskName } from "../ui/identity.ts";
 import { toSettings } from "../ui/groups.ts";
-import { href } from "../ui/route.ts";
+import { href, NEW, promptAt } from "../ui/route.ts";
 import { byUrgency, isQuiet, type State } from "./state.ts";
 
 export interface Hit {
@@ -96,9 +96,9 @@ export function find(query: string, { projects = [], tasks = [], initiatives, th
     return { to: href(["tasks", task.id]), name: task.title, short: task.shortName, ...(beside && { beside }), ...(state && { state }) };
   };
   const start: [Hit, string][] = [
-    ...(target === undefined ? [] : [[{ to: href(["projects", target, "new"]), name: "New task", starts: true }, "create add write"] satisfies [Hit, string]]),
+    ...(target === undefined ? [] : [[{ to: promptAt(target), name: "New task", starts: true }, "create add write"] satisfies [Hit, string]]),
     ...(projects.find((project) => project.id === target)?.upstream ? [[{ to: href(["projects", target!, "review"]), name: "Review a pull request", starts: true }, "github link others look"] satisfies [Hit, string]] : []),
-    [{ to: href(["projects", "new"]), name: "New project", starts: true }, "create add folder repository"],
+    [{ to: promptAt(NEW), name: "New project", starts: true }, "create add folder repository"],
     [{ to: href(["threads", "new"]), name: "New thread", starts: true }, "create ask talk think chat"],
   ];
   const words = wordsOf(query);

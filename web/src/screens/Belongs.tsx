@@ -92,7 +92,7 @@ export function IntoNew({ task, project }: { task: Task; project: Project }) {
   const put = (was: { id: string } | undefined, to: Initiative) => move(change, task, was?.id, to.id, () => {});
   if (!made) return <div className="grid w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-4"><p>Orchard puts this task into it.</p>
     {/* Only what comes after it is the end of this. It also comes if the owner closed the panel by then, because they tapped for both. */}
-    <DoneContext value={undefined}><NewInitiativeForm project={project} done={(one) => { make(one); if (shown.facts && !shown.changed.length) put(shown.facts.was, one); }} /></DoneContext>
+    <DoneContext value={undefined}><NewInitiativeForm project={project} from={task.title} done={(one) => { make(one); if (shown.facts && !shown.changed.length) put(shown.facts.was, one); }} /></DoneContext>
   </div>;
   const link = <a className="text-primary" href={href(["initiatives", made.id])}><Inert text={made.name} /></a>;
   // The answer to the move can be lost although it happened.

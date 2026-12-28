@@ -7,7 +7,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.t
 import { PanelTitle } from "../frame/SidePanel.tsx";
 import { Composer, Known, markBelow, Note, Tool, useWritten, type IsAbout } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
-import { toSettings } from "../ui/groups.ts";
 import { Act, Place, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { useFocusBack } from "../ui/focus.ts";
@@ -25,6 +24,7 @@ import { hasLimits } from "./whatIsLeft.ts";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { ListsWait } from "./Proposal.tsx";
+import { ToTheLead } from "./ToLead.tsx";
 
 // Where the owner and the Lead of a project write to each other, beside any page. What the Lead writes is a word and decides nothing.
 
@@ -54,7 +54,7 @@ export function LeadPanel({ id, about }: { id: string; about: Thing | undefined 
                     <>
                       <ListsWait project={id} />
                       {lead ? <Reply project={project} lead={lead} talk={talk} about={about} />
-                        : <p>This project has no Lead. <a className="text-primary" href={toSettings(id, "lead")}>Choose one in the project’s settings</a>, and then you can write to it.</p>}
+                        : <First project={project} />}
                     </>
                   } />
                 )}
@@ -65,6 +65,12 @@ export function LeadPanel({ id, about }: { id: string; about: Thing | undefined 
       }}
     </Wait>
   );
+}
+
+/** Without a Lead the first words choose it. */
+function First({ project }: { project: Project }) {
+  const written = useWritten(`lead ${project.id}`);
+  return <ToTheLead id={TO_LEAD} where={{ project }} label="Write to the Lead" without="Write your message first." written={written} next={() => focusOn(TO_LEAD)} />;
 }
 
 function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; talk: LeadMessage[]; about: Thing | undefined }) {

@@ -30,12 +30,12 @@ A tool that the owner connects, such as a conversation in Claude Code, can [read
 
 **A tool may write something down, and only the owner makes work of it.** An idea often comes up outside of Orchard, and copying it by hand loses half of it. A tool never decides in the owner's name and starts nothing.
 
-- **A draft has a table of its own.** A Lead that starts for a question also reads the messages that wait for it, so a draft among them would reach it without any tap.
+- **A draft has a table of its own.** A Lead that starts for a question also reads the messages that wait for it, so a draft among them would reach it without any tap. The owner's tap gives it to a Lead with a message, and only then can a run read it.
 - **Leaving drafts is a tap of its own, off at first.** Whoever connected a tool was told that it can only read.
 
 The risks, and what is done about each:
 
-- **A worker writes its own next task.** This is the main one: the tool reads what workers wrote, and a worker can ask it for a draft with more freedom or money than the owner meant. A filter would promise more than it holds. So no tap accepts a draft from a list, nothing in the form is folded or cut, hidden characters are spelled out, and what it says about Money, Permissions, Personal data and Release stands above it. The form never says that a draft is harmless. The task still needs its design approved.
+- **A worker writes its own next task.** This is the main one: the tool reads what workers wrote, and a worker can ask it for a draft with more freedom or money than the owner meant. A filter would promise more than it holds. So no tap accepts a draft from a list, hidden characters are spelled out, and what it says about Money, Permissions, Personal data and Release stands beside its title at the prompt, where one tap shows all of it before anything is sent. The page never says that a draft is harmless. The Lead gets it as text from outside, and the task still needs the owner's yes to exactly its design. **The Lead cannot reword it unnoticed:** its list names the draft and Orchard fills in the text, or the owner sees the difference.
 - **Where it comes from gets lost after the tap.** So the task says for good which tool wrote its first text, also to its workers and to a Lead with a question of such a worker.
 - **Tools talk to each other through drafts.** So no tool can read one, its own neither.
 

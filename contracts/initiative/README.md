@@ -1,6 +1,6 @@
 # Initiative, format 1
 
-An initiative belongs to one project. It has a name, a goal, how anybody can see that the goal is reached, an optional day and its tasks. A task belongs to one initiative or to none. The rules are in [decision 009](../../docs/decisions/009-waiting.md). The owner makes and ends it with [these taps](../waits/README.md#the-taps-that-a-page-needs).
+An initiative belongs to one project. It has a name and its tasks, and if the owner likes, a goal, how anybody can see that the goal is reached, and a day. A task belongs to one initiative or to none. The rules are in [decision 009](../../docs/decisions/009-waiting.md). The owner makes and ends it with [these taps](../waits/README.md#the-taps-that-a-page-needs).
 
 | File | What it does |
 |---|---|
