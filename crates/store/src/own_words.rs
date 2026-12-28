@@ -21,9 +21,9 @@ pub enum FateState {
     Got,
     /// An agent said that it dealt with it.
     Read,
-    /// An agent got it and said nothing about it. The next one gets it again.
+    /// An agent got it and said nothing about it. It waits for whoever works next.
     Unsure,
-    /// The same, but nobody has confirmed that this agent has ended. Before that no other one gets it.
+    /// The same, but nobody has confirmed that this agent has ended.
     MayWork,
     /// From before Orchard wrote down what an agent got. Nobody knows whether one got this.
     Unknown,
