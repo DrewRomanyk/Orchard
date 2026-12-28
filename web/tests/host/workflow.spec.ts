@@ -29,7 +29,7 @@ test("the owner’s own workflow has a page, which says how many of their tasks 
   await row.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Ship it");
   await expect(page.locator("#main")).toContainText("1 open task uses it.");
-  await page.getByRole("list", { name: "Phases of Ship it" }).getByRole("link", { name: /^Switch it on/ }).click();
+  await page.getByRole("list", { name: "Phases of Ship it" }).getByRole("link", { name: /^“Switch it on”/ }).click();
   await expect(page.getByText("Prepare the flag.")).toBeVisible();
   await expect(page.getByText("The flag is off for everybody.")).toBeVisible();
   // The project has no Lead, so there is nothing to change about who accepts.

@@ -116,6 +116,8 @@ test("a step whose agent had a break names whose agent goes on", async ({ page, 
 test("on a phone a step unfolds right below its card, which stays where it was", async ({ page, orchard }) => {
   test.skip(!phone(), "Beside the page there is room.");
   await orchard.open("packs/example-tools-incidents%2Flook-back");
+  // Safari does not hold the page in place by itself.
+  await page.evaluate(() => { document.documentElement.style.overflowAnchor = "none"; });
   const [first, second] = [card(page, "Reconstruct"), card(page, "Repair the cause")];
   await expect(first).toHaveAttribute("aria-expanded", "false");
   await first.click();
