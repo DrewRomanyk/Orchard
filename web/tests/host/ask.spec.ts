@@ -13,9 +13,8 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   await tapRow(page.getByRole("menuitem", { name: "Task" }));
   const wish = page.getByLabel("What should be done?");
   await wish.fill("Make the export fast again.");
-  await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
+  await expect(page.getByText("Bells has no Lead yet.")).toBeVisible();
   await takes(page, /^Stand-in/);
-  await page.getByRole("button", { name: "Make it the Lead" }).click();
   await expect(wish).toHaveValue("Make the export fast again.");
 
   const list = { message: 1, why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/build-a-change", waits: [], design: { text: "# Cache it", accept: false } }] };

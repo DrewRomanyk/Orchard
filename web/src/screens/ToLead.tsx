@@ -335,7 +335,7 @@ function NewHere({ start, set, name, folder, refusal, locked, demo, setHalf, tak
           </div>
         )}
         <More title="Name an initiative, if you like" open={start.aim !== undefined}>{() => (
-          <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-4">
+          <div role="group" aria-label="Initiative" className="grid w-full grid-cols-[minmax(0,1fr)] gap-4">
             <p className="text-muted-foreground">An initiative joins several tasks to one goal. Without one the Lead may suggest it.</p>
             <AimFields aim={start.aim ?? NO_AIM} set={(part) => { const next = { ...(start.aim ?? NO_AIM), ...part }; set({ aim: same(next, NO_AIM) ? undefined : next }); }} half={setHalf} />
           </div>

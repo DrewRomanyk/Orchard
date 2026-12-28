@@ -7,6 +7,8 @@ for (const [words, name] of [
   ["I want an app to track my plants", "App"],
   ["Recipe box", "Recipe box"],
   ["please make a new project called Rook, it plays chess", "Rook"],
+  ["A board named Tide Clock that shows the sea", "Tide Clock"],
+  ["A/B tests for the shop", "A/B tests for the shop"],
   ["A tool named “tide-clock” for my desk", "Tide-clock"],
   ["Habit tracker: one tap a day", "Habit tracker"],
   ["Sort my photos by the place where I took them", "Sort my photos"],

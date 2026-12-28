@@ -1,13 +1,13 @@
 // A short name for a project out of the owner's words for its first task. It is a guess that they can change, so no model is asked.
 
 /** How somebody begins to ask for something. It says nothing about the thing. */
-const ASKING = /^(?:(?:hi|hey|hello|ok|okay|please|pls|so|well|now|just|then|also|i|we|you|me|us|my|our|it|let's|lets|let|i'd|i'll|i'm|we'd|can|could|would|should|will|shall|want|wants|wanted|need|needs|like|love|am|are|is|be|going|gonna|wanna|think|thinking|about|to|have|get|give|make|making|build|building|create|creating|write|writing|develop|set|up|start|starting|begin|add|do|try|help|with|a|an|the|some|new|project|repo|repository|for|of|that|which|called|named)(?![\p{L}\p{N}'’-])[\s,:]*)+/iu;
+const ASKING = /^(?:(?:hi|hey|hello|ok|okay|please|pls|so|well|now|just|then|also|i|we|you|me|us|my|our|it|let's|lets|let|i'd|i'll|i'm|we'd|can|could|would|should|will|shall|want|wants|wanted|need|needs|like|love|am|are|is|be|going|gonna|wanna|think|thinking|about|to|have|get|give|make|making|build|building|create|creating|write|writing|develop|set|up|start|starting|begin|add|do|try|help|with|a|an|the|some|new|project|repo|repository|for|of|that|which|called|named)(?![\p{L}\p{N}'’/-])[\s,:]*)+/iu;
 /** What comes after these explains the thing. */
 const EXPLAINS = /[.,;:!?()\n\r"“”]|\s[-–—]\s|\s(?:that|which|who|where|when|while|because|so|if|but|and|or|using|with|in order|to|it|i|we|you|should|must|can|will|is|are)(?=\s|$)/iu;
 /** Words that no name ends with. */
 const HANGS = /\s+(?:a|an|the|for|of|in|on|at|from|by|my|our|your|their|his|her|its|some|new)$/iu;
 /** A name that somebody wrote themselves: called “Rook”. */
-const CALLED = /(?:^|\s)(?:called|named)\s+["“'‘]?([\p{L}\p{N}][\p{L}\p{N}._-]*(?:\s+[\p{Lu}\p{N}][\p{L}\p{N}._-]*){0,3})/iu;
+const CALLED = /(?:^|\s)(?:[Cc]alled|[Nn]amed)\s+["“'‘]?([\p{L}\p{N}][\p{L}\p{N}._-]*(?:\s+[\p{Lu}\p{N}][\p{L}\p{N}._-]*){0,3})/u;
 
 const MOST_WORDS = 5;
 const MOST = 40;

@@ -366,20 +366,17 @@ test("a draft that is gone says so behind the search", async ({ page, orchard })
   mock.world.readers.push(tool);
   mock.world.drafts.push(drafted(1, tool, {}));
   await orchard.open("projects/prj-orchard/new?draft=1");
-  await page.getByRole("radio").first().check();
-  await page.getByLabel("Title").fill("Ring later");
-  mock.loseAnswers = true;
-  const answers = await hold(page, "**/api/projects/prj-orchard/tasks");
-  await page.getByRole("button", { name: "Create task" }).click();
+  const wish = page.locator("#wish");
+  await wish.fill("Ring later");
   await search(page, "late");
-  answers();
-  await expect(page.locator("#main").getByText("The answer got lost, and the draft is gone.")).toBeVisible();
-  await expect(said(page)).toHaveText("The answer got lost, and the draft is gone.");
+  mock.world.drafts = [];
+  mock.changed();
+  await expect(page.locator("#main").getByText("which is not here any more")).toBeVisible();
   await page.keyboard.type(" saves");
   await expect(field(page)).toHaveValue("late saves");
   await closeSearch(page);
-  // The button that had it went with the draft.
-  await expect(title(page)).toBeFocused();
+  await expect(wish).toBeFocused();
+  await expect(wish).toHaveValue("Ring later");
 });
 
 test("a question whose button is gone gives its focus to the title", async ({ page, orchard }) => {
@@ -450,22 +447,26 @@ test("the card of a pause gets the focus as soon as it is there, also after a sl
   await expect(page.locator("#paused")).toBeFocused();
 });
 
-for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the field"} while the new Lead is on its way ${stays ? "goes on in the same place" : "does not get it back"}`, async ({ page, orchard }) => {
+for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the field"} while another window gives the project its first Lead ${stays ? "goes on in the same place" : "does not get it back"}`, async ({ page, orchard }) => {
   const { mock } = orchard;
-  const [wish, send] = [page.locator("#wish"), page.getByRole("button", { name: "Send", exact: true })];
+  const wish = page.locator("#wish");
+  const lead = mock.project("prj-pack").lead!;
   mock.world.leadTalk.delete("prj-pack");
   delete mock.project("prj-pack").lead;
   await orchard.open("projects/prj-pack/new");
-  await takes(page, /^Codex/);
-  const arrives = await slowProjects(page, mock, () => page.getByRole("button", { name: "Make it the Lead" }).click(), () => mock.project("prj-pack").lead !== undefined);
+  const without = page.getByText("has no Lead yet");
+  await expect(without).toBeVisible();
   await expect(wish).toBeFocused();
+  const arrives = await hold(page, "**/api/projects");
+  mock.project("prj-pack").lead = lead;
+  mock.changed([], ["prj-pack"]);
   await page.keyboard.type("Ring by day");
   for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowLeft");
   // As the button of a phone that puts its keyboard away.
   if (!stays) await wish.blur();
-  await expect(send).toHaveCount(0);
   arrives();
-  await expect(send).toBeVisible();
+  await expect(without).toHaveCount(0);
+  await expect(wish).toHaveValue("Ring by day");
   if (stays) {
     await expect(wish).toBeFocused();
     await page.keyboard.type(" only");

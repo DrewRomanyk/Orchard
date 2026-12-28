@@ -246,6 +246,11 @@ export class Host {
     if (this.#drafts.get(key) === sent) this.setDraft(key, undefined);
   }
 
+  /** Whether the owner finds anything again that they were writing. */
+  stillHas(): boolean {
+    return this.#drafts.size > 0;
+  }
+
   /** Whether anything would be lost with this page. */
   hasDrafts(): boolean {
     return this.#drafts.size > this.#lasting.size;

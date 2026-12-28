@@ -1,9 +1,9 @@
 import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { about as aboutTask, dock } from "../browser/orchard.ts";
+import { about as aboutTask, takes } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
-test("a tool leaves a draft over its own line, and the owner makes a task of it", async ({ page, orchard }) => {
+test("a tool leaves a draft over its own line, and the Lead makes a task of it word for word", async ({ page, orchard }) => {
   await orchard.open("projects/new");
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
@@ -27,13 +27,26 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
 
   await page.goto(`${orchard.url}#/needs-you`);
   await page.getByRole("link", { name: /^Draft: Quiet/ }).click();
-  await expect(page.locator(".note").first()).toContainText("It says something under Money.");
-  await expect(page.getByLabel("Title")).toHaveValue("Quiet \\u{202e} hours");
-  await page.getByLabel("Title").fill("Quiet hours");
-  await page.getByRole("radio", { name: /^Build a change/ }).check();
-  await page.getByRole("button", { name: "Create task" }).click();
+  const about = page.getByRole("region", { name: "The draft" });
+  await expect(about).toContainText("It says something under Money.");
+  await about.getByText("Read all of the draft").click();
+  await expect(about).toContainText("Quiet \\u{202e} hours");
+  await expect(about).toContainText("Buy a bell.");
+  await expect(page.getByText("Bells has no Lead yet.")).toBeVisible();
+  await takes(page, /^Stand-in/);
+  // The Lead gives no text of its own for the design, so what the owner accepts is what the tool wrote.
+  const list = { message: 1, why: "You gave me this draft.", tasks: [{ key: "quiet", title: "Quiet hours", outcome: "At night nothing rings.", workflow: "engineering/build-a-change", waits: [], design: { draft: 1, accept: false } }] };
+  orchard.script("lead", `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("One task waits for you.")).toBeVisible();
+  await expect(page.getByRole("group", { name: "You" }).first()).toContainText("of My laptop");
+  await page.goto(`${orchard.url}#/projects/${project}/proposal`);
+  const line = page.getByRole("region", { name: "Quiet hours" });
+  await expect(line).toContainText("Its design is the draft of My laptop, word for word.");
+  await expect(line).toContainText("Buy a bell.");
+  await page.getByRole("button", { name: /^Accept/ }).click();
+  await page.getByRole("main").getByRole("link", { name: "Quiet hours" }).first().click();
   await expect(page.locator("h1")).toHaveText("Quiet hours");
-  await expect(dock(page).getByRole("button", { name: "Approve and start" })).toBeVisible();
   await expect(await aboutTask(page)).toContainText("First written byMy laptop, a connected tool");
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.locator("main [data-slot=many]")).toBeVisible();

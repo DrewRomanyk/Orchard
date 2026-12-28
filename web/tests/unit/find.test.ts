@@ -18,6 +18,7 @@ const names = (query: string, target: string | undefined = "o") =>
 test("without words it shows what needs the owner and what they can start", () => {
   assert.deepEqual(names(""), { "Needs you": ["Keep long logs readable", "Zeit für später"], Start: ["New task", "New project", "New thread"] });
   assert.deepEqual(names("  "), names(""));
+  assert.equal(find("", { projects: [] }, "new")[0]!.hits[0]!.to, "#/new", "without a project a task begins a new one");
   assert.deepEqual(find("", {}, undefined), [{ label: "Start", hits: [{ to: "#/projects/new", name: "New project", starts: true }, { to: "#/threads/new", name: "New thread", starts: true }] }]);
 });
 

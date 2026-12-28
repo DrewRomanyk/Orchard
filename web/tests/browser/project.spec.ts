@@ -1,5 +1,5 @@
 import { noProgram, STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, startLater, test, toSettings, type Orchard, takes, beside } from "./orchard.ts";
+import { audit, dock, expect, startLater, test, toSettings, type Orchard, takes, beside, projectChoice } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
 const FIELD = "Write to the Lead";
@@ -1040,10 +1040,14 @@ test("somebody new signs in with a command that is there, and is led to a first 
   await page.goto(orchard.url);
   await expect(page.getByText("target/release/orchard link", { exact: true })).toBeVisible();
   await orchard.open();
-  await page.getByRole("main").getByRole("link", { name: "Add a project", exact: true }).click();
+  await page.getByRole("main").getByRole("link", { name: "add a repository", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Which repository?");
   await expect(page.getByRole("button", { name: "door-scanner" })).toBeVisible();
   await audit(page);
+  // Who has none yet does not need one.
+  await page.getByRole("main").getByRole("link", { name: "Say what you want" }).click();
+  await expect(page.getByLabel("What should be done?")).toBeFocused();
+  await expect(projectChoice(page)).toHaveAccessibleName("Project: New project");
 });
 
 test("each task of a project says what it needs, also when no phase is concerned", async ({ page, orchard }) => {

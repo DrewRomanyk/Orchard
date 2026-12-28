@@ -177,13 +177,36 @@ export async function pickProject(page: Page, name: string): Promise<void> {
   await expect(projectChoice(page)).toHaveAccessibleName(`Project: ${name}`);
 }
 
-/** The last row of that menu, where a form lets one add a project. */
+/** The last row of that menu. The project is made only by the tap that sends the words for it. */
 export async function addProject(page: Page): Promise<void> {
   await projectChoice(page).click();
   await tapRow(page.getByRole("menuitem", { name: "New project…", exact: true }));
 }
 
-/** The menu of a form that chooses an initiative of the project. */
+/**
+ * Makes a task and opens it. No page has a form for that, because a Lead proposes the tasks. So this asks the Host with what the
+ * page keeps of its sign-in, for tests that are about what comes afterwards. Without a `design` it is the template with the outcome in it.
+ */
+export async function newTask(page: Page, project: string, task: { title: string; outcome: string; workflow: string; design?: string; thread?: string }): Promise<void> {
+  const id = await page.evaluate(async ({ project, task: { workflow, ...task } }) => {
+    const headers = { accept: "application/json", "content-type": "application/json", "x-orchard-page-key": localStorage.getItem("orchard.page-key") ?? "" };
+    const asked = async (path: string, more?: RequestInit) => {
+      const answer = await fetch(path, { headers, ...more });
+      if (!answer.ok) throw new Error(`${path}: ${await answer.text()}`);
+      return answer.json();
+    };
+    const packs = await asked("/api/packs") as { workflows: { id: string; name: string; fingerprint: string; designTemplate: string }[] }[];
+    const flow = packs.flatMap(({ workflows }) => workflows).find(({ name }) => name === workflow);
+    if (!flow) throw new Error(`There is no workflow ${workflow}`);
+    const design = flow.designTemplate.replace(/(^## Outcome[ \t]*\n)[\s\S]*?(?=^#{1,2}[ \t]|(?![\s\S]))/m, (_, heading) => `${heading}\n${task.outcome}\n\n`);
+    const { id } = await asked(`/api/projects/${project}/tasks`, { method: "POST", body: JSON.stringify({ requestId: crypto.randomUUID(), workflow: flow.id, fingerprint: flow.fingerprint, design, ...task }) }) as { id: string };
+    return id;
+  }, { project, task });
+  await page.evaluate((id) => { location.hash = `#/tasks/${id}`; }, id);
+  await expect(page.locator("h1").filter({ visible: true })).toHaveText(task.title);
+}
+
+/** The menu that chooses an initiative of the project. */
 export const initiativeChoice = (page: Page): Locator => page.getByRole("button", { name: /^Initiative: / });
 export async function pickInitiative(page: Page, name: string): Promise<void> {
   await initiativeChoice(page).click();
@@ -259,7 +282,7 @@ export async function more(page: Page, name: string | RegExp): Promise<Locator> 
   return window;
 }
 
-const PICKER = "(Agent and model|Who answers|Reviewer|Who starts “.*”|Agent for the Lead|Agent for new tasks)";
+const PICKER = "(Agent and model|Who answers|Reviewer|Who starts “.*”|Agent for the Lead|Model for the Lead|Agent for new tasks)";
 
 /** The button of the one place to choose a model. Its name says what is chosen. */
 export const chosen = (part: Page | Locator): Locator => part.getByRole("button", { name: new RegExp(`^${PICKER}: `) });
