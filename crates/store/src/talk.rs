@@ -225,6 +225,7 @@ impl Talk {
                 WHEN m.answer=m.seq THEN 'taken_back'
                 WHEN m.answer IS NOT NULL THEN 'read'
                 WHEN w.state='active' THEN 'got'
+                WHEN w.stopped=0 THEN 'may_work'
                 WHEN m.generation IS NOT NULL THEN 'unsure'
                 {first} ELSE 'waits' END, m.given
             FROM {table} m LEFT JOIN workers w ON w.space=m.space AND w.phase=m.phase

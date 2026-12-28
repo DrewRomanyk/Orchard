@@ -33,6 +33,15 @@ export function useWays(key: string, account: Account | undefined, atWork: boole
   return { off, ways: atWork && <Ways way={way} choose={choose} off={off} /> };
 }
 
+/** Where these words can only wait, such as in a window beside the conversation. Whoever chose another way for them there says first that they may. */
+export function useOnlyWaits(key: string) {
+  const [way = "queue", set] = useDraft<Way>(`${key} way`);
+  if (way === "queue") return {};
+  return { off: "Say first that these words may wait.", ways: (
+    <p role="status" className="text-sm">You chose {NAMES[way]} for these words. Here they can only wait for the worker. <button type="button" className="link" onClick={() => set(undefined)}>Let them wait</button></p>
+  ) };
+}
+
 function Ways({ way, choose, off }: { way: Way; choose: (way: Way) => void; off: string | undefined }) {
   const id = useId();
   return (

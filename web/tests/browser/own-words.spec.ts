@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, expect, more, test, type Orchard } from "./orchard.ts";
 
 // What the owner can do with their words while an agent works: one choice, wherever they write to one.
 
@@ -219,11 +219,45 @@ test("what an agent got without a word is promised to nobody once the step is do
   const unsure = { state: "unsure", at: new Date().toISOString(), mayChange: false, mayTakeBack: false } as const;
   phase.waiting = [{ id: "m7", kind: "note", text: "Louder", at: new Date().toISOString(), fate: unsure }];
   await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
-  await expect(mine(page, "Louder")).toContainText("so the next one gets it again");
+  await expect(mine(page, "Louder")).toContainText("Your words wait for whoever works next");
   phase.status = "done";
   orchard.mock.changed([task.id]);
-  await expect(mine(page, "Louder")).toContainText("Nobody knows whether it read it, and this step is done");
+  await expect(mine(page, "Louder")).toContainText("Nobody knows whether it read it. This step is done");
   await expect(mine(page, "Louder").getByRole("button")).toHaveCount(0);
+});
+
+test("nobody says that an agent ended which may still work, or that one got what nobody knows of", async ({ page, orchard }) => {
+  const [phase, task] = orchard.mock.phase("t-pays-review");
+  const fate = { mayChange: false, mayTakeBack: false } as const;
+  phase.waiting = [{ id: "m7", kind: "note", text: "Louder", at: new Date().toISOString(), fate: { ...fate, state: "may_work", at: new Date().toISOString() } }];
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
+  await expect(mine(page, "Louder")).toContainText(/An agent got it at \d\d:\d\d\. Nobody knows whether it read it, and it is not certain yet that it has ended\. Your words wait for whoever works next/);
+  phase.waiting[0]!.fate = { ...fate, state: "unknown" };
+  orchard.mock.changed([task.id]);
+  await expect(mine(page, "Louder")).toContainText("Nobody knows whether an agent got it. Your words wait for whoever works next");
+  await expect(mine(page, "Louder")).not.toContainText("An agent got it");
+  await expect(mine(page, "Louder").getByRole("button")).toHaveCount(0);
+});
+
+for (const way of ["Steer", "Interrupt"]) test(`words for ${way} are never left as a note instead, unless the owner says so`, async ({ page, orchard }) => {
+  if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
+  await page.getByRole("textbox", { name: "Tell the worker something" }).fill("Look at the flag first");
+  await page.getByRole("radio", { name: way }).check();
+  await page.goto(`${orchard.url}#/tasks/t-pays`);
+  const window = await more(page, "Leave a note for the worker…");
+  await expect(window.getByLabel("Note", { exact: true })).toHaveValue("Look at the flag first");
+  await expect(window).toContainText(`You chose ${way} for these words. Here they can only wait for the worker.`);
+  const leave = window.getByRole("button", { name: "Leave this note" });
+  await expect(leave).toHaveAttribute("aria-disabled", "true");
+  await leave.click({ force: true });
+  await audit(page);
+  const notes = () => orchard.sent().filter(({ path }) => path.endsWith("/notes"));
+  expect(notes()).toEqual([]);
+  await window.getByRole("button", { name: "Let them wait" }).click();
+  await leave.click();
+  await expect(page.getByText("Note left for the worker")).toBeVisible();
+  expect(notes().map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Look at the flag first" })]);
 });
 
 test("a note to a task can be as long after a change as it could before", async ({ page, orchard }) => {
