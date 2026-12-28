@@ -971,7 +971,7 @@ async fn a_lead_that_wrote_all_it_may_can_finish() -> Result<()> {
     let ended = store.finish_lead(&lead, saving).await?;
     assert_eq!(ended, Progress::Saved(1));
     let talk = store.talk_before("home", &desk.project, None, 1).await?;
-    assert_eq!(talk[0].state, Some(TalkState::Waits));
+    assert_eq!(talk.last().unwrap().state, Some(TalkState::Waits));
     store.confirm_stopped(&lead).await?;
     let order = order();
     let start = store.start_lead("home", &desk.project, "base", order.policy, order.reach);
@@ -1051,7 +1051,7 @@ async fn the_owner_lets_the_lead_begin_anew() -> Result<()> {
         start.await
     };
     let newest = async || -> Result<(i64, Vec<orchard_store::Mark>)> {
-        let last = store.talk_before("home", project, None, 1).await?.remove(0);
+        let last = (store.talk_before("home", project, None, 1).await?.pop()).unwrap();
         Ok((last.seq, last.marks))
     };
     let first = done(write("Which first?", nothing).await?).unwrap().worker;
@@ -1256,7 +1256,7 @@ async fn another_lead_is_one_line_across_the_conversation() -> Result<()> {
     };
     let wrote = store.write_to_lead(tap(), project, Some("Go on".into()), blind, "base", order());
     assert_eq!(wrote.await?, Tapped::Refused(Refusal::Outdated));
-    let last = store.talk_before("home", project, None, 1).await?.remove(0);
+    let last = (store.talk_before("home", project, None, 1).await?.pop()).unwrap();
     let seen = TalkShown {
         mark: last.marks[0].number,
         ..blind
