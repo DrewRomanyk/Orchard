@@ -182,8 +182,7 @@ impl Orchard {
             return Ok(());
         }
         let ready = self.ready_to_start(&one.phase, &one.account, head).await?;
-        if ready.account.keeps != account.keeps {
-            // The owner changed it a moment ago. The next look asks again.
+        if !self.still_leaves_the_rest(&ready.account) {
             return Ok(());
         }
         // A merge can have come since it was looked at.
@@ -234,14 +233,20 @@ impl Orchard {
         if !one.answers {
             self.leaves_the_rest(account).await?;
         }
+        fault::point("may go on");
         self.can_ask(account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
             return Ok(());
         }
-        let kept = account.keeps;
         let account = self.usable(&one.account).await?;
-        if account.keeps != kept {
+        let goes_on = match one.answers {
+            // The owner can have approved a newer design meanwhile, and that is no answer.
+            true => (self.store.to_start(SPACE).await?.iter())
+                .any(|now| (&now.phase, now.approval) == (&one.phase, one.approval)),
+            false => self.still_leaves_the_rest(&account),
+        };
+        if !goes_on {
             return Ok(());
         }
         let (view, position) = self.phase_in_task(&one.phase).await?;
@@ -308,7 +313,7 @@ impl Orchard {
         self.leaves_the_rest(&account).await?;
         self.can_ask(&account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
-        if self.is_closing() || self.account(&one.account).await?.keeps != account.keeps {
+        if self.is_closing() || !self.still_leaves_the_rest(&self.account(&one.account).await?) {
             return Ok(());
         }
         let view = self.task_view(&one.task).await?;

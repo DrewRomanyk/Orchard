@@ -41,6 +41,8 @@ use crate::{
 pub struct Around {
     /// The name of each account, by ID.
     pub accounts: BTreeMap<String, String>,
+    /// When the limit is over of each account that is at one now, by ID, in Unix seconds.
+    pub limited: BTreeMap<String, i64>,
     /// The commit that new work in the project starts from, or why there is none. Empty if nobody
     /// asked, or it takes long.
     pub head: Option<Reply<String>>,
@@ -473,6 +475,23 @@ pub fn talk_line(message: store::TalkView) -> TalkLine {
     }
 }
 
+fn fate(fate: store::Fate) -> Fate {
+    Fate {
+        state: match fate.state {
+            store::FateState::Waits => FateState::Waits,
+            store::FateState::Got => FateState::Got,
+            store::FateState::Read => FateState::Read,
+            store::FateState::Unsure => FateState::Unsure,
+            store::FateState::MayWork => FateState::MayWork,
+            store::FateState::Unknown => FateState::Unknown,
+            store::FateState::TakenBack => FateState::TakenBack,
+        },
+        may_change: fate.may_change,
+        may_take_back: fate.may_take_back,
+        at: fate.at,
+    }
+}
+
 /// What a message about this is said to be about, in the words of the page's `about.ts`. `None` if the
 /// task has no such thing. No Lead gets the words of a review of somebody else's copy.
 pub fn says_about(task: &Task, about: &About) -> Option<String> {
@@ -559,6 +578,7 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             store::TalkState::WithLead => TalkState::WithLead,
             store::TalkState::Answered => TalkState::Answered,
         }),
+        fate: message.fate.map(fate),
         thread: message.thread.map(|with| WithThread {
             thread_id: with.thread,
             begins: with.begins,
@@ -930,8 +950,8 @@ fn phase(
         }),
         after_limit: (line.after_limit.as_ref())
             .map(|one| limits::after(one, around.stuck(&line.id))),
-        asks_at: waits_to_ask(&view.summary, line).map(|at| moment(at * 1000)),
-        limit_is_over: limit_is_over(&view.summary, line).then_some(true),
+        asks_at: waits_to_ask(&view.summary, line, around).map(|at| moment(at * 1000)),
+        limit_is_over: limit_is_over(&view.summary, line, around).then_some(true),
         tries: tries(line),
         run: runs.next(),
         history: runs.collect(),
@@ -983,9 +1003,9 @@ fn phase(
         chosen_before: Some(chosen).filter(|chosen| !chosen.is_empty()),
         waiting: (full.waiting.iter())
             .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
-            .map(waiting)
+            .map(for_owner)
             .collect(),
-        taken_up: full.taken_up.iter().map(message).collect(),
+        taken_up: full.taken_up.iter().map(for_owner).collect(),
         part_of: full.part_of.clone(),
         shares_agent: full.shares_agent.then_some(true),
         same_agent: full.same_agent.clone().map(|one| RunOfTask {
@@ -1273,11 +1293,16 @@ pub fn message(message: &store::MessageView) -> Message {
         text,
         at: message.at.clone(),
         check: None,
+        fate: None,
+        first: None,
+        outdated: None,
+        has_it: None,
     }
 }
 
-/// The same for the owner's page, where a check says how it ended without a commit in front.
-fn waiting(message: &store::MessageView) -> Message {
+/// The same for the owner's page, where a check says how it ended without a commit in front, and a note
+/// has only the owner's own words, with what became of it.
+fn for_owner(message: &store::MessageView) -> Message {
     let check = (message.kind == CHECK_CHANGED).then(|| CheckNews {
         name: message.about.clone(),
         state: check_state(store::CheckState::named(&message.text)),
@@ -1286,7 +1311,14 @@ fn waiting(message: &store::MessageView) -> Message {
     });
     Message {
         check,
-        ..self::message(message)
+        fate: message.fate.clone().map(fate),
+        first: message.first.map(message_id),
+        outdated: message.outdated.then_some(true),
+        has_it: message.has_it.then_some(true),
+        ..self::message(&store::MessageView {
+            outdated: false,
+            ..message.clone()
+        })
     }
 }
 
@@ -2647,7 +2679,13 @@ fn resets(run: &store::RunView) -> Option<i64> {
 
 /// By default nothing asks the owner before the reset, because nothing can go on there until then. If
 /// they chose something else that cannot happen, they are asked at once. In Unix seconds.
-fn waits_to_ask(task: &store::TaskSummary, phase: &store::PhaseSummary) -> Option<i64> {
+///
+/// Another run on the account can have reached a limit since then that takes longer.
+fn waits_to_ask(
+    task: &store::TaskSummary,
+    phase: &store::PhaseSummary,
+    around: &Around,
+) -> Option<i64> {
     let is_default = |after: &store::AfterLimitView| {
         matches!(after.next, NextAfterLimit::Asks(store::WhyAsks::Over(_)))
     };
@@ -2658,7 +2696,10 @@ fn waits_to_ask(task: &store::TaskSummary, phase: &store::PhaseSummary) -> Optio
         _ => false,
     };
     let asks = rests && phase.after_limit.as_ref().is_none_or(is_default);
-    let resets = phase.run.as_ref().and_then(resets);
+    let resets = phase.run.as_ref().and_then(|run| {
+        let longer = around.limited.get(&run.account).copied();
+        Some(resets(run)?.max(longer.unwrap_or(0)))
+    });
     resets.filter(|at| asks && at * 1000 > super::runs::now())
 }
 
@@ -2697,10 +2738,13 @@ fn is_about_to(task: &store::TaskSummary, phase: &Id) -> bool {
 
 /// Whether the limit has reset that the last run ended at, and the owner is asked. A time that had passed
 /// when the run ended says nothing.
-fn limit_is_over(task: &store::TaskSummary, phase: &store::PhaseSummary) -> bool {
+fn limit_is_over(task: &store::TaskSummary, phase: &store::PhaseSummary, around: &Around) -> bool {
     let rests = matches!(phase.status, Status::Stopped | Status::Continue);
     let reset = phase.run.as_ref().and_then(|run| {
         let ended = run.ended_at.as_ref()?;
+        if around.limited.contains_key(&run.account) {
+            return None;
+        }
         resets(run).filter(|at| *ended < moment(at * 1000))
     });
     rests
@@ -2764,7 +2808,7 @@ fn phase_item(
             ..base
         });
     }
-    if waits_to_ask(task, phase).is_some()
+    if waits_to_ask(task, phase, around).is_some()
         && let Some(run) = run
     {
         let name = around.account(&run.account);
@@ -2779,7 +2823,7 @@ fn phase_item(
     let what = |after| after_limit(after, task.plan.held, around);
     // What to do about a limit stands in what follows, and not in what the tool said about it.
     let left = match run {
-        Some(run) if limit_is_over(task, phase) => format!(
+        Some(run) if limit_is_over(task, phase, around) => format!(
             "The limit of {} has reset. {}",
             around.account(&run.account),
             after.map_or("Continue when you want.".into(), what)
@@ -3055,11 +3099,14 @@ mod tests {
             outdated: false,
             author: "orchard".into(),
             at: String::new(),
+            fate: None,
+            first: None,
+            has_it: false,
         };
         let agent = message(&ended);
         assert_eq!(agent.text, "Accessibility: fail, on commit cd7405edda12");
         assert_eq!(agent.check, None);
-        let check = waiting(&ended).check.unwrap();
+        let check = for_owner(&ended).check.unwrap();
         assert_eq!(
             (&*check.name, check.state),
             ("Accessibility", CheckState::Fail)
@@ -3070,24 +3117,28 @@ mod tests {
 
     #[test]
     fn an_old_note_says_what_counts_where_it_differs() {
-        let note = |outdated| {
-            message(&store::MessageView {
-                id: 1,
-                kind: "note".into(),
-                about: String::new(),
-                text: "Ring twice.".into(),
-                consequence: String::new(),
-                commit: String::new(),
-                output: String::new(),
-                outdated,
-                author: "Drew".into(),
-                at: String::new(),
-            })
-            .text
+        let old = |outdated| store::MessageView {
+            id: 1,
+            kind: "note".into(),
+            about: String::new(),
+            text: "Ring twice.".into(),
+            consequence: String::new(),
+            commit: String::new(),
+            output: String::new(),
+            outdated,
+            author: "Drew".into(),
+            at: String::new(),
+            fate: None,
+            first: None,
+            has_it: false,
         };
+        let note = |outdated| message(&old(outdated)).text;
         assert_eq!(note(false), "Ring twice.");
         assert!(note(true).starts_with("Ring twice.\n\nSaid before the current approval"));
         assert!(note(true).ends_with("the approved design counts."));
+        // The owner reads their own words, so a page can compare them, and beside them that they are old.
+        let shown = for_owner(&old(true));
+        assert_eq!((&*shown.text, shown.outdated), ("Ring twice.", Some(true)));
     }
 
     #[test]

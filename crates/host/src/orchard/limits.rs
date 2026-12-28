@@ -187,6 +187,12 @@ impl Orchard {
         why.map_or(Ok(()), |why| Err(Refusal::new(Problem::Blocked, why)))
     }
 
+    /// Under the owner's turn, right before the worker is made. False means that the next look asks again.
+    pub(super) fn still_leaves_the_rest(&self, account: &AccountView) -> bool {
+        let keeps = self::keeps(account).percent;
+        keeps.is_none_or(|keeps| self.tools.rest_still_there(&account.id, keeps))
+    }
+
     /// Before anything else is asked for such a start, or whatever waits would ask git and the tool after every
     /// change. It says no only from a reading that still holds. [`Self::leaves_the_rest`] says yes.
     pub(super) async fn is_not_known_to_be_kept(&self, account: &AccountView) -> Reply<()> {
@@ -355,10 +361,9 @@ impl Orchard {
         if self.is_closing() {
             return Ok(());
         }
-        let before = account;
         let account = self.usable(&one.account).await?;
-        let same_rest = !counts || before.keeps == account.keeps;
-        if self.mark_of(&one.account) != who || !same_rest {
+        let has_rest = !counts || self.still_leaves_the_rest(&account);
+        if self.mark_of(&one.account) != who || !has_rest {
             // Another answer came meanwhile. The next look asks again.
             return Ok(());
         }

@@ -531,6 +531,9 @@ async fn a_later_limit_of_the_account_is_waited_for_too() -> Result<()> {
     desk.hits(&third, soon).await?;
     for task in [&one, &two, &last] {
         assert_eq!(desk.next(task).await?, goes_on(soon + 7200));
+        // The page of each one says that time, so each has to hear of it.
+        let moments = desk.store.moments_after_limits("home", soon).await?;
+        assert!(moments.contains(&(soon + 7200, task.clone())));
     }
     desk.time_goes_by().await?;
     assert_eq!(desk.go_on().await?, []);
@@ -885,18 +888,26 @@ async fn it_is_for_the_person_who_was_signed_in() -> Result<()> {
         desk.time_goes_by().await?;
     }
 
-    // So does a run whose tool says it only when it is asked.
-    for account in ["codex", "google"] {
+    // So does a run for them, and one whose tool says it only when it is asked.
+    for (account, asked) in [
+        ("codex", false),
+        ("google", false),
+        ("codex", true),
+        ("google", true),
+    ] {
         for (who, holds) in [("drew", true), ("kim", false)] {
             done(desk.choose(Some(backup("google"))).await?);
             let task = desk.ready("One").await?;
             let worker = done(desk.start(&task, 0).await?).worker;
             let sql = format!("UPDATE runs SET account='{account}' WHERE ending IS NULL");
             desk.by_hand(&sql).await?;
-            desk.store.runs_known_as(&worker, who).await?;
+            match asked {
+                true => desk.store.runs_known_as(&worker, who).await?,
+                false => desk.store.runs_for(&worker, who).await?,
+            }
             let ended = desk.chosen().await?.unwrap().ended;
             let expected = (!holds).then_some(Over::Person);
-            assert_eq!(ended, expected, "{account} {who}");
+            assert_eq!(ended, expected, "{account} {who} {asked}");
             desk.store
                 .end_run(&worker, Ending::Stopped, "", None)
                 .await?;
@@ -910,6 +921,39 @@ async fn it_is_for_the_person_who_was_signed_in() -> Result<()> {
     assert_eq!(desk.chosen().await?.unwrap().ended, Some(Over::Person));
     desk.hits(&worker, desk.soon().await?).await?;
     assert_eq!(desk.next(&two).await?, None);
+
+    // Nor if the owner signed in again as themselves meanwhile, and chose then.
+    let three = desk.ready("Three").await?;
+    let worker = desk.starts_as(&three, "kim").await?;
+    done(desk.choose(Some(reset())).await?);
+    desk.hits(&worker, desk.soon().await?).await?;
+    assert_eq!(desk.next(&three).await?, None);
+    assert_eq!(desk.chosen().await?.unwrap().ended, None);
+    Ok(())
+}
+
+/// The page asks about work on tasks. Whoever stopped a run wants no next one.
+#[tokio::test]
+async fn a_thread_and_a_run_that_the_owner_stopped_ask() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let thread = (desk.store).start_thread(tap(), "Why?", None, "empty", order());
+    let (_, handed) = done(thread.await?);
+    desk.store.runs_for(&handed.worker, "drew").await?;
+    desk.hits(&handed.worker, desk.soon().await?).await?;
+
+    let task = desk.ready("One").await?;
+    let worker = desk.starts_as(&task, "drew").await?;
+    done(
+        (desk.store)
+            .stop(tap(), &worker.phase, worker.generation)
+            .await?,
+    );
+    desk.hits(&worker, desk.soon().await?).await?;
+    assert_eq!(desk.next(&task).await?, None);
+    let count = "SELECT count(*) FROM after_limits";
+    let follow: i64 = sqlx::query_scalar(count).fetch_one(&desk.raw).await?;
+    assert_eq!(follow, 0);
     Ok(())
 }
 

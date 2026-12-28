@@ -64,7 +64,6 @@ impl Orchard {
             let Some(asked) = self.project_view(project).await?.lead else {
                 return Ok(());
             };
-            let kept = self.account(&asked.account).await?.keeps;
             let held = self.store.pause_holds_lead(SPACE, project).await?;
             // If it may not start by itself or the project is paused, the store says no in any case.
             // Then its tool is not asked for nothing.
@@ -83,8 +82,12 @@ impl Orchard {
             // The owner can choose another account while the tool thinks.
             let setting =
                 |lead: &LeadView| (lead.account.clone(), lead.starts_itself, lead.asks.clone());
-            let keeps = self.account(&lead.account).await?.keeps;
-            if setting(&lead) == setting(&asked) && keeps == kept {
+            if setting(&lead) != setting(&asked) {
+                continue;
+            }
+            // Only one that may start by itself was asked about the rest.
+            let starts = asked.starts_itself && !held && ready == Ok(true);
+            if !starts || self.still_leaves_the_rest(&self.account(&lead.account).await?) {
                 break (lead, ready, turn);
             }
         };

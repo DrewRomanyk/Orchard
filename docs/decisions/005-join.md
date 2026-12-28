@@ -57,6 +57,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/lead/stop` | `generation` | |
 | `POST /api/projects/:id/lead/refresh` | `generation` `working` `newest` `mark` | |
 | `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `initiative` that the wish is for, which has to be an open one of this project, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/projects/:id/lead/messages/change` | `message` `was` | `text` |
 | `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` | `tries`, and `starts`, which also carries the tool of each account on screen and who was signed in |
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
@@ -69,6 +70,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/stop` | `generation` | |
 | `POST /api/phases/:id/ask-at-limit` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
+| `POST /api/phases/:id/notes/change` | `message` `was` `publication` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `continues` `sends` | `decision` `despiteChecks` `note` |
 | `POST /api/phases/:id/result/take` | `resultId` | |
 | `POST /api/phases/:id/preview` | `resultId` `commit` `howToTry` `newest` | |
@@ -110,6 +112,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/links/:id/news` | | `news`, each by its ID, and what is left out goes on waiting. `send` |
 | `POST /api/threads` | `signedIn` `git` `commit` | `text` `accountId` `asks` `folder` |
 | `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks`, and `signedIn`, which is compared only if no agent was at work |
+| `POST /api/threads/:id/messages/change` | `message` `was` | `text` |
 | `POST /api/threads/:id/stop` | `generation` | |
 | `POST /api/threads/:id/seen` | | `newest`, which only ever goes up |
 | `POST /api/threads/:id/away` | `generation` `working` `newest` | `away`, and `until` if it shall come back by itself |
@@ -192,6 +195,40 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **A program counts only if its report names it.** A good exit code is not enough, and if nobody can tell which tests failed, all of that step did.
 - **The price:** the table of what a file can reach has to be right, where before a hole in it only made `--changed` weaker. The whole run on a Mac each night finds one that is wrong, after the merge.
 
+## A test that failed once
+
+**A test that failed in a whole check runs again, beside itself, once everything else has ended.** One of the page also runs once more with its whole file in one process, because the test before it can be the cause. Drew asked for this on 2026-12-27, after six joint checks in a row had failed, mostly from tests that were old or failed by chance. If one try fails, hangs or does not run, the failure is real, and the report says so first. If all pass, a joint check into `next` may pass, and it never says only "passed". It says "passed, with 1 test that failed once", with its first error. `join.mjs merge` opens the issue of the test before it merges, and says the same at the pull request. [First tasks](../first-tasks/README.md#a-test-that-failed-once) says how to use it.
+
+**It stays red, although all tries passed,**
+
+- for a safety test: the closed room, the closed frame, a stranger's text, gateways, rights, signing in, what a tap decides or starts, saved data and going back. [`chance.mjs`](../../scripts/chance.mjs) names the few files that hold none, which are about looks, focus and finding one's way, and its test names them again. So a new file is about safety until somebody says otherwise twice. Every test in Rust and every one against the real Host is;
+- for a test that the change brings, changes or stands near to: through its own file, what it is made of, or a part of the page with its name. A file that the table of `--changed` does not know, and any script, holds every test;
+- if the test failed by chance before: in this joint change, in another one with a pull request of this one, or with an issue that is still open. If nobody can read the issues, none may;
+- if it failed on both screens or on both computers, because that is not once;
+- if more than three tests failed by chance, because then something bigger is wrong;
+- in every check that is not a joint one, such as that of `next`, the nightly one and whatever leads to `main`.
+
+**Why this weakens no test.** Each test asks for what it asked for before, and its failure is never lost: it stands in the report, in an issue with two days to repair it, and at the pull request. Before this, whoever checked the same commit again got a plain pass, and nobody heard of the failure. Now that report names what failed in the check before. A test is repaired or designed anew. It is removed only if another one covers the same rule, and the text names that one.
+
+- **The price:** a real fault that a change brings only now and then can pass once, if it shows only in a page test that the change does not stand near to. Its second failure stops every joint check. By the table of `--changed` instead, each of seven whole checks that day could reach every test, so no failure could ever have been chance.
+- **What the tries cannot see:** a test that fails each time because of another file of tests that ran before it in the same process.
+- **The rules hold for whoever merges with `join.mjs`.** The button at GitHub opens no issue, and whoever takes the label off an issue lifts what it holds. So does whoever deletes the branch of a joint change that never had a pull request. A joint change that changes these scripts is checked by its own version of them, as with every other rule of a check.
+- **The tries are weaker than a busy check.** Many tests fail only under load, and the copies are all the load there is. So the report gives the load of both, and says if the tries had it easier.
+- **A repair and a second check are still the way on from a red one.** A second check of the same commit runs what failed, as before, and can pass. It then says what had failed.
+- **A job of GitHub may read the issues and not write them.** That right would also let it close and change every issue. So `join.mjs` writes them, with the sign-in of whoever merges.
+
+## A quick check on a branch
+
+**A branch gets the tests that are likeliest to fail, and the joint change gets all of them before it merges.** Drew asked for this on 2026-12-27. Until then a branch ran everything that its change could reach, which took 10 to 41 minutes that day, and the joint check ran it all again.
+
+- **A branch always gets the tests that guard what it touches,** however unlikely they are to fail. What nobody knows gets every guard. Six programs of guards take five to eight minutes of work each and wait for the joint check. The quick check says so.
+- **A pass is no permission,** and its status says that. `join.mjs merge` asks for the whole, as before.
+- **The price:** a failure of a test far from the change is found only after the joining, where it holds up the others too. The report then says whether it is real, and which test it was.
+
+**New and altered tests repeat, and no longer the whole file they stand in.** A joint check on 2026-12-27 ran 339 page tests ten times for that, in 21 of its 36 minutes. Joining had altered 26. The branch repeats what it brings. But none of the pull requests joined that day had a good check of its own, so nobody had repeated their tests, and no report said so. A joint check now makes up for that as far as 40 tests go, which is some five minutes, and names the rest. It could repeat all of them, but for that joint change this would have been more than a thousand tests, ten times each.
+
+**Nothing else merges while `next` is really red,** because then nobody can tell whose failure it is. A joint change that contains the red commit and passed the whole gets through if whoever merges says how it repairs that. A pass alone is not enough: a fault that shows only now and then can pass too.
+
 ## One check at a time
 
 **On Linux one whole check runs at a time, and builders share what it leaves.** A joint check took 22 to 27 minutes there, and agents that built beside it made tests come too late (2026-12-26). [First tasks](../first-tasks/README.md#the-lane) says how to use it.
@@ -210,7 +247,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **It is no sandbox.** What runs there can read what the owner can read, also their sign-ins, like a check that an agent starts there. Hiding those needs a user namespace, and then a check no longer sees the computer as Orchard does: a test of what the owner may start at once failed (2026-12-27). A second user or a virtual machine would be a wall, and needs root.
 - **[`before-job.sh`](../../scripts/github/before-job.sh) looks before any code of the repository is fetched or run.** It refuses a public repository, a fork, another repository, another event and a full disk, and also when it cannot tell. If the repository is public, the runner stops for good. Of a workflow that names actions from elsewhere, GitHub's runner has downloaded those by then, and started none. A copy of it stands beside the runner, so no branch changes it by itself.
 - **A refusal ends the process that would run the steps,** because GitHub runs a step with `if: always()` even after the look failed.
-- **[The workflow](../../.github/workflows/check.yml) reads the contents and writes statuses and checks,** and nothing else. It has no secret and no action from elsewhere. The name of a branch is only ever one argument of a program. The lane takes the job's token out of the environment of the check.
+- **[The workflow](../../.github/workflows/check.yml) reads the contents and the issues, and writes statuses and checks,** and nothing else. It has no secret and no action from elsewhere. The name of a branch is only ever one argument of a program. The lane takes the job's token out of the environment of the check.
 - **The status `Linux` at the commit is what counts:** success, failure, or error for no result. GitHub counts a job that was skipped as good, so none is skipped, and a draft that nobody checked gets a status that stays open. A job that was refused, cancelled in the line or cut with the runner cannot write one. Then the job is failed or cancelled, and the status stays open or as an earlier check of the same commit left it.
 - **It checks the commit that was pushed,** compared with where that left `next`, and not GitHub's own merge of both.
 - **For a joint pull request it runs `join.mjs check`,** so a merge asks for exactly what it asked for before. Its details are the text of a check, because a job may write a comment only if it may also push.

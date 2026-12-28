@@ -15,6 +15,7 @@ use crate::{
     initiatives::takes_no_more,
     lead_marks::{self, Mark},
     leads::{Lead, allow_time, end_overdue, may_act},
+    own_words::Fate,
     pauses::{For, is_same},
     projects::dispatch,
     threads::{ReadAt, hand_over, read_for_lead},
@@ -132,6 +133,8 @@ pub struct TalkView {
     pub read: Option<ReadAt>,
     /// What the owner handed to the Lead with this.
     pub thread: Option<WithThread>,
+    /// What became of the owner's words. `None` for what a Lead wrote.
+    pub fate: Option<Fate>,
     pub about: Option<MessageAbout>,
     /// The lines that stand below this message, oldest first.
     pub marks: Vec<Mark>,
@@ -169,7 +172,7 @@ impl Talk {
         })
     }
 
-    fn table(self) -> &'static str {
+    pub(crate) fn table(self) -> &'static str {
         match self {
             Self::Lead => "lead_messages",
             Self::Thread => "thread_messages",
@@ -204,12 +207,27 @@ impl Talk {
             }
             Self::Thread => "f.branch, f.version, NULL, NULL, NULL, NULL, NULL, NULL, NULL",
         };
+        let first = match self {
+            Self::Lead => "",
+            // A Lead can have it that got the thread with a message.
+            Self::Thread => {
+                "WHEN m.given IS NOT NULL THEN 'stays' WHEN m.seq=(SELECT min(b.seq) FROM thread_messages b
+                    WHERE b.space=m.space AND b.phase=m.phase) THEN 'begins'"
+            }
+        };
         format!(
-            "SELECT m.seq, m.written_by, m.says, m.at, CASE
+            "SELECT m.seq, m.written_by, iif(m.answer IS m.seq,'',m.says), m.at, CASE
                 WHEN m.speaker<>'owner' THEN NULL
                 WHEN m.answer IS NOT NULL THEN 'answered'
                 WHEN w.state='active' THEN 'with_lead'
-                ELSE 'waits' END, {what}
+                ELSE 'waits' END, {what}, CASE
+                WHEN m.speaker<>'owner' THEN NULL
+                WHEN m.answer=m.seq THEN 'taken_back'
+                WHEN m.answer IS NOT NULL THEN 'read'
+                WHEN w.state='active' THEN 'got'
+                WHEN w.stopped=0 THEN 'may_work'
+                WHEN m.generation IS NOT NULL THEN 'unsure'
+                {first} ELSE 'waits' END, m.given
             FROM {table} m LEFT JOIN workers w ON w.space=m.space AND w.phase=m.phase
                 AND w.generation=m.generation{more}"
         )
@@ -239,6 +257,8 @@ pub(crate) type Row = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 pub(crate) fn view(row: Row) -> TalkView {
@@ -257,6 +277,8 @@ pub(crate) fn view(row: Row) -> TalkView {
         marks,
         initiative,
         name,
+        fate,
+        given,
     ) = row;
     TalkView {
         seq,
@@ -276,6 +298,7 @@ pub(crate) fn view(row: Row) -> TalkView {
             begins: one_line(&begins).into(),
             newest,
         }),
+        fate: fate.map(|fate| Fate::named(&fate, given)),
         about: about.map(|about| read(&about)),
         marks: marks.map_or_else(Vec::new, |marks| read(&marks)),
         initiative: (initiative.zip(name)).map(|(initiative, name)| WishedIn { initiative, name }),
@@ -580,7 +603,8 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query(&format!(
-            "UPDATE {table} SET generation=?1 WHERE space=?2 AND phase=?3
+            "UPDATE {table} SET generation=?1, given=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE space=?2 AND phase=?3
             AND speaker='owner' AND answer IS NULL AND seq<=?4 AND generation IS NOT ?1",
         ))
         .bind(lead.generation)
@@ -595,7 +619,8 @@ impl Store {
             Talk::Thread => 0,
         };
         let all: i64 = sqlx::query_scalar(&format!(
-            "SELECT count(*) FROM {table} WHERE space=? AND phase=? AND seq<=?",
+            "SELECT count(*) FROM {table} WHERE space=? AND phase=? AND seq<=?
+            AND answer IS NOT seq",
         ))
         .bind(&lead.space)
         .bind(&lead.phase)
@@ -606,7 +631,7 @@ impl Store {
             "{lines} WHERE m.space=?1 AND m.phase=?2 AND m.seq<=?4
             AND ((m.speaker='owner' AND m.answer IS NULL)
                 OR m.seq IN (SELECT seq FROM {table} WHERE space=?1 AND phase=?2
-                    AND seq<=?4 AND seq>?5 ORDER BY seq DESC LIMIT ?3))
+                    AND seq<=?4 AND seq>?5 AND answer IS NOT seq ORDER BY seq DESC LIMIT ?3))
             ORDER BY m.seq"
         ))
         .bind(&lead.space)
@@ -655,7 +680,8 @@ impl Store {
         Ok(idle)
     }
 
-    /// The last `limit` messages of a project before one of them, or of all, oldest first.
+    /// The last `limit` messages of a project before one of them, or of all, oldest first. Of all it is
+    /// more if an older one waits.
     pub async fn talk_before(
         &self,
         space: &str,
@@ -686,13 +712,19 @@ impl Store {
         limit: i64,
     ) -> Result<Vec<TalkView>> {
         let (lines, whose) = (talk.lines(), talk.whose());
+        let table = talk.table();
+        // The newest ones reach back to the first that waits, because only they say how things stand.
         let mut rows: Vec<Row> = sqlx::query_as(&format!(
-            "{lines} WHERE m.space=?1 AND {whose} AND m.seq<?3 ORDER BY m.seq DESC LIMIT ?4"
+            "{lines} WHERE m.space=?1 AND {whose} AND m.seq<?3 ORDER BY m.seq DESC
+            LIMIT max(?4, CASE WHEN ?5 THEN (SELECT count(*) FROM {table} m WHERE m.space=?1 AND {whose}
+                AND m.seq>=(SELECT min(m.seq) FROM {table} m WHERE m.space=?1 AND {whose}
+                    AND m.speaker='owner' AND m.answer IS NULL)) ELSE 0 END)"
         ))
         .bind(space)
         .bind(of)
         .bind(before.unwrap_or(i64::MAX))
         .bind(limit.max(0))
+        .bind(before.is_none())
         .fetch_all(&self.0)
         .await?;
         rows.reverse();

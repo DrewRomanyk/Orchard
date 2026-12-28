@@ -230,7 +230,7 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
         outside.place.path("until-over.sh").display()
     );
     outside.place.script("implement", &script);
-    let host = Orchard::start(&outside.place);
+    let (host, hold) = Orchard::start_and_hold_at(&outside.place, "looked at the rest");
     let task = a_task(&host, &outside);
     agree(&host);
     let run = host.start_phase(&task, "Implement");
@@ -324,7 +324,19 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
         waits.contains("Stand-in has 5% of its limit").then_some(())
     });
     assert_eq!(run(&host.task(&task)), 1);
-    host.tap(keeps, &json!({ "was": 10 }));
+    // Enough is left now, and then the owner keeps more while Orchard gets ready.
+    hold.on();
+    fs::write(&left, "50 3600").unwrap();
+    host.tap(keeps, &json!({ "percent": 40, "was": 10 }));
+    hold.until_there();
+    host.tap(keeps, &json!({ "percent": 60, "was": 40 }));
+    hold.go_on();
+    until("held back once more", || {
+        let waits = phase(&host.task(&task), "Implement")["waitsFor"].to_string();
+        waits.contains("and you keep 60%").then_some(())
+    });
+    assert_eq!(run(&host.task(&task)), 1);
+    host.tap(keeps, &json!({ "was": 60 }));
     let done = until("went on", || {
         let now = host.task(&task);
         (phase(&now, "Implement")["result"].is_object()).then_some(now)

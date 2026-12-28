@@ -29,8 +29,8 @@ use crate::{
     data::temporary_around,
     secret::{Deadline, hash},
     types::{
-        Account, AccountKind, KeptAnswer, Models, OfferedModel, PaidByUse, Problem, Refusal,
-        Starts, UsageLimit,
+        Account, AccountKind, Cannot, KeptAnswer, Models, OfferedModel, PaidByUse, Problem,
+        Refusal, Starts, UsageLimit,
     },
 };
 
@@ -151,6 +151,7 @@ type By = (Option<String>, Option<String>);
 #[derive(Clone, Debug)]
 pub struct Read {
     by: By,
+    began: Instant,
     /// Until then a page that is open does not start the tool again.
     counts: Deadline,
     holds_back: Deadline,
@@ -776,6 +777,11 @@ impl Tools {
     /// open a browser to sign in.
     /// `now` is for what the demo says about itself.
     pub fn left(&self, id: &str, now: &str) -> Result<LeftNow, String> {
+        self.left_since(id, now, None)
+    }
+
+    /// The same, but only a reading counts that began after that.
+    fn left_since(&self, id: &str, now: &str, since: Option<Instant>) -> Result<LeftNow, String> {
         if let Some(why) = self.why_not(id) {
             return Err(why);
         }
@@ -788,6 +794,7 @@ impl Tools {
                 let left = left.or_else(|| played_left(scripts)).ok_or_else(silent)?;
                 let last = Read {
                     by: (None, None),
+                    began: Instant::now(),
                     counts: Deadline::after(FRESH),
                     holds_back: Deadline::after(HOLDS_BACK),
                     at: now.into(),
@@ -810,7 +817,9 @@ impl Tools {
         }
         let by = (definite.version.clone(), definite.who.clone());
         let mut left = lock(&tool.left);
-        let last = left.last.clone().filter(|read| read.by == by);
+        let is_new = |read: &Read| since.is_none_or(|since| read.began >= since);
+        let last = left.last.clone();
+        let last = last.filter(|read| read.by == by && is_new(read));
         let counts = last.as_ref().is_some_and(|read| !read.counts.passed());
         let round = left.round;
         let begins = !counts && !left.is_reading && !self.stop.load(Ordering::Relaxed);
@@ -832,7 +841,7 @@ impl Tools {
             return;
         };
         let (counts, read) = (Deadline::after(FRESH), seconds());
-        let holds_back = Deadline::after(HOLDS_BACK);
+        let (began, holds_back) = (Instant::now(), Deadline::after(HOLDS_BACK));
         // A page asks again as soon as it hears that nothing is known, so this has to be an answer too.
         let found = catch_unwind(AssertUnwindSafe(|| adapter.what_is_left(&self.stop)));
         let found = found.unwrap_or_else(|_| {
@@ -846,6 +855,7 @@ impl Tools {
         if left.round == round {
             left.last = Some(Read {
                 by,
+                began,
                 counts,
                 holds_back,
                 at,
@@ -865,20 +875,32 @@ impl Tools {
         }
         // What was read before this run ended can still show something left.
         lock(&tool.left).forget();
-        let read = self.read_now(id, at).ok()??;
+        let read = self.read_now(id, at, None).ok()??;
         read.found.ok()?.resets_after(seconds())
     }
 
     /// Whether this account has more left than the owner keeps, right before a start by itself. An error says
-    /// why nobody knows. Can take a while. Blocks.
+    /// why nobody knows. It is always read anew: no tool says beforehand if somebody else has signed in since
+    /// the last time. Can take a while. Blocks.
     pub fn rest(&self, id: &str, at: &str, keeps: u8) -> Result<RestNow, String> {
         let nobody = || "Its tool gave no answer.".to_owned();
-        let read = self.read_now(id, at)?.ok_or_else(nobody)?;
+        let read = self.read_now(id, at, Some(Instant::now()));
+        let read = read?.ok_or_else(nobody)?;
         Ok(rest_of(
             read.read,
             read.found.map_err(|why| why.text)?,
             keeps,
         ))
+    }
+
+    /// Whether what [`Self::rest`] read still lets a start through, for whatever the owner keeps by now. The
+    /// other questions before a start take time, and so can the owner. Asks nobody.
+    pub fn rest_still_there(&self, id: &str, keeps: u8) -> bool {
+        let is_new = |tool: &Tool| match &tool.how {
+            How::Script { .. } => true,
+            _ => (lock(&tool.left).last.as_ref()).is_some_and(|read| !read.counts.passed()),
+        };
+        self.find(id).is_some_and(is_new) && self.rest_known(id, keeps) == Some(Ok(RestNow::Enough))
     }
 
     /// The same from a reading of the last minutes, for the account that is signed in now. `None` if there is
@@ -907,12 +929,12 @@ impl Tools {
         }
     }
 
-    /// An answer that is no older than a minute, and asks the tool for it if there is none. `None` if it gives
-    /// none in time.
-    fn read_now(&self, id: &str, at: &str) -> Result<Option<Read>, String> {
+    /// An answer that is no older than a minute and began after `since`. Asks the tool for it if there is none.
+    /// `None` if it gives none in time.
+    fn read_now(&self, id: &str, at: &str, since: Option<Instant>) -> Result<Option<Read>, String> {
         let until = Instant::now() + SAYS_WHEN;
         while Instant::now() < until {
-            let left = self.left(id, at)?;
+            let left = self.left_since(id, at, since)?;
             match left.begins {
                 Some(begins) => self.read_left(id, begins, at.into()),
                 None if left.is_reading => std::thread::sleep(Duration::from_millis(200)),
@@ -1040,6 +1062,7 @@ impl Tools {
                 until: limit.until.clone(),
                 guessed: limit.guessed,
             }),
+            cannot: cannot(kind),
             plugin: None,
             confirmed_at: None,
             risk: None,
@@ -1056,6 +1079,23 @@ impl Tools {
             runs_as: (!account.kind.says_who() && self.who(&account.id).is_none())
                 .then(|| runs_as(&account.name)),
         }
+    }
+}
+
+/// Every tool is started once with all that it gets, and nothing can be sent to it after that. What
+/// each of them could do instead stands in decision 008.
+fn cannot(kind: AccountKind) -> Cannot {
+    let steer = match kind {
+        AccountKind::Codex => "The way Orchard runs Codex today, it takes no words while it works.",
+        AccountKind::Claude => {
+            "The way Orchard runs Claude Code today, it takes no words while it works."
+        }
+        AccountKind::Antigravity => "Antigravity takes no words before it has finished.",
+        AccountKind::StandIn => "A stand-in takes no words while it works.",
+    };
+    Cannot {
+        steer: steer.into(),
+        interrupt: "Orchard cannot do this yet. You can stop the agent and then write.".into(),
     }
 }
 
@@ -1327,10 +1367,13 @@ pub enum RestNow {
     Unknown,
 }
 
-/// `read` is when the tool said it, in Unix seconds.
+/// `read` is when the tool said it, in Unix seconds. If one of the limits started again since, the reading says
+/// nothing any more: that one can have been the one that decides.
 fn rest_of(read: i64, found: orchard_runner::WhatIsLeft, keeps: u8) -> RestNow {
     let mut limits = found.limits;
-    limits.retain(|one| !started_again(one, read));
+    if limits.iter().any(|one| started_again(one, read)) {
+        return RestNow::Unknown;
+    }
     let left: Vec<_> = limits.iter().map(|one| one.left).collect();
     match limit::rest(keeps, &left, found.unsure) {
         Rest::Enough => RestNow::Enough,
@@ -1927,12 +1970,16 @@ mod tests {
         assert_eq!(tools.rest_known("codex", 20), None, "it did not say it yet");
         *lock(&tool.left) = Some(Ok(weekly(20)));
         assert_eq!(tools.rest("codex", AT, 20), Ok(RestNow::Enough));
-        // A minute has not gone by, so the tool is not asked again.
+        assert!(tools.rest_still_there("codex", 20));
+        assert!(
+            !tools.rest_still_there("codex", 21),
+            "the owner keeps more by now"
+        );
+        // Somebody else can have signed in since, and no tool says so.
         *lock(&tool.left) = Some(Ok(weekly(19)));
-        assert_eq!(tools.rest("codex", AT, 20), Ok(RestNow::Enough));
         let below = RestNow::Below(weekly(19).limits.remove(0));
-        lock(&tools.known[0].left).last.as_mut().unwrap().counts = Deadline::after(Duration::ZERO);
         assert_eq!(tools.rest("codex", AT, 20), Ok(below), "never an old one");
+        assert!(!tools.rest_still_there("codex", 20));
         let known = || tools.rest_known("codex", 20);
         let change =
             |how: &dyn Fn(&mut Read)| how(lock(&tools.known[0].left).last.as_mut().unwrap());
@@ -1964,15 +2011,20 @@ mod tests {
         change(&|read| read.counts = over());
         assert_eq!(known(), None, "that can have passed");
 
-        // It started again after the reading, so what was left says nothing, and another one decides.
+        // The other questions before a start took longer than a reading counts.
+        *lock(&tool.left) = Some(Ok(weekly(90)));
+        assert_eq!(tools.rest("codex", AT, 20), Ok(RestNow::Enough));
+        assert!(tools.rest_still_there("codex", 20));
+        change(&|read| read.counts = over());
+        assert!(!tools.rest_still_there("codex", 20));
+
+        // One of them started again after the reading, and it can have been the one with the least left.
         let now = seconds();
         let mut two = weekly(90);
         two.limits.extend(weekly(3).limits);
         two.limits[1].resets = Some(now - 10);
-        assert_eq!(rest_of(now - 30, two.clone(), 20), RestNow::Enough);
-        assert_ne!(rest_of(now - 5, two.clone(), 20), RestNow::Enough);
-        two.limits.remove(0);
-        assert_eq!(rest_of(now - 30, two, 20), RestNow::Unknown);
+        assert_eq!(rest_of(now - 30, two.clone(), 20), RestNow::Unknown);
+        assert!(matches!(rest_of(now - 5, two, 20), RestNow::Below(_)));
     }
 
     #[test]

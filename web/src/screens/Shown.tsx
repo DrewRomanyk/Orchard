@@ -1,4 +1,4 @@
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Check as Checked, Phase, Project, RunChecks, SeenCheck, StopCheck as Stop, Task } from "../api/types.ts";
 import { cn } from "cn";
@@ -15,7 +15,9 @@ import { useChange, useRead } from "../ui/use.ts";
 import { checkWord, isRunning, list, short } from "../ui/words.ts";
 import { OlderChecks } from "./OlderChecks.tsx";
 import { Files } from "./Files.tsx";
-import { Conversation } from "../talk/Conversation.tsx";
+import { Conversation, type Line } from "../talk/Conversation.tsx";
+import type { Rewords } from "../talk/Own.tsx";
+import { approved } from "./facts.ts";
 import { useAccounts } from "./Limit.tsx";
 import { TalkOf } from "./TaskWork.tsx";
 
@@ -238,11 +240,20 @@ function RunAgain({ phase, commit, checks, busy }: { phase: Phase; commit: strin
 export const OWN_LOGINS = "It could use your own logins, so Orchard cannot know all that it did.";
 
 /** `named`: the field below says already who its last worker is. */
-export function PhaseLog({ phase, named }: { phase: Phase; named: boolean }): ReactNode {
+/** Where the owner changes a note to this phase. */
+export const notesOf = (phase: Phase, task: Task): Rewords => ({ path: `${paths.phase(phase.id)}/notes/change`, shows: paths.read.task(task.id), over: phase.status === "done", design: approved(task) });
+
+/** The owner's notes to this phase, as their messages in its conversation. */
+const notesTo = (phase: Phase): Line[] => [...phase.takenUp, ...phase.waiting]
+  .flatMap(({ id, first, text, at, fate, outdated }): Line[] => (fate ? [{ n: 0, id, ...(first !== undefined && { first }), ...(outdated && { outdated }), from: "owner", by: "", at, text, fate, state: fate.state === "read" ? "answered" : fate.state === "got" ? "with_lead" : "waits" }] : []))
+  .sort((a, b) => a.at.localeCompare(b.at));
+
+export function PhaseLog({ phase, task, named }: { phase: Phase; task: Task; named: boolean }): ReactNode {
+  const notes = useMemo(() => notesTo(phase), [phase]);
   return (
     <>
       {phase.run?.ownLogins && <p className="text-sm text-muted-foreground">{OWN_LOGINS}</p>}
-      <Conversation to={{ is: "worker", log: paths.read.log(phase.id), atWork: isRunning(phase), run: phase.run, before: phase.history, namedElsewhere: named ? phase.run?.generation : undefined }} accounts={useAccounts().value} fromTop />
+      <Conversation to={{ is: "worker", log: paths.read.log(phase.id), atWork: isRunning(phase), run: phase.run, before: phase.history, namedElsewhere: named ? phase.run?.generation : undefined, rewords: notesOf(phase, task) }} talk={notes} accounts={useAccounts().value} fromTop />
     </>
   );
 }
