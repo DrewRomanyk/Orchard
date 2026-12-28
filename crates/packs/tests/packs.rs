@@ -8,7 +8,7 @@ use std::{
 
 use orchard_core::document::untouched;
 use orchard_packs::{
-    Pack, Part, RunnerPlugin, Snapshot, load_bundle, load_bundles, load_packs, load_places,
+    Pack, Part, RunnerPlugin, Snapshot, Step, load_bundle, load_bundles, load_packs, load_places,
     load_runners,
 };
 use serde_json::{Value, json};
@@ -85,7 +85,7 @@ fn the_packs_in_this_repository_load() {
         ]
     );
     let council = engineering.snapshot("engineering/council-review").unwrap();
-    for phase in council.workflow.phases {
+    for phase in council.workflow.steps {
         assert!(phase.read_only, "{}", phase.name);
         // The council skill tells its reader to organize reviewers, so no reviewer gets it.
         let organizes = phase.skills.iter().any(|skill| skill == "council");
@@ -97,7 +97,7 @@ fn the_packs_in_this_repository_load() {
         assert_eq!(phase.earlier_results, expected, "{}", phase.name);
     }
     let decide = engineering.snapshot("engineering/decide-a-design").unwrap();
-    for phase in decide.workflow.phases {
+    for phase in decide.workflow.steps {
         let last = phase.name == "Recommend";
         assert_eq!(phase.read_only, !last, "{}", phase.name);
         // The design skill tells its reader to recommend one option, which is for the last phase.
@@ -373,6 +373,140 @@ fn a_phase_can_only_wait_for_results_that_come_before_it() {
 }
 
 #[test]
+fn a_phase_says_which_steps_its_agent_does() {
+    let step = |name: &str, more: Value| {
+        let mut step = json!({"name": name, "purpose": "Do it.", "readOnly": true, "skills": [],
+            "proof": "It is done."});
+        let more = more.as_object().unwrap().clone();
+        step.as_object_mut().unwrap().extend(more);
+        step
+    };
+    let write = || step("Write", json!({"readOnly": false}));
+    let plain = |name: &str| step(name, json!({}));
+    let own = |name| step(name, json!({"ownAgent": true}));
+    let review = |name| step(name, json!({"review": true}));
+    let only = |name, wanted: &[&str]| step(name, json!({"earlierResults": wanted}));
+    let phase = |name: &str, steps: Vec<Value>| json!({"name": name, "steps": steps});
+
+    for (phases, expected) in [
+        (json!([phase("A", vec![write()]), plain("B")]), "mixes"),
+        (json!([phase("A", vec![])]), "phase 1 has no steps"),
+        (
+            json!([phase("A", vec![write()]), phase("a", vec![plain("B")])]),
+            "phases lists 'a' twice",
+        ),
+        (
+            json!([phase("A", vec![write()]), phase("B", vec![plain("write")])]),
+            "steps of all phases lists 'write' twice",
+        ),
+        (
+            json!([
+                phase("A", (0..7).map(|n| plain(&format!("a{n}"))).collect()),
+                phase("B", (0..6).map(|n| plain(&format!("b{n}"))).collect())
+            ]),
+            "more than 12",
+        ),
+        (json!([phase(" A", vec![write()])]), "name of phase 1"),
+        (
+            json!([phase(
+                "A",
+                vec![write(), step("B", json!({"skills": ["absent"]}))]
+            )]),
+            "skills of step 2 of phase 1",
+        ),
+        (
+            json!([phase("A", vec![own("B")])]),
+            "begins with a step that has ownAgent",
+        ),
+        (
+            json!([
+                phase("A", vec![write()]),
+                phase("B", vec![review("C"), plain("D")])
+            ]),
+            "begins with a review",
+        ),
+        // It did the work itself, or was told of it, so this would hide nothing.
+        (
+            json!([phase("A", vec![write(), only("B", &[])])]),
+            "knows already",
+        ),
+        (
+            json!([
+                phase("A", vec![write(), plain("B")]),
+                phase("C", vec![only("D", &["B"]), own("E"), only("F", &["D"])])
+            ]),
+            "earlierResults of step 3 of phase 2 leaves out",
+        ),
+    ] {
+        let why = refusal(expected, |pack| {
+            change(pack, RECIPE, &json!({"phases": phases}));
+        });
+        assert!(why.contains(expected), "{expected}: {why}");
+    }
+
+    let folder = example();
+    let pack = folder.path().join("pack");
+    let phases = json!([
+        phase(
+            "Build",
+            vec![write(), own("Verify"), review("Review"), plain("Sum up")]
+        ),
+        phase(
+            "Look",
+            vec![
+                only("Look alone", &[]),
+                only("Compare", &["Look alone", "Review"])
+            ]
+        ),
+        phase("Check", vec![review("Check")]),
+    ]);
+    change(&pack, RECIPE, &json!({"phases": phases}));
+    let snapshot = Pack::load(&pack)
+        .unwrap()
+        .snapshot("example/describe-a-release")
+        .unwrap();
+    let done_by: Vec<_> = (snapshot.workflow.steps.iter())
+        .map(|step| {
+            (
+                &*step.name,
+                step.phase.as_deref().unwrap(),
+                step.shares_agent(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        done_by,
+        [
+            ("Write", "Build", true),
+            ("Verify", "Build", false),
+            ("Review", "Build", false),
+            ("Sum up", "Build", true),
+            ("Look alone", "Look", true),
+            ("Compare", "Look", true),
+            ("Check", "Check", false),
+        ]
+    );
+    let saved = serde_json::to_value(&snapshot).unwrap();
+    assert_eq!(saved["workflow"]["phases"][1]["phase"], "Build");
+    assert_eq!(saved["workflow"]["phases"][1]["ownAgent"], true);
+    assert_eq!(saved["workflow"]["phases"][0].get("ownAgent"), None);
+    assert_eq!(serde_json::from_value::<Snapshot>(saved).unwrap(), snapshot);
+}
+
+/// What an owner confirmed counts for exactly this text, and tasks from before keep it.
+#[test]
+fn a_flat_list_is_kept_as_it_always_was() {
+    let folder = example();
+    let pack = Pack::load(&folder.path().join("pack")).unwrap();
+    let snapshot = pack.snapshot("example/describe-a-release").unwrap();
+    assert!(!snapshot.workflow.steps.iter().any(Step::shares_agent));
+    let kept = serde_json::to_string(&snapshot).unwrap();
+    let phases = &kept[kept.find("\"phases\":").unwrap()..kept.find("]},\"skills\":[{").unwrap()];
+    let before = r#""phases":[{"name":"Write","purpose":"Write CHANGELOG.md for the release named in the design. Change no other file.","readOnly":false,"skills":["write-changelog"],"proof":"Every entry names the commit it describes, and every commit in the range is listed as described or as left out.","accept":{"decides":"lead_when_sure","needs":["checks_passed"]}},{"name":"Read as a stranger","purpose":"Read only CHANGELOG.md, as someone who has the last release. Say what you would do before installing. Change nothing.","readOnly":true,"skills":[],"proof":"Each step such a reader would take, with the entry it comes from, and each question the notes leave open.","earlierResults":[],"review":true,"accept":{"decides":"lead_when_sure","needs":["checks_passed","independent_review"]}}"#;
+    assert_eq!(phases, before);
+}
+
+#[test]
 fn a_workflow_can_suggest_who_decides() {
     let phase = |name: &str, read_only: bool, more: Value| {
         let mut phase = json!({"name": name, "purpose": "Do it.", "readOnly": read_only,
@@ -613,7 +747,7 @@ fn a_running_task_keeps_the_text_it_started_with() {
 
     let restored: Snapshot = serde_json::from_str(&saved).unwrap();
     assert_eq!(restored, before);
-    assert_eq!(restored.workflow.phases[0].name, "Write");
+    assert_eq!(restored.workflow.steps[0].name, "Write");
     assert!(restored.skills[0].text.contains("Read the changes"));
 }
 
@@ -674,7 +808,7 @@ fn a_bundle_brings_its_packs_and_names_what_does_nothing_yet() {
         panic!("expected one pack");
     };
     let own = pack.snapshot("example-tools-incidents/look-back").unwrap();
-    assert_eq!(own.workflow.phases.len(), 3);
+    assert_eq!(own.workflow.steps.len(), 3);
     assert!(own.skills[0].text.contains("in UTC"));
     let later: Vec<_> = (bundle.later.iter())
         .map(|later| (later.part, &*later.name))

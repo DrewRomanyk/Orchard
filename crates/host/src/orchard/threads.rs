@@ -2,7 +2,8 @@
 
 use orchard_core::handoff::Blocked;
 use orchard_store::{
-    self as store, LeadStatus as Status, OwnWords, TalkShown, TalkView, ThreadView, Worker,
+    self as store, Away, LeadStatus as Status, OwnWords, TalkShown, TalkView, ThreadPlace as Place,
+    ThreadView, Worker,
 };
 
 use super::{
@@ -12,7 +13,7 @@ use super::{
     owner::{Did, did, fits, needs_words, outdated, tap},
     projects::{real_folder, same_repository},
     runner,
-    runs::Why,
+    runs::{Why, now},
     show,
 };
 use crate::{
@@ -40,7 +41,8 @@ fn about_a_thread(refusal: Refusal) -> Refusal {
 impl Orchard {
     pub(super) async fn all_threads(&self) -> Reply<Vec<Thread>> {
         let threads = self.store.threads(SPACE).await?;
-        Ok(threads.iter().map(shown).collect())
+        let now = now();
+        Ok(threads.iter().map(|view| shown(view, now)).collect())
     }
 
     pub(super) async fn thread_view(&self, thread: &str) -> Reply<ThreadView> {
@@ -49,7 +51,7 @@ impl Orchard {
     }
 
     pub(super) async fn show_thread(&self, thread: &str) -> Reply<Thread> {
-        Ok(shown(&self.thread_view(thread).await?))
+        Ok(shown(&self.thread_view(thread).await?, now()))
     }
 
     pub(super) async fn talk_in(&self, thread: &str, part: LogPart) -> Reply<Vec<ThreadMessage>> {
@@ -242,12 +244,38 @@ impl Orchard {
 
     pub(super) async fn put_there(&self, owner: &str, thread: &str, put: PutAway) -> Reply<Thread> {
         let tap = tap(owner, &put.request_id);
-        did(self
-            .store
-            .put_away(tap, thread, put.newest, put.away)
-            .await?)?;
+        let away = match (put.away, put.until) {
+            (true, None) => Some(Away::Settled),
+            (true, Some(until)) => Some(Away::Snoozed(until)),
+            (false, None) => None,
+            (false, Some(_)) => {
+                let why = "A thread that comes back now needs no time for that.";
+                return Err(Refusal::new(Problem::Invalid, why));
+            }
+        };
+        // One that arrives again was in time once.
+        if let Some(until) = put.until
+            && !self.store.was_made(tap).await?
+        {
+            can_wait_until(until, now())?;
+        }
+        let shown = TalkShown {
+            generation: put.generation,
+            working: put.working,
+            newest: put.newest,
+        };
+        did(self.store.put_away(tap, thread, shown, away).await?)?;
         self.changed();
         self.show_thread(thread).await
+    }
+
+    /// A thread is back from its moment on, also if this comes later, as after a night without Orchard.
+    pub(super) async fn wake_snoozed(&self) {
+        match self.store.wake_threads(SPACE, now()).await {
+            Ok(false) => {}
+            Ok(true) => self.changed(),
+            Err(error) => eprintln!("A snooze could not be ended: {error}"),
+        }
     }
 
     /// Whether the tool can work and has what the owner chose. This can take a while, so it comes
@@ -330,7 +358,19 @@ fn that_fit(lines: Vec<TalkView>, most: usize) -> (Vec<TalkView>, i64) {
     (kept.map(|(_, line)| line).collect(), left_out)
 }
 
-fn shown(view: &ThreadView) -> Thread {
+/// Such a moment is not over and not so far that the thread is as good as lost.
+fn can_wait_until(until: i64, now: i64) -> Reply<()> {
+    const YEAR: i64 = 366 * 24 * 60 * 60 * 1000;
+    let why = match until {
+        _ if until <= now => "This time is over already. Choose a later one.",
+        _ if until > now + YEAR => "That is more than a year from now. Choose an earlier time.",
+        _ => return Ok(()),
+    };
+    Err(Refusal::new(Problem::Invalid, why))
+}
+
+fn shown(view: &ThreadView, now: i64) -> Thread {
+    let place = view.place(now);
     Thread {
         id: view.id.clone(),
         begins: view.begins.clone(),
@@ -341,8 +381,18 @@ fn shown(view: &ThreadView) -> Thread {
             Status::Working => LeadStatus::Working,
             Status::Stopped => LeadStatus::Stopped,
         },
-        waits: view.waits.clone().filter(|_| needs_a_tap(view)),
-        away: view.away.clone(),
+        waits: view.waits.clone().filter(|_| needs_a_tap(view, now)),
+        place: match place {
+            Place::Yours => ThreadPlace::Yours,
+            Place::Working => ThreadPlace::Working,
+            Place::Snoozed(_) => ThreadPlace::Snoozed,
+            Place::Settled => ThreadPlace::Settled,
+        },
+        until: match place {
+            Place::Snoozed(until) => Some(show::moment(until)),
+            _ => None,
+        },
+        back: view.back.map(show::moment),
         is_ending: view.is_ending,
         unread: view.unread,
         run: show::run(&view.run),
@@ -367,10 +417,9 @@ fn shown(view: &ThreadView) -> Thread {
 }
 
 /// Nothing starts by itself in a thread. While something of the last run is left, a tap would be
-/// refused, so it waits a moment longer. One that the owner put away asks for nothing.
-pub(super) fn needs_a_tap(view: &ThreadView) -> bool {
-    let at_rest = view.status != Status::Working && !view.is_ending;
-    view.waits.is_some() && view.away.is_none() && at_rest
+/// refused, so it waits a moment longer. One that is snoozed or settled asks for nothing.
+pub(super) fn needs_a_tap(view: &ThreadView, now: i64) -> bool {
+    view.waits.is_some() && !view.is_ending && view.place(now) == Place::Yours
 }
 
 fn read_at(at: &store::ReadAt) -> ReadAt {
@@ -481,22 +530,39 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
         },
         reads: None,
         away: None,
+        back: None,
         became: vec![],
         handed_to: vec![],
     };
-    assert!(needs_a_tap(&view(true, Status::Stopped, false)));
-    assert!(needs_a_tap(&view(true, Status::Idle, false)));
-    assert!(!needs_a_tap(&view(false, Status::Stopped, false)));
-    assert!(!needs_a_tap(&view(true, Status::Working, false)));
+    assert!(needs_a_tap(&view(true, Status::Stopped, false), 7));
+    assert!(needs_a_tap(&view(true, Status::Idle, false), 7));
+    assert!(!needs_a_tap(&view(false, Status::Stopped, false), 7));
+    assert!(!needs_a_tap(&view(true, Status::Working, false), 7));
     assert!(
-        !needs_a_tap(&view(true, Status::Stopped, true)),
+        !needs_a_tap(&view(true, Status::Stopped, true), 7),
         "it would be refused"
     );
-    let away = ThreadView {
-        away: Some(String::new()),
+    let away = |away| ThreadView {
+        away: Some(away),
         ..view(true, Status::Stopped, false)
     };
-    assert!(!needs_a_tap(&away), "the owner put it away");
+    assert!(!needs_a_tap(&away(Away::Settled), 7));
+    assert!(!needs_a_tap(&away(Away::Snoozed(8)), 7));
+    assert!(needs_a_tap(&away(Away::Snoozed(7)), 7), "its time has come");
+}
+
+#[test]
+fn a_snooze_ends_in_time_and_within_a_year() {
+    let day = 24 * 60 * 60 * 1000;
+    for (until, may) in [
+        (9, false),
+        (10, false),
+        (11, true),
+        (366 * day, true),
+        (367 * day, false),
+    ] {
+        assert_eq!(can_wait_until(until, 10).is_ok(), may, "{until}");
+    }
 }
 
 #[test]
@@ -510,6 +576,7 @@ fn an_agent_gets_the_newest_messages_that_fit_and_every_one_that_waits() {
         read: None,
         thread: None,
         fate: None,
+        initiative: None,
     };
     let (answered, waits) = (
         Some(store::TalkState::Answered),

@@ -2177,6 +2177,8 @@ export type LeadMessage = {
   fate?: Fate,
   /** Only for the owner's: the thread that they handed over with it. */
   thread?: WithThread,
+  /** Only for the owner's: where they want what they ask for. */
+  initiative?: WishedIn,
 };
 
 /** Who has a result that the owner lets the Lead accept. The owner may decide it in any case. */
@@ -2501,6 +2503,8 @@ export type NewTask = {
    * Not together with a draft.
    */
   thread?: string,
+  /** An open one of the project, to which it then belongs. */
+  initiative?: string,
 };
 
 export type NewWait = {
@@ -2793,6 +2797,17 @@ export type Phase = {
   /** Set while a new worker cannot start, in plain words. */
   handoffBlocked?: string,
   waitsFor?: PhaseWait,
+  /** See [`WorkflowPhase`]. Steps that follow each other with one name are one phase of the task. */
+  partOf?: string,
+  sharesAgent?: boolean,
+  /**
+   * The run whose agent goes on here, with the model that it had, unless the owner chooses another
+   * account or model. Its tool can still refuse, and then a new one takes over. Also there while the
+   * step has to wait for the one before. Absent once it is done, and if it is known that a new one begins.
+   * Some reasons show only at the start, such as a conversation that is too long, or another person
+   * signed in since.
+   */
+  sameAgent?: RunOfTask,
 };
 
 export type PhaseLine = {
@@ -3254,12 +3269,26 @@ export type PullRequest = {
   conflicts?: Array<string>,
 };
 
-/** The owner puts a thread away, or takes it back. It starts, stops and deletes nothing. */
+/**
+ * The owner settles a thread, snoozes it or takes it back. It starts, stops and deletes nothing, and
+ * nothing starts once the time is over.
+ */
 export type PutAway = {
   requestId: string,
   away: boolean,
-  /** `Thread.newest` on screen. A later message brings a thread back by itself. */
+  /**
+   * Only with `away`: it comes back then, in milliseconds since 1970. That is at most a year from
+   * now. Without it the thread is settled.
+   */
+  until?: number,
+  /**
+   * What was on screen: `Thread.newest`, the generation of its newest run, and whether that was at
+   * work. A run can end without a message, so the last message alone does not say it. A later
+   * message brings a thread back by itself.
+   */
   newest: number,
+  generation: number,
+  working: boolean,
 };
 
 /** Takes one off the page that is out of date. It decides nothing. */
@@ -3610,6 +3639,14 @@ export type RunChecks = {
   /** The newest save, and what every required check said about it. */
   commit: string,
   checks: Array<SeenCheck>,
+};
+
+/** A run of any step of the same task. */
+export type RunOfTask = {
+  phaseId: string,
+  generation: number,
+  /** The model that this agent keeps, also if another one stepped in. Absent if nobody knows it. */
+  model?: string,
 };
 
 /** Two tasks can have the same commit. Then it counts for both, and this names the first. */
@@ -4551,6 +4588,7 @@ export type Thread = {
   at: string,
   /** `stopped` says that the last run did not end normally, also if the owner stopped it. */
   status: LeadStatus,
+  place: ThreadPlace,
   /**
    * Orchard still cleans up after the last run, so no other one can start yet. That takes a
    * moment. If it takes long, the log says why.
@@ -4573,11 +4611,20 @@ export type Thread = {
   /**
    * A message of the owner has no answer, no agent is at work and nothing of the last run is
    * left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
-   * for it. This is when the owner wrote the oldest of them. Absent while it is away.
+   * for it. This is when the owner wrote the oldest of them. Absent while it is
+   * snoozed or settled.
    */
   waits?: string,
-  /** When the owner put it away. The next message in it brings it back. */
-  away?: string,
+  /**
+   * When it comes back by itself, only while it is snoozed. The next message in it brings it back
+   * before that.
+   */
+  until?: string,
+  /**
+   * The time until which it was snoozed, once that came. Absent again as soon as a page showed it,
+   * see `POST /api/threads/:id/seen`.
+   */
+  back?: string,
   /** The folder that it reads for good. Absent if it reads none. */
   reads?: FolderRead,
 };
@@ -4596,6 +4643,16 @@ export type ThreadMessage = {
   /** Only for an agent's, in a thread that reads a folder: what it had of it. */
   read?: ReadAt,
 };
+
+/**
+ * Whose turn it is in a thread, and its place in a list.
+ * - `yours`: the agent answered, asks something or failed, and the owner put it away neither for a
+ * while nor for good.
+ * - `working`: an agent is at work.
+ * - `snoozed`: away until `Thread.until`.
+ * - `settled`: away until the owner takes it back.
+ */
+export type ThreadPlace = "yours" | "working" | "snoozed" | "settled";
 
 export type ThrowAwayDraft = {
   requestId: string,
@@ -4912,6 +4969,11 @@ export type WishToSend = {
   problem?: string,
 };
 
+export type WishedIn = {
+  initiativeId: string,
+  name: string,
+};
+
 export type With = "lead" | "owner";
 
 /**
@@ -4985,6 +5047,16 @@ export type WorkflowPhase = {
   proof: string,
   readOnly: boolean,
   skills: Array<string>,
+  /**
+   * The name of the phase that it belongs to. What is called a phase here is a step of it. Absent if
+   * the workflow is a flat list.
+   */
+  partOf?: string,
+  /**
+   * Present if the agent of that phase does it, in one conversation with the other steps there that
+   * have this. Any other step has an agent of its own.
+   */
+  sharesAgent?: boolean,
   /** Present if it is the independent review, which ends with a word. */
   review?: boolean,
   /**
@@ -5041,6 +5113,8 @@ export type WriteToLead = {
   text?: string,
   /** Hands over a thread with the text, which it then needs. The text is the wish. */
   thread?: UpTo,
+  /** With a text: the open initiative of the project in which the owner wants it. */
+  initiative?: string,
   /** The Lead's account, which this may start. */
   accountId: string,
   /** `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts. */
@@ -5165,7 +5239,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Kinds: { refused: "Refused", attached: "Kind" },
   LatestStep: { kind: "LogKind" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
-  LeadMessage: { from: "With", state: "TalkState", fate: "Fate", thread: "WithThread" },
+  LeadMessage: { from: "With", state: "TalkState", fate: "Fate", thread: "WithThread", initiative: "WishedIn" },
   LeadOffer: { with: "With" },
   LeadShown: { asks: "Asks" },
   LeadStatus: ["idle", "working", "stopped"],
@@ -5195,7 +5269,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PartKind: ["extension", "kind", "connector", "runner"],
   PauseProject: { stops: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
-  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait" },
+  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
@@ -5282,8 +5356,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TaskStage: ["open", "on_its_way", "done", "dropped"],
   TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TheirFile: { was: "FileWas", holds: "FileHolds" },
-  Thread: { status: "LeadStatus", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },
+  Thread: { status: "LeadStatus", place: "ThreadPlace", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },
   ThreadMessage: { from: "Speaker", state: "TalkState", fate: "Fate", read: "ReadAt" },
+  ThreadPlace: ["yours", "working", "snoozed", "settled"],
   Tone: ["good", "warn", "bad"],
   ToolAnswer: { account: "Account" },
   Trial: { check: "CheckCommand", state: "CheckState" },

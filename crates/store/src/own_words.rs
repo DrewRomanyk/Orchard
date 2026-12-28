@@ -205,11 +205,13 @@ async fn reword(
                 .execute(&mut *tx)
                 .await?;
             if talk == Talk::Lead {
-                // The thread that came with it was not handed over then.
-                sqlx::query("DELETE FROM thread_handovers WHERE message=?")
-                    .bind(message)
-                    .execute(tx)
-                    .await?;
+                // What came with it was not handed over then, nor wished for.
+                for with in [
+                    "DELETE FROM thread_handovers WHERE message=?",
+                    "DELETE FROM wished_in WHERE message=?",
+                ] {
+                    sqlx::query(with).bind(message).execute(&mut *tx).await?;
+                }
             }
         }
     }

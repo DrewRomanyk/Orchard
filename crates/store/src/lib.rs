@@ -69,7 +69,7 @@ pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsVi
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
-pub use conversations::{Conversation, Now, WhoGoesOn};
+pub use conversations::{Conversation, Known, Now, SameAgent, WhoGoesOn};
 pub use copy::{
     NotStopped, copy_data, data_number, end_what_was_allowed, not_stopped, now_on_the_clock,
     on_the_clock,
@@ -115,13 +115,13 @@ pub use sendings::{
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{
-    Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView, ThreadForLead, UpTo, WithThread,
-    Word,
+    Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView, ThreadForLead, UpTo, WishedIn,
+    WithThread, Word,
 };
 pub use tasks::{Approve, Began, NewPhase, NewTask, Published};
 pub use threads::{
-    Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, HandedTo, NewFolder,
-    ReadAt, ThreadView,
+    Away, Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, HandedTo,
+    NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
 };
 pub use tries::{TriesView, TryView};
 pub use waits::{Impossible, NewWait, Plan, Planned};
@@ -189,7 +189,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 58;
+pub const VERSION: i64 = 61;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -587,6 +587,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1))",
         ),
         ("artifacts", "place", "TEXT"),
+        ("threads_away", "until", "INTEGER"),
+        (
+            "threads_away",
+            "back",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (back IN (0, 1))",
+        ),
         ("artifacts", "place_before", "TEXT"),
         (
             "sendings",
@@ -655,6 +661,20 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "conversations",
             "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(conversations))",
         ),
+        ("runs", "conversation_in", "TEXT CHECK (conversation_in IS NULL OR (conversation_in <> phase AND conversation IS NOT NULL AND conversation > 0))"),
+        (
+            "runs",
+            "read_step",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (read_step IN (0, 1))",
+        ),
+        // A task from before keeps an agent for each of its steps.
+        ("phases", "part_of", "TEXT"),
+        (
+            "phases",
+            "shares_agent",
+            "INTEGER NOT NULL DEFAULT 0
+                CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
+        ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
@@ -673,6 +693,16 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             }
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
+            }
+            if (table, column) == ("threads_away", "until") {
+                // A run that began after that can have failed without a word, and nobody would see it.
+                tx.execute(
+                    "DELETE FROM threads_away WHERE EXISTS (SELECT 1 FROM threads t
+                        JOIN runs r ON r.space=t.space AND r.phase=t.phase
+                        WHERE t.space=threads_away.space AND t.id=threads_away.id
+                        AND r.started_at>threads_away.at)",
+                )
+                .await?;
             }
         }
     }

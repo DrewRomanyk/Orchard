@@ -121,6 +121,8 @@ impl Trial {
             proof: "",
             read_only: review,
             review,
+            part_of: None,
+            shares_agent: false,
             skills: &[],
         };
         let task = NewTask {
@@ -131,6 +133,7 @@ impl Trial {
             workflow: "feature",
             snapshot: "{}",
             phases: &[phase("Build", false), phase("Review", true)],
+            initiative: None,
         };
         let task = done(self.desk.store.create_task(tap(), task, None).await?);
         let shown = Approve {
@@ -746,6 +749,57 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
     trial.lead_on(Some("codex"), None).await?;
     trial.built().await?;
     assert_eq!(offers().await?, [], "it does not come back");
+    Ok(())
+}
+
+/// The next step of a phase goes on with the agent that has the Lead's answer, or with one that is told it.
+#[tokio::test]
+async fn an_answer_of_the_lead_counts_in_every_step_of_that_agent() -> Result<()> {
+    let accept = Verdict::Accept {
+        despite_checks: false,
+    };
+    let unclear = "No independent review of this commit said that it is clear.";
+    let own = "The Lead answered a question of this phase, so it would accept its own reading.";
+    for (shares, asks, opened_again) in [
+        (true, true, false),
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+    ] {
+        let trial = Trial::open().await?;
+        let task = trial.task(DESIGN).await?;
+        sqlx::query(
+            "UPDATE phases SET review=0, read_only=0, part_of='Build', shares_agent=? WHERE task=?",
+        )
+        .bind(shares)
+        .bind(&task)
+        .execute(&trial.desk.raw)
+        .await?;
+        let mut worker = trial.start(&task, 0).await?;
+        if asks {
+            trial.asked(&worker).await?;
+            worker = trial.again(&task, 0).await?;
+        }
+        if opened_again {
+            // Whatever undid the step does not take the answer out of the conversation.
+            sqlx::query("UPDATE phases SET redo_after=1 WHERE id=?")
+                .bind(&worker.phase)
+                .execute(&trial.desk.raw)
+                .await?;
+        }
+        let result = trial.end(&worker, &task, &[], Word::Clear).await?;
+        trial.check(CheckState::Pass).await?;
+        done(trial.decide(&result, &task, accept).await?);
+        let worker = trial.start(&task, 1).await?;
+        let result = trial.end(&worker, &task, &[], Word::Clear).await?;
+        trial.check(CheckState::Pass).await?;
+        assert!(!trial.offer(&result, &nothing()).await?);
+        let why = match shares && asks {
+            true => format!("{unclear} {own}"),
+            false => unclear.into(),
+        };
+        assert_eq!(trial.view(&result).await?.because, why, "{shares} {asks}");
+    }
     Ok(())
 }
 

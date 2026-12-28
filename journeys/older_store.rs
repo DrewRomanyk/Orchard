@@ -92,6 +92,8 @@ impl Host {
             proof: "",
             read_only: false,
             review: false,
+            part_of: None,
+            shares_agent: false,
             skills: &[],
         };
         let task = NewTask {
@@ -102,6 +104,7 @@ impl Host {
             workflow: "one",
             snapshot: "{}",
             phases: &[only],
+            initiative: None,
         };
         let task = done(self.create_task(tap(3), task, None).await?);
         let approve = Approve {

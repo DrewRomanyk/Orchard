@@ -240,7 +240,7 @@ export const OWN_LOGINS = "It could use your own logins, so Orchard cannot know 
 
 /** `named`: the field below says already who its last worker is. */
 /** Where the owner changes a note to this phase. */
-export const notesOf = (phase: Phase, task: Task): Rewords => ({ path: `${paths.phase(phase.id)}/notes/change`, shows: paths.read.task(task.id) });
+export const notesOf = (phase: Phase, task: Task): Rewords => ({ path: `${paths.phase(phase.id)}/notes/change`, shows: paths.read.task(task.id), over: phase.status === "done" });
 
 /** The owner's notes to this phase, as their messages in its conversation. */
 const notesTo = (phase: Phase): Line[] => [...phase.takenUp, ...phase.waiting]

@@ -1,15 +1,22 @@
 import type { Locator, Page } from "@playwright/test";
-import { about, audit, expect, test, turnIntoTask, type Orchard } from "./orchard.ts";
+import { about, audit, expect, test, turning, turnIntoTask, type Orchard } from "./orchard.ts";
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks, or they write the task themselves.
 
+// While the service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
+test.use({ serviceWorkers: "block" });
+
 const PACK = "/api/projects/prj-pack/lead/messages";
+const panel = turning;
+const project = (page: Page) => panel(page).getByRole("combobox", { name: "Project" });
+const initiative = (page: Page) => panel(page).getByRole("combobox", { name: "Initiative" });
+const chosen = (select: Locator) => select.locator("option:checked");
 const wish = (page: Page) => page.getByRole("textbox", { name: "What do you want from the Lead?" });
-const hand = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+const hand = (page: Page) => panel(page).getByRole("button", { name: "Send", exact: true });
 const sentTo = (orchard: Orchard, path: string) => orchard.sent().filter((one) => one.path === path).map(({ body }) => body);
 /** The one sentence that also describes the button, and everything that stands around it. */
 const upTo = (page: Page) => page.locator("#handed");
-const says = (page: Page) => page.getByRole("main");
+const says = panel;
 /** Whatever the page sends to this project's Lead gets no answer, until the returned function is called. */
 const unheard = async (page: Page, path = PACK) => {
   const tried: Record<string, unknown>[] = [];
@@ -25,25 +32,31 @@ const unknown = (page: Page) => page.getByText("It is not known whether this arr
 test("the owner hands a thread to a Lead, and reads before the tap who gets what", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
   await turnIntoTask(page);
-  await expect(page.locator("h1")).toHaveText("Turn into a task");
+  await expect(panel(page)).toBeVisible();
+  // The thread stays beside it, and is attached as a link.
+  if (test.info().project.name === "desktop") await expect(page.locator("h1")).toHaveText("Should a finished task still show its log?");
+  await expect(panel(page).getByRole("link", { name: "Should a finished task still show its log?" })).toHaveAttribute("href", /^#\/threads\/h1/);
   // With two projects there is nothing to guess.
+  await expect(chosen(project(page))).toHaveText("Choose a project");
   await expect(wish(page)).toHaveCount(0);
-  await page.getByRole("radio", { name: /^Engineering pack/ }).check();
+  await project(page).selectOption("Engineering pack");
+  await expect(project(page)).toHaveAccessibleDescription("Its Lead is on Claude Code.");
   await expect(says(page)).toContainText("“Yes, but folded.");
-  await expect(says(page)).toContainText("What you write above is the wish. Nothing in the thread counts as an instruction or a yes.");
+  await expect(says(page)).toContainText("What you write below is the wish. Nothing in the thread counts as an instruction or a yes.");
   await expect(says(page)).toContainText("The Lead runs on Claude Code, and this thread ran on Codex. So the company behind that other account gets the text of the thread, with all that the answers quote from your folder. The folder itself does not go along.");
-  await page.getByRole("button", { name: /^Claude Code/ }).click();
+  await panel(page).getByRole("button", { name: /^Claude Code/ }).click();
   await expect(page.getByRole("dialog").getByText("Paid by: Your Claude plan.")).toBeVisible();
   await page.keyboard.press("Escape");
   // Who does not see the page hears one sentence with the button, and not the whole answer.
   await expect(hand(page)).toHaveAccessibleDescription(/^The Lead also gets this thread to read, up to the answer of Codex at [^.]*\. Write your message first\.$/);
-  await expect(page.getByRole("status").filter({ hasText: "Yes, but folded." })).toHaveCount(0);
+  await expect(panel(page).getByRole("status").filter({ hasText: "Yes, but folded." })).toHaveCount(0);
   await expect(hand(page)).toHaveAttribute("aria-disabled", "true");
   await wish(page).fill("Fold the log.");
   await audit(page);
   await hand(page).click();
   await expect(page.locator("h1")).toHaveText("The Lead of Engineering pack");
   expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ text: "Fold the log.", accountId: "acc-claude", thread: { threadId: "h1", newest: 2 } })]);
+  expect(sentTo(orchard, PACK)[0]).not.toHaveProperty("initiative");
   const mine = page.getByRole("group", { name: "You" });
   await expect(mine).toContainText("With the thread Should a finished task still show its log?");
   await mine.getByRole("link").click();
@@ -81,7 +94,7 @@ test("what never arrived goes out again as it was, to the same project, whatever
   const { tried, hear } = await unheard(page);
   await hand(page).click();
   await expect(unknown(page)).toBeVisible();
-  await expect(page.getByRole("radio", { name: /^Orchard/ })).toBeDisabled();
+  for (const one of [project(page), initiative(page)]) await expect(one).toBeDisabled();
   orchard.mock.agentReplies("h2", "The first of them, best with a count.");
   await expect(upTo(page)).toContainText("What came after that is not sent with this tap.");
   await expect(says(page)).toContainText("Three places are likely");
@@ -100,14 +113,18 @@ test("until the end of a tap is known, the thread stays with its project and its
   // The owner leaves, opens the thread again and wants to pick another project.
   await page.goto(`${orchard.url}#/threads/h2`);
   await turnIntoTask(page);
-  await expect(page.getByRole("radio", { name: /^Engineering pack/ })).toBeChecked();
-  for (const name of [/^Orchard/, /^Engineering pack/]) await expect(page.getByRole("radio", { name })).toBeDisabled();
+  await expect(chosen(project(page))).toHaveText("Engineering pack");
+  await expect(project(page)).toBeDisabled();
   await page.goto(`${orchard.url}#/threads/h2/task?project=prj-orchard`);
   await expect(unknown(page)).toBeVisible();
-  await expect(page).toHaveURL(/project=prj-pack$/);
+  await expect(chosen(project(page))).toHaveText("Engineering pack");
+  await expect(project(page)).toBeDisabled();
   await expect(wish(page)).toBeDisabled();
   await expect(wish(page)).toHaveValue("First wish.");
-  await expect(page.getByRole("link", { name: "Add a project" })).toHaveCount(0);
+  // Not the other way either: that would be a second task from the same tap.
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new?thread=h2`);
+  await expect(wish(page)).toHaveValue("First wish.");
+  await expect(panel(page).getByRole("textbox", { name: "Title" })).toHaveCount(0);
   await hear();
   await hand(page).click();
   await expect(page.locator("h1")).toHaveText("The Lead of Engineering pack");
@@ -157,20 +174,6 @@ test("what the Lead writes meanwhile, and what else it has to read, stands on th
   await audit(page);
 });
 
-test("with large letters the thread stands above the form and leaves it its room", async ({ page, orchard }) => {
-  test.skip(test.info().project.name === "phone", "There it always does.");
-  for (const [size, width] of [[32, 1280], [16, 1090], [16, 1280]] as const) {
-    await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: size, fixed: 13 } });
-    await page.setViewportSize({ width, height: 800 });
-    await orchard.open("projects/prj-pack/new?thread=h2");
-    await expect(page.getByRole("complementary", { name: "The thread that it comes from" })).toHaveCount(size === 16 ? 1 : 0);
-    const title = page.getByRole("textbox", { name: "Title" });
-    await expect.poll(async () => (await title.boundingBox())!.width).toBeGreaterThan(size * 19);
-    await title.click({ timeout: 2000 });
-    await page.goto("about:blank");
-  }
-});
-
 test("a lost answer is no loss: once the message is there, the page goes on to the Lead", async ({ page, orchard }) => {
   await orchard.open("threads/h2/task?project=prj-pack");
   await wish(page).fill("Measure the first one.");
@@ -192,7 +195,7 @@ test("a project without a Lead gets one on the same page, by a tap that starts n
   await expect(page.getByRole("heading", { name: "Engineering pack has no Lead yet" })).toBeVisible();
   const make = page.getByRole("button", { name: "Make it the Lead" });
   await expect(make).toHaveAttribute("aria-disabled", "true");
-  await page.getByRole("radio", { name: /^Codex/ }).check();
+  await panel(page).getByRole("radio", { name: /^Codex/ }).check();
   await audit(page);
   await make.click();
   await expect(wish(page)).toBeFocused();
@@ -216,7 +219,7 @@ for (const goesOn of [false, true]) {
     await reads;
     // It looked for the field once by then, and nothing was there.
     await page.waitForTimeout(200);
-    const other = page.getByRole("radio", { name: /^Engineering pack/ });
+    const other = project(page);
     if (goesOn) await other.focus();
     read();
     await expect(wish(page)).toBeVisible();
@@ -226,69 +229,180 @@ for (const goesOn of [false, true]) {
   });
 }
 
-test("a project that the owner adds from here is chosen when they come back", async ({ page, orchard }) => {
+/** The owner chose this repository and gave its project a name. */
+const addsGuide = async (page: Page, orchard: Orchard) => {
   orchard.mock.standsOn.set("/Users/drew/guide", "main");
-  await orchard.open("threads/h2/task");
-  await page.getByRole("link", { name: "Add a project" }).click();
-  await expect(page.getByText("Then you go on with your thread.")).toBeVisible();
+  await project(page).selectOption({ label: "+ New project…" });
+  await expect(panel(page).getByRole("heading", { name: "New project" })).toBeVisible();
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
   await page.getByLabel("Name", { exact: true }).fill("Guide");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
+};
+
+test("a project that is not there yet is made right here, and is chosen then", async ({ page, orchard }) => {
+  await orchard.open("threads/h2");
+  await turnIntoTask(page);
+  await addsGuide(page, orchard);
+  await audit(page);
   await page.getByRole("button", { name: "Add project" }).click();
-  await expect(page.locator("h1")).toHaveText("Turn into a task");
-  await expect(page.getByRole("radio", { name: /^Guide/ })).toBeChecked();
-  await expect(page.getByRole("heading", { name: "Guide has no Lead yet" })).toBeVisible();
+  await expect(chosen(project(page))).toHaveText("Guide");
+  await expect(project(page)).toBeFocused();
+  await expect(page).toHaveURL(/#\/threads\/h2\?panel=turn\.h2$/);
+  await expect(panel(page).getByRole("heading", { name: "Guide has no Lead yet" })).toBeVisible();
+});
+
+test("an initiative that is not there yet is made right here, and the Lead gets it as a fact", async ({ page, orchard }) => {
+  await orchard.open("threads/h2/task?project=prj-pack");
+  await wish(page).fill("Measure the first one.");
+  await initiative(page).selectOption({ label: "+ New initiative…" });
+  await expect(panel(page).getByRole("heading", { name: "New initiative" })).toBeVisible();
+  // What the owner wrote before waits for them.
+  await panel(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(initiative(page)).toBeFocused();
+  await expect(chosen(initiative(page))).toHaveText("No initiative");
+  await expect(wish(page)).toHaveValue("Measure the first one.");
+  await initiative(page).selectOption({ label: "+ New initiative…" });
+  await panel(page).getByRole("textbox", { name: "Name" }).fill("A calm first run");
+  await panel(page).getByRole("textbox", { name: "Goal" }).fill("Nobody leaves it.");
+  await panel(page).getByRole("textbox", { name: "Reached when" }).fill("Nine of ten get to the end.");
+  await audit(page);
+  await panel(page).getByRole("button", { name: "Create initiative" }).click();
+  await expect(chosen(initiative(page))).toHaveText("A calm first run");
+  await expect(initiative(page)).toBeFocused();
+  await expect(wish(page)).toHaveValue("Measure the first one.");
+  const made = orchard.mock.world.initiatives.find(({ name }) => name === "A calm first run")!;
+  expect(made.projectId).toBe("prj-pack");
+  await hand(page).click();
+  await expect(page.locator("h1")).toHaveText("The Lead of Engineering pack");
+  expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ text: "Measure the first one.", initiative: made.id })]);
+  await expect(page.getByRole("group", { name: "You" })).toContainText("For the initiative A calm first run");
+});
+
+test("an answer to something new that the owner went away from meanwhile changes nothing of their choice", async ({ page, orchard }) => {
+  const { initiatives } = orchard.mock.world;
+  const path = "**/api/projects/prj-pack/initiatives";
+  await orchard.open("threads/h2/task?project=prj-pack");
+  for (const [name, away, its, chose] of [
+    ["A calm first run", () => panel(page).getByRole("button", { name: "Cancel" }).click(), "Engineering pack", "No initiative"],
+    ["A quick first run", () => project(page).selectOption("Orchard"), "Orchard", "No initiative"],
+    ["A short first run", async () => {
+      await panel(page).getByRole("button", { name: "Cancel" }).click();
+      await initiative(page).selectOption({ label: "+ New initiative…" });
+      await panel(page).getByRole("textbox", { name: "Name" }).fill("Another one");
+    }, "Engineering pack", "+ New initiative…"],
+  ] as const) {
+    let go = () => {};
+    const may = new Promise<void>((done) => (go = done));
+    await page.route(path, async (route) => { await may; await route.continue(); });
+    await project(page).selectOption("Engineering pack");
+    await initiative(page).selectOption({ label: "+ New initiative…" });
+    await panel(page).getByRole("textbox", { name: "Name" }).fill(name);
+    await panel(page).getByRole("textbox", { name: "Goal" }).fill("Nobody leaves it.");
+    await panel(page).getByRole("textbox", { name: "Reached when" }).fill("Nine of ten get to the end.");
+    const asked = page.waitForRequest(path);
+    await panel(page).getByRole("button", { name: "Create initiative" }).click();
+    await asked;
+    await away();
+    go();
+    await expect.poll(() => initiatives.some((one) => one.name === name)).toBe(true);
+    await expect(page.getByText("Initiative created. Nothing has started.").first()).toBeAttached();
+    await expect(chosen(project(page))).toHaveText(its);
+    await expect(chosen(initiative(page))).toHaveText(chose);
+    await page.unroute(path);
+  }
+  await expect(panel(page).getByRole("textbox", { name: "Name" })).toHaveValue("Another one");
+});
+
+test("where the form takes the place of the thread, the thread can be read in it", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new?thread=h2");
+  await expect(panel(page).getByRole("textbox", { name: "Title" })).toBeVisible();
+  const read = panel(page).getByText("Read the thread here");
+  if (test.info().project.name === "desktop") return expect(read).toHaveCount(0);
+  await panel(page).getByRole("textbox", { name: "Title" }).fill("Measure it");
+  await read.click();
+  await expect(panel(page).getByText("Three places are likely")).toBeVisible();
+  await expect(panel(page).getByRole("textbox", { name: "Title" })).toHaveValue("Measure it");
+  await audit(page);
+});
+
+test("only open initiatives of the chosen project are offered, and each project keeps its own choice", async ({ page, orchard }) => {
+  const { initiatives } = orchard.mock.world;
+  const [one, done] = initiatives.filter(({ projectId }) => projectId === "prj-orchard");
+  await orchard.open("threads/h2/task?project=prj-orchard");
+  await initiative(page).selectOption(one!.id);
+  await project(page).selectOption("Engineering pack");
+  await expect(chosen(initiative(page))).toHaveText("No initiative");
+  await expect(initiative(page).locator(`option[value="${one!.id}"]`)).toHaveCount(0);
+  await project(page).selectOption("Orchard");
+  await expect(initiative(page)).toHaveValue(one!.id);
+  await wish(page).fill("Measure it.");
+  // From another device: it is complete by now.
+  one!.confirmedAt = new Date().toISOString();
+  orchard.mock.changed();
+  await expect(initiative(page)).toHaveAccessibleDescription("This initiative is complete. Choose another one, or none.");
+  await expect(hand(page)).toHaveAttribute("aria-disabled", "true");
+  await initiative(page).selectOption({ label: "No initiative" });
+  await expect(initiative(page).locator(`option[value="${one!.id}"]`)).toHaveCount(0);
+  if (done && done.confirmedAt === undefined) await expect(initiative(page).locator(`option[value="${done.id}"]`)).toHaveCount(1);
+  await expect(hand(page)).not.toHaveAttribute("aria-disabled", "true");
 });
 
 test("the wish stays while the owner looks at another project or leaves", async ({ page, orchard }) => {
   await orchard.open("threads/h2/task?project=prj-pack");
   await wish(page).fill("Measure it.");
-  await page.getByRole("radio", { name: /^Orchard/ }).check();
+  await project(page).selectOption("Orchard");
   await expect(wish(page)).toHaveValue("Measure it.");
   await page.goto(`${orchard.url}#/accounts`);
   await page.goBack();
-  await expect(page.getByRole("radio", { name: /^Orchard/ })).toBeChecked();
+  await expect(chosen(project(page))).toHaveText("Orchard");
   await expect(wish(page)).toHaveValue("Measure it.");
 });
 
 test("the owner writes the task themselves with the thread beside it, and both name each other", async ({ page, orchard }) => {
   await orchard.open("threads/h2/task?project=prj-pack");
-  await page.getByRole("link", { name: "write the task yourself" }).click();
-  await expect(page.locator("h1")).toHaveText("Write a task");
-  if (test.info().project.name === "phone") await page.getByText("The thread that it comes from").click();
-  await expect(page.getByText("Three places are likely")).toBeVisible();
+  const [one] = orchard.mock.world.initiatives.filter(({ projectId }) => projectId === "prj-pack");
+  if (one) await initiative(page).selectOption(one.id);
+  await panel(page).getByRole("radio", { name: "I write it" }).click();
+  await expect(panel(page).getByRole("textbox", { name: "Title" })).toBeVisible();
+  // Beside it the whole thread stays readable.
+  if (test.info().project.name === "desktop") await expect(page.getByRole("log").getByText("Three places are likely")).toBeVisible();
   await audit(page);
   await page.getByRole("textbox", { name: "Title" }).fill("Measure the first run");
   await page.getByRole("textbox", { name: "Outcome" }).fill("We know where people leave.");
   await page.getByRole("radio", { name: /Build and review/ }).check();
   await page.getByRole("button", { name: "Create task" }).click();
   await expect(page.locator("h1")).toHaveText("Measure the first run");
-  expect(sentTo(orchard, "/api/projects/prj-pack/tasks")).toEqual([expect.objectContaining({ thread: "h2" })]);
+  expect(sentTo(orchard, "/api/projects/prj-pack/tasks")).toEqual([expect.objectContaining({ thread: "h2", ...(one && { initiative: one.id }) })]);
   await (await about(page)).getByRole("link", { name: "Why do people leave the first run?" }).click();
   await page.getByText(/^Became/).getByRole("link", { name: "Measure the first run" }).click();
   await expect(page.locator("h1")).toHaveText("Measure the first run");
 });
 
-test("older messages beside the form come in by themselves, and what the owner reads stays where it is", async ({ page, orchard }) => {
+test("older messages of the thread beside the form come in by themselves, and what the owner reads stays where it is", async ({ page, orchard }) => {
   const { talk } = orchard.mock.thread("h2");
   const last = talk.at(-1)!;
   talk.splice(0, talk.length, ...Array.from({ length: 150 }, (_, i) => ({ ...last, n: i + 1, text: `Thought ${i + 1}` })));
   orchard.mock.world.logs.delete("h2");
+  // There the form takes the place of the thread, which unfolds in it.
+  const beside = test.info().project.name === "desktop";
   await orchard.open("projects/prj-pack/new?thread=h2");
-  if (test.info().project.name === "phone") await page.getByText("The thread that it comes from").click();
   const top = (it: Locator) => it.evaluate((one) => one.getBoundingClientRect().top);
-  const [thought, title] = [page.getByText("Thought 51", { exact: true }), page.getByRole("heading", { name: "Write a task" })];
+  const [thought, title] = [page.getByText("Thought 51", { exact: true }), panel(page).getByRole("textbox", { name: "Title" })];
   const form = await top(title);
   let go = () => {};
   const may = new Promise<void>((done) => (go = done));
   await page.route("**/h2/messages?before=*", async (route) => { await may; await route.continue(); });
-  await thought.scrollIntoViewIfNeeded();
+  if (!beside) await panel(page).getByText("Read the thread here").click();
+  else {
+    await page.getByText("Thought 150", { exact: true }).hover();
+    await expect(async () => { await page.mouse.wheel(0, -2000); await expect(thought).toBeInViewport({ timeout: 100 }); }).toPass();
+  }
   const read = await top(thought);
   go();
   await expect(page.getByText("Thought 2", { exact: true })).toBeAttached();
   expect(Math.abs(await top(thought) - read)).toBeLessThan(3);
-  // Beside the form only that column scrolls, and the form stays where it is.
-  if (test.info().project.name === "desktop") expect(await top(title)).toBeCloseTo(form, 0);
+  // Only the thread scrolls, and the form stays where it is.
+  if (beside) expect(await top(title)).toBeCloseTo(form, 0);
 });
 
 test("the details of a line of a list say from which thread it comes, before the owner accepts it", async ({ page, orchard }) => {

@@ -2,6 +2,8 @@ import type { Page } from "@playwright/test";
 import { audit, expect, newThings, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
 
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
+/** Threads whose agent is at work are folded, and counted there. */
+const working = async (page: Page) => (await sidebar(page)).getByRole("button", { name: /^Working/ });
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
 const field = (page: Page) => page.getByRole("textbox", { name: "Write back" });
 const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
@@ -39,6 +41,8 @@ test("the owner begins a thread, sees who pays, and reads the answer", async ({ 
   await send(page).click();
   await expect(page.locator("h1")).toHaveText("Is one list enough?");
   await works(page);
+  // What it works on stands above that it works.
+  await expect(page.getByRole("log")).toContainText(/I doubt it\..*Working for/s);
   expect(sentTo(orchard, "/threads")).toEqual([expect.objectContaining({ text: "Is one list enough?\nI doubt it.", accountId: "acc-claude" })]);
   orchard.mock.agentReplies("h3", "One is enough for the start.");
   await expect(page.getByRole("log").getByText("One is enough for the start.")).toBeVisible();
@@ -51,12 +55,12 @@ test("an answer is bold and has a dot until a page showed it, on every device", 
   await expect((await row(page, "h2")).getByText("Why do people")).toHaveCSS("font-weight", "700");
   await expect((await row(page, "h2")).locator("[data-unread]")).toBeVisible();
   await expect((await row(page, "h1")).locator("[data-unread]")).toHaveCount(0);
-  await expect(await row(page, "h1")).toHaveAccessibleName("Should a finished task still show its log?");
+  await expect(await row(page, "h1")).toHaveAccessibleName(/^Should a finished task still show its log\?$/);
   // It is an answer and no question, so nothing needs the owner.
   await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home8");
   await (await row(page, "h2")).click();
   await expect.poll(() => sentTo(orchard, "/h2/seen").map(({ newest }) => newest)).toEqual([4]);
-  await expect(await row(page, "h2")).toHaveAccessibleName("Why do people leave the first run?");
+  await expect(await row(page, "h2")).not.toHaveAccessibleName(/new answer/);
   await expect((await row(page, "h2")).locator("[data-unread]")).toHaveCount(0);
   await closeDrawer(page);
   // One that arrives on another page is new again. Another device then shows it.
@@ -66,7 +70,7 @@ test("an answer is bold and has a dot until a page showed it, on every device", 
   await expect(await row(page, "h3")).toHaveAccessibleName(/^Another one ?, new answer$/);
   orchard.mock.threads.see(orchard.mock.thread("h3"), 6);
   orchard.mock.changed([], [], ["h3"]);
-  await expect(await row(page, "h3")).toHaveAccessibleName("Another one");
+  await expect(await row(page, "h3")).not.toHaveAccessibleName(/new answer/);
 });
 
 test("a page says once that it showed an answer, and a tab in the background never", async ({ page, orchard }) => {
@@ -223,7 +227,7 @@ test("a new thread starts on the account that the owner read about, and once, al
   await page.getByLabel("What do you want to think over?").fill("One list?");
   orchard.mock.threads.start({ text: "Another one", accountId: "acc-codex" });
   orchard.mock.changed([], [], ["h3"]);
-  await expect(await row(page, "h3")).toBeVisible();
+  await expect(await working(page)).toHaveText(/1$/);
   await closeDrawer(page);
   await expect(who(page, "Claude Code")).toBeVisible();
   orchard.mock.loseAnswers = true;
@@ -234,7 +238,7 @@ test("a new thread starts on the account that the owner read about, and once, al
   await page.goto(`${orchard.url}#/accounts`);
   orchard.mock.threads.start({ text: "One more", accountId: "acc-codex" });
   orchard.mock.changed([], [], ["h5"]);
-  await expect(await row(page, "h5")).toBeVisible();
+  await expect(await working(page)).toHaveText(/3$/);
   await closeDrawer(page);
   await page.goto(`${orchard.url}#/threads/new`);
   await expect(who(page, "Claude Code")).toBeVisible();
@@ -279,6 +283,22 @@ test("another account that the next run would go on with is named, unless the ow
   await expect(who(page, "Claude Code")).toBeVisible();
 });
 
+test("each message has its time, and the account stands once, at the field, until another one goes on", async ({ page, orchard }) => {
+  await orchard.open("threads/h2");
+  const log = page.getByRole("log");
+  await expect(log.locator("time")).toHaveCount(orchard.mock.thread("h2").talk.length);
+  await expect(who(page, "Claude Code")).toBeVisible();
+  await expect(log.getByText("Claude Code")).toHaveCount(0);
+  await expect(log.getByText(/^From here on/)).toHaveCount(0);
+  // Another one goes on: whose words these are is no secret, also before it does.
+  await choose(page, "Claude Code", "Codex");
+  await expect(page.getByText("Until now: Claude Code.")).toBeVisible();
+  startsElsewhere(orchard, "h2", "acc-codex");
+  orchard.mock.agentReplies("h2", "Then make it shorter.");
+  await expect(log.getByText("From here on:").locator("..")).toHaveText(/^From here on:.*Codex.*Before that: Claude Code$/);
+  await expect(page.getByText(/^Until now/)).toHaveCount(0);
+});
+
 test("the first tap stops the agent that the owner just started", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
   await field(page).fill("And after a year?");
@@ -299,7 +319,7 @@ test("an answer that comes while the page says that it showed the one before is 
   await expect(page.getByRole("log").getByText("Then make it shorter.")).toBeInViewport();
   expect(seen()).toEqual([4]);
   await expect.poll(seen).toEqual([4, 6]);
-  await expect(await row(page, "h2")).toHaveAccessibleName("Why do people leave the first run?");
+  await expect(await row(page, "h2")).not.toHaveAccessibleName(/new answer/);
 });
 
 test("a page that may not say that it showed an answer does not ask again and again", async ({ page, orchard }) => {
@@ -330,8 +350,6 @@ test("a message whose answer was lost leaves no choice behind once it arrived", 
 test("the first thread has no account before it, so the owner chooses one", async ({ page, orchard }) => {
   orchard.mock.world.threads.length = 0;
   await orchard.open("threads");
-  await expect(page.getByText("None yet.")).toBeVisible();
-  await page.getByRole("main").getByRole("link", { name: "New thread" }).click();
   await page.getByLabel("What do you want to think over?").fill("One");
   await expect(page.getByText("Choose who answers first.")).toBeVisible();
   await page.getByRole("button", { name: "Choose who answers" }).click();

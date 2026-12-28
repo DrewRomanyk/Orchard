@@ -173,7 +173,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/threads/:id/messages/change ChangeWords → Thread
  * POST   /api/threads/:id/stop   {generation} → Thread
  * POST   /api/threads/:id/seen   SeeThread → Thread  The page showed the thread up to this message
- * POST   /api/threads/:id/away   PutAway → Thread    Out of the lists and the inbox, or back. A new message brings it back too
+ * POST   /api/threads/:id/away   PutAway → Thread    Settled, snoozed until a time, or back. A new message brings it back too
  * GET    /api/threads/:id/log              LogLine[]   The same for all runs in a thread
  * GET    /api/threads/:id/log/:n           AgentStep
  * GET    /api/readers                      Reader[]    Connected tools, which only read. Oldest first

@@ -1,26 +1,28 @@
 import { cn } from "cn";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Account, PutAway, Run, SeeThread, StartThread, Thread, ThreadMessage } from "../api/types.ts";
+import type { Account, PutAway, SeeThread, StartThread, Thread, ThreadMessage } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/dialog.tsx";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
-import { Dots, Outside, Plus } from "../components/icons.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
+import { Again, Dots, Outside, Settled, Snoozed, ToTask } from "../components/icons.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
-import { ThreadGlyph } from "../frame/Glyph.tsx";
-import { PanelTitle } from "../frame/SidePanel.tsx";
+import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
 import { CLEANS_UP, Composer, Field, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
 import { nextAs } from "../talk/models.ts";
 import { Conversation } from "../talk/Conversation.tsx";
-import { Inert, OneLine } from "../text/Text.tsx";
+import { Inert } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
-import { Act, More, Place, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
-import { go, href } from "../ui/route.ts";
+import { Act, Place, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
+import { go, href, openPanel } from "../ui/route.ts";
+import { useClock } from "../ui/settings.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
+import { chosenTime, laterFrom, typedAs } from "../ui/snooze.ts";
 import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
-import { threadWord, tooLong } from "../ui/words.ts";
+import { accountName, tooLong } from "../ui/words.ts";
 import { askingFirst } from "./AskAgain.tsx";
 import { chosenAccount, notReady } from "./facts.ts";
 import { COPYING, FOLDER_SAYS, FolderField, folderChanged, Goes, notFound, Reads, useFolder } from "./Folder.tsx";
@@ -31,46 +33,8 @@ import { Pays, usePayer } from "./Payer.tsx";
 // Where the owner thinks something over with an agent, before it is a task. See docs/decisions/017-threads.md.
 
 const PAGE = "mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-5 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7";
-const HEADING = "font-sans text-xl font-bold tracking-normal";
 /** As high as the window, so that the field stands at its end. */
 export const TALK = "mx-auto flex w-full grow max-w-[calc(var(--col-reading)+2*var(--gutter))] flex-col bg-background px-(--gutter) pt-4 font-sans text-base sm:pt-7";
-
-export function ThreadsPage() {
-  return (
-    <div className={PAGE}>
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <Title name="Threads" className={HEADING}>Threads</Title>
-        <a href={href(["threads", "new"])} className={cn(buttonVariants({ variant: "outline" }), "text-foreground no-underline")}><Plus />New thread</a>
-      </div>
-      <Wait of={useRead(paths.read.threads)} what="the threads">
-        {(threads) => threads.length === 0 ? <p>None yet. In a thread you think something over with an agent, before it is a task.</p> : (
-          <>
-            {threads.some(isHere) ? <List threads={threads.filter(isHere)} /> : <p>You put all of them away.</p>}
-            {!threads.every(isHere) && <More title={`Put away (${threads.filter((one) => !isHere(one)).length})`}>{() => <List threads={threads.filter((one) => !isHere(one))} />}</More>}
-          </>
-        )}
-      </Wait>
-    </div>
-  );
-}
-
-const isHere = ({ away }: Thread) => away === undefined;
-
-const List = ({ threads }: { threads: Thread[] }) => (
-  <ul className="w-full list-none divide-y divide-border border-y border-border">
-    {threads.map((one) => (
-      <li key={one.id}>
-        <a href={href(["threads", one.id])} className="flex min-h-11 flex-wrap items-center gap-x-2.5 px-1 py-2 text-foreground no-underline hover:bg-hover">
-          <span className="flex min-w-0 grow basis-40 items-center gap-2.5">
-            <ThreadGlyph thread={one} />
-            <OneLine text={one.begins} className={cn("flex-1", one.unread && "font-bold")} />
-          </span>
-          <span className="ml-auto shrink-0 text-right text-sm text-muted-foreground">{threadWord(one) !== undefined && <span className="max-sm:sr-only">{threadWord(one)}, </span>}<When at={one.at} /></span>
-        </a>
-      </li>
-    ))}
-  </ul>
-);
 
 /** What the owner began to write, on which account it shall start and what it may read. */
 interface Draft { text: string; account?: string | undefined; folder?: string }
@@ -160,9 +124,9 @@ function Begin({ last }: { last: Thread | undefined }) {
 }
 
 /** Who answers in a thread. The owner can choose another account, model or effort for each message. */
-function ThreadTool({ group, accounts, payer, last, disabled, pick }: { group: string; accounts: Account[] | undefined; payer: ReturnType<typeof usePayer>; last?: Run; disabled: boolean; pick: (account: string) => void }) {
+function ThreadTool({ group, accounts, payer, disabled, pick }: { group: string; accounts: Account[] | undefined; payer: ReturnType<typeof usePayer>; disabled: boolean; pick: (account: string) => void }) {
   if (accounts && !accounts.length) return <span>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>.</span>;
-  return <Tool account={payer.payer.account} of={nextAs(payer.asking.asks, last?.accountId === payer.payer.account?.id ? last : undefined)} who="thread" disabled={disabled}><Pays group={group} accounts={accounts} payer={payer} pick={pick} /></Tool>;
+  return <Tool account={payer.payer.account} of={nextAs(payer.asking.asks)} who="thread" disabled={disabled}><Pays group={group} accounts={accounts} payer={payer} pick={pick} /></Tool>;
 }
 
 export const theAgent = ({ id, status, run }: Thread): Answers => ({
@@ -178,8 +142,8 @@ export function ThreadPage({ id }: { id: string }) {
       {({ thread, talk }) => (
         <div className={TALK}>
           <Title name={thread.begins} focus={false} className="sr-only"><Inert text={thread.begins} /></Title>
-          <Menu thread={thread} accounts={accounts} />
-          <Place id="thread-menu" />
+          <Tools thread={thread} newest={talk.at(-1)?.n ?? thread.newest} accounts={accounts} />
+          <Place id="thread-tools" />
           <Became thread={thread} />
           <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} foot={<Reply thread={thread} talk={talk} accounts={accounts} />} />
           <Seen key={`seen ${id}`} thread={thread} talk={talk} />
@@ -208,33 +172,49 @@ export function ThreadPanel({ id }: { id: string }) {
   );
 }
 
-/** What one does often stands beside the menu, and what one needs now and then in it. */
-function Menu({ thread, accounts }: { thread: Thread; accounts: Account[] | undefined }) {
-  const { id, newest, away, status, reads } = thread;
+/** On a small screen, and beside a panel, only its sign. */
+const WORDS = "@max-3xl/bar:sr-only";
+const SIZE = "min-h-8 no-underline @max-3xl/bar:w-8 @max-3xl/bar:px-0 touch:min-w-touch";
+const IN_BAR = `${SIZE} border-border text-foreground`;
+/** While its panel is open, it is not what comes next any more. */
+const TURN = "aria-[current]:border-border aria-[current]:bg-hover aria-[current]:text-foreground";
+/** With very large letters the title needs the room of these signs, and the menu has them. */
+const ROOM = "max-[20rem]:hidden";
+const IN_MENU = "hidden max-[20rem]:flex";
+const RESTS_NOT = "threads-at-work";
+
+/** What the owner does with the thread as a whole. */
+function Tools({ thread, newest, accounts }: { thread: Thread; newest: number; accounts: Account[] | undefined }) {
+  const { id, status, place, reads } = thread;
   const [log, open] = useState(false);
-  const toTask = href(["threads", id, "task"]);
-  const change = useChange("thread-menu");
-  const shown = useShown({ tap: { newest, away: away === undefined } }, {
-    // Only the owner puts it away or takes it back, so that is no news to them, and this starts nothing. But a message that brings
-    // the thread back turns the row around.
-    tap: (was, now) => (!was.away && now.away && was.newest !== now.newest ? "the thread, which has a new message and is back" : undefined),
-  });
-  const put = () => {
-    if (!shown.facts || shown.changed.length) return;
-    const { tap } = shown.facts;
-    void change.send<Thread, PutAway>(`${paths.thread(id)}/away`, tap, { say: tap.away ? "Put away. You find it at the end of all threads" : "The thread is back", shows: paths.read.thread(id), focus: FIELD });
-  };
+  const [snoozing, snooze] = useState(false);
+  const [sign, menu] = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
+  const { busy, put } = usePutAway(thread, newest);
+  // Its answer would only bring the thread back.
+  const works = status === "working";
+  const settled = place === "settled";
+  const settle = settled ? "Take it back" : "Settle";
+  const snoozes = place === "snoozed" ? "Snoozed" : "Snooze";
+  const why = works ? { "aria-describedby": RESTS_NOT, title: "Not while an agent is at work" } : {};
+  const turn = `turn.${id}`;
   return (
     <>
       <BarEnd>
-        <a href={toTask} className={cn(buttonVariants({ variant: "outline" }), "min-h-7.5 border-border text-foreground no-underline max-sm:hidden")}>Turn into a task</a>
-        <DropdownMenu onOpenChange={(open) => { if (open) shown.read(shown.round); }}>
-          <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More about this thread" />}><Dots /></DropdownMenuTrigger>
+        {works && <span id={RESTS_NOT} hidden>Not while an agent is at work: its answer would bring the thread back.</span>}
+        <Popover open={snoozing} onOpenChange={(open) => snooze(open)}>
+          <PopoverTrigger ref={sign} render={<Button variant="outline" className={cn(IN_BAR, ROOM)} disabled={works || busy} focusableWhenDisabled {...why} />}><Snoozed /><span className={WORDS}>{snoozes}</span></PopoverTrigger>
+          <PopoverContent align="end" anchor={() => (sign.current?.checkVisibility() ? sign : menu).current} finalFocus={() => (sign.current?.checkVisibility() ? sign : menu).current} aria-label="Snooze" className="w-72 p-1.5">
+            <Until place={place} until={thread.until} put={(until) => { snooze(false); put(until !== undefined, until); }} />
+          </PopoverContent>
+        </Popover>
+        <Button variant="outline" className={cn(IN_BAR, ROOM)} disabled={works || busy} focusableWhenDisabled {...why} onClick={() => put(!settled)}>{settled ? <Again /> : <Settled />}<span className={WORDS}>{settle}</span></Button>
+        <PanelLink panel={turn} className={cn(buttonVariants(), SIZE, TURN, ROOM)}><ToTask /><span className={WORDS}>Turn into a task</span></PanelLink>
+        <DropdownMenu>
+          <DropdownMenuTrigger ref={menu} render={<Button variant="ghost" size="icon" aria-label="More about this thread" />}><Dots /></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {/* A phone has no room for the button. */}
-            <DropdownMenuLink className="hidden max-sm:flex" href={toTask}>Turn into a task</DropdownMenuLink>
-            {/* Not while an agent is at work: its answer would only bring the thread back. */}
-            {status !== "working" && <DropdownMenuItem disabled={change.busy} onClick={put}>{away === undefined ? "Put away" : "Take it back"}</DropdownMenuItem>}
+            <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => snooze(true)}>{snoozes}…</DropdownMenuItem>
+            <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => put(!settled)}>{settle}</DropdownMenuItem>
+            <DropdownMenuItem className={IN_MENU} onClick={() => openPanel(turn)}>Turn into a task</DropdownMenuItem>
             <DropdownMenuItem onClick={() => open(true)}>The log of its runs</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -250,27 +230,83 @@ function Menu({ thread, accounts }: { thread: Thread; accounts: Account[] | unde
   );
 }
 
+/** So long something has to stand on the page before a tap can be meant for it too. */
+const STOOD = 1000;
+
+/** Settles the thread, snoozes it until a time, or takes it back. */
+function usePutAway({ id, status, run: { generation } }: Thread, newest: number) {
+  const change = useChange("thread-tools");
+  const clock = useClock();
+  const working = status === "working";
+  // The Host refuses an older one, so nothing that has just come in goes out of sight with a tap that was meant before it. A
+  // run can also end without a message, and that is news too.
+  const [stood, stands] = useState({ newest, generation, working });
+  useEffect(() => {
+    const timer = setTimeout(() => stands({ newest, generation, working }), STOOD);
+    return () => clearTimeout(timer);
+  }, [newest, generation, working]);
+  const put = (away: boolean, until?: Date) => {
+    const say = !away ? "The thread is back" : until ? `Snoozed. It comes back at ${clock(until)}, or with the next answer` : "Settled. It comes back with the next message";
+    void change.send<Thread, PutAway>(`${paths.thread(id)}/away`, { ...stood, away, ...(until && { until: until.getTime() }) }, { say, shows: paths.read.thread(id) });
+  };
+  return { busy: change.busy, put };
+}
+
+/** Until when. Without a time it is back now. */
+function Until({ place, until, put }: { place: Thread["place"]; until: string | undefined; put: (until?: Date) => void }) {
+  const host = useHost();
+  const clock = useClock();
+  // What the Host takes for now, in the time zone of this device.
+  const now = () => new Date(host.time() ?? Date.now());
+  const [later] = useState(() => laterFrom(now()));
+  const [typed, type] = useState(() => typedAs(later[later.length - 2]!.at));
+  const [tried, setTried] = useState(false);
+  const chosen = chosenTime(typed, now());
+  const wrong = tried && typeof chosen === "string" ? chosen : undefined;
+  const id = useId();
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
+      {place === "snoozed" && until !== undefined && <p className="px-2 pt-1 text-sm text-muted-foreground">Snoozed until <When at={until} />.</p>}
+      {place !== "yours" && <Button variant="ghost" className={ONE} onClick={() => put()}>Take it back now</Button>}
+      {later.map(({ name, at }) => <Button key={name} variant="ghost" className={ONE} onClick={() => put(at)}>{name}<span className="ml-auto text-sm text-muted-foreground"><span className="sr-only">, </span>{clock(at)}</span></Button>)}
+      <form noValidate className="field mt-1 border-t border-border px-2 pt-2 pb-1" onSubmit={(event) => {
+        event.preventDefault();
+        setTried(true);
+        if (typeof chosen !== "string") put(chosen);
+      }}>
+        <label htmlFor={id}>Or until</label>
+        <div className="flex flex-wrap gap-2">
+          <input id={id} type="datetime-local" value={typed} onChange={(event) => type(event.target.value)} aria-invalid={wrong !== undefined} aria-describedby={wrong && `${id}-wrong`} className="w-auto! min-w-52 flex-1" />
+          <Button type="submit" variant="outline">Snooze</Button>
+        </div>
+        {wrong && <p id={`${id}-wrong`} role="alert" className="text-sm text-destructive">{wrong}</p>}
+      </form>
+    </div>
+  );
+}
+const ONE = "min-h-8.5 w-full justify-start px-2 text-base font-normal";
+
 /**
  * Stands below the last message. Once that is on screen, the owner has had it in front of them, and the Host keeps that
- * for all their devices. A page in the background shows nothing. What comes later is not on screen yet, so it does not count.
+ * for all their devices, also that it is back from a snooze. A page in the background shows nothing. What comes later is not on screen yet, so it does not count.
  * It says so once for each message, because the Host tells every open page, and also if the Host refuses. One that comes
  * while the last word is on its way waits for that to end.
  */
-function Seen({ thread: { id, unread }, talk }: { thread: Thread; talk: ThreadMessage[] }) {
+function Seen({ thread: { id, unread, back }, talk }: { thread: Thread; talk: ThreadMessage[] }) {
   const host = useHost();
   const { online } = useStatus();
   const mark = useRef<HTMLDivElement>(null);
-  const said = useRef(0);
+  const said = useRef<{ newest: number; back: string | undefined }>({ newest: 0, back: undefined });
   const at = `${paths.thread(id)}/seen`;
   const sending = useSending(at);
   const newest = talk.at(-1)?.n;
   useEffect(() => {
-    if (!unread || !online || sending || newest === undefined || newest <= said.current) return undefined;
+    if (!unread && back === undefined || !online || sending || newest === undefined || newest <= said.current.newest && back === said.current.back) return undefined;
     const look = new IntersectionObserver((all) => {
       if (document.hidden || !all.some((one) => one.isIntersecting)) return;
       stop();
       const before = said.current;
-      said.current = newest;
+      said.current = { newest, back };
       void host.change<Thread, SeeThread>(at, { newest }, paths.read.thread(id)).then(({ kind }) => {
         // Orchard never heard it, or nobody knows. It is said again once Orchard is back.
         if (kind === "ignored" || kind === "unknown") said.current = before;
@@ -282,14 +318,14 @@ function Seen({ thread: { id, unread }, talk }: { thread: Thread; talk: ThreadMe
     document.addEventListener("visibilitychange", again);
     again();
     return stop;
-  }, [host, id, at, unread, online, sending, newest]);
+  }, [host, id, at, unread, back, online, sending, newest]);
   return <div ref={mark} className="h-px" />;
 }
 
 const FIELD = "in-thread";
 
 function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage[]; accounts: Account[] | undefined }) {
-  const { id, run, status, isEnding, reads, away } = thread;
+  const { id, run, status, isEnding, reads, place, until } = thread;
   const key = `thread ${id}`;
   const written = useWritten(key);
   const [picked, pick] = useDraft<string>(`${key} account`);
@@ -303,9 +339,11 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
     <Composer to={theAgent(thread)} talk={talk} written={written} id={FIELD} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
       off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} done={() => { pick(undefined); paying.choosing.drop(); }}
       tools={<>
-        <ThreadTool group={key} accounts={accounts} payer={paying} last={run} disabled={works || change.busy || written.told !== undefined} pick={(account) => pick(account === run.accountId ? undefined : account)} />
+        <ThreadTool group={key} accounts={accounts} payer={paying} disabled={works || change.busy || written.told !== undefined} pick={(account) => pick(account === run.accountId ? undefined : account)} />
         {reads && <span id={FOLDER_SAYS} title="The last commit of whichever branch is checked out there">Reads <code className="wrap-anywhere"><Inert text={reads.folder} /></code><span className="sr-only">. <Goes account={paying.payer.account} /></span></span>}
-        {away !== undefined && <span>Put away. A message brings it back.</span>}
+        {!works && paying.payer.account && paying.payer.account.id !== run.accountId && <span>Until now: <Inert text={accountName(accounts, run.accountId)} />.</span>}
+        {place === "settled" && <span>Settled. A message brings it back.</span>}
+        {place === "snoozed" && until !== undefined && <span>Snoozed until <When at={until} />. A message brings it back before that.</span>}
       </>} />
   );
 }

@@ -8,6 +8,7 @@ import { Decide } from "../frame/Bar.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Became, LateWording, Reword, type Rewords } from "../talk/Own.tsx";
 import { Act, Facts, More, Output, Quote, When } from "../ui/parts.tsx";
+import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
@@ -70,7 +71,7 @@ function Told({ messages, title, of, rewords, children }: { messages: Message[];
 
 const Messages = ({ all, of, rewords }: { all: Message[]; of: Phase; rewords?: Rewords | undefined }) => (
   <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
-    {all.map((m) => <li key={m.id}>{m.check ? <Ended check={m.check} of={of} /> : <Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said>}{m.fate && rewords && <><p className="text-sm text-muted-foreground"><Became fate={m.fate} written={m.at} run={of.run} atWork={isRunning(of)} /></p><Reword message={m.id} first={m.first} text={m.text} fate={m.fate} to={rewords} /></>}</li>)}
+    {all.map((m) => <li key={m.id}>{m.check ? <Ended check={m.check} of={of} /> : <Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said>}{m.fate && rewords && <><p className="text-sm text-muted-foreground"><Became fate={m.fate} written={m.at} run={of.run} atWork={isRunning(of)} over={rewords.over} /></p><Reword message={m.id} first={m.first} text={m.text} fate={m.fate} to={rewords} /></>}</li>)}
   </ul>
 );
 
@@ -258,7 +259,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {newer && <Newer of={would} phase={phase} wanted={wanted} onWant={want} />}
       <Waiting phase={phase} task={task} title="The next worker gets this first" />
       <DesignWaits view={view} />
-      <AgentLine id={phase.id} accounts={accounts} of={agent} phase={phase} whyNot={whyNot} />
+      <AgentLine id={phase.id} accounts={accounts} of={agent} phase={phase} goesOn={lastOfAgent(task, phase)} whyNot={whyNot} />
       {/* The choices ask for all of them. */}
       {account && !agent.open && <AskAgain account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       <Plan task={task} />

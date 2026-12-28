@@ -127,6 +127,14 @@ words! {
     /// `open` waits for the owner. A newer list of the Lead takes its place.
     enum ProposalState { Open, Accepted, Declined, }
     enum LeadStatus { Idle, Working, Stopped, }
+    /// Whose turn it is in a thread, and its place in a list.
+    ///
+    /// - `yours`: the agent answered, asks something or failed, and the owner put it away neither for a
+    ///   while nor for good.
+    /// - `working`: an agent is at work.
+    /// - `snoozed`: away until `Thread.until`.
+    /// - `settled`: away until the owner takes it back.
+    enum ThreadPlace { Yours, Working, Snoozed, Settled, }
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
     /// What evidence shows. `data` is JSON and `table` a CSV.
     enum EvidenceSort { Picture, Video, Text, Table, Data, Page, }
@@ -1032,6 +1040,8 @@ sent! {
         fate: Fate,
         /// Only for the owner's: the thread that they handed over with it.
         thread: WithThread,
+        /// Only for the owner's: where they want what they ask for.
+        initiative: WishedIn,
     }
 
     struct Fate {
@@ -1045,6 +1055,8 @@ sent! {
         /// When an agent got them last. Absent if none did, or if that was before Orchard wrote it down.
         at: String,
     }
+
+    struct WishedIn { initiative_id: Id, name: String, }
 
     /// The owner handed the thread over up to its message `newest`, for the Lead to read and not as an
     /// instruction.
@@ -1202,6 +1214,24 @@ sent! {
         /// Set while a new worker cannot start, in plain words.
         handoff_blocked: String,
         waits_for: PhaseWait,
+        /// See [`WorkflowPhase`]. Steps that follow each other with one name are one phase of the task.
+        part_of: String,
+        shares_agent: bool,
+        /// The run whose agent goes on here, with the model that it had, unless the owner chooses another
+        /// account or model. Its tool can still refuse, and then a new one takes over. Also there while the
+        /// step has to wait for the one before. Absent once it is done, and if it is known that a new one begins.
+        /// Some reasons show only at the start, such as a conversation that is too long, or another person
+        /// signed in since.
+        same_agent: RunOfTask,
+    }
+
+    /// A run of any step of the same task.
+    struct RunOfTask {
+        phase_id: Id,
+        generation: i64,
+        ;
+        /// The model that this agent keeps, also if another one stepped in. Absent if nobody knows it.
+        model: String,
     }
 
     struct Run {
@@ -1627,6 +1657,7 @@ sent! {
         at: String,
         /// `stopped` says that the last run did not end normally, also if the owner stopped it.
         status: LeadStatus,
+        place: ThreadPlace,
         /// Orchard still cleans up after the last run, so no other one can start yet. That takes a
         /// moment. If it takes long, the log says why.
         is_ending: bool,
@@ -1643,10 +1674,15 @@ sent! {
         ;
         /// A message of the owner has no answer, no agent is at work and nothing of the last run is
         /// left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
-        /// for it. This is when the owner wrote the oldest of them. Absent while it is away.
+        /// for it. This is when the owner wrote the oldest of them. Absent while it is
+        /// snoozed or settled.
         waits: String,
-        /// When the owner put it away. The next message in it brings it back.
-        away: String,
+        /// When it comes back by itself, only while it is snoozed. The next message in it brings it back
+        /// before that.
+        until: String,
+        /// The time until which it was snoozed, once that came. Absent again as soon as a page showed it,
+        /// see `POST /api/threads/:id/seen`.
+        back: String,
         /// The folder that it reads for good. Absent if it reads none.
         reads: FolderRead,
     }
@@ -2165,6 +2201,12 @@ sent! {
         read_only: bool,
         skills: Vec<String>,
         ;
+        /// The name of the phase that it belongs to. What is called a phase here is a step of it. Absent if
+        /// the workflow is a flat list.
+        part_of: String,
+        /// Present if the agent of that phase does it, in one conversation with the other steps there that
+        /// have this. Any other step has an agent of its own.
+        shares_agent: bool,
         /// Present if it is the independent review, which ends with a word.
         review: bool,
         /// Whom the workflow suggests to accept its result. Absent if that is the owner. It
@@ -2957,6 +2999,8 @@ received! {
         /// The thread that they had beside it. It stays, and the task says that it came from there.
         /// Not together with a draft.
         thread: Option<Id>,
+        /// An open one of the project, to which it then belongs.
+        initiative: Option<Id>,
     }
 
     struct NewRevision {
@@ -3446,6 +3490,8 @@ received! {
         text: Option<String>,
         /// Hands over a thread with the text, which it then needs. The text is the wish.
         thread: Option<UpTo>,
+        /// With a text: the open initiative of the project in which the owner wants it.
+        initiative: Option<Id>,
         /// The Lead's account, which this may start.
         account_id: Id,
         /// `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts.
@@ -3543,12 +3589,20 @@ received! {
         newest: i64,
     }
 
-    /// The owner puts a thread away, or takes it back. It starts, stops and deletes nothing.
+    /// The owner settles a thread, snoozes it or takes it back. It starts, stops and deletes nothing, and
+    /// nothing starts once the time is over.
     struct PutAway {
         request_id: RequestId,
         away: bool,
-        /// `Thread.newest` on screen. A later message brings a thread back by itself.
+        /// Only with `away`: it comes back then, in milliseconds since 1970. That is at most a year from
+        /// now. Without it the thread is settled.
+        until: Option<i64>,
+        /// What was on screen: `Thread.newest`, the generation of its newest run, and whether that was at
+        /// work. A run can end without a message, so the last message alone does not say it. A later
+        /// message brings a thread back by itself.
         newest: i64,
+        generation: i64,
+        working: bool,
     }
 
     struct AllowReader {

@@ -206,3 +206,15 @@ test("a new wording whose answer was lost is not asked for again", async ({ page
   await wording.fill("Softer still");
   await expect(page.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription(/^The message that you were changing does not wait any more\. Look whether/);
 });
+
+test("what an agent got without a word is promised to nobody once the step is done", async ({ page, orchard }) => {
+  const [phase, task] = orchard.mock.phase("t-pays-review");
+  const unsure = { state: "unsure", at: new Date().toISOString(), mayChange: false, mayTakeBack: false } as const;
+  phase.waiting = [{ id: "m7", kind: "note", text: "Louder", at: new Date().toISOString(), fate: unsure }];
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
+  await expect(mine(page, "Louder")).toContainText("so the next one gets it again");
+  phase.status = "done";
+  orchard.mock.changed([task.id]);
+  await expect(mine(page, "Louder")).toContainText("Nobody knows whether it read it, and this step is done");
+  await expect(mine(page, "Louder").getByRole("button")).toHaveCount(0);
+});

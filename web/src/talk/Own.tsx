@@ -12,20 +12,20 @@ import { Time } from "./Time.tsx";
 
 // What became of the owner's words to an agent, and what the owner can still do with them. The Host says both.
 
-/** Completes the line that says when the owner wrote it. `run` is the newest one. */
-export function Became({ fate, written, run, atWork }: { fate: Fate; written: string; run: Run | undefined; atWork: boolean }) {
+/** Completes the line that says when the owner wrote it. `run` is the newest one. `over`: nobody gets it again, because the step is done. */
+export function Became({ fate, written, run, atWork, over = false }: { fate: Fate; written: string; run: Run | undefined; atWork: boolean; over?: boolean | undefined }) {
   const { state, at } = fate;
   switch (state) {
     case "waits": return atWork ? "Waits in line" : run?.endedAt && run.endedAt > written ? `Not read. The agent ${howItEnded(run)}` : "Not read yet";
     case "got": return <>The agent got it{at && <> at <Time at={at} /></>}</>;
     case "read": return <>Read{at && <> <Time at={at} /></>}</>;
-    case "unsure": return <>An agent got it{at && <> at <Time at={at} /></>} and ended. Nobody knows whether it read it, so the next one gets it again</>;
+    case "unsure": return <>An agent got it{at && <> at <Time at={at} /></>} and ended. Nobody knows whether it read it, {over ? "and this step is done" : "so the next one gets it again"}</>;
     case "taken_back": return "You took it back";
   }
 }
 
 /** Where a change of the owner's words goes, and what the Host answers with. */
-export interface Rewords { path: string; shows?: Read<unknown> | undefined }
+export interface Rewords { path: string; shows?: Read<unknown> | undefined; over?: boolean }
 
 /** `first` is the ID that the message had before it got other words, if those gave it another one. */
 interface Mine { message: string; first?: string | undefined; text: string; fate: Fate; to: Rewords }

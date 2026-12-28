@@ -57,15 +57,15 @@ impl Orchard {
             return Err(outdated("The pack of this workflow has changed."));
         }
         let workflow = &kept.workflow;
-        let names = workflow.phases.iter().map(|phase| &phase.name);
+        let names = workflow.steps.iter().map(|step| &step.name);
         if !names.eq(set.phases.iter().map(|one| &one.phase)) {
             let why = "These are not the phases of this workflow, so nothing was changed.";
             return Err(Refusal::new(Problem::Invalid, why));
         }
-        let phases: Vec<_> = (workflow.phases.iter().zip(set.phases))
-            .map(|(phase, one)| SetPhase {
-                read_only: phase.read_only,
-                is_review: phase.review == Some(true),
+        let phases: Vec<_> = (workflow.steps.iter().zip(set.phases))
+            .map(|(step, one)| SetPhase {
+                read_only: step.read_only,
+                is_review: step.is_review(),
                 accepts: stored(one),
             })
             .collect();
