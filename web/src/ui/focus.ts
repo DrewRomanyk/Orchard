@@ -5,16 +5,19 @@ import { useEffect, useRef, type RefObject } from "react";
 /** What still fades out above the page. As it goes, it gives the focus back to what opened it. */
 const CLOSING = "[role=dialog][data-closed], [role=menu][data-closed]";
 
+/** Whether something above the page still fades out. The owner sees it, so a key can be meant for it. */
+export const fades = (): boolean => document.querySelector(CLOSING) !== null;
+
 /** Until what the page was told is drawn. */
-const drawn = () => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done)));
+export const drawn = () => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done)));
 
 /** Waits until the page has caught up and nothing above it is closing any more. */
 export async function closed(): Promise<void> {
   await drawn();
-  while (document.querySelector(CLOSING)) {
+  while (fades()) {
     await new Promise<void>((gone) => {
       const look = new MutationObserver(() => {
-        if (document.querySelector(CLOSING)) return;
+        if (fades()) return;
         look.disconnect();
         gone();
       });

@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { about, addInitiative, addProject, asksFor, audit, expect, initiativeChoice, newTask, pickInitiative, pickProject, projectChoice, takes, test, turning, turnIntoTask, type Orchard } from "./orchard.ts";
+import { about, addInitiative, addProject, asksFor, audit, expect, initiativeChoice, newTask, pickInitiative, pickProject, projectChoice, reads, takes, test, turning, turnIntoTask, type Orchard } from "./orchard.ts";
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks.
 
@@ -323,7 +323,7 @@ test("only open initiatives of the chosen project are offered, and each project 
   await expect(initiative(page)).toHaveAccessibleDescription("This initiative is complete. Choose another one, or none.");
   await expect(hand(page)).toHaveAttribute("aria-disabled", "true");
   await pickInitiative(page, "No initiative");
-  // While it closes it is still there to see, and Escape would close the panel.
+  // While it closes its rows are still there to see, and are not those of the new one.
   await expect(page.getByRole("menu")).toHaveCount(0);
   await initiative(page).click();
   await expect(page.getByRole("menuitemradio", { name: "No initiative" })).toBeVisible();
@@ -333,6 +333,52 @@ test("only open initiatives of the chosen project are offered, and each project 
   await expect(page.locator("[role=menu]:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(hand(page)).not.toHaveAttribute("aria-disabled", "true");
+});
+
+/** Presses Escape in the page itself, because over the wire nobody can hit one frame. */
+const ESCAPE = `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`;
+
+test("Escape means the menu that still fades out, and not the panel behind it", async ({ page, orchard }) => {
+  await orchard.open("threads/h2/task?project=prj-orchard");
+  await wish(page).fill("Measure it.");
+  await initiative(page).click();
+  await expect(page.getByRole("menuitemradio", { name: "No initiative" })).toBeVisible();
+  await page.evaluate(`new Promise((done) => {
+    const fades = () => document.querySelector("[role=menu][data-closed]");
+    const again = () => { look.disconnect(); ${ESCAPE}; done(); };
+    const look = new MutationObserver(() => { if (fades()) again(); });
+    look.observe(document, { subtree: true, childList: true, attributes: true });
+    ${ESCAPE};
+    if (fades()) again();
+  })`);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Measure it.");
+  await expect(panel(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+});
+
+test("Escape right after the tap that opens a menu leaves the panel open", async ({ page, orchard }) => {
+  await orchard.open("threads/h2/task?project=prj-orchard");
+  await wish(page).fill("Measure it.");
+  await initiative(page).focus();
+  // On a page that hangs both come before the next frame, and only that one opens the menu.
+  await page.evaluate(`document.activeElement.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true })), ${ESCAPE}`);
+  await expect(page.getByRole("menuitemradio", { name: "No initiative" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Measure it.");
+});
+
+test("Escape twice at once closes the panel, and goes no step further back", async ({ page, orchard }) => {
+  await orchard.open("accounts");
+  await page.goto(`${orchard.url}#/threads/h2`);
+  await turnIntoTask(page);
+  await page.evaluate(`${ESCAPE}, ${ESCAPE}`);
+  await expect(panel(page)).toHaveCount(0);
+  // A second step back would come a moment later.
+  await reads(page, "/api/inbox", () => orchard.mock.changed());
+  await expect(page).toHaveURL(/#\/threads\/h2$/);
 });
 
 test("the wish stays while the owner looks at another project or leaves", async ({ page, orchard }) => {
