@@ -71,8 +71,9 @@ export function tapsLikeAPerson(page: Page): void {
 /**
  * With `reuseContext` the next test gets this page again, because a new one takes as long as many a test. Playwright takes
  * back cookies, storage, workers, routes, scripts, the clock, other tabs, media and the size. It leaves permissions, what a
- * session of the developer tools set, keys that are still down and the history, which ends at 50 steps, so that a test which
- * counts them would see none. The returned function takes back the history, and throws the page away after any of the others.
+ * session of the developer tools set, keys that are still down, the place where its mouse presses or turns the wheel next, and
+ * the history, which ends at 50 steps, so that a test which counts them would see none. The returned function takes back the
+ * last two, and throws the page away after any of the others.
  */
 function staysAsItWas(page: Page): () => Promise<void> {
   const context = page.context(), { keyboard, mouse } = page, down = new Set<string>();
@@ -89,6 +90,7 @@ function staysAsItWas(page: Page): () => Promise<void> {
   marks(mouse, "up", () => down.delete("mouse"));
   return async () => {
     if (isMarked || down.size > 0 || page.isClosed()) return context.close();
+    await mouse.move(0, 0);
     await (await reset(page)).send("Page.resetNavigationHistory");
   };
 }
