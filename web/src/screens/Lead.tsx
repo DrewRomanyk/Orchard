@@ -105,7 +105,7 @@ function Notes({ id }: { id: string }) {
 }
 
 /** Who the Lead is, for the whole project. It stands in the settings, and wherever one writes to the Lead. */
-export function Settings({ project, accounts, close, heading: Heading = "h4" }: { project: Project; accounts: Account[]; close: () => void; heading?: "h3" | "h4" }) {
+export function Settings({ project, accounts, close, heading: Heading = "h4" }: { project: Project; accounts: Account[]; close: () => void; heading?: "h2" | "h4" }) {
   const change = useChange("lead");
   const now = project.lead;
   const [itself, setItself] = useState(now?.startsItself ?? false);
