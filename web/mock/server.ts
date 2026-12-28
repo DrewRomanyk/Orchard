@@ -186,6 +186,8 @@ export class Mock {
   /** The tasks whose waits were set here, so that the Host's rules say what follows. A test can also say it by hand. */
   readonly #planned = new Set<string>();
   #sessions = new Map<string, string>();
+  /** Those that the owner signed out of. */
+  #signedOut = new Map<string, string>();
   /** Every change made, with the ID of what it created. */
   #seen = new Map<string, string>();
   #streams = new Set<ServerResponse>();
@@ -1030,10 +1032,13 @@ export class Mock {
       const signedIn = cookie !== undefined && given !== undefined && this.#sessions.get(cookie) === given;
       const session = { signedIn: true, owner: this.world.owner, ...(this.demo && { demo: true }) };
       if (url.pathname === "/api/session") {
-        if (method === "GET") return reply(200, signedIn ? session : { signedIn: false });
+        if (method === "GET") return reply(200, signedIn ? session : { signedIn: false, ...(cookie !== undefined && given !== undefined && this.#signedOut.get(cookie) === given && { left: true, ...(this.demo && { demo: true }) }) });
         if (method === "DELETE") {
           if (!signedIn) throw new Refused("signed_out", "Sign in to Orchard first.");
-          if (cookie) this.#sessions.delete(cookie);
+          this.#sessions.delete(cookie!);
+          this.#signedOut.set(cookie!, given!);
+          // As the Host does it, whatever becomes of the answer.
+          this.dropStreams();
           return reply(200, { signedIn: false }, { "set-cookie": "orchard=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" });
         }
         const { code } = (await read(req)) as { code?: string };

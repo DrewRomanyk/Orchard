@@ -182,14 +182,39 @@ test("a second window that was open before keeps the words of the first one, and
   await other.close();
 });
 
-test("signing out takes the words along, also if its answer got lost and the page loads again before it knows", async ({ page, orchard }) => {
+test("what another window sends to begin with a Lead takes no words along that were written here", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  delete mock.project("prj-pack").lead;
+  await orchard.open("projects/prj-pack/new");
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/projects/prj-pack/new`);
+  await wish(page).fill("Ring only by day");
+  await wish(other).fill("Paint the tower");
+  mock.loseAnswers = mock.loseNews = true;
+  await takes(other, /^Codex/);
+  await send(other).click();
+  await expect(other.getByText("It is not known whether this arrived.")).toBeVisible();
+  await page.reload();
+  await expect(page.locator("#main")).toBeVisible();
+  mock.loseAnswers = mock.loseNews = false;
+  mock.changed([], ["prj-pack"]);
+  await expect(talk(page).getByText("Paint the tower")).toBeVisible();
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new`);
+  await expect(wish(page)).toHaveValue("Ring only by day");
+  await other.close();
+});
+
+test("signing out takes the words along, also if its answer got lost and the page loads again before it knows", async ({ page, orchard, playwright }) => {
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");
   const kept = () => page.evaluate(() => JSON.stringify(localStorage));
   expect(await kept()).toContain("Ring only by day");
   await page.goto(`${orchard.url}#/settings`);
+  // Not through the page's own browser, which would take the cookie away with the answer.
+  const outside = await playwright.request.newContext();
   await page.route("**/api/session", async (route) => {
-    if (route.request().method() === "DELETE") await route.fetch();
+    const asked = route.request();
+    if (asked.method() === "DELETE") expect((await outside.delete(asked.url(), { headers: await asked.allHeaders() })).ok()).toBe(true);
     await route.abort();
   });
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
@@ -198,6 +223,7 @@ test("signing out takes the words along, also if its answer got lost and the pag
   await page.unroute("**/api/session");
   await expect(page.getByLabel("One-time code")).toBeVisible();
   expect(await kept()).not.toContain("Ring only by day");
+  await outside.dispose();
   await orchard.open("projects/prj-pack/new");
   await expect(wish(page)).toHaveValue("");
 });

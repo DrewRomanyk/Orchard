@@ -82,6 +82,12 @@ export function addWords(host: ReturnType<typeof useHost>, to: string, words: st
   if (words.trim() && !there.includes(words.trim())) host.setDraft(to, there.trim() ? `${there.trimEnd()}\n\n${words}` : words);
 }
 
+/** What this tap sent is no longer the owner's to send. Another window can have other words for a new task, and those stay. */
+function sentAway(host: ReturnType<typeof useHost>, key: string, text = ""): void {
+  if (host.draft<string>(key)?.trim() === text) host.setDraft(key, undefined);
+  for (const one of [startOf(key), tappedOf(key)]) host.setDraft(one, undefined);
+}
+
 /**
  * Lets go of a tap without knowing its end. The folder of a new project stays the one that was sent: if it was made after all,
  * the next tap is refused, and does not make a second one beside it.
@@ -180,7 +186,7 @@ function useArrival(key: string, next: (project: string) => void): void {
   useEffect(() => {
     if (to !== undefined) {
       host.forget(at);
-      for (const one of [key, startOf(key), tappedOf(key)]) host.setDraft(one, undefined);
+      sentAway(host, key, tapped!.body.text);
       next(to);
     }
   }, [host, key, at, to]);
@@ -257,7 +263,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
     void change.send<Begun, BeginWithLead>(paths.beginnings, sent.body, {
       say: fresh ? "The project is there, and its Lead has started with your words" : "The Lead has started and gets your words", at,
       // Whatever became of the page, nothing of this is left to send.
-      done: () => { for (const one of [key, startOf(key), tappedOf(key)]) host.setDraft(one, undefined); },
+      done: () => sentAway(host, key, sent.body.text),
       refused: () => tell(undefined),
       next: ({ projectId }) => next(projectId),
     });

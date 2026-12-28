@@ -32,12 +32,21 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
                 owner: None,
                 page_key: None,
                 demo: None,
+                left: None,
+            }),
+            json(&Session {
+                signed_in: false,
+                owner: None,
+                page_key: None,
+                demo: Some(true),
+                left: Some(true),
             }),
             json(&Session {
                 signed_in: true,
                 owner: Some(s("Drew")),
                 page_key: Some(s("c")),
                 demo: Some(true),
+                left: None,
             }),
         ],
     );

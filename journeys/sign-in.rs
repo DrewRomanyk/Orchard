@@ -101,6 +101,15 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         );
     }
     assert_eq!(host.desk.done().len(), 2);
+    // The answer to signing out can get lost. Whoever still has both halves hears what became of it.
+    let left = json!({ "signedIn": false, "left": true });
+    let session = host.ask("GET", "/api/session", &signed, "").await;
+    assert_eq!((session.status, session.json()), (200, left));
+    for half in ["Cookie", PAGE_KEY] {
+        let half = with(&signed, half, "");
+        let session = host.ask("GET", "/api/session", &half, "").await;
+        assert_eq!(session.body, nobody.body);
+    }
 }
 
 #[tokio::test]
@@ -296,6 +305,13 @@ async fn the_cookie_alone_opens_nothing() {
         ),
         ("the right one twice", twice),
         ("the key without the cookie", with(&signed, "Cookie", "")),
+        (
+            "the cookie of an ended session with another key",
+            host.signed(&Owner {
+                cookie: gone.cookie.clone(),
+                page_key: owner.page_key.clone(),
+            }),
+        ),
     ];
     let owned: Vec<_> = routes::<Desk>()
         .into_iter()
@@ -428,6 +444,8 @@ async fn codes_and_sessions_run_out() {
     assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
     // First, because the next request with this session would clear it away.
     events.closes().await;
+    let over = host.ask("GET", "/api/session", &signed, "").await;
+    assert_eq!(over.body, r#"{"signedIn":false}"#, "nobody signed out");
     assert_eq!(host.try_code(&code).await.status, 401);
     assert_eq!(
         host.ask("GET", "/api/inbox", &signed, "").await.refusal(),

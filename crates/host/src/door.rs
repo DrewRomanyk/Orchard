@@ -24,8 +24,26 @@ pub struct Door {
     /// How many wrong codes there were. They never cost the owner a code: a code has 128 random
     /// bits, so guessing gets nowhere, but any program here could send wrong ones.
     wrong: watch::Sender<u64>,
-    /// By the hash of the session's token.
-    sessions: Mutex<HashMap<String, Session>>,
+    sessions: Mutex<Sessions>,
+}
+
+/// Each by the hash of its token.
+#[derive(Default)]
+struct Sessions {
+    alive: HashMap<String, Session>,
+    /// Those that the owner signed out of, until they would have run out. The answer to signing out
+    /// can get lost, and only this tells a page that comes back what to do with the owner's words.
+    left: HashMap<String, Session>,
+}
+
+/// Makes room for one more, if need be in place of the oldest.
+fn make_room(sessions: &mut HashMap<String, Session>) {
+    sessions.retain(|_, session| !session.until.passed());
+    if sessions.len() >= MOST_SESSIONS {
+        let oldest = sessions.iter().min_by_key(|(_, s)| s.since);
+        let oldest = oldest.map(|(token, _)| token.clone());
+        oldest.and_then(|token| sessions.remove(&token));
+    }
 }
 
 struct Code {
@@ -119,13 +137,8 @@ impl Door {
             until: Deadline::after(self.session_life),
             alive: watch::Sender::new(()),
         };
-        let mut sessions = lock(&self.sessions);
-        sessions.retain(|_, session| !session.until.passed());
-        if sessions.len() >= MOST_SESSIONS {
-            let oldest = sessions.iter().min_by_key(|(_, s)| s.since);
-            let oldest = oldest.map(|(token, _)| token.clone());
-            oldest.and_then(|token| sessions.remove(&token));
-        }
+        let sessions = &mut lock(&self.sessions).alive;
+        make_room(sessions);
         let token_hash = hash(&token);
         let visitor = self.visitor(&token_hash, &session);
         sessions.insert(token_hash, session);
@@ -159,7 +172,7 @@ impl Door {
 
     /// Only for both halves of one session.
     pub fn session(&self, token: &str, page_key: &str) -> Option<Visitor> {
-        let mut sessions = lock(&self.sessions);
+        let sessions = &mut lock(&self.sessions).alive;
         let token = hash(token);
         if sessions.get(&token)?.until.passed() {
             sessions.remove(&token);
@@ -178,7 +191,24 @@ impl Door {
     }
 
     pub fn sign_out(&self, visitor: &Visitor) {
-        lock(&self.sessions).remove(&visitor.token);
+        let mut sessions = lock(&self.sessions);
+        let Some(session) = sessions.alive.remove(&visitor.token) else {
+            return;
+        };
+        make_room(&mut sessions.left);
+        // A new sender, because dropping the old one is what ends the event streams.
+        let session = Session {
+            alive: watch::Sender::new(()),
+            ..session
+        };
+        sessions.left.insert(visitor.token.clone(), session);
+    }
+
+    /// Whether the owner signed out of this session. Also only for both halves of it.
+    pub fn was_left(&self, token: &str, page_key: &str) -> bool {
+        let sessions = lock(&self.sessions);
+        let session = sessions.left.get(&hash(token));
+        session.is_some_and(|session| hash(page_key) == session.page_key)
     }
 }
 

@@ -65,10 +65,10 @@ interface Entry {
 }
 
 /**
- * What becomes of the session that the owner signs out of. It has the page's half of the key, which every tab can read
- * in the browser anyway, so that a word that comes late never ends a newer session.
+ * The owner signed out of this session. It has the page's half of the key, which every tab can read in the browser
+ * anyway, so that a word that comes late never ends a newer session.
  */
-interface Left { now: "leaving" | "stays" | "ended"; session: string; demo: boolean }
+interface Left { left: string; demo: boolean }
 
 interface Options {
   fetch?: typeof fetch;
@@ -152,8 +152,6 @@ export class Host {
   #drafts = new Map<string, unknown>();
   /** Whose drafts these are. */
   #whose: Whose | undefined;
-  /** The owner signs out here, and the Host has not said yet that they did. */
-  #leaving = false;
   #words: Kept;
   #answers: Kept;
   /**
@@ -275,6 +273,7 @@ export class Host {
         const answer = await this.#ask("GET", "/api/session");
         if (answer.ok) {
           const session = (await answer.json()) as Session;
+          if (session.left) this.#left(this.#key, session.demo === true);
           if (session.signedIn) {
             // First, because a page that loads again takes its key and every request with it.
             this.#enter((code && await this.#spend(code)) || session);
@@ -357,67 +356,46 @@ export class Host {
   async signOut(): Promise<Outcome<undefined>> {
     if (!this.#status.online) return { kind: "ignored" };
     const key = this.#key;
-    this.#leaves();
     try {
-      const answer = await this.#ask("DELETE", "/api/session");
-      if (!answer.ok && answer.status !== 401) {
-        const refusal = await refusalOf(answer);
-        this.#stays();
-        return { kind: "refused", refusal };
-      }
+      // Its stream ends with the session, maybe before this answer is here. That must not end this question.
+      const answer = await this.#ask("DELETE", "/api/session", undefined, AbortSignal.timeout(this.#silence));
+      if (!answer.ok && answer.status !== 401) return { kind: "refused", refusal: await refusalOf(answer) };
     } catch {
-      // The page may have come back meanwhile and heard that the session lives, before the Host got to this.
-      if (this.#key === key) this.#leaves();
-      this.#lost(); // Coming back finds out whether the session is over.
+      this.#lost(); // Coming back finds out whether the session is over, and whether the owner ended it.
       return { kind: "unknown" };
     }
-    if (this.#key === key) {
-      this.#leaving = true;
+    // The stream can end first. Then this page knows no session any more, and only here hears why.
+    if (this.#key === undefined || this.#key === key) {
+      this.#left(key, this.#whose?.demo === true);
       this.#end();
     }
     return { kind: "done", value: undefined };
   }
 
   /**
-   * What the owner wrote leaves the browser at the tap, not when the Host answers: that answer can get lost, and this page
-   * with it. Until it is known, the pages that are open still have it.
+   * The Host says that the owner signed out of the session with this key, so nothing that they wrote stays in the browser. Only
+   * that takes it along: a wish that never arrived, or a session that ended by itself, leaves it.
    */
-  #leaves(): void {
-    this.#leaving = true;
-    this.#unkeep();
-    this.#tells("leaving");
+  #left(key: string | undefined, demo: boolean): void {
+    const newest = this.#keep.read();
+    // The words for a new task are there for every page. If somebody signed in since, they may be from then.
+    if (newest === undefined || newest === key) this.#words.clear({ demo });
+    this.#forget(demo);
+    if (key !== undefined) this.#tabs?.postMessage({ left: key, demo } satisfies Left);
   }
 
-  /** The owner is signed in after all. */
-  #stays(): void {
-    this.#leaving = false;
-    this.#keepAgain();
-    this.#tells("stays");
-  }
-
-  #tells(now: Left["now"]): void {
-    if (this.#key !== undefined) this.#tabs?.postMessage({ now, session: this.#key, demo: this.#whose?.demo === true } satisfies Left);
-  }
-
-  #hears({ now, session, demo }: Left): void {
-    if (this.#key !== undefined && this.#key !== session) return;
-    if (this.#whose && this.#whose.demo !== demo) return;
-    if (now === "stays") return this.#keepAgain();
-    // A page that knows no session can still hold answers from this one. The words that all pages share may be of a newer one.
-    if (this.#key === undefined) this.#answers.clear({ demo });
-    else this.#unkeep(demo);
-    if (now === "leaving") return this.#tell();
-    this.#drafts.clear();
+  #hears({ left, demo }: Left): void {
+    // One that knows no session can still hold what belongs to this one.
+    if ((this.#key !== undefined && this.#key !== left) || (this.#whose && this.#whose.demo !== demo)) return;
+    this.#forget(demo);
     if (this.#status.phase.kind === "signed_in") this.#end("elsewhere");
   }
 
-  #unkeep(demo = this.#whose?.demo === true): void {
-    for (const kept of [this.#words, this.#answers]) kept.clear({ demo });
-  }
-
-  #keepAgain(): void {
-    if (this.#whose) for (const [key, value] of this.#drafts) this.#keptAt(key)?.write(this.#whose, key, value);
-    this.#tell();
+  /** What this page has, and what is kept of that. */
+  #forget(demo: boolean): void {
+    if (this.#whose) for (const key of this.#drafts.keys()) this.#keptAt(key)?.drop(this.#whose, key);
+    this.#drafts.clear();
+    this.#answers.clear({ demo });
   }
 
   /**
@@ -449,7 +427,7 @@ export class Host {
         const refusal = await refusalOf(answer);
         if (life !== this.#life) return { kind: "ignored" };
         this.#unsure.delete(at);
-        if (refusal.error === "signed_out") this.#end("itself");
+        if (refusal.error === "signed_out") this.#over();
         else void this.#changed();
         return { kind: "refused", refusal };
       }
@@ -607,7 +585,7 @@ export class Host {
         const next = isLog(path) ? await this.#follow(path, entry, line.signal) : await this.#read(path, line.signal);
         if (life !== this.#life || line !== this.#line) return false;
         if (next === "signed_out") {
-          this.#end("itself");
+          this.#over();
           return false;
         }
         if (next && round === entry.round) {
@@ -657,7 +635,7 @@ export class Host {
       const next = await this.#read(asked, this.#line.signal);
       if (life !== this.#life) return false;
       if (next === "signed_out") {
-        this.#end("itself");
+        this.#over();
         return false;
       }
       const now = entry.loaded.value as LogLine[] | undefined;
@@ -680,7 +658,7 @@ export class Host {
       const page = await this.#read(`${path}?before=${first}`, this.#line.signal);
       if (life !== this.#life) return;
       if (page === "signed_out") {
-        this.#end("itself");
+        this.#over();
         return;
       }
       return page.value as T[] | undefined;
@@ -709,7 +687,7 @@ export class Host {
     try {
       const answer = await this.#ask("GET", `/api/evidence/${id}`, undefined, life.signal, { accept: "*/*" });
       if (answer.ok) return await answer.blob();
-      if ((await refusalOf(answer)).error === "signed_out" && life === this.#life) this.#end("itself");
+      if ((await refusalOf(answer)).error === "signed_out" && life === this.#life) this.#over();
     } catch { /* The event stream notices whether the Host is gone. */ }
     return undefined;
   }
@@ -784,9 +762,7 @@ export class Host {
     if (session.pageKey !== undefined) this.#keep.write(session.pageKey);
     const owner = session.owner ?? "You";
     const whose = { owner, demo: session.demo === true };
-    // The words for a new task are gone since the owner left. What is there now belongs to the new session.
-    if (this.#leaving || this.#whose?.owner !== owner || this.#whose.demo !== whose.demo) this.#forgetDrafts();
-    this.#leaving = false;
+    if (this.#whose?.owner !== owner || this.#whose.demo !== whose.demo) this.#forgetDrafts();
     this.#whose = whose;
     const has = (name: string) => this.#drafts.has(name);
     for (const [name, value] of [...this.#words.read(whose, has), ...this.#answers.read(whose, has)]) this.#drafts.set(name, value);
@@ -823,7 +799,7 @@ export class Host {
         const answer = await this.#ask("GET", "/api/events", undefined, line.signal, headers);
         if (life !== this.#life) return;
         if (!answer.ok || !answer.body) {
-          if ((await refusalOf(answer)).error === "signed_out") return this.#end("itself");
+          if ((await refusalOf(answer)).error === "signed_out" && !(await this.#stillOurs(line.signal))) return;
           cursor = undefined; // The Host may no longer know it. Starting over loads everything.
           throw new Error("No event stream");
         }
@@ -854,6 +830,11 @@ export class Host {
     }
   }
 
+  /** A refusal says only that the session is over. How it ended decides what becomes of the owner's words, so this asks. */
+  #over(): void {
+    void this.#stillOurs(this.#life.signal).catch(() => this.#lost());
+  }
+
   /** Whether the Host still knows this session. If not, the page ends it or enters the new one. */
   async #stillOurs(signal: AbortSignal): Promise<boolean> {
     const life = this.#life;
@@ -862,12 +843,12 @@ export class Host {
     if (!answer.ok && answer.status !== 401) throw new Error("No session answer");
     const session: Session = answer.ok ? ((await answer.json()) as Session) : { signedIn: false };
     if (life !== this.#life) return false;
-    if (session.signedIn && key === this.#key) {
-      if (this.#leaving) this.#stays();
-      return true;
-    }
+    if (session.signedIn && key === this.#key) return true;
     if (session.signedIn) this.#enter(session, key);
-    else this.#end("itself");
+    else if (session.left) {
+      this.#left(this.#key, session.demo === true);
+      this.#end();
+    } else this.#end("itself");
     return false;
   }
 
@@ -883,13 +864,6 @@ export class Host {
   }
 
   #end(ended?: "itself" | "elsewhere"): void {
-    if (this.#leaving) {
-      ended = undefined;
-      this.#leaving = false;
-      this.#drafts.clear();
-      this.#unkeep();
-      this.#tells("ended");
-    }
     this.#keep.drop(this.#key);
     this.#clear();
     this.#old = true;

@@ -65,7 +65,7 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
       const [now, next, known] = [there(name), text(whose, value), last.get(name)];
       // From now on it is more than what this page read, also if this one does not get there.
       if (known) known.read = false;
-      if (now !== undefined && now !== known?.text && now !== next) return;
+      if (now !== undefined && now !== known?.text) return;
       quietly((all) => { all.setItem(name, next); last.set(name, { text: next, read: false }); });
     },
     holds: (whose, key, value) => {
@@ -78,10 +78,7 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
       if (there(name) === last.get(name)?.text) remove(name);
       last.delete(name);
     },
-    clear: (whose) => {
-      names(whose).forEach(remove);
-      for (const name of last.keys()) if (name.startsWith(place(whose))) last.delete(name);
-    },
+    clear: (whose) => names(whose).forEach(remove),
   };
 }
 

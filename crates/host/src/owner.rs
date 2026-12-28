@@ -19,7 +19,7 @@ use crate::{
     Feed,
     desk::{LogPart, OwnerDesk, Reply},
     door::Visitor,
-    guard::{Sent, cookie_name},
+    guard::{Sent, cookie_name, has_left},
     panel,
     server::{Access, App, Route},
     types::*,
@@ -482,14 +482,21 @@ fn session(visitor: Option<&Visitor>, page_key: Option<String>, demo: bool) -> J
         owner: visitor.map(|v| v.owner.clone()),
         page_key,
         demo: visitor.filter(|_| demo).map(|_| true),
+        left: None,
     })
 }
 
 async fn who<D: OwnerDesk>(
     State(app): Host<D>,
     visitor: Option<Extension<Visitor>>,
+    headers: HeaderMap,
 ) -> Json<Session> {
-    session(visitor.as_deref(), None, app.demo)
+    let mut session = session(visitor.as_deref(), None, app.demo);
+    if visitor.is_none() && has_left(&app, &headers) {
+        session.left = Some(true);
+        session.demo = app.demo.then_some(true);
+    }
+    session
 }
 
 async fn sign_in<D: OwnerDesk>(

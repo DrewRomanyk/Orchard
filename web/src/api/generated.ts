@@ -4414,6 +4414,11 @@ export type Session = {
   pageKey?: string,
   /** Only stand-ins work here, and everything is gone when Orchard stops. */
   demo?: boolean,
+  /**
+   * The owner signed out of the session whose cookie and key came with this. Any other end
+   * is not said, and neither is this one after Orchard was started again.
+   */
+  left?: boolean,
 };
 
 /**

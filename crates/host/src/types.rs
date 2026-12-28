@@ -301,6 +301,9 @@ sent! {
         page_key: String,
         /// Only stand-ins work here, and everything is gone when Orchard stops.
         demo: bool,
+        /// The owner signed out of the session whose cookie and key came with this. Any other end
+        /// is not said, and neither is this one after Orchard was started again.
+        left: bool,
     }
 
     /// A task has its initiative's, and that has its project's, unless it says its own.

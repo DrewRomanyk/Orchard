@@ -456,6 +456,20 @@ pub fn cookie_name(port: u16) -> String {
 ///
 /// Another program on this computer can add cookies of the same name, so try each.
 fn visitor<D>(app: &App<D>, headers: &HeaderMap) -> Option<Visitor> {
+    with_both(app, headers, |token, key| app.door.session(token, key))
+}
+
+/// Whether the owner signed out of the session that both halves belong to.
+pub fn has_left<D>(app: &App<D>, headers: &HeaderMap) -> bool {
+    let left = |token: &str, key: &str| app.door.was_left(token, key).then_some(());
+    with_both(app, headers, left).is_some()
+}
+
+fn with_both<D, T>(
+    app: &App<D>,
+    headers: &HeaderMap,
+    look: impl Fn(&str, &str) -> Option<T>,
+) -> Option<T> {
     let page_key = only(headers, &PAGE_KEY).filter(|key| is_key(key))?;
     let name = cookie_name(app.port);
     let cookies = headers.get_all(header::COOKIE).iter();
@@ -464,7 +478,7 @@ fn visitor<D>(app: &App<D>, headers: &HeaderMap) -> Option<Visitor> {
         .flat_map(|line| line.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
         .filter(|(key, _)| *key == name)
-        .find_map(|(_, token)| app.door.session(token, page_key))
+        .find_map(|(_, token)| look(token, page_key))
 }
 
 /// A change runs to its end even if the client goes away, so it never stops halfway. All of it

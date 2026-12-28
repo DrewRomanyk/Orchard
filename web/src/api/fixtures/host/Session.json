@@ -4,6 +4,11 @@
   },
   {
     "demo": true,
+    "left": true,
+    "signedIn": false
+  },
+  {
+    "demo": true,
     "owner": "Drew",
     "pageKey": "c",
     "signedIn": true

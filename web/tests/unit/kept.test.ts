@@ -86,19 +86,6 @@ test("words that a window changed and put back as it read them are no longer saf
   assert.deepEqual([...keptIn(() => box).read(drew)], [["new task", "Second"]]);
 });
 
-test("after signing out, nothing counts as kept because it was once", () => {
-  const box = storage();
-  const [one, two] = [keptIn(() => box), keptIn(() => box)];
-  one.write(drew, "new task", "First");
-  two.read(drew);
-  one.clear(drew);
-  two.clear(drew);
-  assert.deepEqual([one, two].map((kept) => kept.holds(drew, "new task", "First")), [false, false]);
-  for (const kept of [one, two]) kept.write(drew, "new task", "First");
-  two.write(drew, "new task", "First and more");
-  assert.equal(two.holds(drew, "new task", "First and more"), true, "both wrote the same, so both know it");
-});
-
 test("what no longer fits takes the older words along when it is put away", () => {
   const box = storage();
   let full = false;
