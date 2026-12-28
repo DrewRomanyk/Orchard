@@ -100,12 +100,14 @@ const programs = built.filter(one => one.profile.test && !flags.without.includes
   const all = names().filter(name => !ignored.has(name));
   const marked = flags.mac && chosenOf(root, target.src_path);
   const chosen = only.get(relative(root, target.src_path)) ?? [];
-  untried.push(...chosen.filter(one => !all.some(name => fits(name, one))).map(one => `${target.name} ${one}`));
+  // Also where all of the file was named beside them.
+  const named = flags.only.map(one => one.split(" ")).filter(([source, name]) => name && source === sourceOf({ target })).map(([, name]) => name);
+  untried.push(...named.filter(one => !all.some(name => fits(name, one))).map(one => ({ program: target.name, source: sourceOf({ target }), name: one })));
   const tests = all.filter(name => (!marked || marked.has(name)) && (chosen.length === 0 || chosen.some(one => fits(name, one))));
   return { name: target.name, source: relative(root, target.src_path), executable, folder: dirname(manifest_path), tests, ignored: ignored.size, others: all.length - tests.length, missing: marked ? marked.missing(all) : [] };
 });
 for (const source of only.keys()) if (!programs.some(one => one.source === source)) throw new Error(`Cargo built no program of tests from ${source}.`);
-for (const name of untried) console.log(`Not tried: ${name} is no test that runs on this computer by itself.`);
+for (const { program, name } of untried) console.log(`Not tried: ${program} ${name} is no test that runs on this computer by itself.`);
 const missing = programs.flatMap(one => one.missing);
 // Those that somebody named, because one that is empty here would look like a pass.
 const empty = programs.filter(one => one.tests.length === 0 && which.includes(one.name) && !flags.mac);
@@ -226,7 +228,7 @@ if (flags.write) {
     failed: [...new Set(failed.filter(test => test.program === program).map(test => test.name))],
   }]));
   // Without `isWhole` nobody can say of those that did not fail that they passed.
-  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })) }) }));
+  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })), untried: untried.map(({ source, name }) => ({ source, name })) }) }));
 }
 
 if (!stopped) {

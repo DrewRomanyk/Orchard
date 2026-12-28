@@ -114,7 +114,7 @@ test("with an end what somebody named first comes first, what finds no time is n
     writeFileSync(last, JSON.stringify({ "one a": 2, "one b": 1, "two long": 100, "two short": 0.1, "two other": 0.2 }));
     rmSync(join(root, "order"), { force: true });
     const { status, said } = run(programs, "--at-once", "1", "--until", String(Date.now() + seconds * 1000), "--only", `${source("two")} short`, "--only", source("one"), "--only", source("two"), "--write", report, ...more);
-    return { status, said, order: existsSync(join(root, "order")) ? readFileSync(join(root, "order"), "utf8").trim().split("\n") : [], late: JSON.parse(readFileSync(report, "utf8")).late };
+    return { status, said, order: existsSync(join(root, "order")) ? readFileSync(join(root, "order"), "utf8").trim().split("\n") : [], ...JSON.parse(readFileSync(report, "utf8")) };
   };
   const { status, said, order, late } = until(60);
   assert.equal(status, 0, said);
@@ -125,6 +125,8 @@ test("with an end what somebody named first comes first, what finds no time is n
   const often = until(0.9, "--times", "3");
   assert.deepEqual([often.order, often.late.length], [["short", "short", "short"], 4]);
   assert.deepEqual(until(-1).order, []);
+  const { untried } = until(60, "--only", `${source("one")} only_elsewhere`);
+  assert.deepEqual([until(60).untried, untried], [[], [{ source: source("one"), name: "only_elsewhere" }]], "one that this computer does not run by itself");
 });
 
 test("only what is marked runs for a Mac, the others are counted, and a mark for nothing fails", () => {

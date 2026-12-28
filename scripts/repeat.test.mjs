@@ -271,11 +271,11 @@ test("a joint commit repeats what joining changed, and what no pull request repe
   const of = (...proven) => Object.fromEntries(repeatsOfJoining(root, packages(), base, proven, names.filter(name => name !== file("many"))).map(({ file, page, missed }) => [/(\w+)\.spec/.exec(file)[1], [page.length, missed.length]]));
   assert.deepEqual(of(one, two), {}, "each test ran like that in a pull request");
   assert.deepEqual(of(two), { few: [1, 0], both: [1, 0] }, "what the first one brings, whose file is new");
-  assert.deepEqual(of(), { few: [1, 0], both: [2, 0], big: [MOST_REPEATED - 4, big - MOST_REPEATED + 4] }, "as many as fit, and the small files first");
+  assert.deepEqual(of(), { few: [1, 0], both: [2, 0], big: [MOST_REPEATED - 4, big - MOST_REPEATED + 4 + 1] }, "as many as fit, and the small files first. The last one stands for what nobody can read there");
   assert.deepEqual(of(base, "0".repeat(40)), of(), "only the check of one that is joined here counts");
   commit(file("big"), each(big, "2").replace("(2)", "(4)"));
   assert.deepEqual(of(one, two), { big: [1, 0] }, "a repair in the joint branch itself");
-  assert.deepEqual(of().big, [MOST_REPEATED - 3, big - MOST_REPEATED + 3], "what joining changed always repeats");
+  assert.deepEqual(of().big, [MOST_REPEATED - 3, big - MOST_REPEATED + 3 + 1], "what joining changed always repeats");
 });
 
 test("a new test is repeated first, then one whose own lines differ, and last one that only uses what changed", () => {
@@ -292,7 +292,8 @@ test("a new test is repeated first, then one whose own lines differ, and last on
   git("merge", "--quiet", "--no-ff", "--message", "Join", pull);
   const [{ page, missed }] = repeatsOfJoining(root, packages(), base, [], [SPEC]);
   assert(["new", "own"].every(name => names(page).includes(name)) && page.length === MOST_REPEATED, page.join(" "));
-  assert.deepEqual(names(missed), [`old ${MOST_REPEATED - 2}`, `old ${MOST_REPEATED - 1}`], "and the others have their names");
+  assert.deepEqual(names(missed.slice(0, 2)), [`old ${MOST_REPEATED - 2}`, `old ${MOST_REPEATED - 1}`], "and the others have their names");
+  assert.deepEqual(missed.slice(2), [SPEC.slice("web/".length)], "and so has the file, in which can stand what this cannot read");
   // Also across files, although the small ones come first by themselves.
   const small = "web/tests/browser/small.spec.ts";
   git("checkout", "--quiet", "--detach", base);
@@ -319,6 +320,38 @@ test("a test that merely moved is not repeated, also into another file, unless s
   assert.equal(of(next).length, 1);
   commit(next, one.replaceAll("1", "3"));
   assert.equal(of(next).length, 1);
+  // The same words with another meaning, and a copy.
+  commit(next, one);
+  commit(SPEC, `${one}\n${other}`);
+  assert.equal(of(next).length, 1, "it stands at its old place too");
+  commit(SPEC, other);
+  const elsewhere = "web/tests/host/moved.spec.ts";
+  commit(elsewhere, one);
+  assert.equal(of(elsewhere).length, 1, "another folder has other settings");
+  const uses = from => `import { expect, test } from "${from}";\nimport { unused } from "./${from.length}.ts";\n\n${one}`;
+  commit(next, "");
+  commit(SPEC, `${uses("./orchard.ts")}\n${other}`);
+  const old = head();
+  commit(SPEC, other);
+  commit(next, uses("./orchard.ts").replace("unused", "another"));
+  assert.deepEqual(changedPageTests(root, [old], next), []);
+  commit(next, uses("./other.ts"));
+  assert.equal(changedPageTests(root, [old], next).length, 1, "the same names come from another file");
+});
+
+test("a test of Rust that moved is not repeated only if it means the same there", () => {
+  const one = "#[test]\nfn moves() {\n    assert!(ready());\n}\n", other = "#[test]\nfn stays() {}\n", [from, to] = ["one", "two"].map(name => `crates/a/tests/${name}.rs`);
+  const all = [{ name: "a", targets: ["one", "two"].map(name => ({ name, kind: ["test"], src_path: join(root, `crates/a/tests/${name}.rs`) })) }];
+  const moved = (before, after = before) => {
+    commit(from, `${before}\n${one}\n${other}`);
+    commit(to, "");
+    const base = head();
+    commit(from, other);
+    commit(to, `${after}\n${one}`);
+    return changedRustTests(root, all, [base], to).length;
+  };
+  assert.deepEqual([moved("use b::ready;"), moved("use b::*;")], [0, 0]);
+  assert.deepEqual([moved("use b::ready;", "use c::ready;"), moved("use b::*;", "use c::*;"), moved("use super::ready;"), moved("use crate::{ready};")], [1, 1, 1, 1]);
 });
 
 test("a changed part of the page needs the tests that have its name", () => {

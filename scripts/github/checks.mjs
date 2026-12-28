@@ -48,18 +48,20 @@ export function judge({ code, log, runs, train, said = "" }) {
     };
   }
   const { steps, ran, passed, failed, skipped, leftOut, verdict } = read(log);
+  // A test that prints the same words stands above this.
+  const result = log.slice(Math.max(0, log.lastIndexOf("\nWhat ran: ")));
   const wrong = steps.filter(one => one.is === "FAIL"), notRun = steps.filter(one => one.is === "not run").map(one => one.name);
-  const left = [steps.length > 0 && `How long each step took:\n${steps.map(({ is, took, name }) => `${is.padEnd(7)} ${took.padStart(9)}  ${name}`).join("\n")}`, ...log.match(new RegExp(`^(Repeated|${TOO_LARGE}): .+$`, "gm")) ?? [], leftOut && `Left out here:\n${leftOut}`].filter(Boolean).join("\n\n");
+  const left = [steps.length > 0 && `How long each step took:\n${steps.map(({ is, took, name }) => `${is.padEnd(7)} ${took.padStart(9)}  ${name}`).join("\n")}`, ...result.match(new RegExp(`^(Repeated|${TOO_LARGE}): .+$`, "gm")) ?? [], leftOut && `Left out here:\n${leftOut}`].filter(Boolean).join("\n\n");
   if (code === 0 && ran === runs && passed > 0 && failed === 0 && steps.every(one => one.is === "pass")) {
     const mac = /^ +The Mac's part, which this change needs/m.test(leftOut) ? "A Mac still has to run its part" : "Without the Mac's part", tests = `${passed} tests, ${skipped} skipped`;
     if (runs !== QUICK) return { state: "success", title: `Passed ${runs}: ${tests}. ${mac}`, text: left };
     // `hasRepeated` reads these words up to the colon.
-    const [, repeated, brought] = REPEATED.exec(log) ?? [];
+    const [, repeated, brought] = REPEATED.exec(result) ?? [];
     if (repeated !== brought) return { state: "success", title: `Passed ${runs}, repeated ${repeated} of ${brought}: ${tests}. No permission to merge: the joint check runs all. ${mac.replace("still has to run its part", "is needed")}`, text: left };
     return { state: "success", title: `Passed ${runs}: ${tests}. No permission to merge: the joint check runs the whole. ${mac}`, text: left };
   }
-  const tooLarge = new RegExp(`^${TOO_LARGE}: \\d+`, "m").exec(log)?.[0];
-  if (wrong.length === 0 && tooLarge && steps.every(one => one.is === "pass")) return { state: "failure", title: `${tooLarge} tests that it touched found no time. The joint check decides`, text: left };
+  const tooLarge = new RegExp(`^${TOO_LARGE}: .+? (?=that this change touched )`, "m").exec(result)?.[0];
+  if (wrong.length === 0 && tooLarge && steps.every(one => one.is === "pass")) return { state: "failure", title: `${tooLarge}that it touched found no time. The joint check decides`, text: left };
   if (wrong.length === 0) return { state: "failure", title: code === 0 ? "Failed: it does not say that everything passed" : `Failed with ${code} before any step did`, text: last(log) };
   const parts = wrong.slice(0, 5).map(({ name, said }) => {
     const { line, text } = whyFailed(said);

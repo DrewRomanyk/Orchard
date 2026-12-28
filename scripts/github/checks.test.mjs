@@ -72,6 +72,14 @@ test("a quick check that repeated only some of its new tests does not say that i
   const red = of(1, large, many);
   assert.deepEqual([red.state, red.title], ["failure", "Too large for a quick check: 1234 tests that it touched found no time. The joint check decides"]);
   assert(red.text.includes(large));
+  const whole = of(1, large.replace("1234 tests", "1234 tests and 1 whole steps"), many).title;
+  assert(whole.startsWith("Too large for a quick check: 1234 tests and 1 whole steps that it touched") && whole.length <= 140, whole);
+  // A test can print the same words.
+  const printed = ["pass", "Script", `${large}\nRepeated: 1 of 1 new and changed tests\npass 5`];
+  const beside = of(0, "Repeated: 1200 of 1234 new and changed tests. Not repeated: a b, c d", printed);
+  assert.equal(beside.title, some.title.replace("12345 tests, 123", "5 tests, 0"));
+  assert(!beside.text.includes(large) && !beside.text.includes("1 of 1"), beside.text);
+  assert.equal(of(1, "Repeated: 1 of 1 new and changed tests", printed).title.startsWith("Too large"), false);
   assert.match(of(1, large, many, BAD).title, /^Failed: Rust: the tests$/, "what is wrong counts more");
 });
 

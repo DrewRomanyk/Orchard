@@ -181,10 +181,10 @@ if (isBranch || flags.joint && !flags.mac) {
     if (rust.length > 0) repeats.rust.push({ file, tests: rust, times: 5, each });
     if (page.length > 0) repeats.pages.push({ file, tests: page, times: 10, each });
   }
-  const missed = some.filter(one => one.missed?.length > 0);
+  const missed = some.filter(one => one.missed?.length > 0), isWholeFile = place => /(\.ts|\*)$/.test(place);
   if (missed.length > 0) {
-    leftOut.push(`NOT REPEATED, so played once: ${missed.reduce((all, one) => all + one.missed.length, 0)} new or altered tests. The checks of their pull requests did not repeat all they bring, and they are too many for this one. By file:`,
-      ...missed.map(one => `  ${one.file}: ${one.missed.map(place => place.split(/ |(?<=\.ts):/)[1]).join(", ")}`));
+    leftOut.push(`NOT REPEATED, so played once: ${missed.reduce((all, one) => all + one.missed.filter(place => !isWholeFile(place)).length, 0)} new or altered tests. The checks of their pull requests did not repeat all they bring, and they are too many for this one. By file:`,
+      ...missed.map(one => `  ${one.file}: ${one.missed.map(place => isWholeFile(place) ? "and any that this could not read" : place.split(/ |(?<=\.ts):/)[1]).join(", ")}`));
   }
   if (isBranch) repeats.pages.push(...testsOfPages(cwd, files).map(file => ({ file, tests: [file.slice("web/".length)], times: 3 })));
 }
@@ -525,9 +525,12 @@ const some = (names, most = 20) => `${names.slice(0, most).join(", ")}${names.le
 /** Counts what found no time, and says of the new and changed tests whether all of them ran and were repeated. True if one of them did not even run. */
 function sayLate() {
   const nameOf = ({ step, test, file, name }) => test ? `${test.file}:${test.line} ${test.titles.at(-1)} [${test.project}]` : name ? `${file} ${name}` : step.name;
-  const countOf = its => [...Map.groupBy(its, ({ step, test, file }) => test?.file ?? file ?? step.name)].map(([file, its]) => `${file} ${its.length}`).join(", ");
+  const isWhole = ({ test, name }) => !test && !name;
+  // A step that nobody can divide has no number of tests.
+  const tests = its => [its.some(one => !isWhole(one)) && `${its.filter(one => !isWhole(one)).length} tests`, its.some(isWhole) && `${its.filter(isWhole).length} whole steps`].filter(Boolean).join(" and ");
+  const countOf = its => [...Map.groupBy(its, ({ step, test, file }) => test?.file ?? file ?? step.name)].map(([file, its]) => isWhole(its[0]) ? `all of ${file}` : `${file} ${its.length}`).join(", ");
   const once = late.filter(one => !one.step.last), again = late.filter(one => one.step.last);
-  if (once.length > 0) leftOut.push(`NO TIME for ${once.length} tests, which the joint check runs: ${countOf(once)}`);
+  if (once.length > 0) leftOut.push(`NO TIME for ${tests(once)}, which the joint check runs: ${countOf(once)}`);
   const beside = again.filter(one => one.step.repeats === 3);
   if (beside.length > 0) leftOut.push(`Not played three times for lack of time: ${countOf(beside)}`);
   const brought = [...repeats.rust, ...repeats.pages.filter(one => one.times === 10)], placesOf = some => some.flatMap(one => one.each).map(one => one.place);
@@ -536,11 +539,14 @@ function sayLate() {
     .filter(place => !one.items.some(({ test }) => `web/${place}` === `${test.file}:${test.line}`)));
   const missed = new Set([...unknown,
     ...placesOf(brought.filter(({ file, times }) => !steps.some(one => one.repeats === times && one.is === "pass" && one.parts.some(part => part.file === file)))),
-    ...again.filter(one => one.step.repeats !== 3).map(({ test, file, name }) => test ? `${test.file.slice("web/".length)}:${test.line}` : `${file} ${name}`),
+    // What Rust ignores, or compiles only for another system, ran no time here.
+    ...steps.filter(one => one.repeats === 5).flatMap(one => readReport(one, reportOf(one.name))?.untried ?? []).map(({ source, name }) => `${source} ${name}`).filter(place => placesOf(brought).includes(place)),
+    // Of a whole step the places are among those above.
+    ...again.filter(one => one.step.repeats !== 3 && !isWhole(one)).map(({ test, file, name }) => test ? `${test.file.slice("web/".length)}:${test.line}` : `${file} ${name}`),
   ]), all = new Set([...placesOf(brought), ...missed]);
   if (all.size > 0) console.log(`\nRepeated: ${all.size - missed.size} of ${all.size} new and changed tests${missed.size > 0 ? `. The joint check makes up for at most ${MOST_REPEATED}. Not repeated: ${some([...missed])}` : ""}`);
   const touched = once.filter(one => one.rank === CHANGED);
-  if (touched.length > 0) console.log(`\n${TOO_LARGE}: ${touched.length} tests that this change touched found no time, so the joint check decides: ${some(touched.map(nameOf))}`);
+  if (touched.length > 0) console.log(`\n${TOO_LARGE}: ${tests(touched)} that this change touched found no time, so the joint check decides: ${some(touched.map(nameOf))}`);
   return touched.length > 0;
 }
 

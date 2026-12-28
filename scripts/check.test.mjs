@@ -664,6 +664,19 @@ test("a quick check leaves out what finds no time, the guards before all else, a
     assert.deepEqual([once.status, again.status], [1, 0], once.said + again.said);
     assert.match(once.said, /^Too large for a quick check: 1 tests .*: journeys\/answer-once\.rs one_more$/m);
     assert.match(again.said, /^Repeated: 0 of 1 new and changed tests\. .*Not repeated: journeys\/answer-once\.rs one_more$/m);
+    const elsewhere = run([["--times 5", 0, { ...report, late: [], untried: [{ source: "journeys/answer-once.rs", name: "one_more" }, { source: "journeys/answer-once.rs", name: "*" }] }]], "--quick", first);
+    assert.match(elsewhere.said, /^Repeated: 0 of 1 new and changed tests\. .*Not repeated: journeys\/answer-once\.rs one_more$/m, "one that Rust ignores did not run");
+  } finally {
+    git("checkout", "--quiet", ".");
+  }
+  // Nobody can divide the steps of the panel.
+  appendFileSync(join(root, "web/tests/panel/closed-frame.spec.ts"), '\ntest("one more", async () => {});\n');
+  try {
+    const { status, said } = quick(Array(7).fill(1), [], { times: { "quick.json": { pages: {}, steps: { "Browser: test:panel": 900, "Browser: test:panel, 10 times": 900 } } } });
+    assert.equal(status, 1);
+    assert.match(said, /^Too large for a quick check: 1 whole steps that this change touched found no time, .*: Browser: test:panel$/m);
+    assert.match(said, /^ *NO TIME for 1 whole steps, which the joint check runs: all of Browser: test:panel$/m);
+    assert.match(said, /^Repeated: 0 of 1 new and changed tests\. .*Not repeated: tests\/panel\/closed-frame\.spec\.ts:\d+$/m);
   } finally {
     git("checkout", "--quiet", ".");
   }
@@ -750,6 +763,14 @@ test("a change repeats its tests, and a joint commit only those that no pull req
     const many = list("linux", "--browser", "--joint");
     assert.equal(many.steps["Browser: test:browser, 10 times"].match(/ask\.spec\.ts:\d+/g).length, 40);
     assert.match(many.leftOut, /^ *NOT REPEATED, so played once: 1 new or altered tests\. [^\n]*\n *web\/tests\/browser\/ask\.spec\.ts: \d+$/m);
+    // A file of which all changed can have tests that nobody can read here.
+    git("checkout", "--quiet", "-B", "many", first);
+    writeFileSync(join(root, "web/tests/browser/a-loop.spec.ts"), "");
+    git("add", "web/tests/browser/a-loop.spec.ts");
+    add("web/tests/browser/a-loop.spec.ts", `${Array.from({ length: 41 }, (_, at) => `test("more ${at}", async () => {});\n`).join("")}for (const one of [1]) test(String(one), async () => {});\n`);
+    git("checkout", "--quiet", "--detach", first);
+    git("merge", "--quiet", "--no-ff", "--message", "Join", "many");
+    assert.match(list("linux", "--browser", "--joint").leftOut, /^ *NOT REPEATED, so played once: 1 new [^\n]*\n *web\/tests\/browser\/a-loop\.spec\.ts: 41, and any that this could not read$/m);
     git("branch", "--quiet", "-D", "many");
     git("reset", "--quiet", "--hard", first);
     git("merge", "--quiet", "--no-ff", "--message", "Join", part);
