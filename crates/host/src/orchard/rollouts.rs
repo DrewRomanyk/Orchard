@@ -949,6 +949,9 @@ impl Orchard {
             fault::point("read for a flag");
             let turn = self.artifacts.turn(&one.flag).await;
             let look = self.look_at_flag(&turn, &all, &one.flag).await;
+            // The owner can take the yes to its kind back until its program starts, and then the look fails
+            // for that and not because of the flag.
+            let all = self.all_kinds().await?;
             let there = self.store.artifact(SPACE, &one.flag).await?;
             let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
             let known = all.named(&there.kind);

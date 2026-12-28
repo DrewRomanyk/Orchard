@@ -405,11 +405,14 @@ fn nothing_ends_the_right_for_a_flag_that_was_opened_since_the_last_look() {
     }
 }
 
-/// Orchard asked about a flag that somebody else opened, and then its kind must not run any more.
+/// Orchard asked about a flag that somebody else opened, and then its kind must not run any more. The owner
+/// takes the yes back while Orchard is about to look, so the look fails with the kinds that it read before.
 #[test]
 fn an_open_flag_whose_kind_lost_its_yes_stays_in_the_inbox() {
     let shop = Shop::new();
-    let host = shop.host();
+    let (at, hold) = Hold::at(&shop.place, "read for a flag");
+    let program = own(env!("CARGO_BIN_EXE_orchard"));
+    let host = Orchard::start_with(&program, &shop.place, &[OFTEN, ("ORCHARD_HOLD_AT", &at)]);
     let task = shop.task(&host);
     shop.link_all(&host, &task);
     approve(&host, &task);
@@ -421,8 +424,11 @@ fn an_open_flag_whose_kind_lost_its_yes_stays_in_the_inbox() {
     let mut kinds = kinds["attached"].as_array().unwrap().iter();
     let kind = kinds.find(|one| one["id"] == FLAG).unwrap();
     let to = format!("/api/kinds/{}/take-back", FLAG.replace('/', "%2F"));
-    host.tap(&to, &json!({ "at": kind["yesAt"] }));
+    hold.on();
     shop.passes(HOUR, 0.4);
+    hold.until_there();
+    host.tap(&to, &json!({ "at": kind["yesAt"] }));
+    hold.go_on();
     until_seen(&host, &task, |one| one.get("share").is_none());
     let told = waits_for_owner(&host);
     assert_eq!(told.len(), 1, "{told:?}");
