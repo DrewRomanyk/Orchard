@@ -100,7 +100,7 @@ function staysAsItWas(page: Page): () => Promise<void> {
 
 /**
  * After so many tests a worker gets a new page. Chrome keeps the pages of earlier tests in memory until it cleans up, which can
- * take long and then counts against the test that is there: after 80 tests it was 1.2 GB, and after ten less than 0.4.
+ * take long and then counts against the test that is there: after 80 tests it was 1.2 GB, and with ten it stays below 0.5.
  */
 export const MOST = 10;
 
