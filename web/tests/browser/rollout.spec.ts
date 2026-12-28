@@ -117,6 +117,7 @@ test("an open flag holds an approval that says nothing about it, until it is off
   await audit(page);
   const way = page.getByRole("list", { name: "The way of this task" });
   await way.getByRole("link", { name: "Rollout" }).click();
+  await flag(page).getByText("Moves and what you agreed to").click();
   await flag(page).getByRole("button", { name: "Move it myself" }).click();
   await expect(flag(page)).toContainText("You move this flag yourself now.");
   await way.getByRole("link", { name: "Design" }).click();
