@@ -64,7 +64,7 @@ export function optional(mock: Mock): T.Task {
   mock.parts.of.set(flow.id, PARTS);
   const task = mock.task("t-guide");
   const [first] = task.phaseDetails;
-  task.phaseDetails = STEPS.map(({ skills: _, optional: __, accept: ___, ...one }, i) => ({ ...structuredClone(first!), id: `t-guide-${i}`, ...one, blockedBy: i ? `${STEPS[i - 1]!.name} has to be accepted first.` : "The design is not approved yet." }));
+  task.phaseDetails = STEPS.map(({ skills: _, optional: __, accept: ___, ...one }, i) => ({ ...structuredClone(first!), id: `t-guide-${i}`, ...one, blockedBy: i ? `${STEPS[i - 1]!.name} has to be accepted first.` : "The brief is not approved yet." }));
   mock.parts.give(task, PARTS);
   mock.changed([task.id]);
   return task;

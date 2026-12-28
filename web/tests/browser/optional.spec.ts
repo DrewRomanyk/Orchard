@@ -5,7 +5,7 @@ import { audit, dock, expect, part, test, startLater, type Orchard } from "./orc
 const approve = (page: Page) => page.getByRole("region", { name: /^Approve r/ });
 const box = (of: Page | Locator, name: string) => of.getByRole("checkbox", { name: new RegExp(`^${name} optional`) });
 const way = (page: Page) => page.getByRole("list", { name: "The way of this task" });
-const left = (page: Page) => part(page, "Design").getByRole("region", { name: "What this task can leave out" });
+const left = (page: Page) => part(page, "Brief").getByRole("region", { name: "What this task can leave out" });
 const taps = ({ sent }: Orchard) => sent().filter(({ path }) => /\/(approve|accept)$/.test(path)).map(({ body }) => body);
 const usual = ({ mock }: Orchard) => { mock.project("prj-orchard").agent = { accountId: "acc-codex" }; };
 
@@ -18,9 +18,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     const area = approve(page);
     // The design only recommends. What each may do is Orchard's own sentence.
     await expect(box(area, "Rollout")).toBeChecked();
-    await expect(box(area, "Rollout")).toHaveAccessibleDescription(/An agent may change files, on a branch of its own\. The design recommends yes: “The time zone changes for every member at once.*Off by default\. “When members get the change behind a feature flag\.”/);
+    await expect(box(area, "Rollout")).toHaveAccessibleDescription(/An agent may change files, on a branch of its own\. The brief recommends yes: “The time zone changes for every member at once.*Off by default\. “When members get the change behind a feature flag\.”/);
     await expect(box(area, "Log check")).not.toBeChecked();
-    await expect(box(area, "Log check")).toHaveAccessibleDescription(/only reads here and changes no files\. The design recommends no: “A wrong time shows on the page itself\.”/);
+    await expect(box(area, "Log check")).toHaveAccessibleDescription(/only reads here and changes no files\. The brief recommends no: “A wrong time shows on the page itself\.”/);
     await expect(way(page)).not.toContainText("Rollout");
     await audit(page);
 
@@ -44,7 +44,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     // What was left out and why stands with the design.
     await page.goto(page.url().replace(/#.*/, "#/tasks/t-guide?show=design"));
     await expect(left(page)).toContainText("Rollout: you switched it on.");
-    await expect(left(page)).toContainText("Log check: left out. The design recommends no: “A wrong time shows on the page itself.”");
+    await expect(left(page)).toContainText("Log check: left out. The brief recommends no: “A wrong time shows on the page itself.”");
     await audit(page);
   });
 }
@@ -65,7 +65,7 @@ test("a later change needs another approval, and what cannot change says why", a
   task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
   task.optional![1]!.fixed = "Later work has begun without it. To switch it on, open the result before it again first.";
   await orchard.open("tasks/t-guide?show=design");
-  await expect(left(page)).toContainText("Rollout: left out. The design recommends yes:");
+  await expect(left(page)).toContainText("Rollout: left out. The brief recommends yes:");
   await left(page).getByRole("button", { name: "Change this" }).click();
   // It stands at what was approved, not at the advice.
   await expect(box(approve(page), "Rollout")).not.toBeChecked();
@@ -93,7 +93,7 @@ test("news about what can be left out stops the tap", async ({ page, orchard }) 
   await expect(box(approve(page), "Rollout")).toBeChecked();
   task.optional![0]!.advice = { on: false, why: "The change is small." };
   orchard.mock.changed([task.id]);
-  await expect(page.getByRole("group", { name: "What changed" })).toContainText("what this task can leave out, or what the design recommends for it");
+  await expect(page.getByRole("group", { name: "What changed" })).toContainText("what this task can leave out, or what the brief recommends for it");
   expect(taps(orchard)).toEqual([]);
 });
 

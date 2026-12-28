@@ -54,7 +54,7 @@ test("the mock refuses a list with the words of the Host before it compares anyt
 test("a step that waits says so in the Host's words", () => {
   for (const { name, step, waits, reads: now, sent, says } of cases.waiting) {
     const at = step === "designing" ? 0 : step === "merging" ? MERGING : cases.phases.indexOf(step) + 1;
-    const title = at === 0 ? "Designing" : at === MERGING ? "Merging" : step;
+    const title = at === 0 ? "Writing the brief" : at === MERGING ? "Merging" : step;
     assert.equal(sentence(title, holding(waits.map(wait), at, (on, point) => now[on]![point]!), (id) => cases.titles[id]!, ({ on }) => sent?.[on]), says ?? undefined, name);
   }
 });

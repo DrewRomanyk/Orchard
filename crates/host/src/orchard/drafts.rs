@@ -168,7 +168,7 @@ impl DraftDesk for Orchard {
         needs_words("The outcome", &outcome)?;
         // Only now, because it grew. The owner could not save a longer one.
         let fits = fits("The title", &title, LONGEST_TITLE)
-            .and_then(|()| fits("The design", &design, LONGEST_DESIGN));
+            .and_then(|()| fits("The brief", &design, LONGEST_DESIGN));
         fits.map_err(|refusal| {
             let why = "Each hidden character is spelled out here, so it counts as several.";
             let why = format!("No draft was left. {} {why}", refusal.message);

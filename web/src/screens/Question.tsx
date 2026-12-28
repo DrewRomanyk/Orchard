@@ -59,7 +59,7 @@ export function Question({ request: r, phase, view, focus = false, correcting, c
     <article className="grid grid-cols-[minmax(0,1fr)] gap-4" aria-labelledby={`q-${r.id}`}>
       {(!current || r.state !== "open") && (
         <p className="text-sm text-muted-foreground">
-          {(r.state === "open" ? requestWord : askedWord)[r.kind]} <When at={r.askedAt} />, about design{" "}
+          {(r.state === "open" ? requestWord : askedWord)[r.kind]} <When at={r.askedAt} />, about brief{" "}
           <button type="button" className="link" onClick={() => view.design({ rev: r.revision })}>r{r.revision}</button>{!current && ", an earlier approval"}
         </p>
       )}
@@ -81,7 +81,7 @@ export function Question({ request: r, phase, view, focus = false, correcting, c
       {canAnswer && <Form request={r} phase={phase} view={view} replaces={byLead} cancel={() => setCorrecting(false)} />}
 
       {r.state === "open" && dropped && <p className="note">Nobody had answered this before the task was dropped.</p>}
-      {r.state === "open" && !dropped && !current && <p className="note">The design was approved again after this was asked, so it cannot be answered any more.</p>}
+      {r.state === "open" && !dropped && !current && <p className="note">The brief was approved again after this was asked, so it cannot be answered any more.</p>}
       {r.state === "open" && r.with === "lead" && !dropped && <WithLead request={r} />}
       {r.state === "closed" && <p className="note"><b>Closed without an answer.</b> <Inert text={r.closedBecause ?? ""} /></p>}
       {r.answer && <Answered request={r} />}

@@ -2,7 +2,7 @@
 
 An early local experiment in design-led engineering. One approval should survive retries, client changes and agent handoffs.
 
-You describe an outcome and approve a design. The coding agents you connect do the work in phases, each in its own copy of your repository. You answer their questions, read the result with its checks, and accept it. Orchard then adds a branch to your repository. It sends that to GitHub as a pull request only when you tap for it, and it never merges.
+You describe an outcome and approve a brief. The coding agents you connect do the work in phases, each in its own copy of your repository. You answer their questions, read the result with its checks, and accept it. Orchard then adds a branch to your repository. It sends that to GitHub as a pull request only when you tap for it, and it never merges.
 
 An agent can run on a plan or pay by use. Plans work, and so do Claude Code and Codex on an account that is paid by use, also [through a company gateway](docs/pay-by-use.md). If your own setup sends Claude Code or Codex through a gateway, Orchard says so and starts nothing on the plan.
 
@@ -40,7 +40,7 @@ Open the link it prints. The link works once. Two projects of a made-up company 
 1. **Start it without `--demo`:** `mise exec -- target/release/orchard serve`. Keep this folder, because the program reads its packs and its extension for checks from here. You can move it, but only as a whole. Orchard keeps its data in `~/Library/Application Support/Orchard`, on Linux in `~/.local/share/orchard`, and `--data` picks another folder.
 2. **Look at Agents and plans,** under Settings. Orchard asks each agent tool it finds whether it is signed in. That uses no model. It also shows what is left of the limits of Codex and Antigravity and when it read that, and the same stands beside Start. Claude Code does not say it while no run asks. Codex starts for a moment for each reading and then touches its own caches and logs in `~/.codex`. What you start yourself needs no budget. Only what shall start by itself does.
 3. **Add the project:** its folder, the branch that work starts from, and your check commands. The branch needs at least one commit. Try each command in the project's settings before you rely on it. If the folder belongs to a repository somewhere else, as with `git worktree`, Orchard names that one and asks again.
-4. **Write a task, approve its design and start the first phase.** A new design is a form with hints such as "What may change". Put your own words in their place before you approve it, because the agents work by it. Beside the approval the page names the parts that still have the hints. Nothing starts before you tap, unless you approved beforehand that a phase starts by itself, or allow that to a project's Lead for a question.
+4. **Write a task, approve its brief and start the first phase.** A new brief is a form with hints such as "What may change". Put your own words in their place before you approve it, because the agents work by it. Beside the approval the page names the parts that still have the hints. Nothing starts before you tap, unless you approved beforehand that a phase starts by itself, or allow that to a project's Lead for a question.
 5. **Accept the result.** The branch `orchard/<task>-<phase>` is then in your repository. Nothing else there changes: not your files, your branches or your settings.
 
 ### Like an app

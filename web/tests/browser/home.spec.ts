@@ -270,15 +270,15 @@ test("a question with more to read than fits is only opened, and a suggestion th
   await expect(page).toHaveURL(/panel=phase\.t-replay\.t-replay-build\.req-point$/);
 });
 
-test("an answer that lets the worker go on says once that a newer design waits", async ({ page, orchard }) => {
+test("an answer that lets the worker go on says once that a newer brief waits", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const waits = "r4 of the design waits for you. The work goes on with r3 until then.";
+  const waits = "r4 of the brief waits for you. The work goes on with r3 until then.";
   const panel = phone() ? page.locator("#main") : page.getByRole("complementary", { name: "Your decision" });
   const places = async (times: number) => {
     await page.goto(`${orchard.url}#/home`);
     const question = row(page, REPLAY);
     await expect(question).toContainText(GOES_ON);
-    await expect(question.getByText("r4 of the design waits for you. This goes on with r3.")).toHaveCount(times);
+    await expect(question.getByText("r4 of the brief waits for you. This goes on with r3.")).toHaveCount(times);
     await expect(question.getByRole("button")).toHaveCount(2);
     await question.getByRole("link").click();
     await expect(panel.getByText(ON_PAGE)).toBeVisible();
@@ -295,9 +295,9 @@ test("an answer that lets the worker go on says once that a newer design waits",
   await places(0);
 });
 
-test("a phase that stopped says once beside Continue that a newer design waits", async ({ page, orchard }) => {
+test("a phase that stopped says once beside Continue that a newer brief waits", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const waits = "r4 of the design waits for you. The work goes on with r3 until then.";
+  const waits = "r4 of the brief waits for you. The work goes on with r3 until then.";
   const [request, task] = mock.request("req-point");
   task.requests.splice(task.requests.indexOf(request), 1);
   mock.phase("t-replay-build")[0].status = "stopped";
@@ -632,7 +632,7 @@ test("the ticket that a task follows stands before its title, once the owner kno
   ticket(orchard.mock, "t-late", "WEB-142");
   await orchard.open();
   await expect(row(page, "Refuse late saves").getByRole("link")).toHaveText("Result: WEB-142 Refuse late saves from a stopped worker");
-  await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Design: Write the first-run guide");
+  await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Brief: Write the first-run guide");
   ticket(orchard.mock, "t-pays", "WEB-7");
   await page.reload();
   const work = page.getByRole("table", { name: "Working" });

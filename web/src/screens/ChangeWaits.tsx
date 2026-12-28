@@ -19,7 +19,7 @@ const MOST = 20;
 const REASON = 300;
 
 const UNTIL: Record<Point, string> = {
-  design_approved: "Its design is approved", accepted: "It is accepted", merged: "It is merged", flag_some: "Its flag is on for some people",
+  design_approved: "Its brief is approved", accepted: "It is accepted", merged: "It is merged", flag_some: "Its flag is on for some people",
   flag_everyone: "Its flag is on for everyone", done: "It is done: merged, and on for everyone if it has a flag",
 };
 
@@ -44,7 +44,7 @@ const stepFrom = (value: string): { step: StepKind; phase?: string } => (value.s
 function stepsOf(task: Task): { steps: [value: string, name: string][]; at: number } {
   const open = task.phaseDetails.findIndex((p) => !isFinished(p));
   return {
-    steps: [["designing", "Designing"], ...task.phaseDetails.map((p): [string, string] => [`phase ${p.name}`, p.name]), ["merging", "Merging, which you do"]],
+    steps: [["designing", "Writing the brief"], ...task.phaseDetails.map((p): [string, string] => [`phase ${p.name}`, p.name]), ["merging", "Merging, which you do"]],
     at: !task.design.publication ? 0 : open < 0 ? task.phaseDetails.length + 1 : open + 1,
   };
 }
@@ -58,7 +58,7 @@ const samePoint = (one: Listed, other: Listed) => one.on === other.on && one.unt
 /** What stands in the way of the step that the task is at, and what the owner can do there once no other task does. */
 const freed = (task: Task, at: number): [step: string, then: string] | undefined => {
   const phase = task.phaseDetails[at - 1];
-  return at === 0 ? ["Designing", "you can approve its design"] : at > task.phaseDetails.length ? ["Merging", "you can merge it"]
+  return at === 0 ? ["Writing the brief", "you can approve its brief"] : at > task.phaseDetails.length ? ["Merging", "you can merge it"]
     : phase?.status === "blocked" ? [phase.name, "you can start it"] : undefined;
 };
 

@@ -229,10 +229,10 @@ function Design({ line: { design, approves, untouched }, cut, open, showAll }: {
   const own = open && approves;
   const box = useRef<HTMLDivElement>(null);
   const text = <div className="rounded-lg border border-border px-4 py-3.5 sm:px-5"><Doc text={cut ? design.split("\n", MOST).join("\n") : design} top={own ? 4 : 3} /></div>;
-  if (!own) return <More title={approves ? "Its design" : "The draft of its design"}>{() => text}</More>;
+  if (!own) return <More title={approves ? "Its brief" : "The draft of its brief"}>{() => text}</More>;
   return (
-    <div ref={box} tabIndex={-1} role="group" aria-label="Its design" className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-      <h3 className="font-semibold">Its design</h3>
+    <div ref={box} tabIndex={-1} role="group" aria-label="Its brief" className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+      <h3 className="font-semibold">Its brief</h3>
       {untouched && <p><Inert text={stillTemplate(untouched)} /></p>}
       {text}
       {cut && (
@@ -354,7 +354,7 @@ function Decide({ list, chosen, forget, draft, project, accounts, usual, known, 
     return held === undefined ? [] : [`“${line.title}” cannot start by itself. ${held} Or choose “Ask me first” for it.`];
   })[0];
   const accept = (
-    <Act look="go" change={change} shown={shown} about={approved.some(({ untouched }) => untouched) ? "untouched" : undefined} off={declining.busy ? "Off while the list is being declined." : unread ? `First show the whole design of “${unread.title}”.` : stuck} onAct={(was) =>
+    <Act look="go" change={change} shown={shown} about={approved.some(({ untouched }) => untouched) ? "untouched" : undefined} off={declining.busy ? "Off while the list is being declined." : unread ? `First show the whole brief of “${unread.title}”.` : stuck} onAct={(was) =>
       void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
         proposal: was.list.number, ...was.from, flags: was.flags,
         starts: begins.flatMap(({ line }) => {
@@ -387,7 +387,7 @@ function Decide({ list, chosen, forget, draft, project, accounts, usual, known, 
       })}
       {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
       <p>
-        {approved.length > 0 && <>You approve the {approved.length === 1 ? "design" : "designs"} of <Titles of={approved} />.</>}
+        {approved.length > 0 && <>You approve the {approved.length === 1 ? "brief" : "briefs"} of <Titles of={approved} />.</>}
         {drafts.length > 0 && <> <Titles of={drafts} /> {drafts.length === 1 ? "stays a draft" : "stay drafts"} for later.</>}
         {approved.length > 0 && checks.length === 0 && " This project has no checks."}
       </p>

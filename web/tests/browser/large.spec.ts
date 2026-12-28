@@ -83,7 +83,7 @@ test("on a small phone with text twice as large, the bar names the page, and a d
   await expect(page.getByRole("heading", { name: "Turn into a task" })).toBeVisible();
   await page.goto(`${orchard.url}#/home`);
   const rows = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ has: page.getByRole("link") });
-  await expect(rows.filter({ hasText: "Design" }).first()).toBeVisible();
+  await expect(rows.filter({ hasText: "Brief" }).first()).toBeVisible();
   await expect(rows.filter({ hasText: "Blocks 1 task" })).toHaveCount(1);
   // The kind, the urgency and since when: none of them stands on another one.
   const touching = await rows.evaluateAll((all) => all.flatMap((row) => {

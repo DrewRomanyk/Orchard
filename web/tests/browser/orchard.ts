@@ -225,7 +225,7 @@ export const dock = (page: Page): Locator => page.locator("#dock");
 export const step = (page: Page, name: string): Locator => page.getByRole("list", { name: "The way of this task" }).getByRole("list", { name: /^Steps of / }).getByRole("listitem").filter({ hasText: new RegExp(`^${name}`) });
 
 /** A part of a task on its page. */
-export const part = (page: Page, name: "Design" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
+export const part = (page: Page, name: "Brief" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
 
 /** Opens what a step made, if it is folded, and gives it. */
 export async function made(page: Page, name: string): Promise<Locator> {

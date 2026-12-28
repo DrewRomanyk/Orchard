@@ -14,9 +14,9 @@ const says = (of: Task, project?: Project) => phasesOf(of, project).map(({ word,
 
 test("a task has only the phases that it needs", () => {
   const work = [phase("implement", "working"), phase("review", "blocked")];
-  assert.deepEqual(says(task(work)), ["Design: Written r2 past, Approved r2 past", "Build: Implement now, Review later, Your OK later, Merged later"]);
-  assert.deepEqual(says(task(work, { design: { latest: { number: 1 } } })), ["Design: Written r1 past, Your yes now", "Build: Implement later, Review later, Your OK later, Merged later"]);
-  assert.deepEqual(says(task(work, { design: { latest: { number: 3 }, publication: { revision: 2 }, edit: {} } }))[0], "Design: Written r3 past, Approved r2 past, Your next yes now");
+  assert.deepEqual(says(task(work)), ["Brief: Written r2 past, Approved r2 past", "Build: Implement now, Review later, Your OK later, Merged later"]);
+  assert.deepEqual(says(task(work, { design: { latest: { number: 1 } } })), ["Brief: Written r1 past, Your yes now", "Build: Implement later, Review later, Your OK later, Merged later"]);
+  assert.deepEqual(says(task(work, { design: { latest: { number: 3 }, publication: { revision: 2 }, edit: {} } }))[0], "Brief: Written r3 past, Approved r2 past, Your next yes now");
   assert.deepEqual(says(task([phase("look", "working")], { onlyReads: true, review: {} })), ["Review: Look now, Your OK later"], "a review of somebody else's change has no design to work out");
 });
 

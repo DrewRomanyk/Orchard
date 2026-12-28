@@ -8,7 +8,7 @@ import { useShown } from "../ui/shown.ts";
 import { everyStep } from "../ui/optional.ts";
 import { lastOfAgent } from "../ui/phases.ts";
 import { useChange, useRead } from "../ui/use.ts";
-import { accountName, lastToChange } from "../ui/words.ts";
+import { accountName, lastToChange, whatItDoes } from "../ui/words.ts";
 import { isSameAgent } from "../talk/models.ts";
 import { AgentLine, IfNew, NextAgent, useAgent } from "./AgentLine.tsx";
 import { InWords, sentAsks, type Takes, takesChanged } from "./Asks.tsx";
@@ -136,7 +136,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
   };
   return (
     <>
-      <AgentLine alone accounts={accounts} of={agent} phase={first} whyNot={(a) => whyNotItself(a, task.review?.whose)} />
+      <AgentLine does={whatItDoes(task, steps)} alone accounts={accounts} of={agent} phase={first} whyNot={(a) => whyNotItself(a, task.review?.whose)} />
       {account && agent.takes && steps.slice(1).map((step) => {
         const last = goesOn ? lastOfAgent(task, step) : undefined;
         if (asks?.model !== undefined) return last && !isSameAgent(last, account.id, asks) && <p key={step.id} className="note">With this choice a new agent takes over <Inert text={step.name} /> from the saved work.</p>;

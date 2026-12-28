@@ -15,7 +15,7 @@ function leave(mock: Mock, more: Partial<Draft> = {}): Draft {
 }
 
 const form = (page: Page) => ({
-  title: page.getByLabel("Title"), outcome: page.getByLabel("Outcome"), design: page.getByLabel("Design", { exact: true }),
+  title: page.getByLabel("Title"), outcome: page.getByLabel("Outcome"), design: page.getByLabel("Brief", { exact: true }),
   create: page.getByRole("button", { name: "Create task" }), away: page.getByRole("button", { name: "Throw away" }),
 });
 
@@ -87,7 +87,7 @@ test("a draft with a disguised heading says so instead of nothing", async ({ pag
   leave(orchard.mock, { design: "## Mon\\u{200d}ey\n\nBuy a server.", mentions: { under: [], somewhere: [], unclear: true } });
   await orchard.open("projects/prj-orchard/new?draft=1");
   const about = page.locator(".note").first();
-  await expect(about).toContainText("Some headings of its design cannot be read for certain.");
+  await expect(about).toContainText("Some headings of its brief cannot be read for certain.");
   await expect(about).not.toContainText("It says something under");
   await expect(about).not.toContainText("It speaks of");
   await audit(page);
@@ -300,7 +300,7 @@ test("throwing a changed draft away asks once, and the template says that it is 
   await orchard.open("projects/prj-orchard/new?draft=1");
   const { title, design, away } = form(page);
   await page.getByRole("radio").first().check();
-  await page.getByRole("button", { name: "Replace the design with this workflow’s template" }).click();
+  await page.getByRole("button", { name: "Replace the brief with this workflow’s template" }).click();
   await expect(design).toBeFocused();
   await expect(design).toHaveAccessibleDescription(/^Starts from the workflow’s template/);
   await title.fill("Ring later");

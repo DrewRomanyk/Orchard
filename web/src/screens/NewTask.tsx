@@ -79,7 +79,7 @@ function Gone({ projectId, number, project }: { projectId: string; number: numbe
   const [kept, keep] = useDraft<Words>(formOf(projectId, number));
   const at = sentFrom(projectId, number);
   const lost = useUnsure(at);
-  const texts = kept ? [["Title", kept.title], ["Outcome", kept.outcome], ["Design", kept.design ?? ""]].filter(([, text]) => text) : [];
+  const texts = kept ? [["Title", kept.title], ["Outcome", kept.outcome], ["Brief", kept.design ?? ""]].filter(([, text]) => text) : [];
   return (
     <Missing title="This draft is not here any more" why={lost ? undefined : "You used it or threw it away, you disconnected its tool, or nobody opened it for 30 days."}>
       {lost && <Lost at={at} projectId={projectId} project={project} />}
@@ -142,7 +142,7 @@ function Empty({ projectId }: { projectId: string }) {
   );
 }
 
-const UNSEEN = "Say what should be true at the end. No agent sees it until you approve the design and start the work.";
+const UNSEEN = "Say what should be true at the end. No agent sees it until you approve the brief and start the work.";
 
 /** Beside a thread that the owner makes a task of. They chose the project and the initiative there. Nothing of the thread goes into the task by itself. */
 export function TaskOfThread({ thread, project, initiative, off }: { thread: string; project: Project; initiative: string | undefined; off?: string | undefined }) {
@@ -217,9 +217,9 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
     : !chosen ? "Choose a workflow."
     : !draft.title.trim() ? "Give the task a title."
     : !draft.outcome.trim() ? "Write the outcome."
-    : !design.trim() ? "Write a design, even a short one."
+    : !design.trim() ? "Write a brief, even a short one."
     : undefined;
-  const long = tooLong("The title", draft.title.trim(), LONGEST_TITLE) ?? tooLong("The design", design, LONGEST_DESIGN);
+  const long = tooLong("The title", draft.title.trim(), LONGEST_TITLE) ?? tooLong("The brief", design, LONGEST_DESIGN);
   const shown = useShown({ workflows }, { workflows: "the workflows you can choose from" });
   const save = (was: { workflows: Workflow[] }) => {
     setAsked(projectId);
@@ -275,11 +275,11 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
       </fieldset>
       {(chosen || draft.design !== undefined && begun) && (
         <>
-          <Field label="Design" hint={`${tools?.design === undefined || draft.design === undefined ? "Starts from the workflow’s template, with your outcome in it. " : changed.includes("design") ? "" : "The tool wrote this. "}Changes to sections such as Acceptance and Scope are pointed out later. ${ONLY_YOU}`}>
+          <Field label="Brief" hint={`${tools?.design === undefined || draft.design === undefined ? "Starts from the workflow’s template, with your outcome in it. " : changed.includes("design") ? "" : "The tool wrote this. "}Changes to sections such as Acceptance and Scope are pointed out later. ${ONLY_YOU}`}>
             {(ids) => <textarea {...ids} ref={fields.design} className={begun ? "design-text grows" : "design-text"} rows={begun ? linesOf(design) : 18} value={design} onChange={(e) => write(e.target.value)} />}
           </Field>
           {tools && changed.length > 0 && !begun.gone && (
-            <AsksFirst asks what="Go back to what the tool wrote" says="Then your changes of the title, the outcome and the design are gone. The workflow stays.">
+            <AsksFirst asks what="Go back to what the tool wrote" says="Then your changes of the title, the outcome and the brief are gone. The workflow stays.">
               <Button variant="outline" onClick={() => {
                 keep(draft.workflow === undefined ? undefined : { ...tools, workflow: draft.workflow });
                 fields[changed[0]!].current?.focus();
@@ -291,7 +291,7 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
               const { design: _, hint: __, ...rest } = draft;
               set(rest);
               fields.design.current?.focus();
-            }}>{begun ? "Replace the design with this workflow’s template" : "Replace my text with this workflow’s template"}</button>
+            }}>{begun ? "Replace the brief with this workflow’s template" : "Replace my text with this workflow’s template"}</button>
           )}
         </>
       )}
@@ -302,7 +302,7 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
           {unsure && <Unsure at={at} what="task" where="the project" />}
           {begun?.gone && !change.busy && <p className="note" role="status">This draft is not here any more, so no task can be made of it. What you see is only on this page. You used it or threw it away somewhere else, or you disconnected its tool.</p>}
           <Act look="go" change={change} shown={shown} off={begun?.gone ? "The draft is not here any more." : off ?? long} onAct={save}>Create task</Act>
-          <p className="quiet">This starts nothing. You approve the design next.</p>
+          <p className="quiet">This starts nothing. You approve the brief next.</p>
         </>
       )}
       {begun?.gone && kept && !change.busy && <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); go(NEEDS_YOU); }}>Discard changes</Button>}
