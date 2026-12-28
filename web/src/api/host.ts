@@ -420,6 +420,19 @@ export class Host {
     return this.#unsure.has(at);
   }
 
+  /** For a tap that is written down before it goes out. */
+  newId(): string {
+    return this.#newId();
+  }
+
+  /**
+   * What the page wrote down of a tap whose end it does not know, also from before a reload. The very same goes out with the ID
+   * that it had, so the Host does it once.
+   */
+  recall(at: string, sent: object, requestId: string): void {
+    this.#unsure.set(at, { body: JSON.stringify(sent), requestId, sent });
+  }
+
   /** What was sent with that change. Only the very same goes out with the ID that it had, and anything else is another change. */
   sentTo(at: string): object | undefined {
     return this.#unsure.get(at)?.sent;

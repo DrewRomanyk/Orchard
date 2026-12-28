@@ -1562,7 +1562,10 @@ async fn a_line_can_take_the_design_of_a_draft_word_for_word() -> Result<()> {
     let wish = Some(talk.lines[0].seq);
     let number = desk.sends_for(&lead, "c1", wish, &with(given)).await?;
     let list = store.proposal("home", number).await?.unwrap();
-    assert_eq!(list.draft.as_ref().unwrap().number, given);
+    let [shown] = &list.drafts[..] else {
+        panic!("{:?}", list.drafts)
+    };
+    assert_eq!((shown.draft.number, shown.earlier), (given, false));
     let first = &list.list.tasks[0];
     assert_eq!((first.draft, &*first.design), (Some(given), DRAFT));
     assert_eq!(list.list.tasks[1].draft, None);
@@ -1578,6 +1581,59 @@ async fn a_line_can_take_the_design_of_a_draft_word_for_word() -> Result<()> {
     done(store.take_back_reader(tap(), &reader).await?);
     assert!(store.drafts("home").await?.is_empty());
     assert_eq!(store.draft("home", given).await?.unwrap().0.design, DRAFT);
+    Ok(())
+}
+
+/// A Lead can ask back and answer the next message with its list. The owner still sees that they gave
+/// it a draft, until they accept such a list.
+#[tokio::test]
+async fn a_draft_from_an_earlier_message_stands_at_the_list() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let given = drafts(&desk, &[DRAFT]).await?[0];
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let wrote = gives(store, &desk.project, given, TalkShown::default()).await?;
+    let lead = done(wrote).unwrap().worker;
+    let first = store.talk_for_lead(&lead, 20).await?.unwrap().lines[0].seq;
+    let asked = store.reply_to_owner(&lead, "r1", first, "Which month?");
+    let LeadSaid::Kept(newest) = asked.await? else {
+        panic!("it was asked")
+    };
+    let shown = TalkShown {
+        generation: 1,
+        working: true,
+        newest,
+        mark: 0,
+    };
+    let word = Some(Word::from("Any month."));
+    let wrote = store.write_to_lead(tap(), &desk.project, word, shown, "base", order());
+    done(wrote.await?);
+    let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+    let second = talk.lines.iter().map(|line| line.seq).max();
+    assert_ne!(second, Some(first));
+
+    let shows = async |number| -> Result<Vec<(i64, bool)>> {
+        let list = store.proposal("home", number).await?.unwrap();
+        let drafts = list.drafts.iter();
+        Ok(drafts.map(|one| (one.draft.number, one.earlier)).collect())
+    };
+    let one = desk.sends_for(&lead, "c1", second, &example()).await?;
+    assert_eq!(shows(one).await?, [(given, true)]);
+    let newer = desk.sends_for(&lead, "c2", second, &example()).await?;
+    assert_eq!(shows(newer).await?, [(given, true)]);
+    done(desk.accepts(tap(), newer).await?.unwrap());
+    // They saw it with that one, and a list never changes what it says of itself.
+    assert_eq!(shows(newer).await?, [(given, true)]);
+    let later = desk.sends_for(&lead, "c3", second, &example()).await?;
+    assert_eq!(shows(later).await?, []);
+    // Unless a line takes its design after all.
+    let mut taken = example();
+    taken.tasks[0].draft = Some(given);
+    let last = desk.sends_for(&lead, "c4", second, &taken).await?;
+    assert_eq!(shows(last).await?, [(given, true)]);
+    let own = desk.sends_for(&lead, "c5", Some(first), &example()).await?;
+    assert_eq!(shows(own).await?, [(given, false)]);
     Ok(())
 }
 

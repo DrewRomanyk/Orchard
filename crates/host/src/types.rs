@@ -1877,12 +1877,12 @@ sent! {
         /// The project's base branch and the flags that lines wait for, both as they are now.
         base: String,
         flags: Vec<AwaitedFlag>,
+        /// What the owner gave the Lead and the list can be made of. A line whose `design` is another one
+        /// was perhaps worded anew by the Lead.
+        drafts: Vec<ProposalDraft>,
         ;
         /// The owner's message that it is for. Only a newer list for the same one takes its place.
         message: ListFor,
-        /// What the owner gave the Lead with that message. A line whose `design` is another one was worded
-        /// anew by the Lead.
-        draft: ProposalDraft,
         decision: ProposalDecision,
     }
 
@@ -1891,6 +1891,8 @@ sent! {
         tool: String,
         title: String,
         outcome: String,
+        /// It came with another message than the one that the list is for.
+        earlier: bool,
         ;
         /// Absent if the tool wrote none.
         design: String,

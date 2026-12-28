@@ -18,7 +18,7 @@ use crate::{
     board::{Board, Look, New, settle},
     checks::ProjectCheck,
     commands::{Refusal, Tap, Tapped, Touches},
-    drafts::{self, DraftView, design_of, given_with},
+    drafts::{self, GivenDraft, design_of, given_for},
     home::rank,
     initiatives::Found,
     leads::may_act,
@@ -293,8 +293,8 @@ pub struct ProposalView {
     pub base: String,
     /// The flag, as it is now, of each task that exists and whose flag a line waits for. By ID.
     pub flags: BTreeMap<String, Option<String>>,
-    /// The draft of a connected tool that the owner gave to the Lead with that message.
-    pub draft: Option<DraftView>,
+    /// The drafts of connected tools that this list can be made of. See [`GivenDraft`].
+    pub drafts: Vec<GivenDraft>,
     /// How each thread begins that a line names, by its ID.
     pub threads: BTreeMap<String, String>,
     /// For each wait of a line, in its order, whether it holds nothing back any more. While the list is
@@ -845,10 +845,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
         }
     };
     let reached = reached_of(tx, space, &list, decision.as_ref()).await?;
-    let draft = match message {
-        Some(message) => given_with(tx, message).await?,
-        None => None,
-    };
+    let drafts = given_for(tx, space, number).await?;
     let mut threads = BTreeMap::new();
     for thread in list.tasks.iter().filter_map(|line| line.thread.as_ref()) {
         if let Some(begins) = begins(tx, space, thread).await? {
@@ -872,7 +869,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
         checks: from_json(&checks)?,
         base,
         flags,
-        draft,
+        drafts,
         threads,
         reached,
         decision,

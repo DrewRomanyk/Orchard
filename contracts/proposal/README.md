@@ -28,7 +28,7 @@ A missing budget or a signed-out tool is no reason to refuse it. The owner sees 
 
 **Each message of the owner has at most one open list, and a newer one for the same message replaces it.** So a second wish never erases the first, and the owner decides about each alone. `read_plan` names the message of each open list, and a Lead that changes a list names that one again. Lists without a message, such as those from before data number 46, replace each other in the same way. A list waits under Needs you, also after its Lead's run ended. It keeps the workflows and the project's checks as they were when it was made.
 
-**If the owner gave a draft with that message, the list says what became of it.** The Host compares the texts and never asks the Lead. Where a line has the design word for word, it says so. Where none has, each line shows what differs from the draft, open and above the button.
+**If the owner gave a draft with that message, the list says what became of it.** The Host compares the texts and never asks the Lead. Where a line has the design word for word, it says so. Where none has, each line shows what differs from the draft, open and above the button. A Lead can ask back first and send its list for the next message, so a draft that came with an earlier one is named too, with the difference one tap away, until the owner accepts a list that showed it.
 
 ## What the owner taps
 

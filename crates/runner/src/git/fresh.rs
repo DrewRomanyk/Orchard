@@ -2,6 +2,7 @@
 
 use std::{
     fs, io,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
@@ -10,6 +11,8 @@ use rustix::{
     io::Errno,
 };
 
+use sha2::{Digest, Sha256};
+
 use super::{
     Git, Repository,
     folder::{remove, split},
@@ -17,7 +20,7 @@ use super::{
 };
 use crate::error::{Error, Result, refused};
 
-/// Says in the repository which tap made it.
+/// Says in the repository which tap made it, and below that what it was made of.
 const MADE: &str = "orchard-made";
 
 /// Makes this folder with a repository in it that has one commit without files on the branch `main`.
@@ -50,7 +53,7 @@ pub fn begin_repository(folder: &Path, mark: &str) -> Result<Repository> {
 pub fn take_back_repository(folder: &Path, mark: &str) -> Result<()> {
     let untouched = is_marked(folder, mark)
         && fs::read_dir(folder)?.count() == 1
-        && fs::symlink_metadata(folder.join(".git/index")).is_err();
+        && made_of(folder) == Some(print(&folder.join(".git"))?);
     match untouched {
         true => remove(folder),
         false => Ok(()),
@@ -58,12 +61,56 @@ pub fn take_back_repository(folder: &Path, mark: &str) -> Result<()> {
 }
 
 fn is_marked(folder: &Path, mark: &str) -> bool {
+    says(folder).is_some_and(|says| says.lines().next() == Some(mark))
+}
+
+fn made_of(folder: &Path) -> Option<String> {
+    says(folder)?.lines().nth(1).map(str::to_owned)
+}
+
+fn says(folder: &Path) -> Option<String> {
     let is_folder = |path: &Path| fs::symlink_metadata(path).is_ok_and(|found| found.is_dir());
     let made = folder.join(".git").join(MADE);
-    is_folder(folder)
+    let is_there = is_folder(folder)
         && is_folder(&folder.join(".git"))
-        && fs::symlink_metadata(&made).is_ok_and(|found| found.is_file())
-        && fs::read_to_string(&made).is_ok_and(|says| says == mark)
+        && fs::symlink_metadata(&made).is_ok_and(|found| found.is_file());
+    is_there.then(|| fs::read_to_string(&made).ok()).flatten()
+}
+
+/// Of every name and every text in there, so that a branch, a remote or a setting changes it too.
+fn print(git: &Path) -> Result<String> {
+    let mut all = vec![];
+    let mut open = vec![git.to_owned()];
+    while let Some(folder) = open.pop() {
+        for one in fs::read_dir(folder)? {
+            let one = one?;
+            let (path, kind) = (one.path(), one.file_type()?);
+            let text = match (kind.is_dir(), kind.is_file()) {
+                (true, _) => {
+                    open.push(path.clone());
+                    b"folder".to_vec()
+                }
+                (_, true) if path == git.join(MADE) => continue,
+                (_, true) => Sha256::digest(fs::read(&path)?).to_vec(),
+                _ => b"something else".to_vec(),
+            };
+            all.push((path, text));
+        }
+    }
+    all.sort();
+    let mut whole = Sha256::new();
+    for (path, text) in all {
+        whole.update(
+            path.strip_prefix(git)
+                .unwrap_or(&path)
+                .as_os_str()
+                .as_bytes(),
+        );
+        whole.update([0]);
+        whole.update(text);
+        whole.update([0]);
+    }
+    Ok(format!("{:x}", whole.finalize()))
 }
 
 fn is_taken<T>(folder: &Path) -> Result<T> {
@@ -96,7 +143,8 @@ fn fill(new: &Path, mark: &str) -> Result<()> {
     git()
         .args(["update-ref", "refs/heads/main", &commit])
         .run(b"")?;
-    Ok(fs::write(dir.join(MADE), mark)?)
+    let made_of = print(&dir)?;
+    Ok(fs::write(dir.join(MADE), format!("{mark}\n{made_of}\n"))?)
 }
 
 /// An ordinary rename takes the place of an empty folder.

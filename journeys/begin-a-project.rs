@@ -201,6 +201,51 @@ fn a_refused_tap_leaves_nothing_behind() {
     orchard.stop();
 }
 
+fn archiving(card: &Value) -> Value {
+    json!({
+        "requestId": new_id(), "newest": card["newest"], "openTasks": card["openTasks"],
+        "stops": [], "pullRequests": [], "waitedForBy": [],
+    })
+}
+
+/// The folder of a project can be gone for now, as on a disk that is not here. Another repository at that
+/// place would pass for its own.
+#[test]
+fn no_project_begins_at_the_place_of_another_one() {
+    let place = Place::new();
+    let (orchard, _) = begins(&place);
+    let folder = free(&orchard, "Recipe box");
+    let made = orchard.tap("/api/beginnings", &fresh(&orchard, &folder));
+    answered(&orchard, text(&made["projectId"]));
+    let away = folder.with_file_name("elsewhere");
+    fs::rename(&folder, &away).unwrap();
+    let next = folder.with_file_name("recipe-box-2");
+    let refused = |tap: &Value| {
+        assert_eq!(free(&orchard, "Recipe box"), next);
+        let (status, why) = orchard.refused("/api/beginnings", tap);
+        assert!(
+            status == 422 && why.contains("the place of the project Recipe box"),
+            "{status} {why}"
+        );
+        assert_eq!(beside(&folder), Vec::<String>::new());
+    };
+    refused(&fresh(&orchard, &folder));
+    // Also once it is archived, because it can come back.
+    let path = format!("/api/projects/{}/archive", text(&made["projectId"]));
+    let began = Instant::now();
+    // Its Lead can still be stopping.
+    while !orchard
+        .try_tap(&path, &archiving(&orchard.get(&path)))
+        .is_some_and(|(status, _)| status == 200)
+    {
+        assert!(began.elapsed().as_secs() < 30, "it is still there");
+        thread::sleep(Duration::from_millis(40));
+    }
+    refused(&fresh(&orchard, &folder));
+    fs::rename(&away, &folder).unwrap();
+    orchard.stop();
+}
+
 #[test]
 fn two_windows_at_once_make_one_project() {
     let place = Place::new();

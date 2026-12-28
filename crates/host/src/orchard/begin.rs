@@ -28,6 +28,8 @@ use crate::{
 /// The branch that `begin_repository` makes.
 const BASE: &str = "main";
 
+const UNREADABLE: &str = "The path of the new folder has characters Orchard cannot keep.";
+
 /// Longer names of folders are hard to read in one line.
 const MOST_IN_A_NAME: usize = 40;
 
@@ -54,11 +56,24 @@ fn folder_name(name: &str) -> String {
     }
 }
 
+/// Where a project has its repository or had it, also one that is archived or whose disk is not here
+/// now. Another repository at that place would pass for its own.
+struct Used {
+    project: String,
+    at: PathBuf,
+}
+
+fn user_of<'a>(used: &'a [Used], folder: &Path) -> Option<&'a Used> {
+    used.iter().find(|one| one.at.starts_with(folder))
+}
+
 /// The first of these names that nothing has there. Blocks.
-fn free_in(parent: &Path, name: &str) -> PathBuf {
+fn free_in(parent: &Path, name: &str, used: &[Used]) -> PathBuf {
     let numbered = (2..).map(|n| parent.join(format!("{name}-{n}")));
     let mut all = std::iter::once(parent.join(name)).chain(numbered);
-    let free = all.find(|path| path.symlink_metadata().is_err());
+    let is_free =
+        |path: &PathBuf| path.symlink_metadata().is_err() && user_of(used, path).is_none();
+    let free = all.find(is_free);
     free.expect("the numbers do not end")
 }
 
@@ -75,6 +90,7 @@ fn to_be_made(path: &str) -> Reply<PathBuf> {
         return Err(invalid("The name of the folder has hidden characters."));
     }
     match parent.canonicalize() {
+        Ok(real) if real.to_str().is_none() => Err(invalid(UNREADABLE)),
         Ok(real) if real.is_dir() => Ok(real.join(name)),
         _ => Err(invalid(format!("There is no folder {}.", parent.display()))),
     }
@@ -87,7 +103,23 @@ impl Orchard {
         // The one that was added last is most likely where the next one is.
         let beside = known.last().and_then(|one| Path::new(&one.repo).parent());
         let beside = beside.filter(|folder| folder.is_dir()).map(Path::to_owned);
-        Ok(beside.or_else(env::home_dir).unwrap_or_else(|| "/".into()))
+        let beside = beside.or_else(env::home_dir).unwrap_or_else(|| "/".into());
+        // As it really is, because that is how a project keeps it.
+        blocking(move || beside.canonicalize().unwrap_or(beside)).await
+    }
+
+    async fn used_folders(&self) -> Reply<Vec<Used>> {
+        let known = self.store.projects(SPACE).await?;
+        let known = known.into_iter().map(|p| (p.name, p.repo, p.git));
+        let gone = self.store.archived_projects(SPACE).await?;
+        let gone = gone.into_iter().map(|p| (p.name, p.repo, p.git));
+        let both = known.chain(gone).flat_map(|(project, repo, git)| {
+            [repo, git].map(|at| Used {
+                project: project.clone(),
+                at: at.into(),
+            })
+        });
+        Ok(both.collect())
     }
 
     /// Makes nothing. Something can be there by the time of the tap, and then that is refused.
@@ -95,11 +127,11 @@ impl Orchard {
         let parent = self.beside_projects().await?;
         self.not_in_a_demo(&parent)?;
         let name = folder_name(name);
-        let free = blocking(move || free_in(&parent, &name)).await?;
+        let used = self.used_folders().await?;
+        let free = blocking(move || free_in(&parent, &name, &used)).await?;
         let path = free.to_str().map(str::to_owned);
-        let why = "The path of your projects has characters Orchard cannot keep.";
         Ok(NewFolder {
-            path: path.ok_or_else(|| invalid(why))?,
+            path: path.ok_or_else(|| invalid(UNREADABLE))?,
         })
     }
 
@@ -213,7 +245,7 @@ impl Orchard {
             Err(why) => {
                 // Without a project nobody would find the folder, and the next tap could not take it.
                 if !there.0.is_empty() && matches!(self.store.was_made(tap).await, Ok(false)) {
-                    self.take_back_folder(there.0, tap.request).await;
+                    self.take_back_folder(there.0.into(), tap.request).await;
                 }
                 return Err(why);
             }
@@ -233,23 +265,38 @@ impl Orchard {
         let asked = fresh.folder.clone();
         let folder = blocking(move || to_be_made(&asked)).await??;
         self.not_in_a_demo(&folder)?;
+        // Also for the same tap after a crash: somebody can have added the folder as a project since.
+        if let Some(one) = user_of(&self.used_folders().await?, &folder) {
+            return Err(invalid(format!(
+                "There is already something at {}: it is the place of the project {}, also if its folder is not there now. Choose another folder.",
+                folder.display(),
+                one.project
+            )));
+        }
         let mark = tap.to_owned();
         let made = runner(move || begin_repository(&folder, &mark).map(|_| folder));
         let folder = made.await?;
         fault::point("folder made");
+        let new = folder.clone();
         let found = blocking(move || {
-            let real = real_folder(&folder.to_string_lossy())?;
+            let real = real_folder(&new.to_string_lossy())?;
             let git = repository_of(&real)?.git;
             Ok::<_, Refusal>((real, git))
         });
-        let (real, git) = found.await??;
+        let (real, git) = match found.await.and_then(|found| found) {
+            Ok(found) => found,
+            Err(why) => {
+                self.take_back_folder(folder, tap).await;
+                return Err(why);
+            }
+        };
         let text = |path: PathBuf| path.to_string_lossy().into_owned();
         Ok((text(real), text(git)))
     }
 
-    async fn take_back_folder(&self, folder: String, tap: &str) {
+    async fn take_back_folder(&self, folder: PathBuf, tap: &str) {
         let mark = tap.to_owned();
-        let gone = runner(move || take_back_repository(Path::new(&folder), &mark));
+        let gone = runner(move || take_back_repository(&folder, &mark));
         if let Err(why) = gone.await {
             eprintln!("A new folder that nobody needs is left: {}", why.message);
         }
@@ -280,12 +327,19 @@ mod tests {
     #[test]
     fn a_name_that_is_taken_gets_a_number() {
         let dir = tempfile::tempdir().unwrap();
-        let free = || free_in(dir.path(), "garden");
+        let free = || free_in(dir.path(), "garden", &[]);
         assert_eq!(free(), dir.path().join("garden"));
         std::fs::write(free(), "").unwrap();
         // It leads nowhere, and is still something.
         std::os::unix::fs::symlink("nowhere", dir.path().join("garden-2")).unwrap();
         assert_eq!(free(), dir.path().join("garden-3"));
+        // The folder of a project can be gone for now, and what is in it is a project too.
+        let used = ["garden-3/.git", "garden-4/shed"].map(|at| Used {
+            project: "Garden".into(),
+            at: dir.path().join(at),
+        });
+        let next = free_in(dir.path(), "garden", &used);
+        assert_eq!(next, dir.path().join("garden-5"));
     }
 
     #[test]
@@ -297,6 +351,15 @@ mod tests {
         assert_eq!(at("new/").ok(), Some(real.join("new")));
         for wrong in ["no/new", "new/..", "a\nb"] {
             assert!(at(wrong).is_err(), "{wrong:?}");
+        }
+        // Such a name can stand behind a link that looks harmless. A Mac makes no such folder.
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::{ffi::OsStrExt, fs::symlink};
+            let odd = dir.path().join(std::ffi::OsStr::from_bytes(b"odd\xff"));
+            std::fs::create_dir(&odd).unwrap();
+            symlink(odd, dir.path().join("link")).unwrap();
+            assert!(at("link/new").is_err());
         }
         assert!(to_be_made("new").is_err());
         assert!(to_be_made("/").is_err());

@@ -81,6 +81,14 @@ pub struct DraftView {
     pub goes_at: String,
 }
 
+/// A draft that the owner gave the Lead and that a list can be made of. `earlier` if it came with
+/// another message than the one that the list is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GivenDraft {
+    pub draft: DraftView,
+    pub earlier: bool,
+}
+
 /// How a draft ended. Its text goes in the same step.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum End<'a> {
@@ -222,9 +230,47 @@ pub(crate) async fn became(
     Ok(())
 }
 
-const GIVEN: &str = "SELECT d.*, r.name AS tool, d.at AS goes_at, m.project AS given_to
+const GIVEN: &str = "SELECT d.*, r.name AS tool, d.at AS goes_at, m.project AS given_to,
+        m.seq AS message, m.at AS given_at, m.generation IS NOT NULL AS is_read
     FROM drafts d JOIN readers r ON r.space=d.space AND r.id=d.reader
     JOIN given_drafts g ON g.draft=d.number JOIN lead_messages m ON m.seq=g.message";
+
+/// What the owner gave the Lead and this list can be made of. The one of its own message is first.
+/// `earlier` is one that came with another message: a Lead can ask back first and answer that message
+/// with its list. It counts until the owner accepts a list that was made after it, because that one
+/// showed it. One that a line names is always there.
+pub(crate) async fn given_for(
+    tx: &mut SqliteConnection,
+    space: &str,
+    list: i64,
+) -> Result<Vec<GivenDraft>> {
+    let rows = sqlx::query(&format!(
+        "SELECT *, message IS NOT for_message AS earlier FROM (
+            SELECT z.*, l.message AS for_message FROM ({GIVEN}) z
+            JOIN proposals l ON l.space=z.space AND l.project=z.given_to
+            WHERE l.space=? AND l.number=? AND (
+                z.message IS l.message
+                OR z.number IN (SELECT json_extract(value, '$.draft')
+                    FROM json_each(l.list, '$.tasks'))
+                OR (z.is_read AND z.given_at<=l.at AND NOT EXISTS (
+                    SELECT 1 FROM proposals b JOIN proposal_decisions p
+                        ON p.space=b.space AND p.number=b.number
+                    WHERE b.space=l.space AND b.project=l.project AND p.accepted
+                        AND b.at>=z.given_at AND p.at<=l.at))))
+        ORDER BY earlier, number DESC"
+    ))
+    .bind(space)
+    .bind(list)
+    .fetch_all(tx)
+    .await?;
+    let given = |row: &SqliteRow| {
+        Ok(GivenDraft {
+            draft: view(row)?,
+            earlier: row.try_get("earlier")?,
+        })
+    };
+    rows.iter().map(given).collect()
+}
 
 /// The draft that came with this message.
 pub(crate) async fn given_with(

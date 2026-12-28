@@ -8,8 +8,8 @@ use orchard_core::{
 };
 use orchard_packs::{Pack, Snapshot, visible};
 use orchard_store::{
-    Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Suggested, TaskLine, Unfit,
-    Workflow, WorkflowPhase,
+    GivenDraft, Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Suggested, TaskLine,
+    Unfit, Workflow, WorkflowPhase,
 };
 
 use super::{brief, owner::refused, plans, show};
@@ -189,13 +189,16 @@ pub fn shown(view: ProposalView, tasks: &[TaskLine], packs: &[types::Pack]) -> P
         state: state(&view),
         project_id: view.project,
         message: view.message.map(|(n, text)| types::ListFor { n, text }),
-        draft: view.draft.map(|draft| ProposalDraft {
-            number: draft.number,
-            tool: draft.tool,
-            title: draft.title,
-            outcome: draft.outcome,
-            design: Some(draft.design).filter(|design| !design.is_empty()),
-        }),
+        drafts: (view.drafts.into_iter())
+            .map(|GivenDraft { draft, earlier }| ProposalDraft {
+                number: draft.number,
+                tool: draft.tool,
+                title: draft.title,
+                outcome: draft.outcome,
+                earlier,
+                design: Some(draft.design).filter(|design| !design.is_empty()),
+            })
+            .collect(),
         account_id: view.account,
         at: view.at,
         why: view.list.why,

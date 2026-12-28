@@ -2138,6 +2138,7 @@ pub fn proposal_draft() -> ProposalDraft {
         tool: s("Claude Code"),
         title: s("Quiet hours"),
         outcome: s("Nothing rings at night."),
+        earlier: false,
         design: Some(s("## Outcome")),
     }
 }
@@ -2162,7 +2163,11 @@ pub fn proposal(state: ProposalState) -> Proposal {
             n: 7,
             text: s("I want to export a month."),
         }),
-        draft: (!decided).then(proposal_draft),
+        drafts: if decided {
+            vec![]
+        } else {
+            vec![proposal_draft()]
+        },
         decision: decided.then(|| ProposalDecision {
             by: s("Drew"),
             role: s("owner"),

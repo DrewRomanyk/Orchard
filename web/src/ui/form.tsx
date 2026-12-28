@@ -34,7 +34,7 @@ export function Day({ ids: { id, ...ids }, label, value, set }: { ids: { id: str
     <div className="flex flex-wrap items-center gap-2">
       <Popover open={open} onOpenChange={show}>
         <PopoverTrigger id={id} {...ids} aria-label={`${label}: ${says}`} render={<Button variant="outline" className="min-w-48 justify-between border-input font-normal text-foreground touch:min-h-touch" />}>{says}<ChevronDown /></PopoverTrigger>
-        <PopoverContent aria-label={label} fits className="w-72 p-2"><Calendar value={value ? dateOf(value) : now} first={now} last={new Date(now.getFullYear() + YEARS, now.getMonth(), now.getDate())} onChange={(day) => { set(written(day)); show(false); }} /></PopoverContent>
+        <PopoverContent aria-label={label} fits className="w-72 p-2"><Calendar value={value ? dateOf(value) : undefined} first={now} last={new Date(now.getFullYear() + YEARS, now.getMonth(), now.getDate())} onChange={(day) => { set(written(day)); show(false); }} /></PopoverContent>
       </Popover>
       {value && <Button variant="ghost" className="touch:min-h-touch" onClick={() => { set(""); focusOn(id); }}>Take the day away</Button>}
     </div>

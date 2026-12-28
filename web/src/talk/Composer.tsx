@@ -322,10 +322,10 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   );
 }
 
-/** All there is to know of who answers, behind the button that names them. */
-export const Known = ({ account, who }: { account: Account; who: "Lead" | "thread" }) => (
+/** All there is to know of who answers, behind the button that names them. `below` the field, `Tool` has said already as whom it runs. */
+export const Known = ({ account, who, below = false }: { account: Account; who: "Lead" | "thread"; below?: boolean }) => (
   <>
-    <RunsAs account={account} />
+    {!below && <RunsAs account={account} />}
     <Through account={account} who={who} />
     <Limit account={account} />
     <Kept account={account} />

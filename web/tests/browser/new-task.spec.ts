@@ -146,10 +146,10 @@ test("if something is at the folder by the time of the tap, nothing is made, the
 test("a lost answer makes nothing twice, and the page goes on once the project is there", async ({ page, orchard }) => {
   const { mock } = orchard;
   const projects = mock.world.projects.length;
+  const { hear } = await asBefore(page, "**/api/projects");
   await orchard.open("new");
   await begins(page);
   mock.loseAnswers = mock.loseNews = true;
-  const { hear } = await asBefore(page, "**/api/projects");
   await create(page).click();
   await expect(unknown(page)).toBeVisible();
   for (const one of [wish(page), name(page), projectChoice(page), page.getByRole("button", { name: "Change the folder" })]) await expect(one).toBeDisabled();
@@ -159,6 +159,7 @@ test("a lost answer makes nothing twice, and the page goes on once the project i
   await expect(page).toHaveURL(/#\/projects\/[^/]+\?panel=lead\./);
   mock.loseNews = false;
   await hear();
+  mock.changed();
   const [first, second] = taps(orchard);
   expect(second).toEqual(first);
   expect(mock.world.projects).toHaveLength(projects + 1);
@@ -181,13 +182,36 @@ test("a tap whose answer was lost is found also after a reload", async ({ page, 
   await expect(wish(page)).toHaveValue("");
 });
 
-test("whoever lets go of a tap that arrived cannot make a second project with the same words", async ({ page, orchard }) => {
+test("after a reload the very same tap can go out again, so the owner is never told to make a second folder", async ({ page, orchard }) => {
   const { mock } = orchard;
   const projects = mock.world.projects.length;
+  const { hear } = await asBefore(page, "**/api/projects");
   await orchard.open("new");
   await begins(page);
   mock.loseAnswers = mock.loseNews = true;
+  await create(page).click();
+  await expect(unknown(page)).toBeVisible();
+  mock.loseAnswers = false;
+  // The page does not see yet that it arrived.
+  await page.reload();
+  await expect(unknown(page)).toBeVisible();
+  await expect(wish(page)).toBeDisabled();
+  await create(page).click();
+  await expect(page).toHaveURL(/#\/projects\/[^/]+\?panel=lead\./);
+  mock.loseNews = false;
+  await hear();
+  const [first, second] = taps(orchard);
+  expect(second).toEqual(first);
+  expect(mock.world.projects).toHaveLength(projects + 1);
+});
+
+test("whoever lets go of a tap that arrived cannot make a second project with the same words", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const projects = mock.world.projects.length;
   const { hear } = await asBefore(page, "**/api/projects");
+  await orchard.open("new");
+  await begins(page);
+  mock.loseAnswers = mock.loseNews = true;
   await create(page).click();
   await expect(unknown(page)).toBeVisible();
   mock.loseAnswers = false;

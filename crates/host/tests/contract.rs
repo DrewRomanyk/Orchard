@@ -343,6 +343,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("ProposalWait", waits.iter().map(json).collect());
     let short = ProposalDraft {
         design: None,
+        earlier: true,
         ..proposal_draft()
     };
     add("ProposalDraft", vec![json(&proposal_draft()), json(&short)]);

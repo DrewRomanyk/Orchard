@@ -262,11 +262,11 @@ test("that a draft was opened is sent once, also if the Host never answers that"
 });
 
 /** The Lead's list for a message with the draft, in which the first line has this design. */
-const answers = (mock: Mock, wordForWord: boolean) => {
+const answers = (mock: Mock, wordForWord: boolean, earlier = false) => {
   const { goesAt: _, ...draft } = drafted(1, CLAUDE, { givenTo: "prj-orchard" });
   mock.given.push(draft);
   const [first, ...others] = mock.proposes().tasks;
-  mock.proposes({ draft, tasks: [{ ...first!, ...(wordForWord ? { draft: 1, design: draft.design! } : { design: draft.design!.replace("Nothing more than now.", "Buy a server.") }) }, ...others] });
+  mock.proposes({ drafts: [{ ...draft, earlier }], tasks: [{ ...first!, ...(wordForWord ? { draft: 1, design: draft.design! } : { design: draft.design!.replace("Nothing more than now.", "Buy a server.") }) }, ...others] });
 };
 
 test("a list says that a design is the draft, word for word", async ({ page, orchard }) => {
@@ -288,6 +288,19 @@ test("a list shows what the Lead changed in the draft before the owner accepts i
   const differs = page.getByRole("region", { name: first!.title }).getByRole("group", { name: "What differs from the draft" });
   await expect(differs).toContainText("Its design differs from the draft");
   await expect(differs).toContainText("Nothing more than now.");
+  await expect(differs).toContainText("Buy a server.");
+  await audit(page);
+});
+
+test("a list also shows a draft that came with an earlier message, because a Lead can ask back first", async ({ page, orchard }) => {
+  answers(orchard.mock, false, true);
+  await orchard.open("projects/prj-orchard/proposal");
+  const [first] = orchard.mock.world.proposals[0]!.tasks;
+  const line = page.getByRole("region", { name: first!.title });
+  await expect(line).toContainText("You gave the Lead the draft of Claude Code with another message. No design here is that one word for word.");
+  const differs = line.getByRole("group", { name: "What differs from the draft" });
+  await expect(differs).toHaveCount(0);
+  await line.getByText(/^Compare with “/).click();
   await expect(differs).toContainText("Buy a server.");
   await audit(page);
 });

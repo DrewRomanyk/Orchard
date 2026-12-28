@@ -3674,6 +3674,20 @@ fn a_new_project_gets_a_folder_that_work_can_start_from() {
     fs::remove_file(folder.join("plan.txt")).unwrap();
     take_back_repository(&folder, "another tap").unwrap();
     assert!(folder.exists());
+    // What stands only in the repository is something too.
+    let config = fs::read(folder.join(".git/config")).unwrap();
+    said(&["config", "user.name", "Me"]);
+    take_back_repository(&folder, "tap one").unwrap();
+    assert!(folder.exists());
+    fs::write(folder.join(".git/config"), config).unwrap();
+    fs::write(
+        folder.join(".git/refs/heads/idea"),
+        said(&["rev-parse", "HEAD"]),
+    )
+    .unwrap();
+    take_back_repository(&folder, "tap one").unwrap();
+    assert!(folder.exists());
+    fs::remove_file(folder.join(".git/refs/heads/idea")).unwrap();
     take_back_repository(&folder, "tap one").unwrap();
     assert_eq!(names_in(&home), [""; 0]);
 }

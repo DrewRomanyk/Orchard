@@ -10,7 +10,7 @@ import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { href, NEW } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDemo, useDraft, useHandsOver, useHost, useRead, useSending, useSettled, useUnsure } from "../ui/use.ts";
+import { focusOn, useChange, useDemo, useDraft, useHandsOver, useHost, useRead, useSending, useSettled } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
 import { leadPanel } from "./about.ts";
 import { NotListed, PaidBy } from "./AgentLine.tsx";
@@ -47,8 +47,11 @@ interface Start {
 }
 /** What is undefined goes back to what Orchard chooses. */
 type Changes = { [K in keyof Start]?: Start[K] | undefined };
-/** A tap that nobody knows the end of. Only the very same one is safe to repeat. `newest` is what the Lead's conversation had by then. */
-interface Tapped { body: Omit<BeginWithLead, "requestId">; newest: number }
+/**
+ * A tap that nobody knows the end of. Only the very same one is safe to repeat, so its ID is kept with it, also over a reload.
+ * `newest` is what the Lead's conversation had by then.
+ */
+interface Tapped { requestId: string; body: Omit<BeginWithLead, "requestId">; newest: number }
 
 const startOf = (key: string) => `${key} start`;
 const tappedOf = (key: string) => `${key} begun`;
@@ -165,22 +168,20 @@ function useArrival(key: string, next: (project: string) => void): void {
   const host = useHost();
   const [tapped] = useDraft<Tapped>(tappedOf(key));
   const at = sentFrom(key);
-  const [unsure, sending] = [useUnsure(at), useSending(at)];
+  const sending = useSending(at);
   const projects = useRead(tapped && paths.read.projects).value;
   const { projectId, project: fresh } = tapped?.body ?? {};
   const found = projects?.find((one) => one.lead && (fresh ? one.repo === fresh.folder : one.id === projectId));
   const said = useRead(found && paths.read.leadTalk(found.id));
   const arrived = tapped && !sending && found && said.value?.some((one) => one.from === "owner" && one.n > tapped.newest && isWhatWasSent(one, tapped.body));
-  // Another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
-  const over = tapped && !sending && !unsure && projects !== undefined && !arrived && (!found || said.value !== undefined || said.refusal !== undefined);
   const to = arrived ? found!.id : undefined;
   useEffect(() => {
     if (to !== undefined) {
       host.forget(at);
       for (const one of [key, startOf(key), tappedOf(key)]) host.setDraft(one, undefined);
       next(to);
-    } else if (over) letGo(host, key);
-  }, [host, key, at, to, over]);
+    }
+  }, [host, key, at, to]);
 }
 
 function FirstWords({ where, label, without, written, quiet = false, next, tools, id = WISH, thread, draft, initiative, take }: Goes) {
@@ -250,6 +251,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
 
   const send = (sent: Tapped) => {
     tell(sent);
+    host.recall(at, sent.body, sent.requestId);
     void change.send<Begun, BeginWithLead>(paths.beginnings, sent.body, {
       say: fresh ? "The project is there, and its Lead has started with your words" : "The Lead has started and gets your words", at,
       // Whatever became of the page, nothing of this is left to send.
@@ -260,7 +262,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   };
   const begin = (was: NonNullable<typeof shown.facts>) => {
     const by = was.accounts.find((one) => one.id === was.agent?.accountId);
-    if (by) send({ newest: was.newest, body: {
+    if (by) send({ requestId: host.newId(), newest: was.newest, body: {
       ...(was.where.project !== undefined ? { projectId: was.where.project } : { project: { name: was.where.name!, folder: was.where.folder! } }),
       ...(text && { text }), ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }), ...(draft && { draft: draft.number }),
       ...(was.initiative && { initiative: was.initiative.id }), ...(fresh && aim && { newInitiative: sentAim(aim) }),
@@ -278,7 +280,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
     <>
       <Words id={id} label={label} placeholder={label} written={{ text: words, set: written.set, told: tapped }} busy={change.busy} tap={tap}
         above={draft && <DraftChip id={`${id}-draft`} draft={draft} sent={locked} />} undo={() => { host.forget(at); letGo(host, key); focusOn(id); }}
-        tools={<>{tools}{accounts && accounts.length > 0 && (
+        tools={<>{tools}{where !== undefined && accounts && accounts.length > 0 && (
           <Tool account={account}>
             <ModelPicker quiet setting called="Model for the Lead" none="Choose a model for the Lead" accounts={accounts} chosen={agent} onPick={(agent) => set({ agent })} whyNot={notReady} disabled={locked} />
           </Tool>
@@ -293,7 +295,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
         <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 text-sm">
           <p className="text-muted-foreground"><PaidBy account={account} /></p>
           <NotListed account={account} asks={agent?.asks} />
-          <Known account={account} who="Lead" />
+          <Known account={account} who="Lead" below />
           {text && (notReady(account) !== undefined || account.limit) && <Stays />}
         </div>
       )}

@@ -3337,13 +3337,13 @@ export type Proposal = {
   /** The project's base branch and the flags that lines wait for, both as they are now. */
   base: string,
   flags: Array<AwaitedFlag>,
+  /**
+   * What the owner gave the Lead and the list can be made of. A line whose `design` is another one
+   * was perhaps worded anew by the Lead.
+   */
+  drafts: Array<ProposalDraft>,
   /** The owner's message that it is for. Only a newer list for the same one takes its place. */
   message?: ListFor,
-  /**
-   * What the owner gave the Lead with that message. A line whose `design` is another one was worded
-   * anew by the Lead.
-   */
-  draft?: ProposalDraft,
   decision?: ProposalDecision,
 };
 
@@ -3363,6 +3363,8 @@ export type ProposalDraft = {
   tool: string,
   title: string,
   outcome: string,
+  /** It came with another message than the one that the list is for. */
+  earlier: boolean,
   /** Absent if the tool wrote none. */
   design?: string,
 };
@@ -5635,7 +5637,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Project: { identity: "ProjectIdentity", priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", proposedToTry: "ProposedToTry", lead: "Lead", agent: "Agent", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
   ProjectIcon: ["box", "rocket", "globe", "bolt", "shield", "mountain", "card", "flask", "leaf", "book", "wrench", "chart", "star", "compass", "terminal", "heart", "camera", "music", "home", "folder"],
   ProjectIdentity: { icon: "ProjectIcon" },
-  Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", message: "ListFor", draft: "ProposalDraft", decision: "ProposalDecision" },
+  Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", drafts: "ProposalDraft", message: "ListFor", decision: "ProposalDecision" },
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWait: { until: "Point" },

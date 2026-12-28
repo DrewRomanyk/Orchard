@@ -547,6 +547,10 @@ test("the owner creates an initiative and changes its goal, and what they write 
   await page.goto(`${orchard.url}#/work`);
   await page.goBack();
   await expect(page.getByLabel("What is it about?")).toHaveValue("A new author gets a pack accepted.");
+  await page.getByLabel("Wanted by").click();
+  // Today is not chosen only because the calendar begins there.
+  await expect(page.getByRole("dialog", { name: "Wanted by" }).locator("[aria-pressed=true]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await day(page, "March 2027", "1 March 2027");
   await create.click();
   await expect(title).toHaveText("Packs anyone can write");

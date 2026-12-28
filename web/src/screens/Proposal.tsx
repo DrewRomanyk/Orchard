@@ -1,7 +1,7 @@
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { AcceptProposal, Account, Agent, DeclineProposal, Id, InitiativeSummary, ListWaits, Project, Proposal, ProposalLine } from "../api/types.ts";
+import type { AcceptProposal, Account, Agent, DeclineProposal, Id, InitiativeSummary, ListWaits, Project, Proposal, ProposalDraft, ProposalLine } from "../api/types.ts";
 import { cn } from "cn";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
@@ -157,7 +157,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
       <ol className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
         {list.tasks.map((line) => (
           <Task key={line.key} line={line} list={list} project={project} initiative={initiatives?.find((one) => one.id === line.initiativeId)} shows={shows(line)} fold={(yes) => fold(line, yes)}
-            left={without.get(line.key)} toggle={() => toggle(line)} off={change.busy} draft={<FromDraft line={line} list={list} />}
+            left={without.get(line.key)} toggle={() => toggle(line)} off={change.busy} draft={<FromDrafts line={line} list={list} />}
             starts={<>
               {list.state === "accepted" && line.starts?.accountId !== undefined && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
               {open && <Starting line={line} accounts={accounts} usual={usual} starter={starter(line)} sure={sure} later={later} why={wants.find((one) => one.line === line)?.why} disabled={change.busy} choose={(next) => setMine({ left, agents: { ...chosen, [line.key]: next } })} />}
@@ -289,23 +289,35 @@ function Task({ line, list, project, initiative, shows, fold, left, toggle, off,
 }
 
 /**
- * What became of the draft that the owner gave the Lead for this list. Word for word it needs no second look. If the Lead worded it
- * anew, what it changed stands open above the decision, so nothing of it is changed in silence.
+ * What became of the drafts that the owner gave the Lead. Word for word it needs no second look. If the Lead worded one anew, what it
+ * changed stands open above the decision, so nothing of it is changed in silence. One that came with an earlier message can also have
+ * nothing to do with this list, so its difference is one tap away.
  */
-function FromDraft({ line, list: { draft, tasks } }: { line: ProposalLine; list: Proposal }) {
+function FromDrafts({ line, list: { drafts, tasks } }: { line: ProposalLine; list: Proposal }) {
+  const taken = drafts.find((one) => one.number === line.draft);
+  if (taken) return <p>Its design is <TheDraft draft={taken} />, word for word.</p>;
+  return drafts.filter((draft) => !tasks.some((one) => one.draft === draft.number)).map((draft) => (
+    !draft.earlier ? <Reworded key={draft.number} line={line} draft={draft} />
+      : (
+        <div key={draft.number} className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+          <p>You gave the Lead <TheDraft draft={draft} /> with another message. No design here is that one word for word.</p>
+          <More title={`Compare with “${draft.title}”`}>{() => <Reworded line={line} draft={draft} />}</More>
+        </div>
+      )
+  ));
+}
+
+const TheDraft = ({ draft: { number, tool } }: { draft: ProposalDraft }) => <><a className="text-primary" href={href(["drafts", String(number)])}>the draft</a> of <Inert text={tool} /></>;
+
+function Reworded({ line, draft }: { line: ProposalLine; draft: ProposalDraft }) {
   const [all, showAll] = useState(false);
-  const before = draft?.design;
-  const anew = draft !== undefined && !tasks.some((one) => one.draft === draft.number);
-  const rows = useMemo(() => (anew && before !== undefined ? condense(compare(before, line.design)) : []), [anew, before, line.design]);
-  if (!draft) return null;
-  const its = <><a className="text-primary" href={href(["drafts", String(draft.number)])}>the draft</a> of <Inert text={draft.tool} /></>;
-  if (line.draft === draft.number) return <p>Its design is {its}, word for word.</p>;
-  if (!anew) return null;
-  if (before === undefined) return <p>The Lead wrote its design, because {its} has none.</p>;
+  const before = draft.design;
+  const rows = useMemo(() => (before !== undefined ? condense(compare(before, line.design)) : []), [before, line.design]);
+  if (before === undefined) return <p>The Lead wrote its design, because <TheDraft draft={draft} /> has none.</p>;
   return (
     <div role="group" aria-label="What differs from the draft" className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
       <h3 className="font-semibold">Its design differs from the draft</h3>
-      <p>The Lead did not take {its} as it is. This is the difference:</p>
+      <p>The Lead did not take <TheDraft draft={draft} /> as it is. This is the difference:</p>
       <Compared rows={all ? rows : rows.slice(0, MOST)} />
       {!all && rows.length > MOST && <Button variant="outline" className="justify-self-start" onClick={() => showAll(true)}>Show {count(rows.length - MOST, "more line")}</Button>}
     </div>
