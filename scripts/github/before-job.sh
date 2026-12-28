@@ -3,8 +3,8 @@
 # so what a branch changes here counts only once somebody installs it.
 #
 # A step with `if: always()` runs also after this failed. So whoever is refused loses the process that would run its
-# steps. A repository that everybody can read also loses the runner: at once, or at the second time where a list says who may start something. Only a
-# pull request from before the opening does not count there.
+# steps. A repository that everybody can read also loses the runner: at once, or at the second time where a list says who may start something. A job
+# from before the opening does not count there.
 #
 # The runner starts this with `bash -e`. Then any command that fails would end it at once, and GitHub would run such a step all the same. So nothing
 # but the last line allows a job, and however else this ends, the job ends too. Only SIGKILL leaves no time for that.
