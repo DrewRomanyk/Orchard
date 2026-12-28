@@ -4,6 +4,8 @@
 export const QUICK = "the quick check";
 /** Whether the status `Linux` of a pull request says that its own check repeated the tests that it brings. The other words are older than 2026-12-28. */
 export const hasRepeated = (status) => status?.state === "success" && [QUICK, "only what the changes need"].some(runs => status.description.startsWith(`Passed ${runs}:`));
+/** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */
+export const lastLinux = statuses => statuses.find(one => one.context === "Linux" && ["success", "failure"].includes(one.state));
 /** How the status of `next` begins if each test that failed passed in all tries. Any other failure is real. */
 export const ONLY_BY_CHANCE = "Red by chance only";
 

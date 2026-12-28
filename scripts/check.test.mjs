@@ -414,6 +414,13 @@ test("a quick check has what is nearest and what guards it, and names all that i
   assert.match(page.leftOut, /^ *On the screen of a phone: accepts, .*decisions/m);
   assert.match(page.leftOut, /^ *Page tests in \d+ files: .*settings/m);
   assert.match(page.leftOut, /^ *Tests against a real Host$/m);
+  const core = quick("crates/core/src/accept.rs");
+  assert.match(core.steps[rust], / --only crates\/core\/src\/lib\.rs accept::\* /);
+  assert.match(core.leftOut, /^ *Of orchard-core all but the nearest tests$/m);
+  for (const { leftOut } of [store, core, quick("web/tests/browser/pause.spec.ts")]) {
+    for (const name of ["Tests against a real Host", "The tests of a panel's closed frame", "The tests of scripts/rust-tests.mjs"]) assert(leftOut.split("\n").includes(`  ${name}`), name);
+  }
+  for (const name of ["on-a-mac", "rust-files", "rust-tests"]) assert(quick(`scripts/${name}.mjs`).steps["Script: Rust tests"], name);
   assert.deepEqual(names(quick("docs/handoff.md")), ["Format", "Repository"]);
   assert.match(quick("crates/host/src/door.rs").steps["Browser: test:host"], /test:host tests\/host\/stranger\.spec\.ts --reporter/);
   assert.match(quick("web/tests/host/orchard.ts").steps["Browser: test:host"], /test:host --reporter/, "all of them use it");
@@ -497,6 +504,13 @@ test("a change repeats its tests, and a joint commit only those that no pull req
     const unproven = list("linux", "--browser", "--joint").steps;
     assert.match(unproven["Browser: test:browser, 10 times"], /ask\.spec\.ts:\d+ --repeat-each 10/);
     assert.match(unproven["Rust: new and changed tests, 5 times"], /one_more --/);
+    // A pass counts for the tests that ran then, and not for more of the same file.
+    const [, line] = /ask\.spec\.ts:(\d+) /.exec(unproven["Browser: test:browser, 10 times"]), before = root + "-before.json";
+    for (const [name, isKept] of [[`${spec} ${line}, 10 times`, true], [`${spec}, 10 times`, false], [`${spec} 7, 10 times`, false]]) {
+      writeFileSync(before, JSON.stringify({ passed: { [head()]: [name] } }));
+      assert.equal(list("linux", "--browser", "--joint", "--after", before).steps["Browser: test:browser, 10 times"] === undefined, isKept, name);
+    }
+    rmSync(before);
     git("checkout", "--quiet", "-b", "many", first);
     add(spec, Array.from({ length: 41 }, (_, at) => `\ntest("more ${at}", async () => {});\n`).join(""));
     git("checkout", "--quiet", "--detach", first);

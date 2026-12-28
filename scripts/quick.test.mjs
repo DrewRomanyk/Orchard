@@ -14,6 +14,9 @@ const known = () => false;
 test("each guard is there, so that a new name does not leave one out without a word", () => {
   const programs = packages.flatMap(one => one.targets).filter(one => one.kind[0] === "test").map(one => one.name);
   for (const name of [...Object.values(GUARDS).flat(), ...SLOW]) assert(programs.includes(name), `${name} is no program of tests`);
+  // Whoever adds one has to say here or there whether it guards something.
+  const none = ["ask-and-hear", "follow-an-artifact", "hear-of-a-task", "hear-the-outcome", "kinds-that-come-along", "long_answers", "name-a-project", "name-an-entry", "real", "real-omnigent", "self_check"];
+  assert.deepEqual(programs.filter(name => ![...Object.values(GUARDS).flat(), ...SLOW, ...none].includes(name)), []);
   for (const name of GUARDS_OF_PAGE) assert(existsSync(`${root}web/tests/browser/${name}.spec.ts`), name);
   assert(existsSync(`${root}web/tests/host/stranger.spec.ts`));
 });
@@ -34,6 +37,8 @@ test("what touches the room, a right or somebody outside has the guards of that,
   has("crates/core/src/lib.rs", "sign-in", "who-accepts", "one-tap", "ask-to-open");
   has("crates/store/src/requests_outside.rs", "act-without-asking", "who-accepts");
   has("crates/host/src/door.rs", "sign-in", "way_in");
+  has("crates/host/src/orchard/runs.rs", "only_gateway", "closed-room", "paid-by-use", "killed-host", "sign-in");
+  has("crates/host/src/bridge/mod.rs", "connected-tool");
   const both = guardsOf(["crates/runner/src/git/mod.rs", "crates/store/src/home.rs"], known);
   assert(both.includes("right-repository") && both.includes("sign-in"));
 });

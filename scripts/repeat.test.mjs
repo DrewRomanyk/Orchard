@@ -161,6 +161,43 @@ test("a test of Rust has the name that cargo gives it, and other code of a libra
   assert.deepEqual(changed("    use super::*;\n", "    use super::*;\n\n    #[derive(Debug)]\n    struct Part;\n"), ["crates/a/src/lib.rs inner::*"], "a type can matter without its name");
 });
 
+test("a program in another language inside of a test counts, also where it looks like an import or a comment", () => {
+  const python = said => `use std::fs;\n\nconst AGENT: &str = r#"\nimport os, sys\nwait = 5\n"#;\n\n#[test]\nfn floods() {\n    room(r#"\n        import time\n        # Why\n        until = time.time() + ${said}\n    "#);\n}\n\n#[test]\nfn asks() {\n    run(AGENT);\n}\n`;
+  commit("journeys/way.rs", python(8));
+  const changed = (text) => {
+    write("journeys/way.rs", text);
+    return changedRustTests(root, packages(), [head()], "journeys/way.rs");
+  };
+  assert.deepEqual(changed(python(1)), ["journeys/way.rs floods"]);
+  assert(changed(python(8).replace("wait = 5", "wait = 1")).length > 0);
+  for (const [from, to] of [["import time", "import other as time"], ["import os", "import io"], ["# Why", "# How"]]) assert(changed(python(8).replace(from, to)).length > 0, to);
+  assert.deepEqual(changed(python(8).replace("use std::fs;", "use std::{\n    fs, io,\n};\n// Why")), []);
+  const page = said => `import { a } from "./a.ts";\n\nconst program = \`\nimport { b } from "b"\nwait(${said})\n\`;\n\ntest("one", async () => {\n  a(program);\n});\n\ntest("two", async () => {\n  a();\n});\n`;
+  commit(SPEC, page(5));
+  write(SPEC, page(1));
+  assert(changedPageTests(root, [head()], SPEC).length > 0);
+});
+
+test("what helps the tests of a library counts, however their module is marked, and also without one", () => {
+  const tests = "#[test]\nfn one() {\n    help();\n}\n\nfn help() {\n    wait(LIFE);\n}\n\n#[test]\nfn two() {}\n", life = "const LIFE: u8 = 3;\n";
+  const library = mark => `pub fn code() -> u8 {\n    1\n}\n\n${mark ? `${mark}mod tests {\n${(life + tests).replaceAll(/^(?=.)/gm, "    ")}}\n` : tests + life}`;
+  for (const mark of ["#[cfg(test)]\n", "#[cfg(all(test, unix))]\n", "#[cfg(test)]\npub(crate) ", '#[cfg(all(test, target_os = "linux"))]\n#[allow(dead_code)]\n', ""]) {
+    const text = library(mark);
+    commit("crates/a/src/lib.rs", text);
+    const changed = (from, to) => {
+      write("crates/a/src/lib.rs", text.replace(from, to));
+      return changedRustTests(root, packages(), [head()], "crates/a/src/lib.rs");
+    };
+    assert.deepEqual(changed("LIFE: u8 = 3", "LIFE: u8 = 4"), [`crates/a/src/lib.rs ${mark && "tests::"}one`], mark);
+    const helped = text.replace("help();", "above();"), above = "#[cfg(test)]\nfn above() {}\n\n";
+    commit("crates/a/src/lib.rs", above + helped);
+    write("crates/a/src/lib.rs", above.replace("{}", "{\n    wait();\n}") + helped);
+    assert.deepEqual(changedRustTests(root, packages(), [head()], "crates/a/src/lib.rs"), [`crates/a/src/lib.rs ${mark && "tests::"}one`], `${mark} a helper above the tests`);
+    commit("crates/a/src/lib.rs", text);
+    assert.deepEqual(changed("{\n    1\n", "{\n    2\n"), [], `${mark} other code counts for none`);
+  }
+});
+
 test("in a program of tests a function counts for those that name it, and a line without a name for its whole file", () => {
   write("journeys/part.rs", "#[test]\nfn there() {}\n");
   commit("journeys/way.rs", "mod part;\n\nfn help() {}\n\n#[test]\nfn works() {\n    help();\n}\n");

@@ -2,7 +2,8 @@
 // where somebody still knows why it is as it is.
 //
 // A test counts if something in its file that decides how it runs is different: its own lines, a loop or a group around
-// it, a function or a value that it names, or what stands there for all tests of the file. Comments and imports do not.
+// it, a function or a value that it names, or what stands there for all tests of the file. Comments and imports between
+// the tests do not. Inside of one every line counts, because a program in another language can stand there.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -39,6 +40,11 @@ function testsIn(file, text) {
   return found;
 }
 
+/** Only tests compile what stands behind this, also if it asks for a system too. */
+const OF_TESTS = String.raw`cfg\((?:test|all\((?![^\]]*not\(test)[^\]]*\btest\b[^\]]*\))\)`;
+const FOR_TESTS = new RegExp(String.raw`^#\[${OF_TESTS}\]$`);
+const TEST_MODULE = new RegExp(String.raw`^#\[${OF_TESTS}\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?mod \w+ \{`, "m");
+
 const NAMED = { rs: /^(\s*)(?:pub(?:\([^)]*\))? )?(?:(?:const )?(?:async )?fn|const|static) (\w+)/, ts: /^()(?:export )?(?:(?:async )?function\*?|const|let) (\w+)/ };
 const indentOf = line => /^\s*/.exec(line)[0].length;
 
@@ -68,14 +74,15 @@ function namesIn(file, lines) {
   return found;
 }
 
-/** The lines that say nothing about how a test runs. */
-function quietIn(text) {
-  const quiet = new Set();
-  let isImport = false;
+/** The lines between the tests that say nothing about how one runs. An import of the page stands above all else, because further down it can be text. */
+function quietIn(file, text) {
+  const quiet = new Set(), IMPORT = file.endsWith(".rs") ? /^\s*(pub(\([^)]*\))? )?use [\w:{]/ : /^import\b[^(]/;
+  let isImport = false, isAbove = true;
   text.split("\n").forEach((line, at) => {
-    isImport ||= /^\s*(import|(pub )?use)\b/.test(line);
+    isImport ||= isAbove && IMPORT.test(line);
     if (isImport || /^\s*(\/\/.*)?$/.test(line)) quiet.add(at);
-    if (/;\s*$/.test(line)) isImport = false;
+    else if (!file.endsWith(".rs")) isAbove = false;
+    if (/;\s*(\/\/.*)?$/.test(line)) isImport = false;
   });
   return quiet;
 }
@@ -83,13 +90,13 @@ function quietIn(text) {
 /**
  * Each test with all in its file that decides how it runs: its own lines, the loops and groups around it, the functions
  * and values that it names, also through another one, and what stands there for all of them, such as a `beforeEach`.
- * `from` is where the tests of the file begin.
+ * `from` is where the tests of the file begin. Above it only a function or value counts that is marked as theirs.
  */
 function bodiesIn(file, text, from) {
-  const lines = text.split("\n"), quiet = quietIn(text), start = from(text), covered = new Set();
-  const tests = testsIn(file, text), named = namesIn(file, lines).filter(one => one.from >= start && !tests.some(test => test.from <= one.from && one.from <= test.to));
+  const lines = text.split("\n"), quiet = quietIn(file, text), start = from(text), covered = new Set();
+  const tests = testsIn(file, text), named = namesIn(file, lines).filter(one => (one.from >= start || FOR_TESTS.test(lines[one.from - 1])) && !tests.some(test => test.from <= one.from && one.from <= test.to));
   const cover = (from, to) => { for (let at = from; at <= to; at++) covered.add(at); };
-  const said = (from, to) => lines.slice(from, to + 1).filter((_, at) => !quiet.has(from + at)).map(line => line.trim()).join("\n");
+  const said = (from, to) => lines.slice(from, to + 1).map(line => line.trim()).filter(Boolean).join("\n");
   for (const { from, to } of [...tests, ...named]) cover(from, to);
   const around = tests.map(one => above(lines, one.line - 1));
   for (const at of around.flat()) cover(at, at);
@@ -128,10 +135,11 @@ export function changedRustTests(root, packages, commits, file) {
   return packages.flatMap(one => one.targets).filter(hasTest).flatMap((target) => {
     const place = modulesOf(root, target.src_path).get(file);
     if (!place) return [];
-    const isOnlyTests = target.kind[0] === "test" || /cfg\(test\)/.test(place.gates);
+    const isOnlyTests = target.kind[0] === "test" || new RegExp(OF_TESTS).test(place.gates);
     const start = (text) => {
-      const at = /^#\[cfg\(test\)\]\s*mod \w+ \{/m.exec(text)?.index;
-      return isOnlyTests ? 0 : at === undefined ? Infinity : text.slice(0, at).split("\n").length - 1;
+      const at = TEST_MODULE.exec(text)?.index;
+      // Without such a module they stand at the end of the file.
+      return isOnlyTests ? 0 : at === undefined ? testsIn(file, text)[0]?.from ?? Infinity : text.slice(0, at).split("\n").length - 1;
     };
     const source = relative(root, target.src_path), module = place.module && place.module + "::";
     const changed = changedIn(root, commits, file, start);

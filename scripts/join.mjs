@@ -29,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { keyOf, passedWith } from "./chance.mjs";
 import { CHANCE, openBefore, openOnes, overdue, putDown, readIssues } from "./chance-issues.mjs";
 import { NO_RESULT, REPLACED } from "./lane.mjs";
-import { hasRepeated, HIDDEN, hidden, last, ONLY_BY_CHANCE, read } from "./what-ran.mjs";
+import { hasRepeated, HIDDEN, hidden, last, lastLinux, ONLY_BY_CHANCE, read } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cache = join(homedir(), ".cache/orchard");
@@ -285,8 +285,8 @@ function inShort(names) {
   return [...names.filter(name => !name.includes("/")), ...(files > 0 ? [`${files} files of tests`] : [])].join(", ");
 }
 
-/** What GitHub's own check says of a commit. */
-const linuxOf = commit => JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/status?per_page=100`))).statuses.find(one => one.context === "Linux");
+/** The last result of GitHub's own check of a commit. */
+const linuxOf = commit => lastLinux(JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/statuses?per_page=100`))));
 
 /** The heads of the pull requests in this commit whose own check has repeated what they bring. */
 function repeatedIn(commit) {
@@ -451,7 +451,8 @@ function redNext() {
   for (const at of git("rev-list", "--first-parent", "-n", "30", "origin/next").split("\n")) {
     const status = linuxOf(at);
     if (status?.state === "failure") return status.description.startsWith(ONLY_BY_CHANCE) ? undefined : { at, says: status.description };
-    if (status?.state === "success") return undefined;
+    // That of a branch, whose head can be a commit of next, is no result of the whole.
+    if (status?.description.startsWith(`Passed ${COMPUTERS.linux.runs}`)) return undefined;
     const [, joint] = git("rev-parse", `${at}^@`).split("\n");
     if (joint && git("rev-parse", `${joint}^{tree}`) === git("rev-parse", `${at}^{tree}`) && resultOn(joint, COMPUTERS.linux).status?.state === "success") return undefined;
   }

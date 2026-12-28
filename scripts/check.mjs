@@ -132,8 +132,8 @@ const steps = [];
  * they begin first. `last` ones begin only once all others have passed.
  */
 const step = (name, command, more = {}) => steps.push({ name, command, after: [], parts: [{ name, reached: need => reaches(need, name) }], ...more });
-/** Tests that run several times. They count until their file changes again. */
-const repeated = ({ file, times, missed }) => ({ name: `${file}, ${missed ? "what joining changed, " : ""}${times} times`, file, reached: (_, files) => files.includes(file) });
+/** Tests that run several times. They count until their file changes again, and only for exactly these. */
+const repeated = ({ file, tests, times }) => ({ name: `${[file, ...tests.map(one => one.split(/ |(?<=\.ts):/)[1]).filter(Boolean)].join(" ")}, ${times} times`, file, reached: (_, files) => files.includes(file) });
 /**
  * Where lane.mjs gives each side processors of its own, the page tests run beside everything else, and `alone` counts
  * within a side. The page is built once before both, because a Host reads its files while it starts. The page tests against
@@ -202,10 +202,13 @@ if (flags.quick) {
     step(name, rustTests(name, ...some.flatMap(one => ["--only", one]), "--", ...which), { after, parts: programParts(programs) });
     repeatRust(after, which);
   }
-  if (files.some(file => file.startsWith("scripts/rust"))) step("Script: Rust tests", [process.execPath, "--test", "scripts/rust-tests.test.mjs"]);
+  if (need.unknown.some(file => file.startsWith("scripts/")) || files.includes("scripts/rust-files.mjs")) step("Script: Rust tests", [process.execPath, "--test", "scripts/rust-tests.test.mjs"]);
+  else leftOut.push("The tests of scripts/rust-tests.mjs");
+  const parts = programs.filter(({ source }) => !some.includes(source)).map(one => one.kind === "test" ? one.target : one.crate);
+  if (parts.length > 0) leftOut.push(`Of ${[...new Set(parts)].join(", ")} all but the nearest tests`);
   const others = [...new Set(allPrograms.filter(one => !programs.includes(one)).map(one => one.kind === "test" ? one.target : one.crate))];
   if (guards.length > 0) leftOut.push(`Guards that take too long for each branch: ${SLOW.filter(name => others.includes(name)).join(", ")}`);
-  leftOut.push(`Tests of Rust in ${others.length} programs or crates: ${others.join(", ")}`, "Rust: in the documentation, and the lint of tests that did not change");
+  leftOut.push(`Tests of Rust in ${others.length} programs or crates: ${others.join(", ")}`, "Rust: in the documentation, and the lint of tests inside of libraries and of those that did not change");
 }
 // Before the others, because the tests take the longest.
 if (!flags.quick && (need.rust.length > 0 || need.tests.length > 0)) {
@@ -291,7 +294,8 @@ function quickBrowser() {
   const left = EVERY_SPEC.filter(name => !["host", "panel"].includes(name) && ![...own, ...others].includes(`tests/browser/${name}.spec.ts`));
   leftOut.push(`Page tests in ${left.length} files: ${left.join(", ")}`);
   if (others.length > 0) leftOut.push(`On the screen of a phone: ${others.map(file => /(\w[\w-]*)\.spec/.exec(file)[1]).join(", ")}`);
-  if (host.length > 0 ? host[0] !== "" : need.browser.includes("host")) leftOut.push(`Tests against a real Host${host.length > 0 ? " except those that ran" : ""}`);
+  if (host[0] !== "") leftOut.push(`Tests against a real Host${host.length > 0 ? " except those that ran" : ""}`);
+  if (!need.browser.includes("panel")) leftOut.push("The tests of a panel's closed frame");
   return [
     ...(own.length > 0 ? [`pnpm --dir web test:browser ${own.join(" ")}`] : []),
     ...(others.length > 0 ? [`pnpm --dir web test:browser ${others.join(" ")} --project=desktop`] : []),

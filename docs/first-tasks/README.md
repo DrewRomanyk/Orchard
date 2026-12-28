@@ -107,7 +107,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 - A checkout never shares its Cargo target folder with another. Cargo compares only times, so a check could run the other one's code without a word.
 - Nothing runs again only because `next` moved.
 - After the review, everything goes into `next` through a joint check, also one pull request alone. That is the only check that runs the whole before a merge.
-- If `next` is really red, `join.mjs merge` takes nothing until that is repaired or taken back. Whoever merges the repair says so: `merge <number> --repairs "<how>"`. Red only by chance stops nobody, and its test gets its issue.
+- If `next` is really red, `join.mjs merge` takes nothing until that is repaired or taken back. Starting its check once more takes nothing away until that has a result. Whoever merges the repair says so: `merge <number> --repairs "<how>"`. Red only by chance stops nobody, and its test gets its issue.
 - If several agents share a computer, only one heavy job runs at a time. The full check is one. `--changed` is not, unless its first line says so. On Linux the full check runs beside them, [in the lane](#the-lane).
 - What touches the runner, a sandbox or a shell command needs its own tests on both a Mac and Linux before it is merged. `--changed` runs only on the system it is on, and Linux names the files that a Mac has to try.
 - The Rust tests run in one queue, each in a process of its own, so no test can count on another one of its file. `mise exec -- node scripts/rust-tests.mjs -- -p orchard-host --test sign-in` runs a part of them the same way.
@@ -129,7 +129,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 `check.mjs --quick` answers in minutes whether a branch is likely to be right. It runs the formatting, the types and lint of what changed, the tests nearest to it, each changed file of tests once, and always the tests that guard what the change touches: rights, the closed room, accounts, saved data and whatever goes outside. If all of that passed, the new and changed tests [run several times](#new-tests-run-several-times).
 
-- [`quick.mjs`](../../scripts/quick.mjs) says which tests guard what. A file that nobody knows gets all of them. A new program of tests that guards something needs a place there.
+- [`quick.mjs`](../../scripts/quick.mjs) says which tests guard what. A file that nobody knows gets all of them. A new program of tests needs a place there, or in the list of its test that has those which guard nothing.
 - **It names what it left out,** also the six guards that take too long for each branch, and the guards of the page on the screen of a phone.
 - [The decision](../decisions/005-join.md#a-quick-check-on-a-branch) has the reasons and the price.
 
@@ -216,7 +216,7 @@ A test that fails now and then costs most in a joint commit. So the change that 
 | The page tests with the name of a changed part of the page, such as `hand-over` for `HandOver.tsx` | 3 times, with `--browser` |
 | A new or altered Rust test | 5 times |
 
-- **A test is altered if anything in its file that decides how it runs is:** its own lines, the loop or group around it, a function or value that it names, also through another one, or what runs before each test. Comments and imports do not count. A changed helper in another file does not count either.
+- **A test is altered if anything in its file that decides how it runs is:** its own lines, the loop or group around it, a function or value that it names, also through another one, or what runs before each test. Comments and imports between the tests do not count. Inside of one every line does, because a program in another language can stand there. A changed helper in another file does not count, nor one that a type of the code has only for its tests.
 - **The branch that brings a test repeats it,** in its own check. The joint check on Linux repeats what only the joining made different. It also repeats what a pull request without a good check of its own brings, up to 40 tests of one joint change.
 - **What nobody repeated is named** as `NOT REPEATED` in the joint report, with the files. The label `check` at a pull request before joining it avoids that.
 

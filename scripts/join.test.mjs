@@ -110,7 +110,8 @@ function gitHub(path) {
   }
   else if (group === "api") {
     const [, sha, kind] = /(\w{40})\/?(\w*)/.exec(what);
-    if (what.includes("/statuses/")) now.statuses.unshift({ sha, ...fields });
+    if (kind === "statuses") answer(now.statuses.filter(one => one.sha === sha));
+    else if (what.includes("/statuses/")) now.statuses.unshift({ sha, ...fields });
     else if (kind === "status") answer({ statuses: now.statuses.filter(one => one.sha === sha) });
     else if (fields.body) {
       now.comments.push({ sha, body: fields.body });
@@ -597,8 +598,10 @@ test("a check is told which pull requests have repeated their tests themselves",
   linuxSays(one, "success", "Passed the quick check: 12 tests, 0 skipped. No permission to merge");
   linuxSays(two, "failure", "Failed: Web");
   assert.deepEqual(told(), [one]);
-  linuxSays(two, "success", "Passed only what the changes need: 12 tests, 0 skipped");
   linuxSays(one, "pending", "The check runs, or waits in the lane.");
+  assert.deepEqual(told(), [one], "a check once more takes nothing away before it has a result");
+  linuxSays(two, "success", "Passed only what the changes need: 12 tests, 0 skipped");
+  linuxSays(one, "failure", "Failed: Web");
   assert.deepEqual(told(), [two], "also in the words from before");
   linuxSays(two, "success", "Passed the whole, for the joint merge");
   assert.deepEqual(told(), []);
@@ -609,12 +612,21 @@ test("merge takes nothing while next is really red, except what repairs it", () 
   for (const name of [here, other]) passedOn(name, sha);
   linuxSays(first, "failure", "Red, and real: Browser: test:host");
   refuses(new RegExp(`next is red at ${first.slice(0, 7)}, and that is real: Red, and real: Browser: test:host\\. Nothing else merges`), "merge", "9");
-  // A later commit without a result changes nothing about that.
+  // Whoever starts its check again repairs nothing, and an older commit that passed says nothing about this one.
+  linuxSays(first, "pending", "The check runs, or waits in the lane.");
+  refuses(/next is red at/, "merge", "9");
+  linuxSays(first, "pending", "So far: Web failed. The rest still runs.");
+  refuses(/next is red at/, "merge", "9");
+  linuxSays(first, "error", "No result: it was stopped or cut before its end");
+  refuses(/next is red at/, "merge", "9");
+  // A later commit without a result changes nothing about that, nor one that only passed as a branch.
   git("checkout", "--quiet", "--detach", "origin/next");
   git("commit", "--quiet", "--allow-empty", "-m", "Later");
   git("push", "--quiet", "origin", "HEAD:next");
   const later = git("rev-parse", "HEAD");
   linuxSays(later, "error", "No result: it was stopped");
+  refuses(/next is red at/, "merge", "9");
+  linuxSays(later, "success", "Passed the quick check: 12 tests, 0 skipped. No permission to merge");
   refuses(/next is red at/, "merge", "9");
   refuses(/only takes --repairs/, "merge", "9", "--repairs", " ");
   refuses(/only takes --repairs/, "merge", "9", "--force", "x");
