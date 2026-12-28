@@ -208,6 +208,27 @@ impl Scene {
         self.desk.store.start_interrupted(&self.agent, now).await
     }
 
+    /// The owner starts one there with another tap.
+    async fn another(&self) -> Result<Worker> {
+        let (store, shown) = (&self.desk.store, self.shown().await?);
+        let handed = match self.kind {
+            Kind::Task => Some(done(self.desk.start(&self.of, 0).await?)),
+            Kind::Lead => {
+                let wrote = store.write_to_lead(tap(), &self.of, None, shown, "base", order());
+                done(wrote.await?)
+            }
+            Kind::Thread => {
+                let finds = Finds {
+                    base: "empty",
+                    reads: None,
+                };
+                let wrote = store.write_in_thread(tap(), &self.of, None, shown, finds, order());
+                done(wrote.await?)
+            }
+        };
+        Ok(handed.expect("it starts").worker)
+    }
+
     /// What became of the owner's words, and that they are there once.
     async fn fate(&self) -> Result<FateState> {
         let store = &self.desk.store;
@@ -521,24 +542,7 @@ async fn whoever_starts_first_is_the_only_one() -> Result<()> {
         let store = &scene.desk.store;
         scene.interrupts().await?;
         scene.is_over(None).await?;
-        let shown = scene.shown().await?;
-        match kind {
-            Kind::Task => {
-                done(scene.desk.start(&scene.of, 0).await?);
-            }
-            Kind::Lead => {
-                let wrote = store.write_to_lead(tap(), &scene.of, None, shown, "base", order());
-                assert!(done(wrote.await?).is_some());
-            }
-            Kind::Thread => {
-                let finds = Finds {
-                    base: "empty",
-                    reads: None,
-                };
-                let wrote = store.write_in_thread(tap(), &scene.of, None, shown, finds, order());
-                assert!(done(wrote.await?).is_some());
-            }
-        }
+        scene.another().await?;
         assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Overtaken));
         assert_eq!(scene.runs().await?, 2, "{kind:?}");
         assert_eq!(store.interrupts("home").await?, []);
@@ -827,6 +831,10 @@ async fn the_conversation_of_a_lead_and_a_thread_goes_with_its_run() -> Result<(
         next.is_over(None).await?;
         let store = &next.desk.store;
         assert_eq!(store.finished_conversations("home").await?.len(), 1);
+        // The tap was for that one run. The next one begins anew, as each of these does.
+        let later = next.another().await?;
+        next.desk.store.runs_for(&later, "drew").await?;
+        next.talks(&later, Agent::First).await?;
 
         let scene = Scene::begin(kind).await?;
         let store = &scene.desk.store;
@@ -936,7 +944,14 @@ async fn an_interrupted_lead_keeps_its_questions() -> Result<()> {
 
 /// The owner opened earlier work again, which ends what its phases were at.
 #[tokio::test]
-async fn work_that_is_undone_does_not_go_on() -> Result<()> {
+async fn work_that_is_undone_or_left_out_does_not_go_on() -> Result<()> {
+    for undone in [true, false] {
+        no_longer_wanted(undone).await?;
+    }
+    Ok(())
+}
+
+async fn no_longer_wanted(undone: bool) -> Result<()> {
     let scene = Scene::begin(Kind::Task).await?;
     let (desk, store) = (&scene.desk, &scene.desk.store);
     let result = store.finish(&scene.agent, save(0), "", &[], None).await?;
@@ -973,11 +988,18 @@ async fn work_that_is_undone_does_not_go_on() -> Result<()> {
         outdates: None,
     };
     done((store.interrupt_with_note(tap(), &phase, WORDS, 1, receiver, now())).await?);
-    let undoes = Undoes {
-        publication: 1,
-        ..Undoes::default()
-    };
-    done(store.reopen(tap(), &result, undoes, "Again").await?);
+    if undone {
+        let undoes = Undoes {
+            publication: 1,
+            ..Undoes::default()
+        };
+        done(store.reopen(tap(), &result, undoes, "Again").await?);
+    } else {
+        let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+        reads.bind(&scene.of).execute(&desk.raw).await?;
+        let rest = store.task("home", &scene.of).await?.unwrap().rest;
+        done((store.leave_out(tap(), &scene.of, &rest.unwrap())).await?);
+    }
     store.end_run(&agent, Ending::Stopped, "", None).await?;
     store.confirm_stopped(&agent).await?;
     store.set_aside(&agent, None).await?;

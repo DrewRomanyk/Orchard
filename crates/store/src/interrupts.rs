@@ -12,7 +12,7 @@ use crate::{
     Store,
     commands::{Refusal, Tap},
     conversations::goes_on_after,
-    leads::{Lead, Newest, Which, allow_time, hand_up, next_run},
+    leads::{Which, allow_time, hand_up, next_run},
     pauses::{For, PauseShown},
     projects::{dispatch, kind_named},
     read::limits,
@@ -378,24 +378,13 @@ async fn begin(
                 }
             }
         }
-        RunFor::Lead { project } => {
-            let lead = Lead::read(tx, space, project).await?;
-            let is_same = |lead: &Lead| {
-                (&lead.account, &lead.asks) == (&one.account, &one.asks)
-                    && lead.worker.as_ref() == Some(old)
-            };
-            if !lead.as_ref().is_some_and(is_same) {
-                return Ok(Err(Over::LeadChanged));
-            }
+        // Another Lead, or another run here, ended the right already.
+        RunFor::Lead { .. } => {
             let handed = next_run(tx, space, &old.phase, Some(old), "", &order, false).await?;
             allow_time(tx, &handed.worker).await?;
             handed
         }
         RunFor::Thread => {
-            let newest = Newest::read(tx, space, &old.phase, &one.account).await?;
-            if newest.worker.as_ref() != Some(old) {
-                return Ok(Err(Over::Overtaken));
-            }
             let handed = next_run(tx, space, &old.phase, Some(old), "", &order, false).await?;
             // The commit that it read so far. Another one would contradict its conversation.
             sqlx::query(
