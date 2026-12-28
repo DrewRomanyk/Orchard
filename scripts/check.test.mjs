@@ -267,6 +267,37 @@ test("in the lane a quick check of the page and of Rust comes to its end, also w
   }
 });
 
+test("two halves are the whole, each has the computer for itself and names what it leaves to the other", () => {
+  const whole = everything(), seen = {};
+  for (const [half, what] of [["rest", "all but the pages"], ["pages", "the pages"]]) {
+    // Also in the lane of a computer that divides itself.
+    const { began, ...its } = runWith(LANE, [], "--half", half);
+    const own = seen[half] = [...Object.values(its.passed).flat(), ...Object.keys(its.failed), ...its.notRun].filter(name => name !== "Web: build the page" && !name.startsWith("Rust: build "));
+    assert.deepEqual([its.what, its.commit], [what, head()]);
+    assert.deepEqual(its.elsewhere.filter(name => own.includes(name)), []);
+    assert.deepEqual([...own, ...its.elsewhere].toSorted(), whole.filter(name => !name.startsWith("Rust: build ")).toSorted());
+    assert(!began.some(line => line.startsWith("taskset")), began.join("\n"));
+    assert.match(began[0], /web built/);
+    for (const line of began.slice(1)) assert(line.startsWith("ended: ") || line.endsWith(" [built]"), line);
+  }
+  assert.deepEqual(seen.rest.filter(name => seen.pages.includes(name)), []);
+  assert(seen.pages.includes("Browser: test:host") && seen.pages.includes("Web") && seen.rest.includes("journeys/one-tap.rs") && seen.rest.includes("Contracts"));
+  assert.deepEqual(run([]).elsewhere, [], "the whole leaves nothing to anybody");
+});
+test("a half goes on from the result of both, and only with its own", () => {
+  const passed = { [head()]: everything().filter(name => !["Contracts", "Browser: test:panel"].includes(name)) }, path = root + "-earlier.json";
+  writeFileSync(path, JSON.stringify({ passed }));
+  try {
+    const { steps } = list("linux", "--browser", "--half", "pages", "--after", path);
+    assert.deepEqual(Object.keys(steps).filter(name => name !== "Web: build the page"), ["Browser: test:panel"]);
+  } finally {
+    rmSync(path);
+  }
+});
+test("a half is only ever one of the whole", () => {
+  for (const wrong of [["--half", "rest"], ["--browser", "--half", "left"], ["--browser", "--quick", "HEAD", "--half", "pages"]]) assert.equal(list("linux", ...wrong).status, 2, wrong.join(" "));
+});
+
 test("each step with page tests has a folder of its own, or the next one takes away what the last one says about its failures", () => {
   for (const more of [{}, LANE]) {
     const steps = runWith(more, []).began.filter(line => / test:(browser|host|panel) /.test(line) && !line.startsWith("ended: "));

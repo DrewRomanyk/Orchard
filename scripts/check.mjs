@@ -30,7 +30,7 @@ import { GUARDS_OF_PAGE, guardsOf, SLOW, testsOfHost } from "./quick.mjs";
 import { changedPageTests, changedRustTests, repeatsOfJoining, testsOfPages } from "./repeat.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
-import { failedTests, ofFailed, saidBy } from "./what-ran.mjs";
+import { failedTests, HALVES, ofFailed, saidBy } from "./what-ran.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const ON_A_MAC = "mise exec -- node scripts/check.mjs --mac";
@@ -39,13 +39,14 @@ const ask = (command, ...args) => execFileSync(command, args, { cwd, encoding: "
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
   options: { changed: { type: "boolean" }, quick: { type: "boolean" }, mac: { type: "boolean" }, browser: { type: "boolean" }, list: { type: "boolean" }, verbose: { type: "boolean" },
-    after: { type: "string" }, write: { type: "string" }, joint: { type: "boolean" }, known: { type: "string" }, repeated: { type: "string" } },
+    after: { type: "string" }, write: { type: "string" }, joint: { type: "boolean" }, known: { type: "string" }, repeated: { type: "string" }, half: { type: "string" } },
 });
 /** One change against its base, and not all that is there. */
 const isBranch = Boolean(flags.changed || flags.quick);
 if (positionals.length > (isBranch ? 1 : 0) || flags.changed && flags.quick || flags.mac && (isBranch || flags.browser)
-  || (flags.after || flags.write || flags.joint || flags.known || flags.repeated) && (isBranch || !flags.mac && !flags.browser)) {
-  console.error("Usage: node scripts/check.mjs [--changed [base] | --quick [base]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]\nWith --mac, or with --browser for all of it, also --after <file>, --write <file>, --joint, --known <file> and --repeated <file>");
+  || (flags.after || flags.write || flags.joint || flags.known || flags.repeated) && (isBranch || !flags.mac && !flags.browser)
+  || flags.half !== undefined && (isBranch || !flags.browser || !Object.hasOwn(HALVES, flags.half))) {
+  console.error("Usage: node scripts/check.mjs [--changed [base] | --quick [base]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]\nWith --mac, or with --browser for all of it, also --after <file>, --write <file>, --joint, --known <file> and --repeated <file>. With --browser for all of it also --half rest or --half pages, for two computers");
   process.exit(2);
 }
 const isMac = process.platform === "darwin";
@@ -142,7 +143,8 @@ const repeated = ({ file, tests, times }) => ({ name: `${[file, ...tests.map(one
  * a real Host belong to neither: the side that is free first takes them, so that none stands idle while the other has work.
  */
 const { ORCHARD_PAGES_ON: pagesOn, ORCHARD_OTHERS_ON: othersOn, ...outside } = process.env;
-const isSplit = Boolean(flags.browser && pagesOn && othersOn);
+// One half has the computer for itself, and nothing beside it to be divided from.
+const isSplit = Boolean(flags.browser && pagesOn && othersOn && !flags.half);
 const countOf = (range) => range.split("-").reduce((from, to) => to - from + 1);
 const isOfPages = one => one.isPlaywright && !one.name.startsWith("Browser: test:host") || one.name === "Web";
 const isOfNone = one => isSplit && one.name.startsWith("Browser: test:host");
@@ -352,9 +354,19 @@ if (!flags.list && (need.web || flags.browser || always.length + tagged.length >
   process.exit(1);
 }
 
+/** All that this commit has to pass, before anything is left out. A build is none: what needs it cannot pass without. */
+const every = steps.filter(one => !one.name.startsWith("Rust: build ")).flatMap(one => one.parts.map(part => part.name));
+if (flags.half) {
+  const isHere = one => (one.isPlaywright || one.name === "Web" ? "pages" : "rest") === flags.half;
+  steps.splice(0, steps.length, ...steps.filter(isHere));
+  for (const one of steps) one.after = one.after.filter(name => steps.some(other => other.name === name));
+  leftOut.push(`The other half, which another computer runs: ${HALVES[flags.half === "pages" ? "rest" : "pages"]}`);
+}
+
 const rank = one => one.isBrief ? 0 : one.last ? 2 : 1;
 steps.sort((a, b) => rank(a) - rank(b));
-if (isSplit) {
+const isBuiltFirst = isSplit || flags.half;
+if (isBuiltFirst) {
   const build = "Web: build the page", host = steps.some(one => one.name === "Rust: build the tests") ? ["Rust: build the tests"] : [];
   // Cargo builds the same Host there, so it is ready for both sides.
   for (const one of steps) if (isOfNone(one)) one.after.push(...host);
@@ -411,7 +423,7 @@ function sayKept() {
 const MOST = 3;
 // Many tests start whole programs. With ten threads for each file, some of them came too late.
 // A short job leaves room for others on the same computer, because it does not wait for them.
-const env = { ...(!long && !isSplit && { CARGO_BUILD_JOBS: "3" }), RUST_TEST_THREADS: long || isSplit ? "5" : "3", ...outside, ...(isSplit && { ORCHARD_PAGE_IS_BUILT: "1" }) };
+const env = { ...(!long && !isSplit && { CARGO_BUILD_JOBS: "3" }), RUST_TEST_THREADS: long || isSplit ? "5" : "3", ...outside, ...(isBuiltFirst && { ORCHARD_PAGE_IS_BUILT: "1" }) };
 const seconds = (from) => ((performance.now() - from) / 1000).toFixed(1).padStart(6) + " s";
 const started = performance.now();
 const running = new Set();
@@ -742,7 +754,7 @@ function end(failures) {
   const says = !stopped && !isBranch && verdict(failures, keptByChance, unnamed);
   if (says) console.log(`\n${says}`);
   // `join.mjs` reads this line, so that nobody takes one of them for another.
-  const what = flags.mac ? "the Mac's part" : flags.quick ? "the quick check" : flags.changed ? "only what the changes need" : flags.browser ? "the whole" : "everything but the browser tests";
+  const what = flags.mac ? "the Mac's part" : flags.quick ? "the quick check" : flags.changed ? "only what the changes need" : flags.half ? HALVES[flags.half] : flags.browser ? "the whole" : "everything but the browser tests";
   console.log(`\nWhat ran: ${what}, ${seconds(started).trim()}:`);
   for (const one of steps) console.log(`${one.is.padEnd(7)} ${one.took ?? " ".repeat(8)}  ${one.name}`);
   sayKept();
@@ -760,10 +772,12 @@ function write(what, failures) {
   const passed = {}, put = (commit, name) => (passed[commit] ??= []).push(name);
   kept.forEach((commit, name) => put(commit, name));
   for (const one of steps.filter(one => one.failed)) for (const { name } of one.parts) if (!one.failed.has(name)) put(head, name);
+  const failed = Object.fromEntries(steps.flatMap(one => [...one.failed ?? []])), notRun = steps.filter(one => one.is === "not run").flatMap(one => one.parts.map(part => part.name));
+  const here = new Set([...Object.values(passed).flat(), ...Object.keys(failed), ...notRun]);
   writeFileSync(flags.write, JSON.stringify({
-    what, commit: head, passed,
-    failed: Object.fromEntries(steps.flatMap(one => [...one.failed ?? []])),
-    notRun: steps.filter(one => one.is === "not run").flatMap(one => one.parts.map(part => part.name)),
+    what, commit: head, passed, failed, notRun,
+    // Whatever this run says nothing about. Another half has to, or nobody merges it.
+    elsewhere: every.filter(name => !here.has(name)),
     again: [...keptByChance, ...failures.map(({ title, said, first, ...one }) => ({ ...one, first: clean(first, 300), said: clean(said, 1500) }))],
   }));
 }

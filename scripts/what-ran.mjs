@@ -5,6 +5,8 @@ import { brief } from "./first-wrong.mjs";
 export const QUICK = "the quick check";
 /** Whether the status `Linux` of a pull request says that its own check repeated the tests that it brings. The other words are older than 2026-12-28. */
 export const hasRepeated = (status) => status?.state === "success" && [QUICK, "only what the changes need"].some(runs => status.description.startsWith(`Passed ${runs}:`));
+/** The whole in two halves, for two computers at once. `runs` is what check.mjs calls each. Only together they are the whole. */
+export const HALVES = { rest: "all but the pages", pages: "the pages" };
 /** Of `next` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
 export const PASSED_THE_WHOLE = "Passed the whole";
 /** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */
