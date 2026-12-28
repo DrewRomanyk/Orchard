@@ -1,14 +1,14 @@
 # Starts the checks on the owner's computer. docs/decisions/005-join.md says why this may do so little:
 # no action from elsewhere, no secret, and nothing that somebody else wrote is ever a part of a command.
 name: Linux
-# scripts/trunk.mjs says which of the two the scripts mean, and only pull requests into that one are checked: #521 goes from `next` into `main`, and
-# would otherwise get a check of everything with each merge.
+# The branch of scripts/trunk.mjs. `main` is no part of this yet: when it moves forward to a commit of `next` that passed everything, nothing should run
+# again, and #521, which goes from `next` into `main`, would get a check of everything with each merge.
 on:
   pull_request:
     branches: [next]
     types: [opened, reopened, synchronize, labeled]
   push:
-    branches: [next, main]
+    branches: [next]
 # The issues only say which tests have failed by chance before. merge.mjs writes them, with the sign-in of whoever merges.
 permissions:
   contents: read

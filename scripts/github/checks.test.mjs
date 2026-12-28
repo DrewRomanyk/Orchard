@@ -211,8 +211,7 @@ test("next gets the whole and a pull request the quick check, with all of an are
 
 test("only trunk.mjs says what every change merges into, and the workflow begins for that one", () => {
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8"), named = event => new RegExp(`^ {2}${event}:\\n {4}branches: \\[(.+)\\]$`, "m").exec(text)[1].split(", ");
-  assert.deepEqual(named("pull_request"), [TRUNK]);
-  assert(named("push").includes(TRUNK));
+  for (const event of ["pull_request", "push"]) assert.deepEqual(named(event), [TRUNK], event);
   assert(text.includes(` +refs/heads/${TRUNK}:refs/remotes/${ORIGINS} `));
   const others = execFileSync("git", ["ls-files", "scripts/*.mjs"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(ROOT, file)) && !/\.test\.mjs$|\/trunk\.mjs$/.test(file));
   assert(others.length > 20);
