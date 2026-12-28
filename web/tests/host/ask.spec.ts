@@ -36,7 +36,7 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   await expect(page.locator("h1")).toHaveText("Cache the export");
 
   // From that task to the Lead, which begins anew first. The Host refuses other words for the task than its own.
-  if (beside) await page.locator("#main").getByRole("link", { name: /^Lead\b/ }).click();
+  if (beside) await page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: /^Lead\b/ }).click();
   else {
     await page.getByRole("button", { name: "More about this task" }).click();
     await tapRow(page.getByRole("menuitem", { name: "Ask the Lead" }));
