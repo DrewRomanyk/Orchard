@@ -64,6 +64,9 @@ const best = <T>(all: T[], rankOf: (one: T) => number | undefined): T[] => all
   .flatMap((one) => { const at = rankOf(one); return at === undefined ? [] : [{ one, at }]; })
   .sort((a, b) => a.at - b.at).map(({ one }) => one);
 
+/** Of these alone, by their names. Without words it is all of them, in the order they come. */
+export const findNamed = <T extends { name: string }>(query: string, all: T[]): T[] => { const words = wordsOf(query); return best(all, ({ name }) => rankFor(words, name)); };
+
 /** Of these tasks alone, to choose one of them. Without words it is all of them, in the order they come. */
 export function findTasks(query: string, projects: Project[], tasks: TaskSummary[]): { label: string; tasks: { task: TaskSummary; beside: Project | undefined }[] }[] {
   const of = new Map(projects.map((project) => [project.id, project]));

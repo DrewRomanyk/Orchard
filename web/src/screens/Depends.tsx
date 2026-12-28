@@ -23,6 +23,38 @@ interface Line extends Tie {
   /** What it waits for more than for the other task to be done. */
   until?: "merge" | "flag";
   over: boolean;
+  /** One end of it is a suggested task that the owner leaves out. */
+  faint?: boolean;
+}
+
+/** A task that does not exist yet, because the Lead only suggests it. */
+export interface Suggestion {
+  /** Never the ID of a task. */
+  id: string;
+  title: string;
+  initiativeId: string | undefined;
+  /** What it waits for: a task, or another suggestion by its `id`. */
+  waits: { from: string; until: TaskSummary["waits"][number]["until"]; reached: boolean }[];
+  left: boolean;
+  /** Shows what it is about, in its place on the page. */
+  look: () => void;
+}
+
+/** One line for each other task, as for a task that exists. */
+function linesOf(it: Suggestion, all: Map<string, Suggestion>): Line[] {
+  return [...Map.groupBy(it.waits, ({ from }) => from)].map(([from, waits]): Line => {
+    const open = waits.filter(({ reached }) => !reached);
+    return { ...tieOf(from, it.id, open), over: open.length === 0, faint: it.left || all.get(from)?.left === true };
+  });
+}
+
+/** What of the project belongs in a picture of these: all that hangs together with one of them. */
+export function around(suggested: Suggestion[], all: Shown[]): Shown[] {
+  const open = all.filter(({ group }) => group !== "done");
+  const near = Map.groupBy(open.flatMap(({ task }) => linesTo(task)).filter(({ over }) => !over).flatMap(({ from, to }) => [[from, to], [to, from]] as const), ([one]) => one);
+  const found = new Set(suggested.flatMap(({ waits }) => waits.map(({ from }) => from)));
+  for (const id of found) for (const [, other] of near.get(id) ?? []) found.add(other);
+  return all.filter(({ task }) => found.has(task.id));
 }
 
 /** What waits for `task`, or rather for what it waits. One line for each other task, with the last thing that is missing there. */
@@ -31,15 +63,21 @@ function linesTo(task: TaskSummary): Line[] {
   return [
     ...task.followed.map((from) => ({ from, to: task.id, over: true })),
     ...[...missing].map(([from, waits]): Line => {
-      const until = waits.some((one) => one.until.startsWith("flag")) ? "flag" : waits.some((one) => one.until === "merged") ? "merge" : undefined;
-      return { from, to: task.id, over: false, ...(until && { until, own: true }) };
+      return { ...tieOf(from, task.id, waits), over: false };
     }),
   ];
 }
 
-interface Area { key: string; one: InitiativeSummary | undefined; project: Project; shown: Shown[] }
+function tieOf(from: string, to: string, waits: Pick<TaskSummary["waits"][number], "until">[]): Omit<Line, "over"> {
+  const until = waits.some((one) => one.until.startsWith("flag")) ? "flag" : waits.some((one) => one.until === "merged") ? "merge" : undefined;
+  return { from, to, ...(until && { until, own: true }) };
+}
 
-export function DependsView({ shown, tasks, initiatives, projects, many, one: alone }: {
+interface Area { key: string; one: InitiativeSummary | undefined; project: Project; shown: Shown[]; fresh: Suggestion[] }
+
+const NOTHING_NEW: Suggestion[] = [];
+
+export function DependsView({ shown, tasks, initiatives, projects, many, one: alone, suggested = NOTHING_NEW }: {
   shown: Shown[];
   tasks: TaskSummary[];
   /** In the order in which they are drawn. */
@@ -49,35 +87,45 @@ export function DependsView({ shown, tasks, initiatives, projects, many, one: al
   many: boolean;
   /** The page is about this one area, and names it already. */
   one: boolean;
+  /** New tasks for the only project here. They stand among the others with a dashed edge. */
+  suggested?: Suggestion[];
 }) {
   const areas = useMemo(() => {
+    // These stand beside the suggestion that waits for them, whatever area they are in.
+    const beside = new Set(suggested.flatMap(({ waits }) => waits.filter(({ reached }) => !reached).map(({ from }) => from)));
+    const adds = ({ task, group }: Shown) => group !== "done" && (!beside.has(task.id) || task.waits.length > 0);
     const byProject = Map.groupBy(shown, ({ task }) => task.projectId);
     return projects.flatMap((project) => {
       const its = Map.groupBy(byProject.get(project.id) ?? [], ({ task }) => initiatives.find(({ id }) => id === task.initiativeId)?.id);
-      return [...initiatives.filter((one) => one.projectId === project.id), undefined].map((one): Area => ({ key: `${project.id} ${one?.id}`, one, project, shown: its.get(one?.id) ?? [] }));
-    }).filter((area) => area.shown.length > 0);
-  }, [shown, initiatives, projects]);
-  return <div className="grid grid-cols-[minmax(0,1fr)] gap-4">{areas.map((area) => <AreaOf key={area.key} area={area} tasks={tasks} initiatives={initiatives} many={many} alone={alone} />)}</div>;
+      const fresh = Map.groupBy(suggested, ({ initiativeId }) => initiatives.find(({ id }) => id === initiativeId)?.id);
+      return [...initiatives.filter((one) => one.projectId === project.id), undefined].map((one): Area => ({ key: `${project.id} ${one?.id}`, one, project, shown: its.get(one?.id) ?? [], fresh: fresh.get(one?.id) ?? NOTHING_NEW }));
+      // With suggestions the picture is about them, so an area without one is there only for what stands nowhere else.
+    }).filter(({ shown, fresh }) => (suggested.length ? fresh.length > 0 || shown.some(adds) : shown.length > 0));
+  }, [shown, initiatives, projects, suggested]);
+  return <div className="grid grid-cols-[minmax(0,1fr)] gap-4">{areas.map((area) => <AreaOf key={area.key} area={area} tasks={tasks} initiatives={initiatives} many={many} alone={alone} suggested={suggested} />)}</div>;
 }
 
-function AreaOf({ area: { one, project, shown }, tasks, initiatives, many, alone }: { area: Area; tasks: TaskSummary[]; initiatives: InitiativeSummary[]; many: boolean; alone: boolean }) {
+function AreaOf({ area: { one, project, shown, fresh }, tasks, initiatives, many, alone, suggested }: { area: Area; tasks: TaskSummary[]; initiatives: InitiativeSummary[]; many: boolean; alone: boolean; suggested: Suggestion[] }) {
   const id = useId();
   const cards = useMemo(() => new Map(shown.map((one) => [one.task.id, one])), [shown]);
   const others = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
+  const news = useMemo(() => new Map(suggested.map((it) => [it.id, it])), [suggested]);
   const { parts, loose, past } = useMemo(() => {
     const open = shown.filter(({ group }) => group !== "done").map(({ task }) => task);
     const isOver = (id: string) => cards.get(id)?.group === "done";
     // Of what is done, only that stays which something open waited for. The rest is a number.
-    const ties = open.flatMap(linesTo);
+    const ties = [...open.flatMap(linesTo), ...fresh.flatMap((it) => linesOf(it, news))];
     const near = new Set(ties.filter(({ from }) => isOver(from) && cards.get(from)!.state !== "dropped").map(({ from }) => from));
-    const drawn = [...open, ...shown.filter(({ task }) => near.has(task.id)).map(({ task }) => task)];
-    const lines = [...ties, ...drawn.filter(({ id }) => near.has(id)).flatMap(linesTo).filter(({ from }) => near.has(from))];
+    const old = shown.filter(({ task }) => near.has(task.id)).map(({ task }) => task);
+    const drawn = [...open, ...old, ...fresh].map(({ id }) => id);
+    const lines = [...ties, ...old.flatMap(linesTo).filter(({ from }) => near.has(from))];
     // What is missing in another area stands here too, or nobody would see why something waits.
-    const far = new Set(lines.filter(({ from, over }) => !over && !cards.has(from) && others.has(from)).map(({ from }) => from));
-    return { ...draw([...far, ...drawn.map((task) => task.id)], lines, SIZES), past: shown.filter(({ task, group }) => group === "done" && !near.has(task.id)) };
-  }, [shown, cards, others]);
+    const far = new Set(lines.filter(({ from, over }) => !over && !cards.has(from) && !fresh.some(({ id }) => id === from) && (others.has(from) || news.has(from))).map(({ from }) => from));
+    return { ...draw([...far, ...drawn], lines, SIZES), past: shown.filter(({ task, group }) => group === "done" && !near.has(task.id)) };
+  }, [shown, fresh, cards, others, news]);
   const card = (at: string) => {
-    const its = cards.get(at);
+    const [its, it] = [cards.get(at), news.get(at)];
+    if (it) return <Suggested key={at} it={it} all={news} tasks={others} here={fresh.includes(it) ? undefined : initiatives.find(({ id }) => id === it.initiativeId)?.name ?? "Without an initiative"} />;
     return its ? <Card key={at} one={its} tasks={others} /> : <Elsewhere key={at} task={others.get(at)!} here={project} initiatives={initiatives} />;
   };
   const inProject = many && <span className="font-normal text-muted-foreground"> <ProjectName of={project} /></span>;
@@ -87,7 +135,7 @@ function AreaOf({ area: { one, project, shown }, tasks, initiatives, many, alone
     </ul>
   );
   // Nothing in it is to come, so all of it is one line.
-  if (past.length === shown.length) return (
+  if (past.length === shown.length && !fresh.length) return (
     <section aria-labelledby={id} className="rounded-lg bg-muted/70 px-4 py-1.5">
       <details>
         <Summary className="font-normal text-muted-foreground"><h2 id={id} className={alone ? "sr-only" : "inline text-base font-semibold tracking-normal"}>{one ? <Inert text={one.name} /> : "Without an initiative"}{inProject}</h2> {overWords(past)}</Summary>
@@ -118,7 +166,7 @@ function Part({ part: { columns, lines, width, height }, card }: { part: Placed<
   return (
     <div className="relative w-max">
       <svg width={rem(width)} height={rem(height)} viewBox={`0 0 ${width} ${height}`} aria-hidden="true" className="pointer-events-none absolute top-0 left-0 fill-none stroke-input stroke-[1.3]">
-        {lines.map(({ tie, path }) => <path key={`${tie.from} ${tie.to}`} d={`${path}m-5-4 5 4-5 4`} data-tie={tie.over ? "over" : tie.until ?? "done"} className={tie.over ? "opacity-40" : tie.until ? "stroke-[1.6]" : "opacity-75"} strokeDasharray={tie.over || !tie.until ? undefined : tie.until === "merge" ? "7 4" : "1.5 4"} strokeLinecap="round" />)}
+        {lines.map(({ tie, path }) => <path key={`${tie.from} ${tie.to}`} d={`${path}m-5-4 5 4-5 4`} data-tie={tie.over ? "over" : tie.until ?? "done"} className={tie.over || tie.faint ? "opacity-40" : tie.until ? "stroke-[1.6]" : "opacity-75"} strokeDasharray={tie.over || !tie.until ? undefined : tie.until === "merge" ? "7 4" : "1.5 4"} strokeLinecap="round" />)}
         {/* Its own edge in the color of what is behind keeps a word readable on its line. */}
         {lines.map(({ tie, x, y }) => tie.until && <text key={`${tie.from} ${tie.to}`} x={x - 2} y={y - 6} textAnchor="middle" className="fill-muted-foreground stroke-muted stroke-[4] text-[11px] font-medium [paint-order:stroke]">{tie.until}</text>)}
       </svg>
@@ -163,13 +211,24 @@ function Card({ one, tasks }: { one: Shown; tasks: Map<string, TaskSummary> }) {
   );
 }
 
+/** A task that the Lead suggests. `here` is its initiative, where that is not the one around it. */
+function Suggested({ it, all, tasks, here }: { it: Suggestion; all: Map<string, Suggestion>; tasks: Map<string, TaskSummary>; here: string | undefined }) {
+  const waits = [...new Set(it.waits.filter(({ reached }) => !reached).map(({ from }) => (all.get(from) ?? tasks.get(from))?.title).filter((title) => title !== undefined))];
+  return (
+    <div role="listitem" data-suggested={it.left ? "left" : ""} className={cn(CARD, "border-dashed", it.left ? "border-input bg-muted" : "border-primary bg-accent hover:border-foreground")}>
+      <button type="button" onClick={it.look} className={cn(COVERS, TITLE, "cursor-pointer text-left", it.left && "font-medium text-muted-foreground")}><Inert text={it.title} /></button>
+      <p className="truncate text-xs text-muted-foreground [&_*]:whitespace-nowrap">{it.left ? "Left out" : "Suggested"}{here !== undefined && <>, <Inert text={here} /></>}<span className="sr-only">.{waits.length > 0 && <Inert text={` Waiting for ${list(waits.map((title) => `“${title}”`))}.`} />}</span></p>
+    </div>
+  );
+}
+
 /** A task of another area for which something here waits. */
 function Elsewhere({ task, here, initiatives }: { task: TaskSummary; here: Project; initiatives: InitiativeSummary[] }) {
   const its = initiatives.find(({ id }) => id === task.initiativeId);
   return (
     <div role="listitem" className={cn(CARD, "border-dashed border-input hover:border-foreground")}>
       <a href={href(["tasks", task.id])} data-task={task.id} className={cn(COVERS, TITLE, "font-medium")}><Inert text={task.title} /></a>
-      <p className="truncate text-xs text-muted-foreground">{its ? <Inert text={its.name} /> : task.projectId === here.id ? "Without an initiative" : "In another project"}</p>
+      <p className="truncate text-xs text-muted-foreground [&_*]:whitespace-nowrap">{its ? <Inert text={its.name} /> : task.projectId === here.id ? "Without an initiative" : "In another project"}</p>
     </div>
   );
 }

@@ -5,6 +5,9 @@ import { artifactPanel } from "../ui/tabs.ts";
 
 const KINDS: readonly string[] = ["task", "question", "result", "artifact"] satisfies AboutKind[];
 
+/** The field of the Lead's panel. */
+export const TO_LEAD = "to-lead";
+
 /** A thing in a task. The task itself has no `id`. */
 export type Thing = Omit<About, "says">;
 

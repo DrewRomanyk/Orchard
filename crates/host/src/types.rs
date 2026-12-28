@@ -638,6 +638,9 @@ sent! {
         /// The checks that fit to what stands at the top of the folder. Orchard only read that, so
         /// they count from when the owner takes them.
         checks: Vec<CheckCommand>,
+        /// The names of its branches to choose from, without Orchard's own. At most 1000, and none if
+        /// they cannot be told. So one that is missing here can exist all the same.
+        branches: Vec<String>,
         ;
         /// How a result can be tried there, found the same way.
         how_to_try: HowToTry,
@@ -1084,6 +1087,17 @@ sent! {
         about: About,
         /// Only for the owner's: where they want what they ask for.
         initiative: WishedIn,
+        /// Only for the Lead's: which model it was.
+        ran: Ran,
+    }
+
+    /// Which model a run had. Both are absent if nobody knows.
+    struct Ran {
+        ;
+        /// What it was asked for.
+        asks: Asks,
+        /// As in `Run`.
+        models: Vec<Model>,
     }
 
     struct Fate {
@@ -1839,7 +1853,8 @@ sent! {
         message: i64,
     }
 
-    /// New tasks that the Lead proposes. The owner accepts all of them with one tap, or none.
+    /// New tasks that the Lead proposes. The owner accepts them with one tap, without those that they leave
+    /// out, or declines all.
     struct Proposal {
         number: i64,
         project_id: Id,
@@ -1893,7 +1908,7 @@ sent! {
         /// design. Once the list is accepted, what the owner let start, and absent for a line that asks
         /// them first.
         starts: ProposalStarts,
-        /// The task that it became.
+        /// The task that it became. Absent in an accepted list if the owner left it out.
         task_id: Id,
         /// The thread that the Lead made it of. The Host lets it name only one that it was given.
         came_from: CameFrom,
@@ -1908,6 +1923,8 @@ sent! {
         /// It holds nothing back any more, or the tap that accepts the list ends it. So a phase that waits
         /// for nothing else can start right after the tap.
         reached: bool,
+        /// What the other task has to reach.
+        until: Point,
         ;
         /// The other task if it exists already.
         on: Id,
@@ -2446,6 +2463,21 @@ sent! {
         /// All others that changed, without what changed in them.
         more: Vec<ChangedName>,
     }
+
+    /// What one more wait of the task would be about now.
+    struct CouldWait {
+        /// The step that the task is at. It and every step after it would wait.
+        step: StepKind,
+        /// The tasks that it cannot wait for from there until they are merged, or accepted if they
+        /// only read.
+        not: Vec<CannotWait>,
+        ;
+        /// The name of the phase, if `step` is one.
+        phase: String,
+    }
+
+    /// `why` is Orchard's sentence, such as that both would wait for ever.
+    struct CannotWait { task_id: Id, why: String, }
 
     /// What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell.
     struct WouldBring {
@@ -3665,10 +3697,13 @@ received! {
     /// A thread as far as the page showed it.
     struct UpTo { thread_id: Id, newest: i64, }
 
-    /// All tasks of the list on screen, or nothing.
+    /// All tasks of the list on screen but those that the owner leaves out, or nothing.
     struct AcceptProposal {
         request_id: RequestId,
         proposal: i64,
+        /// The `ProposalLine.key` of each line that becomes no task. Refused if another line waits for one,
+        /// or if none is left. Absent if the owner takes all of them.
+        leaves: Option<Vec<String>>,
         /// Both from `Proposal`. If one is another one now, the tap is outdated.
         base: String,
         flags: Vec<AwaitedFlag>,

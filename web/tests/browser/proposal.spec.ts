@@ -39,7 +39,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page.getByRole("group", { name: "The Lead, with Codex" })).toContainText("take a month of work out of Orchard");
     await audit(page);
 
-    // What the tap approves is open. A draft is one tap away.
+    // The brief of what the tap approves is open. That of a draft is one tap away.
     const [format, kept, button] = [line(page, "Write a month as CSV"), line(page, "Name the kept edits in the export"), line(page, "Export button")];
     await expect(format).toContainText("A month becomes one CSV file.");
     await expect(chosen(format)).toHaveAccessibleName("Who starts “Write a month as CSV”: Codex chooses the model");
@@ -48,15 +48,15 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.keyboard.press("Escape");
     await expect(chosen(kept)).toHaveAccessibleName("Who starts “Name the kept edits in the export”: Codex chooses the model");
     await expect(button).toContainText("Build waits until “Write a month as CSV” is merged.");
-    // Only a task that waits says so.
-    await expect(format).not.toContainText("For no other task");
     await expect(button.getByRole("link", { name: "Open task" })).toHaveAttribute("href", "#/tasks/t-late");
     await expect(button).toContainText("High priority");
     await expect(format).not.toContainText("priority");
     await expect(button).not.toContainText("Starts with");
-    for (const one of [format, kept, button]) for (const words of ["Pack:", "may change files", "Ships behind", "Why:"]) await expect(one).not.toContainText(words);
+    for (const one of [format, kept, button]) for (const words of ["Pack", "may change files", "Ships behind", "Why:"]) await expect(one).not.toContainText(words);
     await expect(button).not.toContainText("where the button goes on a phone");
-    await button.getByText("The draft of its design").click();
+    await expect(button).toContainText("Nothing of it starts. Its design stays a draft, and you approve that later.");
+    await button.getByText("Whole brief", { exact: true }).click();
+    await expect(button).toContainText("The draft of its design");
     await expect(button).toContainText("where the button goes on a phone");
 
     // What the tap means, in a few words. The rest is one tap away, and the page explains no rules.
@@ -72,9 +72,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(decide(page).getByRole("listitem").filter({ hasText: "right after" })).toHaveText(["Write a month as CSV", "Name the kept edits in the export"].map((name) => `“${name}”: Build starts right after your tap. Review starts once the phase before is accepted.`));
     await expect(decide(page)).toContainText("Changes files" + "Build of “Write a month as CSV” and Build of “Name the kept edits in the export”");
     for (const one of [format, kept, button]) await details(one);
-    await expect(format).toContainText("Build and review. Pack: engineering");
+    await expect(format).toContainText("Build and reviewWaits forNo other task");
+    await expect(format).toContainText("Packengineering");
     await expect(format).toContainText("Build may change filesReview reads only, changes no files");
-    await expect(format).toContainText("For no other task");
     await expect(format).not.toContainText("not Orchard’s own");
     await expect(kept.getByRole("link", { name: "Nothing is lost when a worker stops" })).toHaveAttribute("href", "#/initiatives/i-handoff");
     await expect(button).toContainText("Why: “It calls the code that writes the file.”");
@@ -160,10 +160,10 @@ test("each line says when it starts, and the tap holds if somebody else signed i
   delete codex.runsAs;
   await orchard.open(AT);
   await expect(line(page, "Export button")).toContainText(/Only Review starts by itself, with.*Codex chooses the model/);
-  // What is over holds nothing back, so only the details still have it.
-  await expect(line(page, "Write a month as CSV")).not.toContainText("That is so already.");
-  await details(line(page, "Write a month as CSV"));
+  // What is over holds nothing back, so only the brief still has it.
   await expect(line(page, "Write a month as CSV")).toContainText("That is so already.");
+  await line(page, "Write a month as CSV").getByText("Whole brief", { exact: true }).click();
+  await expect(line(page, "Write a month as CSV")).not.toContainText("That is so already.");
   await details(decide(page));
   const when = decide(page).getByRole("definition").getByRole("listitem").filter({ hasText: /^“/ });
   await expect(when).toHaveText([
@@ -434,7 +434,7 @@ test("a tap rests on the flag and the branch that are on screen", async ({ page,
   const [, , button] = mock.proposes().tasks;
   const list = mock.proposes({ tasks: [{ ...button!, waits: button!.waits.slice(1) }], flags: [{ taskId: "t-late", flag: "late-saves" }] });
   await orchard.open(AT);
-  await details(line(page, "Export button"));
+  await line(page, "Export button").getByText("Whole brief", { exact: true }).click();
   await expect(line(page, "Export button")).toContainText("Its flag is late-saves.");
   list.flags = [{ taskId: "t-late" }];
   mock.project("prj-orchard").base = "main";

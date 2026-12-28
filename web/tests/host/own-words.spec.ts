@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { dock, takes } from "../browser/orchard.ts";
 import { expect, test, toApprove } from "./orchard.ts";
 
@@ -55,4 +55,26 @@ test("a note is not on its way any more once the worker has it, also while that 
   await expect(page.getByText("The first command was pwd.")).toBeVisible();
   await expect(main.getByText("On its way to the worker")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Stop", exact: true }), "it still works").toBeVisible();
+});
+
+test("a note that waits stands right above the field, below what the worker said before", async ({ page, orchard }) => {
+  test.setTimeout(180_000);
+  await toApprove(page, orchard, ["call get_brief {}\nsay I look around first.\nhang\n"]);
+  await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
+  await page.getByRole("link", { name: /Thread$/ }).first().click();
+  const said = page.getByText("I look around first.");
+  await expect(said).toBeVisible();
+  const field = page.getByRole("textbox", { name: "Tell the worker something" });
+  await field.fill("Leave the tests alone");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const note = mine(page, "Leave the tests alone");
+  await expect(note).toContainText("Waits in line");
+  const top = async (one: Locator) => (await one.boundingBox())!.y;
+  for (const again of [false, true]) {
+    if (again) await page.reload();
+    await expect(note).toBeVisible();
+    await expect(said).toBeVisible();
+    expect(await top(note), "below what was said before").toBeGreaterThan(await top(said));
+    expect(await top(note)).toBeLessThan(await top(field));
+  }
 });

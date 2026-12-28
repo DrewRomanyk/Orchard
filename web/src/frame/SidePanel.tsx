@@ -2,9 +2,9 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { Button } from "../components/button.tsx";
 import { Close, Narrow, Widen } from "../components/icons.tsx";
 import { Tabs, TabsContent } from "../components/tabs.tsx";
-import { instead, isField, onTab, onTop, title } from "../ui/focus.ts";
+import { arrive, closed, instead, isField, onTab, onTop, title } from "../ui/focus.ts";
 import { Title } from "../ui/parts.tsx";
-import { closePanel, fillWithPanel, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
+import { closePanel, fillWithPanel, openerOf, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { useWide } from "../ui/use.ts";
 import { TabStrip, type OpenTabs } from "./Tabs.tsx";
@@ -58,6 +58,15 @@ export function PanelLink({ panel, open, onClick, ...props }: Omit<ComponentProp
       openPanel(panel);
     }} />
   );
+}
+
+/** From a menu. On a phone the panel hides the page, and a menu of a hidden page never finishes closing. So the panel comes after it, and the focus can go back to the button. */
+export function afterMenu(panel: string): void {
+  const at = location.hash;
+  void closed().then(() => {
+    if (location.hash !== at) return;
+    openPanel(panel);
+  });
 }
 
 /** Whether the Lead of this project is open beside the page, whatever it is asked about. Its field is the only one then. */
@@ -127,6 +136,10 @@ function useEscape(box?: RefObject<HTMLElement | null>, full = false): void {
   }, [box, full]);
 }
 
+let elsewhere = false;
+/** Right before a panel closes: what it did says itself where the focus goes, and that is not its button. */
+export const goesElsewhere = (): void => { elsewhere = true; };
+
 /** The focus goes into a panel that the owner opens on a page, and back to where it was. A page that brings one along keeps it. */
 export function usePanelFocus(open: Panel | undefined, page: string, room: boolean): void {
   const { at: panel, link: address } = open ?? {};
@@ -136,9 +149,21 @@ export function usePanelFocus(open: Panel | undefined, page: string, room: boole
   useLayoutEffect(() => {
     const was = last.current;
     last.current = { panel, address, page, room };
-    if (was.panel === panel || was.page !== page || !was.room || !room) return;
+    if (was.panel === panel || was.page !== page) return;
+    const leads = elsewhere;
+    elsewhere = false;
+    if (!was.room || !room) {
+      // The page was away meanwhile, and its title takes the focus as it comes back. What has a name of its own gets it again after that.
+      if (panel !== undefined && was.panel === undefined) opener.current = { was: openerOf(address), at: hash };
+      else if (panel === undefined && !room && !leads && opener.current?.was?.id) {
+        // A page that comes back can take it for its own field, and on a phone that brings the keyboard.
+        const { id } = opener.current.was;
+        void closed().then(() => arrive(document.getElementById(id), {}));
+      }
+      return;
+    }
     if (panel !== undefined) {
-      if (was.panel === undefined) opener.current = { was: document.activeElement, at: hash };
+      if (was.panel === undefined) opener.current = { was: openerOf(address), at: hash };
       if (onTab()) return;
       document.querySelector<HTMLElement>("[data-panel]")?.focus({ preventScroll: true });
       return;
@@ -151,7 +176,9 @@ export function usePanelFocus(open: Panel | undefined, page: string, room: boole
     // After the page loaded again nobody knows what opened it, but what leads to it is there.
     const at = from?.at ?? withPanel(hash, was.address);
     const link = [...document.querySelectorAll<HTMLElement>("a[href]")].find((one) => one.getAttribute("href") === at);
-    const back = from?.was !== document.body && from?.was?.isConnected ? from.was as HTMLElement : link ?? instead();
+    // What stands beside a task made room for the panel, and is drawn anew.
+    const again = from?.was?.id ? document.getElementById(from.was.id) : null;
+    const back = from?.was !== document.body && from?.was?.isConnected ? from.was as HTMLElement : again ?? link ?? instead();
     back?.focus({ preventScroll: true });
   }, [panel, address, page, room, hash]);
 }

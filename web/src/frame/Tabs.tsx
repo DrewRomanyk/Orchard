@@ -31,7 +31,7 @@ export interface OpenTabs {
 }
 
 /** One tab for each thing that is open, as in a browser. */
-export function TabStrip({ tabs: { all, at, close }, className }: { tabs: OpenTabs; className?: string }) {
+export function TabStrip({ tabs: { all, at, close }, className = "" }: { tabs: OpenTabs; className?: string }) {
   const list = useRef<HTMLDivElement>(null);
   const inSight = (key: string) => {
     const row = list.current!;

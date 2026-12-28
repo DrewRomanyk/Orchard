@@ -9,7 +9,7 @@ import { Segmented } from "../components/segmented.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Fields } from "../ui/form.tsx";
-import { Act, Field, Summary, ToCopy, Unsure, Wait, When } from "../ui/parts.tsx";
+import { Act, Create, Field, Summary, ToCopy, Unsure, Wait, When } from "../ui/parts.tsx";
 import { NEEDS_YOU } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
@@ -85,15 +85,16 @@ function Connect({ connected }: { connected: (id: string, kind: ToolKind) => voi
         Shares names, titles, questions and summaries from every project with your model provider.
       </p>
       {unsure && <Unsure at={paths.readers} what="connection" where="the list below" />}
-      <Act
-        look="go"
+      <Create<object, AllowReader>
+        at={paths.readers}
         change={change}
         shown={useNothingShown()}
         off={off}
-        onAct={() => {
+        make={() => ({ name: clean })}
+        send={(body) => {
           const kind = draft.kind;
-          void change.send<Reader[], AllowReader>(paths.readers, { name: clean }, {
-            say: `${clean} may read now.`,
+          void change.send<Reader[], AllowReader>(paths.readers, body, {
+            say: `${body.name} may read now.`,
             sent: DRAFT,
             shows: paths.read.readers,
             done: (all) => connected(all.at(-1)!.id, kind),
@@ -102,7 +103,7 @@ function Connect({ connected }: { connected: (id: string, kind: ToolKind) => voi
         }}
       >
         Allow reading
-      </Act>
+      </Create>
     </section>
   );
 }

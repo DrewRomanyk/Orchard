@@ -5,7 +5,8 @@ import * as paths from "../api/paths.ts";
 import type { ActsThen as WillAct, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, How, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
+import { DialogFooter, DialogHeader } from "../components/dialog.tsx";
+import { Question as OnButton, QuestionText, QuestionTitle } from "../components/question.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { Again, Build, Chart, Deployed, MoreHorizontal, Outside, Page, PullRequest, Switch, Talk, Thing, Ticket } from "../components/icons.tsx";
 import { PanelTitle } from "../frame/SidePanel.tsx";
@@ -15,7 +16,7 @@ import { actionColor, outcomeSaid, requestSaid } from "../ui/asked.ts";
 import { Holds } from "../ui/holds.ts";
 import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid, whatItIs } from "../ui/kinds.ts";
 import { Act, Facts, More, Place, Quote, Summary, Wait, When } from "../ui/parts.tsx";
-import { go, href } from "../ui/route.ts";
+import { go, href, openPanel } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { artifactPanel, readOf } from "../ui/tabs.ts";
 import { useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "../ui/use.ts";
@@ -31,8 +32,7 @@ import { ContainsIt } from "./Contains.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
-import { Reopen } from "./Reopen.tsx";
-import { Window } from "./TaskBar.tsx";
+import { reopenPanel } from "./OnTask.tsx";
 import { Wrong } from "./Wrong.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
 
@@ -92,7 +92,6 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
   const [choosing, choose] = useState<KindAction>();
   const [came, setCame] = useState<Came>();
   const [unlinking, setUnlinking] = useState(false);
-  const [reopening, setReopening] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -287,11 +286,10 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
         {reopens && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
             <p className="min-w-0 flex-1 text-sm text-muted-foreground">Opens <Inert text={reopens.name} /> again, so an agent can work on it.</p>
-            <Button variant="outline" onClick={() => setReopening(true)}>Ask for changes</Button>
+            <Button variant="outline" id={`changes-to-${artifact.id}`} onClick={() => openPanel(reopenPanel(task, reopens))}>Ask for changes</Button>
           </div>
         )}
       </section>
-      {reopens?.result && <Window title={`Reopen ${reopens.name}?`} open={reopening} close={() => setReopening(false)}>{() => <Reopen phase={reopens} task={task} resultId={reopens.result!.id} />}</Window>}
 
       {/* What waits for the owner right below the overview, with at most one filled button on the screen. */}
       {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} id={artifact.kindId} />}
@@ -471,16 +469,14 @@ function KindRests({ kind, name, id }: { kind: Kind | undefined; name: string; i
 /** Every address outside is a stranger's. The owner reads the whole of it and opens it themselves. */
 function OpenLink({ url, close }: { url: string | undefined; close: () => void }) {
   return (
-    <Dialog open={url !== undefined} onOpenChange={(open) => { if (!open) close(); }}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Open this outside of Orchard?</DialogTitle>
-          <DialogDescription render={<p />}>It opens in a new tab.</DialogDescription>
-        </DialogHeader>
-        <p className="rounded-md bg-muted px-3 py-2.5 font-mono text-sm wrap-anywhere"><Inert text={url ?? ""} /></p>
-        {url !== undefined && /^https?:\/\//.test(url) && <DialogFooter><a href={url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants(), "no-underline")} onClick={() => setTimeout(close)}>Open</a></DialogFooter>}
-      </DialogContent>
-    </Dialog>
+    <OnButton open={url !== undefined} close={close} className="w-112">
+      <DialogHeader>
+        <QuestionTitle>Open this outside of Orchard?</QuestionTitle>
+        <QuestionText render={<p />}>It opens in a new tab.</QuestionText>
+      </DialogHeader>
+      <p className="rounded-md bg-muted px-3 py-2.5 font-mono text-sm wrap-anywhere"><Inert text={url ?? ""} /></p>
+      {url !== undefined && /^https?:\/\//.test(url) && <DialogFooter><a href={url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants(), "no-underline")} onClick={() => setTimeout(close)}>Open</a></DialogFooter>}
+    </OnButton>
   );
 }
 

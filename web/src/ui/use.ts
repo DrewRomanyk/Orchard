@@ -15,7 +15,7 @@ export interface Voice {
 export const VoiceContext = createContext<Voice>({ say: () => {}, troubles: new Troubles() });
 
 /** Told of each change from inside that has happened, as a window is that closes then. */
-export const DoneContext = createContext<(() => void) | undefined>(undefined);
+export const DoneContext = createContext<((how: "done" | "goes_on" | "unknown") => void) | undefined>(undefined);
 
 export function useHost(): Host {
   const host = useContext(HostContext);
@@ -225,11 +225,12 @@ export function useChange(near = FRAME, keep = false): Change {
       say(typeof then.say === "string" ? then.say : then.say(outcome.value));
       if (then.sent !== undefined) host.dropDraft(then.sent, draft);
       then.done?.(outcome.value);
-      told?.();
+      told?.(then.focus === undefined ? "done" : "goes_on");
       if (stayed) then.next?.(outcome.value);
       if (stayed && then.focus && !writesElsewhere(had)) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
     }
     if (outcome.kind === "refused") then.refused?.();
+    if (outcome.kind === "unknown") told?.("unknown");
     const text = outcome.kind === "refused" ? outcome.refusal.message
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +
         "Doing the same thing again here is safe and will not happen twice."
@@ -243,6 +244,16 @@ export function useChange(near = FRAME, keep = false): Change {
 export function useUnsure(at: string): boolean {
   const host = useHost();
   const snapshot = () => host.isUnsure(at) && !host.isBusy(at);
+  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+}
+
+/**
+ * What a form sent, as long as nobody knows what became of it, also while it goes out again. Whatever the form reads can change
+ * meanwhile, so only this may be sent and shown. `Create` sends it.
+ */
+export function useSent<B extends Command>(at: string): Omit<B, "requestId"> | undefined {
+  const host = useHost();
+  const snapshot = () => host.sentTo(at) as Omit<B, "requestId"> | undefined;
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 

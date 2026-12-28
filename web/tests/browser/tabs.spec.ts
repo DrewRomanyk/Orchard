@@ -231,3 +231,42 @@ test("on a phone the panel with its tabs has the place of the page, and one goes
   await (await sidebar(page)).getByRole("link", { name: "Settings" }).click();
   await expect(strip(page)).toHaveCount(0);
 });
+
+test("what is done closes its own tab, and leads back to the one it was opened from", async ({ page, orchard }) => {
+  test.skip(phone(), "There the panel has the place of the menu.");
+  await orchard.open(`${PAYS}?panel=${FLAG}`);
+  await expect(tabs(page)).toHaveText(["Flag"]);
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Stop Review…" }));
+  await expect(tabs(page)).toHaveText(["Flag", "Stop"]);
+  await expect(seen(page)).toHaveAccessibleName("Stop Review");
+  await audit(page);
+  await page.getByRole("tabpanel").getByRole("button", { name: "Keep working" }).click();
+  await expect(tabs(page)).toHaveText(["Flag"]);
+  expect(at(page)).toBe(FLAG);
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("beside an open panel the buttons at the foot keep one line, and the project comes before what is next", async ({ page, orchard }) => {
+  test.skip(phone(), "There is no room beside a page.");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  orchard.mock.project("prj-orchard").name = "ridgeline-web-and-doors";
+  const lines = () => page.locator("#dock button").evaluateAll((all) => all.filter((one) => one.checkVisibility() && one.textContent).map((one) => {
+    const range = document.createRange();
+    range.selectNodeContents(one);
+    const tops = [...range.getClientRects()].map(({ top, height }) => top + height / 2).sort((a, b) => a - b);
+    return { says: one.textContent, lines: tops.filter((y, i) => i === 0 || y - tops[i - 1]! > 8).length, cut: one.scrollWidth > one.clientWidth };
+  }));
+  for (const task of ["t-guide", "t-replay", "t-late", "t-index"]) {
+    await orchard.open(`tasks/${task}?panel=${LEAD}`);
+    await expect(seen(page)).toHaveText("Lead");
+    await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
+    for (const { says, lines: many, cut } of await lines()) expect({ says, many, cut }).toEqual({ says, many: 1, cut: false });
+    // The words beside them have their own line then.
+    if (task === "t-guide") await expect(page.locator("#dock button").filter({ hasText: /^Approve/ })).toBeVisible();
+  }
+  const way = page.getByRole("navigation", { name: "Where you are" });
+  await expect(way.getByRole("link", { name: /^Next: \d+ more need/ })).toHaveText("Next", { useInnerText: true });
+  const project = way.getByRole("link", { name: "ridgeline-web-and-doors" });
+  expect(await project.evaluate((one) => [one, ...one.querySelectorAll("*")].every((part) => part.scrollWidth <= part.clientWidth + 1 || getComputedStyle(part).display === "inline"))).toBe(true);
+});

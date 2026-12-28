@@ -316,6 +316,53 @@ fn a_list_starts_what_its_tap_approved_or_waits_until_it_is_ready() {
     orchard.stop();
 }
 
+/// The owner leaves one task out. It is never created, the others are as with the whole list, and the
+/// Lead hears which one it was.
+#[test]
+fn what_the_owner_leaves_out_is_no_task_and_the_lead_hears_it() {
+    let place = Place::new();
+    let (orchard, project, lead) = with_a_lead(&place);
+    let at = |rest: &str| format!("/api/projects/{project}/{rest}");
+    let agent = json!({ "accountId": STAND_IN });
+    orchard.tap(&at("agent"), &json!({ "agent": agent }));
+    let list = a_list(&orchard, &place, &lead, &project);
+    assert_eq!(list["tasks"][1]["waits"][0]["until"], "design_approved");
+    let accept = at("proposals/accept");
+    let without = |leaves: Value, starts: &[&str]| {
+        let mut body = accept_and_start(&orchard, &list, starts, &agent);
+        body["leaves"] = leaves;
+        body
+    };
+    let left = "A task that you leave out cannot start.";
+    let waits = "“held” waits for “draft”, which you leave out. Leave out both, or neither.";
+    let every = "Every task of the list is left out. Take one back, or decline the list.";
+    let unknown = "This list has no such task, so it cannot be left out.";
+    for (leaves, starts, why) in [
+        (json!(["held"]), &["held"][..], left),
+        (json!(["draft"]), &["free"], waits),
+        (json!(["free", "held", "draft"]), &[], every),
+        (json!(["else"]), &["free"], unknown),
+    ] {
+        let (_, said) = orchard.refused(&accept, &without(leaves, starts));
+        assert!(said.ends_with(why), "{said}");
+    }
+    assert_eq!(orchard.get(&at("proposals"))[0]["state"], "open");
+
+    let done = orchard.tap(&accept, &without(json!(["held"]), &["free"]));
+    let lines = done[0]["tasks"].as_array().unwrap();
+    assert_eq!(lines.len(), 3, "the owner still sees what they left out");
+    let became = Vec::from_iter(lines.iter().map(|line| line["taskId"].is_string()));
+    assert_eq!(became, [true, false, true]);
+    assert_eq!(lines[1]["starts"], Value::Null);
+    let free = text(&lines[0]["taskId"]);
+    orchard.until_status(free, "Implement", "result");
+    let titles = place.rows("SELECT title FROM tasks ORDER BY title");
+    assert_eq!(titles, ["draft", "free"]);
+    let plan = call(&place, &lead, "read_plan", &json!({})).unwrap();
+    assert_eq!(plan["lists"][0]["leftOut"], json!(["held"]), "{plan:#}");
+    orchard.stop();
+}
+
 /// What a list lets start is an approval as any other. It counts in the pause that was on screen, and
 /// ends when the owner takes back what its account may spend.
 #[test]

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, CheckState, InboxItem, Phase, Task } from "../api/types.ts";
 import { Bolt, Changed, Check, List, Page, SidePanel, Thing, ToTask } from "../components/icons.tsx";
@@ -9,20 +9,21 @@ import { useWork, type Work } from "../frame/Sidebar.tsx";
 import { ToolSign } from "../talk/ToolSign.tsx";
 import { thingWord, whatItIs } from "../ui/kinds.ts";
 import { sharing, tabWith, threadName } from "../ui/phases.ts";
-import { closeInto, closePanel, toTab, type Place } from "../ui/route.ts";
+import { closeInto, closePanel, hasLeft, leavesWithStep, toTab, type Place } from "../ui/route.ts";
 import { useTabs } from "../ui/settings.ts";
 import { neighbour, numberOf, readOf, scopeOf, withTab } from "../ui/tabs.ts";
 import { useReads } from "../ui/use.ts";
 import { checkWord, isRunning } from "../ui/words.ts";
 import { KindIcon } from "./Artifact.tsx";
 import { useAccounts } from "./Limit.tsx";
+import { DOES } from "./OnTask.tsx";
 import { checksFor, CheckSign } from "./Shown.tsx";
 
 // What is open at the right, as tabs with a short name, a sign of what it is and how it stands. To open or to close one decides
 // nothing and starts nothing.
 
 /** The kinds of panels that are about a task, whose ID stands first in their address. */
-const OF_TASK = ["talk", "changes", "checks", "task", "phase", "artifact", "design"];
+const OF_TASK = ["talk", "changes", "checks", "task", "phase", "artifact", "design", "do"];
 
 /** What is open beside this page. `link` is the one that is seen, and `known` says whether an address that was kept still opens something. */
 export function useOpenTabs({ path }: Place, link: string | undefined, known: (at: string) => boolean): OpenTabs | undefined {
@@ -35,11 +36,9 @@ export function useOpenTabs({ path }: Place, link: string | undefined, known: (a
   const taskOf = (id: string) => tasks[ids.indexOf(id)]?.value;
   const keyOf = (at: string) => tabWith(at, taskOf);
   const [work, accounts] = [useWork(), useAccounts().value];
-  // It goes only with the step that shows another one, or the row would jump in between.
-  const closed = useRef<string>(undefined);
   useLayoutEffect(() => {
-    const rest = open.filter((at) => keyOf(at) !== closed.current);
-    closed.current = undefined;
+    const closed = hasLeft();
+    const rest = open.filter((at) => keyOf(at) !== closed);
     keep(link === undefined ? rest : withTab(rest, link, keyOf));
   }, [scope, link]);
   if (link === undefined) return undefined;
@@ -51,7 +50,7 @@ export function useOpenTabs({ path }: Place, link: string | undefined, known: (a
     show: (key) => { const one = all.find((tab) => tab.key === key); if (one && key !== at) toTab(one.link); },
     close: (key) => {
       if (key !== at) return keep(open.filter((one) => keyOf(one) !== key));
-      closed.current = key;
+      leavesWithStep(key);
       const next = all.find((tab) => tab.key === neighbour(keys, key));
       return next ? closeInto(next.link) : closePanel();
     },
@@ -111,6 +110,16 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
     }
     case "task": return { name: "Task", more: task?.title, whole: `About this task${whose}`, icon: plainIcon(SidePanel) };
     case "phase": return { name: "Decision", whole: `Decision${whose}`, icon: plainIcon(Check), ...(phase && needs(({ phaseId }) => phaseId === phase.id) && SIGNS.needs) };
+    case "do": {
+      const [, what = "", step] = of;
+      const name = Object.hasOwn(DOES, what) ? DOES[what]! : "Task";
+      const about = task?.phaseDetails.find(({ id }) => id === step)?.name;
+      return { name, more: about, whole: `${[name, about].filter(Boolean).join(" ")}${whose}`, icon: plainIcon(Bolt) };
+    }
+    case "log": {
+      const begins = work.threads?.find(({ id }) => id === of.join("."))?.begins;
+      return { name: "Log", more: begins, whole: `The log of its runs${begins ? `: ${begins}` : ""}`, icon: plainIcon(List) };
+    }
     case "turn": return { name: "New task", whole: "New task from this thread", icon: plainIcon(ToTask) };
     case "action": return { name: "Action", whole: "Action", icon: plainIcon(Bolt) };
     case "thread": {

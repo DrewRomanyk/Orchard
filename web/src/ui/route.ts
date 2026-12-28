@@ -227,13 +227,29 @@ export const opensElsewhere = (event: { metaKey: boolean; ctrlKey: boolean; shif
 /** Opens something in the panel at the right. Another tab is a step of its own, so that Back leads to the one before. The same tab only shows something else. */
 export function openPanel(panel: string, full = false): void {
   const beside = place.query.get(PANEL);
+  from = { panel, tapped: document.activeElement };
   go(withPanel(place.hash, panel, full), beside !== null && tabOf(beside) === tabOf(panel) ? { replace: true } : { opened: true });
 }
+let from: { panel: string; tapped: Element | null } | undefined;
+/** What had the focus when a tap opened this panel. What the panel draws at once can have taken it by the time that the page hears of it. */
+export const openerOf = (panel: string | undefined): Element | null => (from && from.panel === panel ? from.tapped : document.activeElement);
 /** Goes to a tab that is open. One that has the place of the page too gives it to the next one. */
 export const toTab = (panel: string): void => openPanel(panel, isFull(place));
-/** The same panel goes by another address, as after a tap in it. Nothing happens once it is another one, or gone. */
+
+let leaving: string | undefined;
+/** This tab is closed with the next step, and not before, or the row would jump in between. */
+export const leavesWithStep = (tab: string): void => { leaving = tab; };
+/** Asked once after each step. */
+export function hasLeft(): string | undefined {
+  const tab = leaving;
+  leaving = undefined;
+  return tab;
+}
+/** The same panel goes by another address, as after a tap in it, or it is done and another one takes its place. Nothing happens once it is another one, or gone. */
 export function swapPanel(from: string, to: string): void {
-  if (from !== to && place.query.get(PANEL) === from) go(withPanel(place.hash, to, isFull(place)), { replace: true });
+  if (from === to || place.query.get(PANEL) !== from) return;
+  if (tabOf(from) !== tabOf(to)) leavesWithStep(tabOf(from));
+  go(withPanel(place.hash, to, isFull(place)), { replace: true });
 }
 /** Gives the panel the place of the page, or takes it back. It is the same step, so Back closes the panel either way. */
 export const fillWithPanel = (full: boolean): void => go(withPanel(place.hash, place.query.get(PANEL) ?? undefined, full), { replace: true });
@@ -245,3 +261,13 @@ export function closePanel(): void {
 }
 /** After the tab that was seen is closed, this one is. If the owner came from there, that step is undone. */
 export const closeInto = (panel: string): void => back(withPanel(place.hash, panel, isFull(place)));
+/**
+ * For a panel that is done, also some time later. Nothing happens if another one is open by then. Its tab goes, and the owner is
+ * back where they opened it, which can be another tab. With `all` they go on with the page, so the whole panel closes.
+ */
+export function closeThis(panel: string, all = false): void {
+  if (place.query.get(PANEL) !== panel) return;
+  leavesWithStep(tabOf(panel));
+  if (!all && entry.opened && entry.from !== undefined && parse(entry.from).path.join("/") === place.path.join("/")) history.back();
+  else closePanel();
+}
