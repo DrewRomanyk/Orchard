@@ -172,6 +172,12 @@ pub enum State {
     },
 }
 
+impl State {
+    pub fn is_at_work(&self) -> bool {
+        matches!(self, Self::Working { .. } | Self::Waiting { .. })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "for", rename_all = "snake_case")]
 pub enum Wish {

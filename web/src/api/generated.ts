@@ -36,6 +36,13 @@ export type AcceptBy = {
   needs: Array<AcceptNeed>,
 };
 
+/** The owner looked for the agent of this one run. */
+export type AcceptLost = {
+  requestId: string,
+  /** `Account.lost` on screen. */
+  run: SeenWorker,
+};
+
 export type AcceptNeed = "checks_passed" | "independent_review";
 
 /** All tasks of the list on screen, or nothing. */
@@ -142,6 +149,8 @@ export type Account = {
   confirmedAt?: string,
   /** Present if a run on it can end without a proof that all of it has ended. */
   risk?: Risk,
+  /** The first run on it that waits until the owner looked for its agent. */
+  lost?: LostRun,
   /**
    * True if asking the tool again cannot help before Orchard was started again. `why` says
    * what to do.
@@ -457,6 +466,11 @@ export type Artifact = {
   rules: Array<RuleHere>,
   /** The fields of its kind with the owner's words for this place. */
   kindFields: Array<KindField>,
+  /**
+   * Whether it contains each change that a linked task merged, those of open tasks first. Empty if
+   * its kind cannot tell, or if nothing was merged yet.
+   */
+  contains: Array<ChangeThere>,
   /** What the kind's own panel gets besides the rest, as JSON. */
   data: string,
   /** Absent if the kind has none, or if its files changed. */
@@ -932,6 +946,17 @@ export type ChangeProject = {
   was: SettingsShown,
 };
 
+/** An answer about one change. It counts for the last look only. */
+export type ChangeThere = {
+  taskId: string,
+  /** The commit that has the work of the task since the merge. */
+  version: string,
+  is: ContainsIt,
+  /** What the answer rests on. Words of others. */
+  says: string,
+  link?: string,
+};
+
 export type Changed = {
   /** Load these again. If all four are empty, load everything again. */
   tasks: Array<string>,
@@ -1103,6 +1128,9 @@ export type ConfirmPlace = {
    */
   byItself?: Array<ActsThen>,
 };
+
+/** `cannot_tell` is no yes: also if the last look could not read it. */
+export type ContainsIt = "yes" | "no" | "cannot_tell";
 
 export type Continue = {
   requestId: string,
@@ -1726,12 +1754,14 @@ export type InboxItem = {
 /**
  * `pull_request` is one that did not get to the end. It waits for Finish or for another one.
  * `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
+ * `to_open` is accepted work whose pull request nobody but the owner opens, or adds to. `detail` says
+ * which of the two.
  * `wish` is a pull request that somebody else wants to open for accepted work, see `Task.wish`.
  * `action` is one of an artifact that waits for the owner's yes, or of which nobody knows whether
  * it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
  * it.
  */
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news" | "wish";
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news" | "wish" | "to_open";
 
 /** One line of what needs the owner. */
 export type InboxLine = {
@@ -1898,6 +1928,8 @@ export type Kind = {
   /** It can open a new one from an accepted commit. */
   creates: boolean,
   hasPanel: boolean,
+  /** It can say whether one contains the change of a task. */
+  contains: boolean,
   /** What is different from what the owner agreed to before, by its place in the folder. */
   changed: Array<string>,
   /** Those whose entries go to an agent without a tap. */
@@ -2344,6 +2376,17 @@ export type LookAtOverride = {
 export type LookedAt = {
   requestId: string,
   questions: Array<string>,
+};
+
+/**
+ * Its start broke off and nobody saw its agent at work, so nobody can confirm that this one has ended.
+ * `Risk.accepted_at` never covers that. `AcceptLost` ends the wait of this one run.
+ */
+export type LostRun = {
+  phaseId: string,
+  generation: number,
+  /** Also what to look at first. */
+  says: string,
 };
 
 export type MadeBy = {
@@ -4757,10 +4800,12 @@ export type Trial = {
 export type Tries = {
   /** Oldest first, also those under an earlier approval. */
   all: Array<Try>,
+  /** `Try.generation` of the one that the newest run belongs to. Absent if that belongs to none. */
+  now?: number,
   next?: NextTry,
 };
 
-/** It ends with the next result. */
+/** It ends with the next result, or when the owner opens earlier work again. */
 export type Try = {
   /** Which one of how many. All phases of one approval share them. */
   n: number,
@@ -5214,11 +5259,12 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   About: { kind: "AboutKind" },
   AboutKind: ["task", "question", "result", "artifact"],
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
+  AcceptLost: { run: "SeenWorker" },
   AcceptNeed: ["checks_passed", "independent_review"],
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
-  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", byUse: "PaidByUse" },
+  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
@@ -5236,7 +5282,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
@@ -5258,6 +5304,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
+  ChangeThere: { is: "ContainsIt" },
   ChangedName: { becomes: "FileKind" },
   Changes: { files: "FileChange", more: "ChangedName" },
   Chart: { kind: "ChartKind" },
@@ -5271,6 +5318,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Complete: { open: "SeenTask", unchecked: "SeenTask" },
   CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
   ConfirmPlace: { byItself: "ActsThen" },
+  ContainsIt: ["yes", "no", "cannot_tell"],
   Continue: { asks: "Asks" },
   Continues: { asks: "Asks" },
   CreateChoice: { who: "WhoMay" },
@@ -5304,7 +5352,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   How: ["observe", "batch", "wake"],
   Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind", step: "LatestStep" },
-  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish"],
+  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish", "to_open"],
   InboxLine: { of: "LineOf", priority: "Priority" },
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
   Initiative: { warning: "CompletionWarning", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },

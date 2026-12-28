@@ -197,8 +197,7 @@ test("one that waits for the owner stands under what needs them, and leads to it
   const row = page.getByRole("link", { name: "Pull request: List every journey in one index" });
   const others = page.getByRole("table", { name: "Needs you" }).getByRole("row");
   await orchard.open("needs-you");
-  await expect(others.first()).toBeVisible();
-  await expect(row).toHaveCount(0);
+  await expect(others.filter({ has: row })).toContainText("Its pull request waits for you to open it.");
   mock.github = "lost";
   const part = await look(page, orchard);
   await part.getByRole("button", { name: "Open pull request" }).click();

@@ -35,9 +35,9 @@ export const ProjectName = ({ of }: { of: Named }) => (
   <span data-project-name=""><ProjectMark of={of.identity} className="mr-[.35em] inline-block size-[1.4em] align-[-.36em]" /><Inert text={of.name} /></span>
 );
 
-/** A project on a line of its own, whose name is cut off at its end. */
-export const ProjectLine = ({ of, className }: { of: Named; className?: string }) => (
-  <span data-project-name="" className={cn("flex min-w-0 items-center gap-2", className)}><ProjectMark of={of.identity} /><OneLine text={of.name} /></span>
+/** A project on a line of its own, whose name is cut off at its end. `two` gives a long name a second line first. */
+export const ProjectLine = ({ of, className, two = false }: { of: Named; className?: string; two?: boolean }) => (
+  <span data-project-name="" className={cn("flex min-w-0 items-center gap-2", className)}><ProjectMark of={of.identity} /><OneLine text={of.name} {...(two && { className: "[&_.inert]:line-clamp-2 [&_.inert]:whitespace-normal [&_.inert]:wrap-anywhere" })} /></span>
 );
 
 /** What a task is called for short, such as `RGW-14`. */

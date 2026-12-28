@@ -19,6 +19,7 @@ use rustix::{
 };
 
 use super::{Answer, Ask, LONGEST_LINE, Limit, NoAnswer, Request, rules};
+pub use crate::guard::own::{StartMark, may_be_left};
 use crate::{group::spawning_heard, text::plain};
 
 /// How long it takes at most to notice that a call was given up or that its program ended.
@@ -45,6 +46,9 @@ pub struct Bridge {
     /// It can hold a sign-in, so nothing starts if somebody else can open it, or if it is not
     /// really there.
     pub data: PathBuf,
+    /// Is there afterwards if something of the call can still run, see [`may_be_left`]. Also after a good
+    /// answer, because what goes on then is wanted.
+    pub mark: Option<StartMark>,
 }
 
 impl Ask for Bridge {
@@ -165,6 +169,9 @@ impl Call {
             .stderr(Stdio::piped());
         // An agent that this call starts in a group of its own is wanted, and the plugin ends it later.
         crate::guard::own::ask_first(&mut command);
+        if let Some(mark) = &bridge.mark {
+            crate::guard::own::mark(&mut command, mark);
+        }
         let (child, guard) = spawning_heard(crate::guard::own::separate(&mut command))?;
         Ok(Self {
             child,

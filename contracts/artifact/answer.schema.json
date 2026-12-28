@@ -189,6 +189,41 @@
               "description": "For the panel only, 256 KB at most.",
               "type": "object"
             },
+            "contains": {
+              "description": "One for each that `contains` of the question named. One that is left out counts as `cannot_tell`.",
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "is",
+                  "says"
+                ],
+                "properties": {
+                  "version": {
+                    "$ref": "#/$defs/text",
+                    "maxLength": 200
+                  },
+                  "is": {
+                    "enum": [
+                      "yes",
+                      "no",
+                      "cannot_tell"
+                    ]
+                  },
+                  "says": {
+                    "description": "What the answer rests on.",
+                    "$ref": "#/$defs/text",
+                    "maxLength": 1000
+                  },
+                  "link": {
+                    "$ref": "#/$defs/link"
+                  }
+                }
+              }
+            },
             "parts": {
               "description": "Every run of what `follow` named, the newest one of each name first and 20 of each at most. Left out if the program cannot tell for sure.",
               "type": "array",

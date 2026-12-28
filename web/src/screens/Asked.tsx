@@ -1,21 +1,22 @@
 import { useState, type ReactNode } from "react";
 import type { HelpRequest, Phase, PhaseResult, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { cardVariants } from "../components/card.tsx";
+import { cardVariants, goesIfEmpty } from "../components/card.tsx";
 import { Check } from "../components/icons.tsx";
 import { ROWS } from "../components/row.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Place, Quote } from "../ui/parts.tsx";
+import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { useDraft } from "../ui/use.ts";
 import type { At } from "../ui/way.ts";
-import { isRunning, short } from "../ui/words.ts";
+import { accountName, isRunning, short } from "../ui/words.ts";
 import { canAskAbout } from "./about.ts";
 import { PhaseWaits } from "./Artifact.tsx";
 import { TalkAbout } from "./Ask.tsx";
 import { useAsksThere } from "./AsksThere.tsx";
 import { Begin, Waiting } from "./Begin.tsx";
-import { goesOnWithOlder } from "./facts.ts";
+import { goesOnWithOlder, isHeld } from "./facts.ts";
 import { begins } from "./Next.tsx";
 import { leadTo } from "./Part.tsx";
 import { decides, Question } from "./Question.tsx";
@@ -24,7 +25,7 @@ import type { TaskView } from "./Task.tsx";
 import { useStanding } from "./TaskHead.tsx";
 import { Sent } from "./TaskSent.tsx";
 import { AtWork } from "./TaskWork.tsx";
-import { Tried } from "./Tries.tsx";
+import { failsOf, Tried } from "./Tries.tsx";
 import { TaskWaits } from "./Waits.tsx";
 import { Wishes } from "./Wish.tsx";
 
@@ -62,14 +63,16 @@ export function Asked({ view, at, phase, named, looking, look }: {
   const needs = standing?.about.some(({ section, artifactId }) => section === "needs_you" && artifactId === undefined);
   const dropped = task.stage === "dropped";
   const above = typeof at !== "string" || at === "ok";
+  const toOpen = standing?.about.find(({ section, kind }) => section === "needs_you" && kind === "to_open");
   const alone = at !== "design" && hasBar(named, task);
   // Nobody decides them any more, but what stayed open is said.
   const left = dropped ? task.requests.filter((one) => one.state === "open" && one !== named?.request) : [];
   if (dropped && !named && left.length === 0) return null;
   return (
-    <section aria-labelledby={ASKED} className={`${cardVariants({ tone: needs ? "needs" : "calm" })} relative min-h-13.5 scroll-mt-16 gap-5 has-[>h2:only-child]:hidden`}>
+    <section aria-labelledby={ASKED} className={`${cardVariants({ tone: needs ? "needs" : "calm" })} relative min-h-13.5 scroll-mt-16 gap-5 ${goesIfEmpty}`}>
       <h2 id={ASKED} tabIndex={-1} className="sr-only">What is asked of you</h2>
       {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" />{at === "pull-request" && !task.pullRequest && view.project?.upstream ? "It is accepted. You can open its pull request whenever you like." : "Nothing needs you now."}</p>}
+      {toOpen && at === "pull-request" && <p className="font-semibold"><Inert text={toOpen.detail} /></p>}
       {named && at !== "design" && <Question key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
       {left.map((one) => {
         const its = task.phaseDetails.find(({ id }) => id === one.phaseId);
@@ -110,10 +113,12 @@ function ResultAsks({ phase, view }: { phase: Phase; view: TaskView }) {
   const next = phase.tries?.next;
   // While its checks run, and once one failed, Orchard has it. The owner may step in at the bottom, but nobody asks them to.
   const goesBack = next?.is === "later" || next?.is === "again" ? next : undefined;
+  const usedUp = !lead && next?.is === "owner" ? next : undefined;
+  const says = (goesBack ?? usedUp)?.says;
   return (
     <div>
-      <p className="font-semibold">{goesBack ? <Inert text={goesBack.says} /> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
-      <p className="text-muted-foreground">Commit <code>{short(result.commit)}</code>. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
+      <p className="font-semibold">{says !== undefined ? <Inert text={says} /> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
+      <p className="text-muted-foreground">{usedUp && "It is yours to decide. "}Commit <code>{short(result.commit)}</code>. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
       <TalkAboutResult result={result} view={view} />
     </div>
   );
@@ -143,16 +148,31 @@ export function PhaseBody({ phase, view, except, result }: { phase: Phase; view:
       {phase.status === "result" && result}
       {!dropped && !asks && begins(phase) && <Begin phase={phase} view={view} />}
       {isRunning(phase) && !dropped && <AtWork phase={phase} view={view} />}
-      {!dropped && !begins(phase) && <Notes phase={phase} />}
+      {!dropped && !begins(phase) && <Notes phase={phase} view={view} />}
       <Others of={mine.filter((one) => one !== first && (!decided || one.state === "open"))} task={task} />
     </div>
   );
 }
 
-/** What the owner wrote for a worker, for as long as no worker has it. */
-export const Notes = ({ phase }: { phase: Phase }) => <Waiting phase={phase} title={isRunning(phase) ? "On its way to the worker"
-  : phase.status === "done" ? "Only if you reopen this phase, its next worker gets this"
-  : phase.status === "left_out" ? "Only if this phase comes back, its next worker gets this" : "Waiting for the next worker"} />;
+/** What nobody read yet that is for a worker. What failed and stands with the result already is not said again. */
+export function Notes({ phase, view: { task, project, accounts } }: { phase: Phase; view: TaskView }) {
+  const { status, tries, result, waiting } = phase;
+  const there = new Set(failsOf(phase).map(({ name }) => name));
+  const messages = waiting.filter(({ check }) => !(check?.state === "fail" && check.commit === result?.commit && there.has(check.name)));
+  const next = lastOfAgent(task, phase);
+  const who = next ? <Inert text={accountName(accounts, next.accountId)} /> : "An agent";
+  // Only here another one comes for sure, so only here somebody waits for it.
+  const comes: ReactNode = status === "asks" ? <>{who} goes on once the question is answered.</>
+    : status === "waits" ? <>{who} goes on once there is news of what it waits for.</>
+    : status === "blocked" ? <>{who} begins <Inert text={phase.name} /> once nothing is in its way any more.</>
+    : status === "result" && tries?.next?.is === "again" ? <>{who} goes on by itself{isHeld(task, project) && " once the project goes on"}, because a check failed.</>
+    : undefined;
+  const title = comes ? "Waiting for the next worker"
+    : isRunning(phase) ? "On its way to the worker"
+    : status === "done" ? "Only if you reopen this phase, its next worker gets this"
+    : status === "left_out" ? "Only if this phase comes back, its next worker gets this" : "Only if this result goes back, the next worker gets this";
+  return <Waiting phase={phase} title={title} messages={messages}>{comes && <p className="text-muted-foreground">{comes}</p>}</Waiting>;
+}
 
 /** Other questions about a phase. Each opens above, in the place of what is asked. */
 export function Others({ of, task }: { of: HelpRequest[]; task: Task }) {
