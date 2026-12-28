@@ -895,12 +895,33 @@ impl Effective {
         for field in &self.inputs {
             if field.of == Type::LongText
                 && let Some(Value::Text(body)) = given.get(&field.name)
-                && body.strip_prefix(&line).is_none_or(|rest| rest.trim().is_empty())
+                && body
+                    .strip_prefix(&line)
+                    .is_none_or(|rest| rest.trim().is_empty())
             {
-                return Err(format!("Keep “{}” on the first line, then a blank line and the message.", line.trim_end()));
+                return Err(format!(
+                    "Keep “{}” on the first line, then a blank line and the message.",
+                    line.trim_end()
+                ));
             }
         }
         Ok(())
+    }
+
+    /// Compare commands against the draft itself. An owner command starting
+    /// with “From” would otherwise catch every comment.
+    pub fn draft_body(&self, given: &Values, account: Option<&str>) -> Values {
+        let mut words = given.clone();
+        let line = credit(account);
+        for field in &self.inputs {
+            if field.of == Type::LongText
+                && let Some(Value::Text(body)) = words.get_mut(&field.name)
+                && body.starts_with(&line)
+            {
+                body.drain(..line.len());
+            }
+        }
+        words
     }
 
     /// What the program gets: what somebody said, and what is fixed, for this version.
@@ -930,7 +951,8 @@ impl Effective {
 
 fn credit(account: Option<&str>) -> String {
     let safe = |name: &&str| {
-        !name.is_empty() && !name.contains(['@', '<', '>', '[', ']', '{', '}'])
+        !name.is_empty()
+            && !name.contains(['/', '@', '<', '>', '[', ']', '{', '}'])
             && !name.chars().any(char::is_control)
     };
     match account.map(str::trim).filter(safe) {
@@ -1270,10 +1292,12 @@ mod tests {
     fn from_orchard_is_in_the_draft_and_counts_toward_the_limit() {
         let mut action = of_kind(&kind()[1]);
         action.inputs.push(input("line", Type::Text));
-        let given = |text: &str| Values::from([
-            ("text".into(), Value::Text(text.into())),
-            ("line".into(), Value::Text("line-12".into())),
-        ]);
+        let given = |text: &str| {
+            Values::from([
+                ("text".into(), Value::Text(text.into())),
+                ("line".into(), Value::Text("line-12".into())),
+            ])
+        };
         let original = given("All set.");
         assert_eq!(action.sent(&original, "").unwrap(), original);
         for (name, line) in [
@@ -1287,9 +1311,16 @@ mod tests {
             action.attribute(&mut draft, name).unwrap();
             assert_eq!(draft, given(&format!("{line}\n\nAll set.")));
             assert!(action.check_credit(&draft, name).is_ok());
+            assert_eq!(action.draft_body(&draft, name), original);
             assert!(action.check_credit(&original, name).is_err());
             assert!(action.check_credit(&draft, Some("other")).is_err());
         }
+        assert!(action.attribute(&mut given("  "), None).is_err());
+        assert!(
+            action
+                .check_credit(&given("From Orchard\n\n"), None)
+                .is_err()
+        );
         let mut full = given(&"é".repeat(16_000));
         assert!(action.attribute(&mut full, Some("kim")).is_err());
     }

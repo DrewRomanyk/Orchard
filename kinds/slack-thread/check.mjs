@@ -546,6 +546,7 @@ const TESTS = {
 
 /** Without each of these a test has to fail. */
 const FAULTS = [
+  ["an answer whose answer never came is found again and not sent twice", "look.mjs", "postingName: at.name ?", "postingName: false ?"],
   ["who began it, who answered and what they wrote", "look.mjs", "messages.filter(({ ts }) => ts !== root)", "messages"],
   ["a message written, edited or deleted before the yes", "act.mjs", "if (versionOf(at, info, messages) !== version) no(", "if (false) no("],
   ["the version is about what stands in Slack and about nothing else", "look.mjs", "attachments.filter((one) => !isPreview(message, one))", "attachments"],

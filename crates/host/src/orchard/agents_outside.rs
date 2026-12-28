@@ -386,7 +386,8 @@ impl Orchard {
         for (name, value) in &action.starts {
             given.entry(name.clone()).or_insert_with(|| value.clone());
         }
-        action.attribute(&mut given, super::acting::posting_name(&whole).as_deref())
+        action
+            .attribute(&mut given, super::acting::posting_name(&whole).as_deref())
             .map_err(|why| Refusal::new(Problem::Invalid, why))?;
         let input = sent(&action, &given, &whole.version)?;
         let nameable = self.nameable(&wanted.artifact).await?;

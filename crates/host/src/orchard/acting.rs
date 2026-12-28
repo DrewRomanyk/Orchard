@@ -119,6 +119,7 @@ impl Orchard {
             shown: &new.shown,
             proposal: new.proposal.as_deref(),
             again_of: new.again_of.as_deref(),
+            retry_of: new.retry_of.as_deref(),
         };
         if let Some(before) = self.store.acted_before(tap, sent_yes).await?
             && let Did::Before(id) | Did::Now(id) = did(before)?
@@ -142,10 +143,6 @@ impl Orchard {
             }
         };
         let mut action = as_shown(&there)?;
-        if new.proposal.is_some() {
-            action.check_credit(&given, posting_name(&there).as_deref())
-                .map_err(|why| Refusal::new(Problem::Invalid, why))?;
-        }
         let input = sent(&action, &given, &new.version)?;
         self.still_named(artifact, &action, &given).await?;
         // Only a run that is there before the ask is known to belong to somebody else.
@@ -158,6 +155,19 @@ impl Orchard {
             let now = self.store.artifact(SPACE, artifact).await?;
             there = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
             action = as_shown(&there)?;
+        }
+        let draft = match new.again_of.as_deref().or(new.retry_of.as_deref()) {
+            Some(previous) => {
+                self.store
+                    .retry_of_draft(SPACE, artifact, &new.action, previous)
+                    .await?
+            }
+            None => false,
+        };
+        if new.proposal.is_some() || draft {
+            action
+                .check_credit(&given, posting_name(&there).as_deref())
+                .map_err(|why| Refusal::new(Problem::Invalid, why))?;
         }
         let words = words(&action, &input, there.acts_as.clone());
         let operation = operation();
@@ -178,6 +188,7 @@ impl Orchard {
                 operation: &operation,
                 proposal: new.proposal.as_deref(),
                 again_of: new.again_of.as_deref(),
+                retry_of: new.retry_of.as_deref(),
             },
             now(),
         );

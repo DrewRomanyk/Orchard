@@ -128,7 +128,8 @@ impl Orchard {
                 return None;
             }
             let mut given = action.given(&new.input);
-            let input = action.attribute(&mut given, super::acting::posting_name(&there).as_deref())
+            let input = action
+                .attribute(&mut given, super::acting::posting_name(&there).as_deref())
                 .and_then(|()| nameable.check(&action, &given));
             let input = match input.and_then(|()| action.sent(&given, &one.version)) {
                 Ok(input) => input,

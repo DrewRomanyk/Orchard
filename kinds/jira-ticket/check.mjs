@@ -486,6 +486,8 @@ const TESTS = {
 
 /** Without each of these a test has to fail. */
 const FAULTS = [
+  ["a comment whose answer never came is found again and not sent twice", "act.mjs", "account && account !== mine.id", "false"],
+  ["a comment whose answer never came is found again and not sent twice", "look.mjs", "postingName: mine.name ===", "postingName: true || mine.name ==="],
   ["a state that somebody changed before the yes", "act.mjs", "if (versionOf(ticket) !== version) no(", "if (false) no("],
   ["a change of somebody else right after the own one is not called the own one", "act.mjs", "versionOf(now) === versionOf(expected) && ", ""],
   ["a step after which nobody can look", "act.mjs", "if (!now) return", "if (false) return"],
