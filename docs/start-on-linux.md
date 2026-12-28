@@ -48,11 +48,9 @@ Tried on 2026-12-24 on Ubuntu 24.04.5 with an ARM processor, its own kernel 6.8 
 Clone it to where it can stay, because the program reads its packs from there:
 
 ```sh
-git clone --branch next <address of this repository> ~/orchard
+git clone <address of this repository> ~/orchard
 cd ~/orchard
 ```
-
-The branch `main` is still an old state, without this guide.
 
 If the repository asks for a sign-in, a new machine has none yet: add an [SSH key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh) to your GitHub account, or use `gh auth login` from the package `gh`.
 
