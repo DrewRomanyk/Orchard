@@ -92,7 +92,8 @@ test("after the last try the owner has it, with what failed and one more run for
   await often(page, "Once");
   await approve(page).click();
   const tries = page.getByRole("region", { name: "Tries" });
-  await expect(tries.getByText("Unit tests failed, and the one try is used up.")).toBeVisible(PLAYED);
+  const why = page.getByRole("region", { name: "What is asked of you" }).getByText("Unit tests failed, and the one try is used up.");
+  await expect(why).toBeVisible(PLAYED);
   await expect(tries).toContainText("The notes say: two");
   await tries.locator("summary").filter({ hasText: "Try 1 of 1: Unit tests failed" }).click();
   await expect(tries).toContainText("The notes say: one");
@@ -106,7 +107,7 @@ test("after the last try the owner has it, with what failed and one more run for
   await dock(page).getByRole("textbox").fill("Say it right.");
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
   await expect(page.getByRole("link", { name: "Checks The one that must pass did" })).toBeVisible(PLAYED);
-  await expect(tries.getByText("is used up")).toHaveCount(0);
+  await expect(why).toHaveCount(0);
   await expect(tries.getByText("Try 1 of 1: Unit tests failed")).toBeVisible();
 });
 

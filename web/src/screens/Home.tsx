@@ -9,7 +9,7 @@ import { Glyph, NeedsNumber, Sign } from "../frame/Glyph.tsx";
 import { beginWalk, keepPlaces, useLines, type Waiting } from "../frame/lines.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
-import { GROUPS } from "../frame/state.ts";
+import { GROUPS, groupOf } from "../frame/state.ts";
 import { Agent } from "../talk/Agent.tsx";
 import { namedBy } from "../talk/models.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
@@ -355,7 +355,7 @@ const RUNS = "grid-cols-[1rem_minmax(0,1fr)_auto] px-1.5 py-2.75 @xl:min-h-10.5 
 /** Everything that somebody does right now, also a question or a result that the Lead looks at, and what was accepted and is not finished yet. */
 function AtWork({ work: { inbox, tasks, states }, artifacts }: { work: Work; artifacts: ArtifactSummary[] | undefined }) {
   const items = inbox?.items.filter(({ section, kind }) => section === "working" || section === "waiting" && (kind === "question" || kind === "result")) ?? [];
-  const accepted = tasks?.filter(({ id }) => states?.get(id) === "on_its_way" && !items.some(({ taskId }) => taskId === id)) ?? [];
+  const accepted = tasks?.filter(({ id }) => states?.get(id) === "on_its_way" && groupOf("on_its_way", inbox?.items.filter(({ taskId }) => taskId === id) ?? []) === "working" && !items.some(({ taskId }) => taskId === id)) ?? [];
   if (!items.length && !accepted.length) return null;
   return (
     <section aria-labelledby="at-work" className="grid grid-cols-[minmax(0,1fr)] gap-2">
