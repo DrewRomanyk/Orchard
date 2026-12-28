@@ -600,7 +600,10 @@ test("merge takes no result of another commit", () => {
 test("merge says what came into next after the tests", () => {
   const sha = train();
   for (const name of ["Mac", "Linux"]) passedOn(name, sha);
-  git("push", "--quiet", "origin", `${pull(5, "later.txt", "later\n")}:next`);
+  const later = pull(5, "later.txt", "later\n");
+  // Merging gives it a commit of its own at GitHub, without the results of its branch.
+  change(now => now.checked = now.checked.filter(one => one.sha !== later));
+  git("push", "--quiet", "origin", `${later}:next`);
   assert.match(works("merge", "9"), /next got 1 commits meanwhile/);
 });
 
