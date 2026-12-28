@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "name": "orchard/log-file",
+  "version": "1.0.0",
+  "title": "Log in a file",
+  "icon": "file",
+  "description": "A log that a program writes into a file on this computer. An agent that you chose can read it before a flag opens further.",
+  "command": ["node", "./main.mjs"],
+  "every": 3600,
+  "finds": [
+    { "says": "The full path of a file that ends with .log, in which each entry begins with its time", "example": "/home/kim/shop/shop.log", "starts": ["/", "~/"] }
+  ],
+  "place": { "title": "File", "example": "/home/kim/shop/shop.log" },
+  "settings": [
+    { "name": "minutes_quiet", "title": "Minutes without an entry at most", "type": "number", "value": 60, "atLeast": 1, "atMost": 10080 }
+  ],
+  "fields": [
+    { "name": "at", "title": "Last entry", "type": "time" }
+  ],
+  "logs": true,
+  "reaches": ["Reads the file that you name, following links when you add it. It writes nothing, and nothing leaves this computer by itself."]
+}

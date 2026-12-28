@@ -1,0 +1,8 @@
+{
+  "why": "A file is found by its path, and another text is not its matter",
+  "steps": [
+    {"files": {"shop.log": "2026-12-25T08:00:00Z start\n2026-12-25T08:30:00Z menu: price missing\n    at price (menu.js:12)\n2026-12-25T09:10:00.250Z menu: shown\n2026-12-25T09:40:00Z menu: sho"}, "ask": {"question": "find", "text": "{folder}/shop.log"}, "answers": [{"found": {"id": "{folder}/shop.log", "title": "shop.log", "place": "{folder}/shop.log"}}]},
+    {"ask": {"question": "find", "text": "{folder}/none.log"}, "answers": [{"failed": "Cannot find a file at this path."}]},
+    {"ask": {"question": "find", "text": "{folder}/errors.jsonl"}, "answers": [{"not_mine": "A log needs the full path of its file, such as /home/kim/shop/shop.log."}]}
+  ]
+}

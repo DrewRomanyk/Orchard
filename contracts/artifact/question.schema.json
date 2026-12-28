@@ -76,6 +76,20 @@
                   "until": { "$ref": "#/$defs/time" }
                 }
               },
+              "logs": {
+                "description": "Only for a kind with `logs`. Somebody wants to read what the log has of this time.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["from", "until", "most"],
+                "properties": {
+                  "from": { "$ref": "#/$defs/time" },
+                  "until": { "$ref": "#/$defs/time" },
+                  "most": {
+                    "description": "How many bytes of UTF-8 the text can have.",
+                    "const": 200000
+                  }
+                }
+              },
               "follow": {
                 "description": "Only for a kind with `parts`. What to say about each of these is in `parts` of the reading.",
                 "type": "array",

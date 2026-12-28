@@ -80,7 +80,7 @@ fn the_example_fits() {
 #[cfg_attr(on_a_mac_too, doc = "One of them locks and replaces a file")]
 fn the_kinds_of_orchard_fit() {
     let path = std::env::var("PATH").unwrap();
-    for kind in ["flag-file", "number-file", "pull-request"] {
+    for kind in ["flag-file", "log-file", "number-file", "pull-request"] {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
         let work = TempDir::new().unwrap();
         let fits = check_kind_of_artifact(&folder.join(kind), work.path(), &path);

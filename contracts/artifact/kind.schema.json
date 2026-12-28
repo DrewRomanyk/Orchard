@@ -495,6 +495,10 @@
       "description": "Each is one number that its source kept over time. Orchard can ask with `measure` how it was between two moments.",
       "type": "boolean"
     },
+    "logs": {
+      "description": "Each is one log that its source kept. Orchard can ask with `logs` for its text between two moments.",
+      "type": "boolean"
+    },
     "share": {
       "description": "How it gives something to a part of the people, and to nobody. Both actions have to do it at once.",
       "type": "object",
