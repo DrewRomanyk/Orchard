@@ -79,7 +79,7 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
         // A finger that opens it wants to see the list, and the keyboard of a phone would cover it.
         first={(by) => (by === "touch" ? null : field.current)}>
         <h2 className="sr-only">{called}</h2>
-        <Inside {...picking} field={field} onPick={closing(onPick)} onEffort={saves ? closing(onPick) : onPick} {...(others && { others: others.map((one) => ({ ...one, onPick: closing(one.onPick) })) })} />
+        <Inside {...picking} field={field} onPick={closing(onPick)} onEffort={saves ? closing(onPick) : onPick} saves={saves} {...(others && { others: others.map((one) => ({ ...one, onPick: closing(one.onPick) })) })} />
       </PopoverContent>
     </Popover>
   );
@@ -123,7 +123,7 @@ function useSaid(accounts: Account[]) {
   };
 }
 
-function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, keeps = false, before, others = [], children, field }: Picking & { onEffort: (next: Agent) => void; field: React.RefObject<HTMLInputElement | null> }) {
+function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, keeps = false, before, others = [], children, field, saves }: Picking & { onEffort: (next: Agent) => void; saves: boolean; field: React.RefObject<HTMLInputElement | null> }) {
   const favorites = useRead(paths.read.favorites).value;
   const said = useSaid(accounts);
   const arrived = useArrived(accounts, accounts.map((one) => said.list(one)));
@@ -169,7 +169,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, kee
           className="min-h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm outline-none focus:border-primary touch:min-h-touch touch:text-field"
           onChange={(event) => { setQuery(event.target.value); scroller.current?.scrollTo({ top: 0 }); }}
           onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); const [first] = found.filter((one) => one.off === undefined); if (first) onPick(taken(first, chosen?.asks)); } }} />
-        <Effort chosen={chosen} accounts={accounts} list={said.list} asking={said.isAsking} onEffort={onEffort} />
+        <Effort chosen={chosen} accounts={accounts} list={said.list} asking={said.isAsking} onEffort={onEffort} saves={saves} />
       </div>
       <div ref={scroller} data-scroller className={cn("relative min-h-0 overflow-y-auto [overflow-anchor:none] overscroll-contain px-1.5 pb-1.5", full && "max-h-88 in-data-[side=top]:max-h-none in-data-[side=top]:grow")}>
         {text ? (
@@ -340,10 +340,13 @@ function Left({ share }: { share: Share }): ReactNode {
 const EFFORT = "grid min-h-20 grid-cols-[minmax(0,1fr)] content-start justify-items-start gap-1 touch:min-h-24";
 
 /** How hard the chosen one thinks. Only what that model has, or what every tool has if nobody told Orchard. */
-function Effort({ chosen, accounts, list, asking, onEffort }: { chosen: Agent | undefined; accounts: Account[]; list: (account: Account) => Loaded<Models>; asking: (account: Account) => boolean; onEffort: (next: Agent) => void }) {
+function Effort({ chosen, accounts, list, asking, onEffort, saves }: { saves: boolean; chosen: Agent | undefined; accounts: Account[]; list: (account: Account) => Loaded<Models>; asking: (account: Account) => boolean; onEffort: (next: Agent) => void }) {
   const account = accounts.find((one) => one.id === chosen?.accountId);
   const id = useId();
   const none = useRef<HTMLParagraphElement>(null);
+  // The arrow keys go through every choice on the way. Where one is saved at once, they only move.
+  const byArrow = useRef(false);
+  const [at, move] = useState<string>();
   // The choice went with the tap on it, and nothing would have the focus.
   useEffect(() => { if (document.activeElement === document.body) none.current?.focus({ preventScroll: true }); }, [chosen]);
   if (!account || account.kind === "stand_in") return null;
@@ -359,17 +362,25 @@ function Effort({ chosen, accounts, list, asking, onEffort }: { chosen: Agent | 
     const next = { ...rest, ...(effort !== undefined && { effort }) };
     onEffort({ accountId: account.id, ...(Object.keys(next).length && { asks: next }) });
   };
+  const word = (said: string) => (said === " " ? undefined : said);
   return (
-    <section aria-labelledby={id} className={EFFORT}>
+    <section aria-labelledby={id} className={EFFORT} onKeyDown={(event) => {
+      if (!saves) return;
+      byArrow.current = event.key.startsWith("Arrow");
+      if (at === undefined || event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      set(word(at));
+    }} onPointerDown={() => { byArrow.current = false; }}>
       <h3 id={id} className="text-xs font-semibold text-muted-foreground">Effort</h3>
       {gone && <p className="text-sm"><Inert text={account.name} /> does not list <Inert text={inFull(asks.model!, undefined)} /> now.</p>}
       {lost && !gone && <p className="text-sm"><Inert text={account.name} /> does not list the effort <Inert text={asks.effort!} /> for it now.</p>}
       {efforts.length === 0 && !lost ? <p ref={none} tabIndex={-1} className="text-sm text-muted-foreground outline-none">This model has no choice of effort.</p> : (
         <Segmented aria-label="Effort" className="w-full [&_label]:flex-auto [&_label]:justify-center [&_label]:px-1.5 [&_label]:whitespace-nowrap"
           // The first one is no word of a tool, because those have no space.
-          options={Object.fromEntries([[" ", "Auto"], ...efforts.map((word) => [word, <Inert text={word} />])])} value={asks.effort ?? " "} onValueChange={(word) => set(word === " " ? undefined : word)} />
+          options={Object.fromEntries([[" ", "Auto"], ...efforts.map((word) => [word, <Inert text={word} />])])} value={at ?? asks.effort ?? " "} onValueChange={(next) => { if (byArrow.current) move(next); else set(word(next)); }} />
       )}
-      {efforts.length > 0 && asks.effort === undefined && <p className="text-xs text-muted-foreground">Auto: <Inert text={account.name} /> chooses how much.</p>}
+      {at !== undefined && <p role="status" className="text-xs text-muted-foreground">Press Enter to take it.</p>}
+      {at === undefined && efforts.length > 0 && asks.effort === undefined && <p className="text-xs text-muted-foreground">Auto: <Inert text={account.name} /> chooses how much.</p>}
       {!sure && efforts.length > 0 && <p className="text-xs text-muted-foreground">Nobody told Orchard which of these this model has.</p>}
     </section>
   );

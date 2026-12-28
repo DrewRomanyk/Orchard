@@ -8,7 +8,7 @@ import { nextAs } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useRead } from "../ui/use.ts";
+import { focusOn, useChange, useHost, useRead } from "../ui/use.ts";
 import { accountName, count, modelWord, runWord } from "../ui/words.ts";
 import { standing } from "./acceptDraft.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
@@ -111,6 +111,7 @@ function Notes({ id }: { id: string }) {
  * only asks what is new with it: who pays, and what may start by itself there.
  */
 export function Settings({ project, accounts, close, asked, place = "lead" }: { project: Project; accounts: Account[]; close: () => void; asked?: Agent | null; place?: string }) {
+  const host = useHost();
   const change = useChange(place);
   const now = project.lead;
   const [itself, setItself] = useState(now?.startsItself ?? false);
@@ -192,7 +193,11 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
           void change.send<Project, SetLead>(paths.project(project.id) + "/lead", {
             ...(next ? { accountId: next.id } : {}), startsItself, ...(next && sentAsks(was.chose)), ...(was.lead ? { was: was.lead } : {}),
             ...(was.working === undefined ? {} : { working: was.working }),
-          }, { say: next ? "Lead saved" : "Lead turned off", ...(asked === undefined && { sent: draft }), done: close });
+          }, { say: next ? "Lead saved" : "Lead turned off", ...(asked === undefined && { sent: draft }), done: (answer) => {
+            // Until then the page would still take the one before for the one that is there.
+            host.renew(paths.read.projects, (all) => all.map((one) => (one.id === answer.id ? answer : one)));
+            close();
+          } });
         }}>
           {!account ? "Save without a Lead" : startsItself ? "Save and let questions start it" : "Save this Lead"}
         </Act>

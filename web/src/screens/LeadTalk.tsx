@@ -165,7 +165,8 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
   const pick = (next: Agent) => {
     if (saving) return undefined;
     if (same(next, now)) return ask(undefined);
-    if (next.accountId !== lead.accountId || wakes) return later(next);
+    // With an account that is not ready the question says why, and saves nothing.
+    if (next.accountId !== lead.accountId || wakes || account && notReady(account) !== undefined) return later(next);
     ask(undefined);
     return void change.send<Project, SetLead>(path, {
       accountId: next.accountId, startsItself: lead.startsItself, ...sentAsks(next), was: { ...now, startsItself: lead.startsItself },

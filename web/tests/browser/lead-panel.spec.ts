@@ -419,6 +419,38 @@ test("while a model is saved the page says so and takes no other one", async ({ 
   expect(orchard.sent()).toHaveLength(2);
 });
 
+test("with the arrow keys the owner goes through the efforts, and only the one that they take is saved", async ({ page, orchard }) => {
+  rests(orchard);
+  orchard.mock.project("prj-orchard").lead!.asks = { model: "gpt-large" };
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  const open = await picker(page);
+  await open.getByRole("radio", { name: "Auto" }).focus();
+  for (const _ of ["low", "medium", "high"]) await page.keyboard.press("ArrowRight");
+  await expect(open.getByRole("radio", { name: "high", exact: true })).toBeChecked();
+  await expect(open.getByRole("status").filter({ hasText: "Press Enter to take it." })).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+  // Who leaves without that has changed nothing.
+  await page.keyboard.press("Escape");
+  await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Large");
+  await picker(page);
+  await open.getByRole("radio", { name: "Auto" }).focus();
+  for (const _ of ["low", "medium"]) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Large · medium");
+  expect(orchard.sent().map(({ body }) => body.asks)).toEqual([{ model: "gpt-large", effort: "medium" }]);
+});
+
+test("an effort for a tool that is signed out is not saved, and the page says why", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  rests(orchard);
+  Object.assign(mock.world.accounts.find((one) => one.id === "acc-codex")!, { available: false, why: "Signed out. Open Codex and sign in." });
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await tapRow((await picker(page)).getByRole("radio", { name: "low" }));
+  await expect(asks(page).getByRole("button", { name: "Save this Lead" }).or(asks(page).getByRole("button", { name: "Save and let questions start it" }))).toHaveAttribute("aria-disabled", "true");
+  await expect(asks(page)).toContainText("Signed out. Open Codex and sign in.");
+  expect(orchard.sent()).toEqual([]);
+});
+
 test("a question may only start another Lead by itself after the owner read that, and none is asked about too", async ({ page, orchard }) => {
   const { mock } = orchard;
   rests(orchard);
