@@ -9,7 +9,7 @@ import { DialogFooter, DialogHeader } from "../components/dialog.tsx";
 import { Question as OnButton, QuestionText, QuestionTitle } from "../components/question.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { Again, Build, Chart, Deployed, MoreHorizontal, Outside, Page, PullRequest, Switch, Talk, Thing, Ticket } from "../components/icons.tsx";
-import { PanelTitle } from "../frame/SidePanel.tsx";
+import { PanelTitle, useInPlace } from "../frame/SidePanel.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, Where } from "../text/Text.tsx";
 import { actionColor, outcomeSaid, requestSaid } from "../ui/asked.ts";
@@ -88,6 +88,8 @@ export function ArtifactView({ id, task }: { id: string; task: Task }) {
 function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | undefined; task: Task }) {
   const host = useHost();
   const [question, ask] = useState<Question>();
+  // Beside it the task has a bar of its own, and one filled button is enough.
+  const alone = useInPlace();
   const [link, open] = useState<string>();
   const [choosing, choose] = useState<KindAction>();
   const [came, setCame] = useState<Came>();
@@ -286,7 +288,7 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
         {reopens && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
             <p className="min-w-0 flex-1 text-sm text-muted-foreground">Opens <Inert text={reopens.name} /> again, so an agent can work on it.</p>
-            <Button variant="outline" id={`changes-to-${artifact.id}`} onClick={() => openPanel(reopenPanel(task, reopens))}>Ask for changes</Button>
+            <Button variant={hasNeeds || !alone ? "outline" : "default"} id={`changes-to-${artifact.id}`} onClick={() => openPanel(reopenPanel(task, reopens))}>Ask for changes</Button>
           </div>
         )}
       </section>

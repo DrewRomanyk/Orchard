@@ -20,7 +20,7 @@ async function add(page: Page, link: string) {
   await page.getByRole("button", { name: "Add it to this task" }).click();
 }
 
-/** Opens the task, and gives what the tests do there. */
+/** Opens the task, and gives what the tests do there. `added` is where the artifact comes up. */
 async function atTheTask(page: Page, start: () => Promise<{ url: string; dir: string; link: () => Promise<string> }>) {
   // Without the proxy, because a panel comes only from the Host's own port.
   const { dir, link } = await start();
@@ -31,60 +31,61 @@ async function atTheTask(page: Page, start: () => Promise<{ url: string; dir: st
   await main.getByRole("link", { name: "Show free places before signing in" }).click();
   await expect(main.getByText("free-places").first()).toBeVisible();
   const task = page.url();
+  const added = test.info().project.name === "phone" ? main : page.locator("[data-panel]");
   const lookUntil = async (text: RegExp) => {
     await expect(async () => {
-      await main.getByRole("button", { name: "Look again" }).click();
-      await expect(main.getByText(text).first()).toBeVisible({ timeout: 500 });
+      await added.getByRole("button", { name: "Look again" }).click();
+      await expect(added.getByText(text).first()).toBeVisible({ timeout: 500 });
     }).toPass();
   };
-  return { main, task, dir, lookUntil };
+  return { added, task, dir, lookUntil };
 }
 
 test("the owner adds what a bot has to merge, and reads why it failed and what comes next", async ({ page, start }) => {
-  const { main, task, lookUntil } = await atTheTask(page, start);
+  const { added, task, lookUntil } = await atTheTask(page, start);
   await add(page, "https://github.com/ridgeline/doors/pull/41");
-  await expect(main.getByRole("heading", { name: "Open the door ten minutes before a class", exact: true })).toBeVisible();
-  await main.getByText(/^What happened/).click();
+  await expect(added.getByRole("heading", { name: "Open the door ten minutes before a class", exact: true })).toBeVisible();
+  await added.getByText(/^What happened/).click();
   await lookUntil(/It looks like a fault of the machines/);
-  await expect(main.getByText(/Next retry/).first()).toBeVisible();
+  await expect(added.getByText(/Next retry/).first()).toBeVisible();
 
   await page.goto(task);
   await add(page, "https://github.com/ridgeline/doors/pull/42");
-  await expect(main.getByRole("heading", { name: "Let the desk pause a pass", exact: true })).toBeVisible();
-  await main.getByText(/^What happened/).click();
+  await expect(added.getByRole("heading", { name: "Let the desk pause a pass", exact: true })).toBeVisible();
+  await added.getByText(/^What happened/).click();
   await lookUntil(/Another try would fail as well/);
-  await expect(main.getByText(/Next retry/)).toHaveCount(0);
+  await expect(added.getByText(/Next retry/)).toHaveCount(0);
 });
 
 test("a job that is missing is asked for first, and then the bot merges at the first try", async ({ page, start }) => {
-  const { main, lookUntil } = await atTheTask(page, start);
+  const { added, lookUntil } = await atTheTask(page, start);
   await add(page, "https://github.com/ridgeline/doors/pull/43");
-  await expect(main.getByRole("heading", { name: "Read a pass without a network", exact: true })).toBeVisible();
-  await main.getByText(/^What happened/).click();
-  const happened = main.locator("details", { has: page.locator("#happened") }).getByRole("listitem");
+  await expect(added.getByRole("heading", { name: "Read a pass without a network", exact: true })).toBeVisible();
+  await added.getByText(/^What happened/).click();
+  const happened = added.locator("details", { has: page.locator("#happened") }).getByRole("listitem");
   await expect(happened.filter({ hasText: /Run CI was asked for/ })).toHaveCount(1);
   await expect(happened.filter({ hasText: /Merge with the bot was asked for/ })).toHaveCount(0);
   await lookUntil(/Merge with the bot was asked for, and it happened/);
   await expect(happened.filter({ hasText: /Run CI was asked for, and it happened/ })).toHaveCount(1);
   await expect(happened.filter({ hasText: /^Merge with the bot was asked for/ })).toHaveCount(1);
-  await expect(main.getByRole("region", { name: "Artifact overview" }).getByRole("status")).toHaveText(/Merged\s*Into main\./);
+  await expect(added.getByRole("region", { name: "Artifact overview" }).getByRole("status")).toHaveText(/Merged\s*Into main\./);
 });
 
 test("a reviewer who only commented is waited for by name, until they approve", async ({ page, start }) => {
-  const { main, dir, lookUntil } = await atTheTask(page, start);
+  const { added, dir, lookUntil } = await atTheTask(page, start);
   await add(page, "https://github.com/ridgeline/doors/pull/44");
-  await expect(main.getByRole("heading", { name: "Write the name of the gym on the reader", exact: true })).toBeVisible();
+  await expect(added.getByRole("heading", { name: "Write the name of the gym on the reader", exact: true })).toBeVisible();
   // GitHub would merge it, and Jo is on no list of GitHub's any more.
-  await expect(main.getByRole("region", { name: "Reviewers" })).toContainText("Commented · approval needed");
-  await main.getByText("Conversations and files", { exact: true }).click();
+  await expect(added.getByRole("region", { name: "Reviewers" })).toContainText("Commented · approval needed");
+  await added.getByText("Conversations and files", { exact: true }).click();
   const jo = page.frameLocator("iframe[data-shown]").getByRole("listitem").filter({ hasText: "jo" });
   await expect(jo).toContainText("commented. Was asked and did not approve what it is now");
-  await main.getByText(/^All actions and permissions/).click();
-  await expect(main.getByText(/“Asked for a review and did not approve what it is now” is at most 0 \(now: 1\)/)).toBeVisible();
-  await expect(main.getByText(/Can it be merged” is “yes”/).first()).toBeVisible();
-  await main.getByRole("button", { name: "Look again" }).click();
-  await main.getByText(/^What happened/).click();
-  await expect(main.getByText(/Merge with the bot was asked for/)).toHaveCount(0);
+  await added.getByText(/^All actions and permissions/).click();
+  await expect(added.getByText(/“Asked for a review and did not approve what it is now” is at most 0 \(now: 1\)/)).toBeVisible();
+  await expect(added.getByText(/Can it be merged” is “yes”/).first()).toBeVisible();
+  await added.getByRole("button", { name: "Look again" }).click();
+  await added.getByText(/^What happened/).click();
+  await expect(added.getByText(/Merge with the bot was asked for/)).toHaveCount(0);
 
   // A minute later. The demo counts from the time of this file.
   const demo = readdirSync(dir).find((name) => name.startsWith("orchard-demo-"))!;
@@ -92,5 +93,5 @@ test("a reviewer who only commented is waited for by name, until they approve", 
   utimesSync(join(dir, demo, "reviewers-count"), earlier, earlier);
   await lookUntil(/Merge with the bot was asked for, and it happened/);
   await expect(jo).toHaveText(/^jo\s*approved$/);
-  await expect(main.getByRole("region", { name: "Artifact overview" }).getByRole("status")).toHaveText(/Merged\s*Into main\./);
+  await expect(added.getByRole("region", { name: "Artifact overview" }).getByRole("status")).toHaveText(/Merged\s*Into main\./);
 });

@@ -51,6 +51,8 @@ test("steps that share an agent are one tab with the name of their phase", () =>
 test("a flat list is called Build while it has one agent, and a reviewer goes by the step", () => {
   const [one, review, other] = [phase("implement"), phase("review", { review: true }), phase("verify")];
   assert.deepEqual([one, review].map((step) => threadName(task([one, review]), step)), ["Build", "Review"]);
+  // A reviewer alone does not go by the name of what others build.
+  assert.equal(threadName(task([review]), review), "Review");
   assert.deepEqual([one, other].map((step) => threadName(task([one, other]), step)), ["Implement", "Verify"]);
 });
 

@@ -34,7 +34,7 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
     await page.keyboard.press("ControlOrMeta+a");
     await box.fill("Look at the flag first");
     await ways.getByRole("radio", { name: "Interrupt" }).check();
-    await expect(ways).toHaveAccessibleDescription(/in the same conversation\. Not possible now\. Orchard cannot do this yet/);
+    await expect(ways).toHaveAccessibleDescription(/in the same thread\. Not possible now\. Orchard cannot do this yet/);
     await expect(send(page)).toHaveAttribute("aria-disabled", "true");
     await audit(page);
     expect(orchard.sent().filter(({ path }) => /messages|notes/.test(path))).toEqual([]);

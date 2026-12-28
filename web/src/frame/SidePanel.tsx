@@ -30,6 +30,8 @@ export interface Panel {
 export const useRoomForPanel = (): boolean => useWide("(min-width: 60rem)");
 
 const Whole = createContext(false);
+/** Whether this stands in a panel that has the place of the page, because there is no room beside it. */
+export const useInPlace = (): boolean => useContext(Whole);
 /** Whether the panel has the place of the page too. */
 const Full = createContext(false);
 

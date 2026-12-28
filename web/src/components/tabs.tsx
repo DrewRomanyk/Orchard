@@ -21,7 +21,7 @@ export const TabsList = ({ className, ...props }: Styled<TabsPrimitive.List.Prop
 export function TabsTab({ value, label, closes, onClose, className, children }: { value: string; label: string; closes: string; onClose: () => void; className?: string; children: ReactNode }) {
   return (
     <div role="presentation" data-tab={value} onAuxClick={({ button }) => { if (button === 1) onClose(); }} className={cn(
-      "group/tab relative flex h-8 max-w-48 shrink-0 items-center rounded-md border border-transparent text-sm font-semibold text-muted-foreground hover:bg-hover hover:text-foreground has-aria-selected:border-border has-aria-selected:bg-accent has-aria-selected:text-foreground forced-colors:has-aria-selected:border-[SelectedItem] touch:h-touch", className,
+      "group/tab relative flex h-8 max-w-48 shrink-0 items-center rounded-md border border-transparent text-sm font-semibold text-muted-foreground hover:bg-hover hover:text-foreground has-aria-selected:border-border has-aria-selected:bg-accent has-aria-selected:text-foreground forced-colors:has-aria-selected:border-[SelectedItem] touch:h-[calc(var(--spacing-touch)+2px)]", className,
     )}>
       <TabsPrimitive.Tab data-slot="tabs-tab" value={value} aria-label={label} title={label} aria-keyshortcuts="Delete"
         onKeyDown={(event) => { if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); onClose(); } }}
