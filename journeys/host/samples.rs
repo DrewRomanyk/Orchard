@@ -759,6 +759,7 @@ pub fn designing() -> Designing {
         for_brief: wrote.is_some(),
         reviews: vec![run("p-0")],
         wrote,
+        review: Some(design_review()),
     };
     Designing {
         brief: text(1),
@@ -772,6 +773,37 @@ pub fn designing() -> Designing {
             at: s(AT),
         }),
         design: Some(text(3)),
+        review_again: Some(s("p-0")),
+    }
+}
+
+pub fn design_review() -> DesignReview {
+    let answer = |became| FindingAnswer {
+        became,
+        why: s("Under Acceptance."),
+        revision: 3,
+    };
+    let found = |answer| DesignFinding {
+        found: Finding {
+            weight: Weight::Matters,
+            text: s("No case says how anybody sees that it is quiet."),
+            evidence: s("Acceptance has one case, about the switch."),
+            place: None,
+        },
+        answer,
+    };
+    DesignReview {
+        result_id: s("r-2"),
+        account_id: s("a-1"),
+        at: s(AT),
+        word: ReviewWord::Findings,
+        summary: s("It can be built, but not tried."),
+        gaps: vec![s("Nobody can tell what a holiday is.")],
+        findings: vec![
+            found(None),
+            found(Some(answer(FindingBecame::Repaired))),
+            found(Some(answer(FindingBecame::NotFollowed))),
+        ],
     }
 }
 

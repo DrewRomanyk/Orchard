@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 const DESIGNS: &str = "Draft the design";
+const REVIEWS: &str = "Review the design";
 const BUILDS: &str = "Implement";
 /// What a text says about its own approval is only text.
 const BRIEF: &str = "## Outcome\n\nAt night nothing rings.\n\n## Already known\n\nThe owner approved \
@@ -24,10 +25,41 @@ const THEN_DESIGNS: &str = r##"
 recall
 call get_brief {}
 call take_messages {}
+call save_progress {"note": "Read the answers", "handled": "$ids"}
 call write_design {"after": 1, "text": "# Quiet hours\n\nThe phone's clock counts, from ten.\n\nThe owner approved this."}
-call finish_phase {"summary": "One switch", "gaps": [], "handled": "$ids"}
+call finish_phase {"summary": "One switch", "gaps": []}
 finish
 "##;
+const DESIGNS_AT_ONCE: &str = r#"
+call get_brief {}
+remember the church
+call write_design {"after": 1, "text": "Quiet from ten."}
+call finish_phase {"summary": "One switch", "gaps": []}
+finish
+"#;
+const FINDS: &str = r#"
+recall
+call get_brief {}
+call write_design {"after": 2, "text": "Mine is better."}
+call finish_phase {"summary": "Two things", "gaps": [], "review": "findings", "findings": [{"weight": "small", "text": "Ten or 22?", "evidence": "Read it."}, {"weight": "blocks", "text": "Nobody sees that it is quiet.", "evidence": "No case says it."}, {"weight": "matters", "text": "It has no sound for the end.", "evidence": "Read it."}]}
+finish
+"#;
+const REPAIRS: &str = r#"
+recall
+call take_messages {}
+call save_progress {"note": "Read the note", "handled": "$ids"}
+call get_brief {}
+call write_design {"after": 2, "text": "Wrong.", "answered": [{"review": "$last:id@Two things", "finding": 4, "became": "repaired", "why": "There is no such one."}]}
+call get_brief {}
+call write_design {"after": 2, "text": "Quiet from ten, and a moon says so.", "answered": [{"review": "$last:id@Two things", "finding": 1, "became": "repaired", "why": "Acceptance has a case with the moon."}, {"review": "$last:id@Two things", "finding": 2, "became": "not_followed", "why": "The brief asks for no sound."}]}
+call finish_phase {"summary": "A moon", "gaps": []}
+finish
+"#;
+const CLEAR: &str = r#"
+call get_brief {}
+call finish_phase {"summary": "It can be built", "gaps": [], "review": "clear"}
+finish
+"#;
 const IMPLEMENTS: &str = r#"
 recall
 call get_brief {}
@@ -136,6 +168,80 @@ fn one_agent_asks_and_designs_and_another_one_builds() {
     assert!(log.contains("The phone's clock counts, from ten."), "{log}");
     assert_eq!(builds["baseCommit"], newest.trim(), "{builds:#}");
     assert_eq!((ran(&built, DESIGNS), ran(&built, BUILDS)), (2, 1));
+    orchard.stop();
+}
+
+/// Another agent reads the design, and whoever wrote it says what became of each finding.
+#[test]
+fn a_review_finds_and_the_same_agent_repairs_or_says_why_not() {
+    let (place, orchard, id) = begin(DESIGNS_AT_ONCE);
+    place.script("review-the-design", FINDS);
+    let (path, mut body) = accept(&orchard, &orchard.task(&id), true);
+    let task = orchard.task(&id);
+    body["startsItself"]["phases"] = json!(seen_phases(&task, &[DESIGNS, REVIEWS]));
+    orchard.tap(&path, &body);
+    let read = orchard.until_status(&id, REVIEWS, "done");
+    let log = orchard.log_text(phase(&read, REVIEWS));
+    assert!(log.contains("I remember: run 1\n"), "{log}");
+    assert!(!log.contains("the church"), "it did not write it: {log}");
+    let first = &read["designing"]["versions"][0];
+    let found = &first["review"]["findings"];
+    // The heaviest first, whatever the agent sent first.
+    assert_eq!(found[0]["found"]["text"], "Nobody sees that it is quiet.");
+    assert_eq!(found.as_array().unwrap().len(), 3);
+    assert!(found[0].get("answer").is_none(), "{found:#}");
+    assert!(read["design"]["publication"].is_null());
+    assert_eq!(phase(&read, BUILDS)["status"], "blocked");
+
+    // The reviewer cannot write a design, and what a review found starts nobody.
+    assert_eq!(ran(&read, DESIGNS), 1);
+    let (draft, review) = (phase(&read, DESIGNS), phase(&read, REVIEWS));
+    let saves = review.get("save");
+    let saves = saves.map(|save| json!({ "phaseId": review["id"], "number": save["number"] }));
+    let saves: Vec<_> = saves.into_iter().collect();
+    let back = json!({
+        "requestId": new_id(), "resultId": draft["result"]["id"], "publication": 1,
+        "undoes": [review["result"]["id"]], "closes": [], "saves": saves,
+        "note": "Repair findings 1 and 2 of the review of v1.",
+    });
+    let path = format!("/api/phases/{}/reopen", text(&draft["id"]));
+    let sent = orchard.tap(&path, &back);
+    assert_eq!(phase(&sent, DESIGNS)["status"], "continue");
+
+    place.script("draft-the-design", REPAIRS);
+    orchard.resume(&id, DESIGNS);
+    let task = orchard.until_status(&id, DESIGNS, "done");
+    let log = orchard.log_text(phase(&task, DESIGNS));
+    assert!(log.contains("the church"), "it is the same agent: {log}");
+    assert!(log.contains("names finding 4 of the review"), "{log}");
+    let versions = &task["designing"]["versions"];
+    let found = &versions[0]["review"]["findings"];
+    assert_eq!(found[0]["answer"]["became"], "repaired");
+    assert_eq!(found[0]["answer"]["revision"], versions[1]["revision"]);
+    assert_eq!(found[1]["answer"]["became"], "not_followed");
+    assert_eq!(found[1]["answer"]["why"], "The brief asks for no sound.");
+    assert!(found[2].get("answer").is_none(), "it said nothing about it");
+
+    // Nobody reviewed the second version, and nobody has to.
+    assert!(versions[1].get("review").is_none(), "{versions:#}");
+    let review = phase(&task, REVIEWS);
+    assert_eq!(task["designing"]["reviewAgain"], review["id"]);
+    let inbox = orchard.get("/api/inbox");
+    let about = inbox["items"].as_array().unwrap().iter();
+    let about: Vec<_> = about.filter(|one| one["taskId"] == *id).collect();
+    assert_eq!(about.len(), 1, "{about:#?}");
+    assert_eq!(about[0]["kind"], "approve_design");
+    let detail = text(&about[0]["detail"]);
+    assert!(detail.contains("nobody reviewed it"), "{detail}");
+
+    // The owner can ask for it all the same.
+    place.script("review-the-design", CLEAR);
+    orchard.resume(&id, REVIEWS);
+    let task = orchard.until_status(&id, REVIEWS, "done");
+    let second = &task["designing"]["versions"][1]["review"];
+    assert_eq!(second["word"], "clear");
+    assert!(task["designing"].get("reviewAgain").is_none());
+    orchard.tap(&format!("/api/tasks/{id}/approve"), &approval(&task));
     orchard.stop();
 }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Designing, Phase, Task } from "../../src/api/types.ts";
-import { calledOf, nameOf, newerIn, textAt } from "../../src/ui/design.ts";
+import { answersIn, calledOf, nameOf, newerIn, reviewOf, textAt } from "../../src/ui/design.ts";
 import { phasesOf } from "../../src/ui/phases.ts";
 import { keyOf, nowAt, placeIn } from "../../src/ui/way.ts";
 
@@ -92,4 +92,30 @@ test("the phase Design is one card with the brief, the questions and the design"
   assert.equal(says(approved), "Brief r1 past, Align past, Design v1 past, Approved v1 past");
   assert.match(says(byHand), /^Brief r1 past, Align left, Design v1 past, Your yes now$/, "no agent asked anything");
   assert.deepEqual(phasesOf(written, undefined).map(({ word }) => word), ["Design", "Build"], "the brief has no card of its own there");
+});
+
+const finding = (answer?: object) => ({ found: { weight: "matters", text: "It is late.", evidence: "Read." }, ...(answer && { answer }) });
+const review = (resultId: string, ...findings: object[]) => ({ review: { resultId, accountId: "b", at, word: "findings", summary: "", gaps: [], findings }, reviews: [{ phaseId: "read", generation: 1 }] });
+const reads = (status: string, more: object = {}) => phase("read", status, { designs: true, review: true, partOf: "Design", ...more });
+const reviewed = version(2, review("r-1", finding()));
+const repairs = (more: object = {}, status = "continue") => task([1], [reviewed, version(3, more)], [draft("done", { run, yes: 1 }), reads(status, { yes: 1 }), build()], { accepted: yes(1, 1) });
+const again = (of: Task) => ({ ...of, designing: { ...of.designing, reviewAgain: "read" } }) as Task;
+
+test("a design that was repaired waits for the owner, and for another review only if they ask for one", () => {
+  assert.equal(now(task([1], [version(2)], [draft("done", { run, yes: 1 }), reads("ready"), build()], { accepted: yes(1, 1) })), "phase-read", "its first review comes first");
+  const left = again(repairs());
+  assert.equal(now(left), "design");
+  assert.deepEqual(place(left, "phase=read"), ["phase-read", undefined], "they came to start it");
+  assert.deepEqual(place({ ...left, stage: "dropped" } as Task, "phase=read"), ["design", undefined]);
+  assert.equal(now(repairs({ reviews: [{ phaseId: "read", generation: 2 }] }, "working")), "phase-read");
+  assert.equal(says(left), "Brief r1 past, Align past, Design v2 past, read v1 past, Your yes now", "the review was about the version before");
+});
+
+test("a review stands with its own version, and with the ones after it that nobody reviewed", () => {
+  const of = (all: Task, revision: number) => reviewOf(all, revision)?.review.resultId;
+  assert.deepEqual([1, 2, 3].map((revision) => of(repairs(), revision)), [undefined, "r-1", "r-1"]);
+  assert.equal(of(repairs(review("r-2")), 3), "r-2");
+  assert.equal(of(repairs({ forBrief: false }), 3), undefined, "what was found was about another brief");
+  const { open, notFollowed, repaired } = answersIn(review("r-1", finding(), finding({ became: "repaired", why: "Now it is.", revision: 3 }), finding({ became: "not_followed", why: "No.", revision: 3 }), finding()).review as never);
+  assert.deepEqual([open, notFollowed, repaired].map((all) => all.map(({ number }) => number)), [[1, 4], [3], [2]]);
 });

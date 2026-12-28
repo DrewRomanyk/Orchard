@@ -1184,7 +1184,7 @@ async fn one_tap_accepts_several_briefs_and_starts_only_their_designs() -> Resul
     for (_, handed) in &started {
         let designer = &handed.worker;
         desk.store
-            .write_design(designer, 1, "v1", &[advises("Rollout", true)])
+            .write_design(designer, 1, "v1", &[advises("Rollout", true)], &[])
             .await?;
         let saving = Saving {
             after: handed.after,
