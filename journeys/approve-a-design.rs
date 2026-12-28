@@ -777,7 +777,7 @@ async fn task_at_work(desk: &Desk) -> Result<String> {
     Ok(task)
 }
 
-/// `beforehand` as every Orchard before number 68 had it.
+/// `beforehand` as every Orchard before number 70 had it.
 async fn with_older_starts(file: &Path, made: &str, index: &str, number: i64) -> Result<()> {
     let table = made.lines().filter(|line| !line.contains("designs"));
     let table = table

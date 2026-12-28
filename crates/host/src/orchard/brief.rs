@@ -541,6 +541,7 @@ impl Orchard {
     /// What the owner said yes to before there is a design, and the text of it.
     pub(super) async fn accepted_brief(&self, view: &TaskView) -> Reply<Option<AcceptedBrief>> {
         let accepted = view
+            .summary
             .designing
             .as_ref()
             .and_then(|now| now.accepted.as_ref());
