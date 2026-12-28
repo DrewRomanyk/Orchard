@@ -11,18 +11,12 @@ set +e -uo pipefail
 isAllowed=
 end() {
   [ -z "$isAllowed" ] || return 0
-  # Only what bash can do by itself, because a program can be missing here. Whoever started this is the worker, so that one ends if no process has
-  # the name, for example after the runner renewed itself. If you try this by hand, that is your shell.
-  local pid=$PPID name stat
-  while [[ $pid =~ ^[0-9]+$ ]] && [ "$pid" -gt 1 ]; do
-    name=; read -r name < "/proc/$pid/comm"
-    [ "$name" != Runner.Worker ] || { kill -KILL "$pid"; return; }
-    # The number after the state. The name before it can have spaces and brackets.
-    stat=; read -r stat < "/proc/$pid/stat"
-    stat=${stat##*) }; stat=${stat#* }; pid=${stat%% *}
-  done
-  [ "$PPID" -le 1 ] || kill -KILL "$PPID"
-} 2>/dev/null
+  # The runner starts this itself, so whoever started this is the worker that would run the steps, whatever its name is. It is systemd only if that one
+  # is gone already. Nothing else decides here, because a program or a free file can be missing. If you try this by hand, it ends your shell.
+  local name=
+  read -r name < "/proc/$PPID/comm"
+  [ "$name" = systemd ] || [ "$PPID" -le 1 ] || kill -KILL "$PPID"
+}
 trap end EXIT
 allowed=DrewRomanyk/Orchard
 service=orchard-checks.service
