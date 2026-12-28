@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { projectChoice, takes } from "../browser/orchard.ts";
+import { projectChoice, sidebar, takes } from "../browser/orchard.ts";
 import { expect, test, type Orchard } from "./orchard.ts";
 
 // A new initiative against the real Host: one tap makes it and gives the owner's words to the Lead.
@@ -49,6 +49,7 @@ test("one tap makes an initiative and starts the Lead with the words, also when 
   await expect(page.getByRole("group", { name: "You" }).filter({ hasText: "For the initiative Fewer bells" })).toHaveCount(1);
   expect(new Set(taps(orchard).slice(before).map(({ body }) => JSON.stringify(body))).size).toBe(1);
 
-  await page.goto(`${orchard.url}${project}`);
-  for (const name of ["Calm nights", "Fewer bells"]) await expect(page.getByRole("main").getByRole("link", { name })).toHaveCount(1);
+  // Each is there once.
+  const there = await sidebar(page);
+  for (const name of ["Calm nights", "Fewer bells"]) await expect(there.getByRole("link", { name })).toHaveCount(1);
 });

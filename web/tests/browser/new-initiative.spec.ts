@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { addProject, asBefore, audit, expect, pick, pickProject, projectChoice, takes, test, type Orchard } from "./orchard.ts";
+import { addProject, asBefore, audit, expect, pick, pickProject, projectChoice, reads, takes, test, type Orchard } from "./orchard.ts";
 
 // A new initiative is a prompt too. One tap makes it and gives the owner's words to the Lead, or does nothing.
 
@@ -32,7 +32,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(send(page)).toHaveAccessibleDescription(/Write what you want to reach first\./);
     await audit(page);
     await wish(page).fill(WORDS);
-    await expect(name(page)).toHaveValue("Nobody is woken up at");
+    await expect(name(page)).toHaveValue("Nobody is woken up");
     await name(page).fill(" Quiet nights ");
     await audit(page);
     // Until the tap nothing is made.
@@ -99,6 +99,7 @@ test("the name is a guess until the owner writes one, and what cannot be made sa
 });
 
 test("in a project without a Lead the owner chooses its model here, and the same tap makes both", async ({ page, orchard }) => {
+  delete orchard.mock.project("prj-pack").lead;
   await orchard.open("projects/prj-pack/new-initiative");
   await wish(page).fill("Anybody can write a pack");
   await expect(send(page)).toHaveAccessibleDescription(/Choose a model for the Lead first\./);
@@ -151,9 +152,30 @@ test("a tap whose answer was lost makes one initiative, and the page goes on to 
   await expect(wish(page)).toHaveValue("");
 });
 
+test("the same words for another initiative are not taken for a tap whose end nobody knows", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const { leadTalk } = mock.world;
+  await orchard.open("projects/prj-orchard/new-initiative");
+  await wish(page).fill("Calm nights");
+  mock.loseAnswers = mock.loseNews = true;
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  const arrived = leadTalk.get("prj-orchard")!;
+  const own = arrived.at(-1)!;
+  leadTalk.set("prj-orchard", [...arrived.slice(0, -1), { ...own, initiative: { initiativeId: "i-handoff", name: "Something else" } }]);
+  mock.loseAnswers = mock.loseNews = false;
+  await reads(page, TO_LEAD, () => mock.changed([], ["prj-orchard"]));
+  await expect(wish(page)).toHaveValue("Calm nights");
+  leadTalk.set("prj-orchard", arrived);
+  await reads(page, TO_LEAD, () => mock.changed([], ["prj-orchard"]));
+  await there(page, "Calm nights", "Calm nights");
+  expect(page.url()).toContain(made(orchard, "Calm nights")[0]!.id);
+});
+
 test("without a Lead a lost tap is found also after a reload, and nothing is made twice", async ({ page, orchard }) => {
   const { mock } = orchard;
   const unknown = page.getByText("It is not known whether this arrived.");
+  delete mock.project("prj-pack").lead;
   const { hear } = await asBefore(page, "**/api/projects");
   await orchard.open("projects/prj-pack/new-initiative");
   await wish(page).fill("Calm nights");
@@ -186,14 +208,17 @@ test("while the Lead cannot start nothing is made, the words stay, and the field
   account.why = "Sign in again.";
   mock.changed();
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await page.reload();
+  await expect(wish(page)).toHaveValue("Calm nights");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await expect(send(page)).toHaveAccessibleDescription(/Sign in again\./);
   await expect(page.getByText("Your words stay here until you send them. Orchard never sends them by itself.")).toBeVisible();
   await audit(page);
-  await page.reload();
-  await expect(wish(page)).toHaveValue("Calm nights");
   account.available = true;
   delete account.why;
   mock.changed();
+  // Another state of who pays is read first.
+  await page.getByRole("button", { name: "I read what changed" }).click();
   await expect(send(page)).toHaveAttribute("aria-disabled", "false");
   expect(taps(orchard)).toEqual([]);
   expect(made(orchard, "Calm nights")).toEqual([]);

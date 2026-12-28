@@ -1017,8 +1017,6 @@ async fn data_of_number_57_keeps_what_was_put_away() -> Result<()> {
     Ok(())
 }
 
-/// The owner says with their wish in which initiative they want it. The Lead reads that, and
-/// nothing is in it before they accept a task there.
 #[tokio::test]
 async fn a_wish_makes_its_initiative_with_the_same_tap_or_nothing() -> Result<()> {
     let desk = Desk::open().await?;
@@ -1096,6 +1094,8 @@ async fn a_wish_makes_its_initiative_with_the_same_tap_or_nothing() -> Result<()
     Ok(())
 }
 
+/// The owner says with their wish in which initiative they want it. The Lead reads that, and
+/// nothing is in it before they accept a task there.
 #[tokio::test]
 async fn a_wish_names_the_initiative_that_the_owner_chose_for_it() -> Result<()> {
     let desk = Desk::open().await?;

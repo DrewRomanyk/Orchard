@@ -50,8 +50,7 @@ pub struct BegunWithLead {
 }
 
 impl Store {
-    /// See the module. The same tap again gives the project from before, and after a space the
-    /// initiative if it made one.
+    /// See the module. The same tap again gives what [`Store::begun`] reads.
     pub async fn begin_with_lead(
         &self,
         tap: Tap<'_>,
@@ -158,16 +157,27 @@ impl Store {
         let handed = lead
             .start(&mut tx, base, order.policy, order.reach, false)
             .await?;
-        let made = match &initiative {
-            Some(initiative) => format!("{project} {initiative}"),
-            None => project.clone(),
-        };
-        tap.record(&mut tx, &what, &made, Some(&project)).await?;
+        // One ID that goes with the project, because its deletion finds the owner's words by that.
+        let made = initiative.as_deref().unwrap_or(&project);
+        tap.record(&mut tx, &what, made, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(BegunWithLead {
             project,
             initiative,
             handed,
         }))
+    }
+
+    /// The project and the initiative that an earlier tap made, by what it left.
+    pub async fn begun(&self, space: &str, made: String) -> Result<(String, Option<String>)> {
+        let project = sqlx::query_scalar("SELECT project FROM initiatives WHERE space=? AND id=?")
+            .bind(space)
+            .bind(&made)
+            .fetch_optional(&self.0)
+            .await?;
+        Ok(match project {
+            Some(project) => (project, Some(made)),
+            None => (made, None),
+        })
     }
 }

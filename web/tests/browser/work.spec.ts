@@ -763,8 +763,8 @@ test("the day of an initiative comes from Orchard's own calendar", async ({ page
   await expect(wanted).toHaveAccessibleName("Wanted by: 15 February 2027");
   await expect(wanted).toBeFocused();
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("main")).toContainText("15 February 2027");
-  expect(orchard.sent().at(-1)!.body).toMatchObject({ wantedBy: "2027-02-15" });
+  // The day stands on the page before it is saved too.
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ wantedBy: "2027-02-15" });
 });
 
 test("a lost answer to a change of an initiative says once that it was saved", async ({ page, orchard }) => {

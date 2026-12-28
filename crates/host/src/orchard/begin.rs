@@ -219,10 +219,7 @@ impl Orchard {
         let begun = self.store.begin_with_lead(tap, begin).await;
         let begun = begun.map_err(Refusal::from).and_then(did);
         let (project_id, initiative_id) = match begun {
-            Ok(Did::Before(made)) => match made.split_once(' ') {
-                Some((project, initiative)) => (project.into(), Some(initiative.into())),
-                None => (made, None),
-            },
+            Ok(Did::Before(made)) => self.store.begun(SPACE, made).await?,
             Ok(Did::Now(begun)) => {
                 fault::point("lead started");
                 // The run looks for its beginning there, and this is the first one.

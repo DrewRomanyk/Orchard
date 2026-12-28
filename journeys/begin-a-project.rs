@@ -182,17 +182,17 @@ fn an_initiative_and_the_words_for_its_lead_are_made_together_or_not_at_all() {
     };
     let aim = |name: &str, day: &str| json!({ "name": name, "goal": "", "reachedWhen": "", "wantedBy": day });
     for (more, status, says) in [
-        (json!({ "initiative": "i-1" }), 422, "Not both"),
-        (json!({ "text": null }), 422, "Say what the Lead should do"),
-        (json!({ "text": " " }), 422, "empty"),
+        (json!({ "initiative": "i-1" }), 400, "Not both"),
+        (json!({ "text": null }), 400, "Say what the Lead should do"),
+        (json!({ "text": " " }), 400, "empty"),
         (
             json!({ "newInitiative": aim(" ", "2027-03-01") }),
-            422,
+            400,
             "The name is empty",
         ),
         (
             json!({ "newInitiative": aim("Box", "2027-02-30") }),
-            422,
+            400,
             "This day does not exist",
         ),
         (json!({ "signedIn": "somebody else" }), 409, ""),

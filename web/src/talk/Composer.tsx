@@ -204,7 +204,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
 
 /** Whether this message is the one of that tap. One without words is known by the draft that went with it. */
 export const isWhatWasSent = (one: Line, { text, draft, newInitiative }: { text?: string; draft?: number; newInitiative?: NewAim }): boolean =>
-  (draft === undefined ? one.text === text : "draft" in one && one.draft?.number === draft) && (!newInitiative || madeFor(one) !== undefined);
+  (draft === undefined ? one.text === text : "draft" in one && one.draft?.number === draft) && (!newInitiative || ("initiative" in one && one.initiative?.name === newInitiative.name));
 /** The initiative that the owner wants it in, also if the same tap made that. */
 export const madeFor = (one: Line | undefined): string | undefined => (one && "initiative" in one ? one.initiative?.initiativeId : undefined);
 
