@@ -23,6 +23,9 @@ test("the bar on top names the way to each page, and only somebody's own words a
   const kindSteps = whereIs(["kinds", "orchard/pull-request"], work, [{ id: "orchard/pull-request", title: "Pull request" }] as never);
   assert.equal(kindSteps.map(({ name }) => name).join(" / "), "Settings / Artifact types / Pull request");
   assert.deepEqual(kindSteps.map(({ own }) => own ?? false), [true, true, false]);
+  const flows = [{ id: "own/ship", name: "Ship it" }] as never;
+  assert.deepEqual(whereIs(["packs", "own/ship"], work, undefined, flows).map(({ name, own }) => [name, own ?? false]), [["Settings", true], ["Workflows", true], ["Ship it", false]]);
+  assert.equal(names("packs/gone"), "Settings / Workflows");
 });
 
 test("a way that is still loading is awaited, and one that nobody will name is not", () => {

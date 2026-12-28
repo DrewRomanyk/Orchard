@@ -38,7 +38,7 @@ async function draw(file: string, name: string, props: object, watched: string[]
 
 const common = {
   "/api/session": sample("session"), [paths.read.projects]: sample("projects"), [paths.read.accounts]: sample("accounts"),
-  [paths.read.packs]: sample("packs"), [paths.read.bundles]: sample("bundles"), [paths.read.plugins]: sample("host/Plugins")[0], [paths.read.inbox]: sample("inbox"), [paths.read.allTasks]: sample("tasks"),
+  [paths.read.packs]: sample("packs"), [paths.read.bundles]: sample("bundles"), [paths.read.workflowUses]: sample("host/WorkflowUse"), [paths.read.plugins]: sample("host/Plugins")[0], [paths.read.inbox]: sample("inbox"), [paths.read.allTasks]: sample("tasks"),
   [paths.read.initiatives]: sample("host/InitiativeSummary"), [paths.read.artifacts]: [],
 };
 

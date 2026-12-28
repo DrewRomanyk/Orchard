@@ -1,14 +1,17 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { AcceptSetting, Account, OnlyByTap, Pack, Project, SeenSetting, SetAccepts, TakeBackAccepts, WhoAccepts, Workflow, WorkflowChange } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
+import { PanelTitle } from "../frame/SidePanel.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
+import { readAcceptsPanel } from "../ui/flow.ts";
 import { compare, condense } from "../ui/lines.ts";
-import { Act, Missing, More, Place, Title, WaitPage, When } from "../ui/parts.tsx";
+import { Act, Missing, More, Place, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead } from "../ui/use.ts";
@@ -60,7 +63,8 @@ function Accepts({ project, accepts, packs, accounts, open }: Facts & { packs: P
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)] divide-y divide-border border-y border-border">
         {flows.map(({ flow, pack }) => (
-          <Flow key={flow.id} {...{ project, accepts, accounts, flow, pack }} setting={accepts.settings.find((one) => one.workflow === flow.id)} isOpen={open === flow.id && lead !== undefined} />
+          <Flow key={flow.id} {...{ project, accepts, accounts, flow, pack }} setting={accepts.settings.find((one) => one.workflow === flow.id)} isOpen={open === flow.id && lead !== undefined}
+            open={(yes) => go(href(["projects", project.id, "accepts"], { workflow: yes ? flow.id : undefined }), { replace: true })} />
         ))}
         {set.filter((one) => one.since === "gone").map((one) => <Gone key={one.number} project={project} setting={one} />)}
       </div>
@@ -86,12 +90,50 @@ function NoneByItself({ why, project, account }: { why: OnlyByTap; project: stri
   return <p className="note"><b>{says} Every result comes to you, whatever you choose here.</b> {then}</p>;
 }
 
-function Flow({ project, accepts, accounts, flow, pack, setting, isOpen }: Facts & { flow: Workflow; pack: Pack; setting: AcceptSetting | undefined; isOpen: boolean }) {
+/** The same for one workflow, beside its page. */
+export function AcceptsPanel({ of }: { of: string }) {
+  const at = readAcceptsPanel(of);
+  return <>
+    <PanelTitle name={TITLE}>{TITLE}</PanelTitle>
+    {at ? <InPanel key={of} {...at} /> : <p className="p-4 text-muted-foreground">{NOTHING}</p>}
+  </>;
+}
+
+const NOTHING = "This project or this workflow does not exist any more.";
+
+function InPanel({ project: id, workflow }: { project: string; workflow: string }) {
+  const all = together({ projects: useRead(paths.read.projects), accepts: useRead(paths.read.accepts(id)), packs: useRead(paths.read.packs), accounts: useRead(paths.read.accounts) });
+  // Closed first where the text has changed, because then the owner looks at that before they choose.
+  const [chosen, choose] = useState<boolean>();
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 px-4 py-4">
+      <Wait of={all} what="who accepts">
+        {({ projects, accepts, packs, accounts }) => {
+          const project = projects.find((one) => one.id === id);
+          const pack = packs.find(({ workflows }) => workflows.some((one) => one.id === workflow));
+          if (!project || !pack) return <p className="text-muted-foreground">{NOTHING}</p>;
+          const { lead } = project;
+          const setting = accepts.settings.find((one) => one.workflow === workflow);
+          const isOpen = lead !== undefined && (chosen ?? stateOf(setting, lead) !== "changed");
+          return <>
+            <p>In <ProjectName of={project} />. You accept the result of every step, unless you let its Lead do it.</p>
+            {accepts.onlyByTap && lead && <NoneByItself why={accepts.onlyByTap} project={id} account={accountName(accounts, lead.accountId)} />}
+            {!lead && <p className="note"><b>This project has no Lead, so you accept every result.</b> <a className={LINK} href={href(["projects", id, "settings"])}>Choose a Lead</a> first.</p>}
+            <Flow {...{ project, accepts, accounts, pack, setting, isOpen }} flow={pack.workflows.find((one) => one.id === workflow)!} open={choose} />
+            <Always />
+          </>;
+        }}
+      </Wait>
+    </div>
+  );
+}
+
+function Flow({ project, accepts, accounts, flow, pack, setting, isOpen, open: set }: Facts & { flow: Workflow; pack: Pack; setting: AcceptSetting | undefined; isOpen: boolean; open: (yes: boolean) => void }) {
   const { lead } = project;
   const state = stateOf(setting, lead);
   const id = headingOf(flow.id);
   const open = (yes: boolean) => {
-    go(href(["projects", project.id, "accepts"], { workflow: yes ? flow.id : undefined }), { replace: true });
+    set(yes);
     focusOn(id);
   };
   const choose = <Button variant="outline" aria-describedby={id} onClick={() => open(true)}>{state === "changed" ? "Choose again" : "Change"}</Button>;

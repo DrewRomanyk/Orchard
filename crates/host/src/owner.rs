@@ -267,6 +267,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         show!("/api/bundles", bundles),
+        show!("/api/workflow-uses", workflow_uses),
         show!("/api/plugins", plugins),
         show!("/api/plugins/{id}/at-work", at_work_on_plugin, id),
         read(

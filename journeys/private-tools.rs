@@ -183,6 +183,45 @@ fn with_a_rollout(place: &Place) {
 }
 
 #[test]
+fn a_workflow_says_how_many_open_tasks_keep_which_text_of_it() {
+    let place = Place::new();
+    with_a_rollout(&place);
+    let host = Orchard::start(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    let make = |title: &str| {
+        let new = json!({ "title": title, "outcome": "At night nothing rings.", "workflow": "own/ship",
+            "fingerprint": host.fingerprint("own/ship"), "design": "## Outcome\n\nQuiet." });
+        host.tap(&format!("/api/projects/{project}/tasks"), &new)
+    };
+    let uses = || host.get("/api/workflow-uses");
+    let says = |tasks: i64, earlier: i64| json!([{ "workflow": "own/ship", "tasks": tasks, "earlier": earlier }]);
+    assert_eq!(uses(), json!([]));
+    make("Quiet hours");
+    let bells = make("Quiet bells");
+    assert_eq!(uses(), says(2, 0));
+
+    // What is over does not count.
+    host.tap(
+        &format!("/api/tasks/{}/drop", text(&bells["id"])),
+        &dropping(&bells),
+    );
+    assert_eq!(uses(), says(1, 0));
+
+    // The one from before keeps its text.
+    let file = place.path("packs/own/workflows/ship/workflow.json");
+    let other = fs::read_to_string(&file).unwrap();
+    let other = other.replace("Do Implement.", "Do it well.");
+    fs::write(&file, other).unwrap();
+    assert_eq!(uses(), says(1, 1));
+    make("Quiet doors");
+    assert_eq!(uses(), says(2, 1));
+
+    // Nobody gets a new one from a pack that is gone.
+    fs::remove_dir_all(place.path("packs/own")).unwrap();
+    assert_eq!(uses(), says(2, 2));
+}
+
+#[test]
 fn a_phase_of_my_own_workflow_runs_only_if_i_switched_it_on() {
     let place = Place::new();
     with_a_rollout(&place);

@@ -56,7 +56,8 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   const wide = useWide("(min-width: 40rem)");
   const target = newTaskIn(work, here);
   const kinds = useRead(path[0] === "kinds" && path[1] !== undefined ? read.kinds : undefined).value;
-  const steps = whereIs(path, work, kinds?.attached);
+  const packs = useRead(path[0] === "packs" && path[1] !== undefined ? read.packs : undefined).value;
+  const steps = whereIs(path, work, kinds?.attached, packs?.flatMap(({ workflows }) => workflows));
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
   const [searching, setSearching] = useState(false);
   const search = useCallback(() => setSearching((was) => !was), []);

@@ -3,7 +3,7 @@ import { Shell } from "./app.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { leadPanel, readLeadPanel } from "./screens/about.ts";
-import { AcceptsPage } from "./screens/Accepts.tsx";
+import { AcceptsPage, AcceptsPanel } from "./screens/Accepts.tsx";
 import { AnswersPage } from "./screens/Answers.tsx";
 import { NewTaskPage } from "./screens/Ask.tsx";
 import { ToTurn, TurnPanel } from "./screens/HandOver.tsx";
@@ -25,6 +25,8 @@ import { KeepsTask, NamedTask, TaskPage } from "./screens/Task.tsx";
 import { TaskPanel } from "./screens/TaskFacts.tsx";
 import { NewThreadPage, ThreadPage, ThreadPanel } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
+import { FlowPanel, WorkflowPage } from "./screens/Workflow.tsx";
+import { readFlowPanel } from "./ui/flow.ts";
 import { Missing } from "./ui/parts.tsx";
 import { taskName } from "./ui/identity.ts";
 import { isFull, returnToSpot, usePlace, withPanel, type Place } from "./ui/route.ts";
@@ -68,6 +70,7 @@ const ROUTES = [
   route("accounts", () => <SettingsPage section="accounts" />),
   route("connected-tools", () => <SettingsPage section="connected-tools" />),
   route("packs", (_, query) => <SettingsPage section="packs" params={query} />),
+  route("packs/:flow", ({ flow }) => <WorkflowPage key={flow} id={flow} />),
   route("kinds", () => <SettingsPage section="kinds" />),
   route("kinds/:kind", ({ kind }) => <KindPage key={kind} id={kind} />),
   route("settings", () => <SettingsPage />),
@@ -78,8 +81,8 @@ const ROUTES = [
   route("settings/projects", () => <SettingsPage section="projects" />),
 ];
 
-/** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. `same` leaves out what does not make it another panel. */
-const PANELS: Record<string, { name: string; fills?: true; same?: (of: string) => string; draw: (of: string) => ReactNode }> = {
+/** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. `same` leaves out what does not make it another panel. Without room beside it, the page that `unfolds` it shows it itself. */
+const PANELS: Record<string, { name: string; fills?: true; same?: (of: string) => string; unfolds?: (of: string, path: string[]) => boolean; draw: (of: string) => ReactNode }> = {
   lead: {
     name: "The Lead", fills: true, same: (of) => leadPanel(readLeadPanel(of).project),
     draw: (of) => { const { project, about } = readLeadPanel(of); return <LeadPanel key={project} id={project} about={about} />; },
@@ -91,15 +94,18 @@ const PANELS: Record<string, { name: string; fills?: true; same?: (of: string) =
   talk: { name: "Conversation", fills: true, draw: (of) => <MadePanel key={of} what="talk" of={of} /> },
   changes: { name: "Changes", fills: true, draw: (of) => <MadePanel key={of} what="changes" of={of} /> },
   checks: { name: "Checks", fills: true, draw: (of) => <MadePanel key={of} what="checks" of={of} /> },
+  accepts: { name: "Who accepts results", draw: (of) => <AcceptsPanel key={of} of={of} /> },
+  flow: { name: "A part of a workflow", unfolds: (of, [first, id]) => first === "packs" && id !== undefined && readFlowPanel(of)?.id === id, draw: (of) => <FlowPanel key={of} of={of} /> },
   thread: { name: "Thread", fills: true, draw: (thread) => <ThreadPanel key={thread} id={thread} /> },
 };
 
-function panelIn(place: Place): Panel | undefined {
-  const { hash, query } = place;
+function panelIn(place: Place, room: boolean): Panel | undefined {
+  const { hash, path, query } = place;
   const at = query.get("panel");
   const [, kind = "", of = ""] = /^([a-z-]+)\.(.+)$/.exec(at ?? "") ?? [];
   if (at === null || hash.length > LONGEST || !Object.hasOwn(PANELS, kind)) return undefined;
-  const { name, fills, same, draw } = PANELS[kind]!;
+  const { name, fills, same, unfolds, draw } = PANELS[kind]!;
+  if (!room && unfolds?.(of, path)) return undefined;
   return { at: same?.(of) ?? at, link: at, name, body: draw(of), ...(fills && { full: isFull(place) }) };
 }
 
@@ -116,14 +122,15 @@ function draw({ hash, path, query }: Place): ReactNode {
 /** The page that belongs to the address, inside the frame. */
 export function Pages() {
   const place = usePlace();
-  const [panel, room] = [panelIn(place), useRoomForPanel()];
-  const [last, seen] = [useRef<string>(undefined), useRef<string>(undefined)];
+  const room = useRoomForPanel();
+  const panel = panelIn(place, room);
+  const [last, seen] = [useRef<{ page: string; instead: boolean }>(undefined), useRef<string>(undefined)];
   const instead = panel !== undefined && !room;
   // Runs after the new page took the focus, so a row the owner comes back to gets it.
   useEffect(() => {
     const page = withPanel(place.hash);
-    const stayed = room && last.current === page;
-    last.current = page;
+    const stayed = !instead && last.current?.page === page && !last.current.instead;
+    last.current = { page, instead };
     return returnToSpot(stayed);
   }, [place]);
   const at = place.hash.length <= LONGEST && place.path[0] === "tasks" ? place.path[1] : undefined;

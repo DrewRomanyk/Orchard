@@ -15,6 +15,8 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/kinds", "Artifact types", "Settings"],
     ["#/settings/kinds", "Artifact types", "Settings"],
     ["#/kinds/orchard%2Fpull-request", "Pull request", "Settings"],
+    ["#/packs/flow-build", "Build and review", "Settings"],
+    ["#/packs/example-tools-incidents%2Flook-back", "Look back at an incident", "Settings"],
   ],
   "from when a thread could become a task": [
     ["#/threads/h2/task", THREAD, THREAD, "Turn into a task"],

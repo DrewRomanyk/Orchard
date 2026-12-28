@@ -218,6 +218,11 @@ fn one_tap_reviews_exactly_what_was_shown() {
     again["requestId"] = json!(new_id());
     orchard.refused(&path, &again);
     assert_eq!(task["title"], "Review #12 from somebody else's copy");
+    // Orchard keeps its workflow a little different, and that is no earlier text.
+    assert_eq!(
+        orchard.get("/api/workflow-uses"),
+        json!([{ "workflow": "orchard/review-a-pull-request", "tasks": 1, "earlier": 0 }])
+    );
     // Orchard wrote that design, and most of it stands in the template on purpose.
     assert_eq!(task["design"]["untouched"], Value::Null);
     let review = &task["review"];
