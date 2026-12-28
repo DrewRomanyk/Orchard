@@ -63,7 +63,7 @@ export function Panel({ artifact, kind, asks }: { artifact: Artifact; kind: Pick
         <p className="min-w-0 flex-1 py-1">Panel by <b className="font-semibold text-foreground"><Inert text={kind.id} /></b></p>
         {!closed && <span className="flex">
           <Button variant="ghost" size="sm" className={cn(!large && !more && "invisible")} onClick={() => setLarge(!large)}>{large ? "Smaller" : "Larger"}</Button>
-          <Button variant="ghost" size="sm" aria-label="Close the panel" onClick={() => close("closed")}>Close</Button>
+          <Button variant="ghost" size="sm" aria-label="Close this view" onClick={() => close("closed")}>Close</Button>
         </span>}
       </div>
       {closed ? (

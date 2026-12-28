@@ -537,7 +537,7 @@ async fn a_dropped_or_paused_task_keeps_its_questions() -> Result<()> {
     Ok(())
 }
 
-/// The table as every Orchard before number 69 had it.
+/// The table as every Orchard before number 68 had it.
 async fn with_older_requests(
     file: &Path,
     made: &BTreeMap<String, String>,

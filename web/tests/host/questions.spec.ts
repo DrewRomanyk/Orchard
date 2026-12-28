@@ -70,7 +70,7 @@ test("the owner answers all questions of a worker with one tap, and it goes on o
   expect(orchard.sent().filter(({ path }) => path.endsWith("/continue")), "nobody taps Continue").toEqual([]);
   await expect(page.getByRole("heading", { name: "The worker asked 3 questions" })).toBeVisible();
   // Nothing is left to come back with the next page.
-  expect(await page.evaluate(() => sessionStorage.getItem("orchard.answers"))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
 });
 
 test("some answers alone start nothing, and the last one does", async ({ page, orchard }) => {
@@ -125,7 +125,7 @@ test("an answer that is lost is no second one, and another window's answer stops
   expect(answers(orchard), "one tap in each window").toHaveLength(2);
   await page.getByRole("link", { name: "About this task" }).click();
   await expect(page.getByText(/^2 workers so far$/), "it went on once").toBeVisible();
-  expect(await page.evaluate(() => sessionStorage.getItem("orchard.answers")), "nothing stays of what nobody can answer any more").toBeNull();
+  expect(await page.evaluate(() => sessionStorage.length), "nothing stays of what nobody can answer any more").toBe(0);
 });
 
 test("what another window did meanwhile is still news after the owner's own tap", async ({ page, context, orchard }) => {

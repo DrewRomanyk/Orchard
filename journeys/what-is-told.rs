@@ -1659,7 +1659,13 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             other[0][part] = format!("{}0", text(&read[0][part])).into();
             other
         });
-        return other.collect();
+        // A page from before the last right for this flag, or from another state of it.
+        let mut before = read.clone();
+        before[0]["before"] = match read[0].get("before") {
+            Some(_) => Value::Null,
+            None => json!("[\"o1\"]"),
+        };
+        return other.chain([before]).collect();
     }
     let Some(right) = right else {
         return vec![one];
@@ -1993,6 +1999,29 @@ fn tap_a_flag(left: &mut Vec<taps::Tap>) {
     let (path, yes) = (shop::flag_path(&asks), shop::tap_on(&asks, "yes"));
     taps.tap("POST /api/rollouts/:id", &path, &yes);
     *left = taps.left;
+}
+
+/// The project has no Lead yet, which the other one has by then.
+fn tap_a_first_lead(left: &mut Vec<taps::Tap>) {
+    let place = Place::new();
+    place.script("lead", "call get_brief {}\nhang\n");
+    let orchard = Orchard::start(&place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    let project = orchard.add_project(&place);
+    let begin = json!({
+        "projectId": project, "text": "Ring only by day.", "accountId": STAND_IN,
+        "signedIn": orchard.signed_in(STAND_IN),
+    });
+    let begun = taps.tap("POST /api/beginnings", "/api/beginnings", &begin);
+    assert_eq!(begun["projectId"], project);
+    let said = orchard.get(&format!("/api/projects/{project}/lead/messages"));
+    assert_eq!(said.as_array().unwrap().len(), 1, "sent twice, it is one");
+    *left = taps.left;
+    orchard.stop();
 }
 
 /// Only a kind can open something without a tap, so this has a project whose kind does that.
@@ -3114,6 +3143,7 @@ finish
     accept_and_send_another(taps.orchard, &project);
     tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);
+    tap_a_first_lead(&mut taps.left);
     tap_who_may_open(&mut taps.left);
     tap_a_flag(&mut taps.left);
     tap_things_outside(&mut taps.left);
@@ -4597,9 +4627,19 @@ fn a_plan_that_cannot_work_says_why() {
         "The name is longer than 80 characters.",
     );
     let mut empty = new("2027-02-28");
-    empty["goal"] = " ".into();
-    no((path, empty), "The goal is empty.");
+    empty["name"] = " ".into();
+    no((path.clone(), empty), "The name is empty.");
     assert_eq!(orchard.get("/api/initiatives"), json!([]));
+    // The rest is there only if the owner says it.
+    orchard.tap(
+        &path,
+        &json!({ "name": "Nights", "goal": " ", "reachedWhen": "" }),
+    );
+    let made = &orchard.get("/api/initiatives")[0];
+    assert_eq!(
+        (&made["goal"], &made["reachedWhen"]),
+        (&json!(""), &json!(""))
+    );
 }
 
 /// What was read before a restart counts again once it is read again. A Host that is older than the

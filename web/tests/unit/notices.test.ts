@@ -35,7 +35,7 @@ class Browser {
 test("a notification says the project, the task and the question, and whose words are not Orchard's", () => {
   assert.deepEqual(noticeOf([item("q")], "all"), { title: "Question · Bells", body: "Ring at night\nAsked: “Which q?”", to: "#/tasks/t-1?phase=p-1&question=q" });
   assert.deepEqual(noticeOf([result("1")], "all"), { title: "Result ready · Bells", body: "Build: Ring at night", to: "#/tasks/t-1?phase=p-1" });
-  assert.deepEqual(noticeOf([item("", { kind: "news", title: "News from outside", detail: "One piece of news waits for you.", artifactId: "art-1" })], "all"), { title: "Updates · Bells", body: "Update from outside", to: "#/tasks/t-1?artifact=art-1" });
+  assert.deepEqual(noticeOf([item("", { kind: "news", title: "News from outside", detail: "One piece of news waits for you.", artifactId: "art-1" })], "all"), { title: "Updates · Bells", body: "Update from outside", to: "#/tasks/t-1?panel=artifact.t-1.art-1" });
   assert.equal(noticeOf([], "all"), undefined);
 });
 

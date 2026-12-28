@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Host, together, type Read } from "../../src/api/host.ts";
+import type { Kept } from "../../src/api/kept.ts";
 import { inMemory } from "../../src/api/key.ts";
 import type { LogLine } from "../../src/api/types.ts";
 import { tab } from "./tab.ts";
@@ -720,40 +721,89 @@ test("the page waits with loading again while the owner is writing, and says so"
   assert.equal(host.draft("note"), "half a sen");
 });
 
-test("what the owner began to answer is there after a reload, and nothing else is", async () => {
-  let kept: string | undefined;
-  const begun = { read: () => kept, write: (text: string | undefined) => { kept = text; return true; } };
-  const { host } = await open({ begun });
-  host.setDraft("answer q-1", { about: "x", text: "At ten.", choice: -1 });
-  assert.equal(host.losesDrafts(), false);
-  host.setDraft("note", "half a sen");
-  assert.equal(host.losesDrafts(), true);
-  assert.ok(!kept!.includes("half a sen"));
+/** What one browser keeps of the owner's words. */
+function words(): Kept & { all: Map<string, unknown> } {
+  const all = new Map<string, unknown>();
+  return { all, read: () => new Map(all), write: (_, key, value) => { all.set(key, value); return true; }, drop: (_, key, was) => { if (all.get(key) === was) all.delete(key); }, clear: () => all.clear() };
+}
 
-  const { host: next } = await open({ begun });
+test("words for a new task are there for the next page, so nothing waits for them", async () => {
+  let renewed = 0;
+  const kept = words();
+  const { wire, host } = await open({ renew: () => void renewed++, words: kept });
+  host.setDraft("new task", "Ring only by day");
+  assert.equal(host.hasDrafts(), false);
+  assert.equal(host.stillHas(), true);
+  elsewhere(wire);
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.equal(renewed, 1);
+  const next = await open({ words: kept });
+  assert.equal(next.host.draft("new task"), "Ring only by day");
+  next.host.setDraft("new task", undefined);
+  assert.equal(kept.all.size, 0);
+});
+
+test("other words are kept by the page alone, and it waits for them", async () => {
+  const kept = words();
+  const { host } = await open({ words: kept });
+  host.setDraft("note", "half a sen");
+  assert.equal(kept.all.size, 0);
+  assert.equal(host.hasDrafts(), true);
+});
+
+test("words that the browser does not take count as ones that would be lost", async () => {
+  const { host } = await open({ words: { ...words(), write: () => false } });
+  host.setDraft("new task", "Ring only by day");
+  assert.equal(host.hasDrafts(), true);
+});
+
+test("signing out takes the kept words along", async () => {
+  const kept = words();
+  const { host } = await open({ words: kept });
+  host.setDraft("new task", "Ring only by day");
+  await host.signOut();
+  assert.equal(kept.all.size, 0);
+  assert.equal(host.draft("new task"), undefined);
+});
+
+test("what the owner began to answer is there after a reload of the tab, and nothing else is", async () => {
+  const [kept, elsewhere] = [words(), words()];
+  const { host } = await open({ words: elsewhere, answers: kept });
+  host.setDraft("answer q-1", { about: "x", text: "At ten.", choice: -1 });
+  assert.equal(host.hasDrafts(), false);
+  host.setDraft("note", "half a sen");
+  assert.equal(host.hasDrafts(), true);
+  assert.deepEqual([...kept.all.keys()], ["answer q-1"]);
+  assert.equal(elsewhere.all.size, 0, "another tab may answer it differently");
+
+  const { host: next } = await open({ answers: kept });
   assert.deepEqual(next.draft("answer q-1"), { about: "x", text: "At ten.", choice: -1 });
   assert.equal(next.draft("note"), undefined);
-  assert.equal(next.losesDrafts(), false);
+  assert.equal(next.hasDrafts(), false);
   next.dropDraft("answer q-1", next.draft("answer q-1"));
-  assert.equal(kept, undefined, "what was sent does not come back");
+  assert.equal(kept.all.size, 0, "what was sent does not come back");
 
   next.setDraft("answer q-2", { about: "x", text: "Private." });
   await next.signOut();
-  assert.equal(kept, undefined);
+  assert.equal(kept.all.size, 0);
 });
 
-test("answers that somebody else began, or that no page of Orchard wrote, are not taken", async () => {
-  const draft = ["answer q-1", { about: "x", text: "Theirs." }];
-  for (const text of [JSON.stringify({ owner: "Somebody", drafts: [draft] }), "{", "null", JSON.stringify({ owner: "Drew", drafts: [["note", {}], ["answer q-1"], 7] })]) {
-    const { host } = await open({ begun: { read: () => text, write: () => true } });
-    assert.equal(host.hasDrafts(), false, text);
-  }
-});
-
-test("a browser that keeps nothing asks before the page is left", async () => {
-  const { host } = await open({ begun: { read: () => undefined, write: () => false } });
+test("begun answers of this tab go when another tab signs out", async () => {
+  const kept = words();
+  const tabs: Pick<BroadcastChannel, "postMessage" | "onmessage"> = { postMessage: () => {}, onmessage: null };
+  const { host } = await open({ answers: kept, tabs });
   host.setDraft("answer q-1", { about: "x", text: "At ten." });
-  assert.equal(host.losesDrafts(), true);
+  assert.equal(kept.all.size, 1);
+  tabs.onmessage!.call(tabs as BroadcastChannel, new MessageEvent("message", { data: "ended" }));
+  assert.equal(kept.all.size, 0);
+});
+
+test("a browser that keeps no answers asks before the page is left", async () => {
+  const { host } = await open({ answers: { ...words(), write: () => false } });
+  host.setDraft("answer q-1", { about: "x", text: "At ten." });
+  assert.equal(host.hasDrafts(), true);
 });
 
 test("signing out here ends the session in every tab", async () => {

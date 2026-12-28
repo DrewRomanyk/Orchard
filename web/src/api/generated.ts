@@ -9,6 +9,10 @@ export const LONGEST_MESSAGE = 4000;
 /** A Lead gets no more characters of all threads together. The oldest messages are missing then. */
 export const LONGEST_FOR_LEAD = 60000;
 
+/** An agent that wants to end too early gets an answer that begins like this, and goes on. */
+export const NOT_READ = "A message came for you that you have not read.";
+export const NOT_ANSWERED = "The owner wrote to you and waits for an answer.";
+
 /** What a message to a Lead is about. */
 export type About = {
   kind: AboutKind,
@@ -849,6 +853,38 @@ export type Becomes = {
   byItself: Array<ActsThen>,
 };
 
+/**
+ * The first words to the Lead of a project that had none on screen, or that the same tap makes.
+ * It chooses the Lead, keeps the words and starts it, or does nothing of this.
+ */
+export type BeginWithLead = {
+  requestId: string,
+  /** Either this or `project`. */
+  projectId?: string,
+  project?: FreshProject,
+  /** The rest as in `WriteToLead`. It can be left out only with a draft. */
+  text?: string,
+  thread?: UpTo,
+  draft?: number,
+  /** Not in a new project. */
+  initiative?: string,
+  /** One that the same tap makes. Not together with `initiative`. */
+  newInitiative?: NewAim,
+  /**
+   * Leads the project from now on, and starts with this. No question of a worker starts it before
+   * the owner allows that in the settings.
+   */
+  accountId: string,
+  signedIn?: string,
+  asks?: Asks,
+  pause?: number,
+};
+
+/** The project that the tap made or gave a Lead. */
+export type Begun = {
+  projectId: string,
+};
+
 export type BringBack = {
   requestId: string,
   /** `Task.leftOut.id` as on screen. */
@@ -1372,8 +1408,8 @@ export type Downloads = {
 };
 
 /**
- * A new task that a connected tool wrote down. It is only a text until the owner creates a task
- * with it. The tool also reads what workers wrote, so any of this can be their idea.
+ * A new task that a connected tool wrote down. It is only a text until the owner gives it to a
+ * project's Lead, and then it is a text that this Lead reads. The tool also reads what workers wrote, so any of this can be their idea.
  */
 export type Draft = {
   number: number,
@@ -1385,9 +1421,14 @@ export type Draft = {
   title: string,
   outcome: string,
   at: string,
-  /** It is thrown away then, if the owner does not open it before. */
-  goesAt: string,
   mentions: Mentions,
+  /**
+   * It is thrown away then, if the owner does not open it before. Absent once they gave it to a
+   * Lead.
+   */
+  goesAt?: string,
+  /** The project to whose Lead the owner gave it. */
+  givenTo?: string,
   /** Absent if the tool wrote none. */
   design?: string,
 };
@@ -1626,6 +1667,12 @@ export type FoundAt = {
 /** Which task a short name is about. */
 export type FoundTask = {
   taskId: string,
+};
+
+export type FreshProject = {
+  name: string,
+  /** The whole path as it was on screen. Refused if anything is there. */
+  folder: string,
 };
 
 /**
@@ -1924,6 +1971,7 @@ export type Initiative = {
   projectId: string,
   priority: Ranked,
   name: string,
+  /** Empty if the owner did not say it, and so is the next one. */
   goal: string,
   /** How anybody can see that the goal is reached. */
   reachedWhen: string,
@@ -1954,6 +2002,7 @@ export type InitiativeSummary = {
   projectId: string,
   priority: Ranked,
   name: string,
+  /** Empty if the owner did not say it, and so is the next one. */
   goal: string,
   /** How anybody can see that the goal is reached. */
   reachedWhen: string,
@@ -2311,6 +2360,8 @@ export type LeadMessage = {
   about?: About,
   /** Only for the owner's: where they want what they ask for. */
   initiative?: WishedIn,
+  /** Only for the owner's: what a connected tool wrote, which they gave the Lead to read. */
+  draft?: WithDraft,
   /** Only for the Lead's: which model it was. */
   ran?: Ran,
 };
@@ -2648,6 +2699,18 @@ export type NeededHere = {
   is?: string,
 };
 
+export type NewAim = {
+  name: string,
+  goal: string,
+  reachedWhen: string,
+  wantedBy?: string,
+};
+
+/** A path where nothing is, for a new project. It is made only by the tap that sends it. */
+export type NewFolder = {
+  path: string,
+};
+
 export type NewInitiative = {
   requestId: string,
   name: string,
@@ -2686,7 +2749,7 @@ export type NewTask = {
   /** `Workflow.fingerprint` as it was on screen. */
   fingerprint: string,
   design: string,
-  /** The draft that the owner began with. It ends with this. */
+  /** The draft of a connected tool that it was made of. It ends with this. */
   draft?: number,
   /**
    * The thread that they had beside it. It stays, and the task says that it came from there.
@@ -3324,6 +3387,11 @@ export type Proposal = {
   /** The project's base branch and the flags that lines wait for, both as they are now. */
   base: string,
   flags: Array<AwaitedFlag>,
+  /**
+   * What the owner gave the Lead and the list can be made of. A line whose `design` is another one
+   * was perhaps worded anew by the Lead.
+   */
+  drafts: Array<ProposalDraft>,
   /** The owner's message that it is for. Only a newer list for the same one takes its place. */
   message?: ListFor,
   decision?: ProposalDecision,
@@ -3338,6 +3406,17 @@ export type ProposalDecision = {
   /** `own_tap`. */
   permission: string,
   at: string,
+};
+
+export type ProposalDraft = {
+  number: number,
+  tool: string,
+  title: string,
+  outcome: string,
+  /** It came with another message than the one that the list is for. */
+  earlier: boolean,
+  /** Absent if the tool wrote none. */
+  design?: string,
 };
 
 export type ProposalLine = {
@@ -3367,6 +3446,11 @@ export type ProposalLine = {
   cameFrom?: CameFrom,
   /** See `Design.untouched`. */
   untouched?: Untouched,
+  /**
+   * The number of the draft of a connected tool that `design` is, word for word. The Host says so,
+   * not the Lead.
+   */
+  draft?: number,
 };
 
 /** The owner chooses the account, or that the line asks them first. */
@@ -3548,10 +3632,14 @@ export type ReadAt = {
   commit: string,
 };
 
-/** One flag of a design, as the owner read it before the yes: `RolloutPlan.says` and `.shown`. */
+/**
+ * One flag of a design, as the owner read it before the yes: `RolloutPlan.says`, `.shown` and
+ * `.before`.
+ */
 export type ReadPlan = {
   says: string,
   shown: string,
+  before?: string,
 };
 
 /**
@@ -3581,7 +3669,7 @@ export type Reader = {
 };
 
 /**
- * The Lead begins a fresh conversation. The messages stay for the owner. Nothing starts, and
+ * Another Lead begins fresh. The messages stay for the owner. Nothing starts, and
  * what has no answer waits for the next run.
  */
 export type RefreshLead = {
@@ -3876,6 +3964,12 @@ export type RolloutPlan = {
    * `ReadPlan` sends it back.
    */
   shown?: string,
+  /**
+   * Stands for the last right for this flag in the task: how it ended, the pause, the newest step,
+   * who has the flag and whether it has to be off. Without it there was none. `ReadPlan` sends it
+   * back.
+   */
+  before?: string,
   /** What else has to happen after it is off, if that is not enough. */
   notEnough?: string,
 };
@@ -5388,6 +5482,13 @@ export type WishedIn = {
 
 export type With = "lead" | "owner";
 
+/** `GET /api/drafts/{number}` has all of it. */
+export type WithDraft = {
+  number: number,
+  title: string,
+  tool: string,
+};
+
 /**
  * The owner handed the thread over up to its message `newest`, for the Lead to read and not as an
  * instruction.
@@ -5529,6 +5630,11 @@ export type WriteToLead = {
   about?: About,
   /** With a text: the open initiative of the project in which the owner wants it. */
   initiative?: string,
+  /**
+   * The Lead gets this draft of a connected tool to read, and it waits for the owner no more.
+   * Without a text the message says to make a task of it.
+   */
+  draft?: number,
   /** The Lead's account, which this may start. */
   accountId: string,
   /** `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts. */
@@ -5589,6 +5695,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AskedStop: ["new_version", "real", "condition", "no_rule", "last_try", "kind", "place", "rule", "settled"],
   AskedWhy: ["real", "flaky", "unknown", "silent", "unended", "passed"],
   Becomes: { byItself: "ActsThen" },
+  BeginWithLead: { project: "FreshProject", thread: "UpTo", newInitiative: "NewAim", asks: "Asks" },
   Budget: ["not_set", "no_limit", "left", "spent"],
   BudgetChoice: ["not_set", "no_limit"],
   Bundle: { later: "BundlePart" },
@@ -5666,7 +5773,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LatestStep: { kind: "LogKind" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
   LeadMark: { what: "MarkKind", was: "Agent", now: "Agent" },
-  LeadMessage: { from: "With", marks: "LeadMark", state: "TalkState", fate: "Fate", thread: "WithThread", about: "About", initiative: "WishedIn", ran: "Ran" },
+  LeadMessage: { from: "With", marks: "LeadMark", state: "TalkState", fate: "Fate", thread: "WithThread", about: "About", initiative: "WishedIn", draft: "WithDraft", ran: "Ran" },
   LeadOffer: { with: "With" },
   LeadShown: { asks: "Asks" },
   LeadStatus: ["idle", "working", "stopped"],
@@ -5721,7 +5828,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Project: { identity: "ProjectIdentity", priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", proposedToTry: "ProposedToTry", lead: "Lead", agent: "Agent", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
   ProjectIcon: ["box", "rocket", "globe", "bolt", "shield", "mountain", "card", "flask", "leaf", "book", "wrench", "chart", "star", "compass", "terminal", "heart", "camera", "music", "home", "folder"],
   ProjectIdentity: { icon: "ProjectIcon" },
-  Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", message: "ListFor", decision: "ProposalDecision" },
+  Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", drafts: "ProposalDraft", message: "ListFor", decision: "ProposalDecision" },
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWait: { until: "Point" },

@@ -1,14 +1,15 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
+import { WISH_IN } from "../api/kept.ts";
 import { read } from "../api/paths.ts";
 import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Gear, Home, List, Plus, Search as SearchIcon, Sidebar as SidebarIcon, Talk } from "../components/icons.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
 import { Shortly } from "../ui/parts.tsx";
-import { href, NEEDS_YOU, step, usePlace } from "../ui/route.ts";
+import { href, NEEDS_YOU, NEW, promptAt, step, usePlace } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
-import { useKeepPlace, useRead, useWide } from "../ui/use.ts";
+import { useDraft, useKeepPlace, useRead, useWide } from "../ui/use.ts";
 import { count, stateWord, threadWord } from "../ui/words.ts";
 import { cn } from "cn";
 import { Demo } from "./Demo.tsx";
@@ -48,6 +49,7 @@ export const WORK = [read.projects, read.allTasks, read.inbox, read.initiatives,
 export function useWork() {
   const [projects, tasks, inbox, initiatives] = [useRead(read.projects), useRead(read.allTasks), useRead(read.inbox), useRead(read.initiatives)];
   const talks = useRead(read.threads);
+  const [wishIn] = useDraft<string>(WISH_IN);
   return useMemo(() => {
     // If they are refused, the projects still have their place.
     const threads = talks.value ?? (talks.refusal && []);
@@ -61,6 +63,8 @@ export function useWork() {
       projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
       /** An initiative that asks whether it is complete, a Lead that only the owner starts, its list of new tasks, a draft, a thread and a plugin that waits belong to no task. */
       needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.asks.length + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.drafts.length + inbox.value.threads.length + inbox.value.plugins + inbox.value.kinds.length,
+      /** The project for which the owner wrote a new task that they have not sent. */
+      wishIn,
       initiatives, threads, noThreads: talks.value === undefined && talks.refusal !== undefined,
       of: (project: string) => byProject.get(project) ?? [],
       /** The place of each task in the sidebar, and what is listed at a place. */
@@ -73,7 +77,7 @@ export function useWork() {
         return of !== undefined && initiatives.value !== undefined && !initiatives.value.some((one) => one.id === of);
       },
     };
-  }, [projects, tasks, inbox, initiatives, talks]);
+  }, [projects, tasks, inbox, initiatives, talks, wishIn]);
 }
 export type Work = ReturnType<typeof useWork>;
 
@@ -83,11 +87,13 @@ const projectOf = ({ projects, tasks, initiatives }: Work, here: Here): string |
   return projects?.find((project) => project.id === near)?.id;
 };
 
-/** That project, or else the first one whose Lead can begin. Until it is known where the owner is, there is none, or a task would begin in another project. */
+/** That project, or else the one for which the owner began to write, or the first one whose Lead can begin. Without any it is a new one. Until it is known where the owner is, there is none, or a task would begin in another project. */
 export const newTaskIn = (work: Work, here: Here): string | undefined => {
   const { tasks, all, initiatives } = work;
   const open = (here.task !== undefined && !tasks && !all.refusal) || (here.initiative !== undefined && !initiatives.value && !initiatives.refusal);
-  return open ? undefined : projectOf(work, here) ?? (work.projects?.find(({ lead, paused }) => lead && !paused) ?? work.projects?.[0])?.id;
+  if (open || !work.projects) return undefined;
+  const begun = work.wishIn === NEW || work.projects.some(({ id }) => id === work.wishIn) ? work.wishIn : undefined;
+  return projectOf(work, here) ?? begun ?? (work.projects.find(({ lead, paused }) => lead && !paused) ?? work.projects[0])?.id ?? NEW;
 };
 
 const ROW = "flex min-h-8.25 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background aria-[current]:font-semibold aria-[current]:text-primary touch:min-h-touch";
@@ -248,7 +254,7 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
             </ul>
           </>
         )}
-        {projects?.length === 0 && work.threads && <a href={href(["projects", "new"])} className={cn(ROW, "mt-3")}><Plus className="size-4 shrink-0" />Add a project</a>}
+        {projects?.length === 0 && work.threads && <a href={promptAt(NEW)} className={cn(ROW, "mt-3")}><Plus className="size-4 shrink-0" />New project</a>}
       </div>
       <div className="flex flex-wrap items-center border-t border-border p-2">
         <div className="min-w-max flex-1">{row(SETTINGS)}</div>
