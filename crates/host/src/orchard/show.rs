@@ -1010,13 +1010,9 @@ fn tries(phase: &store::PhaseSummary) -> Option<Tries> {
     });
     Some(Tries {
         all: all.collect(),
+        now: tries.open().map(|one| one.generation),
         next: next.map(|(is, says)| NextTry { is, says }),
     })
-}
-
-/// The one that the newest run belongs to, if that has no result yet.
-pub fn within(tries: &store::TriesView) -> Option<&store::TryView> {
-    tries.all.last().filter(|one| one.summary.is_none())
 }
 
 fn next_try(phase: &store::PhaseSummary) -> Option<(TryStep, String)> {
@@ -1040,7 +1036,7 @@ fn next_try(phase: &store::PhaseSummary) -> Option<(TryStep, String)> {
         Next::Owner(why, no) => Some((TryStep::Owner, why.words(no, of))),
         Next::Nothing => {
             let stopped = matches!(phase.status, Status::Stopped | Status::Continue);
-            let one = within(tries).filter(|_| stopped)?;
+            let one = tries.open().filter(|_| stopped)?;
             Some((
                 TryStep::Interrupted,
                 format!(
@@ -1915,7 +1911,8 @@ pub fn blocked(why: Blocked) -> &'static str {
         Blocked::OtherPhaseRuns => {
             "The agent of another phase of this task may still be working, so nothing starts here \
              before that is settled. The log of that phase says why. If nobody can prove that it \
-             has ended, you can accept that once for its account, on the Agents and plans page."
+             has ended, you can accept that once for its account, on the Agents and plans page. \
+             If its start broke off, look there for what to do about that one run."
         }
         Blocked::AskOwner => "This needs your tap.",
         Blocked::Paused => "The project is paused.",
@@ -2799,7 +2796,7 @@ fn phase_item(
             InboxItem {
                 section: Section::Working,
                 kind: InboxKind::Working,
-                detail: match within(&phase.tries) {
+                detail: match phase.tries.open() {
                     _ if around.no_room.contains_key(&phase.id) => {
                         around.no_room[&phase.id].clone()
                     }

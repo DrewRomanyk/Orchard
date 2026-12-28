@@ -102,8 +102,8 @@ export const markBelow = (talk: Line[]): number | undefined => {
 export const ranAs = (run: Run | undefined) =>
   run && { generation: run.generation, startedAt: run.startedAt, endedAt: run.endedAt, ending: run.ending, detail: run.detail };
 
-/** Until then the Host refuses another run. */
-export const CLEANS_UP = "Orchard still cleans up after the last run. That takes a moment.";
+/** Until then the Host refuses another run. That can last until the owner did something, which only the run itself says. */
+export const CLEANS_UP = "Orchard still cleans up after the last run. If that takes longer than a minute, the end of its log says why.";
 
 /** What a message does while an agent works. The Host lets none finish that has not read it. */
 export const READS = <span className="px-2">It gets to this before it ends.</span>;
