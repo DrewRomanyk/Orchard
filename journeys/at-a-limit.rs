@@ -568,6 +568,41 @@ async fn a_guess_does_not_come_back_after_a_named_time() -> Result<()> {
     Ok(())
 }
 
+/// Another run reached a limit whose time nobody named, so the page has only the earliest moment to say.
+#[tokio::test]
+async fn a_guessed_moment_is_told_from_a_named_one() -> Result<()> {
+    for new in [reset(), lighter()] {
+        let desk = desk().await?;
+        done(desk.choose(Some(new)).await?);
+        let (one, two) = (desk.ready("One").await?, desk.ready("Two").await?);
+        let first = desk.starts_as(&one, "drew").await?;
+        desk.hits(&first, desk.soon().await?).await?;
+        let after = async || {
+            let view = desk.store.task("home", &one).await?.unwrap();
+            let after = view.summary.phases[0].after_limit.clone().unwrap();
+            Ok::<_, sqlx::Error>((after.next, after.guessed))
+        };
+        assert!(!after().await?.1);
+        desk.minutes_go_by(40).await?;
+        let second = desk.starts_as(&two, "drew").await?;
+        let named = Named {
+            model: SMALL.into(),
+            answered: false,
+        };
+        assert!(desk.store.name_model(&second, &named).await?);
+        desk.hits(&second, NO_RESET).await?;
+        let (next, guessed) = after().await?;
+        let later = desk.soon().await?;
+        assert!(
+            matches!(next, NextAfterLimit::GoesOn(at) if at > later),
+            "{next:?}"
+        );
+        assert!(guessed);
+        assert_eq!(desk.go_on().await?, []);
+    }
+    Ok(())
+}
+
 /// Something worked meanwhile, so the time that a tool named before counts no more.
 #[tokio::test]
 async fn a_guess_counts_if_the_named_limit_was_over_early() -> Result<()> {

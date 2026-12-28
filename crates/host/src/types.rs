@@ -940,6 +940,8 @@ sent! {
         step: LimitStep,
         /// Where it goes on.
         account_id: Id,
+        /// Nobody said when a limit resets that it waits for, so `at` is only the earliest moment.
+        guessed: bool,
         ;
         /// What the next run asks for. Absent if that is nothing.
         asks: Asks,

@@ -117,7 +117,7 @@ test("a choice that ended says why, and another person is read first", async ({ 
   await expect(demo).toContainText("Waits until the reset, then asks you. What you chose for this limit ended, because you turned off automatic starts for an account in your choice.");
 });
 
-const after = (more: Partial<AfterLimit>): AfterLimit => ({ generation: 1, next: "goes_on", step: "reset", accountId: "acc-codex", ...more });
+const after = (more: Partial<AfterLimit>): AfterLimit => ({ generation: 1, next: "goes_on", step: "reset", accountId: "acc-codex", guessed: false, ...more });
 
 test("the task says what happens next and when, and the owner can be asked instead", async ({ page, orchard }) => {
   const [phase] = orchard.mock.phase("t-drafts-build");
@@ -200,6 +200,13 @@ test("by default nobody asks before the reset, and the owner can go on earlier",
   await expect(next).not.toContainText("Orchard asks you at");
   await orchard.open("needs-you");
   await expect(page.getByRole("main")).toContainText("The limit of Codex has reset. Continue when you want.");
+});
+
+test("a moment that nobody named is no promise", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-drafts-build");
+  phase.afterLimit = after({ at: new Date(Date.now() + 3 * 3_600_000).toISOString(), guessed: true });
+  await orchard.open("tasks/t-drafts");
+  await expect(page.getByRole("region", { name: "Continue Build" }).getByRole("heading")).toHaveText(/^Goes on with\s+Codex, .*, not before .*\d/);
 });
 
 test("the end of a pause says what goes on after a limit, and why not before", async ({ page, orchard }) => {

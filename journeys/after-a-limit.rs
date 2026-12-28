@@ -4,7 +4,10 @@
 
 mod program;
 
-use std::{thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 use program::*;
 use serde_json::{Value, json};
@@ -184,7 +187,10 @@ fn an_open_page_hears_when_it_is_asked() {
     let named = format!("\"{task}\"");
     // Nothing else changes, and otherwise Orchard looks only once a minute. What came before says nothing.
     let hears = |line: String| line.contains(&named) && is_over();
-    let mut lines = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(20)).ok());
+    // Signs of life come without an end, so each wait only takes what is left of one time for all.
+    let until = Instant::now() + Duration::from_secs(40);
+    let left = || until.saturating_duration_since(Instant::now());
+    let mut lines = std::iter::from_fn(|| events.recv_timeout(left()).ok());
     assert!(lines.any(hears), "nobody said that {task} changed");
     let asks = row(&orchard, &task);
     assert_eq!(asks["section"], "needs_you");

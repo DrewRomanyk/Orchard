@@ -1261,6 +1261,7 @@ pub fn after_limit(next: NextAtLimit) -> AfterLimit {
         next,
         step: LimitStep::Reset,
         account_id: s("codex"),
+        guessed: goes_on,
         asks: Some(asks()),
         at: goes_on.then(|| s("2026-12-27T14:00:00Z")),
         says: (next == NextAtLimit::Asks).then(|| {
