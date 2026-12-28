@@ -410,7 +410,6 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a branch of the owner", code: 0, ...pull, event: asked() },
     { name: "a branch of somebody else on the list, written in other letters", code: 0, ...pull, event: asked({ sender: { id: 8, login: "Second-One" } }), more: by({ id: 8, login: "SECOND-one" }) },
     { name: "a rerun by somebody else on the list", code: 0, ...pull, event: asked(), more: by(OWNER, "second-one") },
-    { name: "a repository that is still private", code: 0, ...pull, event: asked({ repository: { ...OPEN, private: true } }) },
     { name: "a fork", ...pull, event: asked({ sender: STRANGER }, FORK), more: by(STRANGER) },
     { name: "a fork that the owner gave a label", ...pull, event: asked({}, FORK) },
     { name: "a fork that calls itself as this repository", ...pull, event: asked({}, { ...FORK, full_name: OPEN.full_name }) },
@@ -439,13 +438,20 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a list with a name alone", event: pushed, list: `${LIST}Owner\n` },
     { name: "a list that nobody can read", event: pushed, list: null },
   ]) {
-    const { code = 1, list = LIST, more } = one, given = { ...one, code, list, more: { ...by(OWNER), ...more } };
-    // Nobody asks whether it is public, so that answer is never needed.
+    const { list = LIST, more } = one, isPull = one.kind === "pull_request";
+    // While the repository is private a pull request is allowed or refused for what it is. That is no reason to stop, and nothing is counted.
+    if (isPull) cases.push({ ...one, code: one.code ?? 1, list, more: { ...by(OWNER), ...more }, http: "404", name: `${one.name}, in a private repository with a list,`, event: { ...one.event, repository: { ...one.event.repository, private: true } } });
+    // Once it is public none is allowed, whoever it is of.
+    const code = isPull ? 1 : one.code ?? 1, given = { ...one, code, list, more: { ...by(OWNER), ...more } };
+    // What the event says is enough here, so an answer of GitHub is never needed.
     cases.push({ ...given, http: "000", name: `${one.name}, with a list,`, counts: code !== 0 });
     if (code !== 0) cases.push({ ...given, http: "000", name: `${one.name}, with a list, and it is the second time,`, before: true, counts: true, stops: true });
   }
   cases.push(
-    { name: "a stranger in a private repository, with a list,", code: 1, http: "404", ...pull, list: LIST, event: asked({ repository: { ...OPEN, private: true }, sender: STRANGER }), more: by(STRANGER) },
+    // It waited while the repository was opened, or somebody starts it again.
+    ...[["200", "is public by now"], ["429", "is private or not, which nobody can tell"], ["000", "does not answer"]].map(([http, what]) => (
+      { name: `a pull request of the owner from before the opening, where the repository ${what}, with a list,`, code: 1, http, ...pull, list: LIST, event: asked({ repository: { ...OPEN, private: true } }), more: by(OWNER) })),
+    { name: "a pull request where nobody knows whether the repository is public, with a list,", code: 1, http: "404", ...pull, list: LIST, event: asked({ repository: { ...OPEN, private: undefined } }), more: by(OWNER), counts: true },
     { name: "the owner after one refusal, with a list,", code: 0, http: "000", list: LIST, event: pushed, more: by(OWNER), before: true, counts: true },
     { name: "a full disk, with a list,", code: 1, http: "000", list: LIST, event: pushed, more: { ...by(OWNER), LIGHT_LEAST_FREE: "1000000" } },
     { name: "a fork where nobody can count it, with a list,", code: 1, http: "000", ...pull, list: LIST, event: asked({}, FORK), more: by(OWNER), isClosed: true, stops: true },
