@@ -1,0 +1,21 @@
+[
+  {
+    "lasts": "1 day",
+    "share": "10%"
+  },
+  {
+    "is": "over",
+    "lasts": "1 day",
+    "share": "10%"
+  },
+  {
+    "is": "now",
+    "lasts": "1 day",
+    "share": "10%"
+  },
+  {
+    "is": "next",
+    "lasts": "1 day",
+    "share": "10%"
+  }
+]

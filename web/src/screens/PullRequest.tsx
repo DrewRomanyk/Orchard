@@ -8,8 +8,8 @@ import { Textarea } from "../components/textarea.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { seen } from "../text/inert.ts";
 import { Doc, Inert, Said } from "../text/Text.tsx";
+import { toSettings } from "../ui/groups.ts";
 import { Act, Facts, Field, More, OldWords, When } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
 import { heard } from "../ui/points.ts";
 import { same, useShown, type Names } from "../ui/shown.ts";
 import { fromWord } from "../ui/kinds.ts";
@@ -63,7 +63,7 @@ export function PullRequestPart({ task, project, quiet = false, next, asked, ...
   }
   if (!may || !project) return null;
   if (!project.upstream) {
-    return <p id={HEAD} tabIndex={-1} className="text-sm text-muted-foreground">Set a GitHub repository in <a className="text-primary" href={href(["projects", project.id, "settings"])}>project settings</a> to open a pull request.</p>;
+    return <p id={HEAD} tabIndex={-1} className="text-sm text-muted-foreground">Set a GitHub repository in <a className="text-primary" href={toSettings(project.id, "connections")}>project settings</a> to open a pull request.</p>;
   }
   return box(<Proposal task={task} project={project} next={next} helps={asked === "to_open" || task.wish?.state === "asks"} />);
 }

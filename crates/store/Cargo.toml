@@ -107,3 +107,7 @@ path = "../../journeys/a-right-to-open.rs"
 [[test]]
 name = "at-a-limit"
 path = "../../journeys/at-a-limit.rs"
+
+[[test]]
+name = "open-step-by-step"
+path = "../../journeys/open-step-by-step.rs"

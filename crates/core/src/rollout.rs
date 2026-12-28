@@ -1,0 +1,875 @@
+//! A flag that opens step by step, by the schedule that the owner approved with the design. Orchard
+//! moves it and nobody else, see decision 020. Everything here gets the time and what was read as a
+//! value.
+
+use std::collections::BTreeSet;
+
+use crate::artifact::Measured;
+
+/// How a block of a design begins that names a flag, and how it ends.
+const BEGINS: &str = "```rollout";
+const ENDS: &str = "```";
+
+const HOUR: i64 = 60 * 60_000;
+const MOST_STEPS: usize = 10;
+/// In percent. A smaller share is too close to none at all.
+const SMALLEST: f64 = 0.01;
+const MOST_WATCHED: usize = 5;
+const LONGEST_STEP: i64 = 60 * 24 * HOUR;
+/// How far a number may be behind. Older than that, nobody knows how it is now.
+pub const FRESH: i64 = 15 * 60_000;
+/// Clocks are corrected a little all the time. More than this backwards, and nobody knows how long a
+/// step was.
+const CORRECTED: i64 = 60_000;
+/// How long a source may go on showing the share from before.
+const SHOWS: i64 = 5 * 60_000;
+/// How often going up is tried before the owner has to look.
+pub const MOST_TRIES: i64 = 3;
+
+/// What stands for a source that is the owner.
+const ASK_ME: &str = "ask me";
+/// The only change that a task has so far.
+pub const THIS_CHANGE: &str = "this change";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Schedule {
+    /// The lines of the block, as the owner approved them.
+    pub text: String,
+    /// As the design names it, such as the path of a file and a name in it.
+    pub flag: String,
+    /// What its kind has to know besides the share, such as which variant people get.
+    pub with: Vec<(String, String)>,
+    /// The changes that have to run before it opens.
+    pub needs: Vec<String>,
+    /// Where they have to run. `None` if the owner says it.
+    pub runs_in: Option<String>,
+    /// In percent, each more than the one before.
+    pub steps: Vec<Step>,
+    /// Empty if the owner decides after each step.
+    pub watch: Vec<Watch>,
+    /// What else has to happen, if turning it off is not enough.
+    pub not_enough: Option<String>,
+    pub clean_up: CleanUp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Step {
+    pub share: f64,
+    /// In milliseconds.
+    pub lasts: i64,
+}
+
+/// One number, and what it has to be.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Watch {
+    pub of: String,
+    pub worse: Worse,
+    /// Good up to this one, or from it on. It counts itself.
+    pub good: f64,
+    /// Off from this one on, or below it.
+    pub off: f64,
+    /// How much data a step needs.
+    pub least: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Worse {
+    Higher,
+    Lower,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CleanUp {
+    /// This many days after everyone has it.
+    After(i64),
+    /// It is there for good, with the reason.
+    Stays(String),
+}
+
+/// Every flag that a design names. The error says in words what is missing, and such a design cannot be
+/// approved.
+pub fn named(design: &str) -> Result<Vec<Schedule>, String> {
+    let blocks = blocks(design)?;
+    let all: Vec<Schedule> = blocks
+        .iter()
+        .map(|block| Schedule::read(block))
+        .collect::<Result<_, _>>()?;
+    let mut flags = BTreeSet::new();
+    match all.iter().find(|one| !flags.insert(&*one.flag)) {
+        Some(twice) => Err(format!(
+            "The design has two schedules for “{}”.",
+            twice.flag
+        )),
+        None => Ok(all),
+    }
+}
+
+/// The text of each block. One that a reader could take for a schedule and Orchard not is refused, so
+/// that nobody approves a schedule that is none.
+fn blocks(design: &str) -> Result<Vec<String>, String> {
+    // The page draws each of these as the end of a line.
+    let design = design.replace("\r\n", "\n");
+    let design = design.replace(['\r', '\u{2028}', '\u{2029}'], "\n");
+    let mut all = Vec::new();
+    let mut open: Option<Vec<&str>> = None;
+    for line in design.lines() {
+        match &mut open {
+            Some(_) if line.trim_end() == ENDS => {
+                all.extend(open.take().map(|lines| lines.join("\n")));
+            }
+            Some(lines) => lines.push(line),
+            None if line.trim_end() == BEGINS => open = Some(Vec::new()),
+            None if looks_like_one(line) => {
+                return Err(format!(
+                    "A schedule begins with a line that is only “{BEGINS}”, and the design has “{}”.",
+                    line.trim()
+                ));
+            }
+            None => {}
+        }
+    }
+    match open {
+        Some(_) => Err("The design has a schedule for a flag that does not end.".into()),
+        None => Ok(all),
+    }
+}
+
+/// Also one in a list, with another word beside it, or with no word at all.
+fn looks_like_one(line: &str) -> bool {
+    let of_a_list = |c: char| c.is_whitespace() || c.is_ascii_digit() || ">-*+.)".contains(c);
+    let line = line.trim_start_matches(of_a_list);
+    let rest = line.trim_start_matches(['`', '~']);
+    let word = rest.to_lowercase();
+    let mut words = word.split(|c: char| !c.is_alphanumeric());
+    let has_steps = |text: &str| steps(text.trim()).is_ok();
+    line.len() - rest.len() >= 3 && words.any(|word| word == "rollout")
+        || line.strip_prefix("steps:").is_some_and(has_steps)
+}
+
+const FLAG: &str = "flag";
+const WITH: &str = "with";
+const NEEDS: &str = "needs";
+const RUNS_IN: &str = "runs in";
+const STEPS: &str = "steps";
+const WATCH: &str = "watch";
+const IF_BAD: &str = "if a number turns bad";
+const ENOUGH: &str = "off is enough";
+const CLEAN_UP: &str = "clean up";
+const LINES: [&str; 9] = [
+    FLAG, WITH, NEEDS, RUNS_IN, STEPS, WATCH, IF_BAD, ENOUGH, CLEAN_UP,
+];
+
+impl Schedule {
+    /// Reads the lines between the two marks.
+    pub fn read(block: &str) -> Result<Self, String> {
+        let mut lines: Vec<(&str, &str)> = Vec::new();
+        for line in block.lines().filter(|line| !line.trim().is_empty()) {
+            let (name, value) = line
+                .split_once(':')
+                .ok_or_else(|| format!("“{}” is no line of a schedule.", line.trim()))?;
+            let (name, value) = (name.trim(), value.trim());
+            let known = LINES.into_iter().find(|known| *known == name);
+            let known = known.ok_or_else(|| format!("A schedule has no line “{name}”."))?;
+            if ![WITH, WATCH].contains(&known) && lines.iter().any(|(one, _)| *one == known) {
+                return Err(format!("“{known}” is there twice in one schedule."));
+            }
+            lines.push((known, value));
+        }
+        let flag = lines.iter().find(|(name, _)| *name == FLAG);
+        let flag = flag.map_or("", |(_, value)| *value);
+        let about = match flag {
+            "" => "a flag".into(),
+            flag => format!("“{flag}”"),
+        };
+        let all = |name: &str| -> Vec<&str> {
+            let of = lines.iter().filter(|(one, _)| *one == name);
+            of.map(|(_, value)| *value).collect()
+        };
+        let one = |name: &str| match all(name).first() {
+            Some(value) if !value.is_empty() => Ok(*value),
+            _ => Err(format!("The schedule of {about} does not say “{name}”.")),
+        };
+        let wrong = |why: String| format!("The schedule of {about}: {why}");
+
+        one(FLAG)?;
+        let with = all(WITH).into_iter().map(|pair| {
+            let (name, value) = pair.split_once('=').ok_or_else(|| {
+                wrong(format!(
+                    "“{WITH}” needs a name, = and a value, not “{pair}”."
+                ))
+            })?;
+            Ok((name.trim().to_owned(), value.trim().to_owned()))
+        });
+        let with: Vec<_> = with.collect::<Result<_, String>>()?;
+        let names: BTreeSet<_> = with.iter().map(|(name, _)| name).collect();
+        if names.len() != with.len() {
+            return Err(wrong(format!("“{WITH}” names the same thing twice.")));
+        }
+        let needs = one(NEEDS)?;
+        if needs != THIS_CHANGE {
+            return Err(wrong(format!(
+                "“{NEEDS}” can only be “{THIS_CHANGE}” so far, because a task has one."
+            )));
+        }
+        let runs_in = Some(one(RUNS_IN)?).filter(|value| *value != ASK_ME);
+        let steps = steps(one(STEPS)?).map_err(wrong)?;
+        one(WATCH)?;
+        let watch = match &all(WATCH)[..] {
+            [ASK_ME] => vec![],
+            all => (all.iter().map(|one| watched(one)))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(wrong)?,
+        };
+        let different: BTreeSet<_> = watch.iter().map(|one| &one.of).collect();
+        if watch.len() > MOST_WATCHED || different.len() != watch.len() {
+            return Err(wrong(format!(
+                "it can watch {MOST_WATCHED} different numbers at most."
+            )));
+        }
+        if one(IF_BAD)? != "turn it off" {
+            return Err(wrong(format!("“{IF_BAD}” can only be “turn it off”.")));
+        }
+        let not_enough = match one(ENOUGH)? {
+            "yes" => None,
+            said => Some(reason(said, "no").ok_or_else(|| {
+                wrong(format!(
+                    "“{ENOUGH}” is “yes”, or “no, because …” with what else has to happen."
+                ))
+            })?),
+        };
+        let clean_up = clean_up(one(CLEAN_UP)?).map_err(wrong)?;
+        let ends_with_all = steps.last().is_some_and(|step| is(step.share, 100.0));
+        if matches!(clean_up, CleanUp::After(_)) && !ends_with_all {
+            return Err(wrong(
+                "its last step has to be 100%, or it can never be cleaned up.".into(),
+            ));
+        }
+        Ok(Self {
+            text: block.into(),
+            flag: flag.into(),
+            with,
+            needs: vec![needs.into()],
+            runs_in: runs_in.map(Into::into),
+            steps,
+            watch,
+            not_enough,
+            clean_up,
+        })
+    }
+
+    /// The first step that is more than this.
+    pub fn after(&self, share: f64) -> Option<Step> {
+        let mut steps = self.steps.iter();
+        steps.find(|step| step.share > share + SAME).copied()
+    }
+
+    /// How long it stays at a share before the next step. One in between lasts as long as the step
+    /// before it.
+    fn lasts(&self, share: f64) -> i64 {
+        let mut steps = self.steps.iter().rev();
+        let step = steps.find(|step| step.share <= share + SAME);
+        step.or(self.steps.first()).map_or(0, |step| step.lasts)
+    }
+
+    /// The way that it goes, such as "10% for 1 day, 50% for 2 days, 100% for 1 day".
+    pub fn way(&self) -> String {
+        let steps = self.steps.iter();
+        let steps = steps.map(|step| format!("{} for {}", percent(step.share), long(step.lasts)));
+        steps.collect::<Vec<_>>().join(", ")
+    }
+}
+
+impl Watch {
+    /// Such as "good up to 0.1, off from 0.2".
+    pub fn says(&self) -> String {
+        let least = match self.least {
+            0.0 => String::new(),
+            least => format!(", with {least} measured at least"),
+        };
+        match self.worse {
+            Worse::Higher => format!("good up to {}, off from {}{least}", self.good, self.off),
+            Worse::Lower => format!("good from {}, off below {}{least}", self.good, self.off),
+        }
+    }
+
+    pub fn worst(&self, measured: &Measured) -> f64 {
+        match self.worse {
+            Worse::Higher => measured.highest,
+            Worse::Lower => measured.lowest,
+        }
+    }
+
+    pub fn crosses(&self, measured: &Measured) -> bool {
+        self.is_crossed(self.worst(measured))
+    }
+
+    pub fn goes(&self, measured: &Measured) -> bool {
+        self.is_good(self.worst(measured))
+    }
+
+    fn is_crossed(&self, value: f64) -> bool {
+        match self.worse {
+            Worse::Higher => value >= self.off,
+            Worse::Lower => value < self.off,
+        }
+    }
+
+    fn is_good(&self, value: f64) -> bool {
+        match self.worse {
+            Worse::Higher => value <= self.good,
+            Worse::Lower => value >= self.good,
+        }
+    }
+}
+
+fn steps(text: &str) -> Result<Vec<Step>, String> {
+    let mut all: Vec<Step> = Vec::new();
+    for one in text.split(',').map(str::trim) {
+        let step = one.split_once("% for ").and_then(|(share, lasts)| {
+            Some(Step {
+                share: number(share)?,
+                lasts: time(lasts)?,
+            })
+        });
+        let step = step.ok_or_else(|| {
+            format!("“{one}” is no step. One is such as “10% for 24 hours” or “50% for 2 days”.")
+        })?;
+        if !(step.share > 0.0 && step.share <= 100.0) {
+            return Err(format!("{}% is no share of all people.", step.share));
+        }
+        if step.share < SMALLEST {
+            return Err(format!(
+                "{}% is too little, a step has {SMALLEST}% at least.",
+                step.share
+            ));
+        }
+        if !(HOUR..=LONGEST_STEP).contains(&step.lasts) {
+            return Err(format!("“{one}” has to last 1 hour to 60 days."));
+        }
+        if all
+            .last()
+            .is_some_and(|last| last.share + SAME >= step.share)
+        {
+            return Err("each step has to be more than the one before.".into());
+        }
+        all.push(step);
+    }
+    match all.len() {
+        1..=MOST_STEPS => Ok(all),
+        _ => Err(format!("it can have {MOST_STEPS} steps at most.")),
+    }
+}
+
+fn watched(text: &str) -> Result<Watch, String> {
+    let wrong = || {
+        format!(
+            "“{text}” does not say a number and its limits, such as “…, good up to 0.1, off from \
+             0.2, at least 500” or “…, good from 99.5, off below 99, at least 500”."
+        )
+    };
+    let (rest, least) = text.rsplit_once(", at least ").ok_or_else(wrong)?;
+    let (rest, off) = rest.rsplit_once(", off ").ok_or_else(wrong)?;
+    let (of, good) = rest.rsplit_once(", good ").ok_or_else(wrong)?;
+    let (worse, good, off) = match (good.strip_prefix("up to "), off.strip_prefix("from ")) {
+        (Some(good), Some(off)) => (Worse::Higher, good, off),
+        _ => {
+            let good = good.strip_prefix("from ").ok_or_else(wrong)?;
+            let off = off.strip_prefix("below ").ok_or_else(wrong)?;
+            (Worse::Lower, good, off)
+        }
+    };
+    let read = |text: &str| number(text).ok_or_else(wrong);
+    let watch = Watch {
+        of: of.trim().into(),
+        worse,
+        good: read(good)?,
+        off: read(off)?,
+        least: read(least)?,
+    };
+    if watch.of.is_empty() || watch.least < 0.0 {
+        return Err(wrong());
+    }
+    if watch.is_crossed(watch.good) {
+        return Err(format!(
+            "“{}” would be good and too bad at once with {}.",
+            watch.of, watch.good
+        ));
+    }
+    Ok(watch)
+}
+
+fn clean_up(text: &str) -> Result<CleanUp, String> {
+    let days = text.strip_suffix(" after everyone has it");
+    let days = days.and_then(|days| days.split_once(' '));
+    let days = days.filter(|(_, unit)| ["day", "days"].contains(unit));
+    let days = days.and_then(|(days, _)| days.parse().ok());
+    match (days, reason(text, "stays")) {
+        (Some(days @ 1..=365), _) => Ok(CleanUp::After(days)),
+        (None, Some(why)) => Ok(CleanUp::Stays(why)),
+        _ => Err(format!(
+            "“{CLEAN_UP}” is such as “14 days after everyone has it”, or “stays, because …”."
+        )),
+    }
+}
+
+/// What stands behind such as "no, because".
+fn reason(text: &str, word: &str) -> Option<String> {
+    let why = text.strip_prefix(word)?.strip_prefix(", because ")?.trim();
+    (!why.is_empty()).then(|| why.into())
+}
+
+fn time(text: &str) -> Option<i64> {
+    let (many, unit) = text.split_once(' ')?;
+    let many: i64 = many.parse().ok()?;
+    let unit = match unit {
+        "hour" | "hours" => HOUR,
+        "day" | "days" => 24 * HOUR,
+        _ => return None,
+    };
+    many.checked_mul(unit)
+}
+
+fn number(text: &str) -> Option<f64> {
+    let is_plain = |c: char| c.is_ascii_digit() || c == '.' || c == '-';
+    let number: f64 = text.trim().parse().ok()?;
+    (number.is_finite() && text.trim().chars().all(is_plain)).then_some(number)
+}
+
+const SAME: f64 = 1e-6;
+
+/// Whether two shares are the same. A source can round one a little.
+pub fn is(one: f64, other: f64) -> bool {
+    (one - other).abs() <= SAME
+}
+
+pub fn percent(share: f64) -> String {
+    format!("{share}%")
+}
+
+/// Such as "36 hours" or "2 days".
+pub fn long(lasts: i64) -> String {
+    let hours = lasts / HOUR;
+    let (many, unit) = match hours {
+        ..24 => (hours, "hour"),
+        _ if hours % 24 == 0 => (hours / 24, "day"),
+        _ => (hours, "hour"),
+    };
+    match (hours, many) {
+        (..1, _) => "less than an hour".into(),
+        (_, 1) => format!("1 {unit}"),
+        _ => format!("{many} {unit}s"),
+    }
+}
+
+/// Where a rollout is, as the store keeps it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct At {
+    /// What Orchard gave last and saw there, and 0 before the first step.
+    pub share: f64,
+    /// Since when the time of this step counts.
+    pub since: i64,
+    /// Up to when every number was compared with the limit that turns the flag off. Before
+    /// [`At::since`] if the step began before the numbers of the one before it were all read.
+    pub read_to: i64,
+    /// It has to be off, or is, and only the owner lets it go up again.
+    pub off: bool,
+    /// The owner let the next step come.
+    pub next: bool,
+    /// When this rule was asked last.
+    pub asked_at: i64,
+}
+
+/// Whether the changes that the flag needs run where they have to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Live {
+    NotMerged,
+    /// With what the source says.
+    Not(String),
+    /// Also if nobody looked.
+    CannotTell(String),
+    /// The design names no source. This is the change that the owner is asked about.
+    OwnerSays(String),
+    Yes,
+}
+
+/// Why it goes nowhere, whatever the numbers say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    Owner,
+    Project,
+    NewerDesign,
+    /// The task was dropped, or its initiative or project is over.
+    TaskIsOver,
+    /// Another version of the kind can do something else with the same words.
+    KindChanged,
+    LinkEnded,
+}
+
+/// The last move, until a reading says what came of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tried {
+    pub from: f64,
+    pub to: f64,
+    pub ended: Ended,
+    /// How many went wrong one after the other, with this one.
+    pub tries: i64,
+    pub at: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    Running,
+    Did,
+    Refused,
+    /// Nobody knows.
+    Unsure,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Now<'a> {
+    pub now: i64,
+    pub at: At,
+    /// Read after everything that Orchard did itself. `None` if nobody could.
+    pub share: Option<f64>,
+    /// Everything besides the share is as the design says, such as the variant. No as well if it can be read
+    /// and has no share any more. Yes if nobody can read it.
+    pub as_agreed: bool,
+    pub live: &'a Live,
+    /// One for each that the schedule watches, asked for the time since [`At::read_to`].
+    pub numbers: &'a [Option<Measured>],
+    pub hold: Option<Hold>,
+    pub tried: Option<Tried>,
+    pub off: Off,
+}
+
+/// Whether Orchard may turn the flag off by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Off {
+    /// It does what the owner agreed to, or the owner said off since.
+    Agreed,
+    /// The kind does something else for it now.
+    Changed,
+    /// The kind is gone, has no yes any more, or cannot do it.
+    Impossible,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Next {
+    Stands(Why),
+    /// Only the owner can say how it goes on.
+    Asks(Ask),
+    /// The next step, and nothing else.
+    Up(f64),
+    /// With what crossed its limit, if that is why.
+    Off(Option<Crossed>),
+    Done,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crossed {
+    /// Its place among those that the schedule watches.
+    pub watch: usize,
+    pub value: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Why {
+    /// Its program runs now.
+    Moving,
+    /// It went wrong, and the next try comes at this time.
+    TriesAt(i64),
+    FlagUnknown,
+    Hold(Hold),
+    NotMerged,
+    NotLive(String),
+    CannotTellLive(String),
+    /// Everything is good, and this much of the time is over.
+    Watching {
+        over: i64,
+        of: i64,
+    },
+    /// This one was not good, so the time began again.
+    NotGood(Crossed),
+    /// Nobody knows this one now.
+    NumberUnknown(usize),
+    /// Nobody knows how this one was for a while, so the time began again.
+    Gap(usize),
+    TooLittle {
+        watch: usize,
+        has: f64,
+    },
+    ClockWentBack,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// Whether this merged change runs where it has to.
+    IsLive(String),
+    /// The time of the step is over, and the design names no number.
+    NextStep(f64),
+    /// It is off, and going up again begins with this step.
+    Again(f64),
+    /// Somebody moved it. This is its share now.
+    MovedByHand(f64),
+    /// Somebody changed what people get. Its share is as it was, or it has none any more.
+    ChangedByHand,
+    /// Orchard cannot find out whether it did it.
+    Unsure,
+    /// It could not move it several times.
+    CannotMove,
+    /// It has to be off, and what turns it off is another thing than the owner agreed to.
+    MayTurnOff(Option<Crossed>),
+    /// It has to be off, and nothing of its kind can do that any more.
+    CannotTurnOff(Option<Crossed>),
+}
+
+/// The most that people can have now. If nobody can read the flag, that is also what the last move would
+/// have given, unless it is sure that it did nothing.
+pub fn open_at_most(share: Option<f64>, at: &At, tried: Option<&Tried>) -> f64 {
+    let tried = tried.filter(|tried| tried.ended != Ended::Refused);
+    share.unwrap_or_else(|| tried.map_or(at.share, |tried| at.share.max(tried.to)))
+}
+
+/// Whether the numbers say something about the flag.
+pub fn may_be_open(share: Option<f64>, at: &At, tried: Option<&Tried>) -> bool {
+    open_at_most(share, at, tried) > SAME
+}
+
+/// Where the rollout is then, and what comes next. Whoever keeps the first does it in one step with
+/// writing down the second.
+pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
+    let Now { now, tried, .. } = *given;
+    let mut at = given.at;
+    let went_back = given.at.asked_at - now > CORRECTED;
+    at.asked_at = now;
+    if went_back {
+        at.since = now;
+        at.read_to = at.read_to.min(now);
+    }
+    let begins_again = |at: At| At {
+        since: now,
+        read_to: read_to(schedule, given, at),
+        ..at
+    };
+    if tried.is_some_and(|tried| tried.ended == Ended::Running) {
+        return (at, Next::Stands(Why::Moving));
+    }
+    let most = open_at_most(given.share, &at, tried.as_ref());
+    // It stays wrong until it was seen off, also if somebody opened it by hand after that.
+    let turns_off = at.off && at.share > SAME;
+    let crossed = crossed(schedule, given.numbers);
+    if crossed.is_some() && most > SAME && !turns_off {
+        at.off = true;
+        at.share = at.share.max(most);
+        return (at, turn_off(given, crossed));
+    }
+    if turns_off && given.share.is_none_or(|share| share > SAME) {
+        return (at, turn_off(given, crossed));
+    }
+    let Some(share) = given.share else {
+        return match given.hold {
+            _ if !given.as_agreed => (begins_again(at), Next::Asks(Ask::ChangedByHand)),
+            // Nobody can read it because of this, so it does not pass by itself.
+            Some(hold @ (Hold::KindChanged | Hold::LinkEnded)) => {
+                (at, Next::Stands(Why::Hold(hold)))
+            }
+            _ => (at, Next::Stands(Why::FlagUnknown)),
+        };
+    };
+    if share <= SAME && (at.off || at.share <= SAME) {
+        // Nobody has it, so what was measured until now says nothing about it.
+        at = At {
+            share: 0.0,
+            since: now,
+            read_to: now,
+            ..at
+        };
+    }
+    if at.off && share <= SAME {
+        let first = schedule.steps.first().map_or(0.0, |step| step.share);
+        return (at, Next::Asks(Ask::Again(first)));
+    }
+    if let Some(tried) = tried {
+        if is(share, tried.to) {
+            at = At {
+                share: tried.to,
+                since: now,
+                read_to: read_to(schedule, given, at),
+                next: false,
+                ..at
+            };
+        } else if is(share, tried.from) {
+            match tried.ended {
+                // A source can take a moment until it shows what was done.
+                Ended::Did if (0..SHOWS).contains(&(now - tried.at)) => {
+                    return (at, Next::Stands(Why::Moving));
+                }
+                Ended::Unsure | Ended::Did => return (at, Next::Asks(Ask::Unsure)),
+                _ if tried.tries >= MOST_TRIES => return (at, Next::Asks(Ask::CannotMove)),
+                _ if now < tries_at(&tried) && !went_back => {
+                    return (at, Next::Stands(Why::TriesAt(tries_at(&tried))));
+                }
+                _ => {}
+            }
+        }
+    }
+    // What stands still has no time that counts. A crossed limit was looked at above.
+    let ask = match () {
+        () if at.off || !is(share, at.share) => Some(Next::Asks(Ask::MovedByHand(share))),
+        () if !given.as_agreed && share > SAME => Some(Next::Asks(Ask::ChangedByHand)),
+        () => given.hold.map(|hold| Next::Stands(Why::Hold(hold))),
+    };
+    let ask = ask.or_else(|| match given.live {
+        Live::Yes => None,
+        Live::NotMerged => Some(Next::Stands(Why::NotMerged)),
+        Live::Not(says) => Some(Next::Stands(Why::NotLive(says.clone()))),
+        Live::CannotTell(says) => Some(Next::Stands(Why::CannotTellLive(says.clone()))),
+        Live::OwnerSays(change) => Some(Next::Asks(Ask::IsLive(change.clone()))),
+    });
+    if let Some(ask) = ask {
+        return (begins_again(at), ask);
+    }
+    if at.share <= SAME {
+        let first = schedule.steps.first().map_or(0.0, |step| step.share);
+        return (at, Next::Up(first));
+    }
+    if went_back {
+        return (at, Next::Stands(Why::ClockWentBack));
+    }
+    let (at, over) = match time_over(schedule, given, at) {
+        Ok(found) => found,
+        Err((at, why)) => return (at, Next::Stands(why)),
+    };
+    let of = schedule.lasts(at.share);
+    if over < of {
+        return (at, Next::Stands(Why::Watching { over, of }));
+    }
+    let few = schedule.watch.iter().zip(given.numbers).enumerate();
+    let mut few = few.filter_map(|(watch, (wanted, had))| {
+        let has = (*had)?.samples;
+        (has < wanted.least).then_some(Why::TooLittle { watch, has })
+    });
+    if let Some(few) = few.next() {
+        return (at, Next::Stands(few));
+    }
+    match schedule.after(at.share) {
+        None => (at, Next::Done),
+        Some(step) if schedule.watch.is_empty() && !at.next => {
+            (at, Next::Asks(Ask::NextStep(step.share)))
+        }
+        Some(step) => (at, Next::Up(step.share)),
+    }
+}
+
+/// How much of the time was good, or why it begins again.
+fn time_over(schedule: &Schedule, given: &Now<'_>, at: At) -> Result<(At, i64), (At, Why)> {
+    let now = given.now;
+    if schedule.watch.is_empty() {
+        return Ok((at, now - at.since));
+    }
+    // What was not read before the step began can still cross a limit. For the step itself it says
+    // nothing, so the next look asks only from its beginning.
+    let catches_up = at.read_to < at.since;
+    let of = schedule.lasts(at.share);
+    let mut until = now;
+    let mut begins = (at.since, 0);
+    for (watch, wanted) in schedule.watch.iter().enumerate() {
+        let measured = given.numbers.get(watch).copied().flatten();
+        let Some(measured) = measured.filter(|one| now - one.until <= FRESH) else {
+            // The step has just begun, and many sources know their first value only a little later. No
+            // step is that short.
+            return match now - at.since <= FRESH {
+                true => Ok((at, 0)),
+                false => Err((at, Why::NumberUnknown(watch))),
+            };
+        };
+        let value = wanted.worst(&measured);
+        if !catches_up && !wanted.is_good(value) {
+            let at = At {
+                since: now,
+                read_to: read_to(schedule, given, at),
+                ..at
+            };
+            return Err((at, Why::NotGood(Crossed { watch, value })));
+        }
+        until = until.min(measured.until);
+        if measured.from > begins.0 {
+            begins = (measured.from, watch);
+        }
+    }
+    if catches_up {
+        let read_to = read_to(schedule, given, at).min(at.since);
+        return Err((At { read_to, ..at }, Why::Watching { over: 0, of }));
+    }
+    let (since, watch) = begins;
+    let gap = since - at.since;
+    let over = (until - since).max(0);
+    if gap == 0 {
+        return Ok((at, over));
+    }
+    let at = At {
+        since,
+        read_to: since,
+        ..at
+    };
+    // Many sources only know their first value a little later. The numbers are about the time before
+    // that as well, so only those of the next look can let it go up.
+    let over = over.min(of);
+    match gap > FRESH {
+        true => Err((at, Why::Gap(watch))),
+        false => Err((at, Why::Watching { over, of })),
+    }
+}
+
+/// Everything up to there was compared. If somebody does not know a number, the next look asks for the
+/// same time again.
+fn read_to(schedule: &Schedule, given: &Now<'_>, at: At) -> i64 {
+    let mut to = given.now;
+    for watch in 0..schedule.watch.len() {
+        match given.numbers.get(watch).copied().flatten() {
+            Some(measured) => to = to.min(measured.until),
+            None => return at.read_to,
+        }
+    }
+    to.max(at.read_to)
+}
+
+fn crossed(schedule: &Schedule, numbers: &[Option<Measured>]) -> Option<Crossed> {
+    let all = schedule.watch.iter().zip(numbers).enumerate();
+    let mut all = all.filter_map(|(watch, (wanted, measured))| {
+        let value = wanted.worst(measured.as_ref()?);
+        (wanted.is_crossed(value)).then_some(Crossed { watch, value })
+    });
+    all.next()
+}
+
+/// Off twice is off, so this needs no proof that the last try did nothing.
+fn turn_off(given: &Now<'_>, crossed: Option<Crossed>) -> Next {
+    match given.off {
+        Off::Agreed => {}
+        Off::Changed => return Next::Asks(Ask::MayTurnOff(crossed)),
+        Off::Impossible => return Next::Asks(Ask::CannotTurnOff(crossed)),
+    }
+    let waits = given.tried.filter(|tried| tried.to <= SAME);
+    let at = waits.as_ref().map_or(given.now, tries_at);
+    // A pause that is longer than any of ours is from a clock that went back.
+    match at > given.now && at - given.now <= LONGEST_PAUSE {
+        true => Next::Stands(Why::TriesAt(at)),
+        false => Next::Off(crossed),
+    }
+}
+
+const LONGEST_PAUSE: i64 = HOUR;
+
+fn tries_at(tried: &Tried) -> i64 {
+    let pause = match tried.tries {
+        ..=1 => 60_000,
+        2 => 5 * 60_000,
+        3 => 15 * 60_000,
+        _ => LONGEST_PAUSE,
+    };
+    tried.at + pause
+}
+
+#[cfg(test)]
+mod tests;

@@ -603,6 +603,9 @@ export class Mock {
         const { id, problem = "", why, at } = task.wish;
         add({ id, section: "needs_you", kind: "wish", detail: problem, at, ...(why !== undefined && { why }) });
       }
+      for (const one of task.rollouts.filter(({ state }) => state === "asks")) {
+        add({ id: `${task.id}:rollout:${one.id}`, section: "needs_you", kind: "rollout", title: `The flag ${one.flag} stands still`, detail: one.now, at: one.since ?? one.at });
+      }
       const after = task.stage === "on_its_way" && !merged ? this.#afterYes(task) : undefined;
       if (after) add({ at: task.updatedAt, ...after });
       if (task.phaseDetails.every(isFinished)) {
@@ -615,7 +618,7 @@ export class Mock {
     }
     for (const item of items) {
       // Half of a pull request is outside of this computer already.
-      if (item.section === "needs_you" && item.kind !== "pull_request" && this.#held(this.task(item.taskId))) item.section = "paused";
+      if (item.section === "needs_you" && item.kind !== "pull_request" && item.kind !== "rollout" && this.#held(this.task(item.taskId))) item.section = "paused";
     }
     return items.sort((a, b) => b.at.localeCompare(a.at));
   }
@@ -1359,9 +1362,12 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "wish" ? (more === "put-away" ? this.#putAway(task, body) : more === "let-rule-count" ? this.#letRuleCount(task, body) : this.#decline(task, body)) : part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : more === "leave" ? this.#leave(task, body) : this.#send(task, body)) : part === "leave-out" ? this.#leaveOut(task, body) : part === "bring-back" ? this.#bringBack(task, body) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
+      act = () => (part === "wish" ? (more === "put-away" ? this.#putAway(task, body) : more === "let-rule-count" ? this.#letRuleCount(task, body) : this.#decline(task, body)) : part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : more === "leave" ? this.#leave(task, body) : this.#send(task, body)) : part === "leave-out" ? this.#leaveOut(task, body) : part === "bring-back" ? this.#bringBack(task, body) : part === "rollouts" ? this.#letMove(task, body) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
         : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body)
         : part === "go-on" || part === "hold" ? this.#inPause(task, part === "go-on", body) : this.#approve(task, body));
+    } else if (kind === "rollouts") {
+      task = this.world.tasks.find(({ rollouts }) => rollouts.some((one) => one.id === id)) ?? this.task(id);
+      act = () => this.#moveRollout(task.rollouts.find((one) => one.id === id)!, body);
     } else if (kind === "requests") {
       const [request, owner] = this.request(id);
       task = owner;
@@ -1494,6 +1500,49 @@ export class Mock {
     task.wish = { id: `wish-${task.id}`, by: "agent", state: "asks", at: iso(), why: "The team reads it there.", ...more };
     this.#wished.set(task.id, words);
     this.changed([task.id], [task.projectId]);
+  }
+
+  /** A flag that Orchard moves by the schedule of its design. */
+  rolls(task: T.Task, more: Partial<T.Rollout> = {}): T.Rollout {
+    const one: T.Rollout = {
+      id: `o-${task.id}`, artifactId: "art-flag", flag: "who-pays", state: "opens", share: "10%",
+      steps: [{ share: "10%", lasts: "1 day", is: "now" }, { share: "50%", lasts: "2 days", is: "next" }, { share: "100%", lasts: "1 day", is: "next" }],
+      now: "All was good for 14 hours of 1 day. Then it goes to 50%.", since: iso(), numbers: [{ artifactId: "art-errors", title: "errors.jsonl", limits: "good up to 0.1, off from 0.2, with 500 measured at least", is: "good", value: "0.04 at worst, 1240 measured" }],
+      moves: [{ actionId: "x-1", says: "0% → 10%", at: iso(), seen: true }], cleanUp: "14 days after everyone has it", says: "Orchard moves “who-pays” by itself: 10% for 1 day, 50% for 2 days, 100% for 1 day.", by: this.world.owner, at: iso(), paused: false, shown: "m1", can: ["pause", "off", "leave"], ...more,
+    };
+    task.rollouts = [one];
+    this.changed([task.id], [task.projectId]);
+    return one;
+  }
+
+  /** What a design asks for, and what is still missing for it. */
+  plans(task: T.Task, missing: string[] = []): void {
+    const { flag, says, cleanUp, steps } = this.rolls(task);
+    task.rollouts = [];
+    task.rolloutPlans = { plans: [{ flag, says, cleanUp, missing, ...(missing.length === 0 && { shown: "k1 k2" }), steps: steps.map(({ share, lasts }) => ({ share, lasts })) }] };
+  }
+
+  /** Nobody measures what nobody has. */
+  #unmeasured = ({ numbers }: T.Rollout) => numbers.map(({ is: _is, value: _value, ...one }) => one);
+
+  #letMove(task: T.Task, { rollouts }: Pick<T.LetMove, "rollouts">): void {
+    const plans = task.rolloutPlans?.plans ?? [];
+    if (JSON.stringify(plans.map(({ says, shown }) => ({ says, shown }))) !== JSON.stringify(rollouts.map(({ says, shown }) => ({ says, shown }))) || plans.some(({ missing }) => missing.length > 0)) throw outdated("What Orchard would do with a flag has changed.");
+    delete task.rolloutPlans;
+    const one = this.rolls(task, { state: "waits", share: "0%", now: "It waits until this change is merged.", moves: [], steps: plans[0]!.steps.map((step) => ({ ...step, is: "next" })), can: ["pause", "leave"] });
+    one.numbers = this.#unmeasured(one);
+  }
+
+  #moveRollout(one: T.Rollout, { does, asks, shown }: T.MoveRollout): void {
+    if (!one.can.includes(does) || does === "yes" && asks !== one.asks?.id) throw outdated("What it asks has changed.");
+    if (shown !== (does === "pause" || does === "off" ? undefined : one.shown)) throw outdated("How far the flag is has changed.");
+    one.shown = `m${Number(one.shown.slice(1)) + 1}`;
+    const goes = { state: "opens", now: "Orchard moves it, and waits until the flag shows that.", paused: false, can: ["pause", "off", "leave"] } satisfies Partial<T.Rollout>;
+    const again = { id: "again 10%", yes: "Begin again with 10%" };
+    if (does !== "leave") delete one.asks;
+    Object.assign(one, does === "pause" ? { state: "stands", now: "You paused it. A crossed limit still turns it off.", paused: true, can: ["go_on", "off", "leave"] }
+      : does === "off" ? { state: "asks", share: "0%", was: one.share, numbers: this.#unmeasured(one), now: "It is off for everyone. Shall it begin again with 10%?", asks: again, steps: one.steps.map((step) => ({ ...step, is: "next" })), can: ["yes", "leave"] }
+      : does === "leave" ? { state: "left", now: "You move this flag yourself now.", can: [] } : goes);
   }
 
   /** What the owner said no to, for each task. */
@@ -2259,6 +2308,7 @@ export class Mock {
     if ((before?.number ?? 0) !== body.publication) throw outdated("The design was approved again after this was shown.");
     if (body.plan !== task.plan.version) throw outdated("What this task waits for has changed.");
     if (body.newest !== design.latest.number) throw outdated(`r${design.latest.number} is newer than what was on your screen.`);
+    if (body.rollouts) this.#letMove(task, { rollouts: body.rollouts });
     const open = task.requests.filter((r) => r.state === "open");
     const seen = (all: T.Approval["closes"]) => all.map((r) => `${r.id} ${r.version}`).join();
     if (before && seen(open) !== seen(body.closes)) throw outdated("The open questions changed after this was shown.");

@@ -29,6 +29,7 @@ use crate::{secret, types::*};
 pub(super) enum Last {
     Rule(Arc<store::PreparedAction>),
     Tap(Box<store::OfKind>),
+    Rollout,
     Already,
 }
 
@@ -280,6 +281,14 @@ impl Orchard {
                             return Err(
                                 "The approval or work changed before it could be sent.".into()
                             );
+                        }
+                    }
+                    Last::Rollout => {
+                        let id = id.as_deref().ok_or("Missing move.")?;
+                        let may = orchard.store.may_still_move(SPACE, id, now());
+                        let may = host.block_on(may);
+                        if !may.map_err(|_| "Orchard could not save the decision.".to_owned())? {
+                            return Err("Something changed before it could be sent.".into());
                         }
                     }
                     Last::Already => return Err("No pending approval.".into()),
