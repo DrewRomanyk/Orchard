@@ -138,6 +138,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Rollout", [vec![json(&quiet)], states].concat());
     let enough = RolloutPlan {
         shown: None,
+        before: None,
         not_enough: None,
         ..rollout_plan()
     };

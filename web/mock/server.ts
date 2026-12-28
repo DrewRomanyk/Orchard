@@ -1487,7 +1487,7 @@ export class Mock {
 
   #letMove(task: T.Task, { rollouts }: Pick<T.LetMove, "rollouts">): void {
     const plans = task.rolloutPlans?.plans ?? [];
-    if (JSON.stringify(plans.map(({ says, shown }) => ({ says, shown }))) !== JSON.stringify(rollouts.map(({ says, shown }) => ({ says, shown }))) || plans.some(({ missing }) => missing.length > 0)) throw outdated("What Orchard would do with a flag has changed.");
+    if (JSON.stringify(plans.map(({ says, shown, before }) => ({ says, shown, before }))) !== JSON.stringify(rollouts.map(({ says, shown, before }) => ({ says, shown, before }))) || plans.some(({ missing }) => missing.length > 0)) throw outdated("What Orchard would do with a flag has changed.");
     delete task.rolloutPlans;
     const one = this.rolls(task, { state: "waits", share: "0%", now: "It waits until this change is merged.", moves: [], steps: plans[0]!.steps.map((step) => ({ ...step, is: "next" })), can: ["pause", "leave"] });
     one.numbers = this.#unmeasured(one);

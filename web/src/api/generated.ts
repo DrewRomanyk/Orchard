@@ -3531,10 +3531,14 @@ export type ReadAt = {
   commit: string,
 };
 
-/** One flag of a design, as the owner read it before the yes: `RolloutPlan.says` and `.shown`. */
+/**
+ * One flag of a design, as the owner read it before the yes: `RolloutPlan.says`, `.shown` and
+ * `.before`.
+ */
 export type ReadPlan = {
   says: string,
   shown: string,
+  before?: string,
 };
 
 /**
@@ -3859,6 +3863,12 @@ export type RolloutPlan = {
    * `ReadPlan` sends it back.
    */
   shown?: string,
+  /**
+   * Stands for the last right for this flag in the task: how it ended, the pause, the newest step,
+   * who has the flag and whether it has to be off. Without it there was none. `ReadPlan` sends it
+   * back.
+   */
+  before?: string,
   /** What else has to happen after it is off, if that is not enough. */
   notEnough?: string,
 };
