@@ -338,7 +338,7 @@ test("check counts all kinds of tests and writes that down on the commit", () =>
   assert.deepEqual([status.sha, status.context, status.state], [sha, `join/${here}: ${RUNS[here]}`, "success"]);
   assert.equal(description, "87 passed, 0 failed, 56 skipped");
   assert.deepEqual(resultOf(0), { what: RUNS[here], commit: sha, passed: { [sha]: ["Web", "journeys/taps.rs"] }, failed: {}, notRun: [], seen: [] });
-  assert.match(readFileSync(join(root, "asked"), "utf8"), here === "Mac" ? /--mac --joint --write \S+ --known / : /--browser --joint --write \S+ --known /);
+  assert.match(readFileSync(join(root, "asked"), "utf8"), here === "Mac" ? /--mac --joint --repeated \S+ --write \S+ --known / : /--browser --joint --repeated \S+ --write \S+ --known /);
   works("open", "one");
   assert.match(hub().text, /#1: Part 1\n- #2: Part 2\n[^]*87 passed/);
   assert.doesNotMatch(hub().text, /<!--/);
