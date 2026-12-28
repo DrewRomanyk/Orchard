@@ -2,7 +2,7 @@ import { many } from "../../mock/many.ts";
 import { newTasks } from "../../mock/story.ts";
 import { related } from "../../mock/related.ts";
 import type { Locator, Page } from "@playwright/test";
-import { audit, choices, expect, more, needsYou, pick, sidebar, tapRow, test } from "./orchard.ts";
+import { audit, choices, expect, more, needsYou, pick, sidebar, styled, tapRow, test } from "./orchard.ts";
 
 /** Chooses one row of the list of initiatives. */
 async function narrow(page: Page, to: string | RegExp): Promise<void> {
@@ -20,9 +20,12 @@ const names = (of: Locator) => of.locator("a[data-task]");
 /** How many rows need the owner. */
 const needing = (page: Page) => group(page, "Needs you").getByRole("listitem").count();
 
+/** The button. Its calendar has the same label, also while it still fades out. */
+const wantedBy = (page: Page) => page.getByRole("button", { name: /^Wanted by: / });
+
 /** Turns the calendar of "Wanted by" to a month and takes a day of it. */
 async function day(page: Page, month: string, name: string, look = async () => {}): Promise<void> {
-  await page.getByLabel("Wanted by").click();
+  await wantedBy(page).click();
   const calendar = page.getByRole("dialog", { name: "Wanted by" });
   for (let turns = 0; turns < 36 && !(await calendar.getByRole("group", { name: month }).isVisible()); turns++) await calendar.getByRole("button", { name: "The next month" }).click();
   await look();
@@ -527,8 +530,7 @@ test("one that is still being completed says so, and an unknown one says that it
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This initiative does not exist");
 });
 
-test("the owner creates an initiative and changes its goal, and what they write is never lost", async ({ page, orchard }) => {
-  const { mock } = orchard;
+test("the owner creates an initiative, and what they write is never lost", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack");
   await pick(page, "New initiative");
   const title = page.getByRole("heading", { level: 1 });
@@ -547,15 +549,6 @@ test("the owner creates an initiative and changes its goal, and what they write 
   await page.goto(`${orchard.url}#/work`);
   await page.goBack();
   await expect(page.getByLabel("What is it about?")).toHaveValue("A new author gets a pack accepted.");
-  await page.getByLabel("Wanted by").click();
-  // Today is not chosen only because the calendar begins there.
-  await expect(page.getByRole("dialog", { name: "Wanted by" }).locator("[aria-pressed=true]")).toHaveCount(0);
-  // The arrow keys move through the days at once, also from the first one.
-  const days = page.getByRole("dialog", { name: "Wanted by" }).locator("[data-day]");
-  await expect(days.and(page.locator(":enabled")).first()).toBeFocused();
-  await page.keyboard.press("ArrowRight");
-  await expect(days.and(page.locator(":enabled")).nth(1)).toBeFocused();
-  await page.keyboard.press("Escape");
   await day(page, "March 2027", "1 March 2027");
   await create.click();
   await expect(title).toHaveText("Packs anyone can write");
@@ -565,7 +558,45 @@ test("the owner creates an initiative and changes its goal, and what they write 
     path: "/api/projects/prj-pack/initiatives", requestId: "", name: "Packs anyone can write",
     goal: "A new author gets a pack accepted.", reachedWhen: "Two people from outside did it.", wantedBy: "2027-03-01",
   });
+});
 
+test("the calendar of an initiative chooses no day by itself, and the arrow keys lead through its days", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new-initiative");
+  await page.getByText("More, if you like").click();
+  const wanted = wantedBy(page);
+  await wanted.click();
+  const calendar = page.getByRole("dialog", { name: "Wanted by" });
+  // Today is not chosen only because the calendar begins there.
+  await expect(calendar.locator("[aria-pressed=true]")).toHaveCount(0);
+  const today = calendar.locator("[data-day]:enabled").first();
+  await expect(today).toBeFocused();
+  const next = new Date(/\d+ \w+ \d+$/.exec((await today.getAttribute("aria-label"))!)![0]);
+  next.setDate(next.getDate() + 1);
+  // At once, also from the first one. On the last day of a month it leads to the next month.
+  await page.keyboard.press("ArrowRight");
+  const reached = new RegExp(`\\b${next.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}$`);
+  await expect(calendar.locator("[data-day]:focus")).toHaveAccessibleName(reached);
+  // Whoever taps again while it still fades out gets it again.
+  await styled(page, "[data-slot=popover-content][data-ending-style] { transition: opacity 1s !important }");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-slot=popover-content][data-closed]")).toHaveCount(1);
+  await wanted.click();
+  await expect(calendar).toHaveAttribute("data-open", "");
+  await expect(calendar.locator("[data-day]:focus")).toHaveAccessibleName(reached);
+  await page.keyboard.press("Escape");
+  await expect(calendar).toHaveCount(0);
+  await expect(wanted).toBeFocused();
+  await expect(wanted).toHaveAccessibleName("Wanted by: No day");
+});
+
+test("the owner changes the goal of an initiative, and what they write is never lost", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.initiatives.push({
+    ...structuredClone(mock.initiatives[0]!), id: "i-packs", projectId: "prj-pack", name: "Packs anyone can write", state: "empty", tasks: [], running: [],
+    goal: "A new author gets a pack accepted.", reachedWhen: "Two people from outside did it.", wantedBy: "2027-03-01",
+  });
+  await orchard.open("initiatives/i-packs");
+  const title = page.getByRole("heading", { level: 1 });
   await pick(page, "Change it");
   await expect(title).toHaveText("Change Packs anyone can write");
   const save = page.getByRole("button", { name: "Save", exact: true });
@@ -583,16 +614,25 @@ test("the owner creates an initiative and changes its goal, and what they write 
   await expect(newer).toHaveCount(0);
   await expect(page.getByLabel("What is it about?")).toHaveValue("A new author gets a pack accepted in a day.");
   await page.getByRole("button", { name: "Take the day away" }).click();
-  await expect(page.getByLabel("Wanted by")).toBeFocused();
+  await expect(wantedBy(page)).toBeFocused();
   await save.click();
   await expect(title).toHaveText("Packs anyone can write");
   await expect(page.getByRole("main")).toContainText("A new author gets a pack accepted in a day.");
   await expect(page.getByRole("main")).not.toContainText("Wanted by");
   expect(orchard.sent().at(-1)).toMatchObject({ path: `/api/initiatives/${one.id}`, body: { version: 2, reachedWhen: "Two people from outside did it." } });
   expect(orchard.sent().at(-1)!.body).not.toHaveProperty("wantedBy");
+});
 
+test("an initiative that is complete cannot be changed, and an old address for it says why", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const one = mock.initiatives.find(({ id }) => id === "i-handoff")!;
+  await orchard.open(`initiatives/${one.id}`);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Change it" })).toBeVisible();
+  await page.keyboard.press("Escape");
   Object.assign(one, { state: "completed", confirmedAt: new Date().toISOString(), confirmedBy: "Drew", version: 4 });
-  mock.changed([], ["prj-pack"]);
+  mock.changed([], [one.projectId]);
+  await expect(page.getByRole("main")).toContainText("complete");
   await page.getByRole("button", { name: "More", exact: true }).click();
   await expect(page.getByRole("menuitemradio", { name: "Urgent" })).toBeVisible();
   await expect(page.getByRole("menuitem")).toHaveCount(0);
@@ -761,7 +801,7 @@ test("the day of an initiative comes from Orchard's own calendar, and a text tha
   await expect(page.getByLabel("Name")).toHaveValue("Calm nights");
 
   await page.goto(`${orchard.url}#/initiatives/i-handoff/change`);
-  const wanted = page.getByLabel("Wanted by");
+  const wanted = wantedBy(page);
   await expect(wanted).toHaveAccessibleName("Wanted by: 30 January 2027");
   await expect(page.locator("input[type=date]")).toHaveCount(0);
   await day(page, "February 2027", "15 February 2027", async () => { await audit(page); });
