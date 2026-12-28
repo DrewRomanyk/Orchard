@@ -3,12 +3,13 @@ import json
 import math
 import os
 import sys
+import time
 from pathlib import Path
 import unicodedata
 from fractions import Fraction
 from urllib.parse import quote, unquote
 
-from file import REMOVE, Refusal, directory, install, parse, patch, snapshot
+from file import REMOVE, Changed, Refusal, directory, install, parse, patch, snapshot
 
 
 def clean(name):
@@ -72,15 +73,15 @@ def told(variants):
 
 
 def shared_rules(flag, evaluators):
-    """Those of `$evaluators` that this flag refers to, also through one another. None for one that is absent."""
+    """Those of `$evaluators` that this flag refers to, also through one another, without one that is absent."""
     found = {}
     left = [flag]
     while left:
         part = left.pop()
         if isinstance(part, dict):
             name = part.get("$ref")
-            if isinstance(name, str) and name not in found:
-                found[name] = evaluators.get(name)
+            if isinstance(name, str) and name in evaluators and name not in found:
+                found[name] = evaluators[name]
                 left.append(found[name])
             left.extend(part.values())
         elif isinstance(part, list):
@@ -88,11 +89,23 @@ def shared_rules(flag, evaluators):
     return found
 
 
+def beside_flags(root, name):
+    """What flagd finds there: Go takes a name in any capitals, and joins what stands under several of them."""
+    found = {}
+    for key, part in root.items():
+        if key.casefold() == name and isinstance(part, dict):
+            found.update(part)
+    return found
+
+
 def version_of(flag, root):
     """Of this flag alone. Another one in the file can change without a word to whoever decides about this one."""
-    evaluators = root.get("$evaluators")
-    rules = shared_rules(flag, evaluators if isinstance(evaluators, dict) else {})
-    return hashlib.sha256(json.dumps([flag, rules], sort_keys=True).encode()).hexdigest()
+    parts = [flag, shared_rules(flag, beside_flags(root, "$evaluators"))]
+    # It says for whom the flags are, such as the shop or its test. The rest of the metadata changes nothing.
+    whose = beside_flags(root, "metadata")
+    if "flagSetId" in whose:
+        parts.append(whose["flagSetId"])
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
 class Gone(Exception):
@@ -208,19 +221,28 @@ def change(path, flag, reading, action, inputs):
 
 def act(q):
     path, key = split(q["artifact"]["id"])
-    name = os.path.basename(path)
+    tries = 5
     with directory(path, writing=True) as fd:
-        text, info = snapshot(fd, name)
-        location, flag, reading = read(text, key)
-        if reading["version"] != q["artifact"]["version"]:
-            return {"refused": "This flag has changed. Look again."}
-        after = patch(text, change(location, flag, reading, q["action"], q["input"]))
-        version = read(after, key)[2]["version"]
-        if after != text:
-            problem = install(fd, name, text, info, after)
-            if problem:
-                return problem
-        return {"did": {"says": "The flag has the requested setting.", "version": version}}
+        # A refusal ends a rule by itself for this version of the flag, which somebody who
+        # saves another flag does not change. So that one stays, and this edit follows it.
+        for left in reversed(range(tries)):
+            try:
+                return edit(fd, os.path.basename(path), key, q)
+            except (Changed, FileNotFoundError, ValueError):  # also one that is only half written
+                if not left:
+                    raise
+            time.sleep(0.05 * (tries - left))
+
+
+def edit(fd, name, key, q):
+    text, info = snapshot(fd, name)
+    location, flag, reading = read(text, key)
+    if reading["version"] != q["artifact"]["version"]:
+        return {"refused": "This flag has changed. Look again."}
+    after = patch(text, change(location, flag, reading, q["action"], q["input"]))
+    version = read(after, key)[2]["version"]
+    problem = install(fd, name, text, info, after) if after != text else None
+    return problem or {"did": {"says": "The flag has the requested setting.", "version": version}}
 
 
 def did_it(q):

@@ -15,6 +15,10 @@ class Refusal(Exception):
     pass
 
 
+class Changed(Refusal):
+    """Somebody else saved the file first. Nothing of this edit is in it."""
+
+
 def unique(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):
@@ -145,7 +149,7 @@ def install(fd, name, before, info, after):
         current, latest = snapshot(fd, name)
         if (current != before or not os.path.samestat(info, latest)
                 or latest.st_ctime_ns != info.st_ctime_ns):
-            raise Refusal("The file changed during this edit.")
+            raise Changed("The file changed during this edit.")
         # Linux has no replace-if-version. Keep the displaced inode if a
         # non-locking writer beat us between the final read and the swap.
         exchange(fd, temp, name)

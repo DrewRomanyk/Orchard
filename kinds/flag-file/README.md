@@ -44,10 +44,10 @@ decimal may need a manual share first.
 
 **The version is the one of the flag, not of its file.** It covers everything
 that stands at the flag and the rules in `$evaluators` that it refers to, also
-through one another. So several flags can share a file, each with a schedule of
-its own, and an edit of one refuses no tap on another. Spaces, the order of keys
-and what stands beside the flags, such as `metadata` of the whole set, are no
-change of a flag. A flag that somebody sets back has the version from before, and
+through one another, and the `flagSetId` of the whole file, which says for whom
+its flags are. So several flags can share a file, each with a schedule of its
+own, and an edit of one does not make a tap on another outdated. Spaces, the
+order of keys and the other `metadata` of the file are no change of a flag. A flag that somebody sets back has the version from before, and
 a rule by itself acts once for each version.
 
 **A rollout by its schedule** uses *Give a variant to a share of people* and *Switch the flag*, see `share` in
@@ -63,7 +63,9 @@ receipts or annotations are written to flagd. An uncertain write stays uncertain
 ## Concurrent edits
 
 This guard is about the whole file, whichever flag an edit is for, because a
-save replaces all of it. Use an owner-controlled directory. Writers cooperating with this kind take
+save replaces all of it. If somebody saves another flag meanwhile, the kind reads
+the file again and makes its edit there, five times at most. If this flag is
+another one by then, or the file never rests, it refuses. Use an owner-controlled directory. Writers cooperating with this kind take
 an exclusive flock on the parent directory before reading through replacement.
 Before writing content the kind tests two empty temporary files in that folder.
 It uses [renameatx_np](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/rename.2)
