@@ -342,6 +342,7 @@ export class Mock {
     const last = this.#talk(projectId).at(-1);
     if (!last || !body.working && last.marks?.some(({ what }) => what === "refreshed")) throw outdated("This has changed since the page showed it.");
     if (body.working) this.#stopLead(this.project(projectId), { generation: body.generation });
+    fates.goesNotOn(lead.run, "You refreshed the Lead.");
     this.#mark(projectId, { what: "refreshed", ...(body.working && { ended: body.generation }) });
     this.changed([], [projectId]);
   }

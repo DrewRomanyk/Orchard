@@ -511,7 +511,7 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) {
     expect(taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Look at the flag first", working: true, interrupt: true })]);
     // Nothing here starts another one meanwhile, and one tap ends it all.
     await expect(page.getByRole("button", { name: "Stop", exact: true }).last()).toBeVisible();
-    await expect(page.getByRole("button", { name: /^(Continue|Start|Send it now)/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^(Continue|Start(?! fresh$)|Send it now)/ })).toHaveCount(0);
     await audit(page);
 
     orchard.mock.goesOnIn(IDS[who]);
@@ -555,6 +555,34 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) {
     expect(taps(orchard)[0]!.body).toMatchObject({ interrupt: true });
   });
 }
+
+test("whoever starts fresh instead of an interrupted Lead reads first that it does not go on", async ({ page, orchard }) => {
+  const box = await interrupts(page, orchard, "the Lead");
+  await send(page).click();
+  const log = page.getByRole("log");
+  await expect(log.getByText(SOON)).toBeVisible();
+  await page.getByRole("button", { name: "Start fresh", exact: true }).click();
+  const asks = page.getByRole("dialog", { name: "Start fresh with a new Lead?" });
+  await expect(asks).toContainText("You interrupted the Lead, and it is about to go on with your words. This keeps it from that.");
+  await audit(page);
+  // It can go on while they read. Then this would stop an agent at work, which they did not read.
+  orchard.mock.goesOnIn(IDS["the Lead"]);
+  await expect(asks).toContainText("The Lead is at work, and this stops it now.");
+  await expect(asks).not.toContainText("about to go on");
+  await expect(asks.getByRole("button", { name: "Start fresh", exact: true })).toHaveAttribute("aria-disabled", "true");
+  expect(taps(orchard)).toHaveLength(1);
+  await asks.getByRole("button", { name: "Keep this Lead" }).click();
+
+  await box.fill("No, the test first");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await send(page).click();
+  await expect(log.getByText(SOON)).toBeVisible();
+  await page.getByRole("button", { name: "Start fresh", exact: true }).click();
+  await asks.getByRole("button", { name: "Start fresh", exact: true }).click();
+  await expect(asks).toHaveCount(0);
+  await expect(log).toContainText("It did not go on. You refreshed the Lead.");
+  await expect(mine(page, "No, the test first")).toBeVisible();
+});
 
 test("the page of a task asks for no start while an interrupted agent is about to go on", async ({ page, orchard }) => {
   if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
