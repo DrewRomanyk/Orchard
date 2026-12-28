@@ -1,0 +1,65 @@
+// What `check.mjs --quick` takes beside the tests that stand nearest to a change: the tests that guard what is touched.
+// docs/decisions/005-join.md says why a branch gets no more than that, and what runs before a merge.
+//
+// The rows are tried in order, and the first that fits a file counts. A file of a crate that no row knows gets every
+// guard, and so does a file that what-to-check.mjs does not know. SLOW guards too, and takes too long for every branch.
+// Each quick check names what it left out.
+
+/** Programs of Rust tests by what they guard. */
+export const GUARDS = {
+  rights: ["a-right-to-open", "accept-a-list", "answer-once", "archive-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "pause-a-project",
+    "recover-approval", "review-a-pull-request", "show-proof", "sign-in", "survive-handoff", "talk-in-a-thread", "told-once", "who-accepts", "worker-tools"],
+  room: ["agent_room", "checks", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "run-in-a-room", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
+  accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
+  start: ["first-things-first", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "tries-again"],
+  data: ["as-a-service", "go-back", "killed-host", "room-on-the-disk"],
+  outside: ["act-on-an-artifact", "act-only-once", "act-without-asking", "ask-to-open", "git", "merged-is-live", "right-repository"],
+  kinds: ["act-on-an-artifact", "bring-in-a-kind", "extensions", "kinds", "make-a-kind-yours", "merged-is-live", "overrides", "packs"],
+  plugins: ["plugin-runs", "run-in-a-room", "run-through-a-plugin", "runner_contract"],
+};
+/** Guards that take five to eight minutes of work each, by the times of Athena on 2026-12-27. */
+export const SLOW = ["build-on-others", "let-a-bot-merge", "open-as-an-artifact", "seven-steps", "wait-for-others", "what-is-told"];
+/** Programs that guard nothing. One in no list here runs with whatever has guards, until somebody gives it a place. */
+export const OTHERS = ["ask-and-hear", "follow-an-artifact", "hear-of-a-task", "hear-the-outcome", "kinds-that-come-along", "long_answers", "name-a-project", "name-an-entry", "real", "real-omnigent", "self_check"];
+
+const ALL = Object.keys(GUARDS);
+const HOST = names => new RegExp(`^crates/host/src/(orchard/)?(${names.join("|")})(\\.rs|/)`);
+const ROWS = [
+  [/^crates\/runner\/src\/(adapter\/|claude_names|stand_in|step|toolbox)/, ["accounts", "room"]],
+  [/^crates\/runner\/src\/git\//, ["outside"]],
+  [/^crates\/runner\/src\/contract\/|^contracts\/runner\//, ["plugins"]],
+  [/^crates\/runner\//, ["room", "accounts"]],
+  [/^crates\/packs\//, ["kinds", "plugins"]],
+  [/^extensions\/.*\//, ["kinds", "plugins", "room"]],
+  [/^crates\/core\/src\/room\.rs$/, ["rights", "room", "start", "outside"]],
+  [/^crates\/core\//, ["rights", "start", "outside"]],
+  [/^crates\/store\/src\/(action_rules|artifact\w*|requests_outside|reviews|sendings|wishes)\.rs$/, ["rights", "outside"]],
+  [/^crates\/store\/src\/(beforehand|conversations|leads|pauses|threads|tries|waits)\.rs$/, ["rights", "start"]],
+  [/^crates\/store\/src\/(board|comments|drafts|events|favorites|home|identities|lead_marks|read|values|words)\.rs$/, ["rights"]],
+  [HOST(["demo", "feed", "moments", "reading"]), ["rights"]],
+  [HOST(["bridge", "crowd", "door", "guard", "link", "owner", "proof", "reader", "readers", "room_tools", "run_file", "schema", "secret", "server", "tools", "turns", "types"]), ["rights", "room"]],
+  [HOST(["accounts", "by_use"]), ["rights", "accounts", "start"]],
+  [HOST(["checks", "downloads", "previews", "programs", "trials"]), ["rights", "room"]],
+  [HOST(["held_room", "rooms"]), ["rights", "room", "accounts", "plugins"]],
+  [HOST(["fits", "follow", "found", "incoming", "may_create", "merges", "newer", "review_text", "reviews", "sending", "upstream"]), ["rights", "outside"]],
+  [HOST(["acting", "agents_outside", "artifacts", "kinds", "kinds_copied", "kinds_different", "named_entries", "panel", "show", "who_may"]), ["rights", "outside", "kinds"]],
+  [HOST(["runs"]), ALL],
+  [HOST(["asks", "beforehand", "brief", "conversations", "first", "lead", "threads"]), ["rights", "accounts", "start", "data"]],
+  [HOST(["worker"]), ["rights", "room", "start", "data"]],
+  [HOST(["attached", "plugins", "through"]), ["rights", "room", "accounts", "plugins"]],
+  [/^(crates|contracts)\//, ALL],
+  [/^(kinds|packs)\//, ["kinds"]],
+];
+
+/** The names of those among these programs of Rust tests that guard what the files touch. */
+export function guardsOf(files, isUnknown, programs) {
+  const groups = files.flatMap(file => isUnknown(file) ? ALL : /\.md$/.test(file) ? [] : ROWS.find(([pattern]) => pattern.test(file))?.[1] ?? []);
+  const guards = groups.flatMap(one => GUARDS[one]), placed = [...Object.values(GUARDS).flat(), ...SLOW, ...OTHERS];
+  return guards.length === 0 ? [] : programs.filter(name => guards.includes(name) || !placed.includes(name)).sort();
+}
+
+/** The files of tests against a real Host: those that changed, and what a stranger can do once its code did. */
+export const testsOfHost = files => [...new Set([...files.filter(file => /^web\/tests\/host\/.*\.spec\.ts$/.test(file)), ...(files.some(file => file.startsWith("crates/host/")) ? ["web/tests/host/stranger.spec.ts"] : [])])];
+
+/** Files of web/tests/browser about the closed frame, rights, signing in and what a tap decides. Any change of the page reaches them. */
+export const GUARDS_OF_PAGE = ["accepts", "app", "artifacts", "connected-tools", "decisions", "journey", "pause", "plugins", "proof", "pull-request"];
