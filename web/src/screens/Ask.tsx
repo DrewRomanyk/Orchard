@@ -9,7 +9,7 @@ import type { LeadIs } from "../frame/state.ts";
 import { Composer, Field, useWish, useWritten, type Written } from "../talk/Composer.tsx";
 import { plain } from "../text/inert.ts";
 import { LeadFace } from "../text/Text.tsx";
-import { arrive } from "../ui/focus.ts";
+import { arrive, staysThere } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, openPanel, opensElsewhere, usePlace } from "../ui/route.ts";
 import { useChange, useHandsOver, useHost, useRead, type Change } from "../ui/use.ts";
@@ -53,7 +53,7 @@ function Ask({ project, projects, pick }: { project: Project; projects: Project[
   // What was sent went to one project. Until its end is known there is no other one. Without a Lead it cannot be sent again.
   const under = projects.find((one) => one.id === wish.open?.project && one.lead)?.id;
   useEffect(() => { if (under !== undefined && under !== id) pick(under); }, [under, id, pick]);
-  useEffect(() => arrive(document.getElementById(WISH)), []);
+  useEffect(() => { if (!staysThere()) arrive(document.getElementById(WISH)); }, []);
   const theirs = () => go(href(["projects", id], { panel: leadPanel(id) }));
   const where = (
     <ProjectChoice projects={projects} value={project} disabled={change.busy || under !== undefined} onChange={pick} className="min-h-8.5 px-2 text-sm font-semibold touch:min-h-touch" />

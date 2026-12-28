@@ -15,7 +15,7 @@ import { useHost, useRead } from "../ui/use.ts";
 import { accountName, count, howItEnded, took } from "../ui/words.ts";
 import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
-import { atBeginning, joinMessages, leftWaiting, overlaps, prepend } from "./history.ts";
+import { atBeginning, historyOf, prepend, withNewest } from "./history.ts";
 import { aboutPlace } from "../screens/about.ts";
 import { Agent } from "./Agent.tsx";
 import { beside, inShort, isWaiting, named, reaches, read, rows, tally, within, type Did as Done, type Row } from "./steps.ts";
@@ -55,19 +55,14 @@ const BY_ITSELF = 5000;
 function useHistory(path: Read<Line[]> | undefined, live: Line[]) {
   const host = useHost();
   // Both at once, or an older page that comes too late would still say that nothing stands before it.
-  const [{ kept, begins }, keep] = useState(() => ({ kept: live, begins: atBeginning(live) }));
-  const all = useMemo(() => (kept === live ? kept : joinMessages(kept, live)), [kept, live]);
-  const newest = useRef(live);
-  useEffect(() => {
-    const anew = leftWaiting(newest.current, live);
-    newest.current = live;
-    keep((before) => (anew || !overlaps(before.kept, live) ? { kept: live, begins: atBeginning(live) } : { ...before, kept: prepend(before.kept, live) }));
-  }, [live]);
+  const [had, keep] = useState(() => historyOf(live));
+  const { kept: all, begins } = useMemo(() => withNewest(had, live), [had, live]);
+  useEffect(() => keep((before) => withNewest(before, live)), [live]);
   const older = async () => {
     const [first] = all;
     const page = path && first && await host.before(path, first.n);
     if (!page) return false;
-    keep((before) => (before.kept[0]?.n === first.n ? { kept: prepend(before.kept, page), begins: atBeginning(page) } : before));
+    keep((before) => (before.kept[0]?.n === first.n ? { ...before, kept: prepend(before.kept, page), begins: atBeginning(page) } : before));
     return true;
   };
   // Only the newest messages say how they stand now. What an older one said may be over, so the page claims nothing about it.

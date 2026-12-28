@@ -307,6 +307,59 @@ test("a question that another window answered leaves the field its focus in whic
   await expect(link).toHaveValue("https://example.com");
 });
 
+for (const [what, path, address] of [
+  ["a task", "tasks/t-aside", ""], ["a task at its design", "tasks/t-aside", "show=design&"], ["a thread", "threads/h2", ""],
+] as const) test(`${what} that arrives leaves the field its focus in which the owner writes to the Lead`, async ({ page, orchard }) => {
+  test.skip(phone(), "There the Lead takes the place of the page.");
+  const arrives = await hold(page, `**/api/${path}`);
+  await orchard.open(`${path}?${address}panel=lead.prj-orchard`);
+  const words = page.getByRole("complementary", { name: "The Lead" }).getByRole("textbox");
+  await words.focus();
+  await expect(page.locator("#main").getByText(/^Loading the (task|thread)…/)).toBeVisible();
+  await page.keyboard.type("https://");
+  arrives();
+  await expect(page.locator("#main h1")).toBeAttached();
+  // Whatever takes the focus once the page is drawn has done so by then.
+  await page.waitForTimeout(100);
+  await page.keyboard.type("example.com");
+  await expect(words).toHaveValue("https://example.com");
+});
+
+for (const [what, path] of [["a new thread", "threads/new"], ["a new task", "projects/prj-orchard/new"]] as const) test(`going back to ${what} leaves the field its focus in which the owner writes to the Lead`, async ({ page, orchard }) => {
+  test.skip(phone(), "There the Lead takes the place of the page.");
+  await orchard.open(`${path}?panel=lead.prj-orchard`);
+  await expect(page.locator("#main").getByRole("textbox")).toBeVisible();
+  await page.evaluate(() => { location.hash = "#/work?panel=lead.prj-orchard"; });
+  await expect(title(page)).toHaveText("All work");
+  const words = page.getByRole("complementary", { name: "The Lead" }).getByRole("textbox");
+  await words.focus();
+  await page.keyboard.type("https://");
+  await page.goBack();
+  await expect(page.locator("#main").getByRole("textbox")).toBeVisible();
+  await page.waitForTimeout(100);
+  await page.keyboard.type("example.com");
+  await expect(words).toHaveValue("https://example.com");
+});
+
+test("a thread that the search led to has the focus in its field", async ({ page, orchard }) => {
+  await orchard.open("work");
+  await expect(title(page)).toHaveText("All work");
+  await search(page, "why do people");
+  await expect(page.getByRole("option", { name: /^Why do people leave/ })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("#main").getByRole("textbox")).toBeFocused();
+});
+
+test("a panel that takes the place of the page takes the focus from the field that it hides", async ({ page, orchard }) => {
+  test.skip(!phone(), "Else it stands beside the page.");
+  await orchard.open("threads/h2");
+  const words = page.locator("#main").getByRole("textbox");
+  await expect(words).toBeFocused();
+  await page.evaluate(() => { location.hash += "?panel=lead.prj-orchard"; });
+  await expect(page.getByRole("heading", { level: 1 }).filter({ visible: true })).toBeFocused();
+});
+
 test("a draft that is gone says so behind the search", async ({ page, orchard }) => {
   const { mock } = orchard;
   const tool = { ...connected("e1", "Claude Code"), mayDraft: true, choice: 1 };

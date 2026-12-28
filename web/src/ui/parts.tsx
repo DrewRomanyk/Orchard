@@ -7,7 +7,7 @@ import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
 import { firstFailure } from "./failure.ts";
 import { useCopy } from "./copy.ts";
-import { arrive, isUnheard } from "./focus.ts";
+import { arrive, isUnheard, staysThere } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock, useSettings } from "./settings.ts";
 import type { Shown } from "./shown.ts";
@@ -237,11 +237,11 @@ export function Shortly({ at }: { at: string }) {
   return <time dateTime={at} title={exactly(at, hours)}>{shortly(at, hours)}</time>;
 }
 
-/** The page's own heading. It takes the focus when the page opens, and names the tab. */
+/** The page's own heading. It takes the focus when the page opens, unless the owner writes beside it, and names the tab. */
 export function Title({ children, name, focus = true, className }: { children: ReactNode; name: string; focus?: boolean; className?: string }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (focus) arrive(heading.current);
+    if (focus && !staysThere()) arrive(heading.current);
   }, [focus]);
   useEffect(() => nameWindow(name), [name]);
   // Only the page that is seen has it. One that stays unseen behind a panel has no effects, but still its elements.
