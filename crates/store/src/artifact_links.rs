@@ -214,6 +214,8 @@ pub struct ToContinue {
     pub paused: bool,
     /// Its turn went away since, such as when the phase before it was opened again.
     pub away: bool,
+    /// The owner dropped its task, and can take it up again.
+    pub dropped: bool,
 }
 
 impl Store {
@@ -701,24 +703,29 @@ async fn awaited(
     paused: Option<&str>,
 ) -> Result<Vec<ToContinue>> {
     let mut all = news_came(tx, space).await?;
-    all.retain(|(project, one)| project.as_deref() == paused && !one.away);
-    Ok(all.into_iter().map(|(_, one)| one).collect())
+    all.retain(|came| came.open && came.pause_of.as_deref() == paused && !came.one.away);
+    Ok(all.into_iter().map(|came| came.one).collect())
 }
 
-/// What is kept for a person now of all whose news came, also if a pause is in its way or its turn went away.
+/// What is kept for a person now of all whose news came, also if a pause is in its way, its turn went away,
+/// its task is dropped or its project is archived. Each of these can pass without anybody naming it again.
 pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToContinue>> {
     let all = news_came(tx, space).await?.into_iter();
     Ok(all
-        .map(|(_, one)| one)
+        .map(|came| came.one)
         .filter(|one| one.needs.is_some())
         .collect())
 }
 
-/// Each with the project whose pause holds it.
-async fn news_came(
-    tx: &mut SqliteConnection,
-    space: &str,
-) -> Result<Vec<(Option<String>, ToContinue)>> {
+struct Came {
+    one: ToContinue,
+    /// The project whose pause holds it.
+    pause_of: Option<String>,
+    /// Whether anything can happen there now, which it cannot in a dropped task or an archived project.
+    open: bool,
+}
+
+async fn news_came(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Came>> {
     let rows = sqlx::query(
         "SELECT p.task, w.phase, w.generation, r.account, r.asked_model, r.asked_effort,
             (SELECT h.project FROM held_tasks h WHERE h.space=w.space AND h.task=p.task) AS paused
@@ -738,7 +745,9 @@ async fn news_came(
         let paused: Option<String> = row.try_get("paused")?;
         let status = PhaseFacts::read(tx, space, &phase).await?;
         let status = status.map(|facts| facts.status);
+        let refused = Touches::Phase(&phase).refused(tx, space).await?;
         let one = ToContinue {
+            dropped: matches!(refused, Some(Refusal::Dropped)),
             paused: paused.is_some(),
             away: status != Some(Status::Continue),
             needs: held(tx, space, Action::Start, kept::About::Phase(&phase)).await?,
@@ -749,10 +758,12 @@ async fn news_came(
             account,
             asks: Asks::from(row)?,
         };
-        let open = Touches::Phase(&one.phase).refused(tx, space).await?;
-        // While its turn is away, the news can stand at the phase that has it.
-        if open.is_none() && (one.away || has_news(tx, space, &one.phase).await?) {
-            all.push((paused, one));
+        if has_news(tx, space, &one.phase, one.away).await? {
+            all.push(Came {
+                one,
+                pause_of: paused,
+                open: refused.is_none(),
+            });
         }
     }
     Ok(all)
@@ -801,16 +812,21 @@ async fn holds_back(
     if limits(&mut *tx, space).await?.contains_key(account) {
         return Ok(Some(Blocked::Denied));
     }
-    let goes_on = has_news(tx, space, phase).await?;
+    let goes_on = has_news(tx, space, phase, false).await?;
     Ok((!goes_on).then_some(Blocked::AskOwner))
 }
 
 /// Whether there is news that may wake its agent. Words of others that nobody let through start nobody.
 /// And two programs that answer each other cannot go on for ever.
-async fn has_news(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<bool> {
+///
+/// While the turn of the phase is `away`, its news stands at the phase that has the turn, or with the
+/// worker there, which can give it back.
+async fn has_news(tx: &mut SqliteConnection, space: &str, phase: &str, away: bool) -> Result<bool> {
     let (news, in_a_row): (bool, i64) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM link_news n JOIN link_phases l USING(space,link)
-            WHERE n.space=?1 AND l.phase=?2 AND (n.state='waiting' OR n.state='held'
+            WHERE n.space=?1 AND (l.phase=?2
+                OR ?3 AND l.task=(SELECT task FROM phases WHERE space=?1 AND id=?2))
+            AND (n.state='waiting' OR ?3 AND n.state='given' OR n.state='held'
                 AND n.seq IN (SELECT seq FROM chosen_news WHERE space=?1))),
         (SELECT count(*) FROM workers w WHERE w.space=?1 AND w.phase=?2 AND w.generation>
             (SELECT coalesce(max(o.generation),0) FROM workers o
@@ -818,6 +834,7 @@ async fn has_news(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result
     )
     .bind(space)
     .bind(phase)
+    .bind(away)
     .fetch_one(tx)
     .await?;
     Ok(news && in_a_row < IN_A_ROW)

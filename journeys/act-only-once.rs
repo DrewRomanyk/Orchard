@@ -20,8 +20,8 @@ use orchard_core::{
 use orchard_store::{
     About, ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, ChosenOver, ComesLater,
     Completing, Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NeedsAt, NewAction, NewRule,
-    NotNow, OfKind, Refusal, RulePlace, Running, Saving, Seen, Tapped, ToActFor, Undoes, Waiting,
-    WaitsFor, Wanted, WantedAction, Worker,
+    NotNow, OfKind, Refusal, RulePlace, Running, Saving, Seen, Tapped, ToActFor, ToContinue,
+    Undoes, Waiting, WaitsFor, Wanted, WantedAction, Worker,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -1638,28 +1638,34 @@ async fn a_draft_that_nobody_could_look_for_stays_with_the_owner() -> Result<()>
     Ok(())
 }
 
-/// The news came and its phase rested. Then its turn went away, and comes again after the owner ended the
-/// setting. The page named it, and it goes on only if they chose it.
-#[tokio::test]
-async fn news_that_rested_is_named_also_if_the_turn_went_away() -> Result<()> {
-    for (away, chosen) in [(false, false), (true, false), (true, true)] {
-        let post = Post::open().await?;
+/// A phase whose news came and which rests, because a start needs a person in the whole space.
+struct NewsRests {
+    task: String,
+    phase: String,
+    link: LinkIds,
+    /// Of the setting.
+    number: i64,
+}
+
+impl NewsRests {
+    /// Without `of_phase` its link is for whichever phase has its turn.
+    async fn begin(post: &Post, of_phase: bool) -> Result<Self> {
         let (desk, store) = (&post.desk, &post.desk.store);
         done(store.set_balanced(tap(), "codex", true, false).await?);
         let task = desk.ready("Answer the baker").await?;
         desk.accept(&task, 0).await?;
         let phase = desk.phases(&task).await?[1].0.clone();
         let mut new = outside::letter("two", &task);
-        new.about.phase = Some(&phase);
-        let ids = link(store, "home", new).await?;
+        new.about.phase = of_phase.then_some(&*phase);
+        let link = link(store, "home", new).await?;
         let first = Letter {
             draft: 1,
             ..Letter::default()
         };
-        see(store, "home", &ids.artifact, 1, &first).await?;
+        see(store, "home", &link.artifact, 1, &first).await?;
         let worker = done(desk.start(&task, 1).await?).worker;
         let on = [WaitsFor {
-            artifact: ids.artifact.clone(),
+            artifact: link.artifact.clone(),
             reading: 1,
             events: vec!["signed".into()],
         }];
@@ -1672,36 +1678,147 @@ async fn news_that_rested_is_named_also_if_the_turn_went_away() -> Result<()> {
         let waits = store.wait_for(&worker, saving, &on, 7, 0).await?;
         assert_eq!(waits, Waiting::Began);
         store.confirm_stopped(&worker).await?;
-        let at = NeedsAt::Project(&desk.project);
-        let kept = store.always_needs_person(tap(), at, Action::Start);
+        let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Start);
         let number = done(kept.await?);
-        see(store, "home", &ids.artifact, 1, &signed(1)).await?;
+        see(store, "home", &link.artifact, 1, &signed(1)).await?;
         let usable = BTreeSet::from(["letter".into()]);
         let ended = store.end_waits("home", &usable, 60_000).await?;
         assert_eq!(ended, [&*phase]);
         assert!(store.to_continue("home").await?[0].needs.is_some());
-        if away {
-            let result = desk.phases(&task).await?[0].3.clone().unwrap();
-            let undoes = Undoes {
-                publication: 1,
-                saves: &[(phase.clone(), 1)],
-                ..Undoes::default()
-            };
-            done(store.reopen(tap(), &result, undoes, "Again").await?);
-            assert_eq!(store.to_continue("home").await?, []);
-        }
-        let then = store.goes_on_then("home", number).await?.unwrap();
-        assert_eq!(then.continues.len(), 1, "away: {away}");
-        assert_eq!(then.continues[0].away, away);
+        Ok(Self {
+            task,
+            phase,
+            link,
+            number,
+        })
+    }
+
+    /// The phase before it is opened again.
+    async fn turn_goes_away(&self, desk: &Desk) -> Result<()> {
+        let result = desk.phases(&self.task).await?[0].3.clone().unwrap();
+        let undoes = Undoes {
+            publication: 1,
+            saves: &[(self.phase.clone(), 1)],
+            ..Undoes::default()
+        };
+        done(desk.store.reopen(tap(), &result, undoes, "Again").await?);
+        assert_eq!(desk.store.to_continue("home").await?, []);
+        Ok(())
+    }
+
+    /// The owner ends the setting and lets all or nothing of what the page names go on.
+    async fn setting_ends(&self, desk: &Desk, all: bool) -> Result<Vec<ToContinue>> {
+        let then = desk.store.goes_on_then("home", self.number).await?.unwrap();
         let shown = then.shown();
-        let lets = if chosen { &shown[..] } else { &[] };
-        let ended = store.needs_no_person(tap(), at, number, (&shown, lets));
+        let lets = if all { &shown[..] } else { &[] };
+        let at = NeedsAt::Space;
+        let ended = (desk.store).needs_no_person(tap(), at, self.number, (&shown, lets));
         done(ended.await?);
+        Ok(then.continues)
+    }
+}
+
+/// The news came and its phase rested. Then its turn went away, and comes again after the owner ended the
+/// setting. The page named it, and it goes on only if they chose it.
+#[tokio::test]
+async fn news_that_rested_is_named_also_if_the_turn_went_away() -> Result<()> {
+    for (away, chosen) in [(false, false), (true, false), (true, true)] {
+        let post = Post::open().await?;
+        let (desk, store) = (&post.desk, &post.desk.store);
+        let rests = NewsRests::begin(&post, true).await?;
         if away {
-            desk.accept(&task, 0).await?;
+            rests.turn_goes_away(desk).await?;
+        }
+        let named = rests.setting_ends(desk, chosen).await?;
+        assert_eq!(named.len(), 1, "away: {away}");
+        assert_eq!(named[0].away, away);
+        if away {
+            desk.accept(&rests.task, 0).await?;
         }
         let goes = store.to_continue("home").await?.len();
         assert_eq!(goes, usize::from(chosen), "away: {away}");
     }
+    Ok(())
+}
+
+/// Taking a dropped task up again brings back what was there, so the page names its news before.
+#[tokio::test]
+async fn news_of_a_dropped_task_is_named() -> Result<()> {
+    for chosen in [false, true] {
+        let post = Post::open().await?;
+        let (desk, store) = (&post.desk, &post.desk.store);
+        let rests = NewsRests::begin(&post, true).await?;
+        desk.drop(&rests.task).await?;
+        assert_eq!(store.to_continue("home").await?, []);
+        let named = rests.setting_ends(desk, chosen).await?;
+        assert_eq!(
+            named.iter().map(|one| one.dropped).collect::<Vec<_>>(),
+            [true]
+        );
+        desk.take_up(&rests.task).await?;
+        let goes = store.to_continue("home").await?.len();
+        assert_eq!(goes, usize::from(chosen));
+    }
+    Ok(())
+}
+
+/// The page promises nothing about news that the owner put away.
+#[tokio::test]
+async fn news_that_nobody_needs_is_not_named() -> Result<()> {
+    for away in [false, true] {
+        let post = Post::open().await?;
+        let (desk, store) = (&post.desk, &post.desk.store);
+        let rests = NewsRests::begin(&post, true).await?;
+        let all = store.news_of_task("home", &rests.task).await?;
+        let one = all.iter().find(|one| one.link.id == rests.link.link);
+        let one = one.unwrap();
+        let news = one.waiting.iter().chain(&one.held).map(|one| one.id);
+        let news: Vec<i64> = news.collect();
+        let put_away = store.handle_news(tap(), &rests.link.link, &news, false);
+        done(put_away.await?);
+        if away {
+            rests.turn_goes_away(desk).await?;
+        }
+        assert_eq!(rests.setting_ends(desk, false).await?, [], "away: {away}");
+        if away {
+            desk.accept(&rests.task, 0).await?;
+        }
+        assert_eq!(store.to_continue("home").await?, []);
+    }
+    Ok(())
+}
+
+/// A worker of the phase before can have it at that moment, and give it back.
+#[tokio::test]
+async fn news_that_another_worker_has_now_is_named() -> Result<()> {
+    let post = Post::open().await?;
+    let (desk, store) = (&post.desk, &post.desk.store);
+    let rests = NewsRests::begin(&post, false).await?;
+    rests.turn_goes_away(desk).await?;
+    done(desk.start(&rests.task, 0).await?);
+    let news = store.news_of_task("home", &rests.task).await?;
+    assert!(news.iter().all(|one| one.waiting.is_empty()));
+    assert_eq!(rests.setting_ends(desk, false).await?.len(), 1);
+    Ok(())
+}
+
+/// An archived project comes back, and nobody would name it then if its turn is away.
+#[tokio::test]
+async fn news_in_an_archived_project_is_named() -> Result<()> {
+    let post = Post::open().await?;
+    let (desk, store) = (&post.desk, &post.desk.store);
+    let rests = NewsRests::begin(&post, true).await?;
+    desk.goes_to_the_archive().await?;
+    let named = rests.setting_ends(desk, false).await?;
+    let [one] = &named[..] else {
+        panic!("{named:?}")
+    };
+    assert!(one.paused && !one.away);
+    desk.comes_back().await?;
+    rests.turn_goes_away(desk).await?;
+    let pause = desk.sees(&rests.task).await?.number;
+    done(store.go_on(tap(), &desk.project, pause, &[]).await?);
+    desk.accept(&rests.task, 0).await?;
+    assert_eq!(store.to_continue("home").await?, []);
     Ok(())
 }

@@ -896,3 +896,51 @@ async fn a_start_in_a_paused_project_is_named_with_the_pause() -> Result<()> {
     }
     Ok(())
 }
+
+/// An archived project is paused as well. Nobody would name it again if its turn is away once it is back.
+#[tokio::test]
+async fn a_start_in_an_archived_project_is_named_with_the_pause() -> Result<()> {
+    for archived_first in [false, true] {
+        for (away, chosen) in [(false, false), (true, false), (true, true)] {
+            let desk = Desk::open().await?;
+            let task = desk.ready("Rests in the archive").await?;
+            done(desk.by_itself(&task, &[1]).await?);
+            desk.accept(&task, 0).await?;
+            if archived_first {
+                desk.goes_to_the_archive().await?;
+            }
+            let number = desk.keeps(NeedsAt::Space, Action::Start).await?;
+            if !archived_first {
+                desk.goes_to_the_archive().await?;
+            }
+            if away {
+                desk.comes_back().await?;
+                let result = desk.phases(&task).await?[0].3.clone().unwrap();
+                let undoes = Undoes {
+                    publication: 1,
+                    ..Undoes::default()
+                };
+                done(desk.store.reopen(tap(), &result, undoes, "Again").await?);
+            }
+            let then = desk.store.goes_on_then("home", number).await?.unwrap();
+            let [one] = &then.starts[..] else {
+                panic!("{then:?}")
+            };
+            assert_eq!((one.paused, one.away), (!away, away));
+            let shown = then.shown();
+            let lets = if chosen { &shown[..] } else { &[] };
+            desk.ends(NeedsAt::Space, number, lets).await?;
+            if !away {
+                desk.comes_back().await?;
+            }
+            let pause = desk.sees(&task).await?.number;
+            done(desk.store.go_on(tap(), &desk.project, pause, &[]).await?);
+            if away {
+                desk.accept(&task, 0).await?;
+            }
+            let free = desk.free().await?.len();
+            assert_eq!(free, usize::from(chosen), "first: {archived_first}");
+        }
+    }
+    Ok(())
+}

@@ -190,19 +190,37 @@ fn tells_a_bot_to_merge(text: &str) -> bool {
         "squash",
         "submit",
     ];
-    let text = text.to_lowercase();
+    let text = without_links(&text.to_lowercase());
     let words = || text.split(|c: char| !c.is_alphanumeric());
-    // What stands around it does not matter, such as a bracket, but the way in a link is no command.
+    // What stands around it does not matter, such as a bracket, but the way to a file is no command.
     let mut before = ' ';
     let to_a_bot = text.char_indices().any(|(at, c)| {
-        let begins = !before.is_alphanumeric() && before != '/';
+        let begins = !before.is_alphanumeric() && !['/', '.'].contains(&before);
         before = c;
-        begins && ['/', '@', '+'].contains(&c) && text[at + 1..].starts_with(char::is_alphanumeric)
+        let rest = &text[at + c.len_utf8()..];
+        begins
+            && ['/', '@', '+'].contains(&c)
+            && rest.starts_with(|c: char| !c.is_whitespace() && c != '/')
     });
+    let to_a_bot = to_a_bot || words().any(|word| word == "bors");
     let mut short = text.split(|c: char| !c.is_alphanumeric() && !['+', '='].contains(&c));
-    short.any(|word| word.starts_with("r+") || word.starts_with("r="))
-        || (to_a_bot || words().any(|word| word == "bors"))
-            && (merge(&text) || words().any(|word| LANDS.contains(&word)))
+    // Talk about "R+D" is no command, unless a bot is named as well.
+    short.any(|word| word == "r+" || word.starts_with("r=") || to_a_bot && word.starts_with("r+"))
+        || to_a_bot && (merge(&text) || words().any(|word| LANDS.contains(&word)))
+}
+
+/// A bot reads no command in the way of a link, and many of them have "merge" in it.
+fn without_links(text: &str) -> String {
+    let mut left = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        left.push_str(rest[..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric()));
+        left.push(' ');
+        let ends = |c: char| c.is_whitespace() || "()[]<>\"'`".contains(c);
+        rest = &rest[at + 3..];
+        rest = &rest[rest.find(ends).unwrap_or(rest.len())..];
+    }
+    left + rest
 }
 
 /// Where the owner can say it. The widest comes first.
@@ -366,6 +384,16 @@ mod tests {
             "Please (@acme-bot, ship it)",
             "`/merge`",
             "bors: merge",
+            "@_acme ship it",
+            "@.bot land",
+            "**/land**",
+            "<@U123> ship it",
+            "bors: r+",
+            "\u{200b}/land",
+            "@bors r+rollup",
+            "/merge https://acme.example/shop/pull/12",
+            "[See this](https://acme.example/shop) /merge",
+            "https://acme.example/shop\n/land",
         ] {
             for all in [is(told, ""), is("", told)] {
                 assert_eq!(all, [Action::Merge, Action::Answer]);
@@ -382,6 +410,12 @@ mod tests {
             "@kim Can you look at the queues again?",
             "Done.\nThe relationship is in https://acme.example/docs.",
             "I will land this later, see https://acme.example/docs.",
+            "See https://acme.example/kim/shop/-/merge_requests/12.",
+            "See [this](https://acme.example/shop/-/issues/12), I will land it later.",
+            "See https://acme.example/list?r=12 for the numbers.",
+            "The R+D team looked at it.",
+            "See ./land.sh and ../ship.",
+            "Mail kim@acme.example before we ship.",
         ] {
             assert_eq!(is("", talk), [Action::Answer]);
         }

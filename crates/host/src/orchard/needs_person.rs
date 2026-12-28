@@ -124,6 +124,7 @@ impl Orchard {
         }
         for goes_on in &then.continues {
             let after = match () {
+                () if goes_on.dropped => " once you take its task up again",
                 () if goes_on.away => " once it has its turn again",
                 () if goes_on.paused => " once its project goes on",
                 () if goes_on.limited => " once the limit of its account ends",

@@ -595,17 +595,14 @@ pub(crate) async fn set_rested(
     Ok(())
 }
 
-/// What has its turn, whether a pause is in its way too or not. An archived project is none of it. It is
-/// paused once it is back, and whoever ends that sees what starts.
+/// What has its turn, whether a pause is in its way too or not. An archived project is paused as well.
 async fn ready_or_paused(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToStart>> {
     let mut all = ready(tx, space, None).await?;
-    let paused: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT project FROM held_tasks WHERE space=?1
-        AND project NOT IN (SELECT project FROM archived_projects WHERE space=?1)",
-    )
-    .bind(space)
-    .fetch_all(&mut *tx)
-    .await?;
+    let paused: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT project FROM held_tasks WHERE space=?")
+            .bind(space)
+            .fetch_all(&mut *tx)
+            .await?;
     for project in &paused {
         all.extend(ready(tx, space, Some(project)).await?);
     }
