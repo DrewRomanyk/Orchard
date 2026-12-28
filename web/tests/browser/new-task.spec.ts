@@ -188,6 +188,7 @@ test("a lost answer makes nothing twice, and the page goes on once the project i
 test("a tap whose answer was lost is found also after a reload", async ({ page, orchard }) => {
   const { mock } = orchard;
   const projects = mock.world.projects.length;
+  const { hear } = await asBefore(page, "**/api/projects");
   await orchard.open("new");
   await begins(page);
   mock.loseAnswers = mock.loseNews = true;
@@ -195,6 +196,10 @@ test("a tap whose answer was lost is found also after a reload", async ({ page, 
   await expect(unknown(page)).toBeVisible();
   mock.loseAnswers = mock.loseNews = false;
   await page.reload();
+  // It hears of the project only now, or it could go on in the moment in which it is loaded again.
+  await expect(unknown(page)).toBeVisible();
+  await hear();
+  mock.changed();
   await expect(page).toHaveURL(/#\/projects\/[^/]+\?panel=lead\./);
   expect(mock.world.projects).toHaveLength(projects + 1);
   await page.goto(`${orchard.url}#/new`);

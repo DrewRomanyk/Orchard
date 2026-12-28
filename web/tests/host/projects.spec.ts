@@ -96,7 +96,7 @@ test("the settings offer the branches of the folder, and a project without a Lea
   await expect(page.locator("h1")).toHaveText("Bells");
   const id = /projects\/([^/?]+)/.exec(page.url())![1]!;
   await page.goto(`${orchard.url}#/projects/${id}?panel=lead.${id}`);
-  await expect(page.getByText("This project has no Lead.")).toBeVisible();
+  await expect(page.getByText("Bells has no Lead yet.")).toBeVisible();
   await expect(page.getByText("Orchard has no such Lead.")).toHaveCount(0);
   expect(wrong).toEqual([]);
 });
