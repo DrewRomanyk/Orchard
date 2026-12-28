@@ -1411,11 +1411,8 @@ async fn older_data_moves_nothing_until_the_owner_says_so() -> Result<()> {
     let mut menu = Menu::designed(&design(&block(STEPS))).await?;
     done(menu.approve(1, 1, 0, false).await?);
     menu.merge().await?;
-    for older in [
-        "DROP TABLE rollout_moves",
-        "DROP TABLE rollouts",
-        "PRAGMA user_version = 64",
-    ] {
+    let before = format!("PRAGMA user_version = {}", orchard_store::VERSION - 1);
+    for older in ["DROP TABLE rollout_moves", "DROP TABLE rollouts", &before] {
         sqlx::query(older).execute(&menu.desk.raw).await?;
     }
     menu.desk.restart().await?;

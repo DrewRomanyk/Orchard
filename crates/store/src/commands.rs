@@ -30,6 +30,10 @@ pub enum Refusal {
     /// What was on screen is no longer current.
     Outdated,
     NoteNeeded,
+    /// An agent has these words, so they can no longer be changed or taken back.
+    AlreadyGiven,
+    /// A thread is never empty.
+    ThreadBegins,
     /// Nobody knows whether the same action happened before. The owner has to say so first, or to try
     /// it again knowing that.
     StillUnsure,

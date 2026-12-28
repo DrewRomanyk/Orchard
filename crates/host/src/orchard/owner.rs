@@ -14,9 +14,9 @@ use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, questio
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
-    LeadSetting, LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Ranks, Receiver,
-    Refusal as No, Running, Says, SeenArchiving, Settings, Shown, StartsByItself, StartsOn,
-    TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
+    LeadSetting, LeadShown, NewPhase, Order, OwnWords, PauseShown, Plan, ProjectView, Ranks,
+    Receiver, Refusal as No, Running, Says, SeenArchiving, Settings, Shown, StartsByItself,
+    StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
 };
 
 use super::{
@@ -109,6 +109,14 @@ pub(super) fn refused(why: No) -> Refusal {
         No::NoteNeeded => (
             Problem::Invalid,
             "Write a note, so the next worker knows why.",
+        ),
+        No::AlreadyGiven => (
+            Problem::Outdated,
+            "An agent got this message or can have got it, so it stays as it is. Write another one.",
+        ),
+        No::ThreadBegins => (
+            Problem::Invalid,
+            "The thread begins with this message, so it stays. You can change it.",
         ),
         No::StillUnsure => (
             Problem::Blocked,
@@ -1901,6 +1909,17 @@ impl OwnerDesk for Orchard {
         self.talk_of(project, LogPart::default()).await
     }
 
+    async fn change_words_to_lead(
+        &self,
+        owner: &str,
+        project: &str,
+        change: ChangeWords,
+    ) -> Reply<Vec<LeadMessage>> {
+        self.change_words(owner, OwnWords::Lead(project), &change)
+            .await?;
+        self.talk_of(project, LogPart::default()).await
+    }
+
     async fn proposals(&self, project: &str) -> Reply<Vec<Proposal>> {
         self.project_view(project).await?;
         let lists = self.store.proposals(SPACE, project, DECIDED).await?;
@@ -2303,6 +2322,26 @@ impl OwnerDesk for Orchard {
         self.full_task(&task).await
     }
 
+    async fn change_note(&self, owner: &str, phase: &str, change: ChangeNote) -> Reply<Task> {
+        let task = self.task_of(phase).await?;
+        let ChangeNote {
+            request_id,
+            message,
+            was,
+            text,
+            publication,
+        } = change;
+        let of = OwnWords::Note { phase, publication };
+        let change = ChangeWords {
+            request_id,
+            message,
+            was,
+            text,
+        };
+        self.change_words(owner, of, &change).await?;
+        self.full_task(&task).await
+    }
+
     async fn take_result(&self, owner: &str, phase: &str, take: TakeResult) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &take.request_id);
@@ -2603,6 +2642,17 @@ impl OwnerDesk for Orchard {
 
     async fn stop_thread(&self, owner: &str, thread: &str, stop: Stop) -> Reply<Thread> {
         self.stop_there(owner, thread, stop).await
+    }
+
+    async fn change_words_in_thread(
+        &self,
+        owner: &str,
+        thread: &str,
+        change: ChangeWords,
+    ) -> Reply<Thread> {
+        self.change_words(owner, OwnWords::Thread(thread), &change)
+            .await?;
+        self.show_thread(thread).await
     }
 
     async fn see_thread(&self, _: &str, thread: &str, see: SeeThread) -> Reply<Thread> {

@@ -7,7 +7,8 @@
     "budget": "no_limit",
     "starts": "balanced",
     "pays": "Your ChatGPT plan. Each run uses its limits.",
-    "reach": "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools."
+    "reach": "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
+    "cannot": { "steer": "The way Orchard runs this tool today, it takes no words while it works.", "interrupt": "Orchard cannot do this yet. You can stop the agent and then write." }
   },
   {
     "id": "acc-claude",
@@ -17,7 +18,8 @@
     "budget": "not_set",
     "starts": "ask",
     "pays": "Your Claude plan. Each run uses its limits.",
-    "reach": "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools."
+    "reach": "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
+    "cannot": { "steer": "The way Orchard runs this tool today, it takes no words while it works.", "interrupt": "Orchard cannot do this yet. You can stop the agent and then write." }
   },
   {
     "id": "acc-google",
@@ -28,7 +30,8 @@
     "budget": "not_set",
     "starts": "balanced",
     "pays": "Your Google plan.",
-    "reach": "Only the folder that Orchard gives it, for a task a copy of the project."
+    "reach": "Only the folder that Orchard gives it, for a task a copy of the project.",
+    "cannot": { "steer": "The way Orchard runs this tool today, it takes no words while it works.", "interrupt": "Orchard cannot do this yet. You can stop the agent and then write." }
   },
   {
     "id": "acc-demo",
@@ -38,6 +41,7 @@
     "budget": "no_limit",
     "starts": "balanced",
     "pays": "Nobody. It is a small script for trying things out.",
-    "reach": "Only the folder that Orchard gives it, for a task a copy of the project."
+    "reach": "Only the folder that Orchard gives it, for a task a copy of the project.",
+    "cannot": { "steer": "The way Orchard runs this tool today, it takes no words while it works.", "interrupt": "Orchard cannot do this yet. You can stop the agent and then write." }
   }
 ]

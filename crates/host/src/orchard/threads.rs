@@ -2,7 +2,7 @@
 
 use orchard_core::handoff::Blocked;
 use orchard_store::{
-    self as store, Away, LeadStatus as Status, TalkShown, TalkView, ThreadPlace as Place,
+    self as store, Away, LeadStatus as Status, OwnWords, TalkShown, TalkView, ThreadPlace as Place,
     ThreadView, Worker,
 };
 
@@ -189,6 +189,40 @@ impl Orchard {
             true => Ok(()),
             false => Err(why),
         }
+    }
+
+    /// One of the owner's messages gets another wording, or is taken back. The store decides whether an
+    /// agent got it first.
+    pub(super) async fn change_words(
+        &self,
+        owner: &str,
+        of: OwnWords<'_>,
+        change: &ChangeWords,
+    ) -> Reply<()> {
+        if let Some(text) = &change.text {
+            needs_words("The message", text)?;
+            if !matches!(of, OwnWords::Note { .. }) {
+                fits("The message", text.trim(), LONGEST_MESSAGE)?;
+            }
+        }
+        let named = match of {
+            OwnWords::Note { .. } => change.message.strip_prefix('m'),
+            _ => Some(&*change.message),
+        };
+        let Some(message) = named.and_then(|named| named.parse().ok()) else {
+            return Err(super::nothing_here("message"));
+        };
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &change.request_id);
+        let change = store::NewWords {
+            of,
+            message,
+            was: &change.was,
+            says: change.text.as_deref(),
+        };
+        did(self.store.change_words(tap, change).await?)?;
+        self.changed();
+        Ok(())
     }
 
     pub(super) async fn stop_there(&self, owner: &str, thread: &str, stop: Stop) -> Reply<Thread> {
@@ -437,6 +471,7 @@ fn message(view: TalkView) -> ThreadMessage {
         at: told.at,
         text: told.text,
         state: told.state,
+        fate: told.fate,
         read,
     }
 }
@@ -542,6 +577,7 @@ fn an_agent_gets_the_newest_messages_that_fit_and_every_one_that_waits() {
         state,
         read: None,
         thread: None,
+        fate: None,
         about: None,
         marks: vec![],
         initiative: None,

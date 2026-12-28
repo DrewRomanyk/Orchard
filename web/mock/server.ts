@@ -14,6 +14,7 @@ import { Home } from "./home.ts";
 import { evidenceFile } from "./proof.ts";
 import { Names } from "./names.ts";
 import { Threads, type KeptThread } from "./threads.ts";
+import * as fates from "./fates.ts";
 import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, untouchedOf, usual, type SaidToLead, type World } from "./story.ts";
 
 const STATUS: Record<T.Refusal["error"], number> = {
@@ -306,7 +307,7 @@ export class Mock {
   /** The owner's message without the tap that starts the Lead, as after a restart. */
   leftForLead(projectId: string, text: string, thread?: T.WithThread, about?: T.About, initiative?: T.WishedIn): void {
     const talk = this.#talk(projectId);
-    talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "owner", by: this.world.owner, at: iso(), text, state: "waits", ...(thread && { thread }), ...(about && { about }), ...(initiative && { initiative }) });
+    talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "owner", by: this.world.owner, at: iso(), text, state: "waits", fate: fates.waits(), ...(thread && { thread }), ...(about && { about }), ...(initiative && { initiative }) });
     this.changed([], [projectId]);
   }
 
@@ -357,7 +358,7 @@ export class Mock {
 
   /** Only a Lead that looked has read what waits, some time after its start. */
   leadReads(projectId: string): void {
-    for (const one of this.#talk(projectId)) if (one.state === "waits") one.state = "with_lead";
+    for (const one of this.#talk(projectId)) if (one.state === "waits") { one.state = "with_lead"; fates.gets(one); }
     this.#log(`lead ${projectId}`, "orchard", "Read your message.");
     this.changed([], [projectId]);
   }
@@ -365,7 +366,7 @@ export class Mock {
   /** It has to look at every message before it can finish. */
   leadReplies(projectId: string, text: string): void {
     const talk = this.#talk(projectId);
-    for (const one of talk) if (one.state) one.state = "answered";
+    for (const one of talk) if (one.state && one.fate?.state !== "taken_back") { one.state = "answered"; fates.reads(one); }
     talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "lead", by: found(this.project(projectId).lead).accountId, at: iso(), text });
     this.#leadRests(projectId, "Answered your message.");
     this.changed([], [projectId]);
@@ -375,6 +376,13 @@ export class Mock {
   #leadsToStart(): string[] {
     return this.world.projects.filter(({ id, lead }) => lead && lead.status !== "working" && !lead.waiting.length
       && this.#talk(id).some((one) => one.state === "waits" || one.state === "with_lead")).map(({ id }) => id).sort();
+  }
+
+  #reword(one: { text: string; fate?: T.Fate } | undefined, body: T.ChangeWords, ...changed: Parameters<Mock["changed"]>): void {
+    const no = fates.reword(one, body);
+    if (no) throw new Refused(...no);
+    if (body.text === undefined && one && "about" in one) delete one.about;
+    this.changed(...changed);
   }
 
   /** The initiative in which the owner wants something new, if it still takes that. */
@@ -525,7 +533,7 @@ export class Mock {
 
   #deliver(task: T.Task, phaseId: string, kind: T.Message["kind"], text: string): void {
     const phase = found(task.phaseDetails.find((p) => p.id === phaseId));
-    phase.waiting.push({ id: randomUUID(), kind, text, at: iso() });
+    phase.waiting.push({ id: randomUUID(), kind, text, at: iso(), ...(kind === "note" && { fate: fates.waits() }) });
     if (phase.status !== "working") phase.status = "continue";
     if (phase.status === "continue" && (task.stage === "done" || task.stage === "on_its_way")) task.stage = "open";
     task.updatedAt = iso();
@@ -1187,7 +1195,8 @@ export class Mock {
       return this.#accepts(id);
     }
     if (kind === "projects" && part === "lead" && (more === "messages" || more === "refresh")) {
-      if (!repeat) more === "refresh" ? this.#refreshLead(id, body) : this.#writeToLead(id, body);
+      if (!repeat) more === "refresh" ? this.#refreshLead(id, body)
+        : path[4] === "change" ? this.#reword(this.#talk(id).find(({ n }) => `${n}` === (body as T.ChangeWords).message), body, [], [id]) : this.#writeToLead(id, body);
       return this.#talk(id).slice(-TALK).map((one) => ({ marks: [], ...one })) satisfies T.LeadMessage[];
     }
     if (kind === "projects" && part === "lead") {
@@ -1195,7 +1204,21 @@ export class Mock {
       if (!repeat) more === "stop" ? this.#stopLead(project, body) : this.#setLead(project, body);
       return project;
     }
+    if (kind === "threads" && more === "change") {
+      if (!repeat) this.#reword(this.thread(id).talk.find(({ n }) => `${n}` === (body as T.ChangeWords).message), body, [], [], [id]);
+      return this.threads.shown(id);
+    }
     if (kind === "threads") return this.threads.shown(!id ? repeat ?? this.#startThread(body) : repeat ? id : this.#changeThread(this.thread(id), part, body));
+    if (kind === "phases" && part === "notes" && more === "change") {
+      const [phase, task] = this.phase(id);
+      const { message, text, publication } = body as T.ChangeNote;
+      if (!repeat && publication !== task.design.publication?.number) throw new Refused("outdated", "This has changed since the page showed it.");
+      if (!repeat) this.#reword(phase.waiting.find((one) => one.id === message), body, [task.id], [task.projectId]);
+      // Another wording is another note, or a tap that starts a worker could rest on the old one.
+      phase.waiting = phase.waiting.filter(({ fate }) => fate?.state !== "taken_back");
+      if (!repeat && text !== undefined) phase.waiting = phase.waiting.map((one) => (one.id === message ? { ...one, id: randomUUID(), first: one.first ?? one.id } : one));
+      return this.#full(task);
+    }
     if (kind === "previews" || kind === "phases" && part === "preview") return this.#preview(kind === "phases" ? id : undefined, body);
     if (kind === "accounts" && part === "favorite") {
       const { model, isFavorite } = body as unknown as T.SetFavorite;
@@ -1343,7 +1366,7 @@ export class Mock {
     }
     const number = this.#takenBack;
     const account: T.Account = {
-      id, name: one.name, kind: "codex", available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id, signedIn: `confirmed-${number}`, confirmedAt: one.confirmedAt!,
+      id, name: one.name, kind: "codex", cannot: fates.CANNOT, available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id, signedIn: `confirmed-${number}`, confirmedAt: one.confirmedAt!,
       ...(one.room && { why: NO_START }),
       risk: { number, says: "T3 Code closes the agent's thread, but can't prove that every program it started has ended." },
     };
@@ -2989,6 +3012,7 @@ export class Mock {
       this.world.changes.set(commit, REVIEW_CHANGES);
     }
     phase.takenUp.push(...phase.waiting.filter((m) => ["note", "decision", "interpretation"].includes(m.kind)));
+    for (const one of phase.takenUp) if (one.fate?.state === "waits") { fates.gets(one); fates.reads(one); }
     phase.waiting = [];
     phase.status = "result";
   }
