@@ -3,19 +3,19 @@
 /** The end of an output. */
 export const last = (text, lines = 20) => text.trimEnd().split("\n").slice(-lines).join("\n");
 
-/** What the output of `check.mjs --verbose` says. */
+/** What the output of `check.mjs --verbose` says. `once` counts the tests that failed and are no failure, see chance.mjs. */
 export function read(log) {
-  const at = log.lastIndexOf("\nWhat ran: ");
+  const at = log.lastIndexOf("\nWhat ran: "), judged = at < 0 ? -1 : log.lastIndexOf("\nThe verdict: ", at);
   const [table, leftOut = ""] = at < 0 ? [""] : log.slice(at).split("\nLeft out, so this is not the whole suite:\n");
-  const steps = [...table.matchAll(/^(pass   |FAIL   |not run) (.{8,9})  (.+)$/gm)].map(([, is, took, name]) => {
+  const steps = [...table.matchAll(/^(pass   |once   |FAIL   |not run) (.{8,9})  (.+)$/gm)].map(([, is, took, name]) => {
     is = is.trim();
     const from = log.indexOf(`\n== ${name}: `);
     const said = from < 0 ? "" : log.slice(from + 1, log.indexOf(`\n${is} ${took}  ${name}\n`, from));
     return { is, name, said, ...count(said) };
   });
-  const sum = (what) => steps.reduce((all, one) => all + one[what], 0);
+  const sum = (what, some = steps) => some.reduce((all, one) => all + one[what], 0);
   const ran = /^\nWhat ran: (.+), [\d.]+ s:$/m.exec(table)?.[1];
-  return { steps, ran, passed: sum("passed"), failed: sum("failed"), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
+  return { steps, ran, passed: sum("passed"), failed: sum("failed", steps.filter(one => one.is !== "once")), once: sum("failed", steps.filter(one => one.is === "once")), verdict: judged < 0 ? "" : log.slice(judged + 1, at).trimEnd(), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
 }
 
 /** The tests in the output of cargo, node, playwright and unittest. */
@@ -45,11 +45,19 @@ export function failedTests(said) {
   ].flatMap(pattern => [...said.replaceAll(/\x1b\[[\d;]*m/g, "").matchAll(pattern)].map(([, name]) => name)))];
 }
 
+/** What one test of Rust said, by the name of its program and its own. */
+export function saidBy(said, name) {
+  const from = said.indexOf(`---- ${name} stdout ----\n`);
+  return from < 0 ? "" : said.slice(from).split(/\n(?=---- \S+ \S+ stdout ----$| {5}Running |The longest: )/m)[0];
+}
+
 /** Without what passed: with --verbose rust-tests.mjs shows that too, and a test can panic on purpose and pass. */
 export function ofFailed(said) {
-  const parts = failedInRust(said).map((name) => {
-    const from = said.indexOf(`---- ${name} stdout ----\n`);
-    return from < 0 ? "" : said.slice(from).split(/\n(?=---- \S+ \S+ stdout ----$| {5}Running |The longest: )/m)[0];
-  }).filter(Boolean);
+  const parts = failedInRust(said).map(name => saidBy(said, name)).filter(Boolean);
   return parts.length > 0 ? parts.join("\n\n") : said;
 }
+
+/** What check.mjs wrote down, hidden at the end of a comment, a check or an issue. No name of a test may end that early. */
+export const hidden = (what, kind = "result") => `<!-- ${kind} ${JSON.stringify(what).replaceAll(">", "\\u003e")} -->`;
+/** Only the last thing there, because what a test says stands above it and could look the same. */
+export const HIDDEN = (kind = "result") => new RegExp(`\\n\\n<!-- ${kind} ([^\\n>]*) -->\\s*$`);

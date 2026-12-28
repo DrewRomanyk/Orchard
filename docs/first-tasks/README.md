@@ -133,6 +133,23 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 - The checks that look at every file, such as the format, always run.
 - `check <name> --whole` runs everything.
 
+### A test that failed once
+
+A whole check runs each test that failed again, in at least five copies at once, after everything else. Its report begins with `The verdict:` and names what is real first. [The decision](../decisions/005-join.md#a-test-that-failed-once) says what stays red anyway.
+
+| It says | What to do |
+|---|---|
+| `passed, with 1 test that failed once` | `merge` as always. It opens the issue of the test and says so at the pull request. |
+| `FAILED: 1 test failed again, which is real` | Repair the change or the test. |
+| `FAILED: 1 test passed in all tries, and still counts` | Look why it counts. Then `node scripts/join.mjs chance <commit>` opens its issue, or adds to it. Repair the test. |
+
+- **Each test has one issue for good,** with the label `chance`. A later failure is added there, and a closed one opens again. The last line of its text is for the scripts. If somebody takes that away while the issue is open, no test may fail by chance.
+- After two days without a repair each report lists it as late.
+- The check of `next` stays red. `node scripts/join.mjs chance next` opens the issues of what it says.
+- Only tests of Rust and of the page run again. Another step that fails has no names of tests to try.
+- A test may fail by chance only if `MAY_BE_CHANCE` in [`chance.mjs`](../../scripts/chance.mjs) has its file.
+- A test of Rust that hangs is stopped after 15 minutes and has failed.
+
 ### The lane
 
 On Linux [`lane.mjs`](../../scripts/lane.mjs) runs one whole check at a time and protects it from the other agents. `join.mjs check` uses it by itself. For any other commit, in a worktree that nobody changes meanwhile:

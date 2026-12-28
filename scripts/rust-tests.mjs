@@ -1,10 +1,11 @@
 // Runs the Rust tests in one queue, each in a process of its own, those that took the longest last time first and
 // those of the demo one after the other:
 //
-//   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--mac] [--only <what>]… [--times <n>] [--write <file>] [--verbose] -- <which, as for cargo test>
+//   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--mac] [--only <what>]… [--times <n>] [--limit <seconds>] [--write <file>] [--verbose] -- <which, as for cargo test>
 //
 // --only takes the first file of a program, such as journeys/taps.rs, and maybe after a space a test in it, or all of a
 // module with module::*. --times runs each of them so often. --write puts down for each program which tests failed.
+// --limit stops a test that hangs, which has failed then. Without it that is after 15 minutes.
 // --mac takes only those with the mark that on-a-mac.mjs explains, and fails if a mark fits no test of this computer.
 // It names each test that failed with all it said, and each that says "Not tried: ". --verbose shows what the others
 // said too. The last line counts them in the words of cargo, which scripts/join.mjs reads. Whoever stops it, for
@@ -20,12 +21,14 @@ import { chosenOf } from "./on-a-mac.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { values: flags, positionals: which } = parseArgs({
   allowPositionals: true,
-  options: { "at-once": { type: "string" }, only: { type: "string", multiple: true, default: [] }, times: { type: "string", default: "1" }, write: { type: "string" }, without: { type: "string", multiple: true, default: [] }, mac: { type: "boolean" }, verbose: { type: "boolean" } },
+  options: { "at-once": { type: "string" }, only: { type: "string", multiple: true, default: [] }, times: { type: "string", default: "1" }, limit: { type: "string", default: "900" }, write: { type: "string" }, without: { type: "string", multiple: true, default: [] }, mac: { type: "boolean" }, verbose: { type: "boolean" } },
 });
 const atOnce = Number(flags["at-once"] ?? availableParallelism());
 if (!(atOnce >= 1)) throw new Error("--at-once needs a number.");
 const times = Number(flags.times);
 if (!(times >= 1)) throw new Error("--times needs a number.");
+const limit = Number(flags.limit);
+if (!(limit > 0)) throw new Error("--limit needs a number.");
 /** The tests that somebody chose, by the first file of their program. An empty list has all of them. */
 const only = new Map();
 for (const one of flags.only) {
@@ -109,8 +112,8 @@ tests.sort((a, b) => (before[b.is] ?? Infinity) - (before[a.is] ?? Infinity) || 
 const from = performance.now();
 const waiting = [...tests], running = new Map();
 let stopped;
-function signal(name) {
-  for (const { pid } of [...running.values()].filter(child => child.pid)) {
+function signal(name, children = [...running.values()]) {
+  for (const { pid } of children.filter(child => child.pid)) {
     try {
       process.kill(-pid, name);
     } catch (error) {
@@ -149,20 +152,25 @@ function run(test) {
   });
   closeSync(out);
   running.set(test, child);
+  const late = setTimeout(() => {
+    test.isLate = true;
+    signal("SIGKILL", [child]);
+  }, limit * 1000);
   return new Promise((done) => {
     child.on("error", error => done(error.message));
     child.on("exit", (code, signal) => done(code ?? signal));
   }).then((ended) => {
+    clearTimeout(late);
     running.delete(test);
     test.said = readFileSync(file, "utf8");
     rmSync(file);
     // A wrong name would pass too, with no test at all.
-    test.passed = ended === 0 && /^test result: ok\. 1 passed;/m.test(test.said);
+    test.passed = ended === 0 && !test.isLate && /^test result: ok\. 1 passed;/m.test(test.said);
     // Counted once, by the last line of all.
     test.said = test.said.replace(/^test result: .*\n(?![^]*^test result: )/m, "").trim();
     test.took = (performance.now() - began) / 1000;
     test.isCut = !test.passed && stopped !== undefined;
-    if (!test.passed) test.said += test.isCut ? `\nIt still ran after ${test.took.toFixed(1)} s, when ${stopped} came.` : `\nIt ended with ${ended}.`;
+    if (!test.passed) test.said += test.isCut ? `\nIt still ran after ${test.took.toFixed(1)} s, when ${stopped} came.` : test.isLate ? `\nIt did not end within ${limit} s, so it was stopped.` : `\nIt ended with ${ended}.`;
   });
 }
 await Promise.all(Array.from({ length: atOnce }, work));
@@ -194,6 +202,7 @@ process.exitCode = isGood ? 0 : 1;
 if (flags.write) {
   const files = Object.fromEntries(programs.map(program => [program.source, {
     ran: ran.filter(test => test.program === program).length,
+    wrong: failed.filter(test => test.program === program).length,
     failed: [...new Set(failed.filter(test => test.program === program).map(test => test.name))],
   }]));
   // Without `isWhole` nobody can say of those that did not fail that they passed.

@@ -92,7 +92,17 @@ function gitHub(path) {
   const [group, what] = args;
   const [, comment] = /\/comments\/(\d+)$/.exec(what) ?? [];
   const [, check] = /\/check-runs\/(\d+)$/.exec(what) ?? [];
-  if (comment) answer(now.comments[comment]);
+  const [, issue] = /\/issues\/(\d+)/.exec(what) ?? [];
+  if (now.isIssuesGone && what.includes("/issues")) process.exit(1);
+  if (what.includes("/issues?")) answer([now.issues.filter(one => one.labels.includes("chance"))]);
+  else if (what.endsWith("/issues")) {
+    now.issues.push({ number: now.issues.length + 100, title: fields.title, body: fields.body, labels: [fields["labels[]"]], state: "open", html_url: `https://example.test/issues/${now.issues.length + 100}`, comments: [] });
+    answer(now.issues.at(-1));
+  } else if (issue && what.endsWith("/comments")) now.issues.find(one => one.number === Number(issue)).comments.push(fields.body);
+  else if (issue) Object.assign(now.issues.find(one => one.number === Number(issue)), fields);
+  else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => what.includes(one.sha) && what.includes(encodeURIComponent(one.name))) });
+  else if (what === "comment") (now.said ??= []).push(value("--body"));
+  else if (comment) answer(now.comments[comment]);
   else if (check) answer(now.checks[check]);
   else if (what.endsWith("/check-runs")) {
     now.checks.push({ sha: fields.head_sha, name: fields.name, conclusion: fields.conclusion, output: { title: fields["output[title]"], text: fields["output[text]"] } });
@@ -170,13 +180,13 @@ beforeEach(() => {
   write(join(repo, "shared.txt"), "first\n");
   write(join(repo, "types.txt"), "types\n");
   mkdirSync(join(repo, "scripts"));
-  for (const name of ["join.mjs", "lane.mjs", "what-ran.mjs"]) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), join(repo, "scripts", name));
+  for (const name of ["join.mjs", "lane.mjs", "what-ran.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs"]) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), join(repo, "scripts", name));
   git("add", ".");
   git("commit", "--quiet", "-m", "Begin");
   git("push", "--quiet", "origin", "next");
   git("fetch", "--quiet", "origin");
 
-  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], comments: [], checks: [] }));
+  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], comments: [], checks: [], issues: [] }));
   program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(join(root, "hub.json"))});\n`);
   for (const name of ["lockf", "flock"]) {
     program(name, `#!/bin/sh\ncase "$1" in -k|-o) shift ;; esac\nshift\necho $PPID > "${root}/asked-by"\nexec "$@"\n`);
@@ -326,8 +336,8 @@ test("check counts all kinds of tests and writes that down on the commit", () =>
   const [{ description, ...status }] = hub().statuses;
   assert.deepEqual([status.sha, status.context, status.state], [sha, `join/${here}: ${RUNS[here]}`, "success"]);
   assert.equal(description, "87 passed, 0 failed, 56 skipped");
-  assert.deepEqual(resultOf(0), { what: RUNS[here], commit: sha, passed: { [sha]: ["Web", "journeys/taps.rs"] }, failed: {}, notRun: [] });
-  assert.match(readFileSync(join(root, "asked"), "utf8"), here === "Mac" ? /--mac --write/ : /--browser --joint --write/);
+  assert.deepEqual(resultOf(0), { what: RUNS[here], commit: sha, passed: { [sha]: ["Web", "journeys/taps.rs"] }, failed: {}, notRun: [], seen: [] });
+  assert.match(readFileSync(join(root, "asked"), "utf8"), here === "Mac" ? /--mac --joint --write \S+ --known / : /--browser --joint --write \S+ --known /);
   works("open", "one");
   assert.match(hub().text, /#1: Part 1\n- #2: Part 2\n[^]*87 passed/);
   assert.doesNotMatch(hub().text, /<!--/);
@@ -581,4 +591,102 @@ test("merge only takes a joint pull request into next", () => {
   refuses(/only merges train/, "merge", "9");
   refuses(/only merges train/, "merge", "1");
   assert(!isMerged());
+});
+
+/** A test that failed and then passed each time, as check.mjs writes it down. */
+const ONCE = (commit = "HERE", more = {}) => ({ commit, file: "web/tests/browser/task.spec.ts", name: "a tap", project: "phone", step: "Browser: test:browser", part: "web/tests/browser/task.spec.ts", is: "chance", tries: { of: 6, passed: 6 }, load: { then: 31, again: 9 }, first: "Error: it broke", said: "Error: it broke\nand more", ...more });
+const HELD = (commit, more) => ONCE(commit, { file: "journeys/go-back.rs", name: "goes back", project: undefined, is: "held", why: "it is a safety test", ...more });
+const FAILED_ONCE = `
+== Web: node web/scripts/check.mjs
+pass 12
+fail 1
+
+once   10.0 s  Web
+
+The verdict: passed, with 1 test that failed once
+Failed once. Each gets an issue before join.mjs merges:
+  web/tests/browser/task.spec.ts › a tap (phone)
+
+What ran: ${RUNS[here]}, 10.0 s:
+once      10.0 s  Web
+`;
+const knownIn = sha => JSON.parse(logOf(sha, ".known.json"));
+
+test("a check with a test that failed once never says that it only passed", () => {
+  const sha = train();
+  checkSays(FAILED_ONCE, 0, PUTS_DOWN({ again: [ONCE()] }));
+  const out = works("check", "one");
+  assert(out.includes(`**${here}, ${RUNS[here]}, at ${sha.slice(0, 7)}: passed, with 1 test that failed once.** 12 passed, 0 failed, 1 failed once, 0 skipped.\n\n~~~~~\nThe verdict: passed, with 1 test`), out);
+  assert.deepEqual([hub().statuses[0].state, hub().statuses[0].description], ["success", "Passed, with 1 test that failed once. 12 passed, 0 failed, 1 failed once, 0 skipped"]);
+  // Where nothing says which test it was, it is no pass.
+  checkSays(FAILED_ONCE);
+  assert.equal(run("check", "one", "--whole").code, 1);
+  assert.equal(hub().statuses[0].state, "failure");
+});
+
+test("a test may fail by chance once in a joint change, and what failed before is never lost", () => {
+  const sha = train();
+  checkSays(FAILED, 1, PUTS_DOWN({ failed: { "journeys/go-back.rs": ["goes back"] }, again: [ONCE(), HELD(), HELD("HERE", { name: "is wrong", is: "real" })] }));
+  run("check", "one");
+  assert.deepEqual(knownIn(sha), { open: [], seen: [] });
+  const next = repair();
+  checkSays(PASSED);
+  const out = works("check", "one");
+  assert.deepEqual(knownIn(next).seen, ["web/tests/browser/task.spec.ts › a tap", "journeys/go-back.rs › goes back"]);
+  assert.match(out, new RegExp(`Failed in an earlier check of this joint change, and not in this one:\n- web/tests/browser/task\\.spec\\.ts › a tap, at ${sha.slice(0, 7)}\n- journeys/go-back\\.rs › goes back, at ${sha.slice(0, 7)}, red because it is a safety test\n- journeys/go-back\\.rs › is wrong`));
+  // Also with everything anew, and two checks later.
+  works("check", "one", "--whole");
+  assert.equal(knownIn(repair() && (works("check", "one"), atOrigin("train/one"))).seen.length, 2);
+});
+
+test("a check knows the tests with an open issue, and without an answer no test may fail by chance", () => {
+  const sha = train();
+  const about = (key, until) => `Text\n\n<!-- chance ${JSON.stringify({ key, commits: ["1"], until })} -->`;
+  change(now => now.issues.push({ number: 5, state: "open", labels: ["chance"], body: about("a › b", "2026-01-01T00:00:00Z"), html_url: "x" }, { number: 6, state: "closed", labels: ["chance"], body: about("a › c", "2026-01-01T00:00:00Z"), html_url: "x" }));
+  assert.match(works("check", "one"), /nobody repaired it in time:\n- #5 a › b, since 2026-01-01/);
+  assert.deepEqual(knownIn(sha).open, [{ key: "a › b", number: 5 }]);
+  change(now => now.issues[0].body = "Somebody took the end away");
+  assert.match(works("check", "one", "--whole"), /Nobody could read which tests have failed by chance/);
+  assert.doesNotMatch(readFileSync(join(root, "asked"), "utf8"), /--known/);
+  change(now => now.isIssuesGone = true);
+  works("check", "one", "--whole");
+  assert.doesNotMatch(readFileSync(join(root, "asked"), "utf8"), /--known/);
+});
+
+test("merge first opens the issue of each test that failed once, and says so at the pull request", () => {
+  const sha = train();
+  passedOn(here, sha, RUNS[here], { again: [ONCE(sha)], seen: [HELD("1".repeat(40), { said: "Error" }), HELD(sha, { name: "is wrong", is: "real" })] });
+  passedOn(other, sha);
+  change(now => now.isIssuesGone = true);
+  assert.equal(run("merge", "9").code, 1);
+  assert(!isMerged(), "no issue, no merge");
+  change(now => now.isIssuesGone = false);
+  works("merge", "9");
+  assert(isMerged());
+  assert.deepEqual(hub().issues.map(one => one.title), ["Fails by chance: web/tests/browser/task.spec.ts › a tap", "Fails by chance: journeys/go-back.rs › goes back"]);
+  assert.equal(hub().said.length, 1);
+  assert.match(hub().said[0], /^Passed, with 1 test that failed once\.[^]*a tap: https:\S+\/100\n {2}Error: it broke\n\nFailed in an earlier check, which stayed red, and not in the last one:\n\n- journeys[^]*\/101\n/);
+});
+
+test("merge takes no second failure by chance, also if another joint change brought the first one meanwhile", () => {
+  const sha = train();
+  passedOn(here, sha, RUNS[here], { again: [ONCE("1".repeat(40))] });
+  works("chance", sha);
+  assert.match(works("chance", sha), /a tap: https:\S+\/100$/m);
+  assert.equal(hub().issues.length, 1);
+  passedOn(here, sha, RUNS[here], { again: [ONCE(sha)] });
+  passedOn(other, sha);
+  refuses(/a tap failed by chance, and it did before, see #100/, "merge", "9");
+  assert(!isMerged() && !hub().said);
+  change(now => now.issues[0].state = "closed");
+  works("merge", "9");
+  assert.deepEqual([hub().issues.length, hub().issues[0].state, hub().issues[0].comments.length], [1, "open", 1]);
+});
+
+test("what GitHub's check of next left there gets its issue too", () => {
+  const sha = git("rev-parse", "origin/next");
+  assert.match(works("chance", "next"), /No test failed by chance/);
+  change(now => now.checks.push({ sha, name: "Failed by chance", output: { text: `What it reads:\n\n<!-- again ${JSON.stringify([HELD(sha)])} -->` } }));
+  assert.match(works("chance", "next"), /goes back: https:\S+\/100/);
+  refuses(/whole ID/, "chance", "abc");
 });

@@ -12,7 +12,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brief } from "../first-wrong.mjs";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
-import { failedTests, last, ofFailed, read } from "../what-ran.mjs";
+import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
+import { failedTests, hidden, last, ofFailed, read } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /** Each checkout builds some 6 GB, and cargo never throws away what is old. */
@@ -22,7 +23,7 @@ const FULL = 73;
 /** What runs for a push of `next`, a joint pull request and any other. A name of a branch is only ever one argument of a program. */
 export function choose(event) {
   const branch = event.pull_request?.head.ref ?? "next";
-  if (!event.pull_request) return { branch, runs: "the whole", flags: ["--browser"] };
+  if (!event.pull_request) return { branch, runs: "the whole", flags: ["--browser"], leaves: true };
   const [, train] = /^train\/([a-z0-9][a-z0-9-]*)$/.exec(branch) ?? [];
   return train ? { branch, train, runs: "the whole" } : { branch, runs: "only what the changes need", flags: ["--changed", "origin/next", "--browser"] };
 }
@@ -38,12 +39,16 @@ export function judge({ code, log, runs, train, said = "" }) {
   if (code === NO_RESULT || code === null || code > 128) return none("it was stopped, cut or could not start");
   if (train) {
     // join.mjs judges it and has written it down at the commit.
-    const [, is] = /^\*\*Linux, the whole, at \w+: (passed|FAILED)\.\*\* /m.exec(said) ?? [];
+    const [, is] = /^\*\*Linux, the whole, at \w+: (passed(?:, with \d+ tests? that failed once)?|FAILED)\.\*\* /m.exec(said) ?? [];
     if (!is) return none("join.mjs did not come to one");
-    const isGood = code === 0 && is === "passed" && /^Written down: /m.test(said);
-    return { state: isGood ? "success" : "failure", title: isGood ? "Passed the whole, for the joint merge" : "Failed", text: isGood ? "" : cut(said, 20_000) };
+    const isGood = code === 0 && is !== "FAILED" && /^Written down: /m.test(said), isPlain = is === "passed";
+    return {
+      state: isGood ? "success" : "failure",
+      title: !isGood ? /^The verdict: (.+)$/m.exec(said)?.[1] ?? "Failed" : isPlain ? "Passed the whole, for the joint merge" : `P${is.slice(1)}. The whole, for the joint merge`,
+      text: isGood && isPlain ? "" : cut(said, 20_000),
+    };
   }
-  const { steps, ran, passed, failed, skipped, leftOut } = read(log);
+  const { steps, ran, passed, failed, skipped, leftOut, verdict } = read(log);
   const wrong = steps.filter(one => one.is === "FAIL"), notRun = steps.filter(one => one.is === "not run").map(one => one.name);
   const left = leftOut && `Left out here:\n${leftOut}`;
   if (code === 0 && ran === runs && passed > 0 && failed === 0 && steps.every(one => one.is === "pass")) {
@@ -58,7 +63,7 @@ export function judge({ code, log, runs, train, said = "" }) {
   });
   if (wrong.length > 5) parts.push(`Failed too: ${wrong.slice(5).map(one => one.name).join(", ")}`);
   if (notRun.length > 0) parts.push(`Not run, because something before it failed: ${notRun.join(", ")}`);
-  return { state: "failure", title: `Failed: ${wrong.map(one => one.name).join(", ")}`, text: [...parts, left].filter(Boolean).join("\n\n") };
+  return { state: "failure", title: `Failed: ${wrong.map(one => one.name).join(", ")}`, text: [verdict, ...parts, left].filter(Boolean).join("\n\n") };
 }
 
 const outcome = () => join(process.env.RUNNER_TEMP, "outcome.json");
@@ -66,10 +71,10 @@ const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8"
 
 async function run() {
   const chosen = choose(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")));
-  const { branch, train, runs, flags } = chosen, { SHA: commit } = process.env, target = join(root, "target");
+  const { branch, train, runs, flags, leaves } = chosen, { SHA: commit } = process.env, target = join(root, "target");
   if (git("rev-parse", "HEAD") !== commit) throw new Error("This copy is not at the commit to check.");
   if (existsSync(target) && Number(execFileSync("du", ["-s", "--block-size=1G", target], { encoding: "utf8" }).split("\t")[0]) > MOST_BUILT) rmSync(target, { recursive: true });
-  const own = mkdtempSync(join(tmpdir(), "orchard-from-github-")), log = join(process.env.RUNNER_TEMP, "../last-check.log");
+  const own = mkdtempSync(join(tmpdir(), "orchard-from-github-")), log = join(process.env.RUNNER_TEMP, "../last-check.log"), result = join(own, "result.json");
   // Not in the folder that the runner empties at the end, and only ever one.
   writeFileSync(log, "");
   // The lane takes away what GitHub adds, and with it the names that begin like that.
@@ -78,7 +83,7 @@ async function run() {
     PLAYWRIGHT_BROWSERS_PATH: join(homedir(), ".cache/ms-playwright") };
   const command = train ? ["scripts/join.mjs", "check", train, "--here"] : ["scripts/lane.mjs", "--with-input", "--branch", branch, "--commit", commit, "--", "sh", "-c",
     `{ mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- pnpm --dir web exec playwright install chromium && mise exec -- node scripts/check.mjs --verbose "$@"; } >> "$ORCHARD_CHECK_LOG" 2>&1`,
-    "check", ...flags];
+    "check", ...flags, ...(leaves ? ["--write", result] : [])];
   // The lane ends with whoever holds its input, and join.mjs holds the one of its own.
   const child = spawn(process.execPath, command, { cwd: root, env, stdio: ["pipe", "pipe", "inherit"] });
   let said = "", isStopped = false;
@@ -92,19 +97,33 @@ async function run() {
   };
   for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, stop);
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
-  if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", "origin/next", "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs, train, said }) }));
+  if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", "origin/next", "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs, train, said }),
+    again: leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")).again.filter(one => one.is === "held") : [] }));
   // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because
   // a file can have a second name elsewhere. before-job.sh takes what still stays.
   execFileSync("sh", ["-c", 'find "$1" -type d ! -perm -700 -exec chmod u+rwx {} \\;; rm -rf "$1" || true', "sh", own], { stdio: "inherit" });
 }
 
+/** The tests that failed by chance and that nobody repaired in time. */
+function late() {
+  try {
+    const some = overdue(readIssues((...args) => execFileSync("gh", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 })));
+    return some.length > 0 ? ["", "Failed by chance, and nobody repaired it in time:", ...some.map(one => `  ${one}`)] : [];
+  } catch {
+    return ["", "Nobody could read which tests failed by chance and wait for their repair."];
+  }
+}
+
 function say() {
   const { SHA: commit, GITHUB_REPOSITORY: repository, GITHUB_SERVER_URL: server, GITHUB_RUN_ID: id } = process.env;
   const put = existsSync(outcome()) ? JSON.parse(readFileSync(outcome(), "utf8")) : {};
-  const { state, title, text = "", base } = put.commit === commit ? put : { state: "error", title: `${NONE}: it was stopped or cut before its end` };
+  const { state, title, text = "", base, again = [] } = put.commit === commit ? put : { state: "error", title: `${NONE}: it was stopped or cut before its end` };
   const page = `${server}/${repository}/actions/runs/${id}`;
   execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", "context=Linux", "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`, "-f", `target_url=${page}`], { stdio: "inherit", timeout: 60_000 });
-  const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left next at ${base.slice(0, 7)}` : ""}.`, "", cut(text, 30_000)].join("\n").replaceAll(homedir(), "~").trimEnd();
+  // join.mjs reads that, once somebody who may open an issue asks it to.
+  if (again.length > 0) execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
+    "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/join.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });
+  const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left next at ${base.slice(0, 7)}` : ""}.`, "", cut(text, 30_000), ...late()].join("\n").replaceAll(homedir(), "~").trimEnd();
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
   const word = crypto.randomUUID();
   console.log(`::stop-commands::${word}\n${clean}\n::${word}::`);
