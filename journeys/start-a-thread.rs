@@ -573,6 +573,9 @@ fn a_thread_reads_the_last_commit_of_a_folder_and_says_which() {
         (&found["branch"], &found["commit"]),
         (&json!("own-work"), &json!(first))
     );
+    let named = place.git(&["branch", "--format=%(refname:short)"]);
+    let named: Vec<_> = named.lines().filter(|one| *one != "orchard").collect();
+    assert_eq!(found["branches"], json!(named));
     let read = json!({ "branch": "own-work", "commit": first });
     assert_eq!(
         thread["reads"],

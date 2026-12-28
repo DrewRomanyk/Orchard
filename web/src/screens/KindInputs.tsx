@@ -5,6 +5,7 @@ import { Input } from "../components/input.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Inert } from "../text/Text.tsx";
+import { OneOf } from "./Choices.tsx";
 import { Field, Quote, When } from "../ui/parts.tsx";
 import { entriesFor, valueSaid } from "../ui/kinds.ts";
 
@@ -77,11 +78,9 @@ export function OneInput({ of, value, set, entries }: { of: KindInput; value: Va
   }
   if (type === "choice") {
     return (
-      <Field label={label}>{(ids) => (
-        <select {...ids} value={String(value ?? "")} onChange={(e) => set(e.target.value || undefined)}>
-          <option value="">Choose…</option>
-          {values.map((one) => <option key={one} value={one}>{valueSaid(of, one)}</option>)}
-        </select>
+      <Field label={label}>{({ id }) => (
+        <OneOf id={id} label={label} value={String(value ?? "")} onChange={(to) => set(to || undefined)}
+          options={[...(value === undefined || optional ? [{ value: "", name: "Choose…" }] : []), ...values.map((one) => ({ value: one, name: valueSaid(of, one) }))]} />
       )}</Field>
     );
   }
