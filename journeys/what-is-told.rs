@@ -2781,6 +2781,9 @@ finish
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
     let path = "/api/accounts/stand-in/ask";
     taps.tap("POST /api/accounts/:id/ask", path, &json!({}));
+    let mark = json!({ "model": "opus", "isFavorite": true });
+    let path = "/api/accounts/stand-in/favorite";
+    taps.tap("POST /api/accounts/:id/favorite", path, &mark);
     let lead = json!({ "accountId": STAND_IN, "startsItself": false });
     let set_lead = "POST /api/projects/:id/lead";
     let path = format!("{project}/lead");
