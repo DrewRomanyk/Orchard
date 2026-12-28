@@ -355,12 +355,13 @@ test("a note to a worker waits below all that it said, and has its own time once
   orchard.mock.changed([task.id]);
   await expect.poll(order, "it still waits").toEqual(["Three", "Then", "Read"]);
   // Also one that was there before the worker said a word, for as long as it waits.
+  const { at } = review.waiting[0]!;
   review.waiting[0]!.at = new Date(0).toISOString();
   orchard.mock.changed([task.id]);
   await expect(note).toContainText("Waits in line");
   await expect.poll(order).toEqual(["Three", "Then", "Read"]);
   const [mine] = review.waiting.splice(0);
-  review.takenUp.push({ ...mine!, fate: { ...mine!.fate!, state: "got", at: new Date().toISOString() } as NonNullable<typeof mine>["fate"] & object });
+  review.takenUp.push({ ...mine!, at, fate: { ...mine!.fate!, state: "got", at: new Date().toISOString() } as NonNullable<typeof mine>["fate"] & object });
   orchard.mock.changed([task.id]);
   await expect.poll(order).toEqual(["Three", "Read", "Then"]);
 });

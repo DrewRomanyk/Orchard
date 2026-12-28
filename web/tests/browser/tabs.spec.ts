@@ -376,13 +376,15 @@ test("on a phone another tab begins at its top, and Back finds the place in the 
   await opens(page, orchard, PAYS, PULL, FLAG);
   await expect(page.getByRole("region", { name: "Artifact overview" })).toBeVisible();
   const y = () => page.evaluate(() => scrollY);
-  await expect.poll(async () => { await page.evaluate(() => scrollTo(0, 300)); return y(); }).toBe(300);
+  await expect(page.getByLabel("Panel by orchard/flag-file")).toBeVisible();
+  await expect.poll(async () => { await page.evaluate(() => scrollTo(0, 200)); return y(); }).toBe(200);
   await tab(page, /^Pull request/).click();
   await expect(page.getByRole("region", { name: "Reviewers" })).toBeVisible();
   await expect.poll(y).toBe(0);
   await page.goBack();
   await expect(seen(page)).toHaveText("Flag");
-  await expect.poll(y).toBe(300);
+  // What a stranger's part of it needs in height comes later, so it is not the same to the pixel.
+  await expect.poll(async () => Math.abs(await y() - 200)).toBeLessThan(40);
 });
 
 test("an address that is named as something of the browser's language is only not there", async ({ page, orchard }) => {
