@@ -441,7 +441,8 @@ fn in_words(point: Point, titles: &[&str]) -> (String, &'static str, &'static st
         ("is", "")
     };
     let (who, reached) = match point {
-        Point::DesignApproved => (format!("the brief{s} of {names}"), "approved"),
+        // Neither word fits every task, because an agent designs in some of them.
+        Point::DesignApproved => (names, "approved"),
         Point::Accepted => (names, "accepted"),
         Point::Merged => (names, "merged"),
         Point::FlagSome => (format!("the flag{s} of {names}"), "on for some people"),
@@ -1028,7 +1029,7 @@ mod tests {
         };
         assert_eq!(
             news(about("X", undone), &all, &[]),
-            "The brief of “X” is not approved any more. Verify of “A” and Verify of “C” wait again. \
+            "“X” is not approved any more. Verify of “A” and Verify of “C” wait again. \
             Verify of “B” and Verify of “D” have begun and go on."
         );
         let without = About {
@@ -1059,7 +1060,7 @@ mod tests {
         );
         assert_eq!(
             news(about("X", undone), &mixed, &[]),
-            "The brief of “X” is not approved any more. Nothing holds Verify of “B” back any more. \
+            "“X” is not approved any more. Nothing holds Verify of “B” back any more. \
             Verify of “A” waits again."
         );
     }

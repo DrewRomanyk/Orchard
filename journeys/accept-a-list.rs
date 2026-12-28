@@ -1076,6 +1076,136 @@ async fn a_tap_on_a_list_holds_for_what_the_owner_switched_on() -> Result<()> {
     Ok(())
 }
 
+/// An agent designs first in the same workflow.
+fn with_a_design() -> BTreeMap<String, Workflow> {
+    let mut all = with_a_choice();
+    let change = all.get_mut(CHANGE).unwrap();
+    change.phases[0] = WorkflowPhase {
+        name: "Draft the design".into(),
+        part_of: Some("Design".into()),
+        read_only: true,
+        designs: true,
+        ..change.phases[0].clone()
+    };
+    all
+}
+
+/// Each line that brings a brief gets the owner's yes to that brief. It lets agents design, and builds
+/// nothing.
+#[tokio::test]
+async fn one_tap_accepts_several_briefs_and_starts_only_their_designs() -> Result<()> {
+    let desk = Desk::open().await?;
+    let lead = desk.lead().await?;
+    let workflows = with_a_design();
+    let brief = |key, title| Line {
+        is_brief: true,
+        accept: true,
+        ..line(key, title)
+    };
+    let starts_with = |phase: &str| {
+        Some(Suggested {
+            account: "codex".into(),
+            phases: vec![phase.into()],
+        })
+    };
+    let wrong = [
+        // The Lead writes no design where an agent does, and no brief where none does.
+        (line("wrong", "A design"), Unfit::NeedsBrief),
+        (
+            Line {
+                starts: starts_with("Verify"),
+                ..brief("wrong", "Builds at once")
+            },
+            Unfit::StartsLater("Verify".into()),
+        ),
+        // Nobody designed anything yet, so nobody can say what of it needs a rollout.
+        (
+            Line {
+                optional: vec![advises("Launch", true)],
+                ..brief("wrong", "Knows too much")
+            },
+            Unfit::NoSuchOptional(Part::Phase, "Launch".into()),
+        ),
+    ];
+    for (one, why) in wrong {
+        let call = one.title.clone();
+        let list = List {
+            tasks: vec![one],
+            ..example()
+        };
+        let sent = (desk.store).propose(&lead, &call, None, &list, &workflows);
+        let line = "wrong".into();
+        assert_eq!(sent.await?, Proposed::Misfit(Misfit { line, why }));
+    }
+    let only_a_brief = List {
+        tasks: vec![brief("small", "No agent designs this")],
+        ..example()
+    };
+    let plain = self::workflows();
+    let sent = (desk.store).propose(&lead, "plain", None, &only_a_brief, &plain);
+    let (line, why) = ("small".into(), Unfit::NeedsDesign);
+    assert_eq!(sent.await?, Proposed::Misfit(Misfit { line, why }));
+
+    let list = List {
+        tasks: vec![
+            brief("format", "Write a month as CSV"),
+            brief("button", "Export button"),
+            Line {
+                accept: false,
+                ..brief("draft", "Export a year")
+            },
+        ],
+        ..example()
+    };
+    let sent = (desk.store).propose(&lead, "right", None, &list, &workflows);
+    let Proposed::Open(number) = sent.await? else {
+        panic!("not open")
+    };
+    let shown = desk.store.proposal("home", number).await?.unwrap();
+    let may = (shown.list.tasks.iter()).map(|line| shown.may_start(line, &[]));
+    let design = Some(vec!["Draft the design".to_owned()]);
+    assert_eq!(Vec::from_iter(may), [design.clone(), design, None]);
+
+    let both = BTreeMap::from([("format", "codex"), ("button", "codex")]);
+    let tasks = desk.accepts_with(named("yes"), number, &both).await?;
+    let tasks = done(tasks.unwrap());
+    let same = desk.accepts_with(named("yes"), number, &both).await?;
+    assert_eq!(same, Ok(Tapped::Repeat(number.to_string())));
+    assert_eq!(desk.count().await?, 3);
+    for (key, accepted) in [("format", true), ("button", true), ("draft", false)] {
+        let view = desk.store.task("home", &tasks[key]).await?.unwrap();
+        assert_eq!(view.summary.publication, None, "{key} is not approved");
+        let designing = view.summary.designing.unwrap();
+        assert_eq!(designing.accepted.is_some(), accepted, "{key}");
+    }
+    let mut started = desk.start_approved().await?;
+    started.sort_by(|one, other| one.1.worker.phase.cmp(&other.1.worker.phase));
+    assert_eq!(started.len(), 2);
+    for (_, handed) in &started {
+        let designer = &handed.worker;
+        desk.store
+            .write_design(designer, 1, "v1", &[advises("Rollout", true)])
+            .await?;
+        let saving = Saving {
+            after: handed.after,
+            files: "base",
+            note: "",
+            handled: &[],
+        };
+        let finished = desk.store.finish(designer, saving, "", &[], None).await?;
+        assert!(matches!(finished, orchard_store::Finished::Proposed(_)));
+        desk.store.confirm_stopped(designer).await?;
+    }
+    // Each design waits for a yes of its own.
+    assert!(desk.store.to_start("home").await?.is_empty());
+    for key in ["format", "button"] {
+        let phases = desk.phases(&tasks[key]).await?;
+        let blocked = Status::Blocked(Blocker::NotApproved);
+        assert_eq!((phases[0].1, phases[1].1), (Status::Done, blocked));
+    }
+    Ok(())
+}
+
 /// What stands beside the list can change after the page showed it. Then nothing is created, and a
 /// tap on the new screen works.
 #[tokio::test]

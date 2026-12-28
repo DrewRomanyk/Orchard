@@ -24,7 +24,7 @@ function Sentence({ says, on, title }: { says: string; on: string; title: string
 
 /** What is so once the point is there, around the title of the task. */
 const POINT: Record<Point, [before: string, after: string]> = {
-  design_approved: ["The brief of ", " is approved"], accepted: ["", " is accepted"], merged: ["", " is merged"],
+  design_approved: ["", " is approved"], accepted: ["", " is accepted"], merged: ["", " is merged"],
   flag_some: ["The flag of ", " is on for some people"], flag_everyone: ["The flag of ", " is on for everyone"], done: ["", " is done"],
 };
 

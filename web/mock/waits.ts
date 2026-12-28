@@ -63,7 +63,7 @@ function clause(holds: Held[], title: (id: string) => string, of: (now: PointRea
     const ids = [...new Set(named.filter(([w, now]) => of(now, w) === point).map(([w]) => w.on))];
     if (!ids.length) return [];
     const [names, s] = [and(ids.map((id) => `“${title(id)}”`)), ids.length > 1 ? "s" : ""];
-    const who = point === "design_approved" ? `the brief${s} of ${names}` : ofFlag(point) ? `the flag${s} of ${names}` : names;
+    const who = ofFlag(point) ? `the flag${s} of ${names}` : names;
     return [`${who} ${s ? "are" : "is"} ${REACHED[point]}`];
   }));
 }

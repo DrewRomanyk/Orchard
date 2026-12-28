@@ -237,7 +237,7 @@ test("what waits for a review waits until it is accepted, because nobody merges 
   await page.getByRole("combobox", { name: "Task to wait for" }).fill("Review #12");
   await page.keyboard.press("Enter");
   const until = page.getByLabel("Until");
-  await expect(until.getByRole("option")).toHaveText(["Its brief is approved", "It is accepted"]);
+  await expect(until.getByRole("option")).toHaveText(["It is approved", "It is accepted"]);
   await expect(until).toHaveValue("accepted");
   await page.getByRole("button", { name: "Save what it waits for" }).click();
   await expect(page.getByRole("region", { name: "Waits for this" })).toContainText("is accepted.");

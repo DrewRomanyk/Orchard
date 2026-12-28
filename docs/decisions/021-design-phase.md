@@ -1,6 +1,6 @@
 # 021 · An agent designs with the owner
 
-The owner on 2026-12-27, in [issue 723](https://github.com/DrewRomanyk/Orchard/issues/723): "why isnt it easy to discover the thread to talk to that made the design? or again is that the task brief which is different than the design?" No workflow had an agent that designs, so there was no such thread. The plan was accepted on 2026-12-27 by the Lead of version 6, for the owner. **It is being built, and this says what it has to do.**
+The owner on 2026-12-27, in [issue 723](https://github.com/DrewRomanyk/Orchard/issues/723): "why isnt it easy to discover the thread to talk to that made the design? or again is that the task brief which is different than the design?" No workflow had an agent that designs, so there was no such thread. The plan was accepted on 2026-12-27 by the Lead of version 6, for the owner. This says what it has to do.
 
 The first phase of a workflow can say [`designs`](../../contracts/pack/README.md). One agent then works in one conversation: it reads the brief and the repository, asks until both mean the same, and writes the design. A reviewer who did not write it reads it. The owner approves the design, and only then the next phase begins, with an agent of its own.
 
@@ -17,20 +17,22 @@ The first phase of a workflow can say [`designs`](../../contracts/pack/README.md
 - **The database itself refuses a worker for a later phase without an approved design,** whoever asks for it. In a task without this phase nothing is new, so its approval reaches exactly as far as before.
 - **An approval needs a design.** In such a task the brief itself cannot be approved as one. A design that the owner wrote by hand counts like one of the agent.
 - **Both are revisions of one text,** counted together, and Orchard knows which ones are designs. So a task always has a newest text, and an old address still leads to its revision. The page counts designs for themselves: v1, v2.
+- **A run, its result and its questions keep the number of the yes that they are from,** and the step says which of the two it is. A page sends exactly that number with every tap about the step, so a yes to a brief can never pass for the approval with the same number.
 - **No text approves anything.** What the repository, the brief, an answer or the design says about its own approval is only text.
 
 ## What the agent may do
 
 - **It reads and changes no file.** Every step of the phase is `readOnly`, or the workflow is refused.
-- **It has only the tools that are listed for this phase:** those that read, that ask, that save its progress, and `write_design`. The Host refuses every other one, also one that comes later and that nobody thought of here. So it can propose no change outside of Orchard and create no artifact, whatever rule the owner made for workers.
-- **It ends a step with a design.** `finish_phase` is refused before a design is saved in this run of the phase.
+- **It has only the tools that are listed for this phase:** those that read, that ask, that save its progress, that tell us what was in its way, and `write_design`. What it reads can be an artifact that is linked to its task. It links none itself, because that is news for others. The Host refuses every other one, also one that comes later and that nobody thought of here. So it can propose no change outside of Orchard and create no artifact, whatever rule the owner made for workers.
+- **It ends a step with a design.** `finish_phase` is refused as long as there is none that the step wrote for the accepted brief. One that the owner writes by hand takes the step's place, so nobody has to finish it.
 - **It can recommend yes or no for each [optional part](003-dispatch.md#optional-phases-and-steps),** with a reason. In a task with this phase the Lead recommends none, because nobody has designed anything yet.
-- **A reviewer gets one exact version** and says about that one what they found. If a newer version comes, the page says that nobody reviewed it.
+- **A reviewer gets one exact version,** the newest when its run begins, which the database notes down itself, and says about that one what they found. If a newer version comes, the page says that nobody reviewed it.
 
 ## How it goes on
 
 - **A step is done once its agent hands it in.** The owner does not accept it. Only their yes to a design ends the phase.
 - **Its questions are the ones of [003](003-dispatch.md),** and one run can ask several. The answers that the owner sends let the same agent go on. After an answer of the Lead the owner taps Continue, as everywhere. How often it may go on by itself would be a new right, so it is left to the owner. The table has room for that number, and nothing reads it.
+- **The owner can ask for changes,** and the step goes back to the same agent with their words. That ends with the approval: building began from that design, and whoever wants another one then writes it and approves it, as in every other task.
 - **It is no dead end.** If the agent fails, reaches a limit, or ends without a design, the owner starts it again, takes another agent or model, or writes the design by hand. All three are on the page of the task at that moment.
 - **Another brief ends the yes to the one before,** and stops its agent, as another approval does with builders. Another version of the design does not, or an agent would end its own yes.
 - **Nothing starts twice.** The yes names the revision and the newest worker that were on the screen. The same tap again, after a lost answer, a restart or in a second window, finds what it did the first time.

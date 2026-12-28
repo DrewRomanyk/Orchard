@@ -20,7 +20,7 @@ const MOST = 20;
 const REASON = 300;
 
 const UNTIL: Record<Point, string> = {
-  design_approved: "Its brief is approved", accepted: "It is accepted", merged: "It is merged", flag_some: "Its flag is on for some people",
+  design_approved: "It is approved", accepted: "It is accepted", merged: "It is merged", flag_some: "Its flag is on for some people",
   flag_everyone: "Its flag is on for everyone", done: "It is done: merged, and on for everyone if it has a flag",
 };
 

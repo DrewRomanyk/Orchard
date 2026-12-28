@@ -3547,11 +3547,11 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
         .collect();
     let expected = [
         (
-            "Implement waits until the brief of “Alarms” is approved. That is so already.",
+            "Implement waits until “Alarms” is approved. That is so already.",
             true,
         ),
         (
-            "Implement waits until the brief of “one” is approved. The same tap approves it.",
+            "Implement waits until “one” is approved. The same tap approves it.",
             true,
         ),
         ("Merging waits until “one” is merged.", false),
@@ -4346,7 +4346,7 @@ fn a_plan_that_cannot_work_says_why() {
     no(
         set(&bells, 1, None, &twice),
         "Another wait in the list holds this back for as long already: Merging of “Bells” waits \
-         until the brief of “Alarms” is approved.",
+         until “Alarms” is approved.",
     );
     let cannot = "A task cannot wait for itself.";
     no(
