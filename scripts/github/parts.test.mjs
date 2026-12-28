@@ -43,6 +43,27 @@ test("all parts together say the same as one check, in the words that merge.mjs 
   assert.match(text, /the guards, 2 of 3/);
 });
 
+test("a change that needs no test passes without one, but only if each step that the plan names passed", () => {
+  const TWO = ["Repository", "Format"], few = (...more) => ({ ...plan, guarded: [], testless: 2, steps: [...TWO, ...more].map(name => ({ name, kind: kindOf(name), seconds: 0 })) });
+  /** Both steps passed, each in its part. Of any other step nothing arrived. */
+  const ends = (its, spoil = () => {}) => {
+    const told = TWO.map(name => ({ commit: SHA, since: OLD, part: kindOf(name), what: "the quick check", everyStep: its.steps.map(one => one.name), guarded: [], leftOut: [], isStopped: false, late: [], repeated: { all: [], missed: [] },
+      steps: [{ name, is: "pass", took: "   1.0 s", command: "x", said: "", isRepeat: false }] }));
+    spoil(told);
+    return result({ plan: its, told, commit: SHA, seconds: 5, what: "the quick check" });
+  };
+  const { state, title } = ends(few());
+  assert.deepEqual([state, title], ["success", "Passed the quick check: 0 tests, because this change needs none. Without the Mac's part"]);
+  assert.notEqual(ends({ ...few(), testless: false }).state, "success", "the plan does not say it");
+  const red = ends(few(), told => told[1].steps[0].is = "FAIL");
+  assert.equal(red.state, "failure");
+  assert.doesNotMatch(red.text, /No test is needed/);
+  assert.equal(ends(few(), told => told[1].steps.pop()).state, "error");
+  assert.equal(ends(few(), told => told.pop()).state, "error");
+  assert.notEqual(ends(few("Web: build the page")).state, "success", "no part names it as its own");
+  for (const third of ["Contracts", RUST, "Browser: test:host"]) assert.equal(ends(few(third)).state, "error", third);
+});
+
 test("without any one of its parts a check has no result", () => {
   for (const { part } of good()) {
     const { state, title } = end(good().filter(one => one.part !== part));

@@ -607,10 +607,10 @@ test("what takes seconds begins first, and in a quick check the repeats begin la
 
 test("a quick check says that a change needs no test only if nothing that has tests reads its files, and all of its steps passed", () => {
   const first = head(), SAYS = /^No test is needed for this change, and each of its 2 steps passed\.$/m;
-  const of = (files, ends = []) => {
+  const of = (files, ends = [], ...more) => {
     for (const file of files) appendFileSync(join(root, file), "\n");
     try {
-      return runWith({}, ends, "--quick", first);
+      return runWith({}, ends, "--quick", first, ...more);
     } finally {
       git("checkout", "--quiet", ".");
     }
@@ -618,6 +618,11 @@ test("a quick check says that a change needs no test only if nothing that has te
   const words = of(["docs/handoff.md", "README.md"]);
   assert.equal(words.status, 0, words.said);
   assert.match(words.said, SAYS);
+  // Of a check in parts only the plan knows it.
+  const tell = `${root}-testless.json`, planned = file => (of([file], [], "--plan", tell), JSON.parse(readFileSync(tell, "utf8")).testless);
+  assert.deepEqual([planned("docs/handoff.md"), planned("web/src/screens/Home.tsx")], [2, false]);
+  for (const part of ["small", "lint"]) assert.doesNotMatch(of(["docs/handoff.md"], [], "--part", part, "--tell", tell).said, SAYS, part);
+  rmSync(tell);
   for (const [name, files, ends] of [
     ["a step failed", ["docs/handoff.md"], [["check-repo", 1]]],
     ["the other step failed", ["docs/handoff.md"], [["cargo fmt", 1]]],

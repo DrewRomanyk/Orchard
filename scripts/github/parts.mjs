@@ -17,6 +17,7 @@ import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
 import { TRUNK } from "../trunk.mjs";
+import { saysNoTest } from "../what-ran.mjs";
 import { choose, judge } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -115,6 +116,7 @@ export function joined({ plan, told, seconds, what }) {
     `\nWhat ran: ${what}, ${seconds.toFixed(1)} s:`,
     ...all.map(one => `${one.is.padEnd(7)} ${one.took}  ${one.name}`),
     ...(brought.length > 0 ? [`\nRepeated: ${brought.length - missed.length} of ${brought.length} new and changed tests${missed.length > 0 ? `. Not repeated: ${missed.slice(0, 20).join(", ")}${missed.length > 20 ? ` and ${missed.length - 20} more` : ""}` : ""}`] : []),
+    ...(plan.testless && plan.testless === plan.steps.length && all.every(one => one.is === "pass") ? [`\n${saysNoTest(plan.testless)}`] : []),
     ...(guarded.length > 0 ? [`\nAll that guards ${guarded.join(", ")} ran.`] : []),
     ...(leftOut.length > 0 ? [`\nLeft out, so this is not the whole suite:\n${leftOut.map(one => `  ${one}`).join("\n")}`] : []),
   ].join("\n") + "\n";

@@ -1006,15 +1006,16 @@ function sayLeftOut() {
   if (leftOut.length > 0) console.log(`\nLeft out, so this is not the whole suite:\n${leftOut.map(what => "  " + what).join("\n")}`);
 }
 
-/** How many steps a quick check planned, if none of them has a test, as after a change of documents. What nobody knows, and a change of no file, is no such one. */
-const testless = flags.quick && files.length > 0 && steps.every(one => ["Repository", "Format"].includes(one.name)) && steps.length;
+/** How many steps a quick check planned, if none of them has a test, as after a change of documents. What nobody knows, and a change of no file, is no such one.
+ * A part of a check cannot know it: the plan does, and parts.mjs says it for all of them. */
+const testless = flags.quick && !part && files.length > 0 && steps.every(one => ["Repository", "Format"].includes(one.name)) && steps.length;
 
 if (flags.plan) {
   const secondsOf = one => one.budget?.wants ? sum(one.budget.wants.map(({ what }) => {
     const program = allPrograms.find(({ source }) => source === what.split(" ")[0])?.target;
     return what.includes(" ") ? what.endsWith("*") ? 30 : secondsOfRust(`${program} ${what.split(" ")[1]}`) : WEIGHTS.programs[program] ?? 30;
   })) * (one.repeats ?? 1) : kindOf(one.name) !== "rust" ? WEIGHTS.steps[one.name] ?? 0 : sum(one.parts.map(({ program }) => WEIGHTS.programs[program?.target] ?? 0));
-  writeFileSync(flags.plan, JSON.stringify({ commit: head, since, guarded, steps: everyStep.map(name => ({ name, kind: kindOf(name), seconds: secondsOf(steps.find(one => one.name === name)) })) }));
+  writeFileSync(flags.plan, JSON.stringify({ commit: head, since, guarded, testless, steps: everyStep.map(name => ({ name, kind: kindOf(name), seconds: secondsOf(steps.find(one => one.name === name)) })) }));
 } else if (flags.list) {
   for (const { name, command } of steps) console.log(`would run  ${name}: ${command.join(" ")}`);
   sayKept();
