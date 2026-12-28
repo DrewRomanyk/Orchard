@@ -111,6 +111,31 @@ def filesystem(folder):
     print("links, moves, mode, CRLF and concurrent replacement")
 
 
+def neighbors(folder):
+    """Nothing refuses the edit of one flag because of another one. A save still loses nobody's edit of that one."""
+    path = folder / "flags.json"
+    path.write_bytes(Path("example.json").read_bytes())
+    artifact = dict(id=f"{path}#menu", version=main.look(f"{path}#menu")["reading"]["version"])
+    real_snapshot = file.snapshot
+    edited = path.read_bytes().replace(b'"Mint"', b'"Rose"')
+    assert edited != path.read_bytes()
+    left = [edited]
+
+    def once(fd, name):
+        observed = real_snapshot(fd, name)
+        if left:
+            path.write_bytes(left.pop())
+        return observed
+
+    request = dict(question="act", artifact=artifact, action="switch", input={"state": "off"})
+    with patch("main.snapshot", once):
+        assert main.answer(request) == [{"refused": "The file changed during this edit."}]
+    assert path.read_bytes() == edited and not list(folder.glob(".orchard-*"))
+    assert "did" in main.answer(request)[0], "and again it counts"
+    assert path.read_bytes() == edited.replace(b"ENABLED", b"DISABLED", 1)
+    print("another flag that changes during a save")
+
+
 def home(folder):
     path = folder / "home.json"
     path.write_bytes(Path("example.json").read_bytes())
@@ -166,6 +191,10 @@ def versions():
     known = version(rules)
     other = {"key": "other", "state": "DISABLED", "variants": {"b": 2}}
     assert known == version(dict(rules, three={"var": "z"})) == version(rules, first=[other])
+    assert known == version(dict(reversed(rules.items())))
+    text = '{"flags": {"k": {%s, "targeting": {}}}}'
+    one, two = '"state": "ENABLED"', '"variants": {"a": 1, "b": 2}'
+    assert len({main.read(text % f"{a},{b}", "k")[2]["version"] for a, b in [(one, two), (two, one)]}) == 1
     # Through one another, also in a ring, and one that is absent until somebody adds it.
     assert known != version(dict(rules, two={"var": "z"}))
     ring = dict(rules, two={"$ref": "one"})
@@ -189,3 +218,5 @@ if __name__ == "__main__":
         filesystem(Path(root).resolve())
     with tempfile.TemporaryDirectory() as root:
         home(Path(root).resolve())
+    with tempfile.TemporaryDirectory() as root:
+        neighbors(Path(root).resolve())
