@@ -205,6 +205,17 @@ fn a_longer_limit_of_the_account_is_waited_for_too() {
     two_hours_later(&place);
     let over = implement(&orchard, &first);
     assert_eq!(over["limitIsOver"], true, "{over}");
+    // Nobody named a time for this one, so it moves no promise, and the owner is still asked.
+    place.script("implement", "limit\n");
+    limited(&orchard, &project, "Chimes");
+    let asks = implement(&orchard, &first);
+    assert_eq!(
+        (asks.get("limitIsOver"), asks.get("asksAt")),
+        (None, None),
+        "{asks}"
+    );
+    assert_eq!(row(&orchard, &first)["section"], "needs_you");
+    place.script("implement", LIMITED);
     let second = limited(&orchard, &project, "Bells");
     let longer = implement(&orchard, &second)["asksAt"].clone();
     assert!(longer.is_string());

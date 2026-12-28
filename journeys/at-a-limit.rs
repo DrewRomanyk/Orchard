@@ -954,6 +954,17 @@ async fn a_thread_and_a_run_that_the_owner_stopped_ask() -> Result<()> {
     let count = "SELECT count(*) FROM after_limits";
     let follow: i64 = sqlx::query_scalar(count).fetch_one(&desk.raw).await?;
     assert_eq!(follow, 0);
+
+    // A page of the task waits for the limit of the thread too, and hears of it also once it is over.
+    let long = (desk.store).start_thread(tap(), "And now?", None, "empty", order());
+    let (_, long) = done(long.await?);
+    let until = desk.soon().await? + 9000;
+    desk.hits(&long.worker, until).await?;
+    assert!(desk.store.moments_after_limits("home", until - 1).await? == [(until, task.clone())]);
+    desk.time_goes_by().await?;
+    desk.time_goes_by().await?;
+    let (then, all) = (until - 14_400, desk.store.moments_after_limits("home", 0));
+    assert!(all.await?.contains(&(then, task)));
     Ok(())
 }
 

@@ -41,8 +41,8 @@ use crate::{
 pub struct Around {
     /// The name of each account, by ID.
     pub accounts: BTreeMap<String, String>,
-    /// When the limit is over of each account that is at one now, by ID, in Unix seconds.
-    pub limited: BTreeMap<String, i64>,
+    /// The accounts that are at a limit now, by ID, with when it is over in Unix seconds, if a tool said that.
+    pub limited: BTreeMap<String, Option<i64>>,
     /// The commit that new work in the project starts from, or why there is none. Empty if nobody
     /// asked, or it takes long.
     pub head: Option<Reply<String>>,
@@ -2697,7 +2697,7 @@ fn waits_to_ask(
     };
     let asks = rests && phase.after_limit.as_ref().is_none_or(is_default);
     let resets = phase.run.as_ref().and_then(|run| {
-        let longer = around.limited.get(&run.account).copied();
+        let longer = around.limited.get(&run.account).copied().flatten();
         Some(resets(run)?.max(longer.unwrap_or(0)))
     });
     resets.filter(|at| asks && at * 1000 > super::runs::now())

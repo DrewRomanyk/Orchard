@@ -408,7 +408,10 @@ impl Orchard {
         let waits = self.store.news_waits(SPACE, None).await?;
         let stuck = lock(&self.stuck).clone();
         let accounts = self.store.accounts(SPACE).await?;
-        let until = |one: &store::AccountView| Some((one.id.clone(), one.limit.as_ref()?.until_at));
+        let until = |one: &store::AccountView| {
+            let limit = one.limit.as_ref()?;
+            Some((one.id.clone(), (!limit.guessed).then_some(limit.until_at)))
+        };
         Ok(Around {
             limited: accounts.iter().filter_map(until).collect(),
             accounts: accounts.into_iter().map(|one| (one.id, one.name)).collect(),
