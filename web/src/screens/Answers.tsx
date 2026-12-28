@@ -4,13 +4,17 @@ import type { Answer, HelpRequest, Inbox, InboxItem, LookedAt, Phase, Task } fro
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { ArrowLeft, ArrowRight } from "../components/icons.tsx";
-import { Inert } from "../text/Text.tsx";
+import { useWork } from "../frame/Sidebar.tsx";
+import { Inert, OneLine } from "../text/Text.tsx";
 import { isField, onTop } from "../ui/focus.ts";
 import { Act, Title, Wait } from "../ui/parts.tsx";
 import { href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
+import { ProjectLine, TaskName } from "../ui/project.tsx";
+import { canAskAbout } from "./about.ts";
+import { TalkAbout } from "./Ask.tsx";
 import { undecided, whyFinal, worker, workerChanged } from "./facts.ts";
 import { questionChanged, wording } from "./answer.ts";
 import { Outdates } from "./Question.tsx";
@@ -63,6 +67,7 @@ function Through({ answered }: { answered: InboxItem[] }) {
         <Button variant="ghost" size="icon" aria-label="The next one" title="The next one (→)" onClick={() => step(at + 1)}><ArrowRight /></Button>
         <a className="ml-auto truncate text-primary touch:inline-flex touch:min-h-touch touch:items-center" href={href(["tasks", item.taskId], { phase: item.phaseId, question: item.requestId })}>Open task</a>
       </div>
+      <Of task={item.taskId} />
       <Title key={item.id} name="The Lead’s answers" className="font-sans text-xl font-bold tracking-normal"><Inert text={item.title} /></Title>
       <One key={`one ${item.id}`} item={item} correcting={correcting === item.id} correct={(on) => correct(on ? item.id : undefined)} next={() => step(at + 1)}>
         <div id="fine"><Fine look="go" title="F" questions={left.slice(0, 1)} done={() => go((now) => (now === at ? at + 1 : now))}>Fine</Fine></div>
@@ -78,6 +83,23 @@ function Through({ answered }: { answered: InboxItem[] }) {
   );
 }
 
+/** Whose answer it is, so that nobody has to open the task for that. The line keeps its place while it loads. */
+function Of({ task: id }: { task: string }) {
+  const { projects, tasks, initiatives } = useWork();
+  const task = tasks?.find((one) => one.id === id);
+  const project = projects?.find((one) => one.id === task?.projectId);
+  const initiative = initiatives.value?.find((one) => one.id === task?.initiativeId);
+  return (
+    <div role="group" aria-label="What it belongs to" className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-2 text-sm text-muted-foreground">
+      <span className="flex max-w-full min-w-0 items-center gap-2">
+        {project && <ProjectLine of={project} className="max-w-3/5 shrink-0" />}
+        {initiative && <><span aria-hidden="true">/</span><OneLine text={initiative.name} /></>}
+      </span>
+      {task && <span className="flex max-w-full min-w-0 items-center gap-2"><span aria-hidden="true" className="max-sm:hidden">/</span><TaskName of={task} /><OneLine text={task.title} /></span>}
+    </div>
+  );
+}
+
 /** That the owner looked at these answers. It decides nothing. */
 function Fine({ questions, done, children, ...looks }: { questions: string[]; done: () => void; children: string; look?: "go"; title?: string }) {
   const change = useChange();
@@ -89,8 +111,22 @@ function Fine({ questions, done, children, ...looks }: { questions: string[]; do
   );
 }
 
+/** What the Lead could have answered too. */
+function Others({ request: { options, answer } }: { request: HelpRequest }) {
+  const others = options.filter(({ responseId }) => responseId !== answer?.responseId);
+  return others.length > 0 && (
+    <section aria-labelledby="not-chosen" className="grid grid-cols-[minmax(0,1fr)] gap-1.5 pt-2">
+      <h2 id="not-chosen" className="text-sm font-semibold text-muted-foreground">{answer?.responseId === undefined ? "The choices were" : others.length === 1 ? "The other choice" : "The other choices"}</h2>
+      <ul className="w-full list-none divide-y divide-border rounded-md border border-border pl-0!">
+        {others.map(({ responseId, label, consequence }) => <li key={responseId} className="px-3 py-2"><b className="block font-semibold"><Inert text={label} /></b><span className="block text-sm text-muted-foreground"><Inert text={consequence} /></span></li>)}
+      </ul>
+    </section>
+  );
+}
+
 function One({ item, correcting, correct, next, children }: { item: InboxItem; correcting: boolean; correct: (on: boolean) => void; next: () => void; children: ReactNode }) {
   const loaded = useRead(paths.read.task(item.taskId));
+  const projects = useRead(paths.read.projects).value;
   return (
     <Wait of={loaded} what="the answer">
       {(task) => {
@@ -99,18 +135,21 @@ function One({ item, correcting, correct, next, children }: { item: InboxItem; c
         const answer = request?.answer;
         if (!request || !phase || !answer) return <p>It has no answer any more.</p>;
         const final = whyFinal(request, phase, task);
+        const lead = projects?.find((one) => one.id === task.projectId)?.lead;
         return (
           <>
             <p className="text-[1.0625rem] leading-normal"><Inert text={answer.label} /></p>
             {answer.note && answer.note !== answer.label && <p><Inert text={answer.note} /></p>}
             {answer.consequence && <p className="text-muted-foreground"><Inert text={answer.consequence} /></p>}
             <p className="text-muted-foreground">{answer.basis ? <>Based on: <Inert text={answer.basis} /></> : "It did not say what it rests on."}</p>
+            <Others request={request} />
             {answer.kind !== "interpretation" ? <p className="font-semibold text-done">Corrected</p>
               : correcting && !final ? <Correct request={request} phase={phase} task={task} close={() => correct(false)} next={next} />
               : (
-                <div className="flex flex-wrap items-start gap-2 pt-5">
+                <div className="flex flex-wrap items-center gap-2 pt-5">
                   {!final && <Button id="correct" variant="outline" title="C" aria-keyshortcuts="C" onClick={() => correct(true)}>Correct…</Button>}
                   {children}
+                  {lead && canAskAbout(task, "question") && <TalkAbout project={task.projectId} about={{ kind: "question", taskId: task.id, id: request.id }} className="ml-1 inline-flex min-h-8 items-center text-primary touch:min-h-touch" />}
                 </div>
               )}
             {final && <p className="text-sm text-muted-foreground"><Inert text={final} /></p>}
@@ -133,6 +172,7 @@ function Correct({ request, phase, task, close, next }: { request: HelpRequest; 
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 pt-3">
       <label htmlFor="right" className="font-semibold">What is right?</label>
       <Textarea id="right" autoFocus rows={2} value={words.text} onChange={(event) => set({ text: event.target.value })} />
+      {phase.save && request.answer && phase.save.at > request.answer.at && <p className="note">The worker has saved work since this answer, with save {phase.save.number}. That work stays, and the worker gets your words to change what does not fit.</p>}
       {outdates && <Outdates />}
       <div className="flex flex-wrap items-start gap-2">
         <Button variant="outline" onClick={() => { drop(); close(); }}>Keep the Lead’s answer</Button>

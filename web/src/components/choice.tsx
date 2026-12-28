@@ -13,11 +13,10 @@ export function Choices({ className, cards = false, children }: { className?: st
 
 /**
  * One choice with what it means. It is the browser's own radio button, as in the segmented control. One
- * that cannot be chosen stays in the list, so that its reason can be read. `below` is what one looks at once it is chosen. A
- * tap there chooses nothing.
+ * that cannot be chosen stays in the list, so that its reason can be read.
  */
-export function Choice({ group, checked, disabled = false, onChoose, title, children, below }: {
-  group: string; checked: boolean; disabled?: boolean; onChoose: () => void; title: ReactNode; children?: ReactNode; below?: ReactNode;
+export function Choice({ group, checked, disabled = false, onChoose, title, children }: {
+  group: string; checked: boolean; disabled?: boolean; onChoose: () => void; title: ReactNode; children?: ReactNode;
 }) {
   return (
     <li>
@@ -28,7 +27,6 @@ export function Choice({ group, checked, disabled = false, onChoose, title, chil
           {children && <span className={cn("block text-sm text-muted-foreground", checked && "text-foreground")}>{children}</span>}
         </span>
       </label>
-      {checked && below && <div className="border-t border-border p-3">{below}</div>}
     </li>
   );
 }

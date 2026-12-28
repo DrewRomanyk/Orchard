@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, dock, expect, more, pick, test, type Orchard, chosen, picker, beside } from "./orchard.ts";
+import { audit, beside, choices, chosen, dock, expect, more, type Orchard, pick, picker, test } from "./orchard.ts";
 import { CANNOT } from "../../mock/fates.ts";
 
 // While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
@@ -232,16 +232,16 @@ test("what waits for a review waits until it is accepted, because nobody merges 
   await start(page).click();
   await expect(page.getByRole("region", { name: "Pull request #12" })).toBeVisible();
   await page.goto(`${orchard.url}#/tasks/t-logs`);
-  await more(page, "Let it wait for another task…");
-  await page.getByRole("button", { name: "Choose a task to wait for" }).click();
-  await page.getByRole("combobox", { name: "Task to wait for" }).fill("Review #12");
-  await page.keyboard.press("Enter");
-  const until = page.getByLabel("Until");
-  await expect(until.getByRole("option")).toHaveText(["It is approved", "It is accepted"]);
-  await expect(until).toHaveValue("accepted");
-  await page.getByRole("button", { name: "Save what it waits for" }).click();
+  const menu = await choices(page, "Let it wait for another task…");
+  await menu.getByRole("combobox", { name: "Task to wait for" }).fill("Review #12");
+  await menu.getByRole("option", { name: /Review #12/ }).click();
+  await expect(menu).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Waits for this" })).toContainText("is accepted.");
   expect(mock.task("t-logs").plan.waits.map((wait) => wait.until)).toEqual(["accepted"]);
+  // What can be said more of it is no more than that.
+  const until = (await more(page, "Change what it waits for…")).getByLabel("Until");
+  await until.click();
+  await expect(page.getByRole("menuitemradio")).toHaveText(["It is approved", "It is accepted"]);
 });
 
 test("the owner's own branch runs the checks at once, and what cannot be read says why", async ({ page, orchard }) => {

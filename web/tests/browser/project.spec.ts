@@ -58,7 +58,7 @@ test("the settings name the agent for new work, and the owner chooses another or
   project(orchard).agent = { accountId: "acc-codex", asks: { effort: "low" } };
   await orchard.open("projects/prj-orchard/settings");
   const area = page.getByRole("region", { name: "Agent for new tasks" });
-  await expect(area).toContainText("Codex chooses the model, with low effort. Chosen already for all new tasks.");
+  await expect(area).toContainText("Codex chooses the model · low. Chosen already for all new tasks.");
   await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
   await expect(area.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
   await audit(page);

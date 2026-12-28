@@ -40,3 +40,9 @@ export function Unspent({ account: { name, budget } }: { account: Account }) {
   if (budget === "spent") return <p className="note"><Inert text={name} /> has used up what you allowed. Nothing starts before you <a href={href(["accounts"])}>allow it more</a>.</p>;
   return null;
 }
+
+/** Why nothing started by itself yet, in the Host's words. If the money is still to decide, the way there stands with it. */
+export function Stuck({ what, says, account }: { what: string; says: string; account: Account | undefined }) {
+  const asks = account?.budget === "not_set" ? "Decide what it may spend" : account?.budget === "spent" ? "Allow it more" : undefined;
+  return <p className="note"><b>{what}</b> <Inert text={says} /> Orchard tries again.{asks && <> <a href={href(["accounts"])}>{asks}</a></>}</p>;
+}

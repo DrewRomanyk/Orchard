@@ -50,6 +50,23 @@ export interface Shown {
   needs?: Waiting | undefined;
 }
 
+/** Each of these tasks as every view shows it. `needs` says what of it Home lists. Undefined until all of it is here. */
+export function eachShown({ tasks, states, inbox }: Pick<Work, "tasks" | "states" | "inbox">, needs: (task: string) => Waiting | undefined, which: (task: TaskSummary) => boolean): Shown[] | undefined {
+  if (!tasks || !states || !inbox) return undefined;
+  const about = Map.groupBy(inbox.items, (item) => item.taskId);
+  return tasks.filter(which).map((task) => {
+    const its = about.get(task.id) ?? [];
+    const state = states.get(task.id)!;
+    return { task, state, group: groupOf(state, its), about: its, needs: needs(task.id) };
+  });
+}
+
+/** What Home lists about a task, by its ID. */
+export const needOf = (lines: Waiting[]) => {
+  const place = new Map(lines.map((one) => [one.item?.taskId, one] as const).toReversed());
+  return (task: string) => place.get(task);
+};
+
 export function WorkView({ work, of }: { work: Work; of: Of }) {
   const [view, look] = useView(of.initiative ? `initiative:${of.initiative}` : of.project ? `project:${of.project}` : "work");
   const { path, query } = usePlace();
@@ -62,18 +79,14 @@ export function WorkView({ work, of }: { work: Work; of: Of }) {
   const goal = of.initiative ?? (its === undefined || asked === NONE || its.some(({ id }) => id === asked) ? asked : undefined);
   const shown = useMemo(() => {
     if (!projects || !tasks || !states || !inbox || !lines || !its) return undefined;
-    const about = Map.groupBy(inbox.items, (item) => item.taskId);
-    const place = new Map(lines.map((one, i) => [one.item?.taskId, { one, i }] as const).toReversed());
+    const place = new Map(lines.map((one, i) => [one.item?.taskId, i] as const).toReversed());
     const [all, hidden]: [Shown[], Shown[]] = [[], []];
-    for (const task of tasks) {
-      if (of.project !== undefined && task.projectId !== of.project) continue;
-      const its = about.get(task.id) ?? [];
-      const state = states.get(task.id)!;
-      const inGoal = goal === undefined || (partOf(task, initiatives.value ?? [])?.id ?? NONE) === goal;
-      (inGoal ? all : hidden).push({ task, state, group: groupOf(state, its), about: its, needs: place.get(task.id)?.one });
+    for (const one of eachShown({ tasks, states, inbox }, needOf(lines), (task) => of.project === undefined || task.projectId === of.project)!) {
+      const inGoal = goal === undefined || (partOf(one.task, initiatives.value ?? [])?.id ?? NONE) === goal;
+      (inGoal ? all : hidden).push(one);
     }
     const groups = Map.groupBy(all, ({ group }) => group);
-    groups.get("needs")?.sort((a, b) => (place.get(a.task.id)?.i ?? lines.length) - (place.get(b.task.id)?.i ?? lines.length));
+    groups.get("needs")?.sort((a, b) => (place.get(a.task.id) ?? lines.length) - (place.get(b.task.id) ?? lines.length));
     for (const one of ["working", "waiting"] as const) groups.get(one)?.sort((a, b) => LEVELS[a.task.priority.level] - LEVELS[b.task.priority.level]);
     // The Host gives the last change first. What was dropped is no news.
     groups.get("done")?.sort((a, b) => Number(a.state === "dropped") - Number(b.state === "dropped"));

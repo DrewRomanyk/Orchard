@@ -68,7 +68,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Know what became of something I only asked for, also after a crash or an upgrade, and ask again only where that is safe | [`ask-and-hear`](ask-and-hear.rs), and with programs in [`hear-the-outcome`](hear-the-outcome.rs) |
 | Correct a project's checks while tasks are under way | [`change-checks`](change-checks.rs) |
 | Hear once what a merge frees, also after a crash or an upgrade | [`wait-for-others`](wait-for-others.rs) |
-| Accept the Lead's list of new tasks with one tap, or nothing of it | [`accept-a-list`](accept-a-list.rs) |
+| Accept the Lead's list of new tasks with one tap, without what I leave out, or nothing of it | [`accept-a-list`](accept-a-list.rs) |
 | Let the Lead accept results, and stay the one who decides | [`who-accepts`](who-accepts.rs) for the setting, [`lead-accepts`](lead-accepts.rs) for each answer |
 | Say no or change a right while somebody asks for a pull request | [`a-right-to-open`](a-right-to-open.rs) |
 | End work for good, and only for what I saw | [`end-an-initiative`](end-an-initiative.rs) |

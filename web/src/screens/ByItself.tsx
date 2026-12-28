@@ -10,6 +10,7 @@ import { lastOfAgent } from "../ui/phases.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { accountName, lastToChange, whatItDoes } from "../ui/words.ts";
 import { isSameAgent } from "../talk/models.ts";
+import { Stuck } from "./Limit.tsx";
 import { AgentLine, IfNew, NextAgent, useAgent } from "./AgentLine.tsx";
 import { InWords, sentAsks, type Takes, takesChanged } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
@@ -163,7 +164,7 @@ export function StartsItself({ task, accounts }: { task: Task; accounts: Account
   const goesOn = task.phaseDetails.some((step) => now.phaseIds.includes(step.id) && (step.sharesAgent || step.sameAgent));
   return (
     <section aria-label="Starts by itself" id="itself" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-3">
-      {now.stuck && <p className="note"><b>It could not start yet:</b> <Inert text={now.stuck} /> Orchard tries again.</p>}
+      {now.stuck && <Stuck what="It could not start yet:" says={now.stuck} account={accounts?.find((one) => one.id === now.accountId)} />}
       <p><Inert text={now.says} /></p>
       <AskMeFirst task={task} number={now.number} focus="title" />
       <More title="Who and what">{() => (
@@ -191,7 +192,7 @@ export function AskMeFirst({ task, number, focus }: { task: Task; number: number
   );
 }
 
-export function Arrange({ view }: { view: TaskView }) {
+export function Arrange({ view }: { view: Pick<TaskView, "task" | "project" | "projectUnread" | "accounts"> }) {
   const { task, project, projectUnread, accounts } = view;
   const change = useChange();
   const phases = unstarted(task);
@@ -211,7 +212,7 @@ export function Arrange({ view }: { view: TaskView }) {
         </fieldset>
       )}
       <Starting task={task} accounts={accounts} held={isHeld(task, project)} goesOn of={itself} />
-      <Plan task={task} />
+      <Plan task={task} as="h2" />
       {projectUnread && <Unread />}
       <Act look="go" change={change} shown={shown} off={whyNotStarting(task, project, chosen, accounts)} onAct={(was) => {
         const starts = starting(was, chosen);
