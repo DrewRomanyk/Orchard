@@ -463,3 +463,28 @@ test("the picker stays inside the window at any size, over the page and no part 
     await page.keyboard.press("Escape");
   }
 });
+
+test("the picker stays above its button if the page moves on in the same moment", async ({ page, orchard }) => {
+  const { width } = page.viewportSize()!;
+  await page.setViewportSize({ width, height: 844 });
+  await orchard.open("tasks/t-logs");
+  await styled(page, "#main { padding-block: 60rem; }");
+  const button = chosen(start(page));
+  await button.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await expect(await opens(page)).toHaveAttribute("data-side", "bottom");
+  // The browser tells of a scroll before it draws. So the one that begins as soon as the picker is above comes before the next frame.
+  const sides = await button.evaluate((from) => new Promise<string[]>((done) => {
+    const picker = document.querySelector<HTMLElement>("[role=dialog]")!, sides: string[] = [];
+    const frame = () => new Promise((next) => requestAnimationFrame(next));
+    const seen = new MutationObserver(() => {
+      sides.push(picker.dataset["side"]!);
+      if (sides.length > 1) return;
+      window.addEventListener("scroll", () => void frame().then(frame).then(() => { seen.disconnect(); done(sides); }), { once: true });
+      window.scrollBy(0, 300);
+    });
+    seen.observe(picker, { attributeFilter: ["data-side"] });
+    // Leaves 200 below it, which is too little.
+    window.scrollBy(0, from.getBoundingClientRect().bottom - (innerHeight - 212));
+  }));
+  expect(sides).toEqual(["top"]);
+});
