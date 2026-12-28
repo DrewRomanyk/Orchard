@@ -667,7 +667,7 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
             DISGUISED,
             &[],
             CheckState::Pass,
-            "A heading of the design cannot be read for certain. It holds a hidden character, a \
+            "A heading of the brief cannot be read for certain. It holds a hidden character, a \
              letter that is not a plain one, such as an umlaut, or marks that hide a word.",
         ),
     ] {
