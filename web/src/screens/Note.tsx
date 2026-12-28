@@ -45,7 +45,7 @@ export function useNote(phase: Phase, task: Task) {
   // Without a session nobody knows about an earlier try. The next one begins anew, see `anew`.
   const isSent = () => { over(); choose(undefined); };
   // The next tap with the same words is a new one, for whoever is at work then.
-  const clear = useEffectEvent(() => { if (text === told?.text) set({ text: "" }); isSent(); troubles.set(undefined); host.forget(at); });
+  const clear = useEffectEvent(() => { if (text === told?.text) set({ text: "" }); isSent(); troubles.set(undefined); host.happened(at); });
   useEffect(() => { if (arrived) clear(); }, [arrived]);
   const anew = useEffectEvent(() => { if (told?.interrupts) choose(undefined); over(); });
   useEffect(() => { if (isOld && !arrived) anew(); }, [isOld, arrived]);

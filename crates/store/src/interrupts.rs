@@ -250,7 +250,16 @@ impl Store {
         now: Interrupted<'_>,
     ) -> Result<std::result::Result<Handed, Over>> {
         let mut tx = self.write().await?;
-        match begin(&mut tx, old, now).await? {
+        let until = now.until;
+        let begun = begin(&mut tx, old, now).await?;
+        // Last of all, because everything before this can take long too.
+        let is_late = begun.is_ok() && Instant::now() >= until;
+        match begun {
+            _ if is_late => {
+                tx.rollback().await?;
+                self.end_interrupt(old, Over::NotConfirmed, "").await?;
+                Ok(Err(Over::NotConfirmed))
+            }
             Ok(handed) => {
                 tx.commit().await?;
                 Ok(Ok(handed))
@@ -275,9 +284,6 @@ async fn begin(
         // The reason that it ended for stays.
         return Ok(Err(Over::Overtaken));
     };
-    if Instant::now() >= now.until {
-        return Ok(Err(Over::NotConfirmed));
-    }
     let (is_proven, is_old, signed_in, publication): (bool, bool, Option<String>, i64) =
         sqlx::query_as(
             "SELECT w.stopped=1 AND NOT EXISTS (SELECT 1 FROM unproven_ends u WHERE u.space=w.space

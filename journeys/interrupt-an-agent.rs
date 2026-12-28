@@ -1095,6 +1095,63 @@ async fn the_words_come_first_also_behind_many_others() -> Result<()> {
     Ok(())
 }
 
+/// An answered exchange before them takes no place of its own.
+#[tokio::test]
+async fn it_never_reads_more_than_twenty_messages_at_once() -> Result<()> {
+    let scene = Scene::begin(Kind::Lead).await?;
+    let store = &scene.desk.store;
+    let first = store.talk_for_lead(&scene.agent, 20).await?.unwrap();
+    let last = first.lines.last().unwrap().seq;
+    store
+        .reply_to_owner(&scene.agent, "answers", last, "Yes")
+        .await?;
+    for n in 0..20 {
+        let says = format!("Number {n}");
+        let word = Some(Word::from(&*says));
+        let shown = scene.shown().await?;
+        let wrote = store.write_to_lead(tap(), &scene.of, word, shown, "base", order());
+        assert!(done(wrote.await?).is_none(), "it waits");
+    }
+    scene.interrupts().await?;
+    scene.is_over(None).await?;
+    let next = scene.goes_on(goes_on()).await?.unwrap().worker;
+    let talk = store.talk_for_lead(&next, 20).await?.unwrap();
+    let says: Vec<_> = talk.lines.iter().map(|line| &*line.says).collect();
+    assert_eq!((says.len(), says[0]), (20, "Number 0"));
+    assert_eq!(says[18..], ["Number 18", WORDS]);
+    // Number 19 waits. Of the two messages before, it knows that they are there.
+    assert_eq!((talk.more, talk.left_out), (1, 2));
+    Ok(())
+}
+
+/// The minute can end while the start itself is written, and then nothing of it stays.
+#[tokio::test]
+async fn a_start_that_takes_longer_than_the_minute_is_none() -> Result<()> {
+    for kind in ALL {
+        let scene = Scene::begin(kind).await?;
+        scene.interrupts().await?;
+        scene.is_over(None).await?;
+        let raw = &scene.desk.raw;
+        for slow in [
+            "CREATE VIEW slow AS WITH RECURSIVE n(i) AS
+                (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<20000000) SELECT max(i) AS i FROM n",
+            "CREATE TRIGGER slow_start AFTER UPDATE OF started ON interrupts
+                BEGIN UPDATE interrupts SET message=message WHERE (SELECT i FROM slow)<0; END",
+        ] {
+            sqlx::query(slow).execute(raw).await?;
+        }
+        let until = tokio::time::Instant::now() + std::time::Duration::from_millis(800);
+        let late = Interrupted { until, ..goes_on() };
+        assert_eq!(scene.goes_on(late).await?, Err(Over::NotConfirmed));
+        assert!(tokio::time::Instant::now() >= until, "it was slow enough");
+        sqlx::query("DROP TRIGGER slow_start").execute(raw).await?;
+        scene
+            .nothing_started(Over::NotConfirmed, "too late")
+            .await?;
+    }
+    Ok(())
+}
+
 /// Its answer would bring the thread back, as while it works.
 #[tokio::test]
 async fn a_thread_that_is_about_to_go_on_is_not_put_away() -> Result<()> {

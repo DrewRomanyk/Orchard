@@ -150,6 +150,8 @@ export class Host {
   #files = new Map<number, Promise<Blob | undefined>>();
   /** Changes on their way, by address. */
   #busy = new Set<string>();
+  /** The IDs of those changes. Whoever finds another one here was let go, see `happened`. */
+  #tries = new Map<string, string>();
   /** Taps whose result is unknown. Repeating one sends the same ID. `sent` is the body as it was. */
   #unsure = new Map<string, { body: string; requestId: string; sent: object }>();
   /** How many changes the owner sent, and up to which of them everything on screen was loaded again. */
@@ -358,6 +360,8 @@ export class Host {
     const unsure = this.#unsure.get(at);
     const requestId = unsure?.body === text ? unsure.requestId : this.#newId();
     this.#busy.add(at);
+    this.#tries.set(at, requestId);
+    const isMine = () => life === this.#life && this.#tries.get(at) === requestId;
     this.#tell();
     const patience = new AbortController();
     const slow = copies || asksOutside(path) || runsKind(path);
@@ -367,30 +371,32 @@ export class Host {
       if (!answer.ok) {
         const refusal = await refusalOf(answer);
         if (life !== this.#life) return { kind: "ignored" };
-        this.#unsure.delete(at);
+        const was = isMine();
+        if (was) this.#unsure.delete(at);
         if (refusal.error === "signed_out") this.#end("itself");
         else void this.#changed();
-        return { kind: "refused", refusal };
+        return was ? { kind: "refused", refusal } : { kind: "ignored" };
       }
       const value = (await answer.json()) as T;
-      if (life !== this.#life) return { kind: "ignored" };
+      if (!isMine()) return { kind: "ignored" };
       this.#unsure.delete(at);
       void this.#changed();
       if (shows !== undefined) this.#entry(shows).loaded = this.#understood(shows, value);
       return { kind: "done", value };
     } catch {
       if (life !== this.#life) return { kind: "ignored" };
-      this.#unsure.set(at, { body: text, requestId, sent: body });
+      const was = isMine();
+      if (was) this.#unsure.set(at, { body: text, requestId, sent: body });
       // It can be GitHub or the copy that took so long, and that says nothing about the Host.
       if (slow && patience.signal.aborted) void this.#changed();
       else {
         this.#changes += 1;
         this.#lost();
       }
-      return { kind: "unknown" };
+      return { kind: was ? "unknown" : "ignored" };
     } finally {
       clearTimeout(timer);
-      if (life === this.#life) this.#busy.delete(at);
+      if (isMine()) this.#letGo(at);
       this.#tell();
     }
   }
@@ -451,6 +457,21 @@ export class Host {
   /** The owner moved on, so the next tap here is a new one. */
   forget(at: string): void {
     if (this.#unsure.delete(at)) this.#tell();
+  }
+
+  /**
+   * What was sent here has arrived, as the page itself shows. The next tap is a new one, also while the answer to that
+   * one is still on its way. Whatever that answer says, it is about nothing any more.
+   */
+  happened(at: string): void {
+    this.#unsure.delete(at);
+    this.#letGo(at);
+    this.#tell();
+  }
+
+  #letGo(at: string): void {
+    this.#busy.delete(at);
+    this.#tries.delete(at);
   }
 
   isBusy(at: string): boolean {
@@ -795,6 +816,7 @@ export class Host {
     this.#key = undefined;
     this.#entries.clear();
     this.#busy.clear();
+    this.#tries.clear();
     this.#unsure.clear();
     this.#renewed = this.#changes;
     life.abort();

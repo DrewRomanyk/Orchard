@@ -720,7 +720,7 @@ impl Store {
         ))
         .bind(&lead.space)
         .bind(&lead.phase)
-        .bind(limit.max(0))
+        .bind((limit - besides).max(0))
         .bind(last)
         .bind(began)
         .bind(first)

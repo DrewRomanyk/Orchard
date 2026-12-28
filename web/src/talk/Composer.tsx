@@ -162,7 +162,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   useEffect(() => {
     if (!arrived) return;
     // The next tap with the same words is a new one.
-    host.forget(to.talk);
+    host.happened(to.talk);
     set(undefined);
     tell(undefined);
     troubles.set(undefined);

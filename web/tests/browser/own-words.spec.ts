@@ -648,6 +648,44 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
   expect(last!.body).toMatchObject({ interrupt: true, generation: (before[0]!.body as { generation: number }).generation + 1 });
 });
 
+for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: words that are seen to have arrived are a tap of the past, also while their answer is on its way`, async ({ page, orchard }) => {
+  await interrupts(page, orchard, who);
+  // The Host did it and told of it, and its answer gets lost much later.
+  let breaks = () => {};
+  const broken = new Promise<void>((done) => { breaks = done; });
+  const at = /\/(messages|notes)$/;
+  let gone: Promise<void> | undefined;
+  await page.route(at, async (route) => {
+    if (route.request().method() !== "POST" || gone) return route.fallback();
+    gone = route.fetch().then(() => broken).then(() => route.abort());
+    await gone;
+  });
+  await send(page).click();
+  await expect(mine(page, "Look at the flag first")).toBeVisible();
+  const before = taps(orchard);
+  expect(before).toHaveLength(1);
+  await page.goto(`${orchard.url}#/`);
+  await expect(page.getByRole("log")).toHaveCount(0);
+  orchard.mock.goesOnIn(IDS[who]);
+  await page.goto(`${orchard.url}#/${PLACES[who].at}`);
+  const box = page.getByRole("textbox", { name: PLACES[who].field });
+  await expect(box).toHaveValue("");
+  const streams = orchard.mock.cursors.length;
+  breaks();
+  await gone;
+  // The page lost Orchard with that answer, and found it again.
+  await expect.poll(() => orchard.mock.cursors.length).toBeGreaterThan(streams);
+  await expect(page.getByText(/not known whether/)).toHaveCount(0);
+  await box.fill("Look at the flag first");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await send(page).click();
+  await expect(mine(page, "Look at the flag first")).toHaveCount(2);
+  const [last, ...more] = taps(orchard).slice(before.length);
+  expect(more).toEqual([]);
+  expect(last!.body.requestId).not.toBe(before[0]!.body.requestId);
+  expect(last!.body).toMatchObject({ interrupt: true, generation: (before[0]!.body as { generation: number }).generation + 1 });
+});
+
 for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: a second try that only learns of the end of the session leaves no interrupt behind`, async ({ page, orchard }) => {
   const box = await interrupts(page, orchard, who);
   await goesNowhere(page);

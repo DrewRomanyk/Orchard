@@ -105,6 +105,27 @@ test("a double tap sends one request", async () => {
   assert.equal(wire.posts()[0]!.headers["x-orchard-page-key"], "token");
 });
 
+test("a tap that is seen to have happened is over, whatever becomes of its answer", async () => {
+  for (const late of ["lost", "refused", "answered"]) {
+    const { wire, host } = await open();
+    wire.held.add("POST /api/act");
+    const first = host.change("/api/act", { a: 1 });
+    host.happened("/api/act");
+    assert.equal(host.isBusy("/api/act"), false);
+    const second = host.change("/api/act", { a: 1 });
+    const [one, two] = wire.posts();
+    assert.notEqual(two!.body!.requestId, one!.body!.requestId);
+    if (late === "lost") one!.drop();
+    if (late === "refused") one!.answer(409, { error: "outdated", message: "Old" });
+    if (late === "answered") one!.answer(200, { n: 2 });
+    assert.deepEqual(await first, { kind: "ignored" }, late);
+    // The second one is still on its way, and nothing of the first one stands for it.
+    assert.deepEqual([host.isBusy("/api/act"), host.isUnsure("/api/act")], [true, false], late);
+    two!.answer(200, { n: 3 });
+    assert.deepEqual(await second, { kind: "done", value: { n: 3 } }, late);
+  }
+});
+
 test("each new tap has its own ID", async () => {
   const { wire, host } = await open();
   await host.change("/api/act", { a: 1 });

@@ -654,8 +654,15 @@ fn a_proof_that_comes_too_late_starts_nothing() {
 /// the same limit, on a plan of the owner.
 #[test]
 fn a_limit_that_it_ran_into_at_the_same_moment_counts() {
-    for ended in [true, false] {
-        eprintln!("ended: {ended}");
+    // What Claude Code says of it before it says how it ended, as in the runner's `claude-usage-limit` sample.
+    let named = [
+        json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "rejected", "resetsAt": 4_102_444_800_i64 } }),
+        json!({ "type": "assistant", "error": "rate_limit", "message": { "content": [{ "type": "text", "text": "You've hit your session limit" }] } }),
+    ];
+    let named = named.map(|line| format!("{line}\n")).concat();
+    for how in ["ended", "hangs", "only named"] {
+        eprintln!("{how}");
+        let ended = how == "ended";
         let hold = std::cell::RefCell::new(None);
         let (story, orchard) = Story::new(|place| {
             let (orchard, one) = Orchard::start_and_hold_at(place, "agent ended");
@@ -665,7 +672,17 @@ fn a_limit_that_it_ran_into_at_the_same_moment_counts() {
         let hold = hold.take().unwrap();
         // The words of its tool are there, and the tool is not gone yet.
         let stays = "leave echo {\"kind\":\"limit\"}\nwait 1\nsay Its plan is used up.\nhang";
-        let ends = if ended { "limit 3600" } else { stays };
+        let lines = story.place.path("limit.jsonl");
+        fs::write(&lines, &named).unwrap();
+        let only_named = format!(
+            "repeat claude {}\nsay Its plan is used up.\nhang",
+            lines.display()
+        );
+        let ends = match how {
+            "ended" => "limit 3600",
+            "hangs" => stays,
+            _ => &only_named,
+        };
         let works = WORKS.replacen("hang", ends, 1);
         story.place.script("implement", &works);
         if ended {
