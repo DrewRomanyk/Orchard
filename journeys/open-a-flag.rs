@@ -99,7 +99,7 @@ fn another_choice_of_phases_leaves_the_flag_alone() {
     host.tap(&path, &chooses(false));
     let open = until_share(&shop, &host, &task, 10);
     assert_eq!(open["id"], first["id"], "it goes on where it was");
-    assert_eq!(shop.moves(), ["10 did"]);
+    assert_eq!(shop.moves(), ["10.0 did"]);
 
     // The owner takes the yes back. A page from before cannot bring it again with another choice.
     let left = taps(&host, &open, "leave");
