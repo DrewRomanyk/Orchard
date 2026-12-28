@@ -42,8 +42,8 @@ test("the settings name an agent as every other page does", async ({ page, orcha
   project.agent = { accountId: "acc-codex", asks };
   Object.assign(project.lead!, { accountId: "acc-codex", asks });
   await orchard.open("projects/prj-orchard/settings");
-  for (const id of ["agent", "lead"]) await expect(page.locator(`#${id}`)).toContainText("GPT-6.2 Sol · medium");
-  await expect(page.locator("#agents").getByText("gpt-6.2-sol")).toHaveCount(0);
+  for (const name of ["Agent for new tasks", "Project Lead"]) await expect(page.getByRole("region", { name: "Agents", exact: true })).toContainText(new RegExp(`${name}.*?GPT-6\\.2 Sol · medium`));
+  await expect(page.getByText("gpt-6.2-sol")).toHaveCount(0);
 });
 
 test("an older answer of the Lead keeps the name of its model", async ({ page, orchard }) => {
@@ -78,7 +78,7 @@ test("the branch comes from a list, and another name can still be typed", async 
   const list = page.getByRole("listbox", { name: "Branches" });
   await expect(list.getByRole("option")).toHaveText(["export/faster", "main", "next"]);
   await audit(page);
-  await field.fill("ex");
+  await field.fill("Exp");
   await expect(list.getByRole("option")).toHaveText(["export/faster"]);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");

@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { cn } from "cn";
 import { dayName, monthName, weekday } from "../ui/words.ts";
 import { ArrowLeft, ArrowRight } from "./icons.tsx";
@@ -31,9 +32,12 @@ export function Calendar({ value, first, last, onChange }: { value: Date; first:
     event.preventDefault();
     const next = midnight(day, days);
     if (!may(next)) return;
-    move(next);
-    show(monthOf(next));
-    requestAnimationFrame(() => box.current?.querySelector<HTMLElement>("[data-day][tabindex='0']")?.focus());
+    // At once, or the next press of a key held down would still come from the day before.
+    flushSync(() => {
+      move(next);
+      show(monthOf(next));
+    });
+    box.current?.querySelector<HTMLElement>("[data-day][tabindex='0']")?.focus();
   };
   const name = monthName(month);
   return (
@@ -49,9 +53,9 @@ export function Calendar({ value, first, last, onChange }: { value: Date; first:
         {weeks.flat().map((day) => (inside(day) ? (
           <button key={day.getTime()} type="button" data-day tabIndex={tab && same(day, tab) ? 0 : -1} disabled={!may(day)} aria-pressed={same(day, value)}
             aria-label={dayName(day)}
-            className={cn("grid min-h-8 cursor-pointer place-items-center rounded-md text-sm hover:bg-hover disabled:cursor-default disabled:text-muted-foreground disabled:opacity-60 disabled:hover:bg-transparent touch:min-h-10", "aria-pressed:bg-primary aria-pressed:font-semibold aria-pressed:text-primary-foreground")}
+            className={cn("grid min-h-8 cursor-pointer place-items-center rounded-md text-sm hover:bg-hover disabled:cursor-default disabled:text-muted-foreground disabled:opacity-60 disabled:hover:bg-transparent touch:min-h-touch", "aria-pressed:bg-primary aria-pressed:font-semibold aria-pressed:text-primary-foreground")}
             onClick={() => { move(day); onChange(day); }} onKeyDown={(event) => press(event, day)}>{day.getDate()}</button>
-        ) : <span key={day.getTime()} className="min-h-8 touch:min-h-10" />))}
+        ) : <span key={day.getTime()} className="min-h-8 touch:min-h-touch" />))}
       </div>
     </div>
   );
