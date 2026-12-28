@@ -89,14 +89,22 @@ function staysAsItWas(page: Page): () => Promise<void> {
   marks(mouse, "down", () => down.add("mouse"));
   marks(mouse, "up", () => down.delete("mouse"));
   return async () => {
-    if (isMarked || down.size > 0 || page.isClosed()) return context.close();
+    if (isMarked || down.size > 0 || page.isClosed()) {
+      played.length = 0;
+      return context.close();
+    }
     await mouse.move(0, 0);
     await (await reset(page)).send("Page.resetNavigationHistory");
   };
 }
 
+/** The tests that the page of this worker has played. One that fails names them, because the cause can be what one of them left. */
+const played: string[] = [];
+
 /** Serves a build, and fails if the page had an error, was refused something or asked elsewhere. */
 async function strictly(page: Page, again: boolean, mock: Mock, dist: string | undefined, use: (url: string) => Promise<void>): Promise<void> {
+  const info = test.info(), before = again ? [...played] : [];
+  played.push(info.titlePath.join(" › "));
   const { url, server } = await serve(mock, dist);
   const leave = again ? staysAsItWas(page) : undefined;
   tapsLikeAPerson(page);
@@ -113,6 +121,8 @@ async function strictly(page: Page, again: boolean, mock: Mock, dist: string | u
   server.closeAllConnections();
   await new Promise((done) => server.close(done));
   await leave?.();
+  if (before.length > 0 && (wrong.length > 0 || info.status !== info.expectedStatus))
+    await info.attach("This page had played before", { body: before.join("\n"), contentType: "text/plain" });
   expect(wrong, "errors, blocked content or requests to elsewhere").toEqual([]);
 }
 
