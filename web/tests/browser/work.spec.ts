@@ -387,7 +387,8 @@ test("an initiative shows its goal and its tasks, and is found from its project,
   await audit(page);
   await main(page).getByRole("link", { name: /Refuse late saves/ }).click();
   await expect(title).toHaveText("Refuse late saves from a stopped worker");
-  await page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Nothing is lost when a worker stops" }).click();
+  if (phone()) await page.getByRole("link", { name: "About this task" }).click();
+  await (phone() ? page : page.getByRole("navigation", { name: "Where you are" })).getByRole("link", { name: "Nothing is lost when a worker stops" }).click();
   await expect(title).toHaveText("Nothing is lost when a worker stops");
   await page.keyboard.press("ControlOrMeta+k");
   await page.getByRole("combobox").fill("nothing is lost");
@@ -598,7 +599,7 @@ test("the owner moves a task between initiatives, but never out of a completed o
   // Another choice meanwhile would be about a button that is still sending.
   await expect(place.getByRole("radio", { name: "No initiative" })).toBeDisabled();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Packs for our team" })).toBeVisible();
+  if (!phone()) await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Packs for our team" })).toBeVisible();
   mock.slow = 0;
   main = await more(page, "Move it to another initiative…");
   await expect(place.getByRole("radio", { name: "Packs for our team" })).toBeChecked();

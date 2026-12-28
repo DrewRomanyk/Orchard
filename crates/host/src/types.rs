@@ -631,6 +631,9 @@ sent! {
         /// The checks that fit to what stands at the top of the folder. Orchard only read that, so
         /// they count from when the owner takes them.
         checks: Vec<CheckCommand>,
+        /// The names of its branches to choose from, without Orchard's own. At most 1000, and none if
+        /// they cannot be told. So one that is missing here can exist all the same.
+        branches: Vec<String>,
         ;
         /// How a result can be tried there, found the same way.
         how_to_try: HowToTry,
@@ -1077,6 +1080,17 @@ sent! {
         about: About,
         /// Only for the owner's: where they want what they ask for.
         initiative: WishedIn,
+        /// Only for the Lead's: which model it was.
+        ran: Ran,
+    }
+
+    /// Which model a run had. Both are absent if nobody knows.
+    struct Ran {
+        ;
+        /// What it was asked for.
+        asks: Asks,
+        /// As in `Run`.
+        models: Vec<Model>,
     }
 
     struct Fate {

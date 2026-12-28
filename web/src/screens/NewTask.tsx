@@ -200,6 +200,8 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
   const last = useSent<NewTask>(at);
   const workflows = packs.flatMap((pack) => pack.workflows);
   const chosen = workflows.find((w) => w.id === (last?.workflow ?? draft.workflow)) ?? (workflows.length === 1 && !last ? workflows[0] : undefined);
+  /** Steps that are other ones now are not what was sent. */
+  const asSent = !last || last.fingerprint === chosen?.fingerprint;
   const template = chosen?.designTemplate ?? "";
   const untouched = withOutcome(template, "", draft.outcome, hintOf(template));
   const design = last?.design ?? draft.design ?? untouched;
@@ -250,7 +252,7 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
       <fieldset className="whole" disabled={change.busy || unsure}>
       {(here ? projects.length > 1 : begun) && (
         <Field label="Project">
-          {(ids) => <ProjectChoice {...ids} projects={projects} value={here ? projects.find((one) => one.id === projectId) : undefined} onChange={move} className="border border-input text-foreground touch:min-h-touch" />}
+          {(ids) => <ProjectChoice {...ids} projects={projects} value={here ? projects.find((one) => one.id === projectId) : undefined} onChange={move} className="justify-between border border-input text-foreground touch:min-h-touch" />}
         </Field>
       )}
       <Field label="Title">
@@ -268,14 +270,15 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
         <legend>Workflow</legend>
         <Choices>
           {packs.flatMap((pack) => pack.workflows.map((flow) => (
-            <Choice key={flow.id} group="workflow" checked={chosen?.id === flow.id} onChoose={() => set({ ...draft, workflow: flow.id })} title={<Inert text={flow.name} />}
-              below={(!last || last.fingerprint === flow.fingerprint) && <PhasesOfFlow flow={flow} />}>
+            <Choice key={flow.id} group="workflow" checked={chosen?.id === flow.id} onChoose={() => set({ ...draft, workflow: flow.id })} title={<Inert text={flow.name} />}>
               <span className="block"><Inert text={flow.description} /></span>
-              {chosen?.id !== flow.id && <span className="block">Phases: <Inert text={phasesInShort(flow)} /></span>}
+              {(chosen?.id !== flow.id || asSent) && <span className="block">Phases: <Inert text={phasesInShort(flow)} /></span>}
               <span className="block">Pack: <Inert text={pack.name} />{pack.from !== "orchard" && ", not Orchard’s own"}</span>
             </Choice>
           )))}
         </Choices>
+        {/* Below all of them, so that none moves away under a finger when another one is chosen. */}
+        {chosen && asSent && <div className="mt-3"><PhasesOfFlow flow={chosen} /></div>}
       </fieldset>
       {(chosen || last || draft.design !== undefined && begun) && (
         <>

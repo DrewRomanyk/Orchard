@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
 import type { HowToTry, NewProject, Project, Repository } from "../api/types.ts";
+import { Suggest } from "../components/suggest.tsx";
 import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { ArrowLeft, ChevronRight, Close, Folder } from "../components/icons.tsx";
@@ -191,7 +192,7 @@ function Found({ value, draft, set, add, taken, unsure }: { value: Repository; d
             {(ids) => <input {...ids} value={name} autoComplete="off" onChange={(e) => set({ ...draft, name: e.target.value })} />}
           </Field>
           <Field label="Branch new work starts from" hint={branch === undefined ? "Orchard cannot tell which branch this folder stands on, so enter one." : <>This folder stands on <code><Inert text={branch} /></code>.</>}>
-            {(ids) => <input {...ids} value={base} spellCheck={false} autoComplete="off" onChange={(e) => set({ ...draft, base: e.target.value })} />}
+            {(ids) => <Suggest {...ids} called="Branches" all={value.branches} value={base} onChange={(base) => set({ ...draft, base })} />}
           </Field>
         </div>
         <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-9">

@@ -1,5 +1,9 @@
 [
   {
+    "branches": [
+      "main",
+      "next"
+    ],
     "checks": [
       {
         "command": [
@@ -14,6 +18,10 @@
   },
   {
     "branch": "next",
+    "branches": [
+      "main",
+      "next"
+    ],
     "checks": [
       {
         "command": [

@@ -51,6 +51,8 @@ const NEWS: i64 = 100;
 const TALK: i64 = 100;
 /// The most lists of new tasks beside those that are open, so that a tap shows what it did.
 const DECIDED: i64 = 3;
+/// The most branches of a repository to choose from.
+const MOST_BRANCHES: usize = 1000;
 
 pub(super) enum Did<T> {
     Now(T),
@@ -1319,12 +1321,15 @@ impl OwnerDesk for Orchard {
                 true => Refusal::new(Problem::NotFound, why.message),
                 false => why,
             })?;
-            Ok::<_, Refusal>((repository_of(&real)?, found::fits(&real)))
+            let found = repository_of(&real)?;
+            let branches = found.branches(MOST_BRANCHES);
+            Ok::<_, Refusal>((found, branches, found::fits(&real)))
         };
-        let (found, (checks, how_to_try)) = blocking(look).await??;
+        let (found, branches, (checks, how_to_try)) = blocking(look).await??;
         Ok(Repository {
             git: found.git.to_string_lossy().into_owned(),
             inside: found.inside,
+            branches,
             branch: found.branch,
             commit: found.commit.map(|commit| commit.as_str().to_owned()),
             checks,

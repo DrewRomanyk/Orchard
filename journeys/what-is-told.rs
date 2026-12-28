@@ -3670,7 +3670,19 @@ hang
     drop(orchard);
     let orchard = Orchard::start(&place);
     assert_eq!(orchard.get(&path), talk);
+    // Its answer still says with what it ran once another run is the newest one.
+    place.sql(
+        "UPDATE runs SET asked_model='big', asked_effort='high';
+        INSERT INTO run_models(space,phase,generation,model,answered)
+        SELECT space,phase,generation,'big-2',1 FROM runs",
+    );
     orchard.tap(&path, &write("Which?", 1, 2));
+    let talk = orchard.get(&path);
+    let ran = json!({
+        "asks": { "model": "big", "effort": "high" },
+        "models": [{ "name": "big-2", "answered": true }],
+    });
+    assert_eq!((&talk[0]["ran"], &talk[1]["ran"]), (&Value::Null, &ran));
     let phase = place
         .rows("SELECT id FROM phases WHERE task IS NULL")
         .remove(0);

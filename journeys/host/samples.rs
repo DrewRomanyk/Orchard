@@ -673,6 +673,10 @@ pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
             initiative_id: s("i-1"),
             name: s("Quiet nights"),
         }),
+        ran: state.is_none().then(|| Ran {
+            asks: Some(asks()),
+            models: run().models,
+        }),
         state,
     }
 }
@@ -1142,6 +1146,7 @@ pub fn repository(branch: Option<&str>) -> Repository {
         commit: branch.map(|_| read_at().commit),
         checks: vec![check_command()],
         how_to_try: branch.map(|_| how_to_try()),
+        branches: vec![s("main"), s("next")],
     }
 }
 

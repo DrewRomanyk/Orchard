@@ -2273,6 +2273,8 @@ export type LeadMessage = {
   about?: About,
   /** Only for the owner's: where they want what they ask for. */
   initiative?: WishedIn,
+  /** Only for the Lead's: which model it was. */
+  ran?: Ran,
 };
 
 /** Who has a result that the owner lets the Lead accept. The owner may decide it in any case. */
@@ -3451,6 +3453,14 @@ export type PutWishAway = {
   wish: string,
 };
 
+/** Which model a run had. Both are absent if nobody knows. */
+export type Ran = {
+  /** What it was asked for. */
+  asks?: Asks,
+  /** As in `Run`. */
+  models?: Array<Model>,
+};
+
 /** A task has its initiative's, and that has its project's, unless it says its own. */
 export type Ranked = {
   level: Priority,
@@ -3571,6 +3581,11 @@ export type Repository = {
    * they count from when the owner takes them.
    */
   checks: Array<CheckCommand>,
+  /**
+   * The names of its branches to choose from, without Orchard's own. At most 1000, and none if
+   * they cannot be told. So one that is missing here can exist all the same.
+   */
+  branches: Array<string>,
   /** How a result can be tried there, found the same way. */
   howToTry?: HowToTry,
   /** The branch the folder stands on. Absent if it stands on none, or if that cannot be told. */
@@ -5447,7 +5462,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LatestStep: { kind: "LogKind" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
   LeadMark: { what: "MarkKind", was: "Agent", now: "Agent" },
-  LeadMessage: { from: "With", marks: "LeadMark", state: "TalkState", fate: "Fate", thread: "WithThread", about: "About", initiative: "WishedIn" },
+  LeadMessage: { from: "With", marks: "LeadMark", state: "TalkState", fate: "Fate", thread: "WithThread", about: "About", initiative: "WishedIn", ran: "Ran" },
   LeadOffer: { with: "With" },
   LeadShown: { asks: "Asks" },
   LeadStatus: ["idle", "working", "stopped"],
@@ -5505,6 +5520,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
   ProposedToTry: { howToTry: "HowToTry" },
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", wish: "WishToSend", instead: "SendingShown" },
+  Ran: { asks: "Asks", models: "Model" },
   Ranked: { level: "Priority", from: "PriorityFrom" },
   Refusal: { error: "Problem" },
   Refused: { what: "FolderKind" },
