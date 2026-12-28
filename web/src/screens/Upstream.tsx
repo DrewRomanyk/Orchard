@@ -35,7 +35,7 @@ export function UpstreamPart({ project }: { project: Project }) {
   // What the owner saved here is nothing that changed while they were reading.
   const [saves, count] = useState(0);
   const { upstream: at } = project;
-  const [draft] = useDraft(keyOf(project));
+  const [draft] = useDraft(upstreamDraft(project.id));
   return (
     <Fold id="upstream" name="On GitHub" called="where it is on GitHub" written={draft !== undefined}
       says={!at ? "Not connected. Orchard looks only at your folder." : <><Inert text={`${at.host}/${at.repository}`} />, branch <Inert text={at.branch} />{at.problemSince && ". It cannot be read now."}</>}>
@@ -44,7 +44,8 @@ export function UpstreamPart({ project }: { project: Project }) {
   );
 }
 
-const keyOf = ({ id }: Project) => `upstream ${id}`;
+export const upstreamDraft = (project: string) => `upstream ${project}`;
+export const opensDraft = (project: string) => `opens ${project}`;
 
 function Connected({ project, at, saved }: { project: Project; at: NonNullable<Project["upstream"]>; saved: () => void }) {
   const change = useChange();
@@ -71,7 +72,7 @@ function Connected({ project, at, saved }: { project: Project; at: NonNullable<P
 const GH = "gh";
 
 function WhoOpens({ project, can, shown, change, set }: { project: Project; can: Kind[]; shown: Shown<UpstreamAt>; change: Change; set: ReturnType<typeof useSet> }) {
-  const key = `opens ${project.id}`;
+  const key = opensDraft(project.id);
   const [chosen, choose] = useDraft<string>(key);
   // The Host takes the only one that can, if the owner chose nobody.
   const now = shown.facts?.opens ?? (can.length === 1 ? can[0]!.id : GH);
@@ -95,7 +96,7 @@ function WhoOpens({ project, can, shown, change, set }: { project: Project; can:
 }
 
 function Connect({ project }: { project: Project }) {
-  const key = keyOf(project);
+  const key = upstreamDraft(project.id);
   const [draft, write] = useDraft<Draft>(key);
   const now = draft ?? { address: "", branch: project.base };
   const change = useChange();

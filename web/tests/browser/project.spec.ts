@@ -5,14 +5,20 @@ import type { Page } from "@playwright/test";
 const FIELD = "Write to the Lead";
 
 const project = (orchard: Orchard) => orchard.mock.project("prj-orchard");
-/** The settings, with everything open that one can change. */
-async function settings(orchard: Orchard, page: Page): Promise<void> {
+type Group = "General" | "Lead" | "Work" | "Connections";
+const groups = (page: Page) => page.getByRole("navigation", { name: /^Settings of / });
+/** One group of the settings, with everything open that one can change. */
+async function settings(orchard: Orchard, page: Page, group: Group = "Work"): Promise<void> {
   await orchard.open("projects/prj-orchard/settings");
+  await toGroup(page, group);
+}
+async function toGroup(page: Page, group: Group): Promise<void> {
+  await groups(page).getByRole("link", { name: new RegExp(`^${group}`) }).click();
+  await expect(page.getByRole("region", { name: group, exact: true })).toBeVisible();
   await unfold(page);
 }
 async function unfold(page: Page): Promise<void> {
   const closed = page.getByRole("main").locator("button[aria-expanded=false]").filter({ hasText: "Change" });
-  await expect(page.getByRole("button", { name: /^(Change|Close) how a result is tried$/ }).or(page.getByLabel("Command that serves the page"))).not.toHaveCount(0);
   while (await closed.count()) await closed.first().click();
 }
 const saving = (page: Page) => page.getByRole("button", { name: "Save the settings" });
@@ -56,7 +62,7 @@ test("a project says which checks nobody has seen run, until they were tried", a
 
 test("the settings name the agent for new work, and the owner chooses another or none", async ({ page, orchard }) => {
   project(orchard).agent = { accountId: "acc-codex", asks: { effort: "low" } };
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   const area = page.getByRole("region", { name: "Agent for new tasks" });
   await expect(area).toContainText("Codex chooses the model · low. Chosen already for all new tasks.");
   await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
@@ -78,13 +84,13 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   await orchard.open("projects/prj-orchard");
   await toSettings(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard");
+  await groups(page).getByRole("link", { name: "Work" }).click();
   await expect(page.getByText("sh -c 'cargo build && cargo test'")).toBeVisible();
   await unfold(page);
   await expect(page.getByLabel("Command of check 2")).toHaveValue("sh -c 'cargo build && cargo test'");
   await expect(saving(page)).toHaveCount(0);
   await audit(page);
 
-  await page.getByLabel("Name", { exact: true }).fill("Orchard two");
   await page.getByLabel("Branch new work starts from").fill("main");
   // Only new checks have something to say about tasks.
   await expect(page.getByText("The new checks count for")).toHaveCount(0);
@@ -105,6 +111,8 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   await page.goto(`${orchard.url}#/settings`);
   await page.goBack();
   await expect(page.getByLabel("Command of check 2")).toHaveValue("dotnet test 'My App'");
+  await toGroup(page, "General");
+  await page.getByLabel("Name", { exact: true }).fill("Orchard two");
   await saving(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard two");
   await expect(saving(page)).toHaveCount(0);
@@ -113,6 +121,86 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
     path: "/api/projects/prj-orchard/settings",
     body: { name: "Orchard two", base: "main", checks: [was[1], { name: "Ports", command: ["dotnet", "test", "My App"], loopback: true }], was: { name: "Orchard", base: "next", checks: was } },
   });
+});
+
+test("the settings show one group at a time, each at its own address, and Back leads to the one before", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/settings");
+  const all: [Group, string, string[]][] = [
+    ["General", "", ["Name", "Icon, color and key", "Folder", "Archive"]],
+    ["Lead", "/lead", ["Project Lead", "Who accepts results"]],
+    ["Work", "/work", ["Agent for new tasks", "Work starts from", "Trying a result", "What workers reported", "Repository checks", "Recovery journey"]],
+    ["Connections", "/connections", ["On GitHub", "Your own tools"]],
+  ];
+  const at = async ([group, address, names]: (typeof all)[number]) => {
+    await expect(page.getByRole("main").getByRole("heading", { level: 3 })).toHaveText(names);
+    expect(page.url()).toBe(`${orchard.url}#/projects/prj-orchard/settings${address}`);
+    await expect(groups(page).locator("[aria-current=page]")).toHaveText(group);
+  };
+  for (const one of all) {
+    await groups(page).getByRole("link", { name: one[0], exact: true }).click();
+    await at(one);
+    await audit(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    for (const link of await groups(page).getByRole("link").all()) await expect(link).toBeInViewport({ ratio: 1 });
+  }
+  for (const one of all.slice(0, -1).reverse()) {
+    await page.goBack();
+    await at(one);
+  }
+  await page.goto(`${orchard.url}#/projects/prj-orchard/settings/constructor`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("There is nothing at this address");
+});
+
+test("what is not saved is marked at its group, and the save says what else it takes along", async ({ page, orchard }) => {
+  await settings(orchard, page, "General");
+  const begun = groups(page).getByRole("link", { name: /not saved yet/ });
+  await expect(begun).toHaveCount(0);
+  await page.getByLabel("Name", { exact: true }).fill("Orchard two");
+  await expect(begun).toHaveText([/^General/]);
+  await expect(page.getByText("This also saves what you changed under")).toHaveCount(0);
+  await toGroup(page, "Work");
+  await expect(page.getByText("This also saves what you changed under General.")).toBeVisible();
+  await page.getByLabel("A line beside the link").fill("Mine");
+  await toGroup(page, "Connections");
+  await page.getByLabel("Repository on GitHub").fill("tide/timer");
+  await groups(page).getByRole("link", { name: "Lead" }).click();
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  await takes(page, /^Nobody/);
+  await expect(begun).toHaveText([/^General/, /^Lead/, /^Work/, /^Connections/]);
+  await audit(page);
+  // What was begun is open again, so nobody has to look for it.
+  await toGroup(page, "General");
+  await groups(page).getByRole("link", { name: /^Lead/ }).click();
+  await expect(page.getByRole("button", { name: "Save without a Lead" })).toBeVisible();
+  await page.getByRole("group", { name: "Save", exact: true }).getByRole("link", { name: "General" }).click();
+  await saving(page).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard two");
+  await expect(begun).toHaveText([/^Lead/, /^Work/, /^Connections/]);
+  // Another one's change is nothing that the owner began.
+  project(orchard).name = "Theirs";
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Theirs");
+  await expect(begun).toHaveCount(3);
+});
+
+test("a project without checks says calmly what counts, and nothing about downloads", async ({ page, orchard }) => {
+  project(orchard).checks = [];
+  await settings(orchard, page);
+  const checks = page.getByRole("region", { name: "Checks", exact: true });
+  await expect(checks).toContainText("None here, so nothing is tested before you accept a result. The checks of your repository count at its pull request, and agents read in AGENTS.md how to verify their work.");
+  await expect(checks).not.toContainText("on every saved commit");
+  await expect(checks.getByText("If a check wants to download something")).toHaveCount(0);
+  await audit(page);
+  await checks.getByRole("button", { name: "Add a check" }).click();
+  await expect(checks.getByText("If a check wants to download something")).toBeVisible();
+});
+
+test("a link about one setting opens its group right there", async ({ page, orchard }) => {
+  project(orchard).checks.push({ name: "Lint", command: ["cargo", "clippy"] });
+  await orchard.open("projects/prj-orchard");
+  await page.getByRole("link", { name: "Try it in the settings" }).click();
+  await expect(page.getByRole("heading", { name: "Checks", exact: true })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Checks", exact: true })).toBeInViewport();
 });
 
 test("several checks are pasted at once, read in their fields and only then saved", async ({ page, orchard }) => {
@@ -232,7 +320,7 @@ test("a long output opens at its end", async ({ page, orchard }) => {
 
 test("the owner's own save is never news, also if they went on writing or the answer was lost", async ({ page, orchard }) => {
   const { mock } = orchard;
-  await settings(orchard, page);
+  await settings(orchard, page, "General");
   const name = page.getByLabel("Name", { exact: true });
   const newer = page.getByRole("group", { name: "Changed since you began" });
   await name.fill("One");
@@ -267,6 +355,7 @@ test("settings that were not saved survive a lost sign-in, and still know what t
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByLabel("Command of check 1")).toHaveValue("just check");
   await page.getByRole("button", { name: "Go on with what I wrote" }).click();
+  await toGroup(page, "General");
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Theirs");
   await saving(page).click();
   await expect(saving(page)).toHaveCount(0);
@@ -289,7 +378,7 @@ test("an old draft never gives a check the network back that was taken away else
 });
 
 test("settings that changed elsewhere are not written over unseen", async ({ page, orchard }) => {
-  await settings(orchard, page);
+  await settings(orchard, page, "General");
   await page.getByLabel("Name", { exact: true }).fill("Mine");
   Object.assign(project(orchard), { name: "Theirs", checks: [{ name: "One", command: ["just", "one thing"] }] });
   orchard.mock.changed([], ["prj-orchard"]);
@@ -365,7 +454,7 @@ More.`, "Lead");
   // If the list changes under the tap, the owner reads it first.
   project(orchard).olderChecks = [{ taskId: "t-logs", title: logs.title, checks: older }];
   mock.changed([], ["prj-orchard"]);
-  await page.goto(`${orchard.url}#/projects/prj-orchard/settings`);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/settings/work`);
   await list.click();
   await page.getByRole("main").getByRole("link", { name: mock.world.projects[0]!.olderChecks![0]!.title }).click();
   const opened = beside(page, "Checks").getByRole("group", { name: "Older checks" });
@@ -430,7 +519,7 @@ test("a refused branch stays as it was typed", async ({ page, orchard }) => {
 });
 
 test("the owner says where the project is on GitHub, and reads why it cannot be read", async ({ page, orchard }) => {
-  await settings(orchard, page);
+  await settings(orchard, page, "Connections");
   const connect = page.getByRole("button", { name: "Read this branch" });
   await expect(connect).toHaveAccessibleDescription("Enter the repository.");
   await page.getByLabel("Repository on GitHub").fill("timer");

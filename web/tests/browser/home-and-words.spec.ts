@@ -41,9 +41,12 @@ test("the settings name an agent as every other page does", async ({ page, orcha
   const asks = { model: "gpt-6.2-sol", effort: "medium" };
   project.agent = { accountId: "acc-codex", asks };
   Object.assign(project.lead!, { accountId: "acc-codex", asks });
-  await orchard.open("projects/prj-orchard/settings");
-  for (const name of ["Agent for new tasks", "Project Lead"]) await expect(page.getByRole("region", { name: "Agents", exact: true })).toContainText(new RegExp(`${name}.*?GPT-6\\.2 Sol · medium`));
-  await expect(page.getByText("gpt-6.2-sol")).toHaveCount(0);
+  await orchard.open();
+  for (const [group, name] of [["work", "Agent for new tasks"], ["lead", "Project Lead"]] as const) {
+    await page.goto(`${orchard.url}#/projects/prj-orchard/settings/${group}`);
+    await expect(page.getByRole("region", { name, exact: true })).toContainText("GPT-6.2 Sol · medium");
+    await expect(page.getByText("gpt-6.2-sol")).toHaveCount(0);
+  }
 });
 
 test("an older answer of the Lead keeps the name of its model", async ({ page, orchard }) => {
@@ -72,7 +75,7 @@ test("choosing a workflow moves none of the others, and shows its phases below t
 });
 
 test("the branch comes from a list, and another name can still be typed", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   const field = page.getByLabel("Branch new work starts from");
   await field.click();
   const list = page.getByRole("listbox", { name: "Branches" });
@@ -103,7 +106,7 @@ test("the branch comes from a list, and another name can still be typed", async 
 test("the list of branches never opens by itself after the owner has left the field", async ({ page, orchard }) => {
   // Two of the names have this in them.
   orchard.mock.world.projects.find(({ id }) => id === "prj-orchard")!.base = "ex";
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   const field = page.getByLabel("Branch new work starts from");
   await field.fill("only-there");
   await page.getByRole("button", { name: "Discard changes" }).click();

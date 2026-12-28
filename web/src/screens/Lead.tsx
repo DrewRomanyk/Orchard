@@ -8,7 +8,7 @@ import { nextAs } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useRead } from "../ui/use.ts";
+import { focusOn, useChange, useHost, useRead } from "../ui/use.ts";
 import { count, modelWord, runWord } from "../ui/words.ts";
 import { standing } from "./acceptDraft.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
@@ -28,10 +28,21 @@ const STATUS: Record<Lead["status"], string> = {
   stopped: "Stopped",
 };
 
+export const leadDraft = (project: string) => `agent lead ${project}`;
+
+/** Who accepts the results of a project, in a few words. */
+export function acceptsWord(accepts: WhoAccepts, lead: Lead | undefined): string {
+  const may = accepts.onlyByTap ? [] : standing(accepts.settings, lead);
+  const flows = may.filter((one) => one.since === "same").length;
+  return flows ? `You, and the Lead where you let it: in ${count(flows, "workflow")}` : may.length ? "You. The Lead only for older tasks." : "You";
+}
+
 /** In the settings of a project. What it did is folded, because its conversation is in the panel. */
 export function LeadArea({ project }: { project: Project }) {
   const accounts = useAccounts().value;
-  const [editing, setEditing] = useState(false);
+  const host = useHost();
+  // What the owner began there stays in sight until it is saved.
+  const [editing, setEditing] = useState(() => host.draft(leadDraft(project.id)) !== undefined);
   const { lead } = project;
   const account = accounts?.find((a) => a.id === lead?.accountId);
   const accepts = useRead(paths.read.accepts(project.id)).value;

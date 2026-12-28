@@ -9,6 +9,7 @@ import { Agent } from "../talk/Agent.tsx";
 import { Composer, Known, markBelow, Note, Tool, useWritten, type IsAbout } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { nextAs } from "../talk/models.ts";
+import { toSettings } from "../ui/groups.ts";
 import { Act, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { go, href, swapPanel } from "../ui/route.ts";
@@ -49,7 +50,7 @@ export function LeadPanel({ id, about }: { id: string; about: Thing | undefined 
                     <>
                       <ListsWait project={id} />
                       {lead ? <Reply project={project} lead={lead} talk={talk} about={about} />
-                        : <p>This project has no Lead. <a className="text-primary" href={href(["projects", id, "settings"])}>Choose one in the project’s settings</a>, and then you can write to it.</p>}
+                        : <p>This project has no Lead. <a className="text-primary" href={toSettings(id, "lead")}>Choose one in the project’s settings</a>, and then you can write to it.</p>}
                     </>
                   } />
                 )}

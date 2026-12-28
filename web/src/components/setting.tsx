@@ -3,9 +3,26 @@ import { Button } from "./button.tsx";
 
 // Settings in a few groups. Each line says what is chosen now, and what one changes less often unfolds below it.
 
-export const Group = ({ id, name, says, children }: { id: string; name: string; says?: ReactNode; children: ReactNode }) => (
+/** The groups of a page that shows one at a time. Each has an address of its own, so they are links. `written` is what the owner began there and has not saved. */
+export const Groups = ({ label, all }: { label: string; all: { name: string; to: string; on: boolean; written: boolean }[] }) => (
+  <nav aria-label={label}>
+    <ul className="flex list-none flex-wrap gap-1">
+      {all.map(({ name, to, on, written }) => (
+        <li key={to}>
+          <a href={to} aria-current={on ? "page" : undefined} title={written ? `${name}: not saved yet` : undefined}
+            className="flex h-8 items-center gap-1.5 rounded-md border border-transparent px-2.5 text-sm font-semibold text-muted-foreground no-underline hover:bg-hover hover:text-foreground aria-[current=page]:border-border aria-[current=page]:bg-accent aria-[current=page]:text-foreground forced-colors:aria-[current=page]:border-[SelectedItem] touch:h-touch">
+            {name}{written && <><span aria-hidden="true" className="size-1.5 rounded-full bg-foreground forced-colors:bg-[CanvasText]" /><span className="sr-only">, not saved yet</span></>}
+          </a>
+        </li>
+      ))}
+    </ul>
+  </nav>
+);
+
+/** `named` says that something above it shows its name already. */
+export const Group = ({ id, name, says, named = false, children }: { id: string; name: string; says?: ReactNode; named?: boolean; children: ReactNode }) => (
   <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-3">
-    <div>
+    <div className={named ? "sr-only" : undefined}>
       <h2 id={id} tabIndex={-1} className="text-lg font-semibold tracking-normal">{name}</h2>
       {says && <p className="text-sm text-muted-foreground">{says}</p>}
     </div>

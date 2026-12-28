@@ -1,5 +1,6 @@
 import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
 import { taskName } from "../ui/identity.ts";
+import { toSettings } from "../ui/groups.ts";
 import { href } from "../ui/route.ts";
 import { byUrgency, isQuiet, type State } from "./state.ts";
 
@@ -114,7 +115,7 @@ export function find(query: string, { projects = [], tasks = [], initiatives, th
   return [
     ...group("Start", best(start, ([one, more]) => rank(one.name, more)).map(([one]) => one)),
     ...group("Projects", best(projects, (project) => rank(project.name, project.identity.key)).map((of) => ({ to: href(["projects", of.id]), name: of.name, of })), 6),
-    ...group("Settings of projects", best(settings, ({ name }) => rank(name, "settings checks branch commands")).map((of) => ({ to: href(["projects", of.id, "settings"]), name: `Settings of ${of.name}`, of })), 6),
+    ...group("Settings of projects", best(settings, ({ name }) => rank(name, "settings checks branch commands")).map((of) => ({ to: toSettings(of.id, rank(of.name, "settings") === undefined ? "work" : "general"), name: `Settings of ${of.name}`, of })), 6),
     ...group("Who accepts results", best(near, ({ name }) => rank(`Who accepts results in ${name}`, "approve decide")).map((of) => ({ to: href(["projects", of.id, "accepts"]), name: `Who accepts results in ${of.name}`, of })), 6),
     ...group("Leads", best(leads, ({ name }) => rank(`The Lead of ${name}`, "write message talk ask")).map((of) => ({ to: href(["projects", of.id], { panel: `lead.${of.id}` }), name: `The Lead of ${of.name}`, of })), 6),
     ...group("Initiatives", best(initiatives?.value ?? [], (one) => rank(one.name, of.get(one.projectId)?.name)).map(({ id, name, projectId }) => {
