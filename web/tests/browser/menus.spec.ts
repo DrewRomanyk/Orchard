@@ -171,29 +171,44 @@ for (const [which, name] of [["first", "Write the first-run guide"], ["last", "S
 
 test("a finger that was down before the list came chooses no row by going up, however long it rests", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
-  let come = () => {};
-  const held = new Promise<void>((done) => (come = done));
   const { mock } = orchard;
   const { handle } = mock;
-  mock.handle = async (req, res) => {
-    if (req.url === "/api/tasks/t-logs/waits") await held;
-    return handle.call(mock, req, res);
+  let come = () => {};
+  /** Opens the list as if the page had just loaded. Nothing comes into it before `come`. */
+  const opens = async () => {
+    const held = new Promise<void>((done) => (come = done));
+    mock.handle = async (req, res) => {
+      if (req.url === "/api/tasks/t-logs/waits") await held;
+      return handle.call(mock, req, res);
+    };
+    const menu = await choices(page, WAIT);
+    await expect(menu).toContainText("Loading the other tasks…");
+    await menu.evaluate((el) => Promise.all(el.getAnimations().map((one) => one.finished)));
+    return menu;
   };
-  const menu = await choices(page, WAIT);
-  const box = (await menu.getByText("Loading the other tasks…").boundingBox())!;
-  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  // Once to see where a row comes in what the menu covers already.
+  let menu = await opens();
+  const first = () => menu.getByRole("option").first();
+  const early = (await menu.boundingBox())!;
+  come();
+  await expect(first()).toBeVisible();
+  const row = (await first().boundingBox())!;
+  const [from, to] = [Math.max(early.y, row.y), Math.min(early.y + early.height, row.y + row.height)];
+  expect(to - from, "a row comes where the menu is").toBeGreaterThan(6);
+  await page.reload();
+  menu = await opens();
+  const at = { x: row.x + row.width / 2, y: (from + to) / 2 };
   const lift = await presses(page, at);
   come();
-  const first = menu.getByRole("option").first();
-  await expect(first).toBeVisible();
+  await expect(first()).toBeVisible();
   await expect(menu.locator("[data-moved]")).toHaveCount(0);
-  expect(await first.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), at), "a row is under the finger").toBe(true);
+  expect(await first().evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), at), "a row is under the finger").toBe(true);
   await lift();
   // A mouse taps only where it went down as well.
   if (phone()) await expect(menu).toContainText("The list had just moved, so nothing was sent.");
   await expect(menu).toBeVisible();
   expect(orchard.sent()).toEqual([]);
-  await first.click();
+  await first().click();
   await expect(menu).toHaveCount(0);
   expect(orchard.sent()).toHaveLength(1);
 });

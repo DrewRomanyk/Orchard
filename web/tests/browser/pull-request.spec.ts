@@ -827,7 +827,7 @@ test("a proposal that becomes a draft has to be read first, also if a key was do
   const part = await look(page, orchard);
   await part.getByRole("button", { name: "Open pull request" }).focus();
   await page.keyboard.down("Space");
-  differs(orchard, { "github.com/tide/timer": { starts: { draft: true } } });
+  mock.wouldSend = { draft: true };
   // The page asks for the proposal again, because an agent will want one later. That is nothing to read yet.
   mock.asks(task, {}, { state: "waits" });
   await expect(part.getByRole("button", { name: "Open draft" })).toBeFocused();
