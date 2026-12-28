@@ -171,6 +171,8 @@ test("words that did not arrive keep what they were about, wherever one takes th
   // From the field below the page they lead to the panel, which shows it.
   await lost();
   await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  // The page says once more that no answer came, and that covers no field.
+  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
   await page.getByRole("button", { name: "Change it" }).click();
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=lead\.prj-orchard\.task\.t-late$/);
   await expect(chip(page)).toHaveText(`About ${LATE}`);
@@ -260,6 +262,7 @@ test("a Lead at work is only refreshed after the owner said yes to stopping it",
   }
   // Whoever goes on writing beside it stays in their field.
   await refresh(page).click();
+  await expect(ask).toBeVisible();
   await field(page).click();
   await expect(ask).toHaveCount(0);
   await expect(field(page)).toBeFocused();

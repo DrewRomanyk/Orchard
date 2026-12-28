@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Lead, LeadMessage, Project, RefreshLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -10,7 +10,6 @@ import { Composer, Known, markBelow, Note, Tool, useWritten, type IsAbout } from
 import { Conversation } from "../talk/Conversation.tsx";
 import { nextAs } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
-import { writesElsewhere } from "../ui/focus.ts";
 import { Act, Wait } from "../ui/parts.tsx";
 import { go, href, swapPanel } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
@@ -98,15 +97,18 @@ const REFRESH = <><Again />Refresh</>;
 /** The Lead begins a fresh conversation. One that is at work is only stopped after the owner said so. */
 function Refresh({ project, lead, talk }: { project: string; lead: Lead; talk: LeadMessage[] }) {
   const [asking, ask] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  // A click beside it gives the focus to the box of the page, after the button had it back. A field that got it keeps it.
+  const took = () => { const now = document.activeElement; if (now?.id === "main" || now?.contains(button.current)) button.current?.focus({ preventScroll: true }); };
   const last = talk.at(-1);
   const off = !last ? "Nothing was said yet." : last.marks.some(({ what }) => what === "refreshed") && "Nothing was said since the last time.";
   // Once open it stays, so that whoever reads it sees that the Lead ended meanwhile.
   if (lead.status !== "working" && !asking) return <Begin {...{ project, lead, talk }} off={off} />;
   return (
-    <Popover open={asking} onOpenChange={ask}>
-      <PopoverTrigger render={<Button variant="outline" size="sm" className="touch:min-h-touch" focusableWhenDisabled disabled={!last} title={last ? TITLE : "Nothing was said yet."} />}>{REFRESH}</PopoverTrigger>
-      <PopoverContent align="end" aria-label={STOPS} finalFocus={() => !writesElsewhere()} className="grid w-[calc(100vw-1rem)] gap-3 p-4 text-sm sm:w-96">
-        <h2>{STOPS}</h2>
+    <Popover open={asking} onOpenChange={ask} onOpenChangeComplete={(open) => void (open || took())}>
+      <PopoverTrigger ref={button} render={<Button variant="outline" size="sm" className="touch:min-h-touch" focusableWhenDisabled disabled={!last} title={last ? TITLE : "Nothing was said yet."} />}>{REFRESH}</PopoverTrigger>
+      <PopoverContent align="end" aria-label={STOPS} className="grid w-[calc(100vw-1rem)] gap-3 p-4 text-sm sm:w-96">
+        <h2 className="text-base font-semibold">{STOPS}</h2>
         <p>The Lead is at work. Refreshing stops it now. Questions that it was looking at come to you. A message of yours without an answer stays, and goes to the Lead with your next tap on Send.</p>
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="outline" className="touch:min-h-touch" onClick={() => ask(false)}>Keep it at work</Button>
