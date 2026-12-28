@@ -111,6 +111,7 @@ function gitHub(path) {
   }
   else if (group === "api") {
     const [, sha, kind] = /(\w{40})\/?(\w*)/.exec(what);
+    for (const [at, one] of now.statuses.toReversed().entries()) one.updated_at ??= new Date(Date.UTC(2026, 0, 1, 0, 0, at)).toISOString();
     if (kind === "statuses") answer(now.statuses.filter(one => one.sha === sha));
     else if (what.includes("/statuses/")) now.statuses.unshift({ sha, ...fields });
     else if (kind === "status") answer({ statuses: now.statuses.filter(one => one.sha === sha) });
@@ -129,6 +130,8 @@ function gitHub(path) {
     now.text = fs.readFileSync(0, "utf8");
     answer("https://example.test/pull");
   }
+  // The oldest is the last. GitHub gives each the time at which it came.
+  for (const [at, one] of now.statuses.toReversed().entries()) one.updated_at ??= new Date(Date.UTC(2026, 0, 1, 0, 0, at)).toISOString();
   fs.writeFileSync(path, JSON.stringify(now));
 }
 
@@ -249,6 +252,15 @@ const passedOn = (name, sha, runs = RUNS[name], given = {}) => change((now) => {
   now.comments.push({ sha, body: `Said\n\n<!-- result ${JSON.stringify(result)} -->` });
   now.statuses.unshift({ sha, context: `join/${name}: ${runs}`, state: "success", description: "5 passed", target_url: `https://example.test/#commitcomment-${now.comments.length - 1}` });
 });
+/** What each half of a whole check with four steps says. */
+const HALVES = {
+  "all but the pages": sha => ({ passed: { [sha]: ["Rust: the tests", "Contracts"] }, elsewhere: ["Web", "Web: the real Host"] }),
+  "the pages": sha => ({ passed: { [sha]: ["Web", "Web: the real Host"] }, elsewhere: ["Rust: the tests", "Contracts"] }),
+};
+const [REST, PAGES] = Object.keys(HALVES);
+const halfOn = (sha, runs, given = {}) => passedOn("Linux", sha, runs, { ...HALVES[runs](sha), ...given });
+/** GitHub gives each status the time at which it came. */
+const says = (sha, context, state) => change(now => now.statuses.unshift({ ...now.statuses.find(one => one.sha === sha && one.context === context), state, updated_at: undefined }));
 const isMerged = () => hub().pulls.find(one => one.number === 9).state === "MERGED";
 
 test("status says what stands on what and what conflicts", () => {
@@ -507,6 +519,107 @@ test("merge needs a passed result of both computers", () => {
   passedOn("Linux", sha);
   assert.match(works("merge", "9"), /#9 is merged/);
   assert(isMerged());
+});
+
+test("merge takes two halves of the whole from two computers, and names what each says", () => {
+  const sha = train();
+  passedOn("Mac", sha);
+  halfOn(sha, REST);
+  refuses(/Linux has no result of the pages for .*only both halves/, "merge", "9");
+  halfOn(sha, PAGES);
+  assert.deepEqual(JSON.parse(works("halves", sha)), { state: "success", says: "all but the pages: 5 passed. the pages: 5 passed" });
+  assert.match(works("merge", "9"), /Linux, the whole: all but the pages: 5 passed\. the pages: 5 passed/);
+  assert(isMerged());
+});
+
+test("merge takes no half for the whole, and none that is lost, of another commit or red", () => {
+  const first = train();
+  halfOn(first, PAGES);
+  const sha = repair(), [rest, pages] = [REST, PAGES].map(runs => `join/Linux: ${runs}`);
+  passedOn("Mac", sha);
+  halfOn(sha, REST);
+  // The other half passed, but on the commit before.
+  refuses(/Linux has no result of the pages/, "merge", "9");
+  halfOn(sha, PAGES);
+  change(now => now.statuses[0].target_url = now.statuses.find(one => one.sha === first && one.context === pages).target_url);
+  refuses(/The two halves are not the whole/, "merge", "9");
+  halfOn(sha, PAGES);
+  for (const [context, state, why] of [[pages, "pending", /has no result of the pages/], [pages, "error", /did not pass the pages/], [rest, "failure", /did not pass all but the pages/]]) {
+    const before = hub().statuses;
+    says(sha, context, state);
+    refuses(why, "merge", "9");
+    assert.equal(JSON.parse(works("halves", sha)).state, state);
+    change(now => now.statuses = before);
+  }
+  // A half that calls itself the whole.
+  change(now => now.statuses = now.statuses.filter(one => !one.context.startsWith("join/Linux")));
+  passedOn("Linux", sha, RUNS.Linux, HALVES[REST](sha));
+  refuses(/Linux does not say of every step/, "merge", "9");
+  assert(!isMerged());
+});
+
+test("merge takes no two halves without a step that either of them knows", () => {
+  const sha = train();
+  passedOn("Mac", sha);
+  for (const [runs, given] of [
+    [PAGES, { passed: { [sha]: ["Web"] } }],
+    // Only one of the two knows the step that is in neither.
+    [PAGES, { elsewhere: ["Rust: the tests", "Contracts", "Rust: a new one"] }],
+    [REST, { notRun: ["Rust: lint"] }], [REST, { failed: { "Rust: lint": [] } }], [REST, { elsewhere: undefined }], [PAGES, { commit: "0".repeat(40) }],
+  ]) {
+    for (const one of [REST, PAGES]) halfOn(sha, one, one === runs ? given : {});
+    refuses(/The two halves are not the whole/, "merge", "9");
+    assert.equal(JSON.parse(works("halves", sha)).state, "failure");
+  }
+  halfOn(sha, PAGES, { passed: { [sha]: ["Web"] } });
+  halfOn(sha, REST);
+  refuses(/In neither half: Web: the real Host/, "merge", "9");
+  assert(!isMerged());
+});
+
+test("of a whole and two halves the later one counts, and a half from before the whole is none", () => {
+  const sha = train(), whole = `join/Linux: ${RUNS.Linux}`;
+  passedOn("Mac", sha);
+  halfOn(sha, PAGES);
+  passedOn("Linux", sha);
+  says(sha, whole, "failure");
+  refuses(/Linux did not pass the whole/, "merge", "9");
+  // Otherwise the old pages would hide what failed after them.
+  halfOn(sha, REST);
+  refuses(/has no result of the pages/, "merge", "9");
+  passedOn("Linux", sha);
+  says(sha, `join/Linux: ${PAGES}`, "failure");
+  refuses(/did not pass the pages|has no result of all but the pages/, "merge", "9");
+  passedOn("Linux", sha);
+  assert.match(works("merge", "9"), /Linux, the whole: 5 passed/);
+});
+
+test("a check runs one half, goes on from what both said, and says that it runs", { skip: here === "Mac" && "Only Linux shares the whole" }, () => {
+  const first = train();
+  halfOn(first, REST);
+  halfOn(first, PAGES, { passed: { [first]: ["Web"] }, failed: { "Web: the real Host": [] } });
+  says(first, `join/Linux: ${PAGES}`, "failure");
+  const sha = repair(), report = PASSED.replace(RUNS.Linux, PAGES), its = PUTS_DOWN({ what: PAGES, passed: { [first]: ["Web"], HERE: ["Web: the real Host"] }, elsewhere: ["Rust: the tests", "Contracts"] });
+  checkSays(report, 0, `cp "${join(root, "hub.json")}" "${join(root, "meanwhile.json")}"
+${its}`);
+  works("check", "one", "--half", "pages");
+  assert.match(readFileSync(join(root, "asked"), "utf8"), /--browser --joint --half pages .*--after/);
+  const before = JSON.parse(logOf(sha, ".before.json"));
+  assert.deepEqual([before.passed[first].toSorted(), Object.keys(before.failed)], [["Contracts", "Rust: the tests", "Web"], ["Web: the real Host"]]);
+  const during = JSON.parse(readFileSync(join(root, "meanwhile.json"), "utf8")).statuses[0], now = hub().statuses[0];
+  assert.deepEqual([during.context, during.state, now.context, now.state], [`join/Linux: ${PAGES}`, "pending", `join/Linux: ${PAGES}`, "success"]);
+  assert.match(hub().comments.at(-1).body, /^\*\*Linux, the pages, at \w{7}: passed\.\*\*/);
+  // The same again: what it said before stays readable while it runs, and no longer counts.
+  checkSays(report, 0, `cp "${join(root, "hub.json")}" "${join(root, "meanwhile.json")}"
+${its}`);
+  works("check", "one", "--half", "pages");
+  assert.deepEqual([JSON.parse(readFileSync(join(root, "meanwhile.json"), "utf8")).statuses[0]].map(({ state, target_url }) => [state, target_url]), [["pending", now.target_url]]);
+  works("open", "one");
+  assert.match(hub().text, /\*\*Linux, all but the pages:\*\* no result[^]*\*\*Linux, the pages, at/);
+  // What ran as something else is no half.
+  checkSays(PASSED, 0, its);
+  assert.equal(run("check", "one", "--half", "pages").code, 1);
+  for (const wrong of [["--half"], ["--half", "whole"], ["--half", "constructor"]]) refuses(/--half rest or --half pages/, "check", "one", ...wrong);
 });
 
 test("merge takes no part of a computer for another one", () => {

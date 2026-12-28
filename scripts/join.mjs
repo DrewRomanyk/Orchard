@@ -4,6 +4,9 @@
 //   node scripts/join.mjs make <name> <number…>      joins them in this order, as the branch train/<name>
 //   node scripts/join.mjs check <name> [--whole]     tests it on this computer and writes down the result.
 //                                                    GitHub starts this on Linux by itself, with --here for its own copy
+//   node scripts/join.mjs check <name> --half rest   the same without the pages, and --half pages only them, for two computers
+//                                                    with Linux. Both halves of one commit count like the whole
+//   node scripts/join.mjs halves <commit>            what they say together
 //   node scripts/join.mjs open <name> [more text]    opens its pull request, or writes its text anew
 //   node scripts/join.mjs merge <number>             merges it, if both computers passed their part of exactly this commit
 //                                                    and next is not really red, unless --repairs "<how>" says what this does about it
@@ -29,7 +32,7 @@ import { fileURLToPath } from "node:url";
 import { keyOf, passedWith } from "./chance.mjs";
 import { CHANCE, openBefore, openOnes, overdue, putDown, readIssues } from "./chance-issues.mjs";
 import { NO_RESULT, REPLACED } from "./lane.mjs";
-import { hasRepeated, HIDDEN, hidden, last, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, read, whyFailed } from "./what-ran.mjs";
+import { HALVES as BOTH, hasRepeated, HIDDEN, hidden, last, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, read, whyFailed } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cache = join(homedir(), ".cache/orchard");
@@ -40,6 +43,8 @@ const COMPUTERS = {
   linux: { name: "Linux", runs: "the whole", flags: "--browser --joint" },
 };
 const computer = COMPUTERS[process.platform];
+/** Two computers with Linux can share the whole. Each writes down its half like a computer of its own, and `whole` puts them together. */
+const HALVES = Object.fromEntries(Object.entries(BOTH).map(([half, runs]) => [half, { name: "Linux", runs, flags: `--browser --joint --half ${half}` }]));
 const statusOf = ({ name, runs }) => `join/${name}: ${runs}`;
 const begins = ({ name, runs }, commit) => `**${name}, ${runs}, at ${short(commit)}: `;
 const short = (sha) => sha.slice(0, 7);
@@ -228,8 +233,8 @@ const fitting = (result) => JSON.stringify(result).length < 30_000 ? result
   : { ...result, failed: Object.fromEntries(Object.keys(result.failed).map(name => [name, []])), again: result.again?.map(one => ({ ...one, said: one.first })) };
 
 /** What the present status of a computer on a commit says, with the result in the comment or the check that it names. */
-function resultOn(commit, computer) {
-  const { statuses } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/status?per_page=100`)));
+const nowOn = commit => JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/status?per_page=100`))).statuses;
+function resultOn(commit, computer, statuses = nowOn(commit)) {
   const status = statuses.find(one => one.context === statusOf(computer));
   const [, comment, check] = /(?:#commitcomment-(\d+)|\/runs\/(\d+))$/.exec(status?.target_url ?? "") ?? [];
   if (!comment && !check) return { status };
@@ -237,11 +242,35 @@ function resultOn(commit, computer) {
   const body = (comment ? its.body : its.output?.text) ?? "", said = body.replace(HIDDEN(), "");
   try {
     const result = JSON.parse(HIDDEN().exec(body)[1]);
-    const isWhole = result.commit === commit && result.what === computer.runs && [result.passed, result.failed, result.notRun].every(Boolean);
+    const isWhole = result.commit === commit && result.what === computer.runs && [result.passed, result.failed, result.notRun, ...(Object.values(HALVES).includes(computer) ? [result.elsewhere] : [])].every(Boolean);
     return { status, said, result: isWhole ? result : undefined };
   } catch {
     return { status, said };
   }
+}
+
+/**
+ * What a computer says of a commit. For the whole that is what one computer or two halves say, whichever came last. Of two
+ * halves `state` is only a success if both passed and together name every step that either of them knows.
+ */
+function saidOf(commit, computer) {
+  const statuses = nowOn(commit), one = resultOn(commit, computer, statuses);
+  if (computer !== COMPUTERS.linux) return one;
+  // A half from before the whole counts as none. Otherwise it could hide that the whole failed after it.
+  const isNew = ({ status }) => status && !(one.status && status.updated_at <= one.status.updated_at);
+  const halves = Object.values(HALVES).map(its => ({ runs: its.runs, ...[resultOn(commit, its, statuses)].find(isNew) }));
+  if (!halves.some(one => one.status)) return one;
+  const results = halves.map(one => one.result).filter(Boolean), all = what => results.flatMap(what);
+  const passed = {};
+  for (const [at, names] of all(one => Object.entries(one.passed))) passed[at] = [...new Set([...passed[at] ?? [], ...names])];
+  const failed = Object.assign({}, ...all(one => one.failed)), notRun = all(one => one.notRun), known = new Set([...Object.values(passed).flat(), ...Object.keys(failed), ...notRun]);
+  // What each leaves to the other has to be there. A step that is in neither half would be missing without a word.
+  const lost = [...new Set(all(one => one.elsewhere))].filter(name => !known.has(name));
+  const result = results.length === 0 ? undefined : { commit, what: computer.runs, passed, failed, notRun: [...notRun, ...lost], elsewhere: [], seen: all(one => one.seen ?? []), again: all(one => one.again ?? []) };
+  const states = halves.map(one => one.status?.state), isWhole = results.length === halves.length && lost.length === 0 && isComplete(result);
+  const state = states.includes("failure") ? "failure" : states.includes("error") ? "error" : !states.every(one => one === "success") ? "pending" : isWhole ? "success" : "failure";
+  const says = halves.map(({ runs, status }) => `${runs}: ${status?.description ?? "no result yet"}`).join(". ");
+  return { status: { state, description: lost.length > 0 && states.every(one => one === "success") ? `In neither half: ${inShort(lost)}` : says }, result, halves };
 }
 
 /**
@@ -250,7 +279,7 @@ function resultOn(commit, computer) {
  */
 function unproven({ commit, passed }, computer) {
   return Object.entries(passed).filter(([at]) => at !== commit).flatMap(([at, names]) => {
-    const ran = isBefore(at, commit) ? resultOn(at, computer).result?.passed[at] ?? [] : [];
+    const ran = isBefore(at, commit) ? saidOf(at, computer).result?.passed[at] ?? [] : [];
     return names.filter(name => !ran.includes(name)).map(name => ({ at, name }));
   });
 }
@@ -267,7 +296,7 @@ function isBefore(one, other) {
 /** The result of a computer on the nearest commit of the branch, which can be this one. */
 function lastResult(commit, computer) {
   for (const at of git("rev-list", "--first-parent", `origin/next..${commit}`).split("\n").filter(Boolean)) {
-    const { result } = resultOn(at, computer);
+    const { result } = saidOf(at, computer);
     if (!result) continue;
     for (const { at, name } of unproven(result, computer)) result.passed[at] = result.passed[at].filter(one => one !== name);
     return result;
@@ -303,9 +332,11 @@ function repeatedIn(commit) {
 /** No step of a check ends with this. */
 const CHANGED = 78;
 
-async function check(name, ...flags) {
-  const branch = branchOf(name);
-  if (flags.some(one => !["--whole", "--here"].includes(one))) refuse("After the name, check only takes --whole and --here.");
+async function check(name, ...given) {
+  const branch = branchOf(name), half = given.includes("--half") ? given[given.indexOf("--half") + 1] : undefined, flags = given.filter((one, at) => one !== "--half" && given[at - 1] !== "--half");
+  if (flags.some(one => !["--whole", "--here"].includes(one)) || given.includes("--half") && !Object.hasOwn(HALVES, half ?? "")) refuse("After the name, check only takes --whole, --here and --half rest or --half pages.");
+  if (half && process.platform !== "linux") refuse("Only computers with Linux share the whole.");
+  const computer = half ? HALVES[half] : COMPUTERS[process.platform];
   /** In the copy that this file belongs to, which github/checks.mjs keeps for that. Its logs stay there too. */
   const isHere = flags.includes("--here");
   if (!computer) refuse("The two results that a merge needs are from a Mac and from Linux.");
@@ -320,7 +351,7 @@ async function check(name, ...flags) {
   // Of this run alone, because another check of the same commit can begin while this one still reads its own.
   const log = join(logs, `${name}-${short(commit)}-${process.pid}.log`), written = `${log}.json`, before = `${log}.before.json`, known = `${log}.known.json`, repeated = `${log}.repeated.json`, end = `${log}.end`;
   console.log(`${branch} is at ${short(commit)}. The log: ${log}`);
-  const latest = lastResult(commit, computer), earlier = flags.includes("--whole") ? undefined : latest;
+  const latest = lastResult(commit, half ? COMPUTERS.linux : computer), earlier = flags.includes("--whole") ? undefined : latest;
   /** All that failed in the checks of this joint change before. A test may do that by chance once, however often somebody checks. */
   const seen = failedIn(latest).map(one => ({ ...one, said: one.first })).slice(-50);
   writeFileSync(repeated, JSON.stringify(repeatedIn(commit)));
@@ -337,6 +368,11 @@ async function check(name, ...flags) {
     console.log(`Goes on from the result of ${short(earlier.commit)}: only what failed there, and what can differ since. With --whole everything runs.`);
   }
   if (branches()[branch] !== commit) refuse(`${branch} moved on from ${short(commit)} meanwhile. Check it again.`, isHere ? NO_RESULT : 1);
+  // What this half said before no longer counts, but it still names what failed there, for whoever reads it meanwhile.
+  if (half) {
+    const { status } = resultOn(commit, computer);
+    again(() => gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "-f", `context=${statusOf(computer)}`, "-f", "state=pending", "-f", "description=It runs, or waits in the lane", ...(status?.target_url ? ["-f", `target_url=${status.target_url}`] : [])));
+  }
   // All of it in its turn, because before and after that another check of this branch can use the folder.
   const code = await locked(folder, log, `[ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && `
     + "mise exec -- pnpm --dir web install --frozen-lockfile && "
@@ -355,7 +391,7 @@ async function check(name, ...flags) {
   const { steps, ran, passed, failed, once, skipped, leftOut, verdict } = read(said);
   const result = existsSync(written) ? { ...JSON.parse(readFileSync(written, "utf8")), seen } : undefined;
   const chance = result?.again?.filter(one => one.is === "chance") ?? [];
-  const isCovered = result?.commit === commit && result.what === computer.runs && isComplete(result) && unproven(result, computer).length === 0;
+  const isCovered = result?.commit === commit && result.what === computer.runs && isComplete(result) && unproven(result, half ? COMPUTERS.linux : computer).length === 0;
   const good = code === 0 && passed > 0 && failed === 0 && ran === computer.runs && isCovered && (once === 0 || chance.length > 0);
   const gone = seen.filter(one => !result?.again?.some(now => keyOf(now) === keyOf(one)));
   const how = !good ? "FAILED" : chance.length > 0 ? passedWith(chance) : "passed";
@@ -399,8 +435,8 @@ function putAsCheck(computer, commit, good, numbers, body) {
   return `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/runs/${id}`;
 }
 
-const isComplete = ({ passed, failed, notRun }) =>
-  Object.values(passed).flat().length > 0 && Object.keys(failed).length + notRun.length === 0;
+const isComplete = ({ what, passed, failed, notRun, elsewhere = [] }) =>
+  Object.values(passed).flat().length > 0 && Object.keys(failed).length + notRun.length + (Object.values(BOTH).includes(what) ? 0 : elsewhere.length) === 0;
 
 /** GitHub does not always answer. Only for what may happen twice. */
 function again(what, more = 2) {
@@ -423,7 +459,8 @@ function open(name, ...more) {
     ...alongWith(commit, parts.map(([, number]) => Number(number)), openPulls()).map(one => `${one} (came along with another)`),
   ];
   const said = JSON.parse(gh("api", `repos/{owner}/{repo}/commits/${commit}/comments?per_page=100`)).map(one => one.body.replace(HIDDEN(), ""));
-  const results = Object.values(COMPUTERS).flatMap((one) => {
+  const linux = saidOf(commit, COMPUTERS.linux).halves ? Object.values(HALVES) : [COMPUTERS.linux];
+  const results = [COMPUTERS.darwin, ...linux].flatMap((one) => {
     const own = said.filter(text => text.startsWith(begins(one, commit)));
     // Where GitHub started it, no comment has it. It is the last word, so it stands last.
     const { said: put } = resultOn(commit, one);
@@ -443,6 +480,13 @@ function open(name, ...more) {
   console.log(there?.url ?? ask("gh", ["pr", "create", "--base", "next", "--head", branch, "--title", title, "--body-file", "-"], given));
 }
 
+/** What the halves of a commit say together, for github/checks.mjs. */
+function halves(commit) {
+  if (!/^[0-9a-f]{40}$/.test(commit ?? "")) refuse("Name the whole ID of a commit.");
+  const { status } = saidOf(commit, COMPUTERS.linux);
+  console.log(JSON.stringify({ state: status?.state ?? "pending", says: status?.description ?? "" }));
+}
+
 /**
  * Whether `next` is really broken, by the last commit of it with a result. A joint commit that the whole passed on is
  * good before GitHub has looked at it once more, if `next` is exactly that.
@@ -453,7 +497,7 @@ function redNext() {
     if (status?.state === "failure") return status.description.startsWith(ONLY_BY_CHANCE) ? undefined : { at, says: status.description };
     if (status) return undefined;
     const [, joint] = git("rev-parse", `${at}^@`).split("\n");
-    if (joint && git("rev-parse", `${joint}^{tree}`) === git("rev-parse", `${at}^{tree}`) && resultOn(joint, COMPUTERS.linux).status?.state === "success") return undefined;
+    if (joint && git("rev-parse", `${joint}^{tree}`) === git("rev-parse", `${at}^{tree}`) && saidOf(joint, COMPUTERS.linux).status?.state === "success") return undefined;
   }
   console.log("Nobody knows whether next is red: none of its last 30 commits has a result.");
 }
@@ -473,7 +517,10 @@ function merge(number, flag, how) {
   const failures = [], once = new Map();
   for (const computer of Object.values(COMPUTERS)) {
     const { name, runs } = computer;
-    const { status, result } = resultOn(headRefOid, computer);
+    const { status, result, halves } = saidOf(headRefOid, computer);
+    const missing = halves?.find(one => one.status?.state !== "success");
+    if (missing) refuse(`${name} ${missing.status && missing.status.state !== "pending" ? "did not pass" : "has no result of"} ${missing.runs} for ${short(headRefOid)}, and only both halves are the whole.`);
+    if (halves && status.state !== "success") refuse(`The two halves are not the whole for ${short(headRefOid)}. ${status.description}. Check it again.`);
     if (status?.state !== "success") refuse(`${name} ${status ? "did not pass" : "has no result of"} ${runs} for ${short(headRefOid)}.`);
     if (!result || !isComplete(result)) refuse(`${name} does not say of every step of ${runs} that it passed for ${short(headRefOid)}. Check it again.`);
     const [first] = unproven(result, computer);
@@ -522,7 +569,7 @@ function chance(given) {
   if (!/^[0-9a-f]{40}$/.test(commit ?? "")) refuse("Name the whole ID of a commit, or next.");
   const { check_runs } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/check-runs?check_name=${encodeURIComponent(CHANCE)}&per_page=100`)));
   const others = check_runs.flatMap(({ output }) => JSON.parse(HIDDEN("again").exec(output?.text ?? "")?.[1] ?? "[]"));
-  const failures = [...Object.values(COMPUTERS).flatMap(one => byChance(resultOn(commit, one).result?.again ?? [])), ...others];
+  const failures = [...Object.values(COMPUTERS).flatMap(one => byChance(saidOf(commit, one).result?.again ?? [])), ...others];
   const issues = readIssues(gh);
   for (const { key, url } of putDown(gh, issues, failures)) console.log(`${key}: ${url}`);
   if (failures.length === 0) console.log(`No test failed by chance at ${short(commit)}.`);
@@ -531,7 +578,7 @@ function chance(given) {
 }
 
 const [what, ...given] = process.argv.slice(2);
-const command = new Map(Object.entries({ status, make, check, open, merge, chance })).get(what);
+const command = new Map(Object.entries({ status, make, check, halves, open, merge, chance })).get(what);
 try {
   if (!command) refuse("Usage: node scripts/join.mjs status | make <name> <number…> | check <name> [--whole] | open <name> [more text] | merge <number> [--repairs "<how>"] | chance <commit or next>");
   await command(...given);
