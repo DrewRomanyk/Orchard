@@ -2729,6 +2729,17 @@ async fn the_owner_may_answer_what_the_worker_asked_in_its_own_words() -> Result
         assert_eq!((receipt.version, receipt.wording), (2, 1));
         let again = team.two.answer_now(named("own"), own, None);
         assert_eq!(again.await?, Tapped::Repeat(id.clone()));
+        // What stands there from before an update has to read the same, or a repeat of that tap is none.
+        let what: String = sqlx::query_scalar("SELECT what FROM commands WHERE request='own'")
+            .fetch_one(&team.raw)
+            .await?;
+        let response = own
+            .response
+            .map_or("null".into(), |one| format!("\"{one}\""));
+        let before = format!(
+            r#"[["answer","{id}",2],[1,{response},"As it was"],{{"generation":1,"working":false,"outdates":null}}]"#
+        );
+        assert_eq!(what, before);
         let newest = Choice { wording: 2, ..own };
         let newest = team.two.answer_now(named("own"), newest, None);
         assert_eq!(newest.await?, refused(Refusal::Conflict), "another wording");
