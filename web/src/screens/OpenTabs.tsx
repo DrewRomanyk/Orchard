@@ -12,10 +12,9 @@ import { sharing, tabWith, threadName } from "../ui/phases.ts";
 import { closeInto, closePanel, hasLeft, leavesWithStep, passBy, toTab, type Place } from "../ui/route.ts";
 import { tabsAt, useTabs } from "../ui/settings.ts";
 import { neighbour, numberOf, readOf, scopeOf, tabOf, withTab } from "../ui/tabs.ts";
-import { useReads } from "../ui/use.ts";
+import { useRead, useReads } from "../ui/use.ts";
 import { checkWord, isRunning } from "../ui/words.ts";
 import { KindIcon } from "./Artifact.tsx";
-import { useAccounts } from "./Limit.tsx";
 import { DOES } from "./OnTask.tsx";
 import { checksFor, CheckSign } from "./Shown.tsx";
 
@@ -35,7 +34,9 @@ export function useOpenTabs({ path }: Place, link: string | undefined, known: (a
   const tasks = useReads(ids.map(paths.read.task));
   const taskOf = (id: string) => tasks[ids.indexOf(id)]?.value;
   const keyOf = (at: string) => tabWith(at, taskOf);
-  const [work, accounts] = [useWork(), useAccounts().value];
+  const work = useWork();
+  // Only for the logos in the tabs, so a page without them does not ask for it.
+  const accounts = useRead(link === undefined ? undefined : paths.read.accounts).value;
   useLayoutEffect(() => {
     const closed = hasLeft();
     const rest = open.filter((at) => !closed.includes(tabOf(at)));
