@@ -1120,6 +1120,10 @@ CREATE TABLE IF NOT EXISTS result_offers (
 -- itself, and any other from the owner's hand. `lead_by_owner` means that the owner asked the
 -- Lead, also about one that it had already. `owner_because` says in plain words why the Lead is not answering it. `closed_by` is the
 -- approval that closed it. Without one, earlier work was reopened.
+--
+-- Asking ends the run, so a worker asks once, and everything that it asked then has its `generation`.
+-- `place` is the order in which it asked. Each question is answered for itself, and the phase goes on
+-- when none of them is open.
 CREATE TABLE IF NOT EXISTS requests (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1141,9 +1145,9 @@ CREATE TABLE IF NOT EXISTS requests (
     owner_because TEXT,
     lead_note TEXT,
     asked_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    place INTEGER NOT NULL DEFAULT 1 CHECK (place BETWEEN 1 AND 5),
     PRIMARY KEY (space, id),
-    -- Asking ends the run, so a worker asks at most once.
-    UNIQUE (space, phase, generation),
+    UNIQUE (space, phase, generation, place),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
     FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number),
     CHECK (state = 'closed' OR closed_by IS NULL),
