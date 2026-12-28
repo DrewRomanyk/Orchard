@@ -42,5 +42,44 @@
       }]
     }
   },
-  { "why": "Changing tasks that exist comes later", "change": { "drop": ["t1"] } }
+  { "why": "Changing tasks that exist comes later", "change": { "drop": ["t1"] } },
+  {
+    "why": "A task has a design or a brief, never both",
+    "change": {
+      "tasks": [{
+        "key": "button", "title": "Export button", "outcome": "Export the month",
+        "workflow": "engineering/build-a-change", "waits": [],
+        "design": { "text": "One button exports the month on screen.", "accept": false },
+        "brief": { "text": "I want to export a month.", "accept": false }
+      }]
+    }
+  },
+  {
+    "why": "A task without a text says nothing",
+    "change": { "tasks": [{
+        "key": "button", "title": "Export button", "outcome": "Export the month",
+        "workflow": "engineering/build-a-change", "waits": []
+    }] }
+  },
+  {
+    "why": "A brief recommends nothing, because nobody designed anything yet",
+    "change": {
+      "tasks": [{
+        "key": "button", "title": "Export button", "outcome": "Export the month",
+        "workflow": "engineering/build-a-change", "waits": [],
+        "brief": { "text": "I want to export a month.", "accept": true, "optional": [] }
+      }]
+    }
+  },
+  {
+    "why": "No agent designs from a brief that is still a draft",
+    "change": {
+      "tasks": [{
+        "key": "button", "title": "Export button", "outcome": "Export the month",
+        "workflow": "engineering/build-a-change", "waits": [],
+        "brief": { "text": "I want to export a month.", "accept": false },
+        "starts": { "account": "claude", "phases": ["Design"] }
+      }]
+    }
+  }
 ]

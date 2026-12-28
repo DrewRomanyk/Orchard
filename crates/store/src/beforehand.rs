@@ -248,8 +248,19 @@ impl Store {
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
+        // For steps that design, `publication` is the yes to the brief, and nothing is approved yet.
+        let first = shown.starts.phases.first().map(|(phase, _)| phase);
+        let (designs, yes): (bool, i64) = sqlx::query_as(
+            "SELECT coalesce((SELECT designs FROM phases WHERE space=?1 AND task=?2 AND id=?3), 0),
+            (SELECT coalesce(max(number),0) FROM step_yeses WHERE space=?1 AND phase=?3)",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(first)
+        .fetch_one(&mut *tx)
+        .await?;
         let seen = Seen {
-            publication: shown.publication,
+            publication: if designs { 0 } else { shown.publication },
             newest: shown.newest,
             plan: shown.plan,
             phases: shown.starts.phases,
@@ -257,6 +268,7 @@ impl Store {
             starts_from: Some(shown.starts.starts_from),
         };
         let same = shown.publication > 0
+            && (!designs || shown.publication == yes)
             && is_as_seen(&mut tx, space, task, seen).await?
             && is_as_shown(&mut tx, space, task, shown.starts).await?;
         if !same {

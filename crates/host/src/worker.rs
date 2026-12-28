@@ -186,6 +186,7 @@ async fn perform<D: WorkerDesk>(
         Tool::WaitFor => tell(desk.wait_for(worker, call, read(given)?).await),
         Tool::ProposeAction => tell(desk.propose_action(worker, call, read(given)?).await),
         Tool::CreateArtifact => tell(desk.create_artifact(worker, call, read(given)?).await),
+        Tool::WriteDesign => tell(desk.write_design(worker, read(given)?).await),
         Tool::Finish => tell(desk.finish(worker, call, read(given)?).await),
     }
 }
@@ -223,7 +224,15 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
              New results come with take_messages. Finish when your own proof is complete. If a \
              check fails after that, the owner sees it beside your result and can send it back."
         }
-        (Tool::SaveProgress, Role::Lead | Role::Thread) => "Saved.",
+        (Tool::TakeMessages, Role::Designer | Role::DesignReviewer) => {
+            "Next: deal with these. An answer decides its question and approves nothing. Then name \
+             their IDs in `handled` when you save or end."
+        }
+        (Tool::SaveProgress, _) => "Saved.",
+        (Tool::WriteDesign, _) => {
+            "Saved as the newest version, and nobody approved it. Next: read it once as somebody who \
+             has to build it and knows nothing else, then finish_phase."
+        }
         (Tool::ReadPlan, _) => {
             "This was true a moment ago. Next: go on with what you needed it for."
         }
@@ -469,6 +478,13 @@ mod tests {
             json!({
                 "note": "It waits for the test.", "days": 3, "handled": ["m-1"],
                 "on": [{"artifact": "a-1", "reading": 3, "events": ["test_failed"]}],
+            }),
+        );
+        fits::<WriteDesign>(
+            Tool::WriteDesign,
+            json!({
+                "text": "# Quiet hours", "after": 1,
+                "advice": [{"part": "phase", "name": "Rollout", "on": true, "why": "It has a flag."}],
             }),
         );
         fits::<ReadResult>(Tool::ReadResult, json!({"resultId": "r-1", "part": 1}));

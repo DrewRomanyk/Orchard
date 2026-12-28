@@ -78,6 +78,7 @@ fn line(key: &str, title: &str) -> Line {
         priority: None,
         waits: vec![],
         design: format!("How {title} works"),
+        is_brief: false,
         accept: false,
         starts: None,
         optional: vec![],

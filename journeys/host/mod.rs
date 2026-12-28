@@ -357,6 +357,7 @@ impl OwnerDesk for Desk {
         tap add_task(NewTask) -> Task = samples::full_task();
         tap start_review(StartReview) -> Task = samples::full_task();
         tap edit_design(NewRevision) -> Task = samples::full_task();
+        tap accept_brief(AcceptBrief) -> Task = samples::full_task();
         tap approve(Approval) -> Task = samples::full_task();
         tap start(Start) -> Task = samples::full_task();
         tap resume(Continue) -> Task = samples::full_task();
@@ -571,6 +572,7 @@ impl WorkerDesk for Desk {
             read_only: false,
             review: None,
             design: None,
+            designing: None,
             last_save: None,
             base_commit: None,
             newer_base: None,
@@ -794,6 +796,14 @@ impl WorkerDesk for Desk {
         };
         self.change(by, call, Tool::ProposeAction, |_| Ok(made))
             .await
+    }
+
+    async fn write_design(&self, _: &Worker, design: WriteDesign) -> Reply<DesignKept> {
+        self.note(format!("write_design {}", design.after));
+        Ok(DesignKept {
+            revision: design.after + 1,
+            newest: design.after + 1,
+        })
     }
 
     async fn create_artifact(

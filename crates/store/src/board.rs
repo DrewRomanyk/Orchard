@@ -281,6 +281,8 @@ pub(crate) struct Known {
     pub dropped: Option<Dropped>,
     /// Those that are on, in order.
     phases: Vec<Phase>,
+    /// The numbers of the steps that design, once the owner accepted a brief.
+    designing: BTreeSet<u32>,
     pub version: i64,
     pub flag: Option<String>,
     pub flag_by_owner: bool,
@@ -452,6 +454,7 @@ impl Board {
                     None => None,
                 },
                 phases: Vec::new(),
+                designing: BTreeSet::new(),
                 version: row.try_get("version")?,
                 flag: row.try_get("flag")?,
                 flag_by_owner: row.try_get("flag_by_owner")?,
@@ -486,6 +489,17 @@ impl Board {
                 left_out,
                 begun,
             });
+        }
+
+        let designing: Vec<(String, u32)> = sqlx::query_as(
+            "SELECT p.task, p.position FROM phases p WHERE p.space=? AND p.designs=1
+            AND EXISTS (SELECT 1 FROM brief_yes y WHERE y.space=p.space AND y.task=p.task)",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (task, number) in designing {
+            tasks[place(&task)?].designing.insert(number);
         }
 
         let waits: Vec<(String, String, String, String, String, bool)> = sqlx::query_as(
@@ -643,7 +657,11 @@ impl<'a> Look<'a> {
     fn step(&self, known: &Known) -> Option<Step> {
         let next = known.phases.iter().find(|phase| phase.accepted.is_none());
         let next = next.map_or(1, |phase| phase.number);
-        Step::of(&self.find(&known.id)?, next)
+        match Step::of(&self.find(&known.id)?, next)? {
+            // Its agent works before there is a design to approve. Once that is done, the approval is next.
+            Step::Designing if known.designing.contains(&next) => Some(Step::Phase(next)),
+            step => Some(step),
+        }
     }
 
     /// Whether another task holds this phase back now.

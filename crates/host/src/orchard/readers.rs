@@ -250,7 +250,14 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "Read what somebody wrote outside of Orchard, and decide whether a worker gets it.",
             None,
         ),
-        InboxKind::ApproveDesign => ("Read and approve the brief.", None),
+        InboxKind::AcceptBrief => (
+            "Read and accept the brief, so that an agent can design it.",
+            None,
+        ),
+        InboxKind::ApproveDesign => (
+            "Read and approve what the page shows. Building starts only after that.",
+            None,
+        ),
         InboxKind::Start => (
             "Start this phase. The page says if something is in its way.",
             None,
@@ -287,7 +294,7 @@ fn place_of(item: &InboxItem) -> String {
     if let Some(question) = &item.request_id {
         place.push(format!("question={question}"));
     }
-    if item.kind == InboxKind::ApproveDesign {
+    if matches!(item.kind, InboxKind::AcceptBrief | InboxKind::ApproveDesign) {
         place.push("show=design".into());
     }
     match place.join("&") {
@@ -593,6 +600,7 @@ mod tests {
         for kind in [
             Stopped,
             Continue,
+            AcceptBrief,
             ApproveDesign,
             Start,
             Branch,

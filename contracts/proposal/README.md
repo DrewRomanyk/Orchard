@@ -11,6 +11,7 @@ A running Lead proposes a list with `propose_tasks`. The owner accepts exactly t
 | `message` | The owner's message that the list is for, by its `n` in `take_messages`. A run that read what the owner wrote has to name one, also one that an earlier run answered. |
 | `key`, `onNew` | A name inside this list, so that one new task can wait for another |
 | `design.accept` | `true` for a small task: the tap approves this design too. `false`: it stays a draft and is approved later. |
+| `brief` | Instead of `design`, exactly if [an agent designs](../../docs/decisions/021-design-phase.md) in the workflow. With `accept: true` the tap lets that agent begin. It approves no design, and `starts` can name only phases that design. |
 | `design.optional` | For each phase or step that the workflow marks as [optional](../../docs/decisions/003-dispatch.md#optional-phases-and-steps): whether the design wants it, and why. It only recommends. |
 | `starts` | What the Lead suggests: these phases start by themselves on this account. Only together with `accept: true`. Without it the owner can still let the task start, see below. |
 | `waits`, `flag` | As in [waits](../waits/README.md). Always include `waits`. Send `"waits": []` if the task is independent. |
@@ -24,7 +25,8 @@ The Host refuses the whole list, and says which line and why, if
 - the waits break a rule of [waits](../waits/README.md), for example with a circle,
 - `design.accept` is `true` and designing still waits for something that the same tap does not settle,
 - `design.optional` names something that the workflow does not have or does not mark as optional, names one twice, or leaves one out,
-- `starts` names a step that `design.optional` leaves off.
+- `starts` names a step that `design.optional` leaves off, or with a `brief` one that comes after the design,
+- it brings a `design` where an agent designs, or a `brief` where nobody does.
 
 A missing budget or a signed-out tool is no reason to refuse it. The owner sees both beside the line and can repair them.
 
@@ -54,7 +56,7 @@ In one step the Host then
 
 1. looks whether this proposal is the newest for its message, is open and still passes every check above, and whether the workflows, the checks, the base branch, the awaited flags, the tool of each chosen account, with `usual` the project's agent and, if something starts, the project's pause are the ones shown,
 2. looks at each start as at [any other approval beforehand](../../docs/decisions/003-dispatch.md): the account can be used, and a tool that says who is signed in names somebody. A missing or spent budget only lets it wait,
-3. creates the tasks with their designs, waits, flags and initiatives, and approves the designs with `accept: true`, with their starts.
+3. creates the tasks with their designs, waits, flags and initiatives, and approves the designs with `accept: true`, with their starts. It accepts the briefs with `accept: true` in the same way, each with the agent that designs from it.
 
 Nothing starts inside the tap. The same tap twice works once. The waits count as the owner's from then on.
 

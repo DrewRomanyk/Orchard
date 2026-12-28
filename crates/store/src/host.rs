@@ -65,7 +65,12 @@ pub struct Standing {
     pub is_for: RunFor,
     pub account: String,
     pub read_only: bool,
+    /// The number of the owner's yes that it works from: to a brief if it [`Self::designs`], and else to
+    /// a design.
     pub publication: i64,
+    pub designs: bool,
+    /// It is the independent review.
+    pub review: bool,
     /// The phase's newest save, or 0.
     pub after: i64,
     /// The commit this worker's folder started from, or its own last save.
@@ -357,7 +362,8 @@ impl Store {
     /// The worker a token was given to, also after it ended. Only for reading what it did.
     pub async fn once_admitted(&self, hash: &str) -> Result<Option<(Worker, Role)>> {
         let found: Option<Admitted> = sqlx::query_as(
-            "SELECT s.space, s.phase, s.generation, p.project, p.task FROM worker_sessions s
+            "SELECT s.space, s.phase, s.generation, p.project, p.task, p.designs, p.review
+            FROM worker_sessions s
             JOIN phases p ON p.space=s.space AND p.id=s.phase WHERE s.hash=?",
         )
         .bind(hash)
@@ -389,6 +395,8 @@ impl Store {
             Option<String>,
             String,
             bool,
+            bool,
+            bool,
             i64,
             i64,
             String,
@@ -399,7 +407,8 @@ impl Store {
             Option<String>,
         );
         let row: Option<Row> = sqlx::query_as(
-            "SELECT p.project, p.task, r.account, p.read_only, r.publication,
+            "SELECT p.project, p.task, r.account, p.read_only, p.designs, p.review,
+            r.publication,
             (SELECT coalesce(max(number),0) FROM saves a WHERE a.space=p.space AND a.phase=p.id),
             r.base, s.files, w.automatic, r.asked_model, r.asked_effort,
             (SELECT v.base FROM reviews v WHERE v.space=p.space AND v.task=p.task)
@@ -431,6 +440,8 @@ impl Store {
                 task,
                 account,
                 read_only,
+                designs,
+                review,
                 publication,
                 after,
                 base,
@@ -443,6 +454,8 @@ impl Store {
                 is_for: is_for(project, task),
                 account,
                 read_only,
+                designs,
+                review,
                 publication,
                 after,
                 has_saved: files.is_some(),

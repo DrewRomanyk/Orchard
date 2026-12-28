@@ -156,6 +156,7 @@ pub fn phase() -> Phase {
         proof: s("The cases"),
         read_only: false,
         lead_accepts_if: None,
+        yes: 3,
         status: PhaseStatus::Ready,
         base_moved: false,
         went_ahead: false,
@@ -182,6 +183,7 @@ pub fn phase() -> Phase {
         handoff_blocked: None,
         part_of: None,
         shares_agent: None,
+        designs: None,
         same_agent: None,
     }
 }
@@ -303,6 +305,7 @@ pub fn full_phase() -> Phase {
         }),
         part_of: Some(s("Build")),
         shares_agent: Some(true),
+        designs: Some(true),
         same_agent: Some(RunOfTask {
             phase_id: s("p-0"),
             generation: 2,
@@ -733,8 +736,42 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         drafted_by: None,
         came_from: None,
         review: None,
+        designing: None,
         optional: None,
         off_steps: None,
+    }
+}
+
+pub fn designing() -> Designing {
+    let run = |phase: &str| RunOfTask {
+        phase_id: s(phase),
+        generation: 1,
+        model: None,
+    };
+    let text = |number| DesignRevision {
+        number,
+        text: s("# Quiet hours"),
+    };
+    let version = |revision, wrote: Option<RunOfTask>| DesignVersion {
+        revision,
+        by: s("Drew"),
+        at: s(AT),
+        for_brief: wrote.is_some(),
+        reviews: vec![run("p-0")],
+        wrote,
+    };
+    Designing {
+        brief: text(1),
+        versions: vec![version(2, None), version(3, Some(run("p-1")))],
+        undoes: vec![s("p-1")],
+        template: s("# Outcome"),
+        accepted: Some(Publication {
+            number: 1,
+            revision: 1,
+            by: s("Drew"),
+            at: s(AT),
+        }),
+        design: Some(text(3)),
     }
 }
 
@@ -1615,6 +1652,7 @@ pub fn pack() -> Pack {
             description: s("From design to review"),
             fingerprint: s("f1"),
             design_template: s("# Outcome"),
+            brief_template: Some(s("# What you want")),
             phases: vec![WorkflowPhase {
                 name: s("Build"),
                 purpose: s("Make it work"),
@@ -1623,6 +1661,7 @@ pub fn pack() -> Pack {
                 skills: vec![s("review")],
                 part_of: Some(s("Check")),
                 shares_agent: None,
+                designs: Some(true),
                 review: Some(true),
                 optional: Some(true),
                 accept: Some(SuggestedAccept {
@@ -1864,7 +1903,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "NewRevision",
-            json!({"requestId": "1", "text": "# d", "after": 1}),
+            json!({"requestId": "1", "text": "# d", "after": 1, "isDesign": true}),
+        ),
+        (
+            "AcceptBrief",
+            json!({"requestId": "1", "revision": 1, "newest": 2, "accepted": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            "stops": [{"phaseId": "p", "generation": 3}], "undoes": ["p"],
+            "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
+            "asks": asks(), "startsFrom": "main", "tries": 0}}),
         ),
         (
             "Approval",
@@ -2131,6 +2177,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         },
         design: s("## Outcome"),
         approves: full,
+        is_brief: full.then_some(true),
         waits: vec![proposal_wait(None, Some(s("format")))],
         initiative_id: full.then(|| s("i-1")),
         flag: full.then(|| s("new-export")),
@@ -2477,6 +2524,7 @@ pub fn full_task() -> Task {
             last: Some(s("l-1")),
         }),
         drafted_by: Some(s("Claude Code")),
+        designing: Some(designing()),
         optional: Some(vec![optional()]),
         off_steps: Some(vec![off_step()]),
         came_from: Some(CameFrom {

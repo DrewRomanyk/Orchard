@@ -16,6 +16,7 @@ use crate::{
     Store, Worker,
     beforehand::{ByItself, Had, StartsShown, add, with_tries},
     board::{Board, Look, New, settle},
+    briefs,
     checks::ProjectCheck,
     commands::{Refusal, Tap, Tapped, Touches},
     home::rank,
@@ -56,7 +57,10 @@ pub struct Line {
     pub priority: Option<String>,
     pub waits: Vec<LineWait>,
     pub design: String,
-    /// The tap approves the design too. Otherwise it stays a draft.
+    /// The text is a brief, and an agent designs from it. A list from before there was that says nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_brief: bool,
+    /// The tap approves the design too, or accepts the brief. Otherwise it stays a draft.
     pub accept: bool,
     pub starts: Option<Suggested>,
     /// What its design recommends for each optional part of the workflow. A list from before there were
@@ -168,6 +172,12 @@ pub enum Unfit {
     /// Another line has the same key.
     SameKey,
     NoSuchWorkflow,
+    /// An agent designs in its workflow, and the line brought a design of its own.
+    NeedsBrief,
+    /// Nobody designs in its workflow, and the line brought only a brief.
+    NeedsDesign,
+    /// It should start by itself, and comes only after the approval of a design that is not there yet.
+    StartsLater(String),
     /// The workflow has no phase with this name.
     NoSuchPhase(String),
     /// Nothing with this name is optional in the workflow.
@@ -334,7 +344,9 @@ impl ProposalView {
             Some(starts) => starts.phases.contains(&phase.name),
             None => true,
         };
+        // The yes to a brief starts nothing that comes after the design.
         let phases = workflow.phases.iter().filter(named);
+        let phases = phases.filter(|phase| phase.designs == line.is_brief);
         let phases = phases.filter(|phase| is_on(chosen, &phase.name, phase.part_of.as_deref()));
         Some(phases.map(|phase| phase.name.clone()).collect())
     }
@@ -526,7 +538,8 @@ impl Store {
         let chosen = |line: &Line| optional.get(&*line.key).unwrap_or(&none);
         let is_chosen = |line: &Line| {
             let parts = shown.workflows[&line.workflow].optional.iter();
-            let parts = parts.filter(|_| line.accept);
+            // With a brief there is nothing to choose, because nobody has designed anything yet.
+            let parts = parts.filter(|_| line.accept && !line.is_brief);
             is_each(chosen(line), parts.map(|one| (one.part, &*one.name)))
         };
         let is_line = |key: &str| list.tasks.iter().any(|line| line.key == key);
@@ -557,7 +570,11 @@ impl Store {
             }
         }
         for line in list.tasks.iter().filter(|line| line.accept) {
-            publish(&mut tx, tap, &tasks[&line.key], 1, 1, chosen(line)).await?;
+            let task = &tasks[&line.key];
+            match line.is_brief {
+                true => briefs::accept(&mut tx, tap, task, 1, 1).await?,
+                false => publish(&mut tx, tap, task, 1, 1, chosen(line)).await?,
+            }
         }
         let all: Vec<_> = (list.tasks.iter()).map(|line| &*tasks[&line.key]).collect();
         settle(&mut tx, space, &all, New::default()).await?;
@@ -571,7 +588,7 @@ impl Store {
             .bind(number)
             .bind(&line.key)
             .bind(task)
-            .bind(line.accept.then_some(1))
+            .bind((line.accept && !line.is_brief).then_some(1))
             .execute(&mut *tx)
             .await?;
             let (Some(account), Some(what)) = (starts.get(&*line.key), may_start.get(&line.key))
@@ -1021,6 +1038,13 @@ async fn fits(
         let Some(workflow) = workflow.filter(|workflow| !workflow.phases.is_empty()) else {
             return Ok(line.unfit(Unfit::NoSuchWorkflow));
         };
+        let designs = workflow.phases.iter().any(|phase| phase.designs);
+        if designs != line.is_brief {
+            return Ok(line.unfit(match designs {
+                true => Unfit::NeedsBrief,
+                false => Unfit::NeedsDesign,
+            }));
+        }
         if let Err(why) = is_advised(line, workflow) {
             return Ok(line.unfit(why));
         }
@@ -1063,6 +1087,7 @@ async fn fits(
         }
         let mut designing = (line.waits.iter()).filter(|wait| wait.step == Step::Designing);
         if line.accept
+            && !line.is_brief
             && let Some(wait) = designing.find(|wait| !list.reaches(&look, wait))
         {
             return Ok(line.unfit(Unfit::DesignWaits(wait.on.clone())));
@@ -1074,6 +1099,13 @@ async fn fits(
         let has = |name: &String| workflow.phases.iter().any(|phase| phase.name == *name);
         if let Some(name) = starts.phases.iter().find(|name| !has(name)) {
             return Ok(line.unfit(Unfit::NoSuchPhase(name.clone())));
+        }
+        let mut named = workflow
+            .phases
+            .iter()
+            .filter(|phase| starts.phases.contains(&phase.name));
+        if let Some(phase) = named.find(|phase| phase.designs != line.is_brief) {
+            return Ok(line.unfit(Unfit::StartsLater(phase.name.clone())));
         }
         let advised = line.advised();
         let is_off = |phase: &&WorkflowPhase| {
@@ -1105,7 +1137,7 @@ impl List {
             On::New(key) => {
                 let mut lines = self.tasks.iter();
                 wait.until == Point::DesignApproved
-                    && lines.any(|line| line.key == *key && line.accept)
+                    && lines.any(|line| line.key == *key && line.accept && !line.is_brief)
             }
         }
     }
@@ -1123,7 +1155,8 @@ fn is_advised(line: &Line, workflow: &Workflow) -> std::result::Result<(), Unfit
             return Err(Unfit::AdvisedTwice(one.part, one.name.clone()));
         }
     }
-    let mut all = workflow.optional.iter();
+    // The agent that designs says it later.
+    let mut all = workflow.optional.iter().filter(|_| !line.is_brief);
     match all.find(|one| !said.contains(&(one.part, &one.name))) {
         Some(one) => Err(Unfit::NotAdvised(one.part, one.name.clone())),
         None => Ok(()),

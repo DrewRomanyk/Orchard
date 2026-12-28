@@ -1,7 +1,7 @@
 //! What comes before there is a design to approve: the owner's yes to a brief, and the designs that an
 //! agent writes from it. See decision 021.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::delivery::DESIGN;
 use sqlx::{Result, SqliteConnection};
@@ -13,6 +13,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     optional::{self, Advice},
+    read::{AcceptedBrief, DesignVersion, Designing},
     results::{has_unread, starts_anew},
     tasks::{Published, add_revision, fence_all, open_questions, project_of, working},
     values::json,
@@ -121,7 +122,7 @@ impl Store {
         .await?;
         let fenced = fence_all(&mut tx, space, task).await?;
         for phase in now.begun {
-            // Whatever it did was for another brief. Its agent goes on, if it can, and hears of this one.
+            // Whatever it did was for another brief. Whoever comes next hears that this one is new.
             starts_anew(&mut tx, space, &phase).await?;
             let change = HostEvent {
                 artifact: task,
@@ -258,6 +259,110 @@ impl Now {
             begun: steps.into_iter().map(|(phase, _)| phase).collect(),
         }))
     }
+}
+
+/// How far each task is in which an agent designs, or one of them.
+pub(crate) async fn read(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+) -> Result<BTreeMap<String, Designing>> {
+    let briefs: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT r.task, max(r.number) FROM revisions r
+        WHERE r.space=?1 AND (?2 IS NULL OR r.task=?2)
+        AND EXISTS (SELECT 1 FROM phases p WHERE p.space=r.space AND p.task=r.task AND p.designs=1)
+        AND NOT EXISTS (SELECT 1 FROM design_versions d
+            WHERE d.space=r.space AND d.task=r.task AND d.revision=r.number)
+        GROUP BY r.task",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let new = |(task, brief)| {
+        let new = Designing {
+            brief,
+            accepted: None,
+            versions: vec![],
+        };
+        (task, new)
+    };
+    let mut all: BTreeMap<_, _> = briefs.into_iter().map(new).collect();
+    // Most data has no such task.
+    if all.is_empty() {
+        return Ok(all);
+    }
+    let accepted: Vec<(String, i64, i64, String, String)> = sqlx::query_as(
+        "SELECT task, number, revision, by, at FROM brief_yes
+        WHERE space=?1 AND (?2 IS NULL OR task=?2) ORDER BY number",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (task, number, revision, by, at) in accepted {
+        // The newest one comes last.
+        if let Some(now) = all.get_mut(&task) {
+            now.accepted = Some(AcceptedBrief {
+                number,
+                revision,
+                by,
+                at,
+            });
+        }
+    }
+    type Row = (
+        String,
+        i64,
+        String,
+        String,
+        Option<String>,
+        Option<i64>,
+        i64,
+    );
+    let versions: Vec<Row> = sqlx::query_as(
+        "SELECT d.task, d.revision, r.author, r.at, d.phase, d.generation,
+        coalesce((SELECT n.publication FROM runs n WHERE n.space=d.space AND n.phase=d.phase
+                AND n.generation=d.generation),
+            -- Its brief is the newest accepted one from before it.
+            (SELECT max(y.number) FROM brief_yes y WHERE y.space=d.space AND y.task=d.task
+                AND y.revision<d.revision), 0)
+        FROM design_versions d JOIN revisions r
+            ON r.space=d.space AND r.task=d.task AND r.number=d.revision
+        WHERE d.space=?1 AND (?2 IS NULL OR d.task=?2) ORDER BY d.revision",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (task, revision, by, at, phase, generation, publication) in versions {
+        if let Some(now) = all.get_mut(&task) {
+            now.versions.push(DesignVersion {
+                revision,
+                by,
+                at,
+                wrote: phase.zip(generation),
+                publication,
+                reviews: vec![],
+            });
+        }
+    }
+    let reviews: Vec<(String, i64, String, i64)> = sqlx::query_as(
+        "SELECT task, revision, phase, generation FROM design_reviews
+        WHERE space=?1 AND (?2 IS NULL OR task=?2) ORDER BY rowid",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (task, revision, phase, generation) in reviews {
+        let versions = all.get_mut(&task).map(|now| &mut now.versions);
+        let of = |one: &&mut DesignVersion| one.revision == revision;
+        if let Some(version) = versions.and_then(|all| all.iter_mut().find(of)) {
+            version.reviews.push((phase, generation));
+        }
+    }
+    Ok(all)
 }
 
 /// Whether an agent designs in this task before anything is built.

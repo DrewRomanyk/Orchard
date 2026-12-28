@@ -2095,12 +2095,50 @@ impl OwnerDesk for Orchard {
     }
 
     async fn edit_design(&self, owner: &str, task: &str, new: NewRevision) -> Reply<Task> {
-        needs_words("The brief", &new.text)?;
+        let is_design = new.is_design == Some(true);
+        let what = if is_design { "The design" } else { "The brief" };
+        needs_words(what, &new.text)?;
         let _turn = self.owner_turn.lock().await;
         let now = self.task_view(task).await?.text;
-        fits("The brief", &new.text, most_for(&now))?;
+        fits(what, &new.text, most_for(&now))?;
         let tap = tap(owner, &new.request_id);
-        did(self.store.revise(tap, task, &new.text, new.after).await?)?;
+        let done = match is_design {
+            true => {
+                self.store
+                    .revise_design(tap, task, &new.text, new.after)
+                    .await?
+            }
+            false => self.store.revise(tap, task, &new.text, new.after).await?,
+        };
+        did(done)?;
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn accept_brief(&self, owner: &str, task: &str, accept: AcceptBrief) -> Reply<Task> {
+        let tap = tap(owner, &accept.request_id);
+        let starts = accept.starts_itself.as_ref();
+        let asks = asks::asked(starts.and_then(|starts| starts.asks.as_ref()));
+        if let Some(starts) = starts {
+            self.can_ask_later(tap, &starts.account_id, &asks).await?;
+        }
+        let _turn = self.owner_turn.lock().await;
+        let (closes, stops) = (seen(accept.closes), workers(&accept.stops));
+        let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
+        let shown = store::AcceptBrief {
+            revision: accept.revision,
+            newest: accept.newest,
+            accepted: accept.accepted,
+            plan: accept.plan,
+            closes: &closes,
+            stops: &stops,
+            undoes: &accept.undoes,
+            starts: self.with_the_yes(tap, starts, &phases, &asks).await?,
+        };
+        let done = did(self.store.accept_brief(tap, task, shown).await?)?;
+        let done = done.map(|published| published.fenced);
+        self.end_cut_off(done, "brief recorded", Why::NewBrief)
+            .await?;
         self.changed();
         self.full_task(task).await
     }
@@ -2117,22 +2155,6 @@ impl OwnerDesk for Orchard {
         let chosen = optional::chosen(approval.optional.unwrap_or_default());
         let stops = workers(&approval.stops);
         let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
-        let starts = match starts {
-            Some(starts) => {
-                let (account, who) = (&starts.account_id, &starts.signed_in);
-                let by_itself = ByItself {
-                    phases: &phases,
-                    before: starts_shown(&starts.before),
-                    pause: pause_shown(starts.pause, starts.pace),
-                    keep: starts.keep == Some(true),
-                    starts_from: &starts.starts_from,
-                    tries: starts.tries.unwrap_or(0),
-                    ..self.by_itself(tap, account, who, &asks).await?
-                };
-                Some(by_itself)
-            }
-            None => None,
-        };
         let shown = Approve {
             revision: approval.revision,
             newest: approval.newest,
@@ -2142,7 +2164,7 @@ impl OwnerDesk for Orchard {
             stops: &stops,
             outdates: &approval.outdates,
             left_out: approval.left_out.as_deref(),
-            starts,
+            starts: self.with_the_yes(tap, starts, &phases, &asks).await?,
             optional: &chosen,
         };
         let done = did(self.store.approve(tap, task, shown).await?)?;

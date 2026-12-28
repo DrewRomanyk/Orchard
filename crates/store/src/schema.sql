@@ -979,6 +979,29 @@ CREATE TABLE IF NOT EXISTS runs (
     CHECK ((aside_ref IS NOT NULL) = (coalesce(aside_files, 0) > 0))
 ) STRICT;
 
+-- The one version of the design that a review is about: the newest when its run began. A later version
+-- was not reviewed, whatever that review says.
+CREATE TABLE IF NOT EXISTS design_reviews (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    task TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
+    FOREIGN KEY (space, task, revision) REFERENCES design_versions (space, task, revision)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS a_review_is_about_one_design AFTER INSERT ON runs
+WHEN EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space AND p.id = new.phase
+    AND p.designs = 1 AND p.review = 1)
+BEGIN
+    INSERT INTO design_reviews (space, phase, generation, task, revision)
+    SELECT new.space, new.phase, new.generation, p.task, max(d.revision) FROM phases p
+    JOIN design_versions d ON d.space = p.space AND d.task = p.task
+    WHERE p.space = new.space AND p.id = new.phase GROUP BY p.task;
+END;
+
 -- What an agent and its model said to each other, as far as it is kept. That is at the tool, or in
 -- Orchard's private folder, and never here. `began` is the run with which it began.
 CREATE TABLE IF NOT EXISTS conversations (

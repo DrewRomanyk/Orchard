@@ -636,7 +636,14 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             // Orchard writes the design of a review itself, and that template is meant as it stands.
             untouched: (snapshot.as_ref().ok())
                 .filter(|_| view.review.is_none())
-                .and_then(|snapshot| untouched(&snapshot.workflow, &view.text)),
+                .and_then(|snapshot| {
+                    let designed = design
+                        .designing
+                        .as_ref()
+                        .and_then(|now| now.versions.last());
+                    let is_design = designed.is_some_and(|one| one.revision == design.revision);
+                    untouched(&snapshot.workflow, &view.text, is_design)
+                }),
         },
         artifacts: vec![],
         phase_details: (0..view.phases.len())
@@ -695,13 +702,57 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             last: rest.last.clone(),
         }),
         review: view.review.as_ref().map(super::reviews::shown),
+        designing: design.designing.as_ref().map(|now| {
+            let template = snapshot.as_ref().ok();
+            let template = template.map(|one| one.workflow.design_template.clone());
+            designing(view, now, template.unwrap_or_default())
+        }),
         optional: optional::of_task(view, snapshot.as_ref().ok()),
         off_steps: optional::off(design),
     }
 }
 
-pub fn untouched(workflow: &packs::Workflow, design: &str) -> Option<Untouched> {
-    let left = document::untouched(&workflow.design_template, design)?;
+fn designing(view: &store::TaskView, now: &store::Designing, template: String) -> Designing {
+    let of = |(phase, generation): &(String, i64)| RunOfTask {
+        phase_id: phase.clone(),
+        generation: *generation,
+        model: None,
+    };
+    let versions = now.versions.iter().map(|one| DesignVersion {
+        revision: one.revision,
+        by: one.by.clone(),
+        at: one.at.clone(),
+        for_brief: (now.accepted.as_ref()).is_some_and(|yes| yes.number == one.publication),
+        reviews: one.reviews.iter().map(of).collect(),
+        wrote: one.wrote.as_ref().map(of),
+    });
+    let done = view.summary.phases.iter();
+    let done = done.filter(|phase| phase.designs && phase.status == Status::Done);
+    Designing {
+        brief: DesignRevision {
+            number: now.brief,
+            text: view.brief.clone().unwrap_or_default(),
+        },
+        versions: versions.collect(),
+        undoes: done.map(|phase| phase.id.clone()).collect(),
+        template,
+        accepted: now.accepted.as_ref().map(|yes| Publication {
+            number: yes.number,
+            revision: yes.revision,
+            by: yes.by.clone(),
+            at: yes.at.clone(),
+        }),
+        design: (now.versions.last().zip(view.design.as_ref())).map(|(one, text)| DesignRevision {
+            number: one.revision,
+            text: text.clone(),
+        }),
+    }
+}
+
+/// `is_design` is false for a brief, also where that is the only text of a task.
+pub fn untouched(workflow: &packs::Workflow, text: &str, is_design: bool) -> Option<Untouched> {
+    let brief = workflow.brief_template.as_ref().filter(|_| !is_design);
+    let left = document::untouched(brief.unwrap_or(&workflow.design_template), text)?;
     Some(Untouched {
         sections: left.sections,
         all: left.all,
@@ -862,7 +913,12 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
 /// Where the work on a phase started, or would start now.
 pub fn base(view: &store::TaskView, position: usize, around: &Around) -> Option<String> {
     let known = view.phases[position].base.clone();
-    known.or_else(|| around.starts_at().filter(|_| position == 0).cloned())
+    known.or_else(|| {
+        around
+            .starts_at()
+            .filter(|_| view.begins(position))
+            .cloned()
+    })
 }
 
 fn phase(
@@ -872,7 +928,9 @@ fn phase(
     around: &Around,
 ) -> Phase {
     let (line, full) = (&view.summary.phases[position], &view.phases[position]);
-    let first = view.phases[0].base.as_ref();
+    // The steps that design changed nothing, so where they began says nothing about the work.
+    let first = (0..=position).rfind(|at| view.begins(*at));
+    let first = first.and_then(|first| view.phases[first].base.as_ref());
     let mut runs = full.runs.iter().map(|one| Run {
         kept: around.kept.get(&(line.id.clone(), one.generation)).cloned(),
         last_sign: (around.last_signs.get(&(line.id.clone(), one.generation)))
@@ -899,10 +957,16 @@ fn phase(
         purpose: full.purpose.clone(),
         proof: full.proof.clone(),
         read_only: full.read_only,
+        yes: view.yes_for(position),
+        designs: full.designs.then_some(true),
         review: full.review.then_some(true),
         status: status(line.status),
         blocked_by: match line.status {
             Status::Blocked(why) => Some(match why {
+                Blocker::NotApproved if full.designs => "The brief is not accepted yet.".into(),
+                Blocker::NotApproved if view.summary.designing.is_some() => {
+                    "The design is not approved yet.".into()
+                }
                 Blocker::NotApproved => "The brief is not approved yet.".into(),
                 Blocker::PreviousPhase => {
                     let before = position.saturating_sub(1);
@@ -929,7 +993,7 @@ fn phase(
             .filter(|_| view.review.is_none())
             .is_some_and(|(first, head)| base_commit.is_some() && first != head),
         base_problem: (around.head.as_ref())
-            .filter(|_| position == 0 && base_commit.is_none())
+            .filter(|_| view.begins(position) && base_commit.is_none())
             .and_then(|head| Some(head.as_ref().err()?.message.clone())),
         newer_base: (around.starts_at())
             .filter(|head| first != Some(head) && view.review.is_none())
@@ -1913,6 +1977,7 @@ pub fn workflow_step(step: &packs::Step) -> WorkflowPhase {
         skills: step.skills.clone(),
         part_of: step.phase.clone(),
         shares_agent: step.shares_agent().then_some(true),
+        designs: step.is_design().then_some(true),
         review: step.review,
         optional: (step.optional.is_some() || step.phase_optional.is_some()).then_some(true),
         accept: step.accept.as_ref().and_then(suggested),
@@ -1935,6 +2000,7 @@ pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
                 .expect("the pack has its own workflows")
                 .fingerprint,
             design_template: workflow.design_template.clone(),
+            brief_template: workflow.brief_template.clone(),
             optional: optional::of(&optional::parts(workflow), &phases, &[], &[]),
             phases,
         }
@@ -2487,10 +2553,76 @@ fn item(task: &store::TaskSummary) -> InboxItem {
     }
 }
 
+/// The two yeses of a task in which an agent designs, each only while it is the owner's turn.
+fn about_design(task: &store::TaskSummary, now: &store::Designing) -> Vec<InboxItem> {
+    let mut items = Vec::new();
+    let approved = task.publication.as_ref().map(|one| one.revision);
+    let accepted = now.accepted.as_ref();
+    let has_yes = accepted.is_some_and(|yes| yes.revision == now.brief);
+    if approved.is_none() && !has_yes {
+        let brief = now.brief;
+        let newest = task.revision == brief;
+        items.push(InboxItem {
+            id: format!("{}:brief", task.id),
+            section: Section::NeedsYou,
+            kind: InboxKind::AcceptBrief,
+            detail: match accepted {
+                None => format!(
+                    "Brief r{brief} is ready to read. No agent designs before you accept it."
+                ),
+                Some(old) => {
+                    format!(
+                        "Brief r{brief} is not accepted. The design follows r{}.",
+                        old.revision
+                    )
+                }
+            },
+            at: if newest {
+                task.revised_at.clone()
+            } else {
+                task.updated_at.clone()
+            },
+            ..item(task)
+        });
+    }
+    let steps = task.phases.iter().filter(|phase| phase.designs);
+    let all_done = steps.clone().all(|phase| phase.status == Status::Done);
+    let Some((n, newest)) = now.current() else {
+        return items;
+    };
+    // While its agent or a reviewer is still at it, there is nothing to decide. What the owner wrote
+    // needs neither.
+    if approved == Some(newest.revision) || !(all_done || newest.wrote.is_none()) {
+        return items;
+    }
+    items.push(InboxItem {
+        id: format!("{}:design", task.id),
+        section: Section::NeedsYou,
+        kind: InboxKind::ApproveDesign,
+        detail: match approved {
+            None => {
+                format!("Design v{n} is ready to read. Nothing is built before you approve it.")
+            }
+            Some(old) => match now.versions.iter().position(|one| one.revision == old) {
+                Some(before) => format!(
+                    "Design v{n} is not approved. Work continues on v{}.",
+                    before + 1
+                ),
+                None => format!("Design v{n} is not approved."),
+            },
+        },
+        at: newest.at.clone(),
+        ..item(task)
+    });
+    items
+}
+
 fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
     let approved = task.publication.as_ref().map(|p| p.revision);
     let mut items = Vec::new();
-    if approved != Some(task.revision) {
+    if let Some(now) = &task.designing {
+        items.extend(about_design(task, now));
+    } else if approved != Some(task.revision) {
         items.push(InboxItem {
             id: format!("{}:design", task.id),
             section: Section::NeedsYou,
@@ -2649,8 +2781,11 @@ fn ready_since(
         let other = all.iter().find(|other| other.id == one.wait.on)?;
         reached_at(other, one.wait.until)
     });
-    let approved = task.publication.as_ref().map(|one| one.at.clone());
-    waits.chain(approved).chain(before.map(Into::into)).max()
+    let yes = match (&task.designing, task.phases[position].designs) {
+        (Some(now), true) => now.accepted.as_ref().map(|one| one.at.clone()),
+        _ => task.publication.as_ref().map(|one| one.at.clone()),
+    };
+    waits.chain(yes).chain(before.map(Into::into)).max()
 }
 
 /// What the owner's answer lets go on, if nothing started since.
@@ -2808,11 +2943,22 @@ fn phase_item(
             ..base
         },
         Status::Ready => {
-            let approved = task.publication.as_ref()?.revision;
+            let ready = match (&task.designing, phase.designs) {
+                (Some(now), true) => {
+                    format!("Brief r{} is accepted.", now.accepted.as_ref()?.revision)
+                }
+                (Some(_), false) => "The design is approved.".into(),
+                (None, _) => {
+                    format!(
+                        "Brief r{} is approved.",
+                        task.publication.as_ref()?.revision
+                    )
+                }
+            };
             let ended = task.plan.starts.as_ref().filter(|one| one.ended.is_some());
             let detail = stuck
                 .or_else(|| ended.map(|one| one.says.clone()))
-                .unwrap_or_else(|| format!("Brief r{approved} is approved."));
+                .unwrap_or(ready);
             InboxItem {
                 kind: InboxKind::Start,
                 detail,

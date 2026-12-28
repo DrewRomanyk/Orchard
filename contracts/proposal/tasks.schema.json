@@ -18,7 +18,8 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["key", "title", "outcome", "workflow", "waits", "design"],
+        "required": ["key", "title", "outcome", "workflow", "waits"],
+        "oneOf": [{ "required": ["design"] }, { "required": ["brief"] }],
         "properties": {
           "key": { "$ref": "#/$defs/ref", "description": "Its name inside this list only." },
           "title": { "type": "string", "pattern": "\\S", "maxLength": 200 },
@@ -41,7 +42,21 @@
             "uniqueItems": true,
             "items": { "$ref": "#/$defs/wait" }
           },
+          "brief": {
+            "description": "Instead of `design`, exactly if the workflow has a `briefTemplate`. An agent designs from it together with the owner.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "accept"],
+            "properties": {
+              "text": { "type": "string", "pattern": "\\S", "maxLength": 20000, "description": "What is wanted and why, along `briefTemplate`. Leave out how to build it, unless the owner said that." },
+              "accept": {
+                "description": "True: the owner's tap lets an agent design from this text. False: it is a draft. Nothing is built from it either way.",
+                "type": "boolean"
+              }
+            }
+          },
           "design": {
+            "description": "The whole design, for a workflow without a `briefTemplate`.",
             "type": "object",
             "additionalProperties": false,
             "required": ["text", "accept"],
@@ -71,7 +86,7 @@
             }
           },
           "starts": {
-            "description": "Which phases should start by themselves, and on which account. Left out, the owner decides, and all phases can start with the project's usual agent. Only for a design that this tap approves.",
+            "description": "Which phases should start by themselves, and on which account. Left out, the owner decides, and all phases can start with the project's usual agent. Only for a design or a brief that this tap takes. With a brief, only phases that design.",
             "type": "object",
             "additionalProperties": false,
             "required": ["account", "phases"],
@@ -88,7 +103,12 @@
           }
         },
         "if": { "required": ["starts"] },
-        "then": { "properties": { "design": { "properties": { "accept": { "const": true } } } } }
+        "then": {
+          "properties": {
+            "design": { "properties": { "accept": { "const": true } } },
+            "brief": { "properties": { "accept": { "const": true } } }
+          }
+        }
       }
     }
   },
