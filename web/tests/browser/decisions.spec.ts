@@ -1962,7 +1962,8 @@ for (const [name, one] of Object.entries(COMES)) {
     expect(accepted(orchard)).toEqual([]);
 
     // Not with the finger again: so soon that would be a double tap.
-    await page.mouse.click(x, y);
+    await rested(now);
+    await now.click();
     await expect.poll(() => accepted(orchard).length).toBe(1);
   });
 }

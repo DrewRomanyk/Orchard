@@ -487,8 +487,9 @@ test("a finger that was down before Stop came under it does not stop the agent b
   // A mouse taps only where it went down as well.
   if (test.info().project.name === "phone") await expect(page.getByText(NOTHING_SENT)).toBeVisible();
   expect(orchard.sent()).toEqual([]);
-  // Not with the finger again: so soon that would be a double tap.
-  await page.mouse.click(at.x, at.y);
+  // Not with the finger again: so soon that would be a double tap. And Stop stands higher now, above what the page says about the first one.
+  await rested(stop);
+  await stop.click();
   await expect.poll(() => orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/lead/stop"]);
 });
 
@@ -497,9 +498,9 @@ test("a finger that was down before does not say that the owner read what change
   const lift = await presses(page, box);
   news();
   await expect(read).toBeVisible();
-  const taps = page.evaluate(() => new Promise<void>((done) => addEventListener("click", () => setTimeout(done, 100))));
   await lift();
-  await taps;
+  // On a desktop no click comes at all, so there is nothing to wait for.
+  await page.waitForTimeout(300);
   await expect(read).toBeVisible();
   await read.click();
   await expect(read).toHaveCount(0);
