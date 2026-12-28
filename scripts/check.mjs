@@ -139,12 +139,17 @@ const repeated = ({ file, tests, times }) => ({ name: `${[file, ...tests.map(one
 /**
  * Where lane.mjs gives each side processors of its own, the page tests run beside everything else, and `alone` counts
  * within a side. The page is built once before both, because a Host reads its files while it starts. The page tests against
- * a real Host come after the Rust tests on their side, so that both sides take about as long.
+ * a real Host belong to neither: the side that is free first takes them, so that none stands idle while the other has work.
  */
 const { ORCHARD_PAGES_ON: pagesOn, ORCHARD_OTHERS_ON: othersOn, ...outside } = process.env;
 const isSplit = Boolean(flags.browser && pagesOn && othersOn);
 const countOf = (range) => range.split("-").reduce((from, to) => to - from + 1);
 const isOfPages = one => one.isPlaywright && !one.name.startsWith("Browser: test:host") || one.name === "Web";
+const isOfNone = one => isSplit && one.name.startsWith("Browser: test:host");
+const sideOf = one => one.side ?? (isOfPages(one) ? pagesOn : othersOn);
+/** The side that has begun and ended all of its own that may come before this one. */
+const freeFor = one => [othersOn, pagesOn].find(side => steps.every(other =>
+  isOfNone(other) ? !(running.has(other) && other.side === side) : sideOf(other) !== side || other.last && !one.last || other.is && !running.has(other)));
 const reports = join(target_directory, "check");
 const fileOf = name => name.replaceAll(/[^\w-]+/g, "-");
 const reportOf = name => join(reports, fileOf(name) + ".json");
@@ -419,7 +424,7 @@ function tellFailure(name, test) {
 const FAILED_NOW = /^(?:Failed just now: | +(?:✘|x) +\d+ )(.+?)(?: \([\d.]+m?s\))?$/m;
 
 /** On the processors of its side, if the lane gave each its own. */
-const placed = (one, command) => isSplit ? ["taskset", "-c", isOfPages(one) ? pagesOn : othersOn, ...command] : command;
+const placed = (one, command) => isSplit ? ["taskset", "-c", sideOf(one), ...command] : command;
 
 function run(one) {
   running.add(one);
@@ -575,13 +580,20 @@ function next() {
       continue;
     }
     if (one.isBehindRust && steps.some(other => other.name.startsWith("Rust: ") && !other.last && (!other.is || running.has(other)))) continue;
-    const beside = [...running].filter(other => !isSplit || isOfPages(other) === isOfPages(one));
+    // In a whole check that builds the same Host. It only has to end: these tests build their Host themselves if it is missing.
+    if (isOfNone(one) && steps.some(other => other.name === "Rust: build the tests" && (!other.is || running.has(other)))) continue;
+    if (isOfNone(one)) one.side = freeFor(one);
+    if (isOfNone(one) && !one.side) continue;
+    const beside = [...running].filter(other => !isSplit || sideOf(other) === sideOf(one));
     if (one.alone ? beside.length > 0 : beside.length >= MOST || beside.some(other => other.alone)) continue;
     if (one.after.some(name => is(name) !== "pass")) continue;
     if (one.last && !steps.some(other => other.last && other.is)) console.log("So far: the likeliest tests passed. New and changed ones run several times now.");
     run(one);
   }
-  if (running.size === 0) finish();
+  if (running.size > 0) return;
+  // Whatever waited for a side that never got free did not run either, and the result has to say so.
+  for (const one of steps) one.is ??= "not run";
+  finish();
 }
 
 /** The change that a joint check is about, against `next`. */
@@ -678,7 +690,7 @@ async function again(one, command, report, limit) {
 
 const exactly = text => text.replaceAll(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 async function tryOne(test, one, limit) {
-  const times = Math.max(TRIES, isSplit ? countOf(isOfPages(one) ? pagesOn : othersOn) : one.isPlaywright ? TRIES : most), report = reportOf("again");
+  const times = Math.max(TRIES, isSplit ? countOf(sideOf(one)) : one.isPlaywright ? TRIES : most), report = reportOf("again");
   const command = one.isPlaywright
     // The names of the screen and the file stand before it, and tags behind.
     ? [...one.command.slice(0, 4), test.file.slice("web/".length), `--project=${test.project}`, "--grep", ` ${exactly(test.title.join(" "))}( @\\S+)*$`,
