@@ -521,9 +521,15 @@ export class Mock {
 
   /** The end of the run that the owner interrupted is certain, so its agent goes on. The same for a thread, a Lead and a phase. */
   goesOnIn(id: string): void {
+    const lead = this.world.projects.find((project) => project.id === id)?.lead;
+    const run = this.threads.get(id)?.run ?? (lead ? lead.run : this.phase(id)[0].run);
+    if (run?.interrupted?.goesOn) this.nextIn(id);
+  }
+
+  /** Another run of the same agent, as after an interrupt, or as a Lead begins one for a question. */
+  nextIn(id: string): void {
     const one = this.threads.get(id);
     if (one) {
-      if (!one.run.interrupted?.goesOn) return;
       this.threads.goesOn(one);
       this.#answersIn(one);
       return this.changed([], [], [id]);
@@ -531,14 +537,14 @@ export class Mock {
     const next = (run: T.Run): T.Run => ({ generation: run.generation + 1, accountId: run.accountId, startedAt: iso(), ownLogins: false, publication: run.publication, revision: run.revision, agent: fates.SAME, ...(run.asks && { asks: run.asks }) });
     const lead = this.world.projects.find((project) => project.id === id)?.lead;
     if (lead) {
-      if (!lead.run?.interrupted?.goesOn) return;
+      if (!lead.run) return;
       Object.assign(lead, { status: "working", run: next(lead.run) });
       this.#leadAnswers(id, lead);
       return this.changed([], [id]);
     }
     const [phase, task] = this.phase(id);
     const { run } = phase;
-    if (!run?.interrupted?.goesOn) return;
+    if (!run) return;
     phase.history.unshift(run);
     this.#keepWhoWrote(phase);
     this.#begin(phase, task, this.#account(run.accountId));

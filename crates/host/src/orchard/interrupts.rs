@@ -6,8 +6,7 @@ use std::time::Duration;
 
 use orchard_core::{RoutePolicy, RunFor};
 use orchard_runner::Commit;
-use orchard_store::{Interrupt, Interrupted, Interrupting, Over, Tap, Worker};
-use tokio::time::Instant;
+use orchard_store::{Interrupt, Interrupted, Interrupting, Over, Tap, Until, Worker};
 
 use super::{
     Orchard, Reply, SPACE, fault, lock,
@@ -97,7 +96,7 @@ impl Orchard {
     /// Waits for the end of this run and lets its agent go on. If Orchard closes before that, the next one
     /// does it.
     async fn go_on_after(&self, worker: &Worker) {
-        let until = Instant::now() + fault::limit("interrupt", PATIENCE);
+        let until = Until::after(fault::limit("interrupt", PATIENCE));
         let mut closing = self.closing.subscribe();
         let mut is_told = false;
         loop {
@@ -109,7 +108,7 @@ impl Orchard {
                 Ok(true) => return,
                 Ok(false) => {}
                 // Whoever gave up here would leave the right open. So this looks until it can end it.
-                Err(refusal) if Instant::now() >= until && !is_told => {
+                Err(refusal) if until.is_over() && !is_told => {
                     is_told = true;
                     eprintln!("An interrupt waits still: {}", refusal.message);
                 }
@@ -123,7 +122,7 @@ impl Orchard {
     }
 
     /// True if there is nothing left to do.
-    async fn look_at_interrupt(&self, worker: &Worker, until: Instant) -> Reply<bool> {
+    async fn look_at_interrupt(&self, worker: &Worker, until: Until) -> Reply<bool> {
         let Some(one) = self.store.interrupt(worker).await? else {
             return Ok(true);
         };
@@ -136,7 +135,7 @@ impl Orchard {
             }
             return Ok(true);
         }
-        if Instant::now() >= until {
+        if until.is_over() {
             // Also if its end is proven by now. The page promised no start after that.
             if fault::fails("late interrupt") {
                 return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
@@ -152,7 +151,7 @@ impl Orchard {
     }
 
     /// Its run is over. Whatever is not as it was at the tap ends the right in the store.
-    async fn go_on(&self, one: &Interrupt, until: Instant) -> Reply<()> {
+    async fn go_on(&self, one: &Interrupt, until: Until) -> Reply<()> {
         let worker = &one.worker;
         // Both can take long, so they come before the lock.
         let ready = async {

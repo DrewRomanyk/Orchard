@@ -20,13 +20,20 @@ export const wayKey = (key: string) => `${key} way`;
 
 /**
  * The choice, and why nothing can go out that way. Whatever cannot be done stays chosen for as long as the words at `key`,
- * so Orchard never does another one in its place, also not after the agent ended.
+ * so Orchard never does another one in its place, also not after the agent ended. It is about the `run` that was at work
+ * then, and nobody chose it for the next one.
  */
-export function useWays(key: string, account: Account | undefined, atWork: boolean, words = true) {
+export function useWays(key: string, account: Account | undefined, atWork: boolean, run: number | undefined, words = true) {
   const [way = "queue", set] = useDraft<Way>(wayKey(key));
-  const choose = (way: Way) => set(way === "queue" ? undefined : way);
-  const over = !atWork && way !== "queue";
+  const [of, mean] = useDraft<number>(`${wayKey(key)} of`);
+  const choose = (way: Way) => { set(way === "queue" ? undefined : way); mean(run); };
+  const over = way !== "queue" && (!atWork || of !== run);
   useEffect(() => { if (over && !words) set(undefined); }, [over, words, set]);
+  if (over && words && atWork) {
+    return { off: "Say first what happens with your words.", interrupts: false, clear: () => set(undefined), ways: (
+      <p role="status" className="px-2 text-sm">You chose {NAMES[way]}, and since then another run began here. <button type="button" className="link" onClick={() => choose(way)}>{NAMES[way]} this one</button> or <button type="button" className="link" onClick={() => choose("queue")}>let it wait</button></p>
+    ) };
+  }
   if (over && words) {
     return { off: "Say first that this may start an agent.", interrupts: false, clear: () => set(undefined), ways: (
       <p role="status" className="px-2 text-sm">You chose {NAMES[way]}, and no agent is at work here now. <button type="button" className="link" onClick={() => choose("queue")}>Send it as a new message</button></p>

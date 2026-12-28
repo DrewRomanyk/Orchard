@@ -1,6 +1,8 @@
 //! The owner interrupts an agent at work and gives it their words first. One tap keeps the words, ends
 //! the run and is the right to start the same agent once more in the same conversation. See decision 003.
 
+use std::time::{Duration, SystemTime};
+
 use orchard_core::{
     Disposition, RoutePolicy, RunFor, Trigger,
     handoff::{Asker, Blocked},
@@ -23,6 +25,28 @@ use crate::{
         Asks, Handed, Next, Order, Progress, Reach, Saving, Worker, hand_over, save_in, startable,
     },
 };
+
+/// The moment after which an interrupt starts nothing any more.
+#[derive(Clone, Copy, Debug)]
+pub struct Until {
+    steady: Instant,
+    clock: SystemTime,
+}
+
+impl Until {
+    pub fn after(time: Duration) -> Self {
+        Self {
+            steady: Instant::now() + time,
+            clock: SystemTime::now() + time,
+        }
+    }
+
+    /// By either of them. The steady one stands still while the computer sleeps, and somebody can set the
+    /// other one back.
+    pub fn is_over(self) -> bool {
+        Instant::now() >= self.steady || SystemTime::now() >= self.clock
+    }
+}
 
 /// For how many seconds the tap counts. Orchard ends a run and goes on within a minute, so more than that is
 /// a time in which it was closed. Nobody who comes back the next day expects an agent to start by itself.
@@ -166,7 +190,7 @@ pub struct Interrupted<'a> {
     pub edits: Option<&'a str>,
     /// The page promised that nothing starts after that. Everything before the start can take long, also the
     /// wait for the data, so the store looks at it last.
-    pub until: Instant,
+    pub until: Until,
 }
 
 impl Store {
@@ -253,7 +277,7 @@ impl Store {
         let until = now.until;
         let begun = begin(&mut tx, old, now).await?;
         // Last of all, because everything before this can take long too.
-        let is_late = begun.is_ok() && Instant::now() >= until;
+        let is_late = begun.is_ok() && until.is_over();
         match begun {
             _ if is_late => {
                 tx.rollback().await?;
@@ -584,4 +608,28 @@ async fn read(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Inter
         settled: row.try_get("settled")?,
         edits: row.try_get("edits")?,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_minute_is_over_by_whichever_clock_says_so_first() {
+        let minute = Duration::from_secs(60);
+        let now = Until::after(minute);
+        assert!(!now.is_over());
+        // The computer slept.
+        let slept = Until {
+            clock: SystemTime::now() - minute,
+            ..now
+        };
+        assert!(slept.is_over());
+        // Somebody set the clock back.
+        let set_back = Until {
+            steady: Instant::now(),
+            ..now
+        };
+        assert!(set_back.is_over());
+    }
 }

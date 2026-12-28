@@ -686,6 +686,34 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
   expect(last!.body).toMatchObject({ interrupt: true, generation: (before[0]!.body as { generation: number }).generation + 1 });
 });
 
+for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: Interrupt is chosen for one run, and the next one is another choice`, async ({ page, orchard }) => {
+  const box = await interrupts(page, orchard, who);
+  await page.goto(`${orchard.url}#/`);
+  await expect(page.getByRole("log")).toHaveCount(0);
+  orchard.mock.nextIn(IDS[who]);
+  await page.goto(`${orchard.url}#/${PLACES[who].at}`);
+  await expect(box).toHaveValue("Look at the flag first");
+  await expect(page.getByText("You chose Interrupt, and since then another run began here.")).toBeVisible();
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await box.press("Enter");
+  await audit(page);
+  expect(taps(orchard)).toEqual([]);
+  await page.getByRole("button", { name: "let it wait" }).click();
+  await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  // It is on this page that the next one begins now.
+  orchard.mock.nextIn(IDS[who]);
+  await page.getByRole("button", { name: "Interrupt this one" }).click();
+  await expect(page.getByRole("radio", { name: "Interrupt" })).toBeChecked();
+  const read = page.getByRole("button", { name: "I read what changed" });
+  await expect(async () => {
+    while (await read.count()) await read.first().click({ timeout: 500 });
+    if (!taps(orchard).length) await send(page).click({ timeout: 500 });
+    expect(taps(orchard)).toHaveLength(1);
+  }).toPass();
+  expect(taps(orchard)[0]!.body).toMatchObject({ text: "Look at the flag first", interrupt: true });
+});
+
 for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: a second try that only learns of the end of the session leaves no interrupt behind`, async ({ page, orchard }) => {
   const box = await interrupts(page, orchard, who);
   await goesNowhere(page);

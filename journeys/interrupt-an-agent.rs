@@ -16,7 +16,7 @@ use orchard_store::{
     Approve, Away, Dropping, Ending, FateState, Finds, Handed, InterruptView, Interrupted,
     Interrupting, LeadStarted, NewWords, Now, Order, Over, OwnWords, PauseShown, Process, Progress,
     Reach, Receiver, Refusal, RunView, Running, Saving, SetAside, Store, TalkShown, Tap, Tapped,
-    Undoes, Word, Worker,
+    Undoes, Until, Word, Worker,
 };
 use sqlx::Result;
 
@@ -57,8 +57,8 @@ fn goes_on() -> Interrupted<'static> {
     }
 }
 
-fn soon() -> tokio::time::Instant {
-    tokio::time::Instant::now() + std::time::Duration::from_secs(60)
+fn soon() -> Until {
+    Until::after(std::time::Duration::from_secs(60))
 }
 
 const KIM: Now<'_> = Now {
@@ -1095,9 +1095,9 @@ async fn the_words_come_first_also_behind_many_others() -> Result<()> {
     Ok(())
 }
 
-/// An answered exchange before them takes no place of its own.
+/// Those that it knows already take no more places than before.
 #[tokio::test]
-async fn it_never_reads_more_than_twenty_messages_at_once() -> Result<()> {
+async fn an_answered_exchange_before_them_makes_it_no_longer() -> Result<()> {
     let scene = Scene::begin(Kind::Lead).await?;
     let store = &scene.desk.store;
     let first = store.talk_for_lead(&scene.agent, 20).await?.unwrap();
@@ -1140,10 +1140,10 @@ async fn a_start_that_takes_longer_than_the_minute_is_none() -> Result<()> {
         ] {
             sqlx::query(slow).execute(raw).await?;
         }
-        let until = tokio::time::Instant::now() + std::time::Duration::from_millis(800);
+        let until = Until::after(std::time::Duration::from_millis(800));
         let late = Interrupted { until, ..goes_on() };
         assert_eq!(scene.goes_on(late).await?, Err(Over::NotConfirmed));
-        assert!(tokio::time::Instant::now() >= until, "it was slow enough");
+        assert!(until.is_over(), "it was slow enough");
         sqlx::query("DROP TRIGGER slow_start").execute(raw).await?;
         scene
             .nothing_started(Over::NotConfirmed, "too late")

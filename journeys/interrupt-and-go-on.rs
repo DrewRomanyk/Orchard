@@ -188,7 +188,10 @@ fn one_tap_ends_a_run_and_the_same_agent_goes_on_once_with_the_words() {
     story.went_on(&orchard);
     let log = orchard.log_text(&story.part(&orchard));
     assert!(log.contains("You interrupted it."), "{log}");
-    assert!(log.contains("it goes on with them"), "{log}");
+    assert!(
+        log.contains("If it goes on with your words it gets them"),
+        "{log}"
+    );
     assert!(!log.contains("the next worker does not get them"), "{log}");
     orchard.stop();
 }
@@ -711,6 +714,13 @@ fn a_limit_that_it_ran_into_at_the_same_moment_counts() {
             text(&detail).starts_with("You interrupted it. "),
             "{detail}"
         );
+        // It left something that it had not saved, and nobody can promise yet who gets that.
+        let log = orchard.log_text(&story.part(&orchard));
+        assert!(
+            log.contains("If it goes on with your words it gets them"),
+            "{log}"
+        );
+        assert!(!log.contains("and it goes on with them"), "{log}");
         orchard.stop();
     }
 }

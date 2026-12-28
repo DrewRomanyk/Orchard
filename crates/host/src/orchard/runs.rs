@@ -1866,11 +1866,12 @@ impl Orchard {
         if let Some(aside) = &edits.aside {
             let what = files(aside.files);
             let waits = self.store.interrupt(worker).await;
-            let goes_on =
+            let may_go_on =
                 waits.is_ok_and(|one| one.is_some_and(|one| !one.is_over && one.edits > 0));
-            let says = if goes_on {
+            let says = if may_go_on {
                 format!(
-                    "It had not saved its edits in {what} yet. They are kept, and it goes on with them."
+                    "It had not saved its edits in {what} yet. They are kept apart. If it goes on with your \
+                     words it gets them, and no other worker does."
                 )
             } else {
                 format!(

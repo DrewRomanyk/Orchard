@@ -148,7 +148,6 @@ export class Threads {
   }
 
   goesOn(one: KeptThread): void {
-    if (!one.run.interrupted?.goesOn) return;
     Object.assign(one, { status: "working", run: { ...this.#run(one.run.generation, one.run.accountId, one.run.asks), agent: fates.SAME } });
   }
 
