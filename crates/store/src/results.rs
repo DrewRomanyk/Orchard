@@ -534,6 +534,18 @@ impl Store {
         if !found.is_accepted || found.facts.publication != undoes.publication {
             return Ok(Refusal::Outdated.into());
         }
+        // Building began from the approved design. Whoever wants another one writes it, and approves it.
+        let is_behind: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM phases p JOIN publications b ON b.space=p.space AND b.task=p.task
+                WHERE p.space=? AND p.id=? AND p.designs=1)",
+        )
+        .bind(space)
+        .bind(&found.phase)
+        .fetch_one(&mut *tx)
+        .await?;
+        if is_behind {
+            return Ok(Refusal::Outdated.into());
+        }
         if note.is_empty() {
             return Ok(Refusal::NoteNeeded.into());
         }
