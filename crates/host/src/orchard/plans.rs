@@ -15,7 +15,7 @@ const NAME: usize = 80;
 const TEXT: usize = 1200;
 const WHY: usize = 300;
 const WAITS: usize = 20;
-const FLAG: usize = 128;
+pub const FLAG: usize = 128;
 
 fn invalid(message: impl Into<String>) -> Refusal {
     Refusal::new(Problem::Invalid, message)

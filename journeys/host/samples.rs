@@ -737,6 +737,8 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         drafted_by: None,
         came_from: None,
         review: None,
+        rollouts: vec![],
+        rollout_plans: None,
     }
 }
 
@@ -1842,7 +1844,20 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
-            "asks": asks(), "startsFrom": "main", "tries": 3}}),
+            "asks": asks(), "startsFrom": "main", "tries": 3},
+            "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
+        ),
+        (
+            "ReadPlan",
+            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}),
+        ),
+        (
+            "LetMove",
+            json!({"requestId": "1", "publication": 1, "revision": 2, "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
+        ),
+        (
+            "MoveRollout",
+            json!({"requestId": "1", "does": "yes", "asks": "again 10% 1800000000000", "shown": "[4,2,0.0,true]"}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
@@ -2455,7 +2470,90 @@ pub fn full_task() -> Task {
             begins: s("Why is the export slow?"),
         }),
         review: Some(review()),
+        rollouts: vec![rollout(RolloutState::Asks)],
+        rollout_plans: Some(rollout_plans()),
         ..task
+    }
+}
+
+pub fn rollout_step(is: Option<StepIs>) -> RolloutStep {
+    RolloutStep {
+        share: s("10%"),
+        lasts: s("1 day"),
+        is,
+    }
+}
+
+pub fn rollout_plan() -> RolloutPlan {
+    RolloutPlan {
+        flag: s("menu"),
+        steps: vec![rollout_step(None)],
+        says: s("Orchard moves “menu” by itself: 10% for 1 day."),
+        missing: vec![s(
+            "Link the number to this task. The design calls it /home/kim/errors.jsonl.",
+        )],
+        clean_up: s("14 days after everyone has it"),
+        shown: Some(s("k1 k2")),
+        not_enough: Some(s("orders that were made have to be sent again")),
+    }
+}
+
+pub fn rollout_plans() -> RolloutPlans {
+    RolloutPlans {
+        plans: vec![rollout_plan()],
+        wrong: Some(s("The schedule of “menu” does not say “steps”.")),
+    }
+}
+
+pub fn rollout_number(is: NumberIs) -> RolloutNumber {
+    RolloutNumber {
+        artifact_id: s("a-3"),
+        title: s("errors.jsonl"),
+        limits: s("good up to 0.1, off from 0.2, with 500 measured at least"),
+        is: Some(is),
+        value: Some(s("0.4 at worst, 900 measured")),
+    }
+}
+
+pub fn rollout_move() -> RolloutMove {
+    RolloutMove {
+        action_id: s("x-1"),
+        says: s("10% → off"),
+        at: s(AT),
+        seen: true,
+        why: Some(s("errors.jsonl was 0.4")),
+    }
+}
+
+pub fn rollout_asks() -> RolloutAsks {
+    RolloutAsks {
+        id: s("again 10%"),
+        yes: Some(s("Begin again with 10%")),
+    }
+}
+
+pub fn rollout(state: RolloutState) -> Rollout {
+    Rollout {
+        id: s("o-1"),
+        artifact_id: s("a-2"),
+        flag: s("menu"),
+        state,
+        share: Some(s("0%")),
+        was: Some(s("10%")),
+        steps: vec![rollout_step(Some(StepIs::Next))],
+        now: s("It is off for everyone. Shall it begin again with 10%?"),
+        numbers: vec![rollout_number(NumberIs::Crossed)],
+        moves: vec![rollout_move()],
+        clean_up: s("14 days after everyone has it"),
+        says: s("Orchard moves “menu” by itself: 10% for 1 day."),
+        by: s("Drew"),
+        at: s(AT),
+        paused: false,
+        shown: s("[4,2,0.0,true]"),
+        can: RolloutDoes::ALL.to_vec(),
+        since: Some(s(AT)),
+        asks: Some(rollout_asks()),
+        not_enough: Some(s("orders that were made have to be sent again")),
     }
 }
 

@@ -49,7 +49,26 @@
             {
               "names": "https://github.com/ridgeline/web/deployments/production",
               "role": "Where it runs"
+            },
+            {
+              "names": "{folder}/flags/members.json#held-places",
+              "role": "Turns it on for members"
+            },
+            {
+              "names": "{folder}/flags/failed-bookings.jsonl",
+              "role": "Share of bookings that failed"
             }
+          ],
+          "rollout": [
+            "flag: {folder}/flags/members.json#held-places",
+            "with: variant = held",
+            "needs: this change",
+            "runs in: https://github.com/ridgeline/web/deployments/production",
+            "steps: 10% for 24 hours, 50% for 2 days, 100% for 1 day",
+            "watch: {folder}/flags/failed-bookings.jsonl, good up to 0.05, off from 0.1, at least 500",
+            "if a number turns bad: turn it off",
+            "off is enough: yes",
+            "clean up: 14 days after everyone has it"
           ],
           "account": "codex",
           "asks": {

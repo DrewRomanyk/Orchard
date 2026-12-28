@@ -224,6 +224,32 @@
                 }
               }
             },
+            "measured": {
+              "description": "How the number was in the time that `measure` of the question names. Left out if the program does not know it for sure.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["highest", "lowest", "samples", "from", "until"],
+              "properties": {
+                "highest": {
+                  "description": "Of everything that is known in the whole time, also before `from`.",
+                  "type": "number"
+                },
+                "lowest": { "type": "number" },
+                "samples": {
+                  "description": "How much was measured in the whole time, such as requests.",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "from": {
+                  "description": "The last part of that time in which nothing is missing begins here.",
+                  "$ref": "#/$defs/time"
+                },
+                "until": {
+                  "description": "And it ends here.",
+                  "$ref": "#/$defs/time"
+                }
+              }
+            },
             "parts": {
               "description": "Every run of what `follow` named, the newest one of each name first and 20 of each at most. Left out if the program cannot tell for sure.",
               "type": "array",

@@ -10,6 +10,7 @@ import { Glyph, NeedsNumber, Sign } from "../frame/Glyph.tsx";
 import { groupColor, isQuiet, type State } from "../frame/state.ts";
 import { useWork } from "../frame/Sidebar.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
+import { toSettings } from "../ui/groups.ts";
 import { Summary, Title, Wait } from "../ui/parts.tsx";
 import { ProjectLine, ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
@@ -248,7 +249,7 @@ function Projects() {
           <ul className="list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
             {all.map((one) => { const { id, paused, upstream, repo } = one; return (
               <li key={id}>
-                <a href={href(["projects", id, "settings"])} className="flex min-h-touch items-center justify-between gap-4 px-4 py-3 text-foreground no-underline hover:bg-hover">
+                <a href={toSettings(id)} className="flex min-h-touch items-center justify-between gap-4 px-4 py-3 text-foreground no-underline hover:bg-hover">
                   <span className="min-w-0 wrap-anywhere">
                     <span className="block font-semibold"><ProjectName of={one} />{paused && <span className="font-normal text-muted-foreground"> · Paused</span>}</span>
                     <span className="block text-xs text-muted-foreground"><Inert text={upstream?.repository ?? repo} /></span>
