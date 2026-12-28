@@ -189,7 +189,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 |---|---|
 | A push to a pull request into `next` | [The quick check](#the-quick-check). A newer push stops the older one. |
 | A push to a draft | Nothing, and the status `Linux` stays open. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. Then it gets no second check once it is ready. |
-| A push to a joint pull request | What [`join.mjs check`](../../scripts/join.mjs) does there |
+| A push to a joint pull request | What [`join.mjs check`](../../scripts/join.mjs) does there. Two computers share it [if both are free](../decisions/005-join.md#github-starts-the-checks). |
 | A merge into `next` | `check.mjs --browser`. Of those that wait, only the newest runs. |
 
 | The status `Linux` | Which means |

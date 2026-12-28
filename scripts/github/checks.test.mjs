@@ -9,7 +9,7 @@ import { describe, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { hasRepeated } from "../what-ran.mjs";
-import { choose, judge, soFar } from "./checks.mjs";
+import { choose, judge, share, shareOf, soFar, WHO, wordFor } from "./checks.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const PRIVATE = { repository: { full_name: "DrewRomanyk/Orchard", private: true } };
@@ -149,6 +149,115 @@ test("a joint pull request counts only as join.mjs wrote it down", () => {
   assert.equal(of(75, `${passed}\nWritten down: https://x\n`), "error");
 });
 
+test("a half counts only as the half that the job took", () => {
+  const of = (half, what, is = "passed") => judge({ code: 0, half, log: "", runs: "the whole", train: "one", said: `**Linux, ${what}, at abcdef1: ${is}.** 5 passed.\n\nWritten down: https://x\n` });
+  assert.deepEqual([of("rest", "all but the pages").state, of("rest", "all but the pages").title], ["success", "Passed all but the pages, for the joint merge"]);
+  assert.equal(of("pages", "the pages", "passed, with 1 test that failed once").title, "Passed, with 1 test that failed once. The pages, for the joint merge");
+  for (const [half, what] of [["rest", "the pages"], ["pages", "all but the pages"], ["pages", "the whole"], [undefined, "the pages"], [undefined, "all but the pages"]]) assert.equal(of(half, what).state, "error", `${half} ${what}`);
+});
+
+/** GitHub's statuses of a commit, the newest first, from words in the order in which they came. */
+const words = (...some) => some.map((description, at) => ({ id: at + 1, context: WHO, description })).toReversed();
+
+test("two jobs of a joint check share it by what both have written, and one alone takes all of it", () => {
+  const here = (part, processors = 16, key = "7.1") => wordFor(key, part, "here", processors), alone = part => wordFor("7.1", part, "alone", 16);
+  const both = (...some) => [1, 2].map(part => shareOf(words(...some), "7.1", part));
+  assert.deepEqual(both(), [undefined, undefined]);
+  assert.deepEqual(both(here(1)), [undefined, undefined]);
+  assert.deepEqual(both(here(1, 16), here(2, 10)), ["rest", "pages"]);
+  assert.deepEqual(both(here(1, 10), here(2, 16)), ["pages", "rest"]);
+  assert.deepEqual(both(here(2, 10), here(1, 16)), ["rest", "pages"]);
+  assert.deepEqual(both(here(2), here(1)), ["rest", "pages"]);
+  assert.deepEqual(both(here(1), alone(1)), ["whole", undefined]);
+  // It came while the other gave up. The other sees it once it looks again.
+  assert.deepEqual(both(here(1), here(2), alone(1)), ["rest", "pages"]);
+  assert.deepEqual(both(here(1), here(2), alone(1), alone(2)), ["rest", "pages"]);
+  // It came after that.
+  assert.deepEqual(both(here(1), alone(1), here(2)), ["whole", "nothing"]);
+  assert.deepEqual(both(here(2), alone(2), here(1)), ["nothing", "whole"]);
+  // Another try, another run and another status are nobody.
+  assert.deepEqual(both(here(1), here(2, 16, "7.2"), here(2, 16, "17.1")), [undefined, undefined]);
+  assert.equal(shareOf([...words(here(1)), { id: 9, context: "Linux", description: here(2) }], "7.1", 1), undefined);
+});
+
+test("however two jobs come and go, all is checked", async () => {
+  const wait = 60;
+  for (const late of [0, 20, 40, 50, 55, 60, 65, 70, 80, 150]) {
+    const there = [], of = part => share({ key: "7.1", part, processors: 16 - part, most: wait, step: 5,
+      read: async () => { await pause(2); return there.toReversed(); }, write: async description => { await pause(2); there.push({ id: there.length + 1, context: WHO, description }); } });
+    const took = await Promise.all([of(1), pause(late).then(() => of(2))]);
+    assert(["rest pages", "whole nothing"].includes(took.join(" ")), `${late}: ${took}`);
+  }
+  const there = [];
+  assert.equal(await share({ key: "7.1", part: 2, processors: 10, most: 20, step: 5, read: () => there, write: description => there.push({ id: there.length, context: WHO, description }) }), "whole");
+});
+
+test("two jobs of one joint check each run their half, and the status says how both ended", () => inside(async ({ root, write, read, env }) => {
+  const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8" }).trim();
+  for (const name of ["first-wrong.mjs", "what-ran.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "github/checks.mjs"]) write(`repo/scripts/${name}`, readFileSync(join(ROOT, "scripts", name), "utf8"));
+  write("repo/scripts/lane.mjs", "export const [NO_RESULT, REPLACED] = [76, 75];");
+  // What it says of both is what the file `both` has, one line for each time that somebody asks.
+  write("repo/scripts/join.mjs", `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { HALVES } from "./what-ran.mjs";
+const [what, , , , half] = process.argv.slice(2);
+if (what === "halves") {
+  const [now, ...more] = readFileSync("${root}/both", "utf8").trim().split("\\n");
+  if (more.length > 0) writeFileSync("${root}/both", more.join("\\n"));
+  console.log(now);
+} else {
+  appendFileSync("${root}/asked", process.argv.slice(2).join(" ") + "\\n");
+  if (existsSync("${root}/lost")) process.exit(76);
+  console.log("**Linux, " + (HALVES[half] ?? "the whole") + ", at abcdef1: passed.** 5 passed.\\n\\nWritten down: https://x");
+}`);
+  git("init", "--quiet");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Begin");
+  git("update-ref", "refs/remotes/origin/next", "HEAD");
+  write("event.json", JSON.stringify(ofPull("train/one")));
+  write("statuses.json", "[]");
+  write("bin/gh", `#!${process.execPath}
+const { readFileSync, renameSync, writeFileSync, rmdirSync, mkdirSync } = require("node:fs"), path = "${root}/statuses.json", args = process.argv.slice(2);
+for (;;) try { mkdirSync(path + ".lock"); break; } catch {}
+const now = JSON.parse(readFileSync(path, "utf8")), fields = Object.fromEntries(args.flatMap((one, at) => args[at - 1] === "-f" ? [[one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]] : []));
+if (args[1].includes("/issues")) process.exitCode = 1;
+else if (fields.context) writeFileSync(path, JSON.stringify([{ id: now.length + 1, ...fields }, ...now]));
+else console.log(JSON.stringify(args[1].includes("/statuses") ? now : { statuses: now }));
+rmdirSync(path + ".lock");
+`);
+  const sha = git("rev-parse", "HEAD");
+  const job = (what, part, attempt = 1) => new Promise((done) => {
+    mkdirSync(join(root, `${part}/temp`), { recursive: true });
+    const child = spawn(process.execPath, ["scripts/github/checks.mjs", what], { cwd: repo, stdio: ["ignore", "pipe", "inherit"], env: { ...env, SHA: sha, PART: String(part), GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", TMPDIR: root, GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: String(attempt), GITHUB_EVENT_PATH: join(root, "event.json"), GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, `${part}/temp`) } });
+    let said = "";
+    child.stdout.on("data", part => said += part);
+    child.on("close", code => done({ code, said }));
+  });
+  const both = (...some) => write("both", some.map(one => JSON.stringify(one)).join("\n")), last = context => JSON.parse(read("statuses.json")).find(one => one.context === context);
+  assert.deepEqual((await Promise.all([job("run", 1), job("run", 2)])).map(one => one.code), [0, 0]);
+  assert.deepEqual(read("asked").trim().split("\n").toSorted(), ["check one --here --half pages", "check one --here --half rest"]);
+  both({ state: "pending", says: "x" });
+  assert.equal((await job("say", 2)).code, 0);
+  assert.deepEqual([last("Linux").state, last("Linux").description], ["pending", "One half has ended: Passed the pages, for the joint merge"]);
+  // The other job ends while this one says that it still runs.
+  both({ state: "pending", says: "x" }, { state: "success", says: "both" });
+  assert.equal((await job("say", 1)).code, 0);
+  assert.deepEqual([last("Linux").state, last("Linux").description], ["success", "Passed the whole in two halves, for the joint merge. both"]);
+
+  // Cut in the middle: the half says so, and still names the result that it had before.
+  write("statuses.json", JSON.stringify([{ id: 1, context: "join/Linux: the pages", state: "pending", target_url: "https://x/#commitcomment-1" }]));
+  rmSync(join(root, "2/temp/outcome.json"));
+  both({ state: "error", says: "the pages: none" });
+  assert.equal((await job("say", 2)).code, 1);
+  assert.deepEqual([last("join/Linux: the pages").state, last("join/Linux: the pages").target_url, last("Linux").state], ["error", "https://x/#commitcomment-1", "error"]);
+
+  // Nobody else came in time, and then this one had nothing to do.
+  const word = (part, what) => ({ context: WHO, description: wordFor("7.2", part, what, 99) });
+  write("statuses.json", JSON.stringify([word(1, "alone"), word(1, "here")].map((one, at) => ({ id: 2 - at, ...one }))));
+  write("asked", "");
+  for (const what of ["run", "say"]) assert.equal((await job(what, 2, 2)).code, 0);
+  assert.deepEqual([read("asked"), last("Linux")], ["", undefined]);
+}));
+
 test("a joint check with a test that failed once has a title of its own, and one that failed says what is real", () => {
   const of = (code, is, verdict) => judge({ code, log: "", runs: "the whole", train: "one", said: `**Linux, the whole, at abcdef1: ${is}.** 5 passed.\n\n~~~~~\nThe verdict: ${verdict}\n~~~~~\n\nWritten down: https://x\n` });
   const once = of(0, "passed, with 2 tests that failed once", "passed, with 2 tests that failed once");
@@ -217,7 +326,13 @@ test("the workflow has the least rights and puts nothing from outside into a com
   // The variables that a step gets have only what GitHub makes itself, or one of three words.
   const given = [...text.matchAll(/^ +([A-Z_]+): (.+)$/gm)].map(([, name, value]) => `${name} ${value}`);
   assert.deepEqual([...new Set(given)], ["SHA ${{ github.event.pull_request.head.sha || github.sha }}",
+    "PART ${{ matrix.part }}",
     "KIND ${{ (github.event.action == 'labeled' && github.event.label.name != 'check' || github.event.action == 'ready_for_review' && contains(github.event.pull_request.labels.*.name, 'check')) && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
+  // Two jobs only for a joint change. What fails in one does not stop the other.
+  const parts = new Function("github", "startsWith", "fromJSON", `return ${/^ {8}part: \$\{\{ (.+) \}\}$/m.exec(text)[1]}`);
+  const jobs = head_ref => parts({ head_ref }, (all, one) => (all ?? "").startsWith(one), JSON.parse);
+  assert.deepEqual([jobs("train/one"), jobs("web/train/one"), jobs(undefined)], [[1, 2], [1], [1]]);
+  assert.match(text, /^ {6}fail-fast: false$/m);
   // GitHub and gh count a job that was skipped as good.
   assert.doesNotMatch(text, /^ {4}if:/m);
 });
@@ -252,13 +367,13 @@ test("a job that has nothing to check says so, and fails if it cannot tell", { s
   const [, block] = /name: Say what happens\n[\s\S]*?run: \|\n((?: {10}.*\n)+)/.exec(text);
   write("step.sh", block);
   for (const [kind, there, code, said] of [
-    ["check", "", 0, /state=pending\n-f\ndescription=The check runs/], ["draft", "", 0, /state=pending\n-f\ndescription=Not checked, because it is a draft/],
+    ["check", "0", 0, /state=pending\n-f\ndescription=The check runs/], ["check", "2", 0, /^$/], ["check", undefined, 1, /^$/], ["draft", "", 0, /state=pending\n-f\ndescription=Not checked, because it is a draft/],
     ["nothing", "0", 0, /state=pending\n-f\ndescription=Not checked\./], ["nothing", "1", 0, /^$/], ["nothing", undefined, 1, /^$/],
   ]) {
     write("said", "");
-    write("bin/gh", `#!/bin/sh\ncase "$2" in */status) ${there === undefined ? "exit 1" : `echo ${there}`} ;; *) printf '%s\\n' "$@" > "${root}/said" ;; esac\n`);
+    write("bin/gh", `#!/bin/sh\ncase "$2" in */status | */commits/*) ${there === undefined ? "exit 1" : `echo ${there}`} ;; *) printf '%s\\n' "$@" > "${root}/said" ;; esac\n`);
     // As GitHub starts it.
-    const { status } = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", join(root, "step.sh")], { env: { ...env, KIND: kind, SHA: "a", GITHUB_REPOSITORY: "a/b" } });
+    const { status } = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", join(root, "step.sh")], { env: { ...env, KIND: kind, SHA: "a", GITHUB_REPOSITORY: "a/b", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "1" } });
     assert.equal(status, code, `${kind} ${there}`);
     assert.match(read("said"), said);
   }
