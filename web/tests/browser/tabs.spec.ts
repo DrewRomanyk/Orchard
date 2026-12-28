@@ -383,8 +383,8 @@ test("on a phone another tab begins at its top, and Back finds the place in the 
   await expect.poll(y).toBe(0);
   await page.goBack();
   await expect(seen(page)).toHaveText("Flag");
-  // What a stranger's part of it needs in height comes later, so it is not the same to the pixel.
-  await expect.poll(async () => Math.abs(await y() - 200)).toBeLessThan(40);
+  // To the pixel, because the tap on a tab in the bar that stays does not move the page either.
+  await expect.poll(y).toBe(200);
 });
 
 test("an address that is named as something of the browser's language is only not there", async ({ page, orchard }) => {

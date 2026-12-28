@@ -79,13 +79,13 @@ export function useLeadOpen(project: string): boolean {
 
 /** The tabs, and beside them what counts for the whole panel. `walk` leads on to the next decision, for whoever came here from Home. */
 const Head = ({ tabs, walk, full, className }: { tabs: OpenTabs; walk: ReactNode; full?: boolean | undefined; className: string }) => (
-  <div className={`flex shrink-0 items-center gap-1.5 border-b border-border bg-background pr-2 pl-2 ${className}`}>
+  <div className={`flex shrink-0 items-center gap-1.5 border-b border-border bg-background pr-2 pl-2 [&_button]:-scroll-mt-20 ${className}`}>
     <TabStrip tabs={tabs} className="flex-1" />
     {walk}{full !== undefined && <FillIt full={full} />}<CloseIt />
   </div>
 );
 
-const CloseIt = () => <Button variant="ghost" size="icon" className="-scroll-mt-20" aria-label="Close the panel" title="Close the panel, its tabs stay (Esc)" onClick={closePanel}><Close /></Button>;
+const CloseIt = () => <Button variant="ghost" size="icon" aria-label="Close the panel" title="Close the panel, its tabs stay (Esc)" onClick={closePanel}><Close /></Button>;
 
 function FillIt({ full }: { full: boolean }) {
   const says = full ? "Back beside the page" : "Use the whole width";
