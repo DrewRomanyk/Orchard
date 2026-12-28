@@ -14,7 +14,7 @@ use crate::{
     initiatives::takes_no_more,
     left_out::{ends, is_left_out},
     optional::{self, Advice, Choice, Optional},
-    rollouts::{MayMove, begin, moves},
+    rollouts::{MayMove, begin, goes_on, moves},
     threads::became,
     values::{json, new_id},
 };
@@ -310,11 +310,23 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         let number = shown.publication + 1;
+        let counted: Option<i64> = sqlx::query_scalar(
+            "SELECT revision FROM publications WHERE space=? AND task=? AND number=?",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(shown.publication)
+        .fetch_optional(&mut *tx)
+        .await?;
         let was_off = optional::off_in(&mut tx, space, task).await?;
         publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;
         optional::came_in(&mut tx, space, task, &was_off).await?;
-        let rights = begin(&mut tx, tap, task, (number, shown.revision), shown.rollouts);
-        if let Err(refusal) = rights.await? {
+        let approved = (number, shown.revision);
+        let flags = match counted == Some(shown.revision) {
+            true => goes_on(&mut tx, space, task, approved, shown.rollouts).await?,
+            false => begin(&mut tx, tap, task, approved, shown.rollouts).await?,
+        };
+        if let Err(refusal) = flags {
             return Ok(refusal.into());
         }
         sqlx::query(

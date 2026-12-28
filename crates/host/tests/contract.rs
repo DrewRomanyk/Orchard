@@ -159,7 +159,6 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("RolloutPlan", vec![json(&rollout_plan()), json(&enough)]);
     let readable = RolloutPlans {
         wrong: None,
-        moves_now: None,
         ..rollout_plans()
     };
     add(

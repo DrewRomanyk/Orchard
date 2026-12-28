@@ -410,7 +410,8 @@ export type Approval = {
   optional?: Array<ChosenOptional>,
   /**
    * Each flag of the design, in that order. With it Orchard moves these flags from now on.
-   * Absent approves the design without that.
+   * Absent approves the design without that. If this version counts already, it has to be absent: what the
+   * owner agreed to for its flags stays.
    */
   rollouts?: Array<ReadPlan>,
 };
@@ -3926,11 +3927,6 @@ export type RolloutPlans = {
   plans: Array<RolloutPlan>,
   /** Why Orchard cannot read the schedule. The design cannot be approved like this. */
   wrong?: string,
-  /**
-   * Orchard moves these flags now, by the approval that counts. Another one of the same design ends
-   * that, unless it says so again.
-   */
-  movesNow?: boolean,
 };
 
 /**

@@ -15,7 +15,7 @@ import { Starting, starting, startingFacts, startingNames, unfinished, useStarti
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, olderOf, undecided } from "./facts.ts";
 import { OPTIONAL_CHANGED, Switches } from "./Optional.tsx";
-import { isReady, Plans, readPlans } from "./MovedFlag.tsx";
+import { isOver, isReady, Plans, readPlans } from "./MovedFlag.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 
@@ -33,8 +33,8 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const [later, setLater] = useState(false);
   const change = useChange("task");
   const [alone, moveAlone] = useState(false);
-  // An older revision has no right of its own, because only the newest one can be read for that.
-  const plans = revision === task.design.latest.number ? task.rolloutPlans?.plans ?? [] : [];
+  // An older revision has no right of its own, because only the newest one can be read for that. The one that counts keeps its own.
+  const plans = !again && revision === task.design.latest.number ? task.rolloutPlans?.plans ?? [] : [];
   const wrong = revision === task.design.latest.number ? task.rolloutPlans?.wrong : undefined;
   const moves = isReady(plans) && !alone;
   const [switched = {}, setSwitched] = useSwitched(task.id);
@@ -125,9 +125,9 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
           <Plans plans={plans} />
           {isReady(plans) ? <Tick checked={!alone} onTick={(yes) => moveAlone(!yes)}>Let Orchard move {plans.length === 1 ? "this flag" : "these flags"} by {plans.length === 1 ? "this schedule" : "these schedules"}</Tick>
             : <p className="text-sm text-muted-foreground">You can approve the design now and say yes to this later, under Rollout.</p>}
-          {task.rolloutPlans?.movesNow && !moves && <p className="note"><b>Orchard moves {plans.length === 1 ? "this flag" : "these flags"} now.</b> With this approval it stops that and no longer watches {plans.length === 1 ? "it" : "them"}. If somebody has {plans.length === 1 ? "it" : "one"} already, first turn it off or take it over, under Rollout.</p>}
         </>
       )}
+      {again && task.rollouts.some((one) => !isOver(one) && one.state !== "done") && <p>What you agreed to for {task.rollouts.length === 1 ? "the flag" : "its flags"} stays as it is. You can change that under Rollout.</p>}
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} of={itself} />}

@@ -903,9 +903,7 @@ impl Orchard {
             let counts = matches!(one.ended, None | Some((RolloutEnd::Done, ..)));
             counts && approved.is_some_and(|approved| approved.number == one.publication)
         });
-        let moves_now = given.next().is_some();
-        // Only a design with something to switch can be approved again as it is.
-        if !moves_now || task.optional.is_some() {
+        if given.next().is_none() {
             task.rollout_plans = match rule::named(&design.text) {
                 Ok(all) if all.is_empty() => None,
                 Ok(all) => Some(RolloutPlans {
@@ -913,12 +911,10 @@ impl Orchard {
                         .map(|one| one.shown)
                         .collect(),
                     wrong: None,
-                    moves_now: moves_now.then_some(true),
                 }),
                 Err(why) => Some(RolloutPlans {
                     plans: vec![],
                     wrong: Some(why),
-                    moves_now: moves_now.then_some(true),
                 }),
             };
         }

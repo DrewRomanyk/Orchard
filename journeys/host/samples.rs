@@ -2549,7 +2549,6 @@ pub fn rollout_plans() -> RolloutPlans {
     RolloutPlans {
         plans: vec![rollout_plan()],
         wrong: Some(s("The schedule of “menu” does not say “steps”.")),
-        moves_now: Some(true),
     }
 }
 

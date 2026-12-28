@@ -3242,7 +3242,8 @@ received! {
         /// One for each of `Task.optional`. The approval holds for exactly these.
         optional: Option<Vec<ChosenOptional>>,
         /// Each flag of the design, in that order. With it Orchard moves these flags from now on.
-        /// Absent approves the design without that.
+        /// Absent approves the design without that. If this version counts already, it has to be absent: what the
+        /// owner agreed to for its flags stays.
         rollouts: Option<Vec<ReadPlan>>,
     }
 

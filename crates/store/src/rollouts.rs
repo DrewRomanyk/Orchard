@@ -460,7 +460,50 @@ pub(crate) fn moves(rollouts: &[MayMove<'_>]) -> String {
     }
 }
 
-/// Every approval of a design comes here. What an earlier one let Orchard do ends with it.
+async fn schedules_of(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    revision: i64,
+) -> Result<std::result::Result<Vec<Schedule>, Refusal>> {
+    let design: String =
+        sqlx::query_scalar("SELECT text FROM revisions WHERE space=? AND task=? AND number=?")
+            .bind(space)
+            .bind(task)
+            .bind(revision)
+            .fetch_one(tx)
+            .await?;
+    Ok(named(&design).map_err(Refusal::Schedule))
+}
+
+/// The version of the design that counted already was approved once more, as `publication`. The yes to a
+/// flag is for that version, so it stays as it is, with a pause, an "off" and an end. An approval that
+/// could give or end it here would undo what the owner said at the flag since.
+pub(crate) async fn goes_on(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    (publication, revision): (i64, i64),
+    rights: &[MayMove<'_>],
+) -> Result<std::result::Result<(), Refusal>> {
+    if let Err(why) = schedules_of(tx, space, task, revision).await? {
+        return Ok(Err(why));
+    }
+    if !rights.is_empty() {
+        return Ok(Err(Refusal::Outdated));
+    }
+    sqlx::query(
+        "UPDATE rollouts SET publication=?3 WHERE space=?1 AND task=?2 AND publication=?3-1",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(publication)
+    .execute(tx)
+    .await?;
+    Ok(Ok(()))
+}
+
+/// The first approval of a version of the design. What an earlier one let Orchard do ends with it.
 pub(crate) async fn begin(
     tx: &mut SqliteConnection,
     tap: Tap<'_>,
@@ -469,16 +512,9 @@ pub(crate) async fn begin(
     rights: &[MayMove<'_>],
 ) -> Result<std::result::Result<(), Refusal>> {
     let space = tap.space;
-    let design: String =
-        sqlx::query_scalar("SELECT text FROM revisions WHERE space=? AND task=? AND number=?")
-            .bind(space)
-            .bind(task)
-            .bind(revision)
-            .fetch_one(&mut *tx)
-            .await?;
-    let schedules = match named(&design) {
+    let schedules = match schedules_of(tx, space, task, revision).await? {
         Ok(all) => all,
-        Err(why) => return Ok(Err(Refusal::Schedule(why))),
+        Err(why) => return Ok(Err(why)),
     };
     let asked = rights.iter().map(|one| one.schedule);
     if !rights.is_empty() && !asked.eq(schedules.iter().map(|one| &*one.text)) {

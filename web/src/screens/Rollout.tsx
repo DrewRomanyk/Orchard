@@ -12,7 +12,7 @@ export const ROLLOUT = "rollout";
 export function Rollout({ task, project, artifacts }: { task: Task; project: Project | undefined; artifacts: Opens }) {
   const { plan: { flag }, rollouts, rolloutPlans, design } = task;
   const flags = flagsOf(task).filter(({ artifact }) => !rollouts.some((one) => one.artifactId === artifact.id && !isOver(one)));
-  const plans = rolloutPlans?.movesNow ? [] : rolloutPlans?.plans ?? [];
+  const plans = rolloutPlans?.plans ?? [];
   const waits = !design.publication || design.edit !== undefined;
   return (
     <Part id={ROLLOUT} title="Rollout">

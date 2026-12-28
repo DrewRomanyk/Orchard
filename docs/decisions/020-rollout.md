@@ -31,8 +31,9 @@ clean up: 14 days after everyone has it
 - **It is a right of its own,** kept as one row with the block that was approved. It is for this version of the design, this flag, these steps and the actions of the kind as they were then.
 - **It can come after the approval,** because a flag is often made only by the change itself. Until then the page says what is missing. It is the same sentence and the same tap, and it counts only for the approval of the newest version.
 - **Only Orchard uses it.** As long as it counts, no rule of the owner, no Lead and no worker moves this flag.
-- **It ends** with the next approval of the design, or when the owner leaves the flag as it is. A newer version of the design that nobody approved holds the steps.
-- **Another approval goes on where the flag is,** if it has the same share as one of its steps, or else with the next higher one. If the new design has no schedule for a flag that is open for somebody, the owner first turns it off or leaves it.
+- **It ends** when another version of the design is approved, or when the owner leaves the flag as it is. A newer version of the design that nobody approved holds the steps.
+- **The same version can be approved again,** such as [with another optional phase](003-dispatch.md#optional-phases-and-steps). That says nothing about a flag: the right, a pause and an "off" stay as they are, and an approval that brings a yes for it is refused.
+- **The approval of another version goes on where the flag is,** if it has the same share as one of its steps, or else with the next higher one. If the new design has no schedule for a flag that is open for somebody, the owner first turns it off or leaves it.
 - **From an old page only a pause and "off" count.** Going on, a yes and leaving the flag to the owner rest on the pause, on who has the flag and on whether it has to be off. Otherwise an old page could end a newer pause, or leave a flag open that it shows as off, and nobody would watch it.
 - **A task cannot be dropped, and its project not archived or its initiative completed, while its flag is open for somebody and Orchard watches it.** Otherwise nobody would watch. The owner first turns it off or leaves it, which is one tap.
 - **Going back to an older Orchard ends it.** Only the newer data knows what was done since.

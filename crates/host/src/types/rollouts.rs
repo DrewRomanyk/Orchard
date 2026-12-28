@@ -49,9 +49,6 @@ sent! {
         ;
         /// Why Orchard cannot read the schedule. The design cannot be approved like this.
         wrong: String,
-        /// Orchard moves these flags now, by the approval that counts. Another one of the same design ends
-        /// that, unless it says so again.
-        moves_now: bool,
     }
 
     struct RolloutStep {

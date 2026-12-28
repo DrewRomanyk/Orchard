@@ -63,53 +63,57 @@ fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
     host.stop();
 }
 
-/// The owner switches on another phase of a design that they approved before. That is another approval, so it
-/// says again that Orchard moves the flag, or nobody does it from then on.
+/// The owner switches on another phase of a design that they approved before. The yes to its flag is for that
+/// version of the design, so neither the flag nor what the owner said about it since changes.
 #[test]
-fn another_choice_of_phases_says_again_who_moves_the_flag() {
+fn another_choice_of_phases_leaves_the_flag_alone() {
     let shop = Shop::new();
     with_a_rollout(&shop.place);
     let host = shop.host();
     let task = shop.task_of(&host, "own/ship");
     shop.link_all(&host, &task);
     let path = format!("/api/tasks/{task}/approve");
-    let approves = |rollout: bool, moves: bool| {
-        let shown = host.task(&task);
-        let mut body = approval(&shown);
+    let chooses = |rollout: bool| {
+        let mut body = approval(&host.task(&task));
         body["optional"] = switched(rollout, false);
-        if moves {
-            body["rollouts"] = read_plans(&shown);
-        }
         body
     };
-    let first = host.tap(&path, &approves(false, true));
-    let moves_now = |task: &Value| task["rolloutPlans"]["movesNow"].clone();
-    assert_eq!(moves_now(&first), true, "{first:#}");
-    let again = host.tap(&path, &approves(true, true));
-    let flag = |task: &Value| {
-        let one = &task["rollouts"][0];
-        (one["id"].clone(), text(&one["state"]).to_owned())
-    };
-    let [(old, before), (new, now)] = [flag(&first), flag(&again)];
-    assert_ne!(old, new, "each approval gives a right of its own");
-    assert_eq!([before, now], ["waits", "waits"]);
-    assert_eq!(moves_now(&again), true);
-
-    let alone = host.tap(&path, &approves(false, false));
-    assert_eq!(flag(&alone), (new, "replaced".into()));
-    let plans = &alone["rolloutPlans"];
-    assert!(
-        plans["plans"][0].is_object() && moves_now(&alone).is_null(),
-        "it can get another yes: {plans}"
+    let read = read_plans(&host.task(&task));
+    let mut first = chooses(false);
+    first["rollouts"] = read.clone();
+    let first = host.tap(&path, &first)["rollouts"][0].clone();
+    let paused = taps(&host, &first, "pause")["rollouts"][0].clone();
+    let again = host.tap(&path, &chooses(true));
+    assert_eq!(again["rolloutPlans"], Value::Null, "it asks for nothing");
+    let still = &again["rollouts"][0];
+    assert_eq!(
+        [&still["id"], &still["paused"], &still["shown"]],
+        [&first["id"], &json!(true), &paused["shown"]],
+        "the pause stays, and what was read of it still counts: {still:#}"
     );
+    taps(&host, still, "go_on");
 
-    // Once somebody has it, no approval leaves it without a watch.
-    host.tap(&path, &approves(false, true));
     shop.merged(&task);
     shop.passes(HOUR, 0.01);
     until_share(&shop, &host, &task, 10);
-    let (status, why) = host.refused(&path, &approves(false, false));
-    assert!(status == 422 && why.contains("menu"), "{status} {why}");
+    host.tap(&path, &chooses(false));
+    let open = until_share(&shop, &host, &task, 10);
+    assert_eq!(open["id"], first["id"], "it goes on where it was");
+    assert_eq!(shop.moves(), ["10 did"]);
+
+    // The owner takes the yes back. A page from before cannot bring it again with another choice.
+    let left = taps(&host, &open, "leave");
+    assert_eq!(left["rollouts"][0]["state"], "left");
+    let mut late = chooses(true);
+    late["rollouts"] = read_plans(&host.task(&task));
+    let (status, why) = host.refused(&path, &late);
+    assert_eq!(status, 409, "{why}");
+    let after = host.tap(&path, &chooses(true));
+    assert_eq!(after["rollouts"][0]["state"], "left");
+    let mut yes = json!({ "publication": after["design"]["publication"]["number"], "revision": 1 });
+    yes["rollouts"] = read_plans(&after);
+    let moves = host.tap(&format!("/api/tasks/{task}/rollouts"), &yes);
+    assert_eq!(moves["rollouts"][0]["state"], "opens", "{moves:#}");
     host.stop();
 }
 

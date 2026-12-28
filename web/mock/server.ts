@@ -1485,14 +1485,6 @@ export class Mock {
     task.rolloutPlans = { plans: [{ flag, says, cleanUp, missing, ...(missing.length === 0 && { shown: "k1 k2" }), steps: steps.map(({ share, lasts }) => ({ share, lasts })) }] };
   }
 
-  /** Orchard moves the flag, and the same design can be approved again. */
-  movesNow(task: T.Task): void {
-    this.plans(task);
-    const { rolloutPlans } = task;
-    this.rolls(task);
-    task.rolloutPlans = { ...rolloutPlans!, movesNow: true };
-  }
-
   /** Nobody measures what nobody has. */
   #unmeasured = ({ numbers }: T.Rollout) => numbers.map(({ is: _is, value: _value, ...one }) => one);
 
@@ -2288,6 +2280,7 @@ export class Mock {
     if ((before?.number ?? 0) !== body.publication) throw outdated("The design was approved again after this was shown.");
     if (body.plan !== task.plan.version) throw outdated("What this task waits for has changed.");
     if (body.newest !== design.latest.number) throw outdated(`r${design.latest.number} is newer than what was on your screen.`);
+    if (body.rollouts && before?.revision === body.revision) throw outdated("The yes to its flag is given at the flag.");
     if (body.rollouts) this.#letMove(task, { rollouts: body.rollouts });
     const open = task.requests.filter((r) => r.state === "open");
     const seen = (all: T.Approval["closes"]) => all.map((r) => `${r.id} ${r.version}`).join();
