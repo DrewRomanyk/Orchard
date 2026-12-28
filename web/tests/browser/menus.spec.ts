@@ -122,32 +122,52 @@ test("what would close a circle says why it cannot be chosen", async ({ page, or
   await expect(row(menu, /first-run guide/)).not.toHaveAttribute("aria-disabled");
 });
 
-test("a list that comes late says so, and takes no tap that was on its way before it came", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-logs");
-  let come = () => {};
-  const held = new Promise<void>((done) => (come = done));
-  const { mock } = orchard;
-  const { handle } = mock;
-  mock.handle = async (req, res) => {
-    if (req.url === "/api/tasks/t-logs/waits") await held;
-    return handle.call(mock, req, res);
-  };
-  const menu = await choices(page, WAIT);
-  await expect(menu).toContainText("Loading the other tasks…");
-  await expect(menu.getByRole("option")).toHaveCount(0);
-  await page.waitForTimeout(400);
-  come();
-  const first = row(menu, new RegExp(LATE));
-  await expect(first).toBeVisible();
-  const { x, y, width, height } = (await first.boundingBox())!;
-  await page.mouse.click(x + width / 2, y + height / 2);
-  await expect(menu).toContainText("The list had just moved, so nothing was sent.");
-  expect(orchard.sent()).toEqual([]);
-  await expect(menu.locator("[data-moved]")).toHaveCount(0);
-  await first.click();
-  await expect(menu).toHaveCount(0);
-  expect(orchard.sent()).toHaveLength(1);
-});
+/** Taps the middle of a row in the very moment in which the rows came, however fast the computer is. Says whether the row was what lay there. */
+const asTheyCome = (menu: Locator, name: string) => menu.evaluateHandle((box, name) => ({
+  hit: new Promise<boolean>((done) => {
+    const look = new MutationObserver(() => {
+      if (!box.querySelector("[data-moved]")) return;
+      look.disconnect();
+      const row = [...box.querySelectorAll("[role=option]")].find((one) => one.textContent!.includes(name))!;
+      const { x, y, width, height } = row.getBoundingClientRect();
+      const there = document.elementFromPoint(x + width / 2, y + height / 2);
+      there?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      done(row.contains(there));
+    });
+    look.observe(box, { subtree: true, childList: true, attributes: true });
+  }),
+}), name);
+
+// The first row is in sight whatever the size of the letters is, and so is the last one, which only opens a form.
+for (const [which, name] of [["first", "Write the first-run guide"], ["last", "Set the step and the point yourself…"]] as const) {
+  test(`a list that comes late says so, and its ${which} row takes no tap that was on its way before it came`, async ({ page, orchard }) => {
+    await orchard.open("tasks/t-logs");
+    let come = () => {};
+    const held = new Promise<void>((done) => (come = done));
+    const { mock } = orchard;
+    const { handle } = mock;
+    mock.handle = async (req, res) => {
+      if (req.url === "/api/tasks/t-logs/waits") await held;
+      return handle.call(mock, req, res);
+    };
+    const menu = await choices(page, WAIT);
+    await expect(menu).toContainText("Loading the other tasks…");
+    await expect(menu.getByRole("option")).toHaveCount(0);
+    // Nobody aims at anything in a menu that opened just now. Longer does no harm.
+    await page.waitForTimeout(400);
+    const tap = await asTheyCome(menu, name);
+    come();
+    expect(await tap.evaluate(({ hit }) => hit), "the row was in sight").toBe(true);
+    await expect(menu).toContainText("The list had just moved, so nothing was sent.");
+    await expect(doing(page)).toHaveCount(0);
+    expect(orchard.sent()).toEqual([]);
+    await expect(menu.locator("[data-moved]")).toHaveCount(0);
+    await row(menu, new RegExp(name)).click();
+    await expect(menu).toHaveCount(0);
+    await expect(doing(page)).toHaveCount(which === "last" ? 1 : 0);
+    expect(orchard.sent()).toHaveLength(which === "last" ? 0 : 1);
+  });
+}
 
 test("a tap counts for what was on the screen, also if the task went on meanwhile", async ({ page, orchard }) => {
   const { mock } = orchard;

@@ -105,11 +105,11 @@ test("in a list of the Lead each task has its own switches, and nothing that is 
   const line = (name: string) => page.getByRole("region", { name, exact: true });
   const [format, kept, draft] = [line("Write a month as CSV"), line("Name the kept edits in the export"), line("Export button")];
   await expect(box(kept, "Rollout")).toBeChecked();
-  await expect(kept).toContainText("Starts with Codex");
+  await expect(kept).toContainText(/Starts with.*Codex/);
   // Accepting the list does not approve this one's design.
   await expect(draft.getByRole("checkbox")).toHaveCount(0);
   // The Lead named the phases that start here, and another one that the owner switches on is not among them.
-  await expect(format).toContainText("Only Build and Review start by themselves, with Codex");
+  await expect(format).toContainText(/Only Build and Review start by themselves, with.*Codex/);
   await box(kept, "Rollout").click();
   await expect(box(format, "Rollout")).toBeChecked();
   await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
@@ -152,4 +152,16 @@ test("the page of a workflow says what is off, and when it is worth having", asy
   await expect(phases.filter({ hasText: /^Log check/ })).toContainText(`${off} “When a mistake would only show in the logs.”`);
   await expect(phases.filter({ hasText: /^Build/ }).first()).not.toContainText(off);
   await audit(page);
+});
+
+test("a new task shows which phases and steps of its workflow are optional", async ({ page, orchard }) => {
+  optional(orchard.mock);
+  await orchard.open("projects/prj-orchard/write");
+  await expect(page.getByText("Phases: Build (Build, Review), then optional Rollout (Switch it on, optional Log check)")).toBeVisible();
+  await page.getByRole("radio", { name: /^Build and review/ }).check();
+  const phases = page.getByRole("list", { name: "Phases of Build and review" });
+  await expect(phases.getByText("Rollout optional", { exact: true })).toBeVisible();
+  await expect(phases.getByRole("list", { name: "Steps of Rollout" }).getByRole("listitem")).toHaveText([/^Switch it on\s*New agent$/, /^Log check\s*Optional · New agent$/]);
+  const [all, form] = await Promise.all([phases.boundingBox(), page.getByRole("textbox", { name: "Title" }).boundingBox()]);
+  expect(all!.width).toBeCloseTo(form!.width, 0);
 });
