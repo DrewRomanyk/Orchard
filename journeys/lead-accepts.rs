@@ -146,6 +146,7 @@ impl Trial {
             outdates: &[],
             left_out: None,
             starts: None,
+            rollouts: &[],
         };
         done(self.desk.store.approve(tap(), &task, shown).await?);
         Ok(task)
@@ -163,6 +164,7 @@ impl Trial {
             outdates: &[waits.into()],
             left_out: None,
             starts: None,
+            rollouts: &[],
         };
         done(self.desk.store.approve(tap(), task, shown).await?);
         Ok(())

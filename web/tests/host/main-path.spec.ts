@@ -20,8 +20,10 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   await page.getByLabel("Command of check 1").fill("test -s README.md");
   await page.getByRole("button", { name: "Add project" }).click();
   await toSettings(page);
+  await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("link", { name: "Work" }).click();
   await page.getByText("If a check wants to download something").click();
   await expect(page.locator("code").filter({ hasText: /^\/.*\/prepared\/j\d+$/ })).toBeVisible();
+  await page.goBack();
   await page.goBack();
   await (await sidebar(page)).getByRole("button", { name: "New", exact: true }).click();
   await tapRow(page.getByRole("menuitem", { name: "Task" }));

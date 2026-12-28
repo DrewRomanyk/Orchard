@@ -44,6 +44,11 @@ decimal may need a manual share first. The version covers the entire file,
 so another flag's edit also invalidates approval and can retrigger a rule.
 Use separate files for independent automatic schedules.
 
+**A rollout by its schedule** uses *Give a variant to a share of people* and *Switch the flag*, see `share` in
+[the contract](../../contracts/artifact/README.md#a-share-of-the-people). The rule has to divide people already
+and name the new variant first, because the share in a reading is that of the first one. If an answer
+gets lost, the program compares the file with the version from before and with the requested setting.
+
 Task completion offers to remove a fully allocated split and make its winner
 the default. Static flags need no cleanup. Orchard deduplicates cards.
 The panel compares consecutive readings while open. No history, operation

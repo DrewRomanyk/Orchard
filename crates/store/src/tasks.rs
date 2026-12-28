@@ -13,6 +13,7 @@ use crate::{
     identities,
     initiatives::takes_no_more,
     left_out::{ends, is_left_out},
+    rollouts::{MayMove, begin, moves},
     threads::became,
     values::{json, new_id},
 };
@@ -80,6 +81,9 @@ pub struct Approve<'a> {
     pub left_out: Option<&'a str>,
     /// The phases that start by themselves from now on, if the owner says so with the same tap.
     pub starts: Option<ByItself<'a>>,
+    /// The flags that Orchard moves from now on, if the owner says so with the same tap. One for each
+    /// schedule of the design in its order, or none.
+    pub rollouts: &'a [MayMove<'a>],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -228,7 +232,8 @@ impl Store {
             ),
             (&closes, &stops, &outdates),
         )) + &told(shown.starts)
-            + &ends(shown.left_out);
+            + &ends(shown.left_out)
+            + &moves(shown.rollouts);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -297,6 +302,10 @@ impl Store {
         }
         let number = shown.publication + 1;
         publish(&mut tx, tap, task, number, shown.revision).await?;
+        let rights = begin(&mut tx, tap, task, (number, shown.revision), shown.rollouts);
+        if let Err(refusal) = rights.await? {
+            return Ok(refusal.into());
+        }
         sqlx::query(
             "UPDATE requests SET state='closed', closed_by=?
             WHERE space=? AND task=? AND state='open'",

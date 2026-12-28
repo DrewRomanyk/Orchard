@@ -37,6 +37,8 @@ test("every word has to fit, in any order, by the project too, and accents make 
   assert.deepEqual(names("変更"), { Tasks: ["予定の変更を知らせる"] });
   assert.deepEqual(names("orchard settings"), { "Settings of projects": ["Settings of Orchard"] });
   assert.deepEqual(names("cafe checks"), { "Settings of projects": ["Settings of Café Kalender"] });
+  const leads = (query: string) => find(query, { projects }, undefined).flatMap(({ hits }) => hits.map(({ to }) => to));
+  assert.deepEqual([leads("orchard settings"), leads("orchard checks"), leads("orchard branch")].map(([to]) => to?.replace(/^.*\/settings/, "")), ["", "/work", "/work"]);
   assert.deepEqual(names("budget"), { Settings: ["Agents and plans"] });
   assert.deepEqual(names("new task"), { Start: ["New task"] });
   assert.deepEqual(names(".*"), {});

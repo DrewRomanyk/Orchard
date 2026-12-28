@@ -487,6 +487,7 @@ async fn a_new_design_closes_what_is_open_and_keeps_what_was_answered() -> Resul
         outdates: &[],
         left_out: None,
         starts: None,
+        rollouts: &[],
     };
     // Every question that this closes was on screen.
     let some = [(team.ids[1].clone(), 1)];
@@ -528,7 +529,7 @@ async fn a_dropped_or_paused_task_keeps_its_questions() -> Result<()> {
     Ok(())
 }
 
-/// The table as every Orchard before number 66 had it.
+/// The table as every Orchard before number 69 had it.
 async fn with_older_requests(
     file: &Path,
     made: &BTreeMap<String, String>,

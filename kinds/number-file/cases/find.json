@@ -1,0 +1,8 @@
+{
+  "why": "A file is found by its path, and another text is not its matter",
+  "steps": [
+    {"files": {"errors.jsonl": "{\"time\": \"2026-12-25T08:00:00Z\", \"value\": 0.5, \"count\": 10}\n{\"time\": \"2026-12-25T08:01:00Z\", \"value\": 0.04, \"count\": 120}\n{\"time\": \"2026-12-25T08:02:00Z\", \"value\": null, \"count\": 0}\n{\"time\": \"2026-12-25T08:20:00Z\", \"value\": 0.02, \"count\": 80}\n{\"time\": \"2026-12-25T08:21:00Z\", \"value\": 0.08, \"count\": 100}\n"}, "ask": {"question": "find", "text": "{folder}/errors.jsonl"}, "answers": [{"found": {"id": "{folder}/errors.jsonl", "title": "errors.jsonl", "place": "{folder}/errors.jsonl"}}]},
+    {"ask": {"question": "find", "text": "{folder}/none.jsonl"}, "answers": [{"failed": "Cannot find a file at this path."}]},
+    {"ask": {"question": "find", "text": "{folder}/flags.json#menu"}, "answers": [{"not_mine": "A number needs the full path of its file, such as /home/kim/shop/errors.jsonl."}]}
+  ]
+}

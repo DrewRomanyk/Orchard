@@ -19,12 +19,13 @@ import { useStanding } from "./TaskHead.tsx";
 type At = { is: PhaseStep["is"] | "needs"; state: State | undefined; works?: boolean };
 type Standing = ReturnType<typeof useStanding>;
 
-function atOf({ key, is, phase }: PhaseStep, asks: Map<string, State>, standing: Standing): At {
+function atOf({ key, is, phase, opens }: PhaseStep, asks: Map<string, State>, standing: Standing): At {
   const needs = asks.get(key);
   if (needs) return { is: "needs", state: needs };
   if (is !== "now") return { is, state: is === "past" ? "done" : is === "left" ? "dropped" : undefined };
   const works = standing !== undefined && groupOf(standing.state, standing.about) === "working";
   if (phase) return { is, state: isRunning(phase) || works && standing.state === "working" ? "working" : "waiting", works };
+  if (opens !== undefined) return { is, state: opens ? "working" : "waiting", works: opens };
   return { is, state: standing?.state === "on_its_way" ? "on_its_way" : "waiting", works };
 }
 
