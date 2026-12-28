@@ -491,6 +491,22 @@
       "description": "It can say whether one contains a change that was made elsewhere, such as the commit of a merge. Orchard then asks with `contains`.",
       "type": "boolean"
     },
+    "draft": {
+      "description": "One of these can be a draft. Then no rule of the owner acts there, and after that only once the owner said yes to what is there.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "ends"],
+      "properties": {
+        "field": {
+          "description": "The yes_no field that is true for a draft.",
+          "$ref": "#/$defs/name"
+        },
+        "ends": {
+          "description": "The action that makes it no draft any more. It names the field in `sets`.",
+          "$ref": "#/$defs/name"
+        }
+      }
+    },
     "steps": {
       "description": "The way of one from its beginning to its end, which the page shows as a small bar.",
       "type": "array",

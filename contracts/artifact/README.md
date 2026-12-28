@@ -33,6 +33,7 @@ switch-file/
 | `creates` | Optional. It can open a new one, see [Create](#create). |
 | `parts` | Optional: `{"title":"Check","outcomes":{"failure":"failed","timed_out":"ran out of time"}}`. The kind can follow a [named part](#the-parts-of-a-reading), such as one automatic check. `outcomes` are its words for how a part can end, 32 at most. |
 | `contains` | Optional, `true`. The kind can say whether one [contains a change](#whether-it-contains-a-change) that was made elsewhere, such as whether what runs somewhere has a merge in it. |
+| `draft` | Optional: `{"field":"draft","ends":"make_ready"}`. One of these can be [a draft](#drafts). `field` is a `yes_no` that is true for a draft, and `ends` the action that makes it none any more. |
 | `moments` | Which [moments](#moments) of a task the program wants to hear |
 | `reaches` | What it reads and changes outside of its folder, in words for the owner |
 | `token` | Optional. An installed program that prints a token, such as `["gh", "auth", "token"]`. Orchard runs it once for each question. If that fails, the kind runs without `ORCHARD_TOKEN`, so say in plain words what it cannot do then, and name the server in the command if it has several sign-ins. If the kind talks to several servers, the program has to know whose token that is and gets the others itself. It never sends the token of one server to another. **Only the `token` command can reach a system keyring,** because the program inherits nothing of the owner's session. A sign-in that is kept there fails for the program, so let it say that in plain words. |
@@ -168,6 +169,15 @@ An entry that is about an older version than the present one does not end a wait
 - A step is **reached** once every condition of one of its lists holds. The conditions are those of a [rule](#who-may-trigger-it), so they are about closed fields. What nobody knows is not reached.
 - Each step stands for itself, and an earlier one can still be open. **Once the last one is reached, all are:** nobody waits for the checks of what is merged.
 - `shows` names a field whose value stands with the step.
+
+## Drafts
+
+**No rule of the owner acts at a draft,** whoever opened it. With `draft` the kind says how Orchard can tell.
+
+- **Say it in each reading.** If the field is not there or `null`, nobody knows whether it is a draft, and no rule acts then either.
+- Orchard remembers that something was a draft. Once it is none any more, rules act there only after the owner's yes to exactly that version. The action in `ends` is such a yes if the owner taps it, and it names what will happen by itself from then on. If somebody else ends the draft, or the version is another one later, the owner says yes on the page.
+- So no rule can do what `ends` names, and nobody but the owner does it. It has the field in its [`sets`](#actions).
+- Something that Orchard opened as a draft counts as one for every kind, also for one without `draft`.
 
 ## Whether it contains a change
 

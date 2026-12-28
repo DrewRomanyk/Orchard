@@ -618,11 +618,49 @@ pub enum Asker {
     Orchard,
 }
 
+/// How a kind says that one of its artifacts is a draft.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftOf {
+    /// It is `true` for a draft.
+    pub field: String,
+    /// The action that makes it no draft any more.
+    pub ends: String,
+}
+
+/// Whether something is or was a draft. A rule acts only where it is [`Drafted::No`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Drafted {
+    /// It never was one, or the owner said yes to exactly what is there.
+    #[default]
+    No,
+    /// Its kind can tell, and did not. That is no "no".
+    Unknown,
+    Still,
+    /// It is none any more, and the owner did not say yes to what is there.
+    Unapproved,
+}
+
+impl Drafted {
+    /// `was` is whether Orchard ever knew it as a draft, and `yes` whether the owner's yes is for this
+    /// version. A kind that knows no drafts can still have something that Orchard opened as one.
+    pub fn of(kind: Option<&DraftOf>, now: &Values, was: bool, yes: bool) -> Self {
+        match kind.map(|kind| now.get(&kind.field)) {
+            Some(Some(Value::YesNo(true))) => Self::Still,
+            Some(Some(Value::YesNo(false))) | None => match was && !yes {
+                true => Self::Unapproved,
+                false => Self::No,
+            },
+            Some(_) => Self::Unknown,
+        }
+    }
+}
+
 /// Everything besides the reading that decides it, from Orchard's own records.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Standing {
     /// The owner linked it or confirmed the link.
     pub confirmed: bool,
+    pub drafted: Drafted,
     pub paused: bool,
     /// The files of its kind changed since the owner chose.
     pub rests: bool,
@@ -656,6 +694,8 @@ pub enum No {
     /// The owner kept this choice, or gave it to somebody else.
     NotTheirs,
     NotConfirmed,
+    /// Nothing acts at a draft, nor at one that was a draft before the owner's yes to what is there.
+    Draft(Drafted),
     Paused,
     Rests,
     Unplaced,
@@ -725,6 +765,7 @@ impl Choice {
         let no = [
             (!theirs, No::NotTheirs),
             (!standing.confirmed, No::NotConfirmed),
+            (standing.drafted != Drafted::No, No::Draft(standing.drafted)),
             (standing.paused, No::Paused),
             (standing.unplaced, No::Unplaced),
             (standing.rests, No::Rests),

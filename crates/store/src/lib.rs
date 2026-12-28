@@ -12,6 +12,7 @@ mod contained;
 mod conversations;
 mod copy;
 mod draft_rights;
+mod drafted;
 mod drafts;
 mod drops;
 mod events;
@@ -80,6 +81,7 @@ pub use copy::{
     now_on_the_clock, on_the_clock, runs_there,
 };
 pub use draft_rights::{DraftRight, DraftRightView};
+pub use drafted::DraftYes;
 pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
 pub use favorites::Favorite;
@@ -588,6 +590,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("artifacts", "parts", "TEXT CHECK (json_valid(parts))"),
         ("artifacts", "contains", "TEXT CHECK (json_valid(contains))"),
+        (
+            "artifacts",
+            "was_draft",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1))",
+        ),
         ("sendings", "merge", "INTEGER"),
         (
             "artifact_actions",
@@ -670,7 +677,6 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
         ("sendings", "by_design", "INTEGER"),
-        ("artifact_links", "confirmed_for", "TEXT"),
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),
         (
@@ -772,6 +778,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    // What was opened as a draft before Orchard kept that.
+    tx.execute(
+        "UPDATE artifacts SET was_draft=1 WHERE was_draft=0 AND (space,id) IN
+            (SELECT space, id FROM artifacts_sent_as_drafts)",
+    )
+    .await?;
     identities::fill(&mut tx).await?;
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.

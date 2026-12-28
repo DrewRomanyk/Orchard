@@ -14,6 +14,7 @@ use crate::{
     board::{Board, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     conversations::{Conversation, left_of},
+    drafted::forget_drafts,
     identities::{self, Identity},
     leads::{Which, hand_up, hand_up_held},
     pauses,
@@ -524,6 +525,8 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     .bind(&artifacts)
     .fetch_one(&mut *tx)
     .await?;
+
+    forget_drafts(tx, space, &ids, &artifacts).await?;
 
     // What another project has stays there without what it says of this one. A rule would do once more
     // whatever nobody remembers.

@@ -68,11 +68,6 @@ pub struct LinkView {
     pub by: LinkedBy,
     /// The owner linked it or saw it. Rules count only then.
     pub confirmed: bool,
-    /// The right of a design opened what is there, so each commit there needs that yes anew.
-    pub of_design: bool,
-    /// And nobody accepted its work yet, or nobody knows yet whether this is such a draft. So the yes
-    /// would count for nothing.
-    pub before_yes: bool,
     pub number: i64,
     pub at: i64,
     pub made_by: Option<MadeBy>,
@@ -243,7 +238,7 @@ impl Store {
         let ids = match link(&mut tx, tap.space, new, owner, now).await? {
             Linked::New(ids) => ids,
             Linked::Already(ids) => {
-                change(&mut tx, tap.space, &ids.link, about, true).await?;
+                change(&mut tx, tap.space, &ids.link, about).await?;
                 ids
             }
             _ => return Ok(Refusal::Missing.into()),
@@ -290,15 +285,13 @@ impl Store {
         Ok(linked)
     }
 
-    /// Say what the task wants of it. `number` is what was on screen, and so is `confirms`, the version
-    /// for which the owner read what will happen there by itself.
+    /// Say what the task wants of it, and confirm it with that. `number` is what was on screen.
     pub async fn change_link(
         &self,
         tap: Tap<'_>,
         id: &str,
         number: i64,
         about: About<'_>,
-        confirms: Option<&str>,
     ) -> Result<Tapped<LinkIds>> {
         let what = json(&(
             ("change link", id, number),
@@ -312,12 +305,7 @@ impl Store {
         if !has_phase(&mut tx, tap.space, &task, about.phase).await? {
             return Ok(Refusal::Missing.into());
         }
-        if let Some(version) = confirms
-            && let Some(why) = confirm_draft(&mut tx, tap.space, id, version).await?
-        {
-            return Ok(why.into());
-        }
-        change(&mut tx, tap.space, id, about, confirms.is_some()).await?;
+        change(&mut tx, tap.space, id, about).await?;
         let project = project_of(&mut tx, tap.space, &task).await?;
         tap.record(&mut tx, &what, id, project.as_deref()).await?;
         tx.commit().await?;
@@ -995,12 +983,7 @@ async fn read_links(
     of: Option<&str>,
 ) -> Result<Vec<(LinkView, i64)>> {
     let sql = format!(
-        "SELECT l.*, x.artifact AS from_artifact, f.title AS from_title, x.words AS from_words,
-            EXISTS (SELECT 1 FROM links_for_rules r WHERE r.space=l.space AND r.id=l.id) AS counts,
-            EXISTS (SELECT 1 FROM drafts_there d WHERE d.space=l.space AND d.artifact=l.artifact)
-                AS of_design,
-            EXISTS (SELECT 1 FROM drafts_there d WHERE d.space=l.space AND d.artifact=l.artifact
-                AND d.accepted IS NULL) AS before_yes
+        "SELECT l.*, x.artifact AS from_artifact, f.title AS from_title, x.words AS from_words
         FROM artifact_links l
         LEFT JOIN artifact_actions x ON x.space=l.space AND x.id=l.who AND x.made=l.artifact
         LEFT JOIN artifacts f ON f.space=x.space AND f.id=x.artifact
@@ -1024,9 +1007,7 @@ async fn read_links(
                 "lead" => LinkedBy::Lead,
                 _ => LinkedBy::Agent,
             },
-            confirmed: row.try_get("counts")?,
-            of_design: row.try_get("of_design")?,
-            before_yes: row.try_get("before_yes")?,
+            confirmed: row.try_get("confirmed")?,
             number: row.try_get("number")?,
             at: row.try_get("at")?,
             made_by: match row.try_get("from_artifact")? {
@@ -1171,59 +1152,14 @@ pub(crate) async fn link(
     Ok(Linked::New(LinkIds { link: id, artifact }))
 }
 
-/// A draft that opened by itself is confirmed for the accepted commit that the owner saw, and for no
-/// other one, see `drafts_there`. No other way to confirm a link counts for it. Any other link is
-/// confirmed for whatever comes. Gives why not.
-async fn confirm_draft(
-    tx: &mut SqliteConnection,
-    space: &str,
-    id: &str,
-    version: &str,
-) -> Result<Option<Refusal>> {
-    let sql = "SELECT a.version=?, d.accepted FROM artifact_links l
-        JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
-        JOIN drafts_there d ON d.space=l.space AND d.artifact=l.artifact
-        WHERE l.space=? AND l.id=? ORDER BY d.accepted IS NULL DESC";
-    let there: Option<(bool, Option<String>)> = sqlx::query_as(sql)
-        .bind(version)
-        .bind(space)
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    let Some((is_shown, accepted)) = there else {
-        return Ok(None);
-    };
-    if accepted.is_none() {
-        return Ok(Some(Refusal::NotAcceptedYet));
-    }
-    if !is_shown {
-        return Ok(Some(Refusal::Outdated));
-    }
-    sqlx::query("UPDATE artifact_links SET confirmed_for=? WHERE space=? AND id=?")
-        .bind(accepted)
-        .bind(space)
-        .bind(id)
-        .execute(tx)
-        .await?;
-    Ok(None)
-}
-
-async fn change(
-    tx: &mut SqliteConnection,
-    space: &str,
-    id: &str,
-    about: About<'_>,
-    confirms: bool,
-) -> Result<()> {
+async fn change(tx: &mut SqliteConnection, space: &str, id: &str, about: About<'_>) -> Result<()> {
     sqlx::query(
-        "UPDATE artifact_links SET role=?, wants=?, phase=?, confirmed=max(confirmed,?),
-            number=number+1
+        "UPDATE artifact_links SET role=?, wants=?, phase=?, confirmed=1, number=number+1
         WHERE space=? AND id=?",
     )
     .bind(about.role)
     .bind(json(&names(about.wants).into_iter().collect::<Vec<_>>()))
     .bind(about.phase)
-    .bind(confirms)
     .bind(space)
     .bind(id)
     .execute(tx)

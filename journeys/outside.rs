@@ -4,8 +4,8 @@
 use orchard_core::{
     RunFor,
     artifact::{
-        Contained, Contains, Entry, Event, Field, How, Look, Reading, Signed, Type, Value, Values,
-        When,
+        Contained, Contains, DraftOf, Entry, Event, Field, How, Look, Reading, Signed, Type, Value,
+        Values, When,
     },
 };
 use orchard_store::{
@@ -152,7 +152,26 @@ pub fn letters(digest: &str) -> OfKind {
             .into(),
         settings: Values::new(),
         over: 0,
+        draft: None,
     }
+}
+
+/// The same kind for places where a letter can be unfinished, which is what Orchard calls a draft.
+pub fn unfinished_letters(digest: &str) -> OfKind {
+    let mut kind = letters(digest);
+    kind.fields.push(Field {
+        name: "unfinished".into(),
+        of: Type::YesNo,
+        per_version: false,
+    });
+    let finish = as_the_kind_has_it("finish", digest);
+    kind.acts.insert("finish".into(), finish);
+    kind.sets.insert("finish".into(), vec!["unfinished".into()]);
+    kind.draft = Some(DraftOf {
+        field: "unfinished".into(),
+        ends: "finish".into(),
+    });
+    kind
 }
 
 /// A tap of the owner that nobody made before.
@@ -202,10 +221,18 @@ pub async fn link(store: &Store, space: &str, new: NewLink<'_>) -> Result<LinkId
 
 /// One whole look at it. How much news that made.
 pub async fn see(store: &Store, space: &str, id: &str, now: i64, letter: &Letter) -> Result<usize> {
+    see_as(store, (space, id), now, &letters("files"), &letter.look()).await
+}
+
+pub async fn see_as(
+    store: &Store,
+    (space, id): (&str, &str),
+    now: i64,
+    kind: &OfKind,
+    said: &Look,
+) -> Result<usize> {
     let look = store.begin_look(space, id, now).await?.unwrap();
-    let kind = letters("files");
-    let said = letter.look();
-    match (store.keep_look(space, id, look, &kind, Seen::Reading(&said), now)).await? {
+    match (store.keep_look(space, id, look, kind, Seen::Reading(said), now)).await? {
         Kept::Kept { news, .. } => Ok(news),
         Kept::Late => panic!("nobody else looked"),
     }

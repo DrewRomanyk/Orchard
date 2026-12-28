@@ -381,6 +381,10 @@ const STILL: &[(&str, &str)] = &[
         "confirm_place",
         "an artifact can belong to several projects",
     ),
+    (
+        "say_yes_after_draft",
+        "an artifact can belong to several projects, and it asks whether one is there still",
+    ),
     ("set_starts", "about an account"),
 ];
 

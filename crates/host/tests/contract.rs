@@ -576,6 +576,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         place: None,
         place_before: None,
         by_itself: None,
+        after_draft: None,
         ..artifact()
     };
     let field = ArtifactField {
@@ -611,7 +612,6 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         phase_id: None,
         by_itself: None,
         made_by: None,
-        before_yes: None,
         ..artifact_link()
     };
     let wait = PhaseWait {
@@ -745,6 +745,7 @@ fn interfaces() -> BTreeMap<String, Fields> {
 const PARTS: &[&str] = &[
     "AcceptBy",
     "ActsThen",
+    "AfterDraft",
     "Again",
     "Answered",
     "AskedNews",
@@ -994,6 +995,7 @@ fn the_host_reads_what_the_client_sends() {
             "SetOverride" => reads::<SetOverride>(name, &body, required),
             "RemoveOverride" => reads::<RemoveOverride>(name, &body, required),
             "ConfirmPlace" => reads::<ConfirmPlace>(name, &body, required),
+            "YesAfterDraft" => reads::<YesAfterDraft>(name, &body, required),
             "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),
             "ChoosePerson" => reads::<ChoosePerson>(name, &body, required),
             "LinkArtifact" => reads::<LinkArtifact>(name, &body, required),

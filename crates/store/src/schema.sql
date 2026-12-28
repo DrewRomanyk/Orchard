@@ -401,7 +401,9 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- it. `none_of_more` is 1 if that reading had no entry and said that there are more. `place` is what
 -- that reading said, and `place_before` another one that counted, until the owner confirms the new one.
 -- `parts` is there if that reading said something about named parts, and `contains` if its kind can say
--- whether it has the change of a task in it, with an answer for each that was asked. All times are Unix milliseconds.
+-- whether it has the change of a task in it, with an answer for each that was asked. `was_draft` is 1 as
+-- soon as Orchard knows that it is or was a draft, and never 0 again: `draft_yeses` says when rules act
+-- there. All times are Unix milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -434,6 +436,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     place_before TEXT,
     parts TEXT CHECK (json_valid(parts)),
     contains TEXT CHECK (json_valid(contains)),
+    was_draft INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1)),
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
@@ -503,8 +506,7 @@ CREATE INDEX IF NOT EXISTS artifact_news_by_artifact ON artifact_news (space, ar
 
 -- What an artifact is for a task. `wants` has the events that come otherwise than the kind suggests.
 -- `phase` is there if only that one gets its news. `confirmed` means that the owner linked it or saw
--- it, and rules count only then. `confirmed_for` has for which `accepted` of `drafts_there`, if it is such
--- a draft. `number` goes up with each change. `batches` counts how often words
+-- it, and rules count only then. `number` goes up with each change. `batches` counts how often words
 -- of others went to an agent by themselves since the owner did something about it. `who` is the action
 -- if one made the artifact, and that link waits for the owner too.
 CREATE TABLE IF NOT EXISTS artifact_links (
@@ -522,7 +524,6 @@ CREATE TABLE IF NOT EXISTS artifact_links (
     at INTEGER NOT NULL,
     batches INTEGER NOT NULL DEFAULT 0,
     ended INTEGER,
-    confirmed_for TEXT,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
@@ -615,6 +616,48 @@ WHEN new.state IN ('did', 'asked') AND old.state NOT IN ('did', 'asked') BEGIN
     UPDATE artifacts SET reading = reading + 1 WHERE space = new.space AND id = new.artifact;
     UPDATE artifact_actions SET done = (SELECT reading FROM artifacts
         WHERE space = new.space AND id = new.artifact) WHERE space = new.space AND id = new.id;
+END;
+
+-- The yes to what is there after something was a draft, for exactly `version`. `by` is what gave it, and
+-- only 'owner' counts now. `names` has what the owner read that rules do there from then on, and `action`
+-- is there if the tap that ended the draft was the yes. `ended` says why one counts no longer, and nothing
+-- brings it back.
+CREATE TABLE IF NOT EXISTS draft_yeses (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    version TEXT NOT NULL,
+    by TEXT NOT NULL,
+    who TEXT NOT NULL,
+    names TEXT NOT NULL CHECK (json_valid(names)),
+    action TEXT,
+    at INTEGER NOT NULL,
+    ended TEXT,
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
+    FOREIGN KEY (space, action) REFERENCES artifact_actions (space, id)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_draft_yes ON draft_yeses (space, artifact) WHERE ended IS NULL;
+
+-- Drafts that no other row can tell of: their project was deleted, or Orchard's own one was found
+-- otherwise than it was sent. `mark` is a hash, so nobody can read from it what that was.
+CREATE TABLE IF NOT EXISTS drafts_known (
+    space TEXT NOT NULL,
+    mark TEXT NOT NULL,
+    PRIMARY KEY (space, mark)
+) STRICT, WITHOUT ROWID;
+
+-- The same version later is not the one that the owner saw, because something else was there meanwhile.
+CREATE TRIGGER IF NOT EXISTS draft_yes_of_other_version AFTER UPDATE OF version ON artifacts
+WHEN new.version <> old.version BEGIN
+    UPDATE draft_yeses SET ended = 'changed'
+    WHERE space = new.space AND artifact = new.id AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS draft_yes_not_done AFTER UPDATE OF state ON artifact_actions
+WHEN new.state IN ('refused', 'did_not') BEGIN
+    UPDATE draft_yeses SET ended = 'not_done'
+    WHERE space = new.space AND action = new.id AND ended IS NULL;
 END;
 
 -- An action that only asks for something, and what came of it. It is `sending` from the step on that
@@ -2195,49 +2238,6 @@ CREATE TABLE IF NOT EXISTS draft_rights (
 
 CREATE INDEX IF NOT EXISTS draft_rights_by_task ON draft_rights (space, task);
 
--- The artifacts of each pull request that `draft_rights` let be opened. `accepted` stands for what is
--- there now and for the acceptance of exactly that work, and is NULL without one. An own commit of the
--- owner changes it, and so does one of somebody else as soon as it was read there.
---
--- Until Orchard linked a draft, its repository can have another name. And until somebody knows the number
--- of a draft, it can be any that no other sending has. Both only if it was linked after the draft began.
-CREATE VIEW IF NOT EXISTS drafts_there AS
-WITH new AS (
-    SELECT s.rowid AS row, s.*, 'https://' || s.host || '/' || s.repository || '/pull/' AS there
-    FROM sendings s
-), known AS (
-    SELECT a.space, a.id, a.version, a.link,
-        (SELECT min(l.at) FROM artifact_links l WHERE l.space = a.space AND l.artifact = a.id) AS since
-    FROM artifacts a
-)
-SELECT s.space, a.id AS artifact, (SELECT json_array(t.result, s.as_sent,
-        iif(a.version = s.commit_id, '', a.version),
-        (SELECT max(p.number) FROM publications p WHERE p.space = s.space AND p.task = s.task))
-    FROM task_results t WHERE t.space = s.space AND t.task = s.task AND t.result = s.result) AS accepted
-FROM new s JOIN known a ON a.space = s.space AND (a.id = s.artifact
-    OR lower(a.link) = lower(s.there || s.number)
-    OR s.artifact IS NULL AND a.since >= s.at * 1000
-        AND a.link LIKE 'https://' || s.host || '/%/pull/' || s.number)
-WHERE s.state = 'opened'
-    AND EXISTS (SELECT 1 FROM sendings d WHERE d.space = s.space AND d.task = s.task
-        AND d.by_design IS NOT NULL
-        AND (d.host, d.repository, d.number) = (s.host, s.repository, s.number))
-    AND NOT EXISTS (SELECT 1 FROM new n WHERE n.space = s.space AND n.task = s.task AND n.row > s.row
-        AND (n.host, n.repository, n.number) = (s.host, s.repository, s.number))
-UNION ALL
-SELECT s.space, a.id, NULL FROM new s JOIN known a ON a.space = s.space AND a.since >= s.at * 1000
-    AND a.link LIKE s.there || '%'
-WHERE s.by_design IS NOT NULL AND s.onto IS NULL
-    AND (s.request_there = 'maybe' OR s.state = 'sending' AND s.asked = 1)
-    AND NOT EXISTS (SELECT 1 FROM new k WHERE k.space = s.space AND lower(a.link) = lower(k.there || k.number));
-
--- The links at which a rule may act. For such a draft the owner's yes is for one commit and its
--- acceptance, so each other one needs a yes that names again what will happen.
-CREATE VIEW IF NOT EXISTS links_for_rules AS
-SELECT l.* FROM artifact_links l WHERE l.ended IS NULL AND l.confirmed = 1
-    AND NOT EXISTS (SELECT 1 FROM drafts_there d WHERE d.space = l.space AND d.artifact = l.artifact
-        AND (d.accepted IS NULL OR d.accepted IS NOT l.confirmed_for));
-
 -- Somebody besides the owner wants to open something for the work of a task. It is about what the run
 -- `generation` of `phase` hands in, and only the owner or a rule of theirs makes anything of it. `by`
 -- is `rule` if nobody asked, and a rule for by itself could not do it: `problem` says why. That is also
@@ -2695,6 +2695,86 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS sendings_update AFTER UPDATE ON sendings BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+-- Whatever Orchard sent as a draft, and each commit that went onto one. `link` is where that is, as far
+-- as anybody knows.
+CREATE VIEW IF NOT EXISTS drafts_sent AS
+SELECT s.space, s.id, s.task, s.artifact, s.commit_id,
+    lower('https://' || s.host || '/' || s.repository || '/pull/' || coalesce(s.number, s.onto)) AS link
+FROM sendings s
+WHERE s.draft = 1 OR s.is_draft = 1 OR s.by_design IS NOT NULL
+    OR s.onto IS NOT NULL AND EXISTS (SELECT 1 FROM sendings d WHERE d.space = s.space AND d.task = s.task
+        AND (d.host, d.repository, d.number) = (s.host, s.repository, s.onto)
+        AND (d.draft = 1 OR d.is_draft = 1 OR d.by_design IS NOT NULL));
+
+-- Whether one that only has the same commit is it too depends on its kind, so each reading looks at that.
+CREATE VIEW IF NOT EXISTS artifacts_sent_as_drafts AS
+SELECT a.space, a.id, d.task FROM artifacts a JOIN drafts_sent d ON d.space = a.space
+    AND (d.artifact = a.id OR d.link = lower(a.link));
+
+CREATE TRIGGER IF NOT EXISTS drafts_marked_insert AFTER INSERT ON artifacts WHEN new.was_draft = 0 BEGIN
+    UPDATE artifacts SET was_draft = 1 WHERE space = new.space AND id = new.id
+        AND (EXISTS (SELECT 1 FROM artifacts_sent_as_drafts d WHERE d.space = new.space AND d.id = new.id)
+            OR EXISTS (SELECT 1 FROM artifacts o WHERE o.space = new.space AND o.was_draft = 1
+                AND lower(o.link) = lower(new.link)));
+END;
+
+CREATE TRIGGER IF NOT EXISTS drafts_marked_update AFTER UPDATE OF link ON artifacts
+WHEN new.was_draft = 0 AND new.link IS NOT old.link BEGIN
+    UPDATE artifacts SET was_draft = 1 WHERE space = new.space AND id = new.id
+        AND (EXISTS (SELECT 1 FROM artifacts_sent_as_drafts d WHERE d.space = new.space AND d.id = new.id)
+            OR EXISTS (SELECT 1 FROM artifacts o WHERE o.space = new.space AND o.was_draft = 1
+                AND lower(o.link) = lower(new.link)));
+END;
+
+-- Two kinds can know the same thing.
+CREATE TRIGGER IF NOT EXISTS drafts_marked_same AFTER UPDATE OF was_draft, link ON artifacts
+WHEN new.was_draft = 1 AND new.link IS NOT NULL BEGIN
+    UPDATE artifacts SET was_draft = 1
+    WHERE space = new.space AND was_draft = 0 AND lower(link) = lower(new.link);
+END;
+
+CREATE TRIGGER IF NOT EXISTS drafts_marked_sent AFTER INSERT ON sendings BEGIN
+    UPDATE artifacts SET was_draft = 1 WHERE space = new.space AND was_draft = 0 AND id IN
+        (SELECT id FROM artifacts_sent_as_drafts WHERE space = new.space AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS drafts_marked_known AFTER UPDATE OF artifact, number, is_draft ON sendings
+BEGIN
+    UPDATE artifacts SET was_draft = 1 WHERE space = new.space AND was_draft = 0 AND id IN
+        (SELECT id FROM artifacts_sent_as_drafts WHERE space = new.space AND task = new.task);
+END;
+
+-- What a task has outside. An artifact that is no longer linked counts too, because another task can have it.
+CREATE VIEW IF NOT EXISTS artifacts_of_tasks AS
+SELECT space, task, artifact FROM artifact_links
+UNION SELECT space, task, id FROM artifacts_sent_as_drafts
+UNION SELECT a.space, s.task, a.id FROM artifacts a JOIN sendings s ON s.space = a.space
+    AND s.commit_id = a.version AND a.version <> '';
+
+-- The owner opened the work again, so their yes was to something else than what comes now.
+CREATE TRIGGER IF NOT EXISTS draft_yes_sent_back AFTER UPDATE OF decision, superseded ON results
+WHEN new.superseded > old.superseded OR new.decision = 'sent_back' BEGIN
+    UPDATE draft_yeses SET ended = 'opened_again' WHERE space = new.space AND ended IS NULL AND artifact IN
+        (SELECT t.artifact FROM artifacts_of_tasks t JOIN phases p ON p.space = t.space AND p.task = t.task
+            WHERE p.space = new.space AND p.id = new.phase);
+END;
+
+CREATE TRIGGER IF NOT EXISTS draft_yes_new_design AFTER INSERT ON publications BEGIN
+    UPDATE draft_yeses SET ended = 'opened_again' WHERE space = new.space AND ended IS NULL AND artifact IN
+        (SELECT artifact FROM artifacts_of_tasks WHERE space = new.space AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS draft_yes_brought_back AFTER UPDATE OF taken_back ON left_out
+WHEN new.taken_back IS NOT NULL AND old.taken_back IS NULL BEGIN
+    UPDATE draft_yeses SET ended = 'opened_again' WHERE space = new.space AND ended IS NULL AND artifact IN
+        (SELECT artifact FROM artifacts_of_tasks WHERE space = new.space AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS draft_yes_dropped AFTER INSERT ON drops BEGIN
+    UPDATE draft_yeses SET ended = 'opened_again' WHERE space = new.space AND ended IS NULL AND artifact IN
+        (SELECT artifact FROM artifacts_of_tasks WHERE space = new.space AND task = new.task);
 END;
 
 -- What the owner accepted is there already as a draft, so it counts as sent.

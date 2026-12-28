@@ -74,11 +74,22 @@ pub struct Work<'a> {
 }
 
 impl Right {
+    /// Nothing happens by itself at a draft, and the owner's yes after it names what does. So this right is
+    /// about none of it.
+    #[must_use]
+    pub fn without_what_waits(mut self) -> Self {
+        if self.draft {
+            self.bound.by_itself.clear();
+        }
+        self
+    }
+
     /// Why this waits for the owner although they gave the right, in a sentence.
     pub fn speaks_against(&self, work: Work<'_>) -> Option<String> {
         let (said, now) = (&self.bound, work.now);
         let place = |one: &Bound| (one.host.clone(), one.repository.clone(), one.base.clone());
         let new: Vec<_> = (now.by_itself.iter())
+            .filter(|_| !self.draft)
             .filter(|now| {
                 !said
                     .by_itself
@@ -297,7 +308,12 @@ mod tests {
             title_problem: None,
             now: &now,
         };
-        let right = right(Who::ByItself);
+        let mut right = right(Who::ByItself);
+        // What acts there comes with the owner's yes after the draft.
+        let mut more = bound();
+        more.by_itself.push(action("Close"));
+        assert_eq!(right.speaks_against(Work { now: &more, ..fine }), None);
+        right.draft = false;
         assert_eq!(right.speaks_against(fine), None);
         let none = Bound {
             by_itself: vec![],
@@ -442,6 +458,7 @@ mod tests {
     #[test]
     fn the_sentence_names_everything_that_it_is_bound_to() {
         let mut one = right(Who::Worker);
+        one.draft = false;
         let orchard = Begins::default();
         for part in [
             "If the worker of a task asks",
@@ -450,13 +467,23 @@ mod tests {
             "Kim <kim@example.com>",
             "the account kim at github.com opens it",
             "A phase that you left out does not stop it",
-            "It is a draft",
+            "It is no draft",
             "Orchard’s own",
             "“Merge” can happen by itself",
         ] {
             let says = one.says(&orchard);
             assert!(says.contains(part), "{part}: {says}");
         }
+        let draft = Right {
+            draft: true,
+            ..one.clone()
+        }
+        .without_what_waits();
+        let says = draft.says(&orchard);
+        assert!(
+            says.contains("It is a draft") && !says.contains("“Merge”"),
+            "{says}"
+        );
         one.bound.public = true;
         assert!(one.says(&orchard).contains("Everybody can read it"));
         one.who = Who::Owner;

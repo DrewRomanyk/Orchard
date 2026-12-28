@@ -1650,7 +1650,8 @@ export class Mock {
     if (!isThere || !becomes) return becomes;
     const { artifactId } = task.pullRequest ?? {};
     const counts = artifactId === undefined ? this.#becomes.has(task.id) : this.artifacts.get(artifactId).links.some((link) => link.taskId === task.id && link.confirmed);
-    return counts ? becomes : undefined;
+    const rests = artifactId === undefined ? task.pullRequest?.draft : this.artifacts.rests(artifactId);
+    return counts ? { ...becomes, ...(rests && { byItself: [] }) } : undefined;
   }
 
   /** Whether the kind can read what was opened. */
@@ -1661,7 +1662,6 @@ export class Mock {
     const one = found(task.pullRequest);
     one.notLinked = false;
     one.artifactId = this.artifacts.opened(task.id, one, confirmed);
-    if (one.beforeYes) this.artifacts.beforeYes(one.artifactId, true);
     this.changed([task.id], [task.projectId]);
   }
 
@@ -1676,8 +1676,7 @@ export class Mock {
     const upstream = this.project(task.projectId).upstream;
     const becomes = one.state === "half" && upstream && this.#counts(task, upstream, one.onto);
     if (becomes) one.becomes = becomes;
-    // The owner did not say yet that a draft by itself belongs to the task.
-    if (one.notLinked && this.kindFinds) return this.linked(task, !one.beforeYes);
+    if (one.notLinked && this.kindFinds) return this.linked(task);
     this.changed([task.id], [task.projectId]);
   }
 
@@ -2853,10 +2852,7 @@ export class Mock {
         this.#staged(task);
         if (task.wish?.state === "waits") task.wish.state = "asks";
         const [sent, last] = [task.pullRequest, task.phaseDetails.findLast((p) => !p.readOnly)?.result];
-        if (sent?.beforeYes && last?.commit === sent.work) {
-          Object.assign(sent, { beforeYes: false, resultId: this.#delivered(task) });
-          if (sent.artifactId !== undefined) this.artifacts.beforeYes(sent.artifactId, false);
-        }
+        if (sent?.beforeYes && last?.commit === sent.work) Object.assign(sent, { beforeYes: false, resultId: this.#delivered(task) });
         if (!then) this.#later(20, () => this.merged(task.id));
       }
       this.#unblock(task);

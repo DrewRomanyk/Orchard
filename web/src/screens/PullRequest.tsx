@@ -325,7 +325,8 @@ export function WhatGoes({ task, project, one, busy, folded = false }: { task: T
       {sends.notPassed.length > 0 && <p className="note"><b>{count(sends.notPassed.length, "check")} had not passed at acceptance:</b> {sends.notPassed.map((c, i, all) => <Fragment key={c.name}>{i > 0 && (i === all.length - 1 ? " and " : ", ")}<Inert text={c.name} /> ({c.state === "fail" ? <Wrong>{checkWord.fail.toLowerCase()}</Wrong> : checkWord[c.state].toLowerCase()})</Fragment>)}.</p>}
       {of.mergedUnsure && <p className="note"><b>Base branch <Name of={sends.base} /> changed lines merged earlier.</b></p>}
       <Conflicts of={of} />
-      <AutoRules of={becomes} />
+      {/* No rule acts at a draft. */}
+      <AutoRules of={!onto && draft ? undefined : becomes} />
       {of.create?.unsure && <p className="note"><b><Inert text={of.create.unsure} /></b></p>}
       {folded ? <More title={<span className="font-normal"><Goes of={one} /></span>}>{() => <>{titleField}{textField}{rest}{opening}{outside}{facts}</>}</More>
         : <>{opening}{outside}<More title={`Details · ${count(fileCount, "file")}`}>{() => facts}</More></>}

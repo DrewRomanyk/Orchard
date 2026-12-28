@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition, Field, Grounds, Limit, No, Of, Reading, Standing, Test, Value,
-        Values, Who,
+        Asker, Choice, Condition, Drafted, Field, Grounds, Limit, No, Of, Reading, Standing, Test,
+        Value, Values, Who,
     },
     effective::Again,
     request::Unmet,
@@ -17,8 +17,9 @@ use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Store, Worker,
     artifact_actions::{ActionBy, ActionWords, done_since},
-    artifacts::{OfKind, to_json, value_of, values, values_json},
+    artifacts::{CanAct, OfKind, to_json, value_of, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
+    drafted::HAS_YES,
     leads::may_act,
     overrides::{self, BY_ITSELF},
     pauses::{For, pace},
@@ -367,6 +368,8 @@ struct Now {
     /// Without any field if nobody could read it the last time, because then nobody knows them.
     reading: Reading,
     readable: bool,
+    was_draft: bool,
+    draft_yes: bool,
 }
 
 impl Store {
@@ -650,7 +653,10 @@ impl Store {
             }
         };
         let mut all = Vec::new();
-        for (action, act) in of_kind.acts.iter().filter(|(_, act)| !act.may_differ) {
+        let ends =
+            |act: &CanAct| (of_kind.draft.as_ref()).is_some_and(|draft| draft.ends == act.runs);
+        let acts = of_kind.acts.iter();
+        for (action, act) in acts.filter(|(_, act)| !act.may_differ && !ends(act)) {
             let place = Place {
                 space,
                 project: &project,
@@ -692,8 +698,9 @@ impl Store {
         sqlx::query_scalar(
             "SELECT DISTINCT x.artifact FROM artifact_actions x
             JOIN tasks t ON t.space=x.space AND t.id=x.task
-            JOIN links_for_rules l ON l.space=x.space AND l.task=x.task AND l.artifact=x.artifact
+            JOIN artifact_links l ON l.space=x.space AND l.task=x.task AND l.artifact=x.artifact
             WHERE x.space=? AND t.project=? AND x.by='rule' AND x.state='outdated'
+            AND l.ended IS NULL AND l.confirmed=1
             AND NOT EXISTS (SELECT 1 FROM artifact_actions newer WHERE newer.space=x.space
                 AND newer.artifact=x.artifact AND newer.action=x.action AND newer.rowid>x.rowid)",
         )
@@ -799,8 +806,9 @@ impl Store {
                 }
                 Err(NotNow::Rule(No::Paused)) => "The project is paused.",
                 Err(NotNow::TaskIsOver) => "The task or its initiative ended.",
-                Err(NotNow::Rule(No::NotConfirmed)) => {
-                    "The link is no longer confirmed, or nobody accepted what is there."
+                Err(NotNow::Rule(No::NotConfirmed)) => "The link is no longer confirmed.",
+                Err(NotNow::Rule(No::Draft(_))) => {
+                    "It is a draft, or it was one and you did not say yes to what is there now."
                 }
                 Err(NotNow::Held(_)) => "Another request is in the way.",
                 _ => "The rule, approval or work changed before it could be sent.",
@@ -1102,10 +1110,10 @@ pub(crate) async fn rules_by_itself(
     of_kind: &OfKind,
 ) -> Result<Vec<RuleView>> {
     let tasks: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT l.task, t.project, a.kind FROM links_for_rules l
+        "SELECT l.task, t.project, a.kind FROM artifact_links l
         JOIN tasks t ON t.space=l.space AND t.id=l.task
         JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
-        WHERE l.space=? AND l.artifact=? ORDER BY l.at, l.id",
+        WHERE l.space=? AND l.artifact=? AND l.ended IS NULL AND l.confirmed=1 ORDER BY l.at, l.id",
     )
     .bind(space)
     .bind(artifact)
@@ -1267,10 +1275,11 @@ async fn is_over(tx: &mut SqliteConnection, space: &str, task: &str, who: Who) -
 }
 
 async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<Option<Now>> {
-    let row = sqlx::query(
-        "SELECT kind, kept, version, fields, (gone=0 AND why IS NULL AND read_at IS NOT NULL) AS readable
-        FROM artifacts WHERE space=? AND id=?",
-    )
+    let row = sqlx::query(&format!(
+        "SELECT kind, kept, version, fields, (gone=0 AND why IS NULL AND read_at IS NOT NULL) AS readable,
+            was_draft, {HAS_YES} AS draft_yes
+        FROM artifacts a WHERE space=? AND id=?"
+    ))
     .bind(space)
     .bind(artifact)
     .fetch_optional(tx)
@@ -1280,6 +1289,8 @@ async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result
     Ok(Some(Now {
         kind: row.try_get("kind")?,
         look: row.try_get("kept")?,
+        was_draft: row.try_get("was_draft")?,
+        draft_yes: row.try_get("draft_yes")?,
         reading: Reading {
             version: row.try_get("version")?,
             fields: match readable {
@@ -1351,7 +1362,8 @@ async fn standing(
         action,
     } = place;
     let confirmed = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM links_for_rules WHERE space=? AND artifact=? AND task=?)",
+        "SELECT EXISTS (SELECT 1 FROM artifact_links WHERE space=? AND artifact=? AND task=?
+            AND ended IS NULL AND confirmed=1)",
     )
     .bind(space)
     .bind(artifact)
@@ -1383,6 +1395,12 @@ async fn standing(
         last,
         at_work: at_work.is_some(),
         confirmed,
+        drafted: Drafted::of(
+            kind.draft.as_ref(),
+            &there.reading.fields,
+            there.was_draft,
+            there.draft_yes,
+        ),
         paused,
         rests: (kind.acts.get(action)).is_none_or(|act| act.digest != rule.digest),
         unplaced: (kind.acts.get(action)).is_some_and(|act| act.may_differ),

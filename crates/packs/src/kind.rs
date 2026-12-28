@@ -10,8 +10,8 @@ use std::{
 };
 
 use orchard_core::artifact::{
-    Condition, Contained, Contains, Entry, Event, Field, Followed, How, Input, Look, OWN_EVENTS,
-    Of, Reading, Signed, Test, Titled, Type, VERSION, Value, ValueTitles, Values, When,
+    Condition, Contained, Contains, DraftOf, Entry, Event, Field, Followed, How, Input, Look,
+    OWN_EVENTS, Of, Reading, Signed, Test, Titled, Type, VERSION, Value, ValueTitles, Values, When,
     check_input,
 };
 pub use orchard_core::effective::Action as KindAction;
@@ -124,6 +124,7 @@ pub struct Kind {
     pub parts: Option<Parts>,
     /// It can say whether one contains a change that was made elsewhere.
     pub contains: bool,
+    pub draft: Option<DraftOf>,
     /// The way of one from its beginning to its end.
     pub steps: Vec<KindStep>,
     pub actions: Vec<KindAction>,
@@ -352,6 +353,7 @@ struct KindFile {
     parts: Option<Parts>,
     #[serde(default)]
     contains: bool,
+    draft: Option<DraftFile>,
     #[serde(default)]
     steps: Vec<StepFile>,
     #[serde(default)]
@@ -364,6 +366,13 @@ struct KindFile {
     moments: Vec<Moment>,
     reaches: Vec<String>,
     token: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftFile {
+    field: String,
+    ends: String,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -711,6 +720,8 @@ impl Kind {
                 one.parts = Some(ends.clone());
             }
         }
+        let draft = file.draft.map(|one| draft(one, &fields, &actions));
+        let draft = draft.transpose()?;
         let taken = actions.iter().any(|one| one.name == CREATE);
         ensure(file.creates.is_none() || !taken, || {
             format!("a kind with creates cannot have an action with the name {CREATE}")
@@ -744,6 +755,7 @@ impl Kind {
             events,
             parts: file.parts,
             contains: file.contains,
+            draft,
             steps,
             asks_before,
             actions,
@@ -1936,6 +1948,22 @@ fn setting(file: SettingFile) -> Result<(Input, Value), String> {
     let value = value_of(&file.value).filter(|value| input.takes(value));
     let value = value.ok_or("the value of a setting is none that it can have")?;
     Ok((input, value))
+}
+
+fn draft(file: DraftFile, fields: &[Titled], actions: &[KindAction]) -> Result<DraftOf, String> {
+    let mut fields = fields.iter().map(|one| &one.field);
+    let known = fields.any(|one| one.name == file.field && one.of == Type::YesNo);
+    ensure(known, || {
+        "draft names a field that is not there, or that is no yes_no".into()
+    })?;
+    let ends = |one: &KindAction| one.name == file.ends && one.sets.contains(&file.field);
+    ensure(actions.iter().any(ends), || {
+        "draft names an action that is not there, or that does not set its field".into()
+    })?;
+    Ok(DraftOf {
+        field: file.field,
+        ends: file.ends,
+    })
 }
 
 fn step(file: StepFile, fields: &[Titled]) -> Result<KindStep, String> {

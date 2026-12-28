@@ -95,28 +95,113 @@ test("the draft is there while the work is checked, and accepting it sends nothi
   await expect(page.getByRole("main")).not.toContainText("You have not accepted this work yet.");
 });
 
-test("the owner says that a draft belongs to the task only after they accepted its work", async ({ page, orchard }) => {
+const PULL = "orchard/pull-request";
+const COMMENTS = "Write a comment can then happen by itself, by your rule, also right away.";
+const question = (page: Page) => page.getByRole("dialog");
+const rested = (page: Page) => page.getByRole("region", { name: "It was a draft" });
+/** The owner lets something happen by itself at each open pull request of the project. */
+const lets = ({ mock: { artifacts } }: Orchard, action: string, input: object[] = []) =>
+  artifacts.change(["projects", "prj-orchard", "rules"], { kindId: PULL, action, who: "by_itself", conditions: [{ field: "state", is: "open" }], input, number: 0, shown: artifacts.kind(PULL).shown } as never, "prj-orchard");
+const thanks = [{ name: "text", is: "Thank you." }];
+
+/** Its draft is there, and the owner looks at it. */
+async function drafted(page: Page, orchard: Orchard): Promise<{ id: string; acted: () => string[] }> {
+  if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
   places(orchard);
   const { mock } = orchard;
   const task = mock.task("t-late");
   task.phaseDetails.splice(1);
-  for (const check of task.phaseDetails[0]!.checks) check.state = "pass";
   task.drafts = { number: 1, says: said, by: "Drew", at: "2026-12-21T09:00:00Z" };
   mock.draft(task);
   mock.sent(task);
-  const its = `tasks/t-late?artifact=${task.pullRequest!.artifactId}`;
-  await orchard.open(its);
-  const waits = page.getByText("Your rules do not count here yet. Orchard opened this by itself, or can have opened it, and you have not accepted its work.");
-  const confirm = page.getByRole("button", { name: "It belongs here" });
-  await expect(waits).toBeVisible();
-  await expect(confirm).toHaveCount(0);
+  const id = task.pullRequest!.artifactId!;
+  await orchard.open(`tasks/t-late?artifact=${id}`);
+  await expect(page.getByRole("region", { name: "Artifact overview" })).toBeVisible();
+  return { id, acted: () => mock.artifacts.get(id).actions.filter(({ by }) => by === "rule").map(({ action, version }) => `${action} ${version}`).sort() };
+}
+
+test("no rule acts at a draft, and the tap that ends it names what acts from then on", async ({ page, orchard }) => {
+  lets(orchard, "comment", thanks);
+  const { id, acted } = await drafted(page, orchard);
+  const rests = page.getByText("It rests: It is a draft, and nothing happens at a draft by itself.").first();
+  await expect(rests).toBeVisible();
+  await expect(rested(page)).toHaveCount(0);
   await audit(page);
-  await orchard.open("tasks/t-late?phase=t-late-build");
-  await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
-  await expect.poll(() => task.pullRequest?.beforeYes).toBe(false);
-  await orchard.open(its);
-  await expect(waits).toHaveCount(0);
-  await confirm.click();
-  await expect(page.getByText("It belongs to this task")).toBeVisible();
-  await expect(confirm).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Make ready for review…" }).first().click();
+  const ask = question(page);
+  await expect(ask).toContainText(COMMENTS);
+  await audit(page);
+  lets(orchard, "close");
+  await expect(ask).toContainText("Changed while you were here: what your rules do by themselves.");
+  await expect(ask).toContainText("Close without a merge and Write a comment can then happen by themselves, by your rules, also right away.");
+  const go = ask.getByRole("button", { name: "Make ready for review", exact: true });
+  await expect(go).toBeDisabled();
+  expect(acted()).toEqual([]);
+  await ask.getByRole("button", { name: "I read what changed" }).click();
+  await go.click();
+  await expect(ask).toBeHidden();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: `/api/artifacts/${encodeURIComponent(id)}/act`, body: { action: "make_ready", byItself: [{ action: "close" }, { action: "comment" }] } });
+  const { version } = orchard.mock.artifacts.get(id);
+  expect(acted()).toEqual([`close ${version}`, `comment ${version}`]);
+  await expect(rests).toHaveCount(0);
+  await expect(rested(page)).toHaveCount(0);
+});
+
+test("if somebody else ends the draft, the owner's yes counts for one commit alone", async ({ page, orchard }) => {
+  lets(orchard, "comment", thanks);
+  const { id, acted } = await drafted(page, orchard);
+  const { artifacts } = orchard.mock;
+  const [first, second, third] = ["1", "2", "3"].map((one) => one.repeat(40));
+  artifacts.happens(id, "pushed", { draft: false }, { version: first! });
+  await expect(rested(page)).toContainText("It was a draft, or can have been one, so your rules rest here.");
+  await expect(rested(page)).toContainText(COMMENTS);
+  await expect(page.getByText("It acts here only after your yes to exactly what is there now.").first()).toBeVisible();
+  await audit(page);
+
+  // Another commit comes while the owner reads.
+  const yes = rested(page).getByRole("button", { name: "Let my rules act" });
+  await expect(yes).toBeEnabled();
+  artifacts.happens(id, "pushed", {}, { version: second! });
+  await expect(rested(page)).toContainText("Changed while you were here: what stands there.");
+  await expect(yes).toBeDisabled();
+  expect(acted()).toEqual([]);
+  await rested(page).getByRole("button", { name: "I read what changed" }).click();
+  await yes.click();
+  await expect(rested(page)).toHaveCount(0);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: `/api/artifacts/${encodeURIComponent(id)}/after-draft`, body: { version: second, byItself: [{ action: "comment" }] } });
+  expect(acted()).toEqual([`comment ${second}`]);
+
+  artifacts.happens(id, "pushed", {}, { version: third! });
+  await expect(rested(page)).toBeVisible();
+  expect(acted()).toEqual([`comment ${second}`]);
+});
+
+test("nobody is asked after a draft if no rule waits for it", async ({ page, orchard }) => {
+  const { id } = await drafted(page, orchard);
+  orchard.mock.artifacts.happens(id, "pushed", { draft: false });
+  await expect(page.getByRole("button", { name: "Make ready for review…" })).toHaveCount(0);
+  await expect(rested(page)).toHaveCount(0);
+});
+
+test("only the owner ends a draft, and an older choice for that stays in sight until they stop it", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  // It was made before that was so.
+  const ends = artifacts.kind(PULL).actions.find(({ name }) => name === "make_ready")!;
+  ends.onlyYou = undefined;
+  lets(orchard, "make_ready");
+  ends.onlyYou = true;
+  const { id, acted } = await drafted(page, orchard);
+  const rests = page.getByText("It rests: Only you can do this now, because your rules act there from then on.");
+  await expect(rests.first()).toBeVisible();
+  await page.getByText(/^All actions and permissions/).click();
+  const step = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Make ready for review", exact: true }) });
+  await expect(step.getByRole("button", { name: /^(Change this|Let somebody else)/ })).toHaveCount(0);
+  await audit(page);
+  expect(acted()).toEqual([]);
+  await step.getByRole("button", { name: "Stop it here" }).click();
+  await expect(step).toContainText("Always only you.");
+  await expect(step.getByRole("button", { name: /^(Change this|Let somebody else)/ })).toHaveCount(0);
+  await expect(rests).toHaveCount(0);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/rules", body: { action: "make_ready", artifactId: id, who: "owner" } });
 });

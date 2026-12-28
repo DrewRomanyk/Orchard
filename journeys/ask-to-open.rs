@@ -228,7 +228,7 @@ fn with_the_right_it_opens_once_and_the_commit_has_no_word_of_an_agent() {
     for words in [true, false] {
         let (desk, orchard, project) = begun(None);
         merges_by_itself(&orchard, &project);
-        let now = allow(&orchard, &project, ("worker", true, words));
+        let now = allow(&orchard, &project, ("worker", false, words));
         let says = text(&now["now"]["says"]);
         for part in [
             "If the worker of a task asks for it",
@@ -243,7 +243,7 @@ fn with_the_right_it_opens_once_and_the_commit_has_no_word_of_an_agent() {
         accept_all(&orchard, &task);
         let sent = desk.is_there_once(&orchard, &task);
         assert_eq!(sent["allowedBy"], says);
-        assert_eq!(sent["draft"], true, "the owner said that");
+        assert_eq!(sent["draft"], false, "the owner said that");
         let asked = desk.asked("create");
         assert_eq!(asked.len(), 1);
         let input = &asked[0]["input"];
@@ -1044,7 +1044,7 @@ fn held_by_right(point: &str) -> (Desk, Orchard, String, Hold) {
     let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, point);
     agree(&orchard);
     let project = project(&orchard, &desk, PASSES);
-    allow(&orchard, &project, ("by_itself", true, false));
+    allow(&orchard, &project, ("by_itself", false, false));
     (desk, orchard, project, hold)
 }
 
@@ -1702,7 +1702,7 @@ fn the_same_title_is_not_the_same_action_for_a_right_to_open() {
             "conditions": [{"field": "state", "is": "open"}]}}});
         differs(&orchard, json!({}), json!({ HERE: { "actions": thank } }));
     };
-    let choice = ("worker", true, false);
+    let choice = ("worker", false, false);
     change("Thanks");
     let before = right(&orchard, &project, choice);
     assert!(text(&before["says"]).contains("Say thanks"));
@@ -1748,7 +1748,7 @@ fn what_a_right_began_with_data_53_goes_on_once() {
 fn a_title_from_data_45_cannot_let_a_different_action_happen() {
     let (desk, orchard, project) = begun(None);
     merges_by_itself(&orchard, &project);
-    let right = allow(&orchard, &project, ("worker", true, false));
+    let right = allow(&orchard, &project, ("worker", false, false));
     assert_eq!(right["now"]["rests"], Value::Null);
     orchard.stop();
     desk.place.rows("UPDATE action_rules SET binds=json_set(json_remove(binds, '$.actions'), '$.by_itself', json_array('Merge')) WHERE binds IS NOT NULL");

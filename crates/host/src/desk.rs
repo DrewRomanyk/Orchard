@@ -91,6 +91,9 @@ desk! {
         look_again(owner: &str, artifact: &str, look: LookAgain) -> Artifact;
         /// What is different at its new place counts from then on.
         confirm_place(owner: &str, artifact: &str, confirm: ConfirmPlace) -> Artifact;
+        /// It was a draft, and the owner did not end that themselves, or it is another version since.
+        /// Their rules act at exactly this one from then on.
+        yes_after_draft(owner: &str, artifact: &str, yes: YesAfterDraft) -> Artifact;
         /// The owner's yes to exactly this. It answers once the program has ended, and the program goes
         /// on if nobody waits for that.
         act(owner: &str, artifact: &str, act: ActOnArtifact) -> ArtifactAction;

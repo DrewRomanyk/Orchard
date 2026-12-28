@@ -14,7 +14,8 @@ import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
-import { actsChanged, ActsThen, ArtifactView, FieldValue, KindIcon } from "./Artifact.tsx";
+import { actsChanged, ActsThen } from "./ActsThen.tsx";
+import { ArtifactView, FieldValue, KindIcon } from "./Artifact.tsx";
 import { Window } from "./TaskBar.tsx";
 
 // The things outside that belong to a task: a pull request, a flag, a ticket. Each opens beside the task.

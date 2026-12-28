@@ -5,16 +5,16 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, Of, Reach, Standing, Test,
-        Value, Values, Who, condition_says, needs, says,
+        Asker, Choice, Condition as OfCore, Drafted, IN_A_ROW, Limit, Needs, Of, Reach, Standing,
+        Test, Value, Values, Who, condition_says, needs, says,
     },
     effective::{Again as OfCoreAgain, Place, Where},
     request::in_the_way,
 };
 use orchard_packs::CREATE;
 use orchard_store::{
-    self as store, Allowed, ArtifactView, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
-    ToLook,
+    self as store, Allowed, ArtifactView, ByRule, Draft, DraftYes, NewRule, RulePlace, RuleView,
+    ToActFor, ToLook,
 };
 use tokio::sync::OwnedMutexGuard;
 
@@ -138,6 +138,12 @@ impl Orchard {
                 return Err(outdated("What this does has changed since."));
             }
             can_happen(action)?;
+            if known.is_yes_after_draft(action) {
+                return refuse(format!(
+                    "“{}” is always your own tap, because your rules act there from then on.",
+                    action.title
+                ));
+            }
         }
         let fields = known.map(|known| match &there {
             Some(there) => known.fields_at(&there.artifact),
@@ -326,15 +332,18 @@ impl Orchard {
     ) -> Reply<(Vec<ActsThen>, Option<String>)> {
         let mut there = self.store.artifacts(SPACE).await?.into_iter();
         let there = there.find(|one| one.kind == known.kind.name && one.theirs == theirs);
+        let later = there.as_ref().is_some_and(|one| known.names_later(one));
         let counted = there.as_ref().and_then(|one| one.place.counted());
         let of = Where {
             place: counted.or(place).map(Into::into),
             before: None,
         };
         let id = there.as_ref().map(|one| &*one.id);
-        let then = self
-            .acts_then(known, known.places(&of), store::RulesFor::Task(task, id))
-            .await?;
+        let at = store::RulesFor::Task(task, id);
+        let then = match later {
+            true => vec![],
+            false => self.acts_then(known, known.places(&of), at).await?,
+        };
         Ok((then, of.place))
     }
 
@@ -347,11 +356,77 @@ impl Orchard {
         place: &str,
     ) -> Reply<Vec<ActsThen>> {
         let mut all = Vec::new();
+        if known.names_later(there) {
+            return Ok(all);
+        }
         for link in there.links.iter().filter(|link| link.confirmed) {
             let at = store::RulesFor::Task(&link.task, Some(&there.id));
             all.extend(self.acts_then(known, vec![Place::At(place)], at).await?);
         }
         Ok(in_order(all))
+    }
+
+    /// The same once the owner says yes to what is there after a draft, for every task that it belongs to.
+    pub(super) async fn acts_after_draft(
+        &self,
+        known: &Known,
+        there: &ArtifactView,
+    ) -> Reply<Vec<ActsThen>> {
+        let mut all = Vec::new();
+        for link in there.links.iter().filter(|link| link.confirmed) {
+            let at = store::RulesFor::Task(&link.task, Some(&there.id));
+            all.extend(
+                self.acts_then(known, known.places(&there.place), at)
+                    .await?,
+            );
+        }
+        Ok(in_order(all))
+    }
+
+    /// The same once this link counts.
+    pub(super) async fn acts_once_confirmed(
+        &self,
+        known: &Known,
+        there: &ArtifactView,
+        task: &str,
+    ) -> Reply<Vec<ActsThen>> {
+        if known.names_later(there) {
+            return Ok(vec![]);
+        }
+        let at = store::RulesFor::Task(task, Some(&there.id));
+        self.acts_then(known, known.places(&there.place), at).await
+    }
+
+    /// Something was a draft, and somebody else than the owner ended that, or it is another version since.
+    pub(super) async fn say_yes_after_draft(
+        &self,
+        owner: &str,
+        artifact: &str,
+        yes: YesAfterDraft,
+    ) -> Reply<Artifact> {
+        let tap = tap(owner, &yes.request_id);
+        let turn = self.owner_turn.lock().await;
+        let all = self.all_kinds().await?;
+        let there = self.store.artifact(SPACE, artifact).await?;
+        let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let known = all.named(&there.kind);
+        let known = known.ok_or_else(|| nothing_here("kind"))?;
+        if !self.store.was_made(tap).await? {
+            let then = self.acts_after_draft(known, &there).await?;
+            read_all(yes.by_itself.as_deref(), &then)?;
+        }
+        let of_kind = known.of_kind(&there);
+        let said = DraftYes {
+            artifact,
+            version: &yes.version,
+            names: &titles(yes.by_itself.as_deref()),
+            kind: &of_kind,
+        };
+        did(self.store.say_yes_after_draft(tap, said, now()).await?)?;
+        drop(turn);
+        self.changed();
+        self.rules_soon(artifact);
+        self.show_artifact(&all, artifact).await
     }
 
     /// What a new rule waits for can be there already, and the last look may be from before.
@@ -612,12 +687,35 @@ const CHANGED: &str = "The files of its kind, or what you changed about it, have
 const UNPLACED: &str = "Nobody knows for sure where this is, and at some places you changed this action. So only you can \
                         do it until that is known.";
 const PAUSED: &str = "The project is paused.";
+const ONLY_YOU: &str = "Only you can do this now, because your rules act there from then on.";
+
+/// What the owner read, for what is kept with their yes.
+pub(super) fn titles(shown: Option<&[ActsThen]>) -> Vec<String> {
+    let shown = shown.unwrap_or_default().iter();
+    shown.map(|one| one.title.clone()).collect()
+}
+
+/// Why no rule acts at what is or was a draft.
+fn of_draft(drafted: Drafted) -> Option<&'static str> {
+    match drafted {
+        Drafted::No => None,
+        Drafted::Still => Some("It is a draft, and nothing happens at a draft by itself."),
+        Drafted::Unknown => {
+            Some("Nobody knows now whether it is a draft, so nothing happens here by itself.")
+        }
+        Drafted::Unapproved => Some(
+            "It was a draft, or can have been one. It acts here only after your yes to exactly what is there now.",
+        ),
+    }
+}
 
 /// Why a rule does nothing here now, although all of its conditions may hold.
 fn rests(choice: &Choice, standing: Standing) -> Option<String> {
     let by_itself = choice.who == Who::ByItself;
     let hours = choice.every_hours.unwrap_or(0);
-    let why = if standing.unplaced {
+    let why = if let Some(why) = of_draft(standing.drafted) {
+        why
+    } else if standing.unplaced {
         UNPLACED
     } else if standing.rests {
         CHANGED
@@ -677,8 +775,12 @@ fn shown(
     });
     let choice = &rule.choice;
     let is_owner = choice.who == Who::Owner;
+    let is_yes = |known: &&Arc<Known>| {
+        (action.as_ref()).is_some_and(|action| known.is_yes_after_draft(action))
+    };
     let rests = match known {
         None => Some("Its kind is not there."),
+        Some(_) if known.as_ref().is_some_and(is_yes) => Some(ONLY_YOU),
         Some(known) if !holds || !known.may_run() => Some(CHANGED),
         Some(_) if paused => Some(PAUSED),
         Some(_) => None,

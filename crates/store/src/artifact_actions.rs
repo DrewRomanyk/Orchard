@@ -11,6 +11,7 @@ use crate::{
     artifact_links::{About, LinkedBy, NewLink, link},
     artifacts::{OfKind, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
+    drafted::{DraftYes, is_overtaken, keep_yes},
     leads::may_act,
     overrides::counts,
     requests_outside::{self, AskedView, Bound, COLUMNS, answered, begin, held, settle},
@@ -132,6 +133,8 @@ pub struct NewAction<'a> {
     pub proposal: Option<&'a str>,
     /// One that nobody knows the outcome of, and that the owner tries again all the same.
     pub again_of: Option<&'a str>,
+    /// What the owner read that their rules do here from then on, if it ends a draft.
+    pub names: &'a [String],
 }
 
 /// What the owner's page sent for it. The same again is the same tap.
@@ -344,6 +347,10 @@ impl Store {
         if gone || version != new.version || new.reading > reading || over != new.kind.over {
             return Ok(Refusal::Outdated.into());
         }
+        let is_yes = (new.kind.draft.as_ref()).is_some_and(|draft| draft.ends == new.runs);
+        if is_yes && is_overtaken(&mut tx, tap.space, new.artifact).await? {
+            return Ok(Refusal::Outdated.into());
+        }
         let open: Vec<(String, Option<i64>)> = sqlx::query_as(
             "SELECT o.id, iif(r.state IN ('asked','running'), r.asked_at, NULL) FROM open_actions o
             LEFT JOIN action_requests r ON r.space=o.space AND r.action=o.id
@@ -432,6 +439,15 @@ impl Store {
             }
         };
         rest_on(&mut tx, tap.space, &id, new.kind).await?;
+        if is_yes {
+            let yes = DraftYes {
+                artifact: new.artifact,
+                version: new.version,
+                names: new.names,
+                kind: new.kind,
+            };
+            keep_yes(&mut tx, tap, yes, Some(&id), now).await?;
+        }
         if let Some(outcome) = outcome {
             let here = (tap.space, new.artifact, new.action);
             let rule = rule_by_itself(&mut tx, here, new.kind).await?;
@@ -737,7 +753,11 @@ pub(crate) async fn done_since(
 }
 
 /// The owner did something here, so what rules allow by themselves is counted anew.
-async fn count_anew(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<()> {
+pub(crate) async fn count_anew(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<()> {
     sqlx::query("UPDATE artifacts SET in_a_row=0 WHERE space=? AND id=?")
         .bind(space)
         .bind(artifact)

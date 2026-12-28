@@ -107,7 +107,7 @@ fn has(desk: &Desk, orchard: &Orchard, task: &str, result: &Value) -> Value {
         (&json!(true), &json!(true), &result["id"]),
         "{sent:#}"
     );
-    assert_eq!(link(orchard, &sent)["confirmed"], false, "{sent:#}");
+    assert_eq!(link(orchard, &sent)["confirmed"], true, "{sent:#}");
     assert_eq!(orchard.task(task)["stage"], "open");
     sent
 }
@@ -214,7 +214,7 @@ fn an_approved_design_opens_one_draft_and_every_repair_goes_onto_it() {
     assert_eq!(sent["resultId"], json!(accepted(&now)));
     assert_eq!(now["stage"], "on_its_way");
     keeps(&desk, &orchard, &task, &second);
-    assert_eq!(desk.merges(), 0, "it is not confirmed yet");
+    assert_eq!(desk.merges(), 0, "it is a draft still");
     let (status, why) = orchard.try_get(&pull_request(&task)).unwrap();
     assert_eq!(status, 422, "it is there already: {why}");
 
@@ -236,77 +236,132 @@ fn an_approved_design_opens_one_draft_and_every_repair_goes_onto_it() {
     });
 }
 
-/// A choice of the owner is about accepted work, so they say only after that whether it counts there. With
-/// that tap they read what it does.
+/// No choice of the owner acts at a draft, whoever ends it, until they say yes to what is there. With that
+/// tap they read what it does.
 #[test]
-fn a_choice_that_acts_by_itself_waits_until_the_work_is_accepted() {
+fn a_choice_that_acts_by_itself_waits_until_the_owner_says_yes_after_the_draft() {
     let (desk, orchard, project) = begun(Orchard::start);
     let task = drafts(&orchard, &project, "Alarms");
     // It is nothing that the sentence of the design named, so the draft opens as before.
     merges_by_itself(&orchard, &project);
     let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
-    let shown = || orchard.get(&format!("/api/artifacts/{}", text(&sent["artifactId"])));
-    let confirm = |linked: &Value| {
-        let path = format!("/api/links/{}", text(&linked["id"]));
-        let body = json!({ "number": linked["number"], "role": linked["role"], "wants": [],
-            "byItself": linked["byItself"], "version": shown()["version"] });
-        (path, body)
+    let id = text(&sent["artifactId"]).to_owned();
+    let shown = || orchard.get(&format!("/api/artifacts/{id}"));
+    let look = || orchard.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
+    let rests = || {
+        look();
+        sleep(Duration::from_millis(1500));
+        assert_eq!(desk.merges(), 0);
+        let now = shown();
+        let rule = &now["rules"][0];
+        assert_eq!(
+            rule["who"], "by_itself",
+            "the choice stays in sight: {now:#}"
+        );
+        text(&rule["rests"]).to_owned()
     };
-    let look = format!("/api/artifacts/{}/look", text(&sent["artifactId"]));
-    let linked = link(&orchard, &sent);
-    assert_eq!(
-        (&linked["beforeYes"], &linked["byItself"]),
-        (&json!(true), &Value::Null)
-    );
-    let (path, mut body) = confirm(&linked);
-    body["byItself"] = json!([]);
-    let (status, why) = orchard.refused(&path, &body);
-    assert_eq!(status, 422, "{why}");
-    assert!(why.contains("Accept the work first"), "{why}");
-    // What the task hears of it is no such yes.
-    body["byItself"] = Value::Null;
-    body["role"] = "Mine".into();
-    orchard.tap(&path, &body);
-    let linked = link(&orchard, &sent);
-    assert_eq!(
-        (&linked["role"], &linked["confirmed"], &linked["beforeYes"]),
-        (&json!("Mine"), &json!(false), &json!(true))
-    );
+    assert!(rests().contains("nothing happens at a draft by itself"));
+    let now = shown();
+    assert_eq!(now["afterDraft"]["still"], true, "{now:#}");
+    let names = now["afterDraft"]["byItself"].clone();
+    assert!(text(&names[0]["title"]).contains("Merge"), "{names:#}");
+    assert!(names.as_array().unwrap().len() == 1, "{names:#}");
 
-    // Another task that it belongs to is no way around that.
+    // Another task that it belongs to is no way around that, and accepting the work says nothing about it.
     let other = orchard.add_task(&project, "Beside it");
     let would = format!("/api/artifacts/would?task={other}&kind={KIND}&theirs=node-7");
+    assert_eq!(orchard.get(&would)["byItself"], json!([]));
     let new = json!({ "kindId": KIND, "theirs": "node-7", "taskId": other, "role": "Mine too",
-        "wants": [], "byItself": orchard.get(&would)["byItself"] });
+        "wants": [], "byItself": [] });
     orchard.tap("/api/artifacts", &new);
-    orchard.tap(&look, &json!({}));
-    sleep(Duration::from_millis(1500));
-    assert_eq!(desk.merges(), 0, "nobody accepted it");
     orchard.accept(&task, "Implement", true);
     orchard.accept_all(&task);
-    orchard.tap(&look, &json!({}));
-    sleep(Duration::from_millis(1500));
-    assert_eq!(desk.merges(), 0, "accepting it says nothing about that");
-    let there = shown();
-    let links = there["links"].as_array().unwrap();
-    assert!(
-        links.len() == 2 && links.iter().all(|one| one["confirmed"] == false),
-        "{there:#}"
-    );
-    let linked = links.iter().find(|one| one["taskId"] == *task).unwrap();
-    assert_eq!(linked["beforeYes"], Value::Null);
-    assert!(
-        text(&linked["byItself"][0]["title"]).contains("Merge"),
-        "{linked:#}"
-    );
-    let (path, mut body) = confirm(linked);
-    let version = std::mem::replace(&mut body["version"], "older".into());
-    let (status, why) = orchard.refused(&path, &body);
-    assert_eq!(status, 409, "{why}");
-    body["version"] = version;
-    orchard.tap(&path, &body);
-    orchard.tap(&look, &json!({}));
+    assert!(rests().contains("draft"));
+    let path = format!("/api/artifacts/{id}/after-draft");
+    let yes = |more: Value| {
+        let mut body = json!({ "version": shown()["version"], "byItself": names });
+        body.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        body
+    };
+    let (status, why) = orchard.refused(&path, &yes(json!({})));
+    assert_eq!(status, 409, "it is one still: {why}");
+
+    // Somebody else ends the draft at GitHub.
+    at_github(&desk, |one| one["draft"] = false.into());
+    assert!(rests().contains("only after your yes to exactly what is there now"));
+    assert_eq!(shown()["afterDraft"]["still"], false);
+    for (wrong, why) in [
+        (json!({ "version": "older" }), "another commit"),
+        (json!({ "byItself": [] }), "nobody read what acts then"),
+    ] {
+        assert_eq!(orchard.refused(&path, &yes(wrong)).0, 409, "{why}");
+    }
+    assert_eq!(desk.merges(), 0);
+    let now = orchard.tap(&path, &yes(json!({})));
+    assert_eq!(now["afterDraft"], Value::Null, "{now:#}");
+    look();
     until("the choice acts", || desk.merges() == 1);
+}
+
+/// Also if they once let that happen by itself. Their tap names what acts from then on.
+#[test]
+fn only_the_owner_ends_the_draft_and_they_read_what_acts_then() {
+    let (desk, orchard, project) = begun(Orchard::start);
+    // The kind knew no drafts yet when they chose that.
+    let file = desk.place.data().join("kinds/pull/kind.json");
+    let knows = fs::read_to_string(&file).unwrap();
+    let mut before: Value = serde_json::from_str(&knows).unwrap();
+    before.as_object_mut().unwrap().remove("draft").unwrap();
+    fs::write(&file, before.to_string()).unwrap();
+    agree(&orchard);
+    let rules = format!("/api/projects/{project}/rules");
+    orchard.tap(&rules, &by_itself(&orchard, "ready"));
+    fs::write(&file, knows).unwrap();
+    agree(&orchard);
+    merges_by_itself(&orchard, &project);
+    let (_, why) = orchard.refused(&rules, &by_itself(&orchard, "ready"));
+    assert!(why.contains("always your own tap"), "{why}");
+
+    let task = drafts(&orchard, &project, "Alarms");
+    let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    orchard.tap(&format!("{at}/look"), &json!({}));
+    sleep(Duration::from_millis(1500));
+    assert_eq!((desk.read("readys"), desk.merges()), (String::new(), 0));
+    let now = orchard.get(&at);
+    let mut rules = now["rules"].as_array().unwrap().iter();
+    let old = rules.find(|one| one["action"] == "ready").unwrap();
+    assert_eq!(old["who"], "by_itself", "it stays in sight: {old:#}");
+    assert!(
+        text(&old["rests"]).contains("Only you can do this now"),
+        "{old:#}"
+    );
+
+    let mut can = now["can"].as_array().unwrap().iter();
+    let ready = can.find(|one| one["name"] == "ready").unwrap();
+    assert_eq!(ready["onlyYou"], true, "{ready:#}");
+    let names = &now["afterDraft"]["byItself"];
+    assert_eq!(
+        names.as_array().unwrap().len(),
+        1,
+        "only the merge: {names:#}"
+    );
+    let mut yes = json!({ "action": "ready", "input": [], "version": now["version"],
+        "reading": now["reading"], "shown": ready["shown"], "byItself": [] });
+    let act = format!("{at}/act");
+    assert_eq!(
+        orchard.refused(&act, &yes).0,
+        409,
+        "nobody read what acts then"
+    );
+    assert_eq!(desk.read("readys"), "");
+    yes["byItself"] = names.clone();
+    assert_eq!(orchard.tap(&act, &yes)["state"], "did");
+    orchard.tap(&format!("{at}/look"), &json!({}));
+    until("the choice acts", || desk.merges() == 1);
+    assert_eq!(desk.read("readys").lines().count(), 1);
 }
 
 #[test]

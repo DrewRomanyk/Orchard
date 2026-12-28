@@ -163,15 +163,42 @@ Agreed with the owner on 2026-12-26 for [one task, many changes](../proposals/ma
 | What it opens | As the owner chose it | Always a draft |
 | Later commits | Need a tap | Go onto it, while it is open, still a draft, and has nothing from somebody else |
 | Checks | Have to be passed | Are still running, so its text says that nobody accepted it yet |
-| What the owner allowed to happen by itself there | Counts at once | **Counts for nothing** until the owner accepted the work and then confirmed the link. |
+| What the owner allowed to happen by itself there | Counts at once, except at a draft | **Counts for nothing** until the owner's yes after the draft |
 
 - **It gives nothing else:** no start of an agent, no acceptance, not "ready", no answer and no merge.
 - **It ends** with a new version of the design, also one that nobody approved yet, with a pause, and with a word of the owner. What is open stays open. A yes from before, or from an old page, never has it. Going back to an older copy of the data ends it as well, because that copy knows nothing of a draft that is open since.
-- **The owner confirms the link only after they accepted the work** (since 2026-12-27). Before that Orchard refuses it, and says why. Their yes is for the commit on screen and for its acceptance. Another commit, whoever puts it there, an acceptance taken back or a design approved again needs the next one. So whatever a rule does there follows a tap that named it, for exactly the work that is there. That holds for the pull request, not for one task, and also for one that the owner added by hand. Otherwise that would be a way around it. As long as an answer is lost and nobody knows the number of the draft, each pull request that was added since at that repository counts as the draft. We tried to let an early confirmation wait for the acceptance. Then accepting a repair could merge the commit before it, and nothing beside that tap said that anything would be merged.
+- **The link counts at once,** because Orchard made both ends of it. It gives no rule anything: [nothing acts at a draft](#nothing-acts-at-a-draft-by-itself).
 - **A no to a pull request of this task counts here too.** So does one that somebody closed or merged at GitHub: Orchard opens no second one by itself.
 - **What was begun goes to its end,** also if a check fails meanwhile and the work goes back. The next result goes on top of it. Otherwise a branch would stay there without its pull request.
 - **When all of the work is accepted with the same files,** the open pull request counts as the one of the accepted work. So Orchard finds its merge, and nothing is sent again.
 - **If something speaks against it,** nothing is opened. The task says why, and once the work is accepted the owner decides with their own tap, as before.
+
+## Nothing acts at a draft by itself
+
+Decided on 2026-12-27 for now, and it can change later. A pull request that Orchard opens before anybody accepted its work must not be merged by a rule from another day. We first held the link back until the work was accepted. That was wrong as often as Orchard did not recognize the draft: after a lost answer, under another name of the repository, or with a clock that went back, the rule acted. So it is the other way round now, and what Orchard does not recognize stays still:
+
+1. **At a pull request that is a draft no rule of the owner acts,** whoever opened it. If nobody can read whether it is one, none acts either.
+2. **Orchard by itself only opens drafts,** adds commits only while it is still a draft, and never makes it ready.
+3. **“Make ready for review” is always the owner's own tap,** for exactly the commit on screen. It names the rules that act from then on.
+4. **That yes stays with the pull request,** not with a task, a project or a way of sending. Another commit there ends it, and so does work that the owner opens again.
+5. **If something was a draft and has no such yes,** nothing acts there until the owner taps “Let my rules act”, also if somebody else made it ready at GitHub.
+
+- **The mark is written when Orchard begins to open a draft,** before anybody read it. No deleted project, lost answer, new name or clock takes it away. After a project is deleted only a hash is left of it.
+- **The yes keeps who gave it, for which commit, what they read and which action it came with.** Only a tap of the owner counts today. One yes that makes ready and merges, and a right that needs no tap, can be added there. Neither is built.
+- **An old choice does not vanish.** One that acts at drafts, or one for “Make ready for review”, stays in sight, rests, and says why in one sentence. It is no yes.
+
+**What that costs today:**
+
+- Rules that the owner made on purpose for drafts rest too, such as an answer to a reviewer there. That one comes back as a right of its own, with a name, once the agent answers reviewers.
+- Nobody can let “Make ready for review” happen by itself any more, also not at a draft of their own.
+- The yes does not ask whether the work was accepted. The page of the task says that beside it.
+- While nobody knows whether Orchard opened a draft, each pull request of that repository that nobody read before counts as that draft. So an ordinary one can need one yes too many.
+
+**What it cannot know:**
+
+- That a pull request was a draft, if Orchard did not open it and somebody made it ready before Orchard read it once.
+- That it is Orchard's own draft, if three things come together: the answer to the opening got lost, the repository got another name, and somebody else put a commit on it before the first look.
+- That one is a draft under a kind that names no [`draft`](../../contracts/artifact/README.md#drafts), if that kind also knows it under another address than GitHub's.
 
 ## A part of Orchard, or a kind of artifact?
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { ActsThen as WillAct, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, How, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink } from "../api/types.ts";
+import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, How, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink, YesAfterDraft } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
@@ -17,9 +17,10 @@ import { Act, Facts, More, Place, Quote, Summary, Title, Wait, WaitPage, When } 
 import { go, href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "../ui/use.ts";
-import { actsMore, actsThen, isFinished, list } from "../ui/words.ts";
+import { isFinished, list } from "../ui/words.ts";
 import { canAskAbout } from "./about.ts";
 import { AskToAct, Draft, inputSaid, isOpen, keyOf, Unsure, type Question } from "./ActOn.tsx";
+import { actsChanged, ActsThen } from "./ActsThen.tsx";
 import { TalkAbout } from "./Ask.tsx";
 import { CameOf } from "./CameOf.tsx";
 import { inPull } from "./Drop.tsx";
@@ -131,7 +132,9 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const rest = state ? [] : fields.filter((one) => !first.includes(one) && !(flag !== undefined && saidOfFlag(artifact, one.name)));
   const drafts = actions.filter(({ state }) => state === "asks");
   const unsure = actions.filter(isOpen);
-  const movedOrConfirm = artifact.placeBefore !== undefined || Boolean(here && !here.confirmed && !here.beforeYes);
+  const wasDraft = artifact.afterDraft?.still === false ? artifact.afterDraft : undefined;
+  const asksFirst = artifact.placeBefore !== undefined || Boolean(here && !here.confirmed);
+  const movedOrConfirm = asksFirst || wasDraft !== undefined;
   const hasNeeds = drafts.length > 0 || unsure.length > 0 || (mine?.held.length ?? 0) > 0 || movedOrConfirm;
   const heldPrimary = !movedOrConfirm && unsure.length === 0 && drafts.length === 0;
   const notes = task.phaseDetails.find((phase) => takesNotes(phase, task) && !isFinished(phase));
@@ -260,7 +263,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
             {activeRules.map(({ action, rule }) => (
               <div key={action.name} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-sm">
                 <p className="min-w-0 flex-1 text-muted-foreground"><Inert text={[rule.says, alsoOrders(action, rule.who)].filter(Boolean).join(" ")} />{rule.rests !== undefined && <b className="font-semibold text-foreground"> It rests: <Inert text={rule.rests} /></b>}</p>
-                <button type="button" className="link shrink-0 text-xs" onClick={() => choose(action)}>Change</button>
+                {!action.onlyYou && <button type="button" className="link shrink-0 text-xs" onClick={() => choose(action)}>Change</button>}
               </div>
             ))}
           </div>
@@ -299,8 +302,8 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       {/* What waits for the owner right below the overview, with at most one filled button on the screen. */}
       {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} id={artifact.kindId} />}
       {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
-      {here?.beforeYes && <p className="text-sm text-muted-foreground">Your rules do not count here yet. Orchard opened this by itself, or can have opened it, and you have not accepted its work.</p>}
-      {here && !here.confirmed && !here.beforeYes && <Confirm link={here} artifact={artifact} />}
+      {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
+      {wasDraft && <WasDraft artifact={artifact} acts={wasDraft.byItself} primary={!asksFirst} />}
       {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} open={open} />)}
       {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}
       {mine && mine.held.length > 0 && <Held at={mine} artifact={artifact} task={task} primary={heldPrimary} />}
@@ -340,7 +343,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
           </div>
         )}
 
-        {here && (here.confirmed || here.beforeYes) && kind && kind.events.length > 0 && (
+        {here?.confirmed && kind && kind.events.length > 0 && (
           <div className="py-1.5">
             <Wants link={here} kind={kind} artifact={artifact} task={task} />
           </div>
@@ -488,24 +491,29 @@ function OpenLink({ url, close }: { url: string | undefined; close: () => void }
   );
 }
 
-/** What can happen without another tap as soon as rules of the owner count for it. The tap that links it is a yes to that. */
-export function ActsThen({ of }: { of: WillAct[] }) {
-  if (!of.length) return null;
-  return <p><b className="font-semibold"><Inert text={actsThen(of)} /></b></p>;
+/** Somebody else ended the draft, or there is another version since. The yes is to that one alone, so a later one asks again. */
+function WasDraft({ artifact, acts, primary }: { artifact: Artifact; acts: NonNullable<Artifact["afterDraft"]>["byItself"]; primary: boolean }) {
+  const change = useChange();
+  const shown = useShown({ version: artifact.version ?? "", byItself: acts }, { version: "what stands there", byItself: actsChanged });
+  return (
+    <section className={cardVariants({ tone: "needs" })} aria-label="It was a draft">
+      <p><b className="font-semibold">It was a draft, or can have been one, so your rules rest here.</b> Look at what is there now{artifact.version && <>, <code>{versionSaid(artifact.version)}</code></>}. Your yes counts for exactly that.</p>
+      <ActsThen of={acts} />
+      <Act change={change} shown={shown} look={primary ? "go" : "plain"} onAct={(was) => void change.send<Artifact, YesAfterDraft>(`${paths.artifact(artifact.id)}/after-draft`, was, { say: "Your rules count here now", shows: paths.read.artifact(artifact.id), focus: "artifact" })}>Let my rules act</Act>
+    </section>
+  );
 }
-
-export const actsChanged = (was: WillAct[], now: WillAct[]) => (actsMore(was, now) ? "what your rules do by themselves" : undefined);
 
 /** An agent linked it, or Orchard did for one that the owner opened or that an action made. Until the owner says yes, no rule counts for it. */
 function Confirm({ link, artifact }: { link: ArtifactLink; artifact: Artifact }) {
   const from = link.madeBy;
   const change = useChange();
-  const shown = useShown({ number: link.number, role: link.role, wants: link.wants, phaseId: link.phaseId, byItself: link.byItself ?? [], version: artifact.version ?? "" }, { number: "how it is linked", role: "its role", wants: "what the task hears", phaseId: "the phase", byItself: actsChanged, version: "what stands there" });
+  const shown = useShown({ number: link.number, role: link.role, wants: link.wants, phaseId: link.phaseId, byItself: link.byItself ?? [] }, { number: "how it is linked", role: "its role", wants: "what the task hears", phaseId: "the phase", byItself: actsChanged });
   return (
     <section className={cardVariants()} aria-label="A link that you did not make">
       <p>{from ? <><b className="font-semibold"><Quote text={from.action} /> made this</b> at <a href={href(["tasks", link.taskId], { artifact: from.artifactId })}><Inert text={from.artifact} /></a>, so Orchard linked it.</> : <><b className="font-semibold">{link.by === "owner" ? "Orchard" : link.by === "lead" ? "The Lead" : "A worker"} linked this</b> as <Quote text={link.role} />.</>} Your rules do not count for it before you say that it belongs here.</p>
       <ActsThen of={link.byItself ?? []} />
-      <Act change={change} shown={shown} look="go" onAct={({ number, role, wants, phaseId, byItself, version }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { number, role, wants, byItself, version, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
+      <Act change={change} shown={shown} look="go" onAct={({ number, role, wants, phaseId, byItself }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { number, role, wants, byItself, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
     </section>
   );
 }

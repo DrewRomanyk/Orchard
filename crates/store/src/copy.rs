@@ -187,7 +187,7 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 17] = [
+const ALLOWED: [Allowed; 18] = [
     // With its tries, and with an answer that lets a phase go on.
     Allowed {
         table: "beforehand",
@@ -284,6 +284,12 @@ const ALLOWED: [Allowed; 17] = [
         columns: &["by_design", "rule_ended"],
         ends: "UPDATE sendings SET rule_ended=1 WHERE by_design IS NOT NULL
             AND state IN ('half','sending')",
+    },
+    // Something else can be there since, and this copy never read it.
+    Allowed {
+        table: "draft_yeses",
+        columns: &["ended"],
+        ends: "UPDATE draft_yeses SET ended='older_copy' WHERE ended IS NULL",
     },
     // Later runs of the newer data went on in them, and nobody can take that out again.
     Allowed {
@@ -464,7 +470,7 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 16] = [
+    const COUNTS: [(&str, &str); 17] = [
         (
             "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan)
             VALUES ('s','t',1,'Drew','a',1,1,0)",
@@ -544,6 +550,11 @@ mod tests {
                 set_by,set_at)
             VALUES ('s','t',1,1,0,'k','','{}','','Drew',1)",
             "SELECT count(*) FROM draft_rights WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO draft_yeses(space,artifact,version,by,who,names,at)
+            VALUES ('s','a','v','owner','Drew','[]',1)",
+            "SELECT count(*) FROM draft_yeses WHERE ended IS NULL",
         ),
     ];
 

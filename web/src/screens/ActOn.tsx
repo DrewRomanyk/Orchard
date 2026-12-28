@@ -13,6 +13,7 @@ import { arrive } from "../ui/focus.ts";
 import { Act, Facts, Field, More, Quote, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft } from "../ui/use.ts";
+import { actsChanged, ActsThen } from "./ActsThen.tsx";
 import { CameOf } from "./CameOf.tsx";
 import { KindInputs } from "./KindInputs.tsx";
 import type { Answered } from "./Panel.tsx";
@@ -56,10 +57,13 @@ export function AskToAct({ artifact, kind, question, close, tell }: { artifact: 
   );
 }
 
+/** The tap that ends a draft is also the yes to what the owner's rules do there from then on. */
+const actsAfter = (action: KindAction, { afterDraft }: Artifact) => (action.onlyYou ? afterDraft?.byItself ?? [] : []);
+
 function useActGuard(artifact: Artifact, kind: Kind, action: KindAction, sent: InputValue[], draft: ArtifactAction | undefined, againOf?: string) {
   const about = sent.flatMap(({ name, value }) => entryOf(action.input.find((one) => one.name === name), value, artifact) ?? []).map(({ id, text }) => ({ id, text }));
   const shown = useShown(
-    { version: artifact.version ?? "", done: artifact.actions.filter((one) => one.action === action.name && (one.state === "did" || one.state === "asked")).map((one) => one.id), state: artifact.state, files: action.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null, about },
+    { version: artifact.version ?? "", done: artifact.actions.filter((one) => one.action === action.name && (one.state === "did" || one.state === "asked")).map((one) => one.id), state: artifact.state, files: action.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null, about, byItself: actsAfter(action, artifact) },
     {
       version: (_, is) => `there is a newer version, ${versionSaid(is)}`,
       done: "this was done or asked for meanwhile",
@@ -68,6 +72,7 @@ function useActGuard(artifact: Artifact, kind: Kind, action: KindAction, sent: I
       says: "somebody answered this draft already",
       // Another one is the owner's own choice.
       about: (was, is) => (is.some((one) => was.some(({ id, text }) => id === one.id && text !== one.text)) ? "somebody edited what this is about" : undefined),
+      byItself: actsChanged,
     },
   );
   // The page knows only the newest actions. So the Host gets the reading that the owner began with, and a later
@@ -122,6 +127,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
           {warnings.map((one) => <li key={one}><b><Inert text={one} /></b></li>)}
         </ul>
       )}
+      <ActsThen of={actsAfter(action, artifact)} />
       {(action.seenByOthers || !action.canBeUndone) && <p className="text-sm">{action.seenByOthers && "Others see it. "}{!action.canBeUndone && <b className="font-semibold">It cannot be undone.</b>}</p>}
       <Facts rows={[
         ...(afterwards !== undefined ? [["Effect", <Inert key="a" text={afterwards} />] as [string, ReactNode]] : []),
@@ -141,7 +147,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
         {draft && <Dismiss draft={draft} done={() => { answered?.({ state: "declined", says: "" }); close(); }} />}
         <Act change={change} shown={shown} off={off ?? early} look="go" sending="Sending…" late="Still working…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
-            action: action.name, input: sent, version: was.version, reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }),
+            action: action.name, input: sent, version: was.version, reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }), ...(action.onlyYou && { byItself: was.byItself }),
           }, {
             say: became, sent: key,
             done: (ended) => {
@@ -207,7 +213,7 @@ const SameAs = ({ draft }: { draft: ArtifactAction }) => (draft.sameAs === undef
 
 /** Whether this draft is only words that can be edited here and sent in one tap. What needs a warning, or does more than the card can show, gets the whole question. */
 function inlineTextField(action: KindAction | undefined, draft: ArtifactAction, artifact: Artifact): { textField: KindInput; entryField?: KindInput } | undefined {
-  if (!action || !action.canBeUndone || action.later || action.unsure || action.unprotected || action.standsInFor || action.fixed.length > 0 || notSo(action, artifact).length > 0) return undefined;
+  if (!action || !action.canBeUndone || action.onlyYou || action.later || action.unsure || action.unprotected || action.standsInFor || action.fixed.length > 0 || notSo(action, artifact).length > 0) return undefined;
   if ( action.input.length === 0 || action.input.length > 2) return undefined;
   const textFields = action.input.filter((one) => one.type.endsWith("text") && !one.entries.length);
   const entryFields = action.input.filter((one) => one.entries.length > 0);

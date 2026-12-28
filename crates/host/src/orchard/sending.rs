@@ -1134,8 +1134,7 @@ impl Orchard {
             Some(id) => {
                 let links = self.store.news_of_task(SPACE, &view.summary.id).await?;
                 let mut links = links.iter().map(|news| &news.link);
-                // Whatever comes to such a draft needs its own yes, with the names of what acts then.
-                match links.any(|link| link.artifact == *id && link.confirmed && !link.of_design) {
+                match links.any(|link| link.artifact == *id && link.confirmed) {
                     true => (self.store.artifact(SPACE, id).await?).map(|one| one.artifact.kind),
                     false => None,
                 }
@@ -1147,14 +1146,24 @@ impl Orchard {
         };
         let place = place_of_kinds(&what.host, &what.repository);
         let task = &*view.summary.id;
-        let by_itself = match artifact {
+        let there = match artifact {
+            Some(id) => self
+                .store
+                .artifact(SPACE, id)
+                .await?
+                .map(|there| there.artifact),
+            None => None,
+        };
+        let by_itself = match &there {
+            // Nothing acts at a draft, and the yes after it names what does then.
+            None if what.draft => vec![],
+            Some(there) if known.names_later(there) => vec![],
             None => {
                 (self.acts_then(known, vec![At::At(&place)], RulesFor::Task(task, None))).await?
             }
-            Some(id) => {
-                let there = self.store.artifact(SPACE, id).await?;
-                let of = there.map(|there| there.artifact.place).unwrap_or_default();
-                (self.acts_then(known, known.places(&of), RulesFor::Task(task, Some(id)))).await?
+            Some(there) => {
+                let at = RulesFor::Task(task, Some(&there.id));
+                (self.acts_then(known, known.places(&there.place), at)).await?
             }
         };
         Ok(Some(Becomes {
@@ -1634,6 +1643,10 @@ impl Orchard {
         } else if got == one.there && says == *seen {
             return Ok(());
         } else {
+            if let Found::Elsewhere { number, .. } = found {
+                let number = i64::try_from(number).unwrap_or_default();
+                within(IN_LINE, self.store.found_elsewhere(SPACE, &one.id, number)).await?;
+            }
             within(IN_LINE, self.store.looked(SPACE, one, got, &says)).await?;
         }
         self.changed();

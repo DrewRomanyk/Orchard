@@ -1037,7 +1037,7 @@ async fn words_go_by_themselves_ten_times_until_the_owner_does_something() -> Re
     };
     let batch = desk.lease(&next, CHATGPT).await?.unwrap();
     assert_eq!(batch.ids.len(), 11, "the owner continued it");
-    done((desk.change_link(tap("home"), &ids.link, 1, about, Some(""))).await?);
+    done((desk.change_link(tap("home"), &ids.link, 1, about)).await?);
     Ok(())
 }
 

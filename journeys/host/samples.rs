@@ -1612,6 +1612,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "ConfirmPlace",
             json!({"requestId": "1", "place": "shop/new", "byItself": [acts_then()]}),
         ),
+        (
+            "YesAfterDraft",
+            json!({"requestId": "1", "version": "9c1d", "byItself": [acts_then()]}),
+        ),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
             "ChoosePerson",
@@ -1627,13 +1631,13 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "ChangeLink",
             json!({"requestId": "1", "number": 1, "role": "The switch of the new menu",
             "wants": [{"event": "test_failed", "how": "batch"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
-            "version": "9c1d"}),
+            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ActOnArtifact",
             json!({"requestId": "1", "action": "set_percent", "input": [{"name": "percent", "value": 25}],
-            "version": "9c1d", "reading": 3, "shown": "f1", "proposal": "action-1", "againOf": "action-0"}),
+            "version": "9c1d", "reading": 3, "shown": "f1", "proposal": "action-1", "againOf": "action-0",
+            "byItself": [acts_then()]}),
         ),
         (
             "SetRule",
@@ -2589,6 +2593,7 @@ pub fn kind_action() -> KindAction {
             "“Turn it up” then happens with whatever is there when it runs.",
         )),
         rests: Some(s("The kind has no action `set_percent`.")),
+        only_you: Some(true),
         risk: Some(s("If another program writes the file, one change is lost.")),
         later: Some(KindLater {
             minutes: 60,
@@ -2687,7 +2692,6 @@ pub fn artifact_link() -> ArtifactLink {
         phase_id: Some(s("p-1")),
         by_itself: Some(vec![acts_then()]),
         made_by: Some(made_by()),
-        before_yes: Some(true),
     }
 }
 
@@ -2809,6 +2813,10 @@ pub fn artifact() -> Artifact {
         place: Some(s("shop/new")),
         place_before: Some(s("shop/old")),
         by_itself: Some(vec![acts_then()]),
+        after_draft: Some(AfterDraft {
+            still: true,
+            by_itself: vec![acts_then()],
+        }),
     }
 }
 

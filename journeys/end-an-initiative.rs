@@ -1174,6 +1174,10 @@ const STILL: &[(&str, &str)] = &[
     ("next_try_waits", "only says that a rule waits"),
     ("set_override", "about a kind of artifact"),
     ("confirm_place", "about a thing outside, which has no task"),
+    (
+        "say_yes_after_draft",
+        "about a thing outside, which has no task",
+    ),
     ("choose_person", "about people"),
     ("begin_look", "about a thing outside, which has no task"),
     ("keep_look", "what is new there waits, and nobody gets it"),
@@ -1537,9 +1541,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("begin_by_rule", said == over).await?;
     let said = store.prepare_action("home", by_itself, 4).await?;
     check("prepare_action", said.is_none()).await?;
-    let said = store
-        .change_link(tap(), &letter.link, 1, about, None)
-        .await?;
+    let said = store.change_link(tap(), &letter.link, 1, about).await?;
     check("change_link", said == Tapped::Refused(NO)).await?;
     let said = store.unlink(tap(), &letter.link, 1, 4).await?;
     check("unlink", said == Tapped::Refused(NO)).await?;

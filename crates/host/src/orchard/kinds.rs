@@ -10,8 +10,8 @@ use std::{
 
 use orchard_core::{
     artifact::{
-        Condition as OfCore, How as HowOfCore, OF_CHANGES, OF_REQUESTS, Reach, Test, Titled, Type,
-        Value, Values, condition_says,
+        Condition as OfCore, Drafted, How as HowOfCore, OF_CHANGES, OF_REQUESTS, Reach, Test,
+        Titled, Type, Value, Values, condition_says,
     },
     effective::{Effective, Layer, Override, Place, Resolved, Where, resolve, same_as},
 };
@@ -231,6 +231,28 @@ impl Known {
         Some(format!("That works only if {only_if}."))
     }
 
+    /// Whether it is or was a draft, so that the owner's rules rest there.
+    pub fn drafted(&self, there: &ArtifactView) -> Drafted {
+        let nothing = Values::new();
+        let fields = match there.gone || there.why.is_some() {
+            true => &nothing,
+            false => &there.fields,
+        };
+        let draft = self.kind.draft.as_ref();
+        Drafted::of(draft, fields, there.was_draft, there.draft_yes)
+    }
+
+    /// The owner's yes to what is there is still to come, and that one names what acts. So no yes before
+    /// it has to, such as one to a link.
+    pub fn names_later(&self, there: &ArtifactView) -> bool {
+        !there.draft_yes && (there.was_draft || self.drafted(there) == Drafted::Still)
+    }
+
+    /// It ends a draft, so only the owner's own tap does it: from then on their rules act there.
+    pub fn is_yes_after_draft(&self, action: &Effective) -> bool {
+        (self.kind.draft.as_ref()).is_some_and(|draft| draft.ends == action.runs)
+    }
+
     /// As it is for this artifact.
     pub fn of_kind(&self, there: &ArtifactView) -> OfKind {
         self.of_kind_in(self.place(there))
@@ -283,6 +305,7 @@ impl Known {
                 .map(|one| one.field.clone())
                 .collect(),
             events: events.collect(),
+            draft: self.kind.draft.clone(),
             sets: (self.kind.actions.iter())
                 .map(|one| (one.name.clone(), one.sets.clone()))
                 .collect(),
@@ -774,7 +797,8 @@ fn action(known: &Known, action: Effective) -> KindAction {
         stands_in_for: action.stands_in_for.as_ref().and_then(title_of),
         unprotected: action.unprotected,
         unsure: action.may_differ.then(|| UNSURE.into()),
-        rests: action.rests,
+        rests: action.rests.clone(),
+        only_you: known.is_yes_after_draft(&action).then_some(true),
         name: action.name,
         title: action.title,
         says: action.says,

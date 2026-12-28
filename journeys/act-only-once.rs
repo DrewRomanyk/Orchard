@@ -144,6 +144,7 @@ impl Post {
             operation: &outside::request(),
             proposal: draft,
             again_of: None,
+            names: &[],
         };
         self.desk.store.begin_action(tap(), new, 1).await
     }
@@ -433,7 +434,7 @@ async fn what_came_of_an_action_goes_on_with_its_count() -> Result<()> {
         let store = &post.desk.store;
         done(
             store
-                .change_link(tap(), &link.id, link.number, about, Some(""))
+                .change_link(tap(), &link.id, link.number, about)
                 .await?,
         );
     }
@@ -842,6 +843,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                         operation: &operation,
                         proposal: None,
                         again_of,
+                        names: &[],
                     };
                     store.begin_action(named(&request), new, 1)
                 };
@@ -961,6 +963,7 @@ async fn owner_does(
         operation: &outside::request(),
         proposal: None,
         again_of: None,
+        names: &[],
     };
     let id = done(post.desk.store.begin_action(tap(), new, 1).await?);
     let end = ActionEnd {
@@ -1256,6 +1259,7 @@ async fn what_was_sent_stays_known_whatever_the_owner_changes_meanwhile() -> Res
         operation: &outside::request(),
         proposal: None,
         again_of: None,
+        names: &[],
     };
     let id = done(post.desk.store.begin_action(tap(), new, 1).await?);
     let kept = post.desk.store.action("home", &id).await?.unwrap();

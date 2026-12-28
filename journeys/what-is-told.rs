@@ -2027,6 +2027,31 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
             "title: own.title, place: own.place ?? \"cafe\",",
         )
     });
+    // It can be a draft too, because the owner's yes after one is a tap of its own.
+    let draft = [
+        (
+            r#""fields": ["#,
+            r#"{ "name": "draft", "title": "Draft", "type": "yes_no" },"#,
+        ),
+        (
+            r#""actions": ["#,
+            r#"{ "name": "ready", "title": "Make it ready", "says": "It is no draft any more.",
+              "input": [], "changes": "It is ready.", "protects": "Nothing.", "sets": ["draft"],
+              "seenByOthers": true, "canBeUndone": true },"#,
+        ),
+        (
+            r#""format": 1,"#,
+            r#""draft": { "field": "draft", "ends": "ready" },"#,
+        ),
+    ];
+    for (begins, more) in draft {
+        outside.rewrite("kind.json", |text| {
+            text.replacen(begins, &format!("{begins} {more}"), 1)
+        });
+    }
+    outside.rewrite("main.mjs", |text| {
+        text.replace("fields: { ", "fields: { draft: own.draft ?? false, ")
+    });
     outside.switch("other", 1, "Kim");
     let propose = |percent: u32| {
         json!({"artifact": "$artifact", "action": "set_percent", "reading": "$reading",
@@ -2095,6 +2120,17 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let path = switch::at(&other, "/place");
     let there = json!({"place": "bakery", "byItself": moved["byItself"]});
     taps.tap("POST /api/artifacts/:id/place", &path, &there);
+    for draft in [true, false] {
+        outside.change("other", |switch| switch["draft"] = draft.into());
+        switch::look(&orchard, &other);
+    }
+    let ready = orchard.get(&switch::at(&other, ""));
+    let names = &ready["afterDraft"]["byItself"];
+    assert_eq!(names[0]["action"], "set_percent", "{ready:#}");
+    let path = switch::at(&other, "/after-draft");
+    let yes = json!({"version": ready["version"], "byItself": names});
+    let ready = taps.tap("POST /api/artifacts/:id/after-draft", &path, &yes);
+    assert_eq!(ready["afterDraft"], Value::Null, "{ready:#}");
     let path = switch::at(&other, "/seen");
     taps.tap("POST /api/artifacts/:id/seen", &path, &json!({"newest": 0}));
 

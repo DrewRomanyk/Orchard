@@ -12,7 +12,9 @@ use std::{
 };
 
 use orchard_core::{
-    artifact::{Contained, Contains, FAILED, GAP, GONE, LEFT, Of, Type, Value, Values, shown},
+    artifact::{
+        Contained, Contains, Drafted, FAILED, GAP, GONE, LEFT, Of, Type, Value, Values, shown,
+    },
     request::State,
 };
 use orchard_packs::{
@@ -32,7 +34,7 @@ use super::{
     blocking, fault,
     kinds::{AllKinds, Known, actions, field_type, how, how_of, scalar, shown_fields},
     lock, nothing_here,
-    owner::{Did, did, fits, needs_words, refused, tap},
+    owner::{Did, did, fits, needs_words, tap},
     runs::now,
     show::moment,
     who_may::read_all,
@@ -680,27 +682,13 @@ impl Orchard {
         };
         let tap = tap(owner, &new.request_id);
         let here = there.links.iter().find(|one| one.id == link);
-        let mut confirms = None;
         if let Some(here) = here.filter(|one| !one.confirmed)
             && !self.store.was_made(tap).await?
         {
-            // What acts there is not named before that, so nobody can have read it.
-            if here.before_yes && new.by_itself.is_some() {
-                return Err(refused(store::Refusal::NotAcceptedYet));
-            }
-            if !here.before_yes {
-                confirms = Some(new.version.as_deref().unwrap_or_default());
-            }
-        }
-        if let Some(here) = here.filter(|_| confirms.is_some()) {
-            let at = store::RulesFor::Task(&here.task, Some(&there.id));
-            let then = self.acts_then(known, known.places(&there.place), at);
+            let then = self.acts_once_confirmed(known, &there, &here.task);
             read_all(new.by_itself.as_deref(), &then.await?)?;
         }
-        did((self
-            .store
-            .change_link(tap, link, new.number, about, confirms))
-        .await?)?;
+        did((self.store.change_link(tap, link, new.number, about)).await?)?;
         drop(turn);
         self.changed();
         self.rules_soon(&artifact);
@@ -752,17 +740,14 @@ impl Orchard {
         }
         // The owner's yes to such a link is what lets their rules act.
         if let Some(known) = known {
-            for link in summary.links.iter_mut() {
-                if link.confirmed || link.before_yes.is_some() {
-                    continue;
-                }
-                let at = store::RulesFor::Task(&link.task_id, Some(&there.id));
+            for link in summary.links.iter_mut().filter(|link| !link.confirmed) {
                 let then = self
-                    .acts_then(known, known.places(&there.place), at)
+                    .acts_once_confirmed(known, there, &link.task_id)
                     .await?;
                 link.by_itself = Some(then).filter(|then| !then.is_empty());
             }
         }
+        let rules = self.rules_at(known, there).await?;
         Ok(Artifact {
             summary,
             entries: (whole.entries.iter())
@@ -776,7 +761,11 @@ impl Orchard {
                 actions(known, known.actions_at(&whole.artifact))
             }),
             actions: actions_here(known, there, &whole.actions),
-            rules: self.rules_at(known, there).await?,
+            after_draft: match known {
+                Some(known) => self.after_draft(known, there, &rules).await?,
+                None => None,
+            },
+            rules,
             kind_fields: known.map_or_else(Vec::new, |known| shown_fields(known.fields_at(there))),
             place: there.place.place.clone(),
             place_before: there.place.before.clone(),
@@ -786,6 +775,32 @@ impl Orchard {
             panel: known.and_then(|known| self.panel_at(known)),
             began_again_at: whole.artifact.began_again.map(moment),
         })
+    }
+
+    /// What the owner's yes to it lets happen, if that yes is still to come. After a draft only if a rule
+    /// waits for it, so nobody is asked about one that nothing can happen to.
+    async fn after_draft(
+        &self,
+        known: &Known,
+        there: &ArtifactView,
+        rules: &[RuleHere],
+    ) -> Reply<Option<AfterDraft>> {
+        let still = match known.drafted(there) {
+            Drafted::Still => true,
+            Drafted::Unapproved => false,
+            Drafted::No | Drafted::Unknown => return Ok(None),
+        };
+        let waits = |rule: &RuleHere| {
+            let action = known.action_at(there, &rule.action);
+            action.is_some_and(|action| known.impossible(there, &action).is_none())
+        };
+        if !still && !rules.iter().any(waits) {
+            return Ok(None);
+        }
+        Ok(Some(AfterDraft {
+            still,
+            by_itself: self.acts_after_draft(known, there).await?,
+        }))
     }
 
     /// Whether it contains what the tasks merged that it is linked to.
@@ -1097,7 +1112,6 @@ fn link(view: &LinkView) -> ArtifactLink {
             artifact: from.of.clone(),
             action: from.action.clone(),
         }),
-        before_yes: view.before_yes.then_some(true),
     }
 }
 

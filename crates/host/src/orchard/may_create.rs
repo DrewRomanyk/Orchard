@@ -186,12 +186,13 @@ fn choices(bound: &Bound, creates: &Effective) -> Vec<Right> {
         for draft_is in [true, false] {
             for words in [false, true] {
                 if may_be(draft_is) && !(words && no_words) {
-                    all.push(Right {
+                    let right = Right {
                         who,
                         draft: draft_is,
                         words,
                         bound: bound.clone(),
-                    });
+                    };
+                    all.push(right.without_what_waits());
                 }
             }
         }
@@ -629,7 +630,11 @@ impl Orchard {
                     .or_else(|| rule.right.speaks_against(nothing_against(&opens.bound))),
             };
             MayCreateNow {
-                shown: mark(&rule.kind, &rule.digest, &rule.right.bound),
+                shown: mark(
+                    &rule.kind,
+                    &rule.digest,
+                    &rule.right.clone().without_what_waits().bound,
+                ),
                 number: rule.number,
                 who: who(rule.right.who),
                 draft: rule.right.draft,
@@ -640,33 +645,28 @@ impl Orchard {
                 rests: rests.or_else(|| paused.then(|| "This project is paused.".into())),
             }
         });
-        let (choices, begins, shown, why) = match opens {
+        let shown = |opens: &Opens, right: &Right| mark(&opens.kind, &opens.digest, &right.bound);
+        let (choices, begins, why): (Vec<_>, _, _) = match &opens {
             Ok(opens) => {
-                let begins = begins_there(&opens.creates);
+                let all = choices(&opens.bound, &opens.creates).into_iter();
                 (
-                    choices(&opens.bound, &opens.creates),
-                    begins,
-                    opens.shown(),
+                    all.map(|one| (shown(opens, &one), one)).collect(),
+                    begins_there(&opens.creates),
                     None,
                 )
             }
-            Err(refusal) => (
-                vec![],
-                Begins::default(),
-                String::new(),
-                Some(refusal.message),
-            ),
+            Err(refusal) => (vec![], Begins::default(), Some(refusal.message.clone())),
         };
         let has_lead = view.lead.is_some();
         let choices = choices
             .into_iter()
-            .filter(|one| has_lead || one.who != Who::Lead);
+            .filter(|(_, one)| has_lead || one.who != Who::Lead);
         Ok(MayCreate {
             number: rule.map_or(0, |rule| rule.number),
             choices: choices
-                .map(|one| CreateChoice {
+                .map(|(shown, one)| CreateChoice {
                     says: one.says(&begins),
-                    shown: shown.clone(),
+                    shown,
                     who: who(one.who),
                     draft: one.draft,
                     words: one.words,
@@ -714,12 +714,11 @@ impl Orchard {
                 .opens_now(&view, None, RulesFor::Project(project))
                 .await?;
             turn = Some(guard);
-            if set.shown.as_ref() != Some(&opens.shown()) {
-                return Err(outdated("What this allows has changed since."));
-            }
             let begins = begins_there(&opens.creates);
             let same = |one: &Right| {
-                (one.who, one.draft, one.words) == (right.who, draft, words)
+                let shown = mark(&opens.kind, &opens.digest, &one.bound);
+                set.shown.as_ref() == Some(&shown)
+                    && (one.who, one.draft, one.words) == (right.who, draft, words)
                     && one.says(&begins) == says
             };
             let all = choices(&opens.bound, &opens.creates);
@@ -769,7 +768,7 @@ impl Orchard {
                 "You chose that a pull request there is never a draft, so each one waits for you.",
             ));
         }
-        // What may happen there by itself waits until the owner confirms the link.
+        // Nothing acts at a draft, and the yes after it names what does then.
         opens.bound.by_itself.clear();
         let begins = begins_there(&opens.creates);
         let shown = opens.shown();
@@ -977,10 +976,10 @@ impl Orchard {
         let at = RulesFor::Task(&one.task, None);
         let (mut opens, turn) = self.opens_now(&project, None, at).await?;
         drop(turn);
-        // Nothing of that can happen while nobody accepted the work and confirmed the link.
+        // Nothing of that happens at a draft.
         opens.bound.by_itself.clear();
         let new = store::NewSending {
-            // No rule may act there before the owner says that it belongs to this task.
+            // They read nothing about what acts there. Their yes after the draft names that.
             confirms: None,
             ..to_send(&rule.right, None, &ready)
         };

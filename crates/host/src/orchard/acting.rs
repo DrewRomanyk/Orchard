@@ -22,6 +22,7 @@ use super::{
     owner::{Did, did, outdated, refused, tap},
     runs::now,
     show::moment,
+    who_may::{read_all, titles},
 };
 use crate::{secret, types::*};
 
@@ -149,6 +150,15 @@ impl Orchard {
         let words = words(&action, &input, there.acts_as.clone());
         let operation = operation();
         let of_kind = known.of_kind(&there);
+        // Everything that decides what acts from then on is read while nothing else can be saved.
+        let owner_turn = self.owner_turn.lock().await;
+        if known.is_yes_after_draft(&action) {
+            let now = self.store.artifact(SPACE, artifact).await?;
+            let now = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
+            let then = self.acts_after_draft(known, &now).await?;
+            read_all(new.by_itself.as_deref(), &then)?;
+        }
+        let names = titles(new.by_itself.as_deref());
         let begun = self.store.begin_action(
             tap,
             NewAction {
@@ -165,10 +175,13 @@ impl Orchard {
                 operation: &operation,
                 proposal: new.proposal.as_deref(),
                 again_of: new.again_of.as_deref(),
+                names: &names,
             },
             now(),
         );
-        let id = match did(begun.await?)? {
+        let begun = begun.await?;
+        drop(owner_turn);
+        let id = match did(begun)? {
             Did::Before(id) => return self.show_action(&id).await,
             Did::Now(id) => id,
         };

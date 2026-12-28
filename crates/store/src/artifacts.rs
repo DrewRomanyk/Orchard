@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     artifact::{
-        Choice, Contained, Event, Field, GAP, GONE, How, Known, Look, News, OF_CHANGES, Value,
-        Values,
+        Choice, Contained, DraftOf, Event, Field, GAP, GONE, How, Known, Look, News, OF_CHANGES,
+        Value, Values,
     },
     delivery::NEWS,
     effective::Where,
@@ -20,6 +20,7 @@ use crate::{
     artifact_actions::{ActionBy, ActionView, ActionWords, actions_of},
     artifact_links::{self, Link, LinkView, UNREADABLE},
     contained::{self, STILL_WANTED},
+    drafted::{HAS_YES, ReadAs, keep_drafted},
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
@@ -39,6 +40,7 @@ pub struct OfKind {
     pub digest: String,
     pub fields: Vec<Field>,
     pub events: Vec<OfEvent>,
+    pub draft: Option<DraftOf>,
     /// The fields that each action of the kind says it changes itself.
     pub sets: BTreeMap<String, Vec<String>>,
     /// What anybody can do, by the name that the owner and agents know. Nothing else goes by a rule.
@@ -147,6 +149,10 @@ pub struct ArtifactView {
     /// Whether it contains the changes of the tasks that it is linked to. `None` if its kind cannot tell. If the
     /// last look could not read it, nobody can tell.
     pub contains: Option<Vec<Contained>>,
+    /// It is or was a draft, as far as Orchard ever knew.
+    pub was_draft: bool,
+    /// The owner said yes to exactly this version after that.
+    pub draft_yes: bool,
     /// Actions that wait for the owner.
     pub asks: i64,
     pub links: Vec<LinkView>,
@@ -575,6 +581,16 @@ async fn keep_reading(
     .bind(contains)
     .execute(&mut *tx)
     .await?;
+    let read = ReadAs {
+        kind,
+        theirs: (&before.kind, row.try_get("theirs")?),
+        before: &before.known,
+        now: &reading.fields,
+        version: &reading.version,
+        link: look.link.as_deref(),
+        first,
+    };
+    keep_drafted(tx, (space, id), read).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
@@ -834,14 +850,14 @@ async fn views(
     space: &str,
     id: Option<&str>,
 ) -> Result<Vec<ArtifactView>> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(&format!(
         "SELECT a.*, (SELECT count(*) FROM artifact_news n WHERE n.space=a.space
             AND n.artifact=a.id AND n.seq>a.seen AND n.action IS NULL) AS unseen,
             (SELECT count(*) FROM actions_for_owner x WHERE x.space=a.space AND x.artifact=a.id)
-            AS asks
+            AS asks, {HAS_YES} AS draft_yes
         FROM artifacts a WHERE a.space=?1 AND (?2 IS NULL OR a.id=?2)
-        ORDER BY a.changed_at DESC, a.id",
-    )
+        ORDER BY a.changed_at DESC, a.id"
+    ))
     .bind(space)
     .bind(id)
     .fetch_all(&mut *tx)
@@ -879,6 +895,8 @@ async fn views(
             began_again: row.try_get("began_again")?,
             unseen: row.try_get("unseen")?,
             asks: row.try_get("asks")?,
+            was_draft: row.try_get("was_draft")?,
+            draft_yes: row.try_get("draft_yes")?,
             place: place_of(row)?,
         })
     };

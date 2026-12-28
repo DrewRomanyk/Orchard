@@ -51,6 +51,7 @@ switch (asked.question) {
   case "act":
     appendFileSync(here(`${asked.action}s`), asked.artifact.id + "\n");
     if (asked.action === "merge" && is("squashes")) squash(all()[0]);
+    if (asked.action === "ready") writeFileSync(here("all"), JSON.stringify(all().map((one) => ({ ...one, draft: false }))));
     say({ did: { says: asked.action === "merge" ? "It is merged." : "It is there." } });
     break;
   case "create": {
@@ -91,6 +92,7 @@ impl Desk {
             "fields": [
                 {"name": "state", "title": "State", "type": "choice", "values": ["open", "closed"]},
                 {"name": "draft", "title": "Draft", "type": "yes_no"}],
+            "draft": {"field": "draft", "ends": "ready"},
             "place": {"title": "Repository", "example": "github.com/cafe/shop"},
             "settings": [{"name": "team", "title": "Team", "type": "text", "value": "nobody"}],
             "events": [{"name": "changed", "says": "It has other commits", "suggests": "batch",
@@ -103,6 +105,9 @@ impl Desk {
             "actions": [{"name": "merge", "title": "Merge", "says": "Merges it.", "input": [],
                 "changes": "It is merged.", "protects": "Its commit is the one you saw.",
                 "seenByOthers": true, "canBeUndone": false},
+                {"name": "ready", "title": "Make it ready", "says": "It is no draft any more.",
+                "input": [], "changes": "It is ready.", "protects": "Its commit is the one you saw.",
+                "sets": ["draft"], "seenByOthers": true, "canBeUndone": true},
                 {"name": "comment", "title": "Comment", "says": "Writes a comment.",
                 "input": [{"name": "text", "title": "Text", "type": "long_text"}],
                 "changes": "It has your comment.", "protects": "Nothing.", "canAsk": true,
@@ -228,12 +233,17 @@ pub fn agree_to(orchard: &Orchard, kind: &str) {
 
 /// The owner lets the project merge by itself.
 pub fn merges_by_itself(orchard: &Orchard, project: &str) {
+    let rule = by_itself(orchard, "merge");
+    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+}
+
+/// It happens as soon as the pull request is open.
+pub fn by_itself(orchard: &Orchard, action: &str) -> Value {
     let kind = kind(orchard, KIND);
     let mut all = kind["actions"].as_array().unwrap().iter();
-    let merge = all.find(|one| one["name"] == "merge").unwrap();
-    let rule = json!({"kindId": KIND, "action": "merge", "who": "by_itself", "input": [],
-        "conditions": [{"field": "state", "is": "open"}], "shown": merge["shown"], "number": 0});
-    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    let one = all.find(|one| one["name"] == action).unwrap();
+    json!({"kindId": KIND, "action": action, "who": "by_itself", "input": [],
+        "conditions": [{"field": "state", "is": "open"}], "shown": one["shown"], "number": 0})
 }
 
 /// The only link of what was sent.
@@ -243,10 +253,18 @@ pub fn link(orchard: &Orchard, sent: &Value) -> Value {
     one["links"][0].clone()
 }
 
-pub fn draft(would: &Value) -> Value {
+/// In words of the owner.
+pub fn mine(would: &Value) -> Value {
     let mut send = send_all(would);
     send["title"] = "Ring at eight".into();
     send["text"] = "Mine".into();
+    send["draft"] = false.into();
+    send
+}
+
+/// The same as a draft, at which no choice of the owner acts.
+pub fn draft(would: &Value) -> Value {
+    let mut send = mine(would);
     send["draft"] = true.into();
     send
 }

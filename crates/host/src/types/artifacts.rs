@@ -342,6 +342,8 @@ sent! {
         unsure: String,
         /// Why nobody can do it, such as that the kind lost what it needs.
         rests: String,
+        /// It ends a draft, so it is always the owner's own tap. Offer no rule for it.
+        only_you: bool,
         /// What it cannot protect. Show it with each question and each rule.
         risk: String,
         /// It can only ask for the change, and what comes of that is known later.
@@ -486,6 +488,16 @@ sent! {
         /// What the owner's rules let happen by itself once they confirm it, for every task that it
         /// belongs to. Absent if that is nothing.
         by_itself: Vec<ActsThen>,
+        /// It is a draft, or was one and the owner did not say yes to what is there now. No rule acts
+        /// until then.
+        after_draft: AfterDraft,
+    }
+
+    struct AfterDraft {
+        /// It is one now. The action with `KindAction.onlyYou` is the yes. Otherwise `YesAfterDraft` is.
+        still: bool,
+        /// What the owner's rules let happen by itself after that yes, for every task that it belongs to.
+        by_itself: Vec<ActsThen>,
     }
 
     /// An answer about one change. It counts for the last look only.
@@ -605,9 +617,6 @@ sent! {
         by_itself: Vec<ActsThen>,
         /// An action through Orchard made the artifact, and so it was linked.
         made_by: MadeBy,
-        /// A draft that opened by itself, or that can be one because an answer was lost, and nobody
-        /// accepted its work yet. Only after that the owner can confirm it.
-        before_yes: bool,
     }
 
     struct MadeBy {
@@ -863,6 +872,16 @@ received! {
         by_itself: Option<Vec<ActsThen>>,
     }
 
+    /// Only without `AfterDraft.still`.
+    struct YesAfterDraft {
+        request_id: RequestId,
+        /// `ArtifactSummary.version` on screen. The yes is for that one alone.
+        version: String,
+        /// `AfterDraft.by_itself` as on screen. If something else can happen by itself then, the Host
+        /// refuses. Absent like an empty list.
+        by_itself: Option<Vec<ActsThen>>,
+    }
+
     /// It also takes back the yes.
     struct TakeOutKind {
         request_id: RequestId,
@@ -911,9 +930,6 @@ received! {
         phase_id: Option<Id>,
         /// `ArtifactLink.byItself` as on screen, for one that is not confirmed yet.
         by_itself: Option<Vec<ActsThen>>,
-        /// `Artifact.version` as on screen, for the same. A draft that opened by itself is confirmed for
-        /// that one alone.
-        version: Option<String>,
     }
 
     struct Unlink { request_id: RequestId, number: i64, }
@@ -942,6 +958,8 @@ received! {
         proposal: Option<Id>,
         /// An unsure one that is tried again, or a request without an answer. The question has to name the risk of doing it twice.
         again_of: Option<Id>,
+        /// `AfterDraft.by_itself` as on screen, for the action with `KindAction.onlyYou`.
+        by_itself: Option<Vec<ActsThen>>,
     }
 
     struct DeclineAction { request_id: RequestId, }

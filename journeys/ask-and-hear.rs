@@ -115,6 +115,7 @@ fn pulls(files: &str) -> OfKind {
         .into(),
         settings: Values::new(),
         over: 0,
+        draft: None,
     }
 }
 
@@ -401,6 +402,7 @@ impl World {
             operation: &outside::request(),
             proposal: None,
             again_of,
+            names: &[],
         };
         (self.desk.store)
             .begin_action(tap(), new, self.now.get())
@@ -1426,6 +1428,7 @@ async fn whoever_comes_at_the_same_moment_only_one_asks() -> Result<()> {
                     operation: &operation,
                     proposal: None,
                     again_of: None,
+                    names: &[],
                 };
                 Ok(match store.begin_action(tap(), new, now).await? {
                     Tapped::Done(_) => true,

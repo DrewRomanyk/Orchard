@@ -170,6 +170,7 @@ fn steps(who: Who, every_hours: Option<i64>) -> Choice {
 
 const GOOD: Standing = Standing {
     confirmed: true,
+    drafted: Drafted::No,
     paused: false,
     rests: false,
     unplaced: false,
@@ -271,6 +272,47 @@ fn by_itself_it_goes_once_for_a_version_and_only_if_all_is_known() {
         )
         .is_ok()
     );
+}
+
+#[test]
+fn nobody_acts_without_a_tap_at_a_draft_or_before_the_yes_after_it() {
+    let kind = DraftOf {
+        field: "draft".into(),
+        ends: "make_ready".into(),
+    };
+    let is = |draft| of([("draft", Value::YesNo(draft))]);
+    let cases = [
+        // What it says, whether it ever was a draft, whether the yes is there, and what it is.
+        (is(true), false, false, Drafted::Still),
+        (is(true), true, true, Drafted::Still),
+        (is(false), false, false, Drafted::No),
+        (is(false), true, false, Drafted::Unapproved),
+        (is(false), true, true, Drafted::No),
+        (of([]), false, false, Drafted::Unknown),
+        (of([]), true, true, Drafted::Unknown),
+        (of([("draft", word("no"))]), false, false, Drafted::Unknown),
+    ];
+    for (now, was, yes, drafted) in cases {
+        assert_eq!(Drafted::of(Some(&kind), &now, was, yes), drafted, "{now:?}");
+    }
+    // This kind cannot tell, but Orchard opened it as a draft.
+    assert_eq!(Drafted::of(None, &of([]), true, false), Drafted::Unapproved);
+    assert_eq!(Drafted::of(None, &of([]), true, true), Drafted::No);
+    assert_eq!(Drafted::of(None, &of([]), false, false), Drafted::No);
+
+    let now = of([("test", word("passed")), ("percent", number(20.0))]);
+    for (who, asker) in [
+        (Who::ByItself, Asker::Orchard),
+        (Who::Lead, Asker::Lead),
+        (Who::Worker, Asker::Worker),
+    ] {
+        for drafted in [Drafted::Unknown, Drafted::Still, Drafted::Unapproved] {
+            let standing = Standing { drafted, ..GOOD };
+            let wants = of([("percent", number(30.0))]);
+            let said = steps(who, None).allows(asker, &wants, &now, standing, None);
+            assert_eq!(said, Err(No::Draft(drafted)));
+        }
+    }
 }
 
 /// What it means to leave one out is up to the kind, so it can be more than the owner allowed.

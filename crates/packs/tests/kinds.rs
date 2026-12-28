@@ -108,6 +108,24 @@ fn a_kind_that_the_contract_refuses_does_not_load() {
     assert!(tried > 10);
 }
 
+/// Without that it would be refused for its draft, whatever that says.
+#[test]
+fn a_kind_can_say_what_a_draft_is_and_which_action_ends_it() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        let field = json!({"name": "draft", "title": "Draft", "type": "yes_no"});
+        kind["fields"].as_array_mut().unwrap().push(field);
+        kind["draft"] = json!({"field": "draft", "ends": "set_percent"});
+        kind["actions"][0]["sets"] = json!(["percent", "draft"]);
+    });
+    let draft = Kind::load(folder.path()).unwrap().draft.unwrap();
+    assert_eq!((&*draft.field, &*draft.ends), ("draft", "set_percent"));
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
+    let draft = |kind| Kind::load(&own.join(kind)).unwrap().draft;
+    assert_eq!(draft("pull-request").unwrap().ends, "make_ready");
+    assert!(draft("flag-file").is_none());
+}
+
 fn steps(kind: &str, now: Value) -> Vec<bool> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
     let kind = Kind::load(&folder.join(kind)).unwrap();
