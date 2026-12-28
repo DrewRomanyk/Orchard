@@ -242,9 +242,27 @@ test("a Lead at work is only refreshed after the owner said yes to stopping it",
   const ask = page.getByRole("dialog", { name: "Stop the Lead and begin a fresh conversation?" });
   await expect(ask).toContainText("The Lead is at work.");
   await audit(page);
-  await ask.getByRole("button", { name: "Keep it at work" }).click();
+  // It hangs on its button, and nothing in the middle of the page takes the rest away.
+  const [button, menu] = [await refresh(page).boundingBox(), await ask.boundingBox()];
+  expect(menu!.y - (button!.y + button!.height)).toBeLessThan(10);
+  const ways = [
+    () => ask.getByRole("button", { name: "Keep it at work" }).click(),
+    () => page.keyboard.press("Escape"),
+    () => page.mouse.click(menu!.x + 20, menu!.y + menu!.height + 20),
+  ];
+  for (const [n, keep] of ways.entries()) {
+    if (n) await refresh(page).click();
+    await expect(ask).toBeVisible();
+    await keep();
+    await expect(ask).toHaveCount(0);
+    await expect(refresh(page)).toBeFocused();
+    await expect(talk(page)).toBeVisible();
+  }
+  // Whoever goes on writing beside it stays in their field.
+  await refresh(page).click();
+  await field(page).click();
   await expect(ask).toHaveCount(0);
-  await expect(refresh(page)).toBeFocused();
+  await expect(field(page)).toBeFocused();
   expect(orchard.sent()).toEqual([]);
   expect(lead().status).toBe("working");
   await refresh(page).click();

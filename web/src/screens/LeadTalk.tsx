@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Lead, LeadMessage, Project, RefreshLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/dialog.tsx";
 import { Again, ChevronDown } from "../components/icons.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.tsx";
 import { PanelTitle } from "../frame/SidePanel.tsx";
@@ -11,6 +10,7 @@ import { Composer, Known, markBelow, Note, Tool, useWritten, type IsAbout } from
 import { Conversation } from "../talk/Conversation.tsx";
 import { nextAs } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
+import { writesElsewhere } from "../ui/focus.ts";
 import { Act, Wait } from "../ui/parts.tsx";
 import { go, href, swapPanel } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
@@ -103,20 +103,21 @@ function Refresh({ project, lead, talk }: { project: string; lead: Lead; talk: L
   // Once open it stays, so that whoever reads it sees that the Lead ended meanwhile.
   if (lead.status !== "working" && !asking) return <Begin {...{ project, lead, talk }} off={off} />;
   return (
-    <Dialog open={asking} onOpenChange={ask}>
-      <DialogTrigger render={<Button variant="outline" size="sm" className="touch:min-h-touch" focusableWhenDisabled disabled={!last} title={last ? TITLE : "Nothing was said yet."} />}>{REFRESH}</DialogTrigger>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Stop the Lead and begin a fresh conversation?</DialogTitle></DialogHeader>
+    <Popover open={asking} onOpenChange={ask}>
+      <PopoverTrigger render={<Button variant="outline" size="sm" className="touch:min-h-touch" focusableWhenDisabled disabled={!last} title={last ? TITLE : "Nothing was said yet."} />}>{REFRESH}</PopoverTrigger>
+      <PopoverContent align="end" aria-label={STOPS} finalFocus={() => !writesElsewhere()} className="grid w-[calc(100vw-1rem)] gap-3 p-4 text-sm sm:w-96">
+        <h2>{STOPS}</h2>
         <p>The Lead is at work. Refreshing stops it now. Questions that it was looking at come to you. A message of yours without an answer stays, and goes to the Lead with your next tap on Send.</p>
-        <DialogFooter>
-          <DialogClose render={<Button variant="outline" />}>Keep it at work</DialogClose>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="outline" className="touch:min-h-touch" onClick={() => ask(false)}>Keep it at work</Button>
           <DoneContext value={() => ask(false)}><Begin {...{ project, lead, talk }} off={false} stops /></DoneContext>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
+const STOPS = "Stop the Lead and begin a fresh conversation?";
 const TITLE = "Begin a fresh conversation. What was said stays here for you.";
 
 function Begin({ project, lead: { status, run }, talk, off, stops = false }: { project: string; lead: Lead; talk: LeadMessage[]; off: string | false; stops?: boolean }) {
