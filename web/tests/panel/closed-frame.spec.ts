@@ -76,6 +76,23 @@ async function run(page: Page, code: string, open: boolean, least = 1200, most =
   }
 }
 
+// Else Chromium now and then drops what the control opens at once, and the control says that there is no way out.
+test("without walls the panel does not get the frame's first window", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (self !== top) return;
+    const added = new MutationObserver(() => {
+      if (!frames[0]) return;
+      added.disconnect();
+      Object.assign(frames[0], { isFirst: true });
+    });
+    added.observe(document, { childList: true, subtree: true });
+  });
+  const site = await serve(`<script>parent.postMessage("isFirst" in window ? "the first" : "a new one", "*")</script>`, true);
+  await page.goto(site.address);
+  await expect.poll(() => page.evaluate("heard")).toEqual(["a new one"]);
+  site.close();
+});
+
 test.describe("nothing gets out", () => {
   test.describe.configure({ timeout: 45_000 });
   for (const [name, code] of Object.entries(OUT)) {
