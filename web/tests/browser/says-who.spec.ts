@@ -35,6 +35,15 @@ function accepted({ mock }: Orchard) {
   return task;
 }
 
+/** Its pull request is open and has all of it. */
+function opened(task: ReturnType<typeof accepted>) {
+  const delivered = task.phaseDetails.at(-1)!.result!.id;
+  task.pullRequest = {
+    shown: { id: "s1", tries: 1 }, state: "opened", stands: "open", number: 7, resultId: delivered, host: "github.com", repository: "drew/orchard", base: "main", branch: "orchard/late",
+    commit: "0123456789ab", title: task.title, sentAt: "2026-12-21T09:00:00Z", letBe: false, left: [], changed: false, onto: false, draft: false, notLinked: false,
+  } as never;
+}
+
 test("a result whose tries are used up says why it waits for the owner, and promises no next worker", async ({ page, orchard }) => {
   const phase = usedUp(orchard, lines("✖ keeps the day (3.1ms)"));
   phase.waiting.push({ id: "m2", kind: "note", text: "Ring twice.", at: phase.result!.at });
@@ -85,11 +94,7 @@ test("the next worker is promised only where one comes, with who it is and why",
 test("the box of what is asked goes away if nothing in it can be seen", async ({ page, orchard }) => {
   const task = accepted(orchard);
   const { mock } = orchard;
-  const delivered = task.phaseDetails.at(-1)!.result!.id;
-  task.pullRequest = {
-    shown: { id: "s1", tries: 1 }, state: "opened", stands: "open", number: 7, resultId: delivered, host: "github.com", repository: "drew/orchard", base: "main", branch: "orchard/late",
-    commit: "0123456789ab", title: task.title, sentAt: "2026-12-21T09:00:00Z", letBe: false, left: [], changed: false, onto: false, draft: false, notLinked: false,
-  } as never;
+  opened(task);
   mock.linked(task);
   const pull = mock.artifacts.get(mock.task("t-late").pullRequest!.artifactId!);
   mock.artifacts.fill();
@@ -137,4 +142,11 @@ test("the page and Home say the same while checks run, and while nobody is at ac
   await expect(listed("Needs you")).toHaveCount(0);
   await orchard.open("tasks/t-late");
   await expect(says.last()).toContainText("Waiting");
+
+  // Once it is open, somebody is at it there.
+  opened(task);
+  mock.changed([task.id], [task.projectId]);
+  await expect(says.last()).toContainText("Working");
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(listed("Working")).toHaveCount(1);
 });
