@@ -24,6 +24,7 @@ mod lead_accepts;
 mod lead_marks;
 mod leads;
 mod left_out;
+mod needs_person;
 mod overrides;
 mod own_words;
 mod pauses;
@@ -95,6 +96,7 @@ pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use lead_marks::{Mark, MarkKind, MarkedLead};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
+pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
@@ -117,7 +119,8 @@ pub use results::{
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
-    AtPlace, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView, Way, asks,
+    AtPlace, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView, WaitingFlag,
+    Way, asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{
@@ -205,7 +208,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 66;
+pub const VERSION: i64 = 67;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;

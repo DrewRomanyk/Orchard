@@ -7,6 +7,7 @@ use orchard_core::{
     Disposition, Pace, RoutePolicy, RunFor, Trigger,
     artifact::{How, IN_A_ROW, ends_at, has_ended},
     handoff::{Asker, Blocked},
+    needs_person::Action,
     phase::Status,
 };
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,7 @@ use crate::{
     artifacts::{ArtifactNewsView, NEWS_ROWS, news, place_of},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
+    needs_person::{self as kept, NeedsPerson, held},
     pauses::{For, pace},
     projects::{dispatch, stored_policy},
     read::limits,
@@ -204,6 +206,8 @@ pub struct ToContinue {
     pub generation: i64,
     pub account: String,
     pub asks: Asks,
+    /// See [`crate::ToStart::needs`].
+    pub needs: Option<NeedsPerson>,
 }
 
 impl Store {
@@ -629,7 +633,7 @@ impl Store {
         for one in awaited(&mut tx, space, Some(project)).await? {
             let policy = stored_policy(&mut tx, space, &one.account).await?;
             let may = policy.map(|policy| policy.evaluate(Trigger::Awaited, Pace::Runs));
-            if may == Some(Disposition::EligibleForDispatch) {
+            if may == Some(Disposition::EligibleForDispatch) && one.needs.is_none() {
                 all.push(one);
             }
         }
@@ -680,7 +684,7 @@ impl Store {
 
 /// The phases whose news came and that nothing else holds back. With `paused` those of this project
 /// that its pause holds, else those that no pause does.
-async fn awaited(
+pub(crate) async fn awaited(
     tx: &mut SqliteConnection,
     space: &str,
     paused: Option<&str>,
@@ -700,9 +704,11 @@ async fn awaited(
     .await?;
     let mut all = Vec::new();
     for row in &rows {
+        let phase: String = row.try_get("phase")?;
         let one = ToContinue {
+            needs: held(tx, space, Action::Start, kept::About::Phase(&phase)).await?,
             task: row.try_get("task")?,
-            phase: row.try_get("phase")?,
+            phase,
             generation: row.try_get("generation")?,
             account: row.try_get("account")?,
             asks: Asks::from(row)?,
@@ -731,10 +737,29 @@ async fn why_not(
     phase: &str,
     account: &str,
 ) -> Result<Option<Blocked>> {
-    if pace(tx, space, For::Phase(phase)).await? == Pace::Paused {
-        return Ok(Some(Blocked::Paused));
+    match pace(tx, space, For::Phase(phase), None).await? {
+        Pace::Paused => Ok(Some(Blocked::Paused)),
+        Pace::NeedsPerson => Ok(Some(Blocked::NeedsPerson)),
+        Pace::Runs => holds_back(tx, space, phase, account).await,
     }
-    holds_back(tx, space, phase, account).await
+}
+
+/// The news came, and the owner chose to let this phase go on themselves.
+pub(crate) async fn stays_with_owner(
+    tx: &mut SqliteConnection,
+    space: &str,
+    one: &ToContinue,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE news_waits SET by_news=0, why='The news came. You chose to start this yourself.'
+        WHERE space=? AND phase=? AND generation=? AND by_news=1",
+    )
+    .bind(space)
+    .bind(&one.phase)
+    .bind(one.generation)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// The same without the pause.

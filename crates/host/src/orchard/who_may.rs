@@ -5,10 +5,11 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, Of, Reach, Standing, Test,
+        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, No, Of, Reach, Standing, Test,
         Value, Values, Who, condition_says, needs, says,
     },
     effective::{Again as OfCoreAgain, Place, Where},
+    needs_person::Action,
     request::in_the_way,
 };
 use orchard_packs::CREATE;
@@ -25,7 +26,7 @@ use super::{
     fault,
     kinds::{AllKinds, Known, number, scalar, value},
     kinds_different::from_you,
-    nothing_here,
+    needs_person, nothing_here,
     owner::{did, outdated, tap},
     runs::now,
     show::moment,
@@ -71,6 +72,7 @@ impl Orchard {
     pub(super) async fn show_rules(&self, project: &str) -> Reply<Rules> {
         let all = self.all_kinds().await?;
         let paused = self.project_view(project).await?.pause.now.is_some();
+        let kept = self.kept_in(project).await?;
         let there = self.store.rules(SPACE, project).await?;
         let artifacts = self.store.artifacts(SPACE).await?;
         let mut everywhere: Vec<_> = all.known.iter().flat_map(Self::everywhere).collect();
@@ -81,7 +83,7 @@ impl Orchard {
             !of_project.any(|rule| rule.kind == one.kind_id && rule.action == one.action)
         });
         let rules = there.into_iter();
-        let rules = rules.map(|rule| shown(&all, &artifacts, rule, paused));
+        let rules = rules.map(|rule| shown(&all, &artifacts, rule, paused, &kept));
         Ok(Rules {
             rules: rules.collect(),
             everywhere,
@@ -246,6 +248,7 @@ impl Orchard {
                 rule,
                 standing,
                 fields,
+                needs: person,
                 ..
             } = one;
             // One counts once, also if the artifact is linked to two tasks.
@@ -282,6 +285,7 @@ impl Orchard {
                 conditions: conditions.collect(),
                 waits_for,
                 rests: rests(&rule.choice, standing),
+                kept: person.as_ref().map(needs_person::kept),
                 who: who(rule.choice.who),
                 project_id: rule.project,
                 number: rule.number,
@@ -430,7 +434,8 @@ impl Orchard {
 
     async fn act_by_rules_at(&self, id: &str) -> Reply<()> {
         if !self.store.acts_by_itself(SPACE).await? {
-            return Ok(());
+            // Nobody has to say no to what no rule wants any more.
+            return self.ask_no_more(id, &[]).await;
         }
         let Some(there) = self.store.artifact(SPACE, id).await? else {
             return Ok(());
@@ -440,10 +445,11 @@ impl Orchard {
             .named(&there.artifact.kind)
             .filter(|known| known.may_run())
         else {
-            return Ok(());
+            return self.ask_no_more(id, &[]).await;
         };
         let of_kind = known.of_kind(&there.artifact);
         let here = self.store.rules_here(SPACE, id, &of_kind, now()).await?;
+        let mut wanted = vec![];
         for one in here {
             let choice = &one.rule.choice;
             let act = of_kind.acts.get(&one.rule.action);
@@ -461,19 +467,39 @@ impl Orchard {
                 {
                     self.changed();
                 }
+                // A tap still works in a paused project, so the question stays there.
+                if one.asked_owner && matches!(no, Some(No::Paused)) {
+                    wanted.push(one.rule.action.clone());
+                }
+                continue;
+            }
+            wanted.push(one.rule.action.clone());
+            if one.asked_owner {
                 continue;
             }
             // Whatever changes it through Orchard comes before this look, or after the action.
             let turn = self.artifacts.turn(id).await;
             let look = self.look_with(&turn, &all, id).await?;
             fault::point("looked for a rule");
-            let wanted = ToActFor {
+            let to_act = ToActFor {
                 artifact: id,
                 action: &one.rule.action,
                 task: &one.task,
                 draft: None,
             };
-            self.act_as_allowed(known, wanted, look, turn).await?;
+            self.act_as_allowed(known, to_act, look, turn).await?;
+        }
+        self.ask_no_more(id, &wanted).await
+    }
+
+    /// Takes back what a rule asked the owner for, except for these actions, which it still wants.
+    async fn ask_no_more(&self, artifact: &str, wanted: &[String]) -> Reply<()> {
+        if self
+            .store
+            .ask_no_more(SPACE, artifact, wanted, now())
+            .await?
+        {
+            self.changed();
         }
         Ok(())
     }
@@ -659,6 +685,7 @@ fn shown(
     artifacts: &[store::ArtifactView],
     rule: RuleView,
     paused: bool,
+    kept: &BTreeMap<Action, KeptForPerson>,
 ) -> ActionRule {
     let known = all.named(&rule.kind);
     let there = |id: &String| artifacts.iter().find(|one| one.id == *id);
@@ -711,7 +738,6 @@ fn shown(
         })
     };
     ActionRule {
-        title: action.map_or_else(|| rule.action.clone(), |action| action.title),
         who: who(choice.who),
         conditions: (choice.conditions.iter())
             .map(super::kinds::condition)
@@ -724,6 +750,11 @@ fn shown(
             minutes: again.minutes,
         }),
         rests: rests.filter(|_| !is_owner).map(Into::into),
+        kept: (action.as_ref().filter(|_| !is_owner)).and_then(|action| {
+            kept.get(&Action::of_kind(&rule.kind, &action.runs))
+                .cloned()
+        }),
+        title: action.map_or_else(|| rule.action.clone(), |action| action.title),
         kind_id: rule.kind,
         action: rule.action,
         says: rule.says,

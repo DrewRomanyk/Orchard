@@ -22,6 +22,8 @@ pub enum LastRun {
 pub enum Skip {
     /// The question is from no task that goes on meanwhile.
     Paused,
+    /// The owner said that a person always starts agents there.
+    NeedsPerson,
     /// On this project or this account, or the plan does not allow it.
     NotAllowed,
     Denied,
@@ -48,6 +50,7 @@ impl Skip {
     pub fn words(self) -> &'static str {
         match self {
             Self::Paused => "The project is paused.",
+            Self::NeedsPerson => "You chose that starting an agent always needs a person here.",
             Self::NotAllowed => "The Lead may not start by itself on this account.",
             Self::Denied => "The Lead's account cannot be used now.",
             Self::NotTheirRun => "It comes from a run that you did not start.",
@@ -91,6 +94,8 @@ pub fn may_take(
 ) -> Result<(), Skip> {
     if pace == Pace::Paused {
         Err(Skip::Paused)
+    } else if pace == Pace::NeedsPerson {
+        Err(Skip::NeedsPerson)
     } else if policy == Disposition::Block {
         Err(Skip::Denied)
     } else if !allowed_by_owner || policy == Disposition::Inbox {
@@ -176,6 +181,8 @@ mod tests {
                 let take = |owner, policy| may_take(owner, policy, last, limit, Pace::Runs);
                 let paused = may_take(true, Allowed, last, limit, Pace::Paused);
                 assert_eq!(paused, Err(Skip::Paused), "{last:?}");
+                let kept = may_take(true, Allowed, last, limit, Pace::NeedsPerson);
+                assert_eq!(kept, Err(Skip::NeedsPerson), "{last:?}");
                 assert_eq!(take(false, Allowed), Err(Skip::NotAllowed));
                 assert_eq!(take(true, Inbox), Err(Skip::NotAllowed));
                 assert_eq!(take(true, Block), Err(Skip::Denied));

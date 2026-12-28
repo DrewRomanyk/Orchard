@@ -9,6 +9,7 @@ use orchard_core::{
     effective::{Effective, Place},
     loose_words::{apart, seen},
     may_create::{Begins, Bound, Right, Then, Whose, Work},
+    needs_person::Action,
     point::Stage,
 };
 use orchard_runner::{Account, Held, SignIn};
@@ -78,6 +79,7 @@ fn stopped(why: Stops) -> &'static str {
         Stops::Declined => "You stopped it.",
         Stops::RuleEnded => "You took back the right that sent it, or gave another one.",
         Stops::Paused => "This project was paused.",
+        Stops::NeedsPerson => "You chose that this always needs a person here.",
         Stops::Dropped => "You dropped this task.",
         Stops::Elsewhere => "This project's work goes somewhere else now.",
         Stops::Changed => "The result that it was for does not count any more.",
@@ -379,8 +381,12 @@ impl Orchard {
             WishIs::Waits => {
                 let rule = self.store.create_rule(SPACE, &project.id).await?;
                 let no = self.store.no_to_wish(SPACE, &view.summary.id).await?;
+                let kept = self.store.kept_at_task(SPACE, &view.summary.id).await?;
+                let mut kept = kept.iter();
+                let is_kept = kept.any(|one| matches!(one.action, Action::Push | Action::Open));
                 wish.problem.is_empty()
                     && no.is_none()
+                    && !is_kept
                     && rule.is_some_and(|rule| wish.by.may(rule.right.who))
             }
         };
@@ -397,7 +403,7 @@ impl Orchard {
 
     async fn is_covered(&self, task: &str) -> Reply<bool> {
         let due = self.store.to_create(SPACE).await?;
-        Ok(due.iter().any(|one| one.task == task))
+        Ok((due.iter()).any(|one| one.task == task && one.needs.is_none()))
     }
 
     /// Those that wait for a decision of the owner. One that a right covers does not, and one that is out
@@ -408,7 +414,11 @@ impl Orchard {
             return Ok(all);
         }
         let due = self.store.to_create(SPACE).await?;
-        all.retain(|wish| !due.iter().any(|one| one.task == wish.task));
+        let goes = |wish: &WishView| {
+            let mut due = due.iter();
+            due.any(|one| one.task == wish.task && one.needs.is_none())
+        };
+        all.retain(|wish| !goes(wish));
         let mut fresh = Vec::new();
         let mut projects = BTreeMap::new();
         for wish in all {
@@ -601,6 +611,10 @@ impl Orchard {
             .await
             .map(|(opens, _)| opens);
         let paused = view.pause.now.is_some();
+        let kept = self.kept_in(project).await?;
+        // The push comes first.
+        let kept = [Action::Push, Action::Open].map(|one| kept.get(&one).cloned());
+        let kept = kept.into_iter().flatten().next();
         let now = rule.as_ref().map(|rule| {
             let rests = match &opens {
                 Err(refusal) => Some(refusal.message.clone()),
@@ -617,6 +631,7 @@ impl Orchard {
                 by: rule.by.clone(),
                 at: show::moment(rule.at),
                 rests: rests.or_else(|| paused.then(|| "This project is paused.".into())),
+                kept: kept.clone(),
             }
         });
         let (choices, begins, shown, why) = match opens {
@@ -796,6 +811,9 @@ impl Orchard {
         let wish = wish.filter(|wish| wish.state == WishState::Asks && wish.how == how);
         if wish.is_none() && (rule.right.who != Who::ByItself || !one.is_new) {
             return Ok(());
+        }
+        if let Some(needs) = &one.needs {
+            return self.ask_owner(one, &needs.says()).await;
         }
         let ready = self.ready_to_send(&one.task, None).await?;
         let becomes = ready.shown.sends.becomes.as_ref();

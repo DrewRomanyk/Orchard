@@ -29,6 +29,7 @@ import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 import { TestIt } from "./TestIt.tsx";
 import { TryIt } from "./TryIt.tsx";
+import { Why } from "./NeedsPerson.tsx";
 
 /** What a phase made, for the owner to decide: what it says, what shows it, what changed, and what follows a yes. */
 export function Result({ result, phase, view, bar = true }: {
@@ -177,11 +178,11 @@ function WithLead({ result, phase, task }: { result: PhaseResult; phase: Phase; 
 }
 
 /** Why a result that the Lead could have accepted waits for the owner. The Lead's words are only its own. While `returning`, those for the worker stand in the field. */
-function WhyYours({ offer, returning }: { offer: PhaseResult["offer"]; returning: boolean }) {
+function WhyYours({ offer, kept, returning }: { offer: PhaseResult["offer"]; kept: Task["kept"]; returning: boolean }) {
   if (!offer?.because) return null;
   return (
     <div className="note grid grid-cols-[minmax(0,1fr)] gap-2">
-      <p><b>Why you have this, and not the Lead:</b> <Inert text={offer.because} /></p>
+      <p><b>Why you have this, and not the Lead:</b> <Why text={offer.because} kept={kept} /></p>
       {offer.note && <Said lead="asks" by="What the Lead wrote"><Doc text={offer.note} top={5} /></Said>}
       {offer.repair && !returning && <Said by="What the Lead would ask the worker to change"><Doc text={offer.repair} top={5} /></Said>}
     </div>
@@ -362,7 +363,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       {says && (
         <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-4">
           <h3 id={id} className="sr-only">Before you decide</h3>
-          <WhyYours offer={result.offer} returning={back} />
+          <WhyYours kept={view.task.kept} offer={result.offer} returning={back} />
           {(own || tested.old) && <><OldWords words={tested} set={setTested} />{own && <Said by="What you tested yourself"><Doc text={own} top={4} /></Said>}</>}
           {last && !back && !only && (isReady(one) && sends ? <WhatGoes task={task} project={project} one={one} busy={change.busy} folded /> : <NotNow of={one}><b>You can accept it now, but not open a pull request with it.</b>{" "}</NotNow>)}
         </section>

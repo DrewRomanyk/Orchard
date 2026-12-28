@@ -2687,6 +2687,36 @@ CREATE TRIGGER IF NOT EXISTS proposal_decisions_insert AFTER INSERT ON proposal_
         WHERE number = new.number;
 END;
 
+-- The owner keeps an action for a person, see decision 021. Without a project it is for the space, and
+-- with an initiative only for that. `at` and `ended_at` are times of the one clock. Saying it anew is
+-- another number, so an old page never ends a newer one.
+CREATE TABLE IF NOT EXISTS needs_person (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    project TEXT,
+    initiative TEXT,
+    action TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    ended_at INTEGER,
+    ended_by TEXT,
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    FOREIGN KEY (space, initiative, project) REFERENCES initiatives (space, id, project),
+    CHECK (initiative IS NULL OR project IS NOT NULL),
+    CHECK ((ended_at IS NULL) = (ended_by IS NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS needs_person_once ON needs_person
+    (space, coalesce(project, ''), coalesce(initiative, ''), action) WHERE ended_at IS NULL;
+
+CREATE TRIGGER IF NOT EXISTS needs_person_insert AFTER INSERT ON needs_person BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.project, ''));
+END;
+
+CREATE TRIGGER IF NOT EXISTS needs_person_update AFTER UPDATE ON needs_person BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.project, ''));
+END;
+
 -- A project shows its initiatives.
 CREATE TRIGGER IF NOT EXISTS initiatives_insert AFTER INSERT ON initiatives BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.project);

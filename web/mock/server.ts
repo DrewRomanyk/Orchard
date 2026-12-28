@@ -13,6 +13,7 @@ import { Artifacts } from "./artifacts.ts";
 import { Home } from "./home.ts";
 import { evidenceFile } from "./proof.ts";
 import { Names } from "./names.ts";
+import { Person } from "./person.ts";
 import { Threads, type KeptThread } from "./threads.ts";
 import * as fates from "./fates.ts";
 import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, untouchedOf, usual, type SaidToLead, type World } from "./story.ts";
@@ -74,6 +75,7 @@ export class Mock {
   ahead = 0;
   /** True takes every connection and never answers, like a forwarded port whose other end is asleep. */
   silent = false;
+  readonly person = new Person();
   /** What a later build changes in the page. */
   build = (html: string) => html;
   get initiatives(): T.InitiativeSummary[] {
@@ -1041,6 +1043,8 @@ export class Mock {
       if (after !== null) return all.filter((l) => l.n > Number(after)).slice(0, LOG_PAGE).map(inList);
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE).map(inList);
     };
+    if (kind === "needs-person") return part === "goes-on" ? [] : this.person.shown({ level: "space" });
+    if (part === "needs-person") return this.person.shown(this.#keptAt(kind!, id));
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
     if (kind === "archived-projects") return this.#archivedProjects();
     if (kind === "folders") return this.#folders(query.get("at") ?? "/Users/drew/code");
@@ -1117,6 +1121,12 @@ export class Mock {
     return { branch, commits: 3, conflicts: ["scripts/pack-engineering.py"], takenBack: [], ...(refused ? {} : would) };
   }
 
+  #keptAt(kind: string, id: string): Parameters<Person["shown"]>[0] {
+    if (kind === "projects") return { level: "project", id: this.project(id).id };
+    const one = this.initiative(id);
+    return { level: "initiative", id: one.id, projectId: one.projectId };
+  }
+
   #changes(phase: T.Phase, of: string | null): T.Changes {
     if (!of) throw new Refused("invalid", "Say which commit.");
     const aside = [phase.run, ...phase.history].some((run) => run?.setAside?.ref === of);
@@ -1132,6 +1142,14 @@ export class Mock {
       if (!repeat && id === "looked-at") for (const one of (body as T.LookedAt).questions) this.home.lookedAt.add(this.request(one)[0].id);
       this.changed();
       return this.#inbox();
+    }
+    if (kind === "needs-person" || part === "needs-person") {
+      const at = kind === "needs-person" ? { level: "space" as const } : this.#keptAt(kind!, id);
+      const ends = kind === "needs-person" ? id === "end" : more === "end";
+      if (!repeat && !ends) this.person.keep(at, body, this.world.owner);
+      if (!repeat && ends && !this.person.end(at, body)) throw outdated("This has changed since the page showed it.");
+      this.changed();
+      return this.person.shown(at);
     }
     if (part === "priority") {
       if (!repeat) this.#setPriority(kind!, id, body);

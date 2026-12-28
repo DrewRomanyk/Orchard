@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use orchard_core::{
     artifact::{ByShare, Contains, Measured, Value, Values},
+    needs_person::Action,
     point::{Point, Reading, Source},
     rollout::{
         Ask, At, Crossed, Ended, Hold, Live, Next, Now, Off, Schedule, Tried, Why, is, may_be_open,
@@ -22,6 +23,7 @@ use crate::{
     board::Board,
     commands::{Refusal, Tap, Tapped, Touches},
     contained,
+    needs_person::{self, About, NeedsPerson},
     tasks::project_of,
     values::{from_json, json, new_id},
     waits::{By, NewWait, Plan, set},
@@ -102,6 +104,8 @@ pub struct RolloutView {
     pub measured: Vec<Option<Measured>>,
     /// The newest one first.
     pub moves: Vec<MoveView>,
+    /// The owner keeps its steps for a person. Turning it off after a crossed limit needs none.
+    pub needs: Option<NeedsPerson>,
 }
 
 impl RolloutView {
@@ -239,13 +243,14 @@ struct Stands {
     says: Option<String>,
 }
 
-const HOLDS: [(Hold, &str); 6] = [
+const HOLDS: [(Hold, &str); 7] = [
     (Hold::Owner, "paused"),
     (Hold::Project, "project_paused"),
     (Hold::NewerDesign, "newer_design"),
     (Hold::TaskIsOver, "task_is_over"),
     (Hold::KindChanged, "kind_changed"),
     (Hold::LinkEnded, "link_ended"),
+    (Hold::NeedsPerson, "needs_person"),
 ];
 
 fn stored(said: &Next) -> Stands {
@@ -810,8 +815,80 @@ async fn held(tx: &mut SqliteConnection, row: &SqliteRow, digest: &str) -> Resul
     if !are_linked(tx, space, task, &parts).await? {
         return Ok(Some(Hold::LinkEnded));
     }
-    let is_other = row.try_get::<&str, _>("digest")? != digest;
-    Ok(is_other.then_some(Hold::KindChanged))
+    if row.try_get::<&str, _>("digest")? != digest {
+        return Ok(Some(Hold::KindChanged));
+    }
+    // This comes last, because it does not stand still for it.
+    Ok(needs(tx, row).await?.map(|_| Hold::NeedsPerson))
+}
+
+/// What keeps the next step of this one for a person.
+async fn needs(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<Option<NeedsPerson>> {
+    let about = About::Artifact {
+        artifact: row.try_get("artifact")?,
+        task: row.try_get("task")?,
+    };
+    needs_person::held(tx, row.try_get("space")?, Action::Flag, about).await
+}
+
+/// A rollout that asks for its next step only because a person opens flags there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaitingFlag {
+    pub rollout: String,
+    pub task: String,
+    pub flag: String,
+    pub title: String,
+    /// See [`asks`].
+    pub asks: String,
+    /// How many percent would get it.
+    pub to: f64,
+}
+
+pub(crate) async fn waiting(tx: &mut SqliteConnection, space: &str) -> Result<Vec<WaitingFlag>> {
+    let rows = sqlx::query(&format!(
+        "{COLUMNS} WHERE r.space=? AND r.ended IS NULL ORDER BY r.rowid"
+    ))
+    .bind(space)
+    .fetch_all(tx)
+    .await?;
+    let mut all = Vec::new();
+    for row in &rows {
+        let Some(stands) = row.try_get::<Option<&str>, _>("stands")? else {
+            continue;
+        };
+        let said = (read(stands)?, row.try_get("stands_since")?);
+        // Without a number the design itself asks before each step but the first.
+        let schedule = schedule_of(row.try_get("schedule")?)?;
+        let goes = !schedule.watch.is_empty() || at_of(row)?.share <= 0.0;
+        if let (Next::Asks(Ask::NextStep(to)), Some(asks), true) = (&said.0, asks(&said), goes) {
+            all.push(WaitingFlag {
+                rollout: row.try_get("id")?,
+                task: row.try_get("task")?,
+                flag: row.try_get("artifact")?,
+                title: row.try_get("title")?,
+                to: *to,
+                asks,
+            });
+        }
+    }
+    Ok(all)
+}
+
+/// The owner did not let these go on, so they stand still until the owner says so at each.
+pub(crate) async fn pause_these(
+    tx: &mut SqliteConnection,
+    space: &str,
+    these: &[&str],
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE rollouts SET paused=turn+1, turn=turn+1 WHERE space=? AND ended IS NULL
+        AND paused IS NULL AND id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(space)
+    .bind(json(&these))
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// The last move that no reading has shown yet, with its number.
@@ -866,7 +943,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
     .bind(space)
     .bind(&id)
     .bind(MOST_MOVES)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
     let moves = moves.iter().map(|one| {
         let why = read(one.try_get("why")?)?;
@@ -895,7 +972,9 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
     };
     let stands: Option<&str> = row.try_get("stands")?;
     let stands = stands.map(|text| Ok::<_, Error>((read(text)?, row.try_get("stands_since")?)));
+    let needs = needs(tx, row).await?;
     Ok(RolloutView {
+        needs,
         id,
         task: row.try_get("task")?,
         project: row.try_get("project")?,
@@ -1188,7 +1267,13 @@ impl Store {
                     .await?;
             let digest: String = row.try_get("digest")?;
             let goes = to <= 0.0
-                || !row.try_get::<bool, _>("is_off")? && held(tx, &row, &digest).await?.is_none();
+                || !row.try_get::<bool, _>("is_off")?
+                    && match held(tx, &row, &digest).await? {
+                        None => true,
+                        // The owner tapped for exactly this step.
+                        Some(Hold::NeedsPerson) => row.try_get("next")?,
+                        Some(_) => false,
+                    };
             if goes {
                 sqlx::query("UPDATE artifact_actions SET decided_at=? WHERE space=? AND id=?")
                     .bind(now)
@@ -1317,8 +1402,8 @@ impl Store {
                 }
                 if !matches!(asked, Ask::NextStep(_)) {
                     close_last(&mut tx, (space, id)).await?;
-                    // What was not read yet can still cross a limit.
-                    (at.since, at.next) = (now, false);
+                    // What was not read yet can still cross a limit. Beginning again names its first step.
+                    (at.since, at.next) = (now, matches!(asked, Ask::Again(_)));
                 }
                 paused = None;
             }

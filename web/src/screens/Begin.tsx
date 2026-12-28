@@ -240,7 +240,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {itself && <StartsItself task={task} accounts={accounts} />}
       {task.startsItself && !task.startsItself.holds && <p className="text-muted-foreground"><Inert text={task.startsItself.says} /></p>}
       {/* What follows the owner’s own answer needs no choice of a budget, only what is left of one. */}
-      {goesOn && (goesOn.stuck ? <Stuck what="It could not go on yet:" says={goesOn.stuck} account={accounts?.find((a) => a.id === goesOn.accountId && a.budget === "spent")} /> : <p className="note"><Inert text={goesOn.says} /></p>)}
+      {goesOn && (goesOn.stuck ? <Stuck kept={task.kept} what="It could not go on yet:" says={goesOn.stuck} account={accounts?.find((a) => a.id === goesOn.accountId && a.budget === "spent")} /> : <p className="note"><Inert text={goesOn.says} /></p>)}
       {goesOn?.holds && <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />}
       {last && (
         <>

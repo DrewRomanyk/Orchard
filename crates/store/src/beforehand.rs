@@ -6,6 +6,7 @@ use orchard_core::{
     AccountKind, Budget, Disposition, Pace, RoutePolicy, Trigger,
     beforehand::{Ended, Since, ended},
     handoff::{Asker, Blocked},
+    needs_person::Action,
     phase::Status,
     tries::{MOST, says},
 };
@@ -15,6 +16,7 @@ use crate::{
     Store,
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
+    needs_person::{About, NeedsPerson, held_since},
     pauses::{For, PauseShown, is_paced, pace},
     projects::{Agent, kind_named, set_agent, starts_from, stored_policy},
     read::{limits, lines},
@@ -141,6 +143,8 @@ pub struct ToStart {
     pub signed_in: Option<String>,
     /// See [`crate::GoesOn::without`].
     pub without: Option<String>,
+    /// The owner keeps this start for a person, so it rests.
+    pub needs: Option<NeedsPerson>,
 }
 
 /// The newest one of a task, or for a phase with an answer.
@@ -354,8 +358,11 @@ impl Store {
             tx.commit().await?;
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
         }
-        if pace(&mut tx, space, For::Phase(phase)).await? == Pace::Paused {
-            return Ok(Err(Refusal::Handoff(Blocked::Paused)));
+        let tapped = one.answers.then_some(one.at);
+        match pace(&mut tx, space, For::Phase(phase), tapped).await? {
+            Pace::Paused => return Ok(Err(Refusal::Handoff(Blocked::Paused))),
+            Pace::NeedsPerson => return Ok(Err(Refusal::Handoff(Blocked::NeedsPerson))),
+            Pace::Runs => {}
         }
         // Another run can have found the limit a moment ago.
         if limits(&mut *tx, space).await?.contains_key(order.account) {
@@ -407,6 +414,27 @@ async fn end(tx: &mut SqliteConnection, number: i64, as_word: &str) -> Result<bo
         .execute(tx)
         .await?;
     Ok(ended.rows_affected() == 1)
+}
+
+/// The owner takes this one back.
+pub(crate) async fn take_back(tx: &mut SqliteConnection, number: i64) -> Result<bool> {
+    end(tx, number, "taken_back").await
+}
+
+/// When the owner answered, so that this phase goes on.
+pub(crate) async fn answered_at(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+) -> Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT max(b.at) FROM beforehand b JOIN beforehand_phases s USING(number)
+        WHERE b.space=? AND s.phase=? AND b.answers IS NOT NULL AND b.ended IS NULL",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_one(tx)
+    .await
 }
 
 /// What the owner took back or changed for more than one yes.
@@ -505,7 +533,9 @@ pub(crate) async fn ready(
             if found.iter().any(|other| other.phase == phase) {
                 continue;
             }
+            let (about, tapped) = (About::Phase(&phase), one.answers.then_some(one.at));
             found.push(ToStart {
+                needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                 task: task.id.clone(),
                 phase,
                 limited: limited.contains_key(&one.account),

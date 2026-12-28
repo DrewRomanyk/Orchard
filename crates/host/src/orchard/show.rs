@@ -645,6 +645,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             .map(|request| self::request(request, around))
             .collect(),
         plan: task_plan(design),
+        kept: vec![],
         starts_itself: design.plan.starts.as_ref().map(|one| StartsItself {
             number: one.number,
             account_id: one.account.clone(),
@@ -1713,7 +1714,7 @@ pub fn project(
     }
 }
 
-fn title_of(tasks: &[store::TaskLine], id: &str) -> String {
+pub(super) fn title_of(tasks: &[store::TaskLine], id: &str) -> String {
     let task = tasks.iter().find(|task| task.id == id);
     task.map(|task| task.title.clone()).unwrap_or_default()
 }
@@ -1952,6 +1953,7 @@ pub fn blocked(why: Blocked) -> &'static str {
         }
         Blocked::AskOwner => "This needs your tap.",
         Blocked::Paused => "The project is paused.",
+        Blocked::NeedsPerson => "You chose that starting an agent always needs a person here.",
     }
 }
 

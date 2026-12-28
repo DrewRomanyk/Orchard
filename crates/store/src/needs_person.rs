@@ -1,0 +1,570 @@
+//! What the owner keeps for a person, for the space, a project or an initiative. The rule and the words
+//! are in [`orchard_core::needs_person`], and decision 021 says why. **Whatever Orchard does without a
+//! tap asks [`held`]**, in the transaction that writes it down and once more before its program starts.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use orchard_core::needs_person::{Action, Level, says, strictest};
+use sqlx::{Error, Result, SqliteConnection};
+
+use crate::{
+    Store, ToContinue, ToStart,
+    artifact_links::{awaited, stays_with_owner},
+    beforehand::{ready, take_back},
+    board::tick,
+    commands::{Refusal, Tap, Tapped, Touches},
+    rollouts::{WaitingFlag, pause_these, waiting},
+    values::json,
+};
+
+/// Where the owner says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NeedsAt<'a> {
+    Space,
+    Project(&'a str),
+    Initiative(&'a str),
+}
+
+/// What keeps something for a person now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeedsPerson {
+    pub action: Action,
+    pub level: Level,
+    /// The project or the initiative.
+    pub id: Option<String>,
+    pub name: String,
+    pub number: i64,
+    /// When the owner said it, on the one clock.
+    pub at: i64,
+    pub by: String,
+}
+
+impl NeedsPerson {
+    /// One sentence for the owner.
+    pub fn says(&self) -> String {
+        says(self.action, self.level, &self.name)
+    }
+}
+
+/// How one action stands at one place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeedsView {
+    pub action: Action,
+    /// What was said at this very place.
+    pub here: Option<NeedsPerson>,
+    /// What a wider place says already. This one cannot give it back.
+    pub above: Option<NeedsPerson>,
+}
+
+/// What would go on without a tap once a setting ends, because it waits only for that now. Whatever
+/// else waited is with the owner already and stays there.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GoesOnThen {
+    pub starts: Vec<ToStart>,
+    pub continues: Vec<ToContinue>,
+    pub flags: Vec<WaitingFlag>,
+}
+
+/// One of [`GoesOnThen`], as it was on screen: a phase with the yes or the run that it is about, or a
+/// rollout with what it asks.
+pub type ThenShown = (String, String);
+
+/// What something is about, so that the settings of its places count.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum About<'a> {
+    Phase(&'a str),
+    Task(&'a str),
+    Project(&'a str),
+    /// Done for this task. It also changes what every other task sees that has the artifact, so theirs
+    /// count too.
+    Artifact {
+        artifact: &'a str,
+        task: &'a str,
+    },
+}
+
+/// The settings that keep `action` for a person, the widest first.
+async fn holders(
+    tx: &mut SqliteConnection,
+    space: &str,
+    action: Action,
+    about: About<'_>,
+) -> Result<Vec<NeedsPerson>> {
+    let (tasks, project, id, also) = match about {
+        About::Phase(id) => (
+            "SELECT task FROM phases WHERE space=?1 AND id=?3",
+            "SELECT project FROM phases WHERE space=?1 AND id=?3",
+            id,
+            "",
+        ),
+        About::Task(id) => ("SELECT ?3", "NULL", id, ""),
+        About::Project(id) => ("NULL", "SELECT ?3", id, ""),
+        About::Artifact { artifact, task } => (
+            "SELECT ?4 UNION SELECT task FROM artifact_links
+                WHERE space=?1 AND artifact=?3 AND ended IS NULL",
+            "NULL",
+            artifact,
+            task,
+        ),
+    };
+    let sql = format!(
+        "SELECT n.number, n.project, n.initiative, coalesce(i.name, j.name, ''), n.at, n.by
+        FROM needs_person n
+        LEFT JOIN projects j ON j.space=n.space AND j.id=n.project
+        LEFT JOIN initiatives i ON i.space=n.space AND i.id=n.initiative
+        WHERE n.space=?1 AND n.action=?2 AND n.ended_at IS NULL AND (n.project IS NULL
+            OR n.initiative IS NULL AND (n.project IN ({project})
+                OR n.project IN (SELECT project FROM tasks WHERE space=?1 AND id IN ({tasks})))
+            OR n.initiative IN (SELECT initiative FROM members
+                WHERE space=?1 AND task IN ({tasks})))"
+    );
+    let rows = sqlx::query_as::<_, Row>(&sql)
+        .bind(space)
+        .bind(action.name())
+        .bind(id)
+        .bind(also)
+        .fetch_all(tx)
+        .await?;
+    let mut all: Vec<_> = rows.into_iter().map(|row| read(action, row)).collect();
+    all.sort_by_key(|one| one.level);
+    Ok(all)
+}
+
+type Row = (i64, Option<String>, Option<String>, String, i64, String);
+
+fn read(action: Action, (number, project, initiative, name, at, by): Row) -> NeedsPerson {
+    let (level, id) = match (project, initiative) {
+        (_, Some(id)) => (Level::Initiative, Some(id)),
+        (Some(id), None) => (Level::Project, Some(id)),
+        (None, None) => (Level::Space, None),
+    };
+    NeedsPerson {
+        action,
+        level,
+        id,
+        name,
+        number,
+        at,
+        by,
+    }
+}
+
+/// **The one question.** What keeps this for a person now, or `None`. Ask it in the transaction that
+/// acts on the answer, so that no tap of the owner lands in between.
+pub(crate) async fn held(
+    tx: &mut SqliteConnection,
+    space: &str,
+    action: Action,
+    about: About<'_>,
+) -> Result<Option<NeedsPerson>> {
+    held_since(tx, space, action, about, None).await
+}
+
+/// The same for something that the owner tapped at this time of the one clock, for exactly this. Only what
+/// they said after it counts.
+pub(crate) async fn held_since(
+    tx: &mut SqliteConnection,
+    space: &str,
+    action: Action,
+    about: About<'_>,
+    tapped: Option<i64>,
+) -> Result<Option<NeedsPerson>> {
+    let all = holders(tx, space, action, about).await?.into_iter();
+    let all = all.filter(|one| tapped.is_none_or(|at| one.at > at));
+    Ok(strictest(all.map(|one| (one.level, one))).map(|(_, one)| one))
+}
+
+impl Store {
+    /// Every action at this place, in the order of the page. `None` if there is no such place.
+    pub async fn needs_person(
+        &self,
+        space: &str,
+        at: NeedsAt<'_>,
+    ) -> Result<Option<Vec<NeedsView>>> {
+        let mut tx = self.0.begin().await?;
+        let Some((project, initiative)) = place(&mut tx, space, at).await? else {
+            return Ok(None);
+        };
+        let mut all = Vec::new();
+        for action in Action::ALL {
+            let rows = sqlx::query_as::<_, Row>(
+                "SELECT n.number, n.project, n.initiative, coalesce(i.name, j.name, ''), n.at, n.by
+                FROM needs_person n
+                LEFT JOIN projects j ON j.space=n.space AND j.id=n.project
+                LEFT JOIN initiatives i ON i.space=n.space AND i.id=n.initiative
+                WHERE n.space=?1 AND n.action=?2 AND n.ended_at IS NULL
+                AND (n.project IS NULL OR n.initiative IS NULL AND n.project IS ?3
+                    OR n.initiative IS NOT NULL AND n.initiative IS ?4)",
+            )
+            .bind(space)
+            .bind(action.name())
+            .bind(&project)
+            .bind(&initiative)
+            .fetch_all(&mut *tx)
+            .await?;
+            let level = level_of(at);
+            let rows = rows.into_iter().map(|row| read(action, row));
+            let (here, above): (Vec<_>, Vec<_>) = rows.partition(|one| one.level == level);
+            all.push(NeedsView {
+                action,
+                here: here.into_iter().next(),
+                above: strictest(above.into_iter().map(|one| (one.level, one))).map(|(_, one)| one),
+            });
+        }
+        Ok(Some(all))
+    }
+
+    /// What is kept for a person at a task, so that its page can say why something rests.
+    pub async fn kept_at_task(&self, space: &str, task: &str) -> Result<Vec<NeedsPerson>> {
+        kept(&mut *self.0.begin().await?, space, About::Task(task)).await
+    }
+
+    /// The same for an artifact, by all the tasks that have it.
+    pub async fn kept_at_artifact(&self, space: &str, artifact: &str) -> Result<Vec<NeedsPerson>> {
+        let about = About::Artifact { artifact, task: "" };
+        kept(&mut *self.0.begin().await?, space, about).await
+    }
+
+    /// The owner keeps this for a person from here on, whatever else allows it. This only takes away, so
+    /// it counts from an old page too. Gives its number.
+    pub async fn always_needs_person(
+        &self,
+        tap: Tap<'_>,
+        at: NeedsAt<'_>,
+        action: Action,
+    ) -> Result<Tapped<i64>> {
+        let space = tap.space;
+        let what = json(&("always needs a person", name_of(at), action.name()));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, touches(at)).await? {
+            return Ok(earlier.into());
+        }
+        let Some((project, initiative)) = place(&mut tx, space, at).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let there: Option<i64> = sqlx::query_scalar(
+            "SELECT number FROM needs_person WHERE space=? AND project IS ? AND initiative IS ?
+            AND action=? AND ended_at IS NULL",
+        )
+        .bind(space)
+        .bind(&project)
+        .bind(&initiative)
+        .bind(action.name())
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(number) = there {
+            tap.record(&mut tx, &what, &number.to_string(), project.as_deref())
+                .await?;
+            tx.commit().await?;
+            return Ok(Tapped::Done(number));
+        }
+        let now = tick(&mut tx).await?;
+        let number: i64 = sqlx::query_scalar(
+            "INSERT INTO needs_person(space,project,initiative,action,at,by) VALUES (?,?,?,?,?,?)
+            RETURNING number",
+        )
+        .bind(space)
+        .bind(&project)
+        .bind(&initiative)
+        .bind(action.name())
+        .bind(now)
+        .bind(tap.owner)
+        .fetch_one(&mut *tx)
+        .await?;
+        tap.record(&mut tx, &what, &number.to_string(), project.as_deref())
+            .await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(number))
+    }
+
+    /// What would go on by itself once the setting with this number ends. The page shows it before the
+    /// tap. `None` if that one does not count any more.
+    pub async fn goes_on_then(&self, space: &str, number: i64) -> Result<Option<GoesOnThen>> {
+        let mut tx = self.0.begin().await?;
+        let Some(action) = action_of(&mut tx, space, number).await? else {
+            return Ok(None);
+        };
+        goes_on_then(&mut tx, space, action, number).await.map(Some)
+    }
+
+    /// The setting with this number ends. If the owner said it anew since, that is another number, so an
+    /// old page loosens nothing. `shown` is all of [`Store::goes_on_then`] as it was on screen, and if
+    /// anything else would go on by now, nothing changes. Of that only what is in `lets` goes on. The rest
+    /// waits for its own tap from now on. **This starts nothing itself.**
+    pub async fn needs_no_person(
+        &self,
+        tap: Tap<'_>,
+        at: NeedsAt<'_>,
+        number: i64,
+        (shown, lets): (&[ThenShown], &[ThenShown]),
+    ) -> Result<Tapped<()>> {
+        let space = tap.space;
+        let shown: BTreeSet<_> = shown.iter().collect();
+        let lets: BTreeSet<_> = lets.iter().collect();
+        let what = json(&("needs no person", name_of(at), number, &shown, &lets));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, touches(at)).await? {
+            return Ok(earlier.into());
+        }
+        let Some((project, initiative)) = place(&mut tx, space, at).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let action = match action_of(&mut tx, space, number).await? {
+            Some(action) => action,
+            None => return Ok(Refusal::Outdated.into()),
+        };
+        let then = goes_on_then(&mut tx, space, action, number).await?;
+        let now = then.shown();
+        if now.iter().collect::<BTreeSet<_>>() != shown || !lets.is_subset(&shown) {
+            return Ok(Refusal::Outdated.into());
+        }
+        let turn = tick(&mut tx).await?;
+        let ended = sqlx::query(
+            "UPDATE needs_person SET ended_at=?, ended_by=? WHERE space=? AND number=?
+            AND project IS ? AND initiative IS ? AND ended_at IS NULL",
+        )
+        .bind(turn)
+        .bind(tap.owner)
+        .bind(space)
+        .bind(number)
+        .bind(&project)
+        .bind(&initiative)
+        .execute(&mut *tx)
+        .await?;
+        if ended.rows_affected() == 0 {
+            return Ok(Refusal::Outdated.into());
+        }
+        keep(&mut tx, space, &then, &lets).await?;
+        tap.record(&mut tx, &what, &number.to_string(), project.as_deref())
+            .await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+}
+
+impl GoesOnThen {
+    pub fn shown(&self) -> Vec<ThenShown> {
+        let starts = self.starts.iter();
+        let starts = starts.map(|one| (one.phase.clone(), format!("yes {}", one.approval)));
+        let continues = self.continues.iter();
+        let continues = continues.map(|one| (one.phase.clone(), format!("run {}", one.generation)));
+        let flags = self.flags.iter();
+        let flags = flags.map(|one| (one.rollout.clone(), one.asks.clone()));
+        starts.chain(continues).chain(flags).collect()
+    }
+}
+
+/// Whatever is not in `lets` needs its own tap from now on.
+async fn keep(
+    tx: &mut SqliteConnection,
+    space: &str,
+    then: &GoesOnThen,
+    lets: &BTreeSet<&ThenShown>,
+) -> Result<()> {
+    let left: BTreeSet<_> = then.shown().into_iter().collect();
+    let left = |id: &str, is: String| {
+        let one = (id.to_owned(), is);
+        left.contains(&one) && !lets.contains(&one)
+    };
+    for one in &then.starts {
+        if left(&one.phase, format!("yes {}", one.approval)) {
+            take_back(tx, one.approval).await?;
+        }
+    }
+    for one in &then.continues {
+        if left(&one.phase, format!("run {}", one.generation)) {
+            stays_with_owner(tx, space, one).await?;
+        }
+    }
+    let flags = then.flags.iter();
+    let flags: Vec<_> = flags
+        .filter(|one| left(&one.rollout, one.asks.clone()))
+        .map(|one| &*one.rollout)
+        .collect();
+    pause_these(tx, space, &flags).await
+}
+
+/// What waits in this task only because its initiative keeps it for a person. Whoever moves the task away
+/// reads it before.
+pub(crate) async fn only_by_initiative(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<GoesOnThen> {
+    let mut all = GoesOnThen::default();
+    for action in [Action::Start, Action::Flag] {
+        let by = holders(tx, space, action, About::Task(task)).await?;
+        let [only] = &by[..] else { continue };
+        if only.level != Level::Initiative {
+            continue;
+        }
+        let then = goes_on_then(tx, space, action, only.number).await?;
+        let of = |id: &str| id == task;
+        all.starts
+            .extend(then.starts.into_iter().filter(|one| of(&one.task)));
+        all.continues
+            .extend(then.continues.into_iter().filter(|one| of(&one.task)));
+        all.flags
+            .extend(then.flags.into_iter().filter(|one| of(&one.task)));
+    }
+    Ok(all)
+}
+
+/// The task went to where this is not kept any more. Nothing starts because of that.
+pub(crate) async fn keep_moved(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    then: GoesOnThen,
+) -> Result<()> {
+    let start = held(tx, space, Action::Start, About::Task(task)).await?;
+    let flag = held(tx, space, Action::Flag, About::Task(task)).await?;
+    let then = GoesOnThen {
+        starts: then
+            .starts
+            .into_iter()
+            .filter(|_| start.is_none())
+            .collect(),
+        continues: (then.continues.into_iter())
+            .filter(|_| start.is_none())
+            .collect(),
+        flags: then.flags.into_iter().filter(|_| flag.is_none()).collect(),
+    };
+    keep(tx, space, &then, &BTreeSet::new()).await
+}
+
+async fn goes_on_then(
+    tx: &mut SqliteConnection,
+    space: &str,
+    action: Action,
+    number: i64,
+) -> Result<GoesOnThen> {
+    let mut then = GoesOnThen::default();
+    match action {
+        Action::Start => {
+            let mut only = BTreeMap::new();
+            for one in ready(tx, space, None).await? {
+                let yes = one.answers.then_some(one.at);
+                if is_only(tx, space, action, &one.phase, (number, yes), &mut only).await? {
+                    then.starts.push(one);
+                }
+            }
+            for one in awaited(tx, space, None).await? {
+                if is_only(tx, space, action, &one.phase, (number, None), &mut only).await? {
+                    then.continues.push(one);
+                }
+            }
+        }
+        Action::Flag => {
+            for one in waiting(tx, space).await? {
+                let about = About::Artifact {
+                    artifact: &one.flag,
+                    task: &one.task,
+                };
+                let by = holders(tx, space, action, about).await?;
+                if matches!(&by[..], [only] if only.number == number) {
+                    then.flags.push(one);
+                }
+            }
+        }
+        // A result, a question, a pull request and whatever a rule would do outside went to the owner
+        // when their turn came, and stays there.
+        Action::Accept
+        | Action::Push
+        | Action::Open
+        | Action::Answer
+        | Action::Merge
+        | Action::Outside => {}
+    }
+    Ok(then)
+}
+
+/// Whether nothing but this setting keeps the phase from starting.
+async fn is_only(
+    tx: &mut SqliteConnection,
+    space: &str,
+    action: Action,
+    phase: &str,
+    (number, tapped): (i64, Option<i64>),
+    known: &mut BTreeMap<String, Vec<(i64, i64)>>,
+) -> Result<bool> {
+    if !known.contains_key(phase) {
+        let all = holders(tx, space, action, About::Phase(phase)).await?;
+        let all = all.iter().map(|one| (one.number, one.at)).collect();
+        known.insert(phase.to_owned(), all);
+    }
+    let count = known[phase].iter();
+    let mut count = count.filter(|(_, at)| tapped.is_none_or(|tapped| *at > tapped));
+    Ok(count.next().is_some_and(|(one, _)| *one == number) && count.next().is_none())
+}
+
+async fn kept(
+    tx: &mut SqliteConnection,
+    space: &str,
+    about: About<'_>,
+) -> Result<Vec<NeedsPerson>> {
+    let mut all = Vec::new();
+    for action in Action::ALL {
+        all.extend(held(tx, space, action, about).await?);
+    }
+    Ok(all)
+}
+
+async fn action_of(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Option<Action>> {
+    let name: Option<String> = sqlx::query_scalar(
+        "SELECT action FROM needs_person WHERE space=? AND number=? AND ended_at IS NULL",
+    )
+    .bind(space)
+    .bind(number)
+    .fetch_optional(tx)
+    .await?;
+    let read = |name: String| {
+        let unknown = || Error::Decode(format!("nobody knows the action {name}").into());
+        Action::named(&name).ok_or_else(unknown)
+    };
+    name.map(read).transpose()
+}
+
+fn level_of(at: NeedsAt<'_>) -> Level {
+    match at {
+        NeedsAt::Space => Level::Space,
+        NeedsAt::Project(_) => Level::Project,
+        NeedsAt::Initiative(_) => Level::Initiative,
+    }
+}
+
+fn name_of<'a>(at: NeedsAt<'a>) -> (&'static str, &'a str) {
+    match at {
+        NeedsAt::Space => ("space", ""),
+        NeedsAt::Project(id) => ("project", id),
+        NeedsAt::Initiative(id) => ("initiative", id),
+    }
+}
+
+fn touches(at: NeedsAt<'_>) -> Touches<'_> {
+    match at {
+        NeedsAt::Space => Touches::NoWork,
+        NeedsAt::Project(id) => Touches::Project(id),
+        NeedsAt::Initiative(id) => Touches::Initiative(id),
+    }
+}
+
+/// The project and the initiative of a place, if it is there.
+async fn place(
+    tx: &mut SqliteConnection,
+    space: &str,
+    at: NeedsAt<'_>,
+) -> Result<Option<(Option<String>, Option<String>)>> {
+    let (sql, id) = match at {
+        NeedsAt::Space => return Ok(Some((None, None))),
+        NeedsAt::Project(id) => ("SELECT id FROM projects WHERE space=? AND id=?", id),
+        NeedsAt::Initiative(id) => ("SELECT project FROM initiatives WHERE space=? AND id=?", id),
+    };
+    let project: Option<String> = sqlx::query_scalar(sql)
+        .bind(space)
+        .bind(id)
+        .fetch_optional(tx)
+        .await?;
+    let initiative = matches!(at, NeedsAt::Initiative(_)).then(|| id.to_owned());
+    Ok(project.map(|project| (Some(project), initiative)))
+}

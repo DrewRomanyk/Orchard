@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 use super::page;
-use super::{Id, RequestId};
+use super::{Id, KeptForPerson, RequestId};
 
 words! {
     /// - `waits`: nobody has it yet, and Orchard waits for the change.
@@ -92,6 +92,8 @@ sent! {
         since: String,
         asks: RolloutAsks,
         not_enough: String,
+        /// Each step needs the owner's tap. A crossed limit turns it off without one.
+        kept: KeptForPerson,
     }
 
     struct RolloutAsks {

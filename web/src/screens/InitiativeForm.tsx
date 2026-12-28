@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ChangeInitiative, Initiative, InitiativeSummary, NewInitiative, Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -6,10 +6,11 @@ import { Inert } from "../text/Text.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { Day, Fields, HALF_A_DAY, useEdit } from "../ui/form.tsx";
 import { Act, Create, Facts, Field, Missing, Title, Unsure, WaitPage } from "../ui/parts.tsx";
-import { go, href } from "../ui/route.ts";
+import { cameBack, go, href } from "../ui/route.ts";
 import { same, useNothingShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
 import { dayOf } from "../ui/words.ts";
+import { NeedsPersonGroup } from "./NeedsPerson.tsx";
 
 /** What the owner says about an initiative. `wantedBy` is empty without a day. */
 interface Aim {
@@ -110,15 +111,16 @@ export function NewInitiativeForm({ project, next, done }: { project: Project; n
   );
 }
 
-export function ChangeInitiativePage({ id }: { id: string }) {
-  return <WaitPage of={useRead(paths.read.initiative(id))} name="initiative">{(initiative) => <Change initiative={initiative} />}</WaitPage>;
+export function ChangeInitiativePage({ id, at }: { id: string; at: string | null }) {
+  return <WaitPage of={useRead(paths.read.initiative(id))} name="initiative">{(initiative) => <Change initiative={initiative} at={at} />}</WaitPage>;
 }
 
 const rows = ({ name, goal, reachedWhen, wantedBy }: Aim): [string, ReactNode][] => [
   ["Name", <Inert text={name} />], ["Goal", <Inert text={goal} />], ["Reached when", <Inert text={reachedWhen} />], ["Wanted by", wantedBy ? dayOf(wantedBy) : "No day"],
 ];
 
-function Change({ initiative }: { initiative: Initiative }) {
+function Change({ initiative, at }: { initiative: Initiative; at: string | null }) {
+  useEffect(() => { if (at !== null && !cameBack()) focusOn(at); }, [at]);
   const { id, name, version, state } = initiative;
   const key = `initiative ${id}`;
   const saved = aimOf(initiative);
@@ -151,6 +153,7 @@ function Change({ initiative }: { initiative: Initiative }) {
                 say: "Saved", shows: paths.read.initiative(id), sent: key, next: () => go(href(["initiatives", id])),
               })}>Save</Act>
           </div>
+          <NeedsPersonGroup at={{ initiative: id }} />
         </>
       )}
     </Page>

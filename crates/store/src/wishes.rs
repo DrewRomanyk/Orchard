@@ -8,6 +8,7 @@ use orchard_core::{
     RunFor,
     artifact::{Choice, Limit, Value, Values, Who},
     may_create::{Bound, Right, Then},
+    needs_person::Action,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -19,6 +20,7 @@ use crate::{
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
+    needs_person::{About, NeedsPerson, held},
     values::{PhaseFacts, from_json, json, new_id},
 };
 
@@ -165,6 +167,8 @@ pub struct ToCreate {
     /// The owner accepted the result after they gave the right. If not, only the wish is newer, and
     /// nothing goes without that.
     pub is_new: bool,
+    /// The owner keeps pushing or opening for a person here. Then nothing leaves by the right.
+    pub needs: Option<NeedsPerson>,
 }
 
 /// Why a right does not go on with what it began.
@@ -174,6 +178,8 @@ pub enum Stops {
     /// The owner took it back, or gave another one.
     RuleEnded,
     Paused,
+    /// The owner keeps pushing or opening for a person since.
+    NeedsPerson,
     Dropped,
     /// The project's work goes to another place, or somebody else opens it there.
     Elsewhere,
@@ -442,12 +448,18 @@ async fn rule(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<O
 
 /// Each task whose accepted result a right can cover, whatever became of it so far: the right counts, the
 /// owner said no to nothing of the task, and nothing of it rests. `since` is when the right was given, or
-/// later when the owner let it count again after a no. `accepted` is when they accepted that result. Both
-/// are of the one clock. Every step that a right takes asks this, and nothing else.
+/// later when the owner let it count again after a no or ended that this needs a person. `accepted` is
+/// when they accepted that result. Both are of the one clock. Every step that a right takes asks this and
+/// [`needs`], and nothing else.
 const RIGHTS: &str = "SELECT * FROM (
     SELECT t.space, t.project, t.task, t.result, t.files, t.turn, a.number, a.who,
         max(coalesce(a.turn,0), coalesce((SELECT max(n.back) FROM create_wishes n
-            WHERE n.space=t.space AND n.task=t.task),0)) AS since,
+            WHERE n.space=t.space AND n.task=t.task),0),
+            coalesce((SELECT max(e.ended_at) FROM needs_person e WHERE e.space=t.space
+                AND e.action IN ('push','open') AND (e.project IS NULL
+                    OR e.initiative IS NULL AND e.project=t.project
+                    OR e.initiative IN (SELECT m.initiative FROM members m
+                        WHERE m.space=t.space AND m.task=t.task))),0)) AS since,
         coalesce(d.turn,0) AS accepted
     FROM task_results t
     JOIN action_rules a ON a.space=t.space AND a.project=t.project AND a.binds IS NOT NULL
@@ -475,7 +487,17 @@ fn may(row: &SqliteRow, wish: Option<&WishView>) -> Result<Option<ToCreate>> {
         rule: row.try_get("number")?,
         wish: wish.map(|one| one.id.clone()),
         is_new,
+        needs: None,
     }))
+}
+
+/// Opening something new pushes a commit first, so either of the two is enough.
+async fn needs(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<NeedsPerson>> {
+    let push = held(tx, space, Action::Push, About::Task(task)).await?;
+    Ok(match push {
+        Some(push) => Some(push),
+        None => held(tx, space, Action::Open, About::Task(task)).await?,
+    })
 }
 
 /// Those for which a right can open something now, or the one of this task. What waits for the owner
@@ -496,14 +518,17 @@ async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Resu
         if kept_for_owner(tx, space, task, files).await?.is_none() {
             let there = wish(tx, space, task).await?;
             let there = there.filter(|one| one.state == WishState::Asks);
-            all.extend(may(row, there.as_ref())?);
+            if let Some(mut one) = may(row, there.as_ref())? {
+                one.needs = needs(tx, space, task).await?;
+                all.push(one);
+            }
         }
     }
     Ok(all)
 }
 
 /// Asked in the step that writes down what a right does, so nothing that happened since it was selected
-/// is missed.
+/// is missed. One with [`ToCreate::needs`] can only be given to the owner.
 pub(crate) async fn is_due(tx: &mut SqliteConnection, space: &str, of: &ToCreate) -> Result<bool> {
     Ok(due(tx, space, Some(&of.task)).await?.contains(of))
 }
@@ -535,7 +560,8 @@ pub(crate) async fn stops(
         if let Some(with) = with
             && may(&row, Some(&view(tx, space, &with).await?))?.is_some()
         {
-            return Ok(None);
+            let needs = needs(tx, space, task).await?;
+            return Ok(needs.map(|_| Stops::NeedsPerson));
         }
         return Ok(Some(Stops::Changed));
     }

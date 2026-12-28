@@ -14,8 +14,8 @@ use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, questio
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
-    LeadSetting, LeadShown, NewPhase, Order, OwnWords, PauseShown, Plan, ProjectView, Ranks,
-    Receiver, Refusal as No, Running, Says, SeenArchiving, Settings, Shown, StartsByItself,
+    LeadSetting, LeadShown, NeedsAt, NewPhase, Order, OwnWords, PauseShown, Plan, ProjectView,
+    Ranks, Receiver, Refusal as No, Running, Says, SeenArchiving, Settings, Shown, StartsByItself,
     StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
 };
 
@@ -544,6 +544,8 @@ impl Orchard {
             });
         }
         shown.wish = self.wish_on_page(&view, &project).await?;
+        let kept = self.store.kept_at_task(SPACE, task).await?;
+        shown.kept = kept.iter().map(super::needs_person::kept).collect();
         shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
         let shown = self.with_rollouts(shown).await?;
         self.with_artifacts(shown).await
@@ -1051,6 +1053,23 @@ impl OwnerDesk for Orchard {
         }
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
         Ok(show::pausing(&view.pause, running, starts, goes_on, &tasks))
+    }
+
+    async fn needs_person_in_space(&self) -> Reply<Vec<NeedsPerson>> {
+        self.show_needs_person(NeedsAt::Space).await
+    }
+
+    async fn needs_person_in_project(&self, project: &str) -> Reply<Vec<NeedsPerson>> {
+        self.show_needs_person(NeedsAt::Project(project)).await
+    }
+
+    async fn needs_person_in_initiative(&self, initiative: &str) -> Reply<Vec<NeedsPerson>> {
+        self.show_needs_person(NeedsAt::Initiative(initiative))
+            .await
+    }
+
+    async fn would_go_on(&self, number: &str) -> Reply<Vec<WouldGoOn>> {
+        self.show_goes_on_without(number).await
     }
 
     async fn archiving(&self, project: &str) -> Reply<Archiving> {
@@ -1594,6 +1613,54 @@ impl OwnerDesk for Orchard {
             self.rules_soon(&artifact);
         }
         self.full_project(project).await
+    }
+
+    async fn keep_in_space(&self, owner: &str, keep: AlwaysNeedsPerson) -> Reply<Vec<NeedsPerson>> {
+        self.keep_for_person(owner, NeedsAt::Space, keep).await
+    }
+
+    async fn keep_in_project(
+        &self,
+        owner: &str,
+        project: &str,
+        keep: AlwaysNeedsPerson,
+    ) -> Reply<Vec<NeedsPerson>> {
+        self.keep_for_person(owner, NeedsAt::Project(project), keep)
+            .await
+    }
+
+    async fn keep_in_initiative(
+        &self,
+        owner: &str,
+        initiative: &str,
+        keep: AlwaysNeedsPerson,
+    ) -> Reply<Vec<NeedsPerson>> {
+        self.keep_for_person(owner, NeedsAt::Initiative(initiative), keep)
+            .await
+    }
+
+    async fn end_keep_in_space(&self, owner: &str, no: NeedsNoPerson) -> Reply<Vec<NeedsPerson>> {
+        self.keep_no_more(owner, NeedsAt::Space, no).await
+    }
+
+    async fn end_keep_in_project(
+        &self,
+        owner: &str,
+        project: &str,
+        no: NeedsNoPerson,
+    ) -> Reply<Vec<NeedsPerson>> {
+        self.keep_no_more(owner, NeedsAt::Project(project), no)
+            .await
+    }
+
+    async fn end_keep_in_initiative(
+        &self,
+        owner: &str,
+        initiative: &str,
+        no: NeedsNoPerson,
+    ) -> Reply<Vec<NeedsPerson>> {
+        self.keep_no_more(owner, NeedsAt::Initiative(initiative), no)
+            .await
     }
 
     async fn archive_project(

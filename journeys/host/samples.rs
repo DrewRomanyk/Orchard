@@ -708,6 +708,38 @@ pub fn lead_mark(what: MarkKind) -> LeadMark {
     }
 }
 
+pub fn kept_for_person(level: KeptAt) -> KeptForPerson {
+    KeptForPerson {
+        action: KeptAction::Merge,
+        says: s("Merging a pull request always needs a person in “Shop”."),
+        level,
+        id: (level != KeptAt::Space).then(|| s("pr-1")),
+    }
+}
+
+pub fn needs_person(action: KeptAction) -> NeedsPerson {
+    NeedsPerson {
+        action,
+        title: s("Merge a pull request"),
+        here: Some(KeptHere {
+            number: 3,
+            by: s("Drew"),
+            at: s(AT),
+        }),
+        above: Some(kept_for_person(KeptAt::Space)),
+    }
+}
+
+pub fn would_go_on() -> WouldGoOn {
+    WouldGoOn {
+        id: s("p-2"),
+        about: s("yes 4"),
+        task_id: s("t-1"),
+        title: s("Quiet hours"),
+        says: s("“Build” starts, as you approved it."),
+    }
+}
+
 pub fn news() -> NewsLine {
     NewsLine {
         n: 4,
@@ -725,6 +757,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         phase_details,
         requests,
         artifacts: vec![],
+        kept: all(KeptAt::ALL, kept_for_person),
         plan: plan(),
         pace: 2,
         starts_itself: None,
@@ -1976,6 +2009,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("SeenStart", json!({"phaseId": "p", "approval": 4})),
         ("InPause", json!({"requestId": "1", "pause": 1, "pace": 2})),
+        ("AlwaysNeedsPerson", json!({"requestId": "1", "action": "merge"})),
+        (
+            "NeedsNoPerson",
+            json!({"requestId": "1", "number": 3, "shown": [{"id": "p", "about": "yes 4"}], "lets": []}),
+        ),
+        ("ThenShown", json!({"id": "p", "about": "yes 4"})),
         (
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
@@ -2554,6 +2593,7 @@ pub fn rollout(state: RolloutState) -> Rollout {
         since: Some(s(AT)),
         asks: Some(rollout_asks()),
         not_enough: Some(s("orders that were made have to be sent again")),
+        kept: Some(kept_for_person(KeptAt::Project)),
     }
 }
 
@@ -2937,7 +2977,9 @@ pub fn artifact() -> Artifact {
             }],
             from: Some(FromYou::Place),
             rests: Some(s("The project is paused.")),
+            kept: Some(kept_for_person(KeptAt::Initiative)),
         }],
+        kept: vec![kept_for_person(KeptAt::Space)],
         kind_fields: kind().fields,
         contains: vec![ChangeThere {
             task_id: s("t-1"),
@@ -3049,6 +3091,7 @@ pub fn action_rule() -> ActionRule {
             minutes: 5,
         }),
         rests: Some(s("The files of its kind have changed.")),
+        kept: Some(kept_for_person(KeptAt::Space)),
     }
 }
 
@@ -3072,6 +3115,7 @@ pub fn may_create() -> MayCreate {
             by: s("Kim"),
             at: s(AT),
             rests: Some(s("This project is paused.")),
+            kept: Some(kept_for_person(KeptAt::Project)),
         }),
         why: Some(s("Nobody opens anything there.")),
     }

@@ -472,6 +472,8 @@ sent! {
         contains: Vec<ChangeThere>,
         /// What the kind's own panel gets besides the rest, as JSON.
         data: String,
+        /// What always needs a person in one of its tasks.
+        kept: Vec<KeptForPerson>,
         ;
         /// Absent if the kind has none, or if its files changed.
         panel: PanelAt,
@@ -743,6 +745,8 @@ sent! {
         from: FromYou,
         /// Why it does nothing here now, although its conditions may hold.
         rests: String,
+        /// It asks the owner instead of doing it.
+        kept: KeptForPerson,
     }
 
     /// Such as `Test`, `“passed”` and `failed`.
@@ -809,6 +813,7 @@ sent! {
         /// Why it does nothing now, such as that the files of its kind changed. Saving it again is the
         /// yes that it needs.
         rests: String,
+        kept: KeptForPerson,
     }
 }
 

@@ -18,13 +18,14 @@ use orchard_core::{
         ByShare, Condition, Contained, Contains, Field, Look, Measured, Of, Reading, Test, Type,
         Value, Values,
     },
+    needs_person::Action,
     point::Point,
     rollout::{Ask, Crossed, Hold, Next, Why},
 };
 use orchard_store::{
     About, ActionEnd, ActionState, ActionWords, Allowed, Approve, AtPlace, ByRule, FlagMove, Kept,
-    Looked, MayMove, NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal, RolloutEnd, RolloutTap,
-    RolloutView, Running, Seen, SeenArchiving, Tapped, ToActFor, Way,
+    Looked, MayMove, NeedsAt, NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal, RolloutEnd,
+    RolloutTap, RolloutView, Running, Seen, SeenArchiving, Tapped, ToActFor, Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -1538,5 +1539,97 @@ async fn older_data_moves_nothing_until_the_owner_says_so() -> Result<()> {
     menu.look_at_place().await?;
     menu.tick().await?;
     assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+/// The owner keeps opening flags for a person. The schedule goes on looking and asks before each step, also
+/// before the first, and one yes is for one step. Turning it off after a crossed limit needs nobody.
+#[tokio::test]
+async fn each_step_asks_where_opening_a_flag_needs_a_person() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let keep = async |menu: &Menu| -> Result<i64> {
+        let here = NeedsAt::Project(&menu.desk.project);
+        let kept = menu
+            .desk
+            .store
+            .always_needs_person(tap(), here, Action::Flag);
+        Ok(done(kept.await?))
+    };
+    let number = keep(&menu).await?;
+    let first = Next::Asks(Ask::NextStep(10.0));
+    assert_eq!(menu.tick().await?, first);
+    assert_eq!(menu.later(DAY).await?, first);
+    assert_eq!(menu.wrote, [0.0; 0]);
+    assert_eq!(menu.view().await?.needs.unwrap().number, number);
+    done(menu.yes(&menu.asked().await?).await?);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+
+    let second = Next::Asks(Ask::NextStep(50.0));
+    assert_eq!(menu.later(DAY).await?, second);
+    let old = menu.asked().await?;
+    assert_eq!(menu.later(DAY).await?, second);
+    assert_eq!(menu.wrote, [10.0]);
+    done(menu.yes(&old).await?);
+    menu.tick().await?;
+    assert_eq!(menu.wrote, [10.0, 50.0]);
+
+    // It is open for half of them, and a limit is crossed.
+    menu.worst = 0.2;
+    assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [10.0, 50.0, 0.0]);
+    // That yes names the step that it begins with, so nobody asks twice.
+    menu.worst = 0.05;
+    done(menu.yes(&menu.asked().await?).await?);
+    menu.tick().await?;
+    assert_eq!(menu.wrote, [10.0, 50.0, 0.0, 10.0]);
+    Ok(())
+}
+
+/// The owner taps while the program of the flag gets ready. And after they loosen it, a flag goes on only if
+/// they say so.
+#[tokio::test]
+async fn a_flag_stops_for_a_setting_in_between_and_goes_on_only_if_chosen() -> Result<()> {
+    for goes_on in [false, true] {
+        let mut menu = Menu::open().await?;
+        let turn = menu.view().await?.turn;
+        let place = AtPlace::Looked(menu.look_at_place().await?);
+        let moved = menu.decide(turn, place).await?;
+        let FlagMove::Now { id, .. } = &moved else {
+            panic!("{moved:?}")
+        };
+        let project = menu.desk.project.clone();
+        let here = NeedsAt::Project(&project);
+        let kept = menu
+            .desk
+            .store
+            .always_needs_person(tap(), here, Action::Flag);
+        let number = done(kept.await?);
+        let still = menu.desk.store.may_still_move("home", id, menu.now);
+        assert!(!still.await?, "it did not write yet");
+        menu.ends(&moved, ActionState::Refused).await?;
+        let first = Next::Asks(Ask::NextStep(10.0));
+        assert_eq!(menu.later(60_000).await?, first);
+        assert_eq!(menu.wrote, [0.0; 0]);
+
+        let store = &menu.desk.store;
+        let then = store.goes_on_then("home", number).await?.unwrap();
+        let shown = then.shown();
+        assert_eq!((shown.len(), then.flags[0].to), (1, 10.0));
+        let old = store.needs_no_person(tap(), here, number, (&[], &[]));
+        assert_eq!(old.await?, Tapped::Refused(Refusal::Outdated));
+        let lets = if goes_on { &shown[..] } else { &[] };
+        let ended = store.needs_no_person(tap(), here, number, (&shown, lets));
+        done(ended.await?);
+        let next = menu.tick().await?;
+        if goes_on {
+            assert_eq!((next, &*menu.wrote), (watching(0, DAY), &[10.0][..]));
+        } else {
+            assert_eq!(next, Next::Stands(Why::Hold(Hold::Owner)));
+            done(menu.goes_on().await?);
+            menu.tick().await?;
+            assert_eq!(menu.wrote, [10.0]);
+        }
+    }
     Ok(())
 }

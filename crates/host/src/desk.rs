@@ -148,6 +148,13 @@ desk! {
         pausing(project: &str) -> Pausing;
         /// What archiving the project would be about now.
         archiving(project: &str) -> Archiving;
+        /// What always needs a person, for every project.
+        needs_person_in_space() -> Vec<NeedsPerson>;
+        /// The same for one project, with what the space keeps already.
+        needs_person_in_project(project: &str) -> Vec<NeedsPerson>;
+        needs_person_in_initiative(initiative: &str) -> Vec<NeedsPerson>;
+        /// What would go on by itself once this setting ends, by its number.
+        would_go_on(number: &str) -> Vec<WouldGoOn>;
         /// Those that the owner can bring back, the newest first.
         archived_projects() -> Vec<ArchivedProject>;
         accounts() -> Vec<Account>;
@@ -208,6 +215,14 @@ desk! {
         /// From then on only the owner's taps start anything in it, also in the next Host.
         pause(owner: &str, project: &str, pause: PauseProject) -> Project;
         go_on(owner: &str, project: &str, on: GoOn) -> Project;
+        /// Orchard never does this by itself there from now on. It only takes away.
+        keep_in_space(owner: &str, keep: AlwaysNeedsPerson) -> Vec<NeedsPerson>;
+        keep_in_project(owner: &str, project: &str, keep: AlwaysNeedsPerson) -> Vec<NeedsPerson>;
+        keep_in_initiative(owner: &str, initiative: &str, keep: AlwaysNeedsPerson) -> Vec<NeedsPerson>;
+        /// Ends one of them. Only what the owner chose goes on.
+        end_keep_in_space(owner: &str, no: NeedsNoPerson) -> Vec<NeedsPerson>;
+        end_keep_in_project(owner: &str, project: &str, no: NeedsNoPerson) -> Vec<NeedsPerson>;
+        end_keep_in_initiative(owner: &str, initiative: &str, no: NeedsNoPerson) -> Vec<NeedsPerson>;
         /// Nothing of it is deleted. Its workers stop, and it takes no tap until it is back.
         archive_project(owner: &str, project: &str, archive: ArchiveProject) -> Vec<ArchivedProject>;
         /// It comes back paused.

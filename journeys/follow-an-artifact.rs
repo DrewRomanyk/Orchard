@@ -14,11 +14,12 @@ use orchard_core::{
     artifact::{ARRIVED, Contained, Contains, GAP, GONE, How, LEFT},
     effective::Where,
     handoff::{Asker, Blocked},
+    needs_person::Action,
     phase::Status,
 };
 use orchard_store::{
-    About, Kept, LinkIds, Linked, PauseShown, Progress, Reach::HostOnly, Refusal, Replaced,
-    Running, Saving, Seen, SendingState, Stood, Tapped, Waiting, WaitsFor, Worker,
+    About, Kept, LinkIds, Linked, NeedsAt, PauseShown, Progress, Reach::HostOnly, Refusal,
+    Replaced, Running, Saving, Seen, SendingState, Stood, Tapped, Waiting, WaitsFor, Worker,
 };
 use outside::{Letter, Remark, followed, letter, letters, link, see, tap, task_of};
 use sqlx::Result;
@@ -1782,5 +1783,34 @@ async fn a_finished_task_is_looked_at_until_its_change_is_there() -> Result<()> 
     );
     kept.await?;
     assert_eq!(looks(400 * DAY).await?, 1);
+    Ok(())
+}
+
+/// The news came, and a person starts every agent here. The wait is over and the phase waits for the owner,
+/// also after they loosen it, if they do not choose that it goes on.
+#[tokio::test]
+async fn news_start_nobody_where_a_start_needs_a_person() -> Result<()> {
+    for goes_on in [false, true] {
+        let desk = Desk::open().await?;
+        let (worker, ids) = desk.working("write").await?;
+        desk.wait(&worker, (&ids, 1), &["signed"], 0).await?;
+        let kept = desk.always_needs_person(tap("home"), NeedsAt::Space, Action::Start);
+        let number = done(kept.await?);
+        desk.see(&ids, 1, &signed()).await?;
+        assert_eq!(desk.end(MINUTE).await?, ["write"]);
+        let needs = desk.to_continue("home").await?.remove(0).needs;
+        assert_eq!(needs.unwrap().number, number);
+        let held = Err(Refusal::Handoff(Blocked::NeedsPerson));
+        assert_eq!(desk.go_on(&worker).await?, held);
+
+        let shown = desk.goes_on_then("home", number).await?.unwrap().shown();
+        assert_eq!(shown, [("write".to_owned(), "run 1".to_owned())]);
+        let lets = if goes_on { &shown[..] } else { &[] };
+        let ends = (&shown[..], lets);
+        let ended = desk.needs_no_person(tap("home"), NeedsAt::Space, number, ends);
+        done(ended.await?);
+        assert_eq!(desk.to_continue("home").await?.len(), usize::from(goes_on));
+        assert_eq!(desk.go_on(&worker).await?.is_ok(), goes_on);
+    }
     Ok(())
 }

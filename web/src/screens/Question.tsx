@@ -26,6 +26,7 @@ import { Unread } from "./OlderChecks.tsx";
 import { CLEANS_UP, ranAs } from "../talk/Composer.tsx";
 import type { TaskView } from "./Task.tsx";
 import { DesignWaits, Follows } from "./TaskHead.tsx";
+import { Why } from "./NeedsPerson.tsx";
 
 const NONE = -1;
 
@@ -74,7 +75,7 @@ export function Question({ request: r, phase, view, focus = false, correcting, c
         {r.requestedScope && <p><b>Asks to be allowed:</b> <Quote text={r.requestedScope} /></p>}
       </Said>
       {r.leadNote && <p><b>The Lead says:</b> <Quote text={r.leadNote} /></p>}
-      {r.ownerBecause && r.state === "open" && !dropped && <p className="text-muted-foreground"><b>Why it is with you:</b> <Inert text={r.ownerBecause} /></p>}
+      {r.ownerBecause && r.state === "open" && !dropped && <p className="text-muted-foreground"><b>Why it is with you:</b> <Why text={r.ownerBecause} kept={view.task.kept} /></p>}
       {!canAnswer && <Reading asked={r} byLead={reworded} open={r.state === "open" && !dropped} />}
       {r.original && <Original own={r.original} open={r.state === "open" && !dropped} />}
       <Place id={`question ${r.id}`} />

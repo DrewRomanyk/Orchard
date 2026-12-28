@@ -22,6 +22,7 @@ import { howToTryDraft, HowToTryPart } from "./HowToTry.tsx";
 import { identityDraft, IdentityPart } from "./Identity.tsx";
 import { acceptsWord, LeadArea, leadDrafts } from "./Lead.tsx";
 import { mayOpenDraft } from "./MayOpen.tsx";
+import { NeedsPersonGroup } from "./NeedsPerson.tsx";
 import { agentDraft, ProjectAgentPart } from "./ProjectAgent.tsx";
 import { opensDraft, upstreamDraft, UpstreamPart } from "./Upstream.tsx";
 import { added, agree, alike, broughtTo, commandOf, EMPTY, hasEmptyWord, isUntouched, nextId, pastedChecks, runsAlike, settled, typedOf, unsent, wantedOf, wrongChecks, type Draft, type Typed } from "./projectDraft.ts";
@@ -83,6 +84,7 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
     general: useBegun(identityDraft(project.id)) || saves.general,
     lead: useBegun(...leadDrafts(project.id)),
     work: useBegun(agentDraft(project.id), howToTryDraft(project.id), pasteDraft(project.id)) || saves.work,
+    person: false,
     connections: useBegun(upstreamDraft(project.id), opensDraft(project.id), mayOpenDraft(project.id)),
   };
   const unseen = (["general", "work"] as const).filter((one) => one !== group && saves[one]);
@@ -171,6 +173,7 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
             </div>
           </Group>
         </>}
+        {group === "person" && <NeedsPersonGroup at={{ project: project.id }} named />}
         {group === "connections" && (
           <Group id="connections" name="Connections" named>
             <UpstreamPart project={project} />

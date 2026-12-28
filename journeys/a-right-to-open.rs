@@ -11,11 +11,12 @@ use desk::*;
 use orchard_core::{
     artifact::{Choice, Values, Who},
     may_create::{Bound, Right},
+    needs_person::Action,
 };
 use orchard_store::{
-    ActionWords, LeadStarted, NewAction, NewRule, NewSending, NewWish, Old, Refusal, RulePlace,
-    SendingState, Stops, Tapped, There, ToCreate, UpstreamView, WishState, WishView, Wished,
-    Worker,
+    ActionWords, LeadStarted, NeedsAt, NewAction, NewRule, NewSending, NewWish, Old, Refusal,
+    RulePlace, SendingState, Stops, Tapped, There, ToCreate, UpstreamView, WishState, WishView,
+    Wished, Worker,
 };
 use sqlx::Result;
 
@@ -555,5 +556,66 @@ async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
     desk.merged(&task, true).await?;
     let far = 24 * 60 * 60 * 1000;
     assert_eq!(store.to_look("home", far).await?, []);
+    Ok(())
+}
+
+/// The owner keeps one of the two steps of opening something for a person. Nothing leaves by the right,
+/// what it would have opened waits for their tap, and it stays with them afterwards.
+#[tokio::test]
+async fn a_right_rests_where_pushing_or_opening_needs_a_person() -> Result<()> {
+    for action in [Action::Push, Action::Open] {
+        let office = Office::open(Who::ByItself).await?;
+        let (store, here) = (&office.desk.store, NeedsAt::Project(&office.desk.project));
+        let free = office.accepted("Found before").await?;
+        let free = office.due(&free).await?.expect("covered");
+        assert_eq!(free.needs, None);
+        let sends = office.accepted("On its way").await?;
+        let sends = office.due(&sends).await?.expect("covered");
+        let new = sending(&sends.result);
+        let sent = store.send_by_rule("home", &sends, &new, (None, HOW), 5);
+        let sent = sent.await?.expect("nothing speaks against it");
+        let shown = (&*sent.id, sent.tries);
+        assert_eq!(store.may_push("home", shown).await?, Ok(()));
+
+        let kept = store.always_needs_person(tap(), here, action);
+        let number = done(kept.await?);
+        // What was selected a moment ago, and what is prepared already.
+        office.is_too_late(&free).await?;
+        assert_eq!(
+            store.may_push("home", shown).await?,
+            Err(Stops::NeedsPerson)
+        );
+        assert_eq!(store.may_ask("home", shown).await?, Err(Stops::NeedsPerson));
+
+        let of = office
+            .due(&free.task)
+            .await?
+            .expect("the owner has to hear it");
+        let says = of.needs.as_ref().expect("it needs a person").says();
+        assert!(
+            says.contains("always needs a person in “Orchard”"),
+            "{says}"
+        );
+        let new = sending(&of.result);
+        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+        assert_eq!(sent.await?, None);
+        assert!(
+            store
+                .wait_for_owner("home", &of, None, (HOW, &says), 5)
+                .await?
+        );
+        let wish = office.wish(&of.task).await?.unwrap();
+        assert_eq!((wish.state, wish.problem), (WishState::Asks, says));
+
+        // Also what the Host had not come to when it was loosened.
+        let missed = office.accepted("Missed").await?;
+        let ended = store.needs_no_person(tap(), here, number, (&[], &[]));
+        done(ended.await?);
+        for task in [&of.task, &missed] {
+            assert_eq!(office.due(task).await?, None, "{action:?}");
+        }
+        let next = office.accepted("Next").await?;
+        assert_eq!(office.due(&next).await?.expect("covered").needs, None);
+    }
     Ok(())
 }

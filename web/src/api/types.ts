@@ -39,6 +39,16 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/pause           Pausing     What a tap on one of the next two would be about now
  * POST   /api/projects/:id/pause PauseProject → Project  From then on only the owner's taps start anything in it
  * POST   /api/projects/:id/go-on GoOn → Project  Starts what was approved to start by itself and is ready
+ * GET    /api/needs-person                 NeedsPerson[]  What Orchard never does without a tap, for every project. In the order of the page
+ * GET    /api/projects/:id/needs-person    NeedsPerson[]  The same for one project, with what the space keeps already
+ * GET    /api/initiatives/:id/needs-person NeedsPerson[]
+ * GET    /api/needs-person/:number/goes-on WouldGoOn[]  What would go on by itself without that setting
+ * POST   /api/needs-person       AlwaysNeedsPerson → NeedsPerson[]  Only takes away, and what runs goes on
+ * POST   /api/needs-person/end   NeedsNoPerson → NeedsPerson[]  Only what the owner chose goes on
+ * POST   /api/projects/:id/needs-person AlwaysNeedsPerson → NeedsPerson[]
+ * POST   /api/projects/:id/needs-person/end NeedsNoPerson → NeedsPerson[]
+ * POST   /api/initiatives/:id/needs-person AlwaysNeedsPerson → NeedsPerson[]
+ * POST   /api/initiatives/:id/needs-person/end NeedsNoPerson → NeedsPerson[]
  * GET    /api/projects/:id/archive          Archiving    What archiving it would be about now
  * POST   /api/projects/:id/archive ArchiveProject → ArchivedProject[]  Deletes nothing. It takes no tap until it is back
  * POST   /api/projects/:id/bring-back BringProjectBack → Project  It comes back paused
