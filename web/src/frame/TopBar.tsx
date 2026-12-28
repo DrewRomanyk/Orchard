@@ -82,7 +82,7 @@ export function TopBar({ place, steps, searching, needs, target, onSearch, child
         </nav>
       ) : <p title={here && plain(here.name)} className="min-w-0 flex-1 px-1.5 font-semibold">{here && (here.own ? <span className="line-clamp-2 leading-tight">{here.name}</span> : <Name of={here} />)}</p>}
       {/* Beside very large text there is no room for it here, so the drawer has it. */}
-      <Demo className={here?.above ? "@max-lg/bar:hidden" : "max-[17rem]:hidden"} />
+      <Demo className="max-[17rem]:hidden" />
       <BarEndPlace />
       {/* Both are in the sidebar too. */}
       {!FILLS.test(place) && <div className="flex gap-1"><Button variant="ghost" size="icon" aria-label="Search" aria-keyshortcuts="Meta+K Control+K" onClick={onSearch}><Search /></Button><New target={target} look="ghost" /></div>}

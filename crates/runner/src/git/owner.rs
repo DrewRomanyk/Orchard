@@ -28,6 +28,17 @@ const BELOW: &str = "refs/heads/orchard/";
 const BLOCKED: &str = "The repository has a branch named orchard, so git cannot add Orchard's own \
                        branches, which start with \"orchard/\". Give that branch another name.";
 
+/// Whether Orchard gave a branch this name, or [`Branch::beside`] for a result such as `r12`.
+fn is_ours(name: &str) -> bool {
+    let beside = |rest: &str| {
+        let number = rest.rsplit_once("-r").map_or("", |(_, number)| number);
+        !number.is_empty() && number.bytes().all(|one| one.is_ascii_digit())
+    };
+    name == "orchard"
+        || name.starts_with("orchard/")
+        || name.strip_prefix("orchard-").is_some_and(beside)
+}
+
 impl Branch {
     /// Another name for one accepted result, for when something is in the way of the branch
     /// itself. Nothing else gets this name, and it needs no folder `orchard`.
@@ -147,9 +158,8 @@ impl Repository {
                 }
             }
         }
-        let ours = |name: &str| name == "orchard" || name.starts_with("orchard/");
         let all = all.into_iter();
-        let all = all.filter(|name| is_branch_name(name) && !ours(name));
+        let all = all.filter(|name| is_branch_name(name) && !is_ours(name));
         all.take(most).collect()
     }
 

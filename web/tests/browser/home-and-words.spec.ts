@@ -84,9 +84,19 @@ test("the branch comes from a list, and another name can still be typed", async 
   await page.keyboard.press("Enter");
   await expect(field).toHaveValue("export/faster");
   await expect(list).toHaveCount(0);
+  // Escape closes the list, and what stands in the field stays.
+  await field.press("Escape");
+  await field.press("Escape");
+  await expect(field).toHaveValue("export/faster");
+  // The first letter counts already while the list is closed.
+  await field.press("ControlOrMeta+a");
+  await page.keyboard.type("n");
+  await expect(list.getByRole("option")).toHaveText(["main", "next"]);
   await field.fill("only-there");
   await expect(field).toHaveValue("only-there");
-  await expect(page.getByRole("button", { name: /^Save/ })).toBeEnabled();
+  // One tap is enough, although the field was open until then.
+  await page.getByText("Save the settings").click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ base: "only-there" });
 });
 
 test("on a phone the way back to the settings stands once above a section", async ({ page, orchard }) => {
@@ -111,17 +121,25 @@ test("on a phone the top of a task has the whole name of its project", async ({ 
 test("what waits for a budget leads to where one chooses it", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [phase, task] = mock.phase("t-drafts-build");
-  phase.goesOn = { number: 1001, accountId: "acc-codex", holds: true, says: "It goes on with Codex.", stuck: "Decide first what Codex may spend." };
-  mock.world.accounts.find(({ id }) => id === "acc-codex")!.budget = "not_set";
+  phase.goesOn = { number: 1001, accountId: "acc-codex", holds: true, says: "It goes on with Codex.", stuck: "Codex has used up what you allowed." };
+  const codex = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+  codex.budget = "spent";
   await orchard.open("tasks/t-drafts");
   const goes = page.getByRole("region", { name: "Continue Build" });
-  await expect(goes).toContainText("It could not go on yet: Decide first what Codex may spend. Orchard tries again.");
-  await expect(goes.getByRole("link", { name: "Decide what it may spend" })).toHaveAttribute("href", "#/accounts");
-  mock.world.accounts.find(({ id }) => id === "acc-codex")!.budget = "no_limit";
+  await expect(goes).toContainText("It could not go on yet: Codex has used up what you allowed. Orchard tries again.");
+  await expect(goes.getByRole("link", { name: "Allow it more" })).toHaveAttribute("href", "#/accounts");
+  // What follows the owner's answer needs no choice of a budget, so without one something else holds it.
+  codex.budget = "not_set";
   mock.changed([task.id]);
   await page.reload();
   await expect(goes).toContainText("It could not go on yet");
-  await expect(goes.getByRole("link", { name: "Decide what it may spend" })).toHaveCount(0);
+  await expect(goes.getByRole("link", { name: /spend|Allow/ })).toHaveCount(0);
+  // What the owner let start by itself does need one.
+  delete phase.goesOn;
+  const [fresh, other] = mock.phase("t-logs-build");
+  other.startsItself = { number: 1, accountId: "acc-codex", holds: true, says: "Build starts by itself.", by: "Drew", triesUsed: 0, at: "2026-12-21T09:00:00Z", phaseIds: [fresh.id], tries: 0, stuck: "Decide first what Codex may spend." };
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
+  await expect(page.getByRole("region", { name: "Starts by itself" }).getByRole("link", { name: "Decide what it may spend" })).toHaveAttribute("href", "#/accounts");
 });
 
 test("before the tap the owner reads whether the same agent goes on, and what it still has", async ({ page, orchard }) => {
@@ -133,7 +151,7 @@ test("before the tap the owner reads whether the same agent goes on, and what it
   await expect(goes).toContainText("Nothing was saved, so the next one starts from the beginning.");
   phase.sameAgent = { phaseId: phase.id, generation: phase.run!.generation };
   mock.changed([task.id]);
-  await expect(goes).toContainText("Nothing was saved, so the files are those of the beginning. The same agent goes on, and it remembers what it did.");
+  await expect(goes).toContainText("Nothing was saved, so the files are those of the beginning. The same agent goes on, if it can. Then it remembers what it did.");
   await expect(goes).not.toContainText("the next one starts");
 });
 

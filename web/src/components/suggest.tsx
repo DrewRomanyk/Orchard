@@ -22,8 +22,13 @@ export function Suggest({ all, value, onChange, called, className, ...props }: O
   const fits = typed && word ? all.filter((one) => one.toLowerCase().includes(word)) : all;
   return (
     <Autocomplete.Root items={fits.slice(0, MOST)} mode="none" value={value} openOnInputClick
-      onOpenChange={(open) => { if (open) type(false); }}
-      onValueChange={(next, { reason }) => { type(reason !== "item-press"); onChange(next); }}>
+      onOpenChange={(open, { reason }) => { if (open && reason !== "input-change") type(false); }}
+      onValueChange={(next, { reason }) => {
+        // Escape closes the list. Base UI would empty the field with the next one, and here that is a setting.
+        if (reason === "escape-key") return;
+        type(reason !== "item-press");
+        onChange(next);
+      }}>
       <Autocomplete.Input render={<Input spellCheck={false} autoCapitalize="none" autoCorrect="off" className={className} {...props} />} />
       <Autocomplete.Portal>
         <Autocomplete.Positioner className="isolate z-50 outline-none" align="start" sideOffset={4} collisionPadding={8}>

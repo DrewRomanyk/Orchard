@@ -21,9 +21,20 @@ test("next week is never tomorrow and never today", () => {
 });
 
 test("every time of the last day is one that the Host takes", () => {
+  const { TZ } = process.env;
+  try {
+    // In the second one the clocks change between the two.
+    for (const [zone, from] of [["Europe/Berlin", "2026-12-23T00:10"], ["America/Chicago", "2027-11-06T00:20"]] as const) {
+      process.env.TZ = zone;
+      const now = new Date(from);
+      const last = timeOn(lastDay(now), TIMES.at(-1)!);
+      const ahead = (last.getTime() - now.getTime()) / (24 * 60 * 60 * 1000);
+      assert.ok(ahead > 364 && ahead < 366, `${zone}: ${ahead}`);
+    }
+  } finally {
+    if (TZ === undefined) delete process.env.TZ;
+    else process.env.TZ = TZ;
+  }
   const now = new Date("2026-12-23T00:10");
-  const last = timeOn(lastDay(now), TIMES.at(-1)!);
-  assert.equal(typedAs(last), "2027-12-23T23:30");
-  assert.ok(last.getTime() - now.getTime() < 366 * 24 * 60 * 60 * 1000);
   assert.equal(typedAs(timeOn(now, 16 * 60 + 30)), "2026-12-23T16:30");
 });

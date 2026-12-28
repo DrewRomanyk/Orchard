@@ -21,8 +21,8 @@ export function laterFrom(now: Date): Later[] {
   ];
 }
 
-/** The Host takes a moment from now until 366 days on. So on the last whole day every time is one. */
-export const lastDay = (now: Date): Date => new Date(now.getFullYear(), now.getMonth(), now.getDate() + 365);
+/** The Host takes a moment from now until 366 days on. A day less leaves room for the hour of summer time, so every time of the last day is one. */
+export const lastDay = (now: Date): Date => new Date(now.getFullYear(), now.getMonth(), now.getDate() + 364);
 
 /** The times of a day to choose from, in minutes after midnight. */
 export const TIMES = Array.from({ length: 48 }, (_, i) => i * 30);

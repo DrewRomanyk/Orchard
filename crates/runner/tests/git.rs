@@ -1928,6 +1928,8 @@ fn a_repository_names_its_branches_but_not_those_of_orchard_or_behind_a_link() {
     git(&owner, &["pack-refs", "--all"]);
     git(&owner, &["branch", "feat/loose"]);
     git(&owner, &["branch", "orchard/task-1-build"]);
+    git(&owner, &["branch", "orchard-task-1-build-r12"]);
+    git(&owner, &["branch", "orchard-theme"]);
     git(&owner, &["branch", "packed-and-gone"]);
     git(&owner, &["pack-refs", "--all"]);
     git(&owner, &["branch", "-D", "packed-and-gone"]);
@@ -1935,7 +1937,7 @@ fn a_repository_names_its_branches_but_not_those_of_orchard_or_behind_a_link() {
     std::os::unix::fs::symlink("next", owner.join(".git/refs/heads/link")).unwrap();
     fs::write(owner.join(".git/refs/heads/half.lock"), "").unwrap();
     let found = Repository::of(&owner).unwrap();
-    let all = ["feat/loose", "main", "next", "packed/one"];
+    let all = ["feat/loose", "main", "next", "orchard-theme", "packed/one"];
     assert_eq!(found.branches(10), all);
     assert_eq!(found.branches(2), all[..2]);
 }
