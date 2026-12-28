@@ -479,6 +479,8 @@ fn fate(fate: store::Fate) -> Fate {
             store::FateState::Got => FateState::Got,
             store::FateState::Read => FateState::Read,
             store::FateState::Unsure => FateState::Unsure,
+            store::FateState::MayWork => FateState::MayWork,
+            store::FateState::Unknown => FateState::Unknown,
             store::FateState::TakenBack => FateState::TakenBack,
         },
         may_change: fate.may_change,

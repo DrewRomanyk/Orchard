@@ -97,14 +97,6 @@ impl InThread {
         assert_eq!(talk.left_out, 0);
         Ok(talk.lines.into_iter().map(|line| line.says).collect())
     }
-
-    async fn is_over(&self, agent: &Worker) -> Result<()> {
-        let store = &self.desk.store;
-        assert!(store.end_run(agent, Ending::Failed, "", None).await?);
-        assert!(store.confirm_stopped(agent).await?);
-        store.set_aside(agent, None).await?;
-        Ok(())
-    }
 }
 
 /// An agent gets the last wording and only that. From then on nothing changes any more.
@@ -231,7 +223,23 @@ async fn nobody_says_that_an_agent_read_what_it_only_got() -> Result<()> {
     thread.reads(&thread.agent).await?;
     let second = thread.write(tap(), Some("Two")).await?;
     let got = thread.fate(first).await?;
-    thread.is_over(&thread.agent).await?;
+    // Until its end is proven, nobody says that it has ended or that another one gets this.
+    let store = &thread.desk.store;
+    assert!(
+        store
+            .end_run(&thread.agent, Ending::Failed, "", None)
+            .await?
+    );
+    let may_work = thread.fate(first).await?;
+    assert_eq!(to_waits(&may_work), (FateState::MayWork, false, false));
+    assert_eq!(may_work.at, got.at);
+    assert_eq!(
+        to_waits(&thread.fate(second).await?),
+        WAITS,
+        "it never got it"
+    );
+    assert!(store.confirm_stopped(&thread.agent).await?);
+    store.set_aside(&thread.agent, None).await?;
 
     let unsure = thread.fate(first).await?;
     assert_eq!(to_waits(&unsure), (FateState::Unsure, false, false));
@@ -600,8 +608,13 @@ async fn a_note_that_a_lost_worker_got_goes_to_the_next_one_as_it_was() -> Resul
     assert!(has_it().await?);
     assert!(store.end_run(&worker, Ending::Lost, "", None).await?);
     assert!(!has_it().await?, "nobody has it, and the next one gets it");
-    assert_eq!(on.fate().await?, (FateState::Unsure, false, false));
+    assert_eq!(
+        on.fate().await?,
+        (FateState::MayWork, false, false),
+        "nobody else gets it as long as this one may still work"
+    );
     assert!(store.confirm_stopped(&worker).await?);
+    assert_eq!(on.fate().await?, (FateState::Unsure, false, false));
     store.set_aside(&worker, None).await?;
     let next = done(on.desk.start(&on.task, 0).await?).worker;
     // It waits again, and still nobody knows whether the first one read it.
@@ -833,9 +846,30 @@ async fn an_agent_and_the_owner_never_have_different_words() -> Result<()> {
     Ok(())
 }
 
+/// The next worker can be the one whose end nobody can prove. Whoever got the note is another one, which has
+/// ended.
+#[tokio::test]
+async fn only_whoever_got_a_note_may_still_work_on_it() -> Result<()> {
+    let on = OnTask::begin().await?;
+    let store = &on.desk.store;
+    let first = done(on.desk.start(&on.task, 0).await?).worker;
+    on.note("Louder", 1, true).await?;
+    on.gets(&first).await?;
+    assert!(store.end_run(&first, Ending::Lost, "", None).await?);
+    assert!(store.confirm_stopped(&first).await?);
+    store.set_aside(&first, None).await?;
+    // The times say who got it, and two of them can be the same.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let second = done(on.desk.start(&on.task, 0).await?).worker;
+    assert!(store.end_run(&second, Ending::Lost, "", None).await?);
+    assert_eq!(on.fate().await?, (FateState::Unsure, false, false));
+    Ok(())
+}
+
 /// Data from before does not say when an agent got a message. Whatever one can have got stays as it is.
 #[tokio::test]
-async fn data_from_before_never_claims_that_nobody_got_a_message() -> Result<()> {
+async fn data_from_before_claims_neither_that_an_agent_got_a_message_nor_that_none_did()
+-> Result<()> {
     let thread = InThread::begin("One").await?;
     let first = thread.shown().await?.newest;
     thread.reads(&thread.agent).await?;
@@ -854,8 +888,14 @@ async fn data_from_before_never_claims_that_nobody_got_a_message() -> Result<()>
     assert!(store.end_run(&worker, Ending::Lost, "", None).await?);
     assert!(store.confirm_stopped(&worker).await?);
     store.set_aside(&worker, None).await?;
-    done(on.desk.start(&on.task, 0).await?);
-    let new = on.note("Twice", 2, true).await?;
+    // This one ends before it asks for anything, so no agent ever gets this note.
+    let worker = done(on.desk.start(&on.task, 0).await?).worker;
+    let never = on.note("Slower", 2, true).await?;
+    assert!(store.end_run(&worker, Ending::Failed, "", None).await?);
+    assert!(store.confirm_stopped(&worker).await?);
+    store.set_aside(&worker, None).await?;
+    let worker = done(on.desk.start(&on.task, 0).await?).worker;
+    let new = on.note("Twice", 3, true).await?;
     // The number just below the one that brought this.
     let before =
         "ALTER TABLE deliveries DROP COLUMN given; ALTER TABLE deliveries DROP COLUMN first;
@@ -878,9 +918,13 @@ async fn data_from_before_never_claims_that_nobody_got_a_message() -> Result<()>
         let note = waiting.iter().find(|note| note.id == id).unwrap();
         to_waits(note.fate.as_ref().unwrap())
     };
-    assert_eq!(of(got), (FateState::Unsure, false, false));
+    // Both runs ended after the note, and nothing says which of them asked for it.
+    assert_eq!(of(got), (FateState::Unknown, false, false));
+    assert_eq!(of(never), (FateState::Unknown, false, false));
     // It can be why a result went back. Those notes had no mark then.
     assert_eq!(of(new), (FateState::Waits, false, false));
+    on.gets(&worker).await?;
+    assert_eq!(on.fate().await?, (FateState::Got, false, false));
     Ok(())
 }
 

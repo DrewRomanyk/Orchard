@@ -21,7 +21,7 @@ export const leaves = (one: Told): void => { one.fate = given("unsure", one.fate
 export function reword(one: Told | undefined, { was, text }: ChangeWords): [Refusal["error"], string] | undefined {
   if (!one?.fate) return ["not_found", "Orchard has no such thing any more, or it does not belong here."];
   const { state, mayTakeBack } = one.fate;
-  if (state !== "waits" && state !== "taken_back") return ["outdated", "An agent already got this message, so it stays as it is. Write another one."];
+  if (state !== "waits" && state !== "taken_back") return ["outdated", "An agent got this message or can have got it, so it stays as it is. Write another one."];
   if (state === "taken_back" || one.text !== was) return ["outdated", "This has changed since the page showed it."];
   if (text?.trim() === "") return ["invalid", "The message is empty."];
   if (text === undefined && !mayTakeBack) return ["invalid", "The thread begins with this message, so it stays. You can change it."];
