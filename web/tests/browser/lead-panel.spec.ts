@@ -341,7 +341,9 @@ test("the owner chooses another Lead where they write to it, and a line says fro
     await expect.poll(async () => { const was = await box(); await page.waitForTimeout(150); return was === await box(); }).toBe(true);
     const { x, y } = (await list.boundingBox())!;
     expect(y, "the list is above its button").toBeLessThan((await who.boundingBox())!.y);
-    await page.mouse.click(x + 2, y - 6);
+    // There the tabs stand on a phone, and one that is tapped takes the focus itself.
+    const tab = phone() ? (await page.locator("[data-tab]").last().boundingBox())! : undefined;
+    await page.mouse.click(tab ? tab.x + tab.width + 8 : x + 2, y - 6);
   };
   for (const close of [() => page.keyboard.press("Escape"), above]) {
     await who.click();
