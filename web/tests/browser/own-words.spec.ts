@@ -307,3 +307,39 @@ test("only what no worker has stands as on its way, whatever it is", async ({ pa
   await page.goto(`${orchard.url}#/tasks/t-pays?show=log&phase=t-pays-review`);
   await expect(mine(page, "Louder")).toContainText(/The agent got it at/);
 });
+
+test("an older page that comes too late never says that nothing stands before it", async ({ page, orchard }) => {
+  const one = begun(orchard);
+  const [first] = one.talk;
+  const read = (n: number) => ({ ...first!, n, text: `Number ${n}!`, state: "answered" as const, fate: { state: "read" as const, mayChange: false, mayTakeBack: false } });
+  one.talk.splice(0, 1, read(1), { ...first!, n: 2 }, ...Array.from({ length: 99 }, (_, i) => read(i + 3)));
+  let release = () => undefined as void;
+  const late = new Promise<void>((done) => { release = done; });
+  const asked: string[] = [];
+  await page.route(/messages\?before=/, async (route) => {
+    asked.push(new URL(route.request().url()).search);
+    if (asked.length === 1) await late;
+    await route.continue();
+  });
+  await orchard.open("threads/h3");
+  const up = async (sees: () => Promise<void>) => expect(async () => {
+    await page.mouse.move(600, 300);
+    await page.mouse.wheel(0, -20_000);
+    await sees();
+  }).toPass();
+  await up(async () => expect(asked).toEqual(["?before=2"]));
+  // Far from the beginning, so the page does not ask at once for what stands before the new newest ones.
+  await page.mouse.wheel(0, 40_000);
+  await expect(mine(page, "Number 101!")).toBeInViewport();
+  Object.assign(one.talk[1]!, { text: "", state: "answered", fate: { state: "taken_back", mayChange: false, mayTakeBack: false } });
+  one.talk.push(read(102));
+  orchard.mock.changed([], [], [one.id]);
+  await expect(page.getByText("Think long about this")).toHaveCount(0);
+  await expect(mine(page, "Number 102!")).toBeVisible();
+  expect(asked).toHaveLength(1);
+  const came = page.waitForResponse(/before=2$/);
+  release();
+  await came;
+  await up(async () => expect(mine(page, "Number 1!")).toBeVisible({ timeout: 500 }));
+  await expect(page.getByText(/^You took a message back/)).toHaveCount(1);
+});

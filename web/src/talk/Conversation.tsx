@@ -52,22 +52,20 @@ const BY_ITSELF = 5000;
 /** The messages that are here, with a way to older ones. Those stay as they were read. */
 function useHistory(path: Read<Line[]> | undefined, live: Line[]) {
   const host = useHost();
-  const [kept, keep] = useState(live);
-  const [begins, setBegins] = useState(() => atBeginning(live));
+  // Both at once, or an older page that comes too late would still say that nothing stands before it.
+  const [{ kept, begins }, keep] = useState(() => ({ kept: live, begins: atBeginning(live) }));
   const all = useMemo(() => (kept === live ? kept : joinMessages(kept, live)), [kept, live]);
   const newest = useRef(live);
   useEffect(() => {
     const anew = leftWaiting(newest.current, live);
     newest.current = live;
-    if (anew || !overlaps(kept, live)) setBegins(atBeginning(live));
-    keep((before) => (anew ? live : joinMessages(before, live)));
+    keep((before) => (anew || !overlaps(before.kept, live) ? { kept: live, begins: atBeginning(live) } : { ...before, kept: prepend(before.kept, live) }));
   }, [live]);
   const older = async () => {
     const [first] = all;
     const page = path && first && await host.before(path, first.n);
     if (!page) return false;
-    setBegins(atBeginning(page));
-    keep((before) => (before[0]?.n === first.n ? prepend(before, page) : before));
+    keep((before) => (before.kept[0]?.n === first.n ? { kept: prepend(before.kept, page), begins: atBeginning(page) } : before));
     return true;
   };
   // Only the newest messages say how they stand now. What an older one said may be over, so the page claims nothing about it.
