@@ -180,7 +180,10 @@ for (const [where, address, of, says] of [["a row of Home", "home", "#main td:nt
     mock.world.accounts.find(({ id }) => id === "acc-claude")!.signedIn = "somebody-1";
     mock.offers.set("acc-claude", [{ name: "opus", standsFor: "claude-opus-5-6" }]);
     let [arrived, again] = [false, 0];
-    await page.route("**/api/accounts/acc-claude/models", async (route) => { await new Promise((late) => setTimeout(late, 500)); arrived = true; await route.continue(); });
+    let free = () => undefined as void;
+    const late = new Promise<void>((resolve) => { free = resolve; });
+    const asked = page.waitForRequest("**/api/accounts/acc-claude/models");
+    await page.route("**/api/accounts/acc-claude/models", async (route) => { await late; arrived = true; await route.continue(); });
     page.on("request", (one) => void (again += Number(arrived && one.url().endsWith("/api/tasks/t-replay"))));
     await page.addInitScript(({ of, says }) => {
       const shown: string[] = [];
@@ -190,7 +193,15 @@ for (const [where, address, of, says] of [["a row of Home", "home", "#main td:nt
         if (now !== undefined && shown.at(-1) !== now) shown.push(now);
       }).observe(document, { subtree: true, childList: true, characterData: true });
     }, { of, says });
+    // The page gives up waiting by its own clock, which only goes on here. So a busy computer cannot use that time up.
+    const start = new Date();
+    await page.clock.install({ time: start });
+    await page.clock.pauseAt(start);
     await orchard.open(address);
+    await asked;
+    await page.clock.runFor(900);
+    expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toEqual([]);
+    free();
     await expect(page.locator("#main").getByText("Build goes on with Claude Code, Opus 5.6, on your Claude plan")).toBeVisible();
     expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toHaveLength(1);
     expect(again, "what the page waited for is not read again when it is shown").toBe(0);
