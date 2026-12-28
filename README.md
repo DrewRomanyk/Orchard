@@ -1,24 +1,32 @@
 # Orchard
 
-An early local experiment in design-led engineering. One approval should survive retries, client changes and agent handoffs.
+Orchard runs coding agents such as Codex on your own computer and keeps the decisions with you. You approve what is to be done, agents do it in copies of your repository, and nothing reaches your branches or GitHub before you said yes, once or by a rule that you set.
 
-You describe an outcome and approve a design. The coding agents you connect do the work in phases, each in its own copy of your repository. You answer their questions, read the result with its checks, and accept it. Orchard then adds a branch to your repository. It sends that to GitHub as a pull request only when you tap for it, and it never merges.
+**It is young.** One person began it on December 21, 2026, and agents wrote most of the code. It changes every day, there is no release and no installer, and you build it yourself. Use it with repositories that you trust and can restore.
 
-An agent can run on a plan or pay by use. Plans work, and so do Claude Code and Codex on an account that is paid by use, also [through a company gateway](docs/pay-by-use.md). If your own setup sends Claude Code or Codex through a gateway, Orchard says so and starts nothing on the plan.
+## What you see
+
+Home shows what needs you: designs to approve, questions of agents, and results.
+
+![Home, with a list of designs, questions and stopped work of a bookshop](docs/img/home.png)
+
+A task shows how far it is, what the agent says it made, and whether the project's checks passed. Here one failed, so the filled button asks for changes.
+
+![A task whose result waits for a decision](docs/img/result.png)
+
+The same page in a narrow window:
+
+<img src="docs/img/home-narrow.png" width="300" alt="Home in a narrow window, with a question that can be answered in place">
+
+The pictures show Orchard's page with a made-up bookshop. No agent worked for them.
 
 ## Try it
 
-**macOS is what we use.** We tried it on macOS 27 with Apple silicon and Chrome. On Linux its tests pass, and a scripted task went from a fresh Ubuntu 24.04 to an accepted result, but nobody has worked with it there yet. **For Linux, or a machine that you reach by SSH, follow [Start on Linux](docs/start-on-linux.md)**, which comes back here for the build.
-
-You need
-
-- git, which comes with Apple's command line tools: `xcode-select --install`
-- [mise](https://mise.jdx.dev), for example with `brew install mise`. It installs the exact versions of Rust, Node, pnpm and uv from [mise.toml](mise.toml), beside any others you have. Read that file first. Homebrew's mise has to be 2026.12.2 or newer: an older one [cannot check where pnpm comes from](https://github.com/jdx/mise/issues/16409) and refuses to install it.
-- Chrome, or another browser that opens `orchard.localhost` by itself. We did not try Safari.
+You need a Mac or Linux, Chrome, git 2.43 or newer, and [mise](https://mise.jdx.dev), which installs the versions of Rust, Node, pnpm and uv that [mise.toml](mise.toml) names. On a Mac, git comes with `xcode-select --install`. If mise comes from Homebrew, it has to be 2026.12.2 or newer, because an older one [refuses to install pnpm](https://github.com/jdx/mise/issues/16409). **On Linux, or on a machine that you reach by SSH, begin with [Start on Linux](docs/start-on-linux.md).**
 
 ### Build
 
-Get everything and build it, from this folder. The first time downloads packages and takes a while.
+In this folder. The first time it downloads packages and takes a while.
 
 ```sh
 mise install
@@ -27,73 +35,74 @@ mise exec -- pnpm --dir web build
 mise exec -- cargo build --release --locked -p orchard-host
 ```
 
-Then look at the demo. It needs no account and leaves nothing behind:
+Then look at the demo. It needs no account and asks no model:
 
 ```sh
 mise exec -- target/release/orchard serve --demo
 ```
 
-Open the link it prints. The link works once. Two projects of a made-up company fill with work in every state within half a minute, and all of it can be clicked through. Scripts play the agents, and no model is asked. Ctrl-C ends it.
+After about half a minute it prints a link, which works once. Scripts play the agents of a made-up company. Ctrl-C ends it and removes what it made.
+
+All five commands ran on a Mac on December 28, 2026, with the tools and packages already downloaded. The steps below are read from the code and were not tried again that day.
 
 ## Use it on a project of yours
 
-1. **Start it without `--demo`:** `mise exec -- target/release/orchard serve`. Keep this folder, because the program reads its packs and its extension for checks from here. You can move it, but only as a whole. Orchard keeps its data in `~/Library/Application Support/Orchard`, on Linux in `~/.local/share/orchard`, and `--data` picks another folder.
-2. **Look at Agents and plans,** under Settings. Orchard asks each agent tool it finds whether it is signed in. That uses no model. It also shows what is left of the limits of Codex and Antigravity and when it read that, and the same stands beside Start. Claude Code does not say it while no run asks. Codex starts for a moment for each reading and then touches its own caches and logs in `~/.codex`. What you start yourself needs no budget. Only what shall start by itself does.
-3. **Add the project:** its folder, the branch that work starts from, and your check commands. The branch needs at least one commit. Try each command in the project's settings before you rely on it. If the folder belongs to a repository somewhere else, as with `git worktree`, Orchard names that one and asks again.
-4. **Write a task, approve its design and start the first phase.** A new design is a form with hints such as "What may change". Put your own words in their place before you approve it, because the agents work by it. Beside the approval the page names the parts that still have the hints. Nothing starts before you tap, unless you approved beforehand that a phase starts by itself, or allow that to a project's Lead for a question.
-5. **Accept the result.** The branch `orchard/<task>-<phase>` is then in your repository. Nothing else there changes: not your files, your branches or your settings.
+1. Start it without `--demo`, and open the link: `mise exec -- target/release/orchard serve`
+2. Under Settings, look at Agents and plans. It names each agent tool that Orchard found, and whether it is signed in.
+3. Add the project: its folder, the branch that work starts from, and your check commands.
+4. Say what you want. Approve the design, and an agent begins.
+5. Read the result and accept it. Your repository then has a new branch, `orchard/<task>-<phase>`. Your files and other branches stay as they are.
 
-### Like an app
+[Use Orchard](docs/use-it.md) has the details, and what to do if something does not work.
 
-Chrome offers to install the page at the right end of the address bar. Orchard then has an icon and a window of its own, without tabs, and the icon counts what needs you. Orchard itself still has to run. To be rid of the app, choose Uninstall in its window's menu.
+## Agents and plans
 
-Turn on notifications in Settings if you want to hear of new things that need you while you do something else. They come only as long as a window or tab with Orchard is open, signed in and connected. A sign-in lasts 12 hours, or until Orchard starts again. A last notification then asks you to sign in. It also ends when you quit the browser. If the test there does not show up, your computer holds them back: on a Mac, look for Chrome and Orchard under Notifications in System Settings.
-
-It works the same if you reach Orchard [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop). Each port is an app of its own.
-
-A check runs in a fresh copy of the exact commit, without a network and without your files. Everything it needs has to be installed or [prepared](docs/prepare-downloads.md) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
-
-### What to expect from each account
-
-| Account | Who pays | What we know |
+| Tool | Who pays | What we know |
 |---|---|---|
-| Codex | Your ChatGPT plan | Worked in real runs. Commands run in its sandbox, without a network. |
-| Antigravity | Your Google plan | Worked in real runs. Commands can read and write `/tmp`. |
-| Claude Code | Your Claude plan | **Never run through Orchard so far.** Built from its documentation. It starts when you tap, or by itself where you approved exactly that beforehand. |
-| [One that you add](docs/pay-by-use.md) for Claude Code or Codex | By use, at a gateway or at the maker of the tool | Real tools worked against a stand-in gateway on Linux. No real gateway was tried yet. |
+| Codex | Your ChatGPT plan | Did real tasks, also on Orchard itself, on a Mac |
+| Antigravity | Your Google plan | Did real tasks on a Mac |
+| Claude Code | Your Claude plan | **Never run through Orchard so far.** Built from its documentation. |
+| Claude Code or Codex | By use, at their maker or [a gateway](docs/pay-by-use.md) | The real tools worked against a stand-in on Linux. No real gateway was tried. |
+| An agent in [T3 Code](runners/t3-code/README.md) | What you set up there | A plugin. Codex did real tasks through it. **It has no sandbox.** |
 
-Every tool sends what it reads to its provider, and runs with your own sign-in, or with a token of the account that you added. The [runner's notes](crates/runner/README.md#what-each-tools-sandbox-stops) say what each sandbox stops and which of that we tested. Use projects whose code you trust.
+Orchard starts the tool that you installed, with your own sign-in, and never copies the sign-in. **Whether your plan or your company allows that is for you to find out.** [What we read in the makers' terms](docs/decisions/003-dispatch.md#what-the-providers-say) has links and a date. It is no legal advice.
 
-### Not built yet
+## What works, and what does not
 
-- Windows, and use from a phone. Another computer reaches Orchard only [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop).
-- An installer, and updates by itself. A newer Orchard brings older data up to date when it starts, but an older one refuses newer data. [The way back](docs/start-on-linux.md#go-back-to-the-older-orchard) is the same on a Mac and on Linux.
-- Comments and checks from GitHub, and deploys. Sending an accepted result there as a pull request [works](docs/decisions/014-publishing.md). Orchard opened some of its own that way.
-- More than one person. Counting what an account costs that is paid by use
-- Starting a next worker by itself after a usage limit or a crash
+| Works | Not yet |
+|---|---|
+| A task from the design to an accepted branch, with checks, questions, and reviews by a second agent | Windows, and use from a phone. Another computer reaches Orchard only [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop). |
+| [Opening a pull request](docs/decisions/014-publishing.md) with a tap, and [following it](kinds/pull-request/README.md) and its deployment | An installer, releases, and updates by itself |
+| Work that goes on after Orchard was killed, and [the way back](docs/start-on-linux.md#go-back-to-the-older-orchard) to an older version | More than one person |
+| [A schedule](docs/decisions/020-rollout.md) for a feature flag, so far only with flags and numbers in files | Counting what an account costs that is paid by use |
+| [Your own workflows, types of artifacts and plugins](docs/use-it.md#add-your-own) | Proof with a real Jira or Slack. Both were only tried against stand-ins. |
 
-## Work on Orchard
+On Linux the tests pass, and a script went from a new Ubuntu to an accepted result. Nobody has worked with it there yet.
 
-```sh
-mise exec -- ./scripts/check
-```
+## What it reads, sends and starts
 
-With `--changed` it runs only what your change needs. [When to run what](docs/first-tasks/README.md#when-to-run-what) says when that is enough. Without it, this runs the locked contract tests, the skill package check, Rust formatting, lint and tests, and the page's types, unit tests and build. It uses temporary folders, no account and no network once the packages are there. Some tests start sandboxes, so it does not run inside another one. The whole of it ran on macOS and on Linux. The [journey index](journeys/README.md) lists individual commands, and [first tasks](docs/first-tasks/README.md) has the checks for building Orchard in Orchard.
+- **Reads:** the files and history of the projects that you add, and never runs their hooks. It asks git for your name and mail address, which then stand in the commit of a pull request. It asks your agent tools whether you are signed in, which model they offer and what is left of your limits.
+- **Writes:** its own data in `~/Library/Application Support/Orchard`, on Linux in `~/.local/share/orchard`, and a branch in your repository for each result that you accept. Agent tools also write into their own folders, such as `~/.codex`.
+- **Sends:** Orchard has no telemetry and looks for no updates. **But each agent sends what it reads, such as your code, to its maker.** If you connect a project to GitHub, Orchard asks there about once a minute with the sign-in of `gh`. Each artifact type that you allow also asks its own service while you follow something there, and those for pull requests and for deployments get your GitHub token. A pull request, a comment or a merge leaves only after your tap, or by a rule that you made for it.
+- **Starts:** the agent tools, `git`, `gh`, your project's checks, and programs of artifact types and plugins that you agreed to. While it runs, its page answers only on your own computer, and only after you signed in with a link from the terminal.
 
-[Language servers](docs/language-servers.md) help an agent find its way in the code. They are optional.
+## What the rooms protect against
 
-See the [glossary](docs/glossary.md) for how work, people and execution fit together.
+Agents and checks run programs, so most of them get a closed room. The table says which do not. **None of this makes code safe that you do not trust.**
 
-## Current scope
+| | Kept out | Not kept out |
+|---|---|---|
+| **A check** of your project, in Orchard's own sandbox (`sandbox-exec` on a Mac, bubblewrap on Linux). Without a sandbox no check runs. | Your home folder and sign-ins, the network, other programs, and what an earlier check left | The package caches that your projects share. On a Mac also most files outside of home folders, such as in `/opt`, and a program that hides from Orchard can outlive its check. If you allow a check this computer's own network, on a Mac it reaches every program that listens there, and other computers may reach the check. |
+| **The commands of an agent**, in the sandbox of its own tool | With Codex and Antigravity we tried this on a Mac: writing outside the worker's folder, reading your home folder and sign-ins, and the network | The package caches that your projects share, so code of your private packages in there can go to the agent's maker. Antigravity's commands can use `/tmp`. For Claude Code we only read what its sandbox does, and Anthropic itself says that it "isn't a security boundary". |
+| **An agent in T3 Code**, and its commands | Nothing. It has no sandbox and asks for nothing. | It can use your files, your sign-ins and the network. |
+| **The agent tool itself** | Nothing. It runs as you, with your sign-in. | It can reach what you can reach. On an account that is paid by use, Linux holds its network to the one gateway, but it can still send through programs such as Docker. A Mac does not hold it. |
+| **Plugins and artifact types** | Nothing. You agree to their files before they run. | They run as you. |
 
-- The [Host](crates/host/src/lib.rs) joins the store, git, agent processes, checks, packs and the web client. All [seven steps](journeys/seven-steps.rs) work with stand-in agents. Codex and Antigravity did real tasks, on Orchard itself too. [Where Orchard stands](docs/handoff.md) says what is proven.
-- The [store](crates/store/src/lib.rs) keeps one worker per phase, ordered saves, actions that are never sent twice, and words of others held until you send them.
-- The [core](crates/core/src/lib.rs) decides which account may start work and why. It can also order stacked pull requests, which the program does not use yet.
-- [Fourteen engineering skills](packs/engineering/skills), [tried with Codex](packs/engineering/trial.md). Build a local ZIP with `mise exec -- uv run --no-project scripts/pack-engineering.py`. No automatic install.
-- [Packs](contracts/pack/README.md) that hand out skills and workflows, and [extensions](contracts/extension/README.md) that report what they see. The [engineering](packs/engineering/pack.json) and [Orchard](packs/orchard/pack.json) packs and [two extensions](extensions/README.md) are for building Orchard itself. The Host hands their skills to workers and runs a project's checks through `run-checks`.
-- [Kinds of artifacts](kinds/README.md) follow something outside, such as a pull request or a feature flag. They show it beside a task, bring its news to the agent, and act there once you allow it. Anybody can [write one](contracts/artifact/README.md) without a change in Orchard.
-- A [bundle](contracts/bundle/README.md) attaches private packs from outside this repository. A [table](contracts/bundle/needs.md) compares what is there with your needs.
-- [Plugins that start agents](contracts/runner/README.md) can be attached with `orchard serve --runner <folder>`, and you confirm each of their accounts once. Each start through one needs your own tap. The first is [for T3 Code](runners/t3-code/README.md).
-- [Contributor guide](AGENTS.md) and five design decisions covering [boundaries](docs/decisions/001-boundaries.md), [task context](docs/decisions/002-artifacts.md), [execution](docs/decisions/003-dispatch.md), [access to the Host](docs/decisions/004-host-access.md) and [the order of things](docs/decisions/005-join.md).
+The [runner's notes](crates/runner/README.md#what-each-tools-sandbox-stops) say what was tested, with which version, and what stays open. Found a hole? [Report it privately](SECURITY.md).
 
-Hosted storage is planned. The store assumes a trusted caller, which is the Host. It does not authenticate users.
+## More
+
+- You are welcome to read, use and fork Orchard. Issues and pull requests are [closed for now](CONTRIBUTING.md).
+- [Working on the code](CONTRIBUTING.md): the checks and how the code is laid out
+- [Glossary](docs/glossary.md), [decisions with their reasons](docs/decisions), and [where the work stands](docs/handoff.md)
+- Licence: [Apache-2.0](LICENSE). [NOTICE](NOTICE) names the code and the signs that were copied from others. The signs of Claude and OpenAI are their trademarks.

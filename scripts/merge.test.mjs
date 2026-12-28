@@ -37,6 +37,11 @@ function gitHub(path) {
     answer(now.issues.at(-1));
   } else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => one.sha === sha) });
   else if (group === "api" && what.includes("/statuses/")) now.statuses.unshift({ sha, created_at: new Date().toISOString(), ...fields });
+  else if (group === "api" && now.isSilent?.some(one => what.includes(one))) process.exit(1);
+  else if (group === "api" && what.includes("/pulls/")) {
+    const one = now.pulls.find(one => what.endsWith(`/pulls/${one.number}`)), here = { id: 7, full_name: "somebody/some" };
+    answer({ state: one.state === "OPEN" ? "open" : "closed", user: { login: "somebody" }, ...one.asked, head: { sha: one.headRefOid, repo: here, ...one.asked?.head }, base: { repo: here, ...one.asked?.base } });
+  } else if (what.includes("/collaborators/")) answer({ permission: now.may[/collaborators\/(.+)\/permission$/.exec(what)[1]] ?? "none" });
   else if (group === "api") answer(now.statuses.filter(one => one.sha === sha));
   else if (what === "list") answer(now.pulls.filter(one => one.state === "OPEN" && (!args.includes("--base") || one.baseRefName === value("--base"))));
   else if (what === "view") answer(now.pulls.find(one => one.number === Number(args[2])));
@@ -99,7 +104,7 @@ beforeEach(() => {
   git("commit", "--quiet", "-m", "Begin");
   git("push", "--quiet", "origin", "trunk");
   git("fetch", "--quiet", "origin");
-  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], checks: [], issues: [], said: [] }));
+  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], checks: [], issues: [], said: [], may: { somebody: "write" } }));
   program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(join(root, "hub.json"))});\n`);
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -453,6 +458,61 @@ test("the Mac's part runs on exactly the last commit, and only a whole pass is o
   works("mac", "trunk");
   assert.match(ofMac(now)[0], /^success /);
   assert.match(run("mac", "x").error, /^Name the number/);
+});
+
+test("nobody's code runs or merges here who may not write here, and nothing of it is fetched", () => {
+  const head = pull(), before = hub(), fetched = join(repo, ".git/FETCH_HEAD"), OTHER = /^#1 comes from .+, so its code neither runs nor merges here\. /, WHO = /^#1 was opened by .+, and GitHub does not say that they may write here, so its code neither runs nor merges here\.$/m;
+  macSays(MACS());
+  const asked = (how, more = {}) => now => Object.assign(now, more, { pulls: [{ ...now.pulls[0], asked: how }] });
+  for (const [how, why] of [
+    [asked({ head: { repo: { id: 8, full_name: "stranger/some" } } }), /^#1 comes from stranger\/some, /],
+    // Somebody deleted it, or it has the same name.
+    [asked({ head: { repo: null } }), /^#1 comes from a repository that GitHub does not name, /],
+    [asked({ head: { repo: { id: 8, full_name: "somebody/some" } } }), OTHER],
+    [asked({ head: { repo: {} }, base: { repo: {} } }), OTHER],
+    [asked({ base: { repo: null } }), OTHER],
+    [asked({ user: { login: "stranger" } }), WHO],
+    [asked({ user: { login: "reader" } }, { may: { reader: "read" } }), WHO],
+    [asked({ user: null }), /^#1 was opened by somebody whom GitHub does not name, /],
+    [now => now.isSilent = ["/collaborators/"], WHO],
+    [now => now.isSilent = ["/pulls/"], /^#1 is not known: GitHub does not say what it is\.$/m],
+    [asked({ state: null }), /^#1 is not known: /],
+    [asked({ head: { sha: null } }), /^GitHub does not say which commit #1 is at\.$/m],
+  ]) {
+    change(how);
+    for (const what of ["mac", "merge"]) {
+      rmSync(fetched, { force: true });
+      refuses(why, what, "1");
+      assert(!existsSync(fetched), `${what} fetched it all the same`);
+    }
+    write(join(root, "hub.json"), JSON.stringify(before));
+  }
+  edit(one => one.state = "MERGED");
+  assert.match(run("mac", "1").error, /^#1 is not open\.$/m);
+  assert.deepEqual([ofMac(head), existsSync(join(root, "asked"))], [[], false], "nothing ran, and nothing says so");
+  // Whoever may do more than write may do this too.
+  edit(one => one.state = "OPEN");
+  change(now => now.may.somebody = "admin");
+  works("mac", "1");
+  works("merge", "1");
+});
+
+test("the commit that runs or merges is the one that GitHub named with its origin", () => {
+  const head = pull(), other = git("rev-parse", "origin/trunk");
+  macSays(MACS());
+  edit(one => one.asked = { head: { sha: other } });
+  refuses(/^part has moved on from /);
+  works("mac", "1");
+  assert.deepEqual([ofMac(head).length, ofMac(other).length], [0, 2]);
+});
+
+test("a check gets nothing with which it could be somebody at GitHub", () => {
+  pull();
+  macSays(MACS(), `echo "GH[$GH_TOKEN$GITHUB_TOKEN$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN] $KEPT" > "${root}/env"`);
+  const tokens = Object.fromEntries(["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"].map(name => [name, "secret"]));
+  const { status, stderr } = spawnSync(process.execPath, [...AS_A_MAC, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: { ...env(), ...tokens, KEPT: "kept" }, encoding: "utf8" });
+  assert.equal(status, 0, stderr);
+  assert.equal(readFileSync(join(root, "env"), "utf8"), "GH[] kept\n");
 });
 
 test("a Mac's part that somebody stops has no result", async () => {
