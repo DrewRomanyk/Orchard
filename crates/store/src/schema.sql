@@ -272,7 +272,8 @@ CREATE TABLE IF NOT EXISTS publications (
 
 -- A phase has one worker. A fenced worker keeps its place until someone replaces it. `automatic`
 -- means that Orchard started it by itself, without a tap of the owner. Nobody reads `reviewed_by` any
--- more, and only older data has it.
+-- more, and only older data has it. `undone_after` is NULL until earlier work is opened again. Then it is
+-- the newest worker of the phase at that moment, and what comes after that one has nothing to do with this.
 CREATE TABLE IF NOT EXISTS workers (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
@@ -282,6 +283,7 @@ CREATE TABLE IF NOT EXISTS workers (
     own_logins INTEGER NOT NULL CHECK (own_logins IN (0, 1)),
     stopped INTEGER NOT NULL DEFAULT 0 CHECK (stopped IN (0, 1)),
     reviewed_by TEXT,
+    undone_after INTEGER CHECK (undone_after >= generation),
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id),
     CHECK (stopped = 0 OR state <> 'active'),
@@ -289,6 +291,13 @@ CREATE TABLE IF NOT EXISTS workers (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_worker ON workers (space, phase) WHERE state <> 'replaced';
+
+-- For every way in which earlier work is opened again. `redo_after` only knows the last time.
+CREATE TRIGGER IF NOT EXISTS workers_undone AFTER UPDATE OF redo_after ON phases BEGIN
+    UPDATE workers SET undone_after = new.redo_after
+    WHERE space = new.space AND phase = new.id AND generation <= new.redo_after
+        AND undone_after IS NULL;
+END;
 
 -- `files` names a frozen copy of the workspace, such as a commit. `handled` is a sorted list of
 -- delivery IDs, kept so that a repeated save can be recognized.

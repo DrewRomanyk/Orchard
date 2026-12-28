@@ -4779,10 +4779,12 @@ export type Trial = {
 export type Tries = {
   /** Oldest first, also those under an earlier approval. */
   all: Array<Try>,
+  /** `Try.generation` of the one that the newest run belongs to. Absent if that belongs to none. */
+  now?: number,
   next?: NextTry,
 };
 
-/** It ends with the next result. */
+/** It ends with the next result, or when the owner opens earlier work again. */
 export type Try = {
   /** Which one of how many. All phases of one approval share them. */
   n: number,

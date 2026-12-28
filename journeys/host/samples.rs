@@ -346,6 +346,7 @@ pub fn full_phase() -> Phase {
                 to: Some(s("c2")),
                 summary: Some(s("Repaired it.")),
             }],
+            now: Some(2),
             next: Some(NextTry {
                 is: TryStep::Owner,
                 says: s("Unit failed, and all 3 tries are used up."),

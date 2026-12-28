@@ -1139,10 +1139,12 @@ sent! {
         /// Oldest first, also those under an earlier approval.
         all: Vec<Try>,
         ;
+        /// `Try.generation` of the one that the newest run belongs to. Absent if that belongs to none.
+        now: i64,
         next: NextTry,
     }
 
-    /// It ends with the next result.
+    /// It ends with the next result, or when the owner opens earlier work again.
     struct Try {
         /// Which one of how many. All phases of one approval share them.
         n: i64,

@@ -193,7 +193,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 63;
+pub const VERSION: i64 = 64;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -478,6 +478,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         // It allowed no later one beside one that was opened.
         tx.execute("DROP INDEX IF EXISTS sent_once").await?;
     }
+    let mut never_said_where_undone = false;
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
     for (table, column, is) in [
@@ -676,6 +677,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
         ),
         ("tasks", "number", "INTEGER"),
+        (
+            "workers",
+            "undone_after",
+            "INTEGER CHECK (undone_after >= generation)",
+        ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
@@ -692,6 +698,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 )
                 .await?;
             }
+            never_said_where_undone |= (table, column) == ("workers", "undone_after");
             if (table, column) == ("threads_away", "until") {
                 // A run that began after that can have failed without a word, and nobody would see it.
                 tx.execute(
@@ -746,6 +753,14 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
     identities::fill(&mut tx).await?;
+    if never_said_where_undone {
+        // Of several times only the last one is known. The oldest data had no phases before the schema.
+        tx.execute(
+            "UPDATE workers SET undone_after=p.redo_after FROM phases p
+            WHERE p.space=workers.space AND p.id=workers.phase AND p.redo_after>=workers.generation",
+        )
+        .await?;
+    }
     let number = format!("PRAGMA user_version = {VERSION}");
     tx.execute(&*number).await?;
     rebuild::step("upgraded");
