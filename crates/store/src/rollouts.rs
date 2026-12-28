@@ -80,7 +80,11 @@ impl FlagBefore {
     /// Where the flag is for the next right, if it has this share now.
     pub fn begins(&self, share: f64, now: i64) -> At {
         let at = self.at.map(|at| at.approved_again(now));
-        at.unwrap_or_else(|| At::given(share, now))
+        at.unwrap_or_else(|| At {
+            // It is being turned off right now, and only the owner lets it go up after that.
+            off: self.tried.is_some_and(|tried| tried.to <= 0.0),
+            ..At::given(share, now)
+        })
     }
 }
 
@@ -519,12 +523,20 @@ async fn flags_before(
             Ended::Did | Ended::Unsure => true,
         });
         let is_paused = row.try_get::<Option<i64>, _>("paused")?.is_some();
+        let mut at = at_of(&row)?;
+        let nobody_had_it = at.share <= 0.0
+            && last.is_none()
+            && row.try_get::<Option<f64>, _>("seen")? == Some(0.0);
+        if ended.is_some() && nobody_had_it {
+            // Then what was measured since says nothing about whoever has it now.
+            at.read_to = i64::MAX;
+        }
         all.push(FlagBefore {
             flag: row.try_get("artifact")?,
             shown: json(&(&id, &ended, on_screen(&row)?, is_lost)),
             paused: !is_over && is_paused,
             off_by_owner: !is_over && row.try_get("off_by_owner")?,
-            at: (!is_over).then_some(at_of(&row)?),
+            at: (!is_over).then_some(at),
             tried,
             rollout: id,
         });
