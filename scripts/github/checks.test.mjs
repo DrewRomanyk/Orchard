@@ -207,6 +207,7 @@ test("next gets the whole and a pull request the quick check, with all of an are
   for (const name of ["web/new", "train/$(id)", "train/one --whole", "train/--whole", "a\ntrain/one"]) {
     assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "the quick check", flags: ["--quick", ORIGINS, "--browser"] });
   }
+  for (const [ref, is] of [["next", "origin/next"], ["main", "origin/main"], ["--whole", ORIGINS], [undefined, ORIGINS]]) assert.equal(choose({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, base: { ref } } }).flags[1], is);
 });
 
 test("only trunk.mjs says what every change merges into, and the workflow begins for that one", () => {

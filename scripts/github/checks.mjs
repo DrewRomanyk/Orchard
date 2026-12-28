@@ -21,12 +21,14 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const MOST_BUILT = 20;
 const FULL = 73;
 
+/** With what a change is compared: the branch that it goes into, which can be another than the scripts of the change itself mean. The workflow starts for no other than these two. */
+const basisOf = event => ["next", "main"].includes(event.pull_request?.base?.ref) ? `origin/${event.pull_request.base.ref}` : ORIGINS;
 /** What runs for a push of `next` and for a pull request, which gets the quick check. A name of a branch is only ever one argument of a program, and of the text only the known words of strict.mjs go into one. */
 export function choose(event) {
-  const branch = event.pull_request?.head.ref ?? TRUNK;
+  const branch = event.pull_request?.head.ref ?? TRUNK, base = basisOf(event);
   if (!event.pull_request) return { branch, runs: "the whole", flags: ["--browser"], leaves: true };
   const strict = saidStrict(event.pull_request.body);
-  return { branch, runs: QUICK, flags: ["--quick", ORIGINS, "--browser", ...(strict.length > 0 ? ["--strict", strict.join(",")] : [])] };
+  return { branch, runs: QUICK, flags: ["--quick", base, "--browser", ...(strict.length > 0 ? ["--strict", strict.join(",")] : [])] };
 }
 
 const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}…`;
@@ -70,7 +72,7 @@ const outcome = () => join(process.env.RUNNER_TEMP, "outcome.json");
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 
 async function run() {
-  const chosen = choose(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")));
+  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")), chosen = choose(event);
   const { branch, runs, flags, leaves } = chosen, { SHA: commit } = process.env, target = join(root, "target");
   if (git("rev-parse", "HEAD") !== commit) throw new Error("This copy is not at the commit to check.");
   if (existsSync(target) && Number(execFileSync("du", ["-s", "--block-size=1G", target], { encoding: "utf8" }).split("\t")[0]) > MOST_BUILT) rmSync(target, { recursive: true });
@@ -103,7 +105,7 @@ async function run() {
   }, 5000);
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
   clearInterval(tells);
-  if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", ORIGINS, "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
+  if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", basisOf(event), "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
     again: leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")).again.filter(one => one.is === "held") : [] }));
   // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because
   // a file can have a second name elsewhere. before-job.sh takes what still stays.
@@ -129,7 +131,7 @@ function say() {
   // merge.mjs reads that, once somebody who may open an issue asks it to.
   if (again.length > 0) execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
     "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });
-  const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left ${TRUNK} at ${base.slice(0, 7)}` : ""}.`, "", cut(text, 30_000), ...late()].join("\n").replaceAll(homedir(), "~").trimEnd();
+  const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left its base at ${base.slice(0, 7)}` : ""}.`, "", cut(text, 30_000), ...late()].join("\n").replaceAll(homedir(), "~").trimEnd();
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
   const word = crypto.randomUUID();
   console.log(`::stop-commands::${word}\n${clean}\n::${word}::`);
