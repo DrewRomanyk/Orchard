@@ -266,8 +266,8 @@ pub(super) fn refused(why: No) -> Refusal {
         No::Schedule(why) => return Refusal::new(Problem::Invalid, why),
         No::FlagIsOpen(title) => {
             let words = format!(
-                "Orchard still watches the flag “{title}”, and somebody has it. Turn it off or leave it \
-                 first, on the page of its task."
+                "Orchard still watches the flag “{title}”, and somebody can have it. Turn it off or \
+                 move it yourself first, on the page of its task."
             );
             return Refusal::new(Problem::Blocked, words);
         }

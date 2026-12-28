@@ -511,8 +511,8 @@ async fn flags_before(
         let id: String = row.try_get("id")?;
         let ended: Option<String> = row.try_get("ended")?;
         let last = last_move(tx, space, &id).await?.map(|(_, tried)| tried);
-        // A step whose answer is lost keeps its number.
-        let is_lost = last.is_some_and(|tried| tried.ended == Ended::Unsure);
+        // A move keeps its number while its program ends or its answer gets lost.
+        let stands = last.map(|tried| tried.ended as u8);
         // Every other end says nothing about what held the flag: an approval without a yes for it, a task
         // that was dropped and taken up again, or an older Orchard.
         let is_over = matches!(ended.as_deref(), Some("left" | "done"));
@@ -533,7 +533,7 @@ async fn flags_before(
         }
         all.push(FlagBefore {
             flag: row.try_get("artifact")?,
-            shown: json(&(&id, &ended, on_screen(&row)?, is_lost)),
+            shown: json(&(&id, &ended, on_screen(&row)?, stands)),
             paused: !is_over && is_paused,
             off_by_owner: !is_over && row.try_get("off_by_owner")?,
             at: (!is_over).then_some(at),
@@ -757,8 +757,9 @@ impl RolloutsOf<'_> {
     }
 }
 
-/// Whether somebody can have the flag of `r`. A move upwards that nobody saw yet can have happened.
-const CAN_BE_OPEN: &str = "(r.share>0 OR EXISTS (SELECT 1 FROM rollout_moves m
+/// Whether somebody can have the flag of `r`, whoever opened it. A move upwards that nobody saw yet can have
+/// happened, and what nobody can read can be open.
+const CAN_BE_OPEN: &str = "(r.share>0 OR coalesce(r.seen,100)>0 OR EXISTS (SELECT 1 FROM rollout_moves m
     JOIN artifact_actions x ON x.space=m.space AND x.id=m.action
     WHERE m.space=r.space AND m.rollout=r.id AND m.closed=0 AND m.becomes>0 AND x.state<>'refused'))";
 
