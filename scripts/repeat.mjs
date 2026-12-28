@@ -97,8 +97,14 @@ const FOR_TESTS = new RegExp(String.raw`^#\[${OF_TESTS}\]$`);
 const TEST_MODULE = new RegExp(String.raw`^#\[${OF_TESTS}\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?mod \w+ \{`, "m");
 
 const NAMED = { rs: /^(\s*)(?:pub(?:\([^)]*\))? )?(?:(?:const )?(?:async )?fn|const|static) (\w+)/, ts: /^()(?:export )?(?:(?:async )?function\*?|const|let) (\w+)/ };
-/** The names of a declaration that has more of them than its first. */
-const MORE = /,\s*([\w$]+)\s*(?::[^=;]+)?=(?![=>])/g, WITHOUT_VALUE = /^(?:export )?let ([\w$]+(?:, [\w$]+)+)[;:]/;
+/** Whether a declaration of the page has more than its first name: a comma that stands in no text and no bracket. */
+function hasMore(file, said) {
+  let code = said;
+  for (const [from, to] of [...textsIn(file, said)].reverse()) code = code.slice(0, from) + code.slice(to);
+  code = code.replace(CODE, found => found.length > 1 ? " " : found);
+  for (let before; before !== code;) [before, code] = [code, code.replace(/\([^()]*\)|\[[^[\]]*\]|\{[^{}]*\}|(?<=\w)<[^<>]*>/g, " ")];
+  return code.includes(",");
+}
 
 /** The lines around this one that open a block it stands in, such as a loop or a group of tests. */
 function above(lines, at) {
@@ -111,15 +117,14 @@ function above(lines, at) {
   return found;
 }
 
-/** The functions and values of a file that its tests can name. What stands in a type or a block of Rust is none, because it can be used without its name. */
-function namesIn(file, lines) {
+/** The functions and values of a file that its tests can name. One with a second name is none, because each of them would need the rest. What stands in a type or a block of Rust is none, because it can be used without its name. */
+function namesIn(file, lines, written) {
   const isRust = file.endsWith(".rs"), found = [];
   lines.forEach((line, at) => {
     const [, , name] = NAMED[isRust ? "rs" : "ts"].exec(line) ?? [];
     if (name === undefined || above(lines, at).some(up => !/^\s*(pub(\([^)]*\))? )?mod \w+ \{$/.test(lines[up]))) return;
-    const to = endOf(lines, at), all = lines.slice(at, to + 1).join("\n");
-    const more = isRust ? [] : [...[...all.matchAll(MORE)].map(([, one]) => one), ...WITHOUT_VALUE.exec(line)?.[1].split(", ") ?? []];
-    for (const one of new Set([name, ...more])) found.push({ from: at, to, name: one });
+    const to = endOf(lines, at);
+    if (isRust || !hasMore(file, written.slice(at, to + 1).join("\n"))) found.push({ from: at, to, name });
   });
   return found;
 }
@@ -144,7 +149,7 @@ function quietIn(file, lines) {
  */
 function bodiesIn(file, text, from) {
   const lines = linesOf(file, text), written = text.split("\n"), quiet = quietIn(file, lines), start = from(text), covered = new Set();
-  const tests = testsIn(file, text), named = namesIn(file, lines).filter(one => (one.from >= start || FOR_TESTS.test(lines[one.from - 1])) && !tests.some(test => test.from <= one.from && one.from <= test.to));
+  const tests = testsIn(file, text), named = namesIn(file, lines, written).filter(one => (one.from >= start || FOR_TESTS.test(lines[one.from - 1])) && !tests.some(test => test.from <= one.from && one.from <= test.to));
   const cover = (from, to) => { for (let at = from; at <= to; at++) covered.add(at); };
   // How deep a line stands counts too, from the first one on, because it is what a program of Python does. In a text all does.
   const said = (from, to) => written.slice(from, to + 1).flatMap((line, at) => lines[from + at] === DEEP ? [line] : line.trim() === "" ? [] : [`${indentOf(line) - indentOf(written[from])} ${line.trimStart()}`]).join("\n");

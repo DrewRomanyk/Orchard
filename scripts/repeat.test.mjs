@@ -197,16 +197,26 @@ test("a text belongs to its test to the last quote, whatever stands in it", () =
   assert.deepEqual(changed(rust(program).replace("    run(\"}\n\");\n\n", "    run(\"}\n\");\n"), page(program).replace("  run();\n\n", "  run();\n")), [[], []], "a blank line of the code");
 });
 
-test("a value counts for the tests that name it, wherever it stands and also as the second of its line", () => {
-  const page = (life, second = 1) => `test("one", () => run(1));\nconst LIFE = ${life};\n\ntest("two", async () => {\n  wait(LIFE);\n});\n\nconst A = 1, B: number = ${second};\nlet c, d;\n\ntest("three", async () => {\n  run(\`\n\`);\n});\n\ntest("four", async () => {\n  wait(B, d);\n});\n`;
+test("a value counts for the tests that name it wherever it stands, and one with a second name for all of them", () => {
+  const page = (life, more = "") => `test("one", () => run(1));\nconst LIFE = ${life};\n\ntest("two", async () => {\n  wait(LIFE);\n});\n\nconst A = ["1", 2];\n${more}\ntest("three", async () => {\n  run(\`\n\`);\n});\n\ntest("four", async () => {\n  wait(A);\n});\n`;
   commit(SPEC, page(5));
   const changed = (text) => {
     write(SPEC, text);
-    return changedPageTests(root, [head()], SPEC).map(one => /"(\w+)"/.exec(text.split("\n")[one.split(":")[1] - 1])[1]);
+    return changedPageTests(root, [head()], SPEC).map(one => /"(\w+)"/.exec(text.split("\n")[one.split(":")[1] - 1])?.[1] ?? "all");
   };
   assert.deepEqual(changed(page(1)), ["two"]);
-  assert.deepEqual(changed(page(5, 2)), ["four"]);
-  assert.deepEqual(changed(page(5).replace("let c, d;", "let c, d: number;")), ["four"]);
+  assert.deepEqual(changed(page(5).replace('"1", 2', '"1", 3')), ["four"]);
+  for (const more of ["B = 5", "B: () => number = () => 5", "B: { a: number; b: number } = { a: 1, b: 5 }", "{ B } = make(5)", "[B] = make(5)", "B: 5"]) {
+    for (const first of ["A = 1", "A = `\none, two\n`", "A = [1, 2]", "A = {\n  a: 1,\n}"]) {
+      const declared = `const Z${first}, ${more};\n`;
+      commit(SPEC, page(5, declared));
+      assert.deepEqual(changed(page(5, declared.replace("5", "1"))), ["all"], declared);
+    }
+  }
+  for (const alone of ["const B = 5; // one, two\n", "const B = f('a, b', /a, [,]/, 5);\n", "const B: Map<string, number> = new Map([[1, 5]]);\n", "function B(a, b) {\n  return 5;\n}\n"]) {
+    commit(SPEC, page(5, alone));
+    assert.deepEqual(changed(page(5, alone.replace("5", "1"))), [], `${alone} no test names it`);
+  }
 });
 
 test("what helps the tests of a library counts, however their module is marked, and also without one", () => {
