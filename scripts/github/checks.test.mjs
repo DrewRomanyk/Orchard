@@ -80,6 +80,8 @@ test("a quick check that repeated only some of its new tests does not say that i
   assert.equal(beside.title, some.title.replace("12345 tests, 123", "5 tests, 0"));
   assert(!beside.text.includes(large) && !beside.text.includes("1 of 1"), beside.text);
   assert.equal(of(1, "Repeated: 1 of 1 new and changed tests", printed).title.startsWith("Too large"), false);
+  const crashed = judge({ code: 1, runs: "the quick check", log: `\n${large}\nTypeError: x\n` });
+  assert.deepEqual([crashed.state, crashed.title], ["failure", "Failed with 1 before any step did"], "nobody checked it");
   assert.match(of(1, large, many, BAD).title, /^Failed: Rust: the tests$/, "what is wrong counts more");
 });
 
