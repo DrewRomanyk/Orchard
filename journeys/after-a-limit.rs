@@ -91,7 +91,10 @@ fn choose(orchard: &Orchard, step: &str, onto: &str, asks: Option<&str>) -> Valu
 
 /// So much time went by.
 fn two_hours_later(place: &Place) {
-    place.sql("UPDATE runs SET limited_until=limited_until-7200 WHERE limited_until IS NOT NULL");
+    place.sql(
+        "UPDATE runs SET limited_until=iif(limited_until>0, limited_until-7200, limited_until),
+        ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours') WHERE limited_until IS NOT NULL",
+    );
 }
 
 fn row(orchard: &Orchard, task: &str) -> Value {
@@ -128,12 +131,38 @@ fn without_a_choice_the_owner_is_asked() {
         true,
         "no failure"
     );
-    assert_eq!(row(&orchard, &task)["section"], "needs_you");
+    // Nobody asks before the reset, but the page says when somebody will.
+    let waits = row(&orchard, &task);
+    assert_eq!(waits["section"], "waiting", "{waits}");
+    let says = "The limit of Stand-in is reached. It asks you once that resets.";
+    assert_eq!(waits["detail"], says);
+    assert!(implement(&orchard, &task)["asksAt"].is_string());
     two_hours_later(&place);
     stays_with(&orchard, &project, &task, 1);
+    assert_eq!(row(&orchard, &task)["section"], "needs_you");
+    assert_eq!(implement(&orchard, &task).get("asksAt"), None);
     // What they choose now is for the next time.
     choose(&orchard, "reset", STAND_IN, None);
     stays_with(&orchard, &project, &task, 1);
+    orchard.stop();
+}
+
+/// Nothing changes at the moment of the reset, and an open page still has to hear that somebody is asked.
+#[test]
+fn an_open_page_hears_when_it_is_asked() {
+    let (place, orchard, project) = world();
+    place.script("implement", "limit 4\n");
+    let task = limited(&orchard, &project, "Alarms");
+    assert_eq!(row(&orchard, &task)["section"], "waiting");
+    let events = orchard.events();
+    orchard.until(&task, "Implement", |phase| phase.get("asksAt").is_none());
+    assert_eq!(row(&orchard, &task)["section"], "needs_you");
+    let named = format!("\"{task}\"");
+    // Orchard looks at every change, and otherwise once a minute.
+    new_task(&orchard, &project, "Wakes it");
+    let hears = |line: String| line.contains(&named);
+    let mut lines = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(20)).ok());
+    assert!(lines.any(hears), "nobody said that {task} changed");
     orchard.stop();
 }
 
@@ -147,10 +176,8 @@ fn the_same_agent_goes_on_once_after_the_reset_also_with_another_host() {
         assert_eq!(next["next"], "goes_on", "{next}");
         assert_eq!(next["accountId"], STAND_IN);
         let until = account(&orchard, STAND_IN)["limit"]["until"].clone();
-        assert!(
-            text(&next["at"])[..16] <= text(&until)[..16],
-            "{next} {until}"
-        );
+        // The tool can have rounded it down.
+        assert!(text(&next["at"]) > text(&until), "{next} {until}");
         let row = row(&orchard, task);
         assert_eq!(
             row["section"], "waiting",
@@ -239,6 +266,46 @@ fn ask_me_instead_holds_for_this_run() {
     orchard.stop();
 }
 
+/// The tool says more about that if somebody asks it, and only then can a start be for the same person.
+#[test]
+fn it_goes_on_only_for_whoever_was_signed_in() {
+    let (place, orchard, project) = world();
+    let signed_in = |name: &str| std::fs::write(place.scripts().join("signed-in"), name).unwrap();
+    signed_in("");
+    let (status, why) = orchard.refused(AT_LIMIT, &choice(&orchard, "reset", STAND_IN, None));
+    assert_eq!(status, 422, "{why}");
+    assert!(why.contains("does not say who is signed in"), "{why}");
+    signed_in("anna");
+    choose(&orchard, "reset", STAND_IN, None);
+    let task = limited(&orchard, &project, "Alarms");
+    let other = limited(&orchard, &project, "Bells");
+    // As long as nobody knows, it waits and says so.
+    signed_in("");
+    two_hours_later(&place);
+    new_task(&orchard, &project, "Wakes it");
+    let stuck = orchard.until(&task, "Implement", |phase| {
+        phase["afterLimit"]["stuck"].is_string()
+    });
+    let why = phase(&stuck, "Implement")["afterLimit"]["stuck"].clone();
+    assert!(
+        text(&why).contains("does not say who is signed in"),
+        "{why}"
+    );
+    assert_eq!(row(&orchard, &task)["section"], "needs_you");
+    signed_in("ben");
+    new_task(&orchard, &project, "Wakes it");
+    for task in [&task, &other] {
+        orchard.until(task, "Implement", |phase| {
+            phase["afterLimit"]["next"] == "asks"
+        });
+        let says = "It asks you, because another person is signed in.";
+        assert_eq!(after(&orchard, task)["says"], says);
+    }
+    signed_in("anna");
+    stays_with(&orchard, &project, &task, 1);
+    orchard.stop();
+}
+
 /// The first model is what new work gets after the reset, because the choice changes nothing else.
 #[test]
 fn a_lighter_model_goes_on_at_once() {
@@ -267,6 +334,23 @@ fn a_lighter_model_goes_on_at_once() {
     orchard.stop();
 }
 
+/// How a made-up Codex answers what Orchard asks its app server, from files beside it.
+const APP_SERVER: &str = "app-server) read -r one; echo '{\"id\":1,\"result\":{}}'; read -r two; \
+    read -r ask; case $ask in *rateLimits*) cat \"$(dirname \"$0\")/meters\";; \
+    *account/read*) cat \"$(dirname \"$0\")/who\";; esac; cat;;";
+
+fn answers(place: &Place, name: &str, result: &Value) {
+    let line = json!({ "id": 2, "result": result });
+    std::fs::write(place.path("tools").join(name), format!("{line}\n")).unwrap();
+}
+
+/// Codex says it only there.
+fn is_there(place: &Place, who: &str) {
+    let plan = json!({ "chatgptAccountId": "plan" });
+    let who = json!({ "userId": who, "workspaceRouting": plan });
+    answers(place, "who", &who);
+}
+
 /// Everything about a backup is agreed on beforehand, also who is signed in there. Nobody goes on where
 /// the model that the owner named is gone.
 #[test]
@@ -274,9 +358,10 @@ fn a_backup_goes_on_and_ends_with_its_model() {
     let place = Place::lasting();
     place.script("implement", LIMITED);
     let says = made_up_codex(&place);
-    says(
-        "case $1 in debug) cat \"$(dirname \"$0\")/models\";; *) echo Logged in using ChatGPT;; esac",
-    );
+    says(&format!(
+        "case $1 in debug) cat \"$(dirname \"$0\")/models\";; {APP_SERVER} *) echo Logged in using ChatGPT;; esac"
+    ));
+    is_there(&place, "anna");
     let offers = |name: &str| {
         let list = json!({ "models": [{ "slug": name, "visibility": "list" }] });
         std::fs::write(place.path("tools/models"), list.to_string()).unwrap();
@@ -293,10 +378,7 @@ fn a_backup_goes_on_and_ends_with_its_model() {
         all.retain(|one| one["accountId"] == "codex");
         all.remove(0)
     };
-    assert_eq!(
-        backup()["whyNot"],
-        "You did not decide yet what it may spend."
-    );
+    assert_eq!(backup()["whyNot"], "Allow it without a limit first.");
     let (status, why) = orchard.refused(AT_LIMIT, &choice(&orchard, "backup", "codex", None));
     assert_eq!(status, 422, "{why}");
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
@@ -325,14 +407,16 @@ fn a_backup_goes_on_and_ends_with_its_model() {
     orchard.until(&task, "Implement", |phase| {
         phase["afterLimit"]["next"] == "asks"
     });
-    let why = "It asks you, because its tool does not list the model any more.";
+    let why = "It asks you, because the model that you chose is not listed any more.";
     assert_eq!(after(&orchard, &task)["says"], why);
     let ended = account(&orchard, STAND_IN)["atLimit"].clone();
     assert_eq!(
         (&ended["holds"], &ended["ended"]),
         (&json!(false), &json!(why))
     );
-    assert_eq!(row(&orchard, &task)["section"], "needs_you");
+    // It is the first choice again.
+    assert_eq!(row(&orchard, &task)["section"], "waiting");
+    assert!(implement(&orchard, &task)["asksAt"].is_string());
     offers("six");
     ask();
     stays_with(&orchard, &project, &task, 1);
@@ -353,10 +437,7 @@ fn a_claude_plan_never_goes_on_by_itself() {
     let (place, orchard, project) = world();
     let _says = made_up(&place, "claude");
     let plan = account(&orchard, "claude")["atLimit"].clone();
-    assert!(
-        text(&plan["locked"])
-            .starts_with("That is fixed, because work on a Claude plan never starts by itself.")
-    );
+    assert!(text(&plan["locked"]).starts_with("That is fixed for a Claude plan."));
     assert_eq!(plan["backups"], json!([]));
     let mut wants = choice(&orchard, "reset", "claude", None);
     wants["then"].as_object_mut().unwrap().remove("signedIn");
@@ -402,7 +483,75 @@ fn a_choice_is_for_what_the_owner_saw() {
     };
     let ended = budget("not_set", "no_limit");
     assert_eq!(ended["holds"], false);
-    assert!(text(&ended["ended"]).contains("may spend"), "{ended}");
+    assert!(
+        text(&ended["ended"]).contains("turned off automatic starts"),
+        "{ended}"
+    );
     assert_eq!(budget("no_limit", "not_set")["holds"], false);
+    orchard.stop();
+}
+
+/// Codex says at a limit only "at 3:00 PM", which can be any day. What it shows of its limits right after that
+/// has the time, and it also says there who is signed in.
+#[test]
+fn codex_goes_on_at_the_time_that_its_meters_show() {
+    let place = Place::lasting();
+    let says = made_up_codex(&place);
+    let limit = "{\"type\":\"turn.failed\",\"error\":{\"message\":\"You have hit your usage limit. \
+        Try again at 3:00 PM.\"}}";
+    says(&format!(
+        "case $1 in exec) echo '{limit}'; exit 1;; {APP_SERVER} *) echo Logged in using ChatGPT;; esac"
+    ));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let soon = now.unwrap().as_secs() + 3600;
+    let shows = |used: u32| {
+        let window = json!({ "usedPercent": used, "windowDurationMins": 300, "resetsAt": soon });
+        let meters = json!({ "rateLimits": { "primary": window } });
+        answers(&place, "meters", &meters);
+    };
+    let is_there = |who: &str| is_there(&place, who);
+    is_there("anna");
+    shows(100);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.tap("/api/accounts/codex/ask", &json!({}));
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    orchard.tap("/api/accounts/codex/budget", &budget);
+    let reset = || {
+        let now = account(&orchard, "codex")["atLimit"].clone();
+        let then = json!({ "step": "reset", "accountId": "codex" });
+        json!({ "requestId": new_id(), "number": now["number"], "holds": now["holds"], "then": then })
+    };
+    orchard.tap("/api/accounts/codex/at-limit", &reset());
+    let ends = |title: &str| {
+        let task = new_task(&orchard, &project, title);
+        let (path, mut body) = start(&orchard.task(&task), "Implement");
+        orchard.choose(&mut body, "codex");
+        orchard.tap(&path, &body);
+        until_settled(&orchard, &task, 1);
+        task
+    };
+    let task = ends("Alarms");
+    let next = after(&orchard, &task);
+    assert_eq!(next["next"], "goes_on", "{next}");
+    let at = place.number("SELECT max(limited_until) FROM runs");
+    assert_eq!(at, i64::try_from(soon).ok());
+    // Nothing is used up there, so nobody knows which limit it was.
+    shows(40);
+    let other = ends("Bells");
+    let says = "It asks you, because nobody knows when the limit resets.";
+    assert_eq!(after(&orchard, &other)["says"], says);
+    assert_eq!(row(&orchard, &other)["section"], "needs_you");
+
+    // Codex itself looks the same, and yet somebody else is there now.
+    is_there("ben");
+    two_hours_later(&place);
+    new_task(&orchard, &project, "Wakes it");
+    orchard.until(&task, "Implement", |phase| {
+        phase["afterLimit"]["next"] == "asks"
+    });
+    let says = "It asks you, because another person is signed in.";
+    assert_eq!(after(&orchard, &task)["says"], says);
+    assert_eq!(ran(&orchard, &task), 1);
     orchard.stop();
 }

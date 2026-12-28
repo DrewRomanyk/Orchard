@@ -29,6 +29,7 @@
       "step": "reset",
       "stuck": "Codex did not answer."
     },
+    "asksAt": "2026-12-21T22:20:00Z",
     "baseCommit": "c0",
     "baseMoved": false,
     "baseProblem": "Each has commits that the other has not.",

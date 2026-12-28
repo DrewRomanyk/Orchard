@@ -2398,7 +2398,8 @@ CREATE TABLE IF NOT EXISTS beforehand_phases (
 
 -- What the owner chose for the time when an account reaches its limit, if that is more than to be
 -- asked. See `limit.rs` in core. `onto` is where it goes on: the account itself, or the backup. The two
--- persons are who was signed in to each then, as in `beforehand`. One that ended stays ended.
+-- persons are who was signed in to each then, as in `beforehand`. `known_as` is the same as far as the
+-- tool says it when somebody asks it for that, which is more than each run says. One that ended stays ended.
 CREATE TABLE IF NOT EXISTS limit_choices (
     number INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
@@ -2409,6 +2410,8 @@ CREATE TABLE IF NOT EXISTS limit_choices (
     effort TEXT,
     person TEXT,
     onto_person TEXT,
+    known_as TEXT,
+    onto_known_as TEXT,
     -- A time of the one clock.
     at INTEGER NOT NULL,
     by TEXT NOT NULL,
@@ -2444,6 +2447,8 @@ CREATE TABLE IF NOT EXISTS after_limits (
     choice INTEGER NOT NULL,
     -- A time of the one clock.
     at INTEGER NOT NULL,
+    -- The version of the task's plan then.
+    plan INTEGER NOT NULL,
     -- Why nothing can follow although a choice held, see `limit.rs` in core.
     asks TEXT CHECK (asks IN ('no_time', 'two_resets', 'stepped', 'same_model', 'next_is_limited')),
     -- The owner wants to be asked after all, for this run only.

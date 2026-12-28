@@ -231,7 +231,7 @@ impl Store {
         .await?;
         word(&mut tx, space, &id, (1, 1), false, &asking.wording).await?;
         route_question(&mut tx, worker, &project, &id, lead_policy).await?;
-        close_run(&mut tx, worker, Ending::Asked, "", None).await?;
+        close_run(&mut tx, worker, Ending::Asked).await?;
         tx.commit().await?;
         Ok(Asked::New(id))
     }

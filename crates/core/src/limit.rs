@@ -61,17 +61,28 @@ pub enum No {
 }
 
 impl No {
-    pub fn words(self) -> &'static str {
+    /// At the account itself, after the words that it asks the owner.
+    pub fn at_the_account(self) -> &'static str {
         match self {
             Self::ClaudePlan => {
-                "That is fixed, because work on a Claude plan never starts by itself. Anthropic's terms \
-                 allow that only in its own tools or with an API key."
+                "That is fixed for a Claude plan. Anthropic's terms let another program go on by \
+                 itself only with an API key."
             }
+            Self::AsksFirst => "You can change this once it may start work by itself.",
+            Self::NoBudget => "You can change this once you allow it without a limit.",
+            Self::UnknownCompany | Self::SameCompany => self.as_a_backup(),
+        }
+    }
+
+    /// Where the owner chooses it as the backup of another one.
+    pub fn as_a_backup(self) -> &'static str {
+        match self {
+            Self::ClaudePlan => "Work on a Claude plan waits for your tap.",
             Self::UnknownCompany => {
                 "A plugin starts its agents, so Orchard cannot tell which company is behind it."
             }
             Self::AsksFirst => "It asks you first before anything starts by itself.",
-            Self::NoBudget => "You did not decide yet what it may spend.",
+            Self::NoBudget => "Allow it without a limit first.",
             Self::SameCompany => {
                 "It is a plan of the same company. A second plan may not be used to get around the \
                  limit of the first."
@@ -168,22 +179,22 @@ const ASKS: [(Asks, &str, &str); 5] = [
     (
         Asks::NoTime,
         "no_time",
-        "nobody knows when the limit starts again",
+        "nobody knows when the limit resets",
     ),
     (
         Asks::TwoResets,
         "two_resets",
-        "it went on after two resets and saved nothing",
+        "the agent went on after two resets and saved nothing",
     ),
     (
         Asks::Stepped,
         "stepped",
-        "it had already gone on elsewhere because of a limit",
+        "it already went on with another agent because of a limit",
     ),
     (
         Asks::SameModel,
         "same_model",
-        "it had the lighter model already",
+        "the agent had the lighter model already",
     ),
     (
         Asks::NextIsLimited,
@@ -220,8 +231,10 @@ pub fn after(run: Ended) -> Result<(), Asks> {
         // Otherwise it could go round between two accounts for ever.
         _ if matches!(run.came_by, Some(Step::Lighter | Step::Backup)) => Some(Asks::Stepped),
         // One that is over already says nothing about the next one.
-        Step::Reset => first(run.resets.is_none_or(|at| at <= run.at), Asks::NoTime)
-            .or(first(run.fruitless >= RESETS, Asks::TwoResets)),
+        _ if run.resets.is_none_or(|at| at <= run.at) => Some(Asks::NoTime),
+        // The owner can have chosen another step since.
+        _ if run.fruitless >= RESETS => Some(Asks::TwoResets),
+        Step::Reset => None,
         Step::Lighter => {
             first(run.had_it, Asks::SameModel).or(first(run.next_is_limited, Asks::NextIsLimited))
         }
@@ -246,23 +259,23 @@ const OVER: [(Over, &str, &str); 6] = [
     (
         Over::Account,
         "account",
-        "an account in it was changed or taken away",
+        "an account in your choice was changed",
     ),
     (Over::Person, "person", "another person is signed in"),
     (
         Over::Budget,
         "budget",
-        "you took back what an account in it may spend",
+        "you turned off automatic starts for an account in your choice",
     ),
     (
         Over::AsksFirst,
         "asks_first",
-        "an account in it asks you first again",
+        "an account in your choice asks you first again",
     ),
     (
         Over::Model,
         "model",
-        "its tool does not list the model any more",
+        "the model that you chose is not listed any more",
     ),
 ];
 
@@ -397,32 +410,31 @@ mod tests {
 
     #[test]
     fn it_goes_on_only_after_a_reset_that_somebody_named_and_that_is_to_come() {
-        assert_eq!(after(FIRST), Ok(()));
-        for resets in [None, Some(100), Some(99), Some(i64::MIN)] {
-            assert_eq!(after(Ended { resets, ..FIRST }), Err(Asks::NoTime));
-        }
-        // The others do not wait for it.
-        for step in [Step::Lighter, Step::Backup] {
-            let ended = Ended {
-                step,
-                resets: None,
-                ..FIRST
-            };
-            assert_eq!(after(ended), Ok(()));
+        // The other two do not wait for it, but what nobody knows is never a reason to start something.
+        for (step, _) in Step::ALL {
+            let first = Ended { step, ..FIRST };
+            assert_eq!(after(first), Ok(()));
+            for resets in [None, Some(100), Some(99), Some(i64::MIN)] {
+                assert_eq!(after(Ended { resets, ..first }), Err(Asks::NoTime));
+            }
         }
     }
 
     #[test]
     fn after_two_resets_without_anything_saved_it_asks() {
-        let after = |fruitless| {
-            after(Ended {
-                came_by: Some(Step::Reset),
-                fruitless,
-                ..FIRST
-            })
-        };
-        assert_eq!([after(0), after(1)], [Ok(()), Ok(())]);
-        assert_eq!([after(2), after(3)], [Err(Asks::TwoResets); 2]);
+        // Also if the owner chose another step meanwhile.
+        for (step, _) in Step::ALL {
+            let after = |fruitless| {
+                after(Ended {
+                    step,
+                    came_by: Some(Step::Reset),
+                    fruitless,
+                    ..FIRST
+                })
+            };
+            assert_eq!([after(0), after(1)], [Ok(()), Ok(())]);
+            assert_eq!([after(2), after(3)], [Err(Asks::TwoResets); 2]);
+        }
     }
 
     #[test]

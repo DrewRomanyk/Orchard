@@ -5,12 +5,15 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use orchard_core::same_agent::{Agent, Why};
 use orchard_runner::{Adapter, Conversation, Ended, Ending as Exit, Failure, Person as Said};
-use orchard_store::{Conversation as Kept, Now, WhoGoesOn, Worker};
+use orchard_store::{AccountView, Conversation as Kept, Now, WhoGoesOn, Worker};
 
 use tokio::{sync::watch, time::Instant};
 
 use super::{Orchard, Reply, SPACE, blocking, fault, runner, runs::Why as Told};
-use crate::secret::{hash, random};
+use crate::{
+    secret::{hash, random},
+    types::{Problem, Refusal},
+};
 
 /// How long a step waits until the run before is over. That one can talk for half a minute after its
 /// result and needs a moment to end, and then Orchard puts its last edits aside.
@@ -239,6 +242,25 @@ impl Orchard {
         })
     }
 
+    /// Who is signed in to the tool of this account, asked at this moment, as a hash. `None` if it is one
+    /// that never says it. Takes long, so call it before any lock.
+    pub(super) async fn signed_in_now(&self, account: &AccountView) -> Reply<Option<String>> {
+        let who = self.mark_of(&account.id);
+        let adapter = self.tools.adapter(&account.id, "", "", None, None);
+        let said = match adapter {
+            Some(adapter) => blocking(move || adapter.person()).await?,
+            None => Said::Unknown,
+        };
+        if said == Said::Unknown {
+            let why = format!(
+                "{} does not say who is signed in there at the moment. That can pass.",
+                account.name
+            );
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
+        Ok(as_hash(who.as_ref(), said))
+    }
+
     /// As a hash. `None` if nobody says it.
     async fn person(
         &self,
@@ -246,11 +268,7 @@ impl Orchard {
         adapter: &Arc<dyn Adapter>,
     ) -> Reply<Option<String>> {
         let adapter = adapter.clone();
-        Ok(match blocking(move || adapter.person()).await? {
-            Said::Unknown => None,
-            Said::NoMore => who.map(|who| hash(who)),
-            Said::Is(more) => Some(hash(&format!("{who:?} {more}"))),
-        })
+        Ok(as_hash(who, blocking(move || adapter.person()).await?))
     }
 
     /// Whatever tools and Orchard kept of conversations that nobody goes on with. What cannot go now is
@@ -305,6 +323,14 @@ impl Orchard {
             remove(kept.home)
         })
         .await
+    }
+}
+
+fn as_hash(who: Option<&String>, said: Said) -> Option<String> {
+    match said {
+        Said::Unknown => None,
+        Said::NoMore => who.map(|who| hash(who)),
+        Said::Is(more) => Some(hash(&format!("{who:?} {more}"))),
     }
 }
 

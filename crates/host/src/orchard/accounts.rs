@@ -54,6 +54,10 @@ const AGAIN: [Duration; 4] = [
     Duration::from_secs(300),
 ];
 
+/// How long the end of a run may wait for its tool to say when the limit resets. Another reading can be
+/// under way, and that one is from before the run ended.
+const SAYS_WHEN: Duration = Duration::from_secs(45);
+
 /// How long the system may look for a gateway before a start.
 const LOOKS: Duration = Duration::from_secs(5);
 
@@ -841,6 +845,31 @@ impl Tools {
                 found,
             });
         }
+    }
+
+    /// When the limit resets that a run on this plan just hit, in Unix seconds, from what its tool shows
+    /// about its limits. No run of Codex or Antigravity says it in a form that is certain. Can take a
+    /// while. Blocks.
+    pub fn when_it_resets(&self, id: &str, at: &str) -> Option<i64> {
+        let tool = self.find(id)?;
+        if !matches!(tool.how, How::Installed(_)) || tool.by_use.is_some() {
+            return None;
+        }
+        // What was read before this run ended can still show something left.
+        lock(&tool.left).forget();
+        let until = Instant::now() + SAYS_WHEN;
+        while Instant::now() < until {
+            let left = self.left(id, at).ok()?;
+            if let Some(read) = left.last {
+                return read.found.ok()?.resets_after(seconds());
+            }
+            match left.begins {
+                Some(begins) => self.read_left(id, begins, at.into()),
+                None if left.is_reading => std::thread::sleep(Duration::from_millis(200)),
+                None => return None,
+            }
+        }
+        None
     }
 
     /// Ends every reading within some seconds, and begins no other. For the end of the Host.
@@ -1739,6 +1768,45 @@ mod tests {
         *lock(&tool.who) = Some("another".into());
         tools.ask("codex", Ask::Now, AT);
         assert_eq!(left(&tools, "another").unwrap(), "another");
+    }
+
+    /// Nothing that was read before the run ended counts, also if a page reads it at that moment.
+    #[test]
+    fn after_a_limit_the_tool_shows_when_it_resets() {
+        let (tools, tool) = told();
+        assert_eq!(
+            tools.when_it_resets("codex", AT),
+            None,
+            "nobody asked it yet"
+        );
+        tools.ask("codex", Ask::Now, AT);
+        *lock(&tool.left) = Some(Ok(weekly(11)));
+        left(&tools, "before it");
+        let soon = seconds() + 3600;
+        let mut used_up = weekly(0);
+        used_up.limits[0].resets = Some(soon);
+        *lock(&tool.left) = Some(Ok(used_up));
+        assert_eq!(tools.when_it_resets("codex", AT), Some(soon));
+
+        lock(&tools.known[0].left).forget();
+        let page = tools.left("codex", AT).unwrap();
+        let found = std::thread::scope(|all| {
+            let asks = all.spawn(|| tools.when_it_resets("codex", AT));
+            while lock(&tools.known[0].left).round < 3 {
+                std::thread::yield_now();
+            }
+            tools.read_left("codex", page.begins.unwrap(), "too early".into());
+            asks.join().unwrap()
+        });
+        assert_eq!(found, Some(soon));
+        assert_eq!(*lock(&tool.read), 4);
+
+        *lock(&tool.left) = Some(Ok(weekly(1)));
+        assert_eq!(tools.when_it_resets("codex", AT), None);
+        tool.panics.store(true, Ordering::Relaxed);
+        assert_eq!(tools.when_it_resets("codex", AT), None, "and it asks once");
+        assert_eq!(*lock(&tool.read), 6);
+        assert_eq!(tools.when_it_resets("nobody", AT), None);
     }
 
     #[test]

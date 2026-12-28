@@ -358,7 +358,10 @@ impl Store {
             return Ok(Err(Refusal::Handoff(Blocked::Paused)));
         }
         // Another run can have found the limit a moment ago.
-        if limits(&mut *tx, space).await?.contains_key(order.account) {
+        if limits(&mut *tx, space, 0)
+            .await?
+            .contains_key(order.account)
+        {
             return Ok(Err(Refusal::Handoff(Blocked::Denied)));
         }
         if again.is_some() {
@@ -475,7 +478,7 @@ pub(crate) async fn ready(
         .await?;
     let held: BTreeSet<_> = held.into_iter().collect();
     all.retain(|(task, _)| held.contains(task) == paused.is_some());
-    let limited = limits(&mut *tx, space).await?;
+    let limited = limits(&mut *tx, space, 0).await?;
     let mut found: Vec<ToStart> = Vec::new();
     for task in lines(tx, space, paused).await? {
         for (_, one) in all.iter().filter(|(of, _)| *of == task.id) {

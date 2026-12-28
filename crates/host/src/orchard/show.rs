@@ -930,6 +930,7 @@ fn phase(
         }),
         after_limit: (line.after_limit.as_ref())
             .map(|one| limits::after(one, around.stuck(&line.id))),
+        asks_at: waits_to_ask(line).map(|at| moment(at * 1000)),
         tries: tries(line),
         run: runs.next(),
         history: runs.collect(),
@@ -1760,13 +1761,13 @@ pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
     }
 }
 
-/// `starts` and `goes_on` have the reason of each one that cannot start at once. `tasks` are all of the
-/// project.
+/// `starts` and `goes_on` have the reason of each one that cannot start at once, and `goes_on` says of
+/// each whether it ended at a limit. `tasks` are all of the project.
 pub fn pausing(
     pause: &store::PauseView,
     running: Vec<store::AtWork>,
     starts: Vec<(store::ToStart, Option<String>)>,
-    goes_on: Vec<(store::ToContinue, Option<String>)>,
+    goes_on: Vec<(store::ToContinue, bool, Option<String>)>,
     tasks: &[store::TaskLine],
 ) -> Pausing {
     let title = |id: &str| title_of(tasks, id);
@@ -1785,14 +1786,17 @@ pub fn pausing(
         at: moment(one.at),
         detail,
     });
-    let goes_on = goes_on.into_iter().map(|(one, detail)| GoesOnThen {
-        title: title(&one.task),
-        task_id: one.task,
-        name: name(&one.phase),
-        phase_id: one.phase,
-        account_id: one.account,
-        detail,
-    });
+    let goes_on = goes_on
+        .into_iter()
+        .map(|(one, after_limit, detail)| GoesOnThen {
+            title: title(&one.task),
+            task_id: one.task,
+            name: name(&one.phase),
+            phase_id: one.phase,
+            account_id: one.account,
+            after_limit: after_limit.then_some(true),
+            detail,
+        });
     Pausing {
         newest: pause.number,
         running: at_work(running, tasks, &[]),
@@ -2518,6 +2522,23 @@ fn goes_on_after_limit(task: &store::TaskSummary, phase: &str) -> bool {
     after.is_some_and(|one| matches!(one.next, NextAfterLimit::GoesOn(_)))
 }
 
+/// When the limit resets that this run ended at, in Unix seconds. `None` if no calendar has it.
+fn resets(run: &store::RunView) -> Option<i64> {
+    let at = (run.limited_until).filter(|_| run.ending == Some(store::Ending::Failed));
+    at.filter(|at| (1..=253_402_300_799).contains(at))
+}
+
+/// By default nothing asks the owner before the reset, because nothing can go on there until then. If
+/// they chose something else that cannot happen, they are asked at once. In Unix seconds.
+fn waits_to_ask(phase: &store::PhaseSummary) -> Option<i64> {
+    let is_default = |after: &store::AfterLimitView| {
+        matches!(after.next, NextAfterLimit::Asks(store::WhyAsks::Over(_)))
+    };
+    let asks = phase.status == Status::Stopped && phase.after_limit.as_ref().is_none_or(is_default);
+    let resets = phase.run.as_ref().and_then(resets);
+    resets.filter(|at| asks && at * 1000 > super::runs::now())
+}
+
 /// What a phase waits for that goes on after a limit, or what the owner does there.
 fn after_limit(one: &store::AfterLimitView, held: bool, around: &Around) -> String {
     let name = around.account(&one.account);
@@ -2528,7 +2549,7 @@ fn after_limit(one: &store::AfterLimitView, held: bool, around: &Around) -> Stri
             format!("It goes on by itself with {name}, once the project goes on.")
         }
         (NextAfterLimit::GoesOn(_), After::Reset) => {
-            format!("It goes on by itself when the limit of {name} starts again.")
+            format!("It goes on by itself when the limit of {name} resets.")
         }
         (NextAfterLimit::GoesOn(_), After::Lighter | After::Backup) => {
             format!("It goes on by itself with {name}.")
@@ -2602,6 +2623,18 @@ fn phase_item(
             kind: InboxKind::Waiting,
             detail: after_limit(after, task.plan.held, around),
             at: run.and_then(|run| run.ended_at.clone()).unwrap_or(base.at),
+            ..base
+        });
+    }
+    if waits_to_ask(phase).is_some()
+        && let Some(run) = run
+    {
+        let name = around.account(&run.account);
+        return Some(InboxItem {
+            section: Section::Waiting,
+            kind: InboxKind::Waiting,
+            detail: format!("The limit of {name} is reached. It asks you once that resets."),
+            at: run.ended_at.clone().unwrap_or(base.at),
             ..base
         });
     }

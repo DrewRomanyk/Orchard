@@ -1023,7 +1023,7 @@ impl OwnerDesk for Orchard {
                     Ok(()) => self.why_not_start(&account.id),
                     Err(why) => Some(why.message),
                 };
-                goes_on.push((one, why));
+                goes_on.push((one, false, why));
             }
             for one in self.store.goes_on_after_pause(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
@@ -1035,8 +1035,8 @@ impl OwnerDesk for Orchard {
                     true => {
                         let at = self.store.clock(one.at).await?;
                         Some(format!(
-                            "The limit of {} starts again at {at}.",
-                            account.name
+                            "The limit of {} has to reset first, so not before {at}.",
+                            self.account(&one.own).await?.name
                         ))
                     }
                     false => why,
@@ -1048,7 +1048,7 @@ impl OwnerDesk for Orchard {
                     account: one.account,
                     asks: one.asks,
                 };
-                goes_on.push((then, why));
+                goes_on.push((then, true, why));
             }
         }
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;

@@ -449,6 +449,8 @@ sent! {
         name: String,
         account_id: Id,
         ;
+        /// True for one that ended at a limit. The others waited for news of something outside.
+        after_limit: bool,
         /// Why it does not go on at once.
         detail: String,
     }
@@ -1256,6 +1258,9 @@ sent! {
         goes_on: GoesOn,
         /// Absent as well once another run began, or if the phase waits for something else.
         after_limit: AfterLimit,
+        /// When the limit resets that its last run ended at. Until then Orchard does not ask the owner
+        /// to go on, but they can.
+        asks_at: String,
         /// Absent if Orchard never sent it back and does not consider that now.
         tries: Tries,
         run: Run,

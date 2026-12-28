@@ -217,7 +217,6 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     return (
       <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={`Continue ${phase.name}`}>
         <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold"><GoesOnAfter phase={phase} task={task} accounts={accounts} held={held} /></h2>
-        {last?.detail && <p className="text-muted-foreground"><Inert text={last.detail} /></p>}
         {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
         <Waiting phase={phase} title="It gets this first" />
         <AskMeInstead phase={phase} task={task} />
@@ -245,8 +244,9 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {goesOn && <p className="note">{goesOn.stuck && <b>It could not go on yet: </b>}<Inert text={goesOn.stuck ?? goesOn.says} />{goesOn.stuck && " Orchard tries again."}</p>}
       {goesOn?.holds && <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />}
       {after?.says !== undefined && <p className="note"><Inert text={after.says} /></p>}
-      {after?.next === "taps" && <p className="note">You chose <Inert text={accountName(accounts, after.accountId)} /> for this. Nothing starts there without your tap.</p>}
-      {after?.stuck && <><p className="note"><b>It could not go on yet: </b><Inert text={after.stuck} /> Orchard tries again.</p><AskMeInstead phase={phase} task={task} /></>}
+      {phase.asksAt !== undefined && <p className="note">Orchard asks you at <When at={phase.asksAt} />, after the reset. If you do not want to wait, continue with another account or model.</p>}
+      {after?.next === "taps" && <p className="note">You chose <Inert text={accountName(accounts, after.accountId)} /> as the backup for this limit. It starts only when you tap.</p>}
+      {after?.stuck && <><p className="note"><b>Orchard could not go on yet with <Inert text={accountName(accounts, after.accountId)} />: </b><Inert text={after.stuck} /> It tries again by itself.</p><AskMeInstead phase={phase} task={task} /></>}
       {last && (
         <>
           {(last.endedAt || last.detail) && <p>{last.detail && <Inert text={last.detail} />} {last.endedAt && <span className="text-muted-foreground"><When at={last.endedAt} /></span>}</p>}

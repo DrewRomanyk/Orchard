@@ -181,6 +181,7 @@ function Ends({ project, paused, starts, goesOn }: { project: Project; paused: P
   const more = now.slice(AT_ONCE);
   const heard = goesOn.filter(({ detail }) => detail === undefined);
   const agents = now.length + heard.length;
+  const [limited, waited] = [goesOn.filter(({ afterLimit }) => afterLimit), goesOn.filter(({ afterLimit }) => !afterLimit)];
   return (
     <>
       {now.length > 0 && (
@@ -190,7 +191,8 @@ function Ends({ project, paused, starts, goesOn }: { project: Project; paused: P
           {more.length > 0 && <More title={`and ${count(more.length, "more agent")}`}>{() => <Starts list={more} />}</More>}
         </div>
       )}
-      {goesOn.length > 0 && <div><p>What {goesOn.length === 1 ? "this agent" : "these agents"} waited for has happened, so {goesOn.length === 1 ? "it goes" : "they go"} on then:</p><Starts list={goesOn} /></div>}
+      {waited.length > 0 && <div><p>What {waited.length === 1 ? "this agent" : "these agents"} waited for has happened, so {waited.length === 1 ? "it goes" : "they go"} on then:</p><Starts list={waited} /></div>}
+      {limited.length > 0 && <div><p>{limited.length === 1 ? "This one" : "These"} reached a limit, and you chose how the work goes on then:</p><Starts list={limited} /></div>}
       {later.length > 0 && <div><p>{now.length > 0 ? "Also approved, but not ready to start:" : "Approved, but not ready to start:"}</p><Starts list={later} /></div>}
       <Act look="go" change={change} shown={shown} onAct={(was) =>
         void change.send<Project, GoOn>(paths.project(project.id) + "/go-on", {
@@ -232,7 +234,7 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
         ? <p>Paused by you, <When at={paused.at} />. Nothing of this task starts by itself. You can resume this one while the others stay paused.
             {goes.map(({ name, accountId, stuck }) => <Fragment key={name}> <Inert text={name} /> then goes on with <Inert text={accountName(accounts, accountId)} />{stuck && ", once it can"}.</Fragment>)}
             {starts && <> What you approved to start by itself then starts with <Inert text={accountName(accounts, starts.accountId)} /> once it is ready.</>}
-            {heard?.map(({ phaseId, name, accountId, detail }) => <Fragment key={phaseId}> What <Inert text={name} /> waited for has happened, so it then goes on with <Inert text={accountName(accounts, accountId)} />{detail !== undefined && ", once it can"}.</Fragment>)}
+            {heard?.map(({ phaseId, name, accountId, afterLimit, detail }) => <Fragment key={phaseId}> {afterLimit ? <><Inert text={name} /> reached a limit, and</> : <>What <Inert text={name} /> waited for has happened, so</>} it then goes on with <Inert text={accountName(accounts, accountId)} />{detail !== undefined && ", once it can"}.</Fragment>)}
             {back.map((name) => <Fragment key={name}> <Inert text={name} /> then goes back by itself for another try.</Fragment>)}
             {!goes.length && !starts && !back.length && !waited && " That tap starts nothing."}</p>
         : <p><ProjectName of={project} /> is paused, but not for this task. You resumed it, or you started something in it.</p>}

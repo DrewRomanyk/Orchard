@@ -6,18 +6,23 @@ use orchard_core::{
     limit::{self, No, Over, Starts, Step},
 };
 use orchard_store::{
-    self as store, AccountView, NewLimitChoice, NextAfterLimit, Tap, ToGoOn, WhyAsks,
+    self as store, AccountView, KnownAs, NewLimitChoice, NextAfterLimit, Tap, ToGoOn, WhyAsks,
 };
 
 use super::{
     Orchard, Reply, SPACE,
     asks::{self, For},
     beforehand::may_spend,
-    fault, lock,
+    fault,
+    first::StartedBy,
+    lock,
     owner::{did, refused},
     show,
 };
 use crate::types::*;
+
+/// Who is signed in, see [`Orchard::signed_in_now`].
+type Known = KnownAs<String>;
 
 fn as_ruled(account: &AccountView) -> limit::Account {
     limit::Account {
@@ -60,7 +65,7 @@ pub fn choice(account: &AccountView, all: &[AccountView]) -> LimitChoice {
         LimitBackup {
             account_id: one.id.clone(),
             taps: may == Ok(Starts::WithATap),
-            why_not: may.err().map(|no: No| no.words().into()),
+            why_not: may.err().map(|no: No| no.as_a_backup().into()),
         }
     });
     let chosen = account.at_limit.as_ref();
@@ -69,7 +74,7 @@ pub fn choice(account: &AccountView, all: &[AccountView]) -> LimitChoice {
         number: chosen.map_or(0, |one| one.number),
         holds: chosen.is_some() && ended.is_none(),
         backups: others.collect(),
-        locked: locked.map(|no| no.words().into()),
+        locked: locked.map(|no| no.at_the_account().into()),
         step: chosen.map(|one| step_shown(one.step)),
         account_id: chosen.map(|one| one.onto.clone()),
         asks: chosen.and_then(|one| asks::shown(&one.asks)),
@@ -106,7 +111,7 @@ pub fn why_asks(why: WhyAsks) -> String {
         WhyAsks::Wanted => "you wanted that",
         WhyAsks::Over(why) => why.words(),
         WhyAsks::Rule(why) => why.words(),
-        WhyAsks::Changed => "the design or the work before it changed",
+        WhyAsks::Changed => "the design, the plan of the task or the work before it changed",
     })
 }
 
@@ -127,6 +132,12 @@ impl Orchard {
         if let Some(then) = then {
             self.can_ask_later(tap, &then.account_id, &asks).await?;
         }
+        let mut known = Known::default();
+        if let Some(then) = then
+            && !self.store.was_made(tap).await?
+        {
+            known = self.who_is_at(account, &then.account_id).await?;
+        }
         let _turn = self.owner_turn.lock().await;
         let mut new = None;
         if let Some(then) = then {
@@ -143,6 +154,7 @@ impl Orchard {
                 asks: &asks,
                 person: then.signed_in.as_deref(),
                 onto_person: then.theirs.as_deref(),
+                known: known.as_deref(),
             });
         }
         let shown = store::StartsShown {
@@ -154,36 +166,60 @@ impl Orchard {
         Ok(())
     }
 
-    /// The run ended at a limit, and the owner chose beforehand that it goes on like this.
+    /// Who is signed in to the account at the limit and where the work goes on, asked now.
+    async fn who_is_at(&self, own: &str, onto: &str) -> Reply<Known> {
+        let known = self.signed_in_now(&self.account(own).await?).await?;
+        Ok(Known {
+            onto: match own == onto {
+                true => known.clone(),
+                false => self.signed_in_now(&self.account(onto).await?).await?,
+            },
+            own: known,
+        })
+    }
+
+    /// The run ended at a limit, and the owner chose beforehand that it goes on like this. Everything is
+    /// looked at that a start by itself needs, as in [`Self::follow_one`].
     pub(super) async fn go_on_one(&self, one: &ToGoOn) -> Reply<()> {
-        let account = self.usable(&one.account).await?;
+        may_spend(&self.account(&one.own).await?)?;
+        let account = self.account(&one.account).await?;
         may_spend(&account)?;
         let (view, position) = self.phase_in_task(&one.phase).await?;
         // Before the tool, so that it is not asked for nothing again and again.
         if !self.has_settled(&one.phase, view.phases[position].blocked)? {
             return Ok(());
         }
+        self.may_go_on(&view, &one.account)?;
         let room = self.disk_for_start(&view.summary.project).await?;
         if let Err(why) = self.is_known_to_have(&account, &one.asks).await {
             return self.has_it_no_more(one, why).await;
         }
-        self.ask_before_start(&one.account).await?;
+        if let Some(why) = self.just_said_no(&one.account) {
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
+        let attempt = self.attempt(&view, StartedBy::Itself);
+        self.look_before_start(&view, &attempt).await?;
+        self.still_has_its_merges(&one.phase).await?;
+        self.ask_right_now(&one.account).await?;
         if let Err(why) = self.can_ask(&account, &one.asks, For::Start).await {
             return self.has_it_no_more(one, why).await;
         }
+        let who = self.mark_of(&one.account);
+        let known = self.who_is_at(&one.own, &one.account).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
             return Ok(());
         }
         let account = self.usable(&one.account).await?;
-        let view = self.task_view(&one.task).await?;
+        if self.mark_of(&one.account) != who {
+            // Another answer came meanwhile. The next look asks again.
+            return Ok(());
+        }
+        let view = self.still_has_its_merges(&one.phase).await?;
         let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
-        let who = self.mark_of(&account.id);
         fault::point("limit is over");
-        let handed = self
-            .store
-            .go_on_after_limit(SPACE, one, order, who.as_deref());
+        let handed = (self.store).go_on_after_limit(SPACE, one, order, known.as_deref());
         let handed = match handed.await? {
             Ok(handed) => handed,
             // Somebody else was faster, the owner took it back, or another person is signed in. The page
@@ -200,6 +236,15 @@ impl Orchard {
         fault::point("went on after a limit");
         self.launch_with(handed.worker, account.id, who, Some(room));
         Ok(())
+    }
+
+    /// What it builds on is still in its base, or the owner has to say that this is fine.
+    async fn still_has_its_merges(&self, phase: &str) -> Reply<store::TaskView> {
+        let (view, position) = self.phase_in_task(phase).await?;
+        if let Some(base) = &view.phases[position].base {
+            self.has_its_merges(&view, position, base, None).await?;
+        }
+        Ok(view)
     }
 
     /// The tool does not take what the owner named. Nothing else takes its place, and they are asked. After

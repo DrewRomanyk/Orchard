@@ -18,7 +18,9 @@ test("every account asks at its limit until the owner lets one go on, and that s
   await codex.getByRole("radio", { name: /^Go on by itself at the reset/ }).check();
   await expect(codex).toContainText("With this you let Orchard start the next run without asking you, after the reset, with");
   await expect(codex).toContainText("on your ChatGPT plan");
-  await expect(codex).toContainText("runs as whoever that is then");
+  await expect(codex).toContainText("It ends if you change the account or turn off its automatic starts, or if somebody else signs in.");
+  await expect(codex).not.toContainText("does not say who is signed in");
+  await expect(codex.getByRole("button", { name: "Let it go on by itself" })).toHaveAccessibleDescription(/^With this you let Orchard start the next run/);
   await codex.getByRole("button", { name: "Let it go on by itself" }).click();
   await expect(codex).toContainText("Goes on by itself at the reset, with the same agent if that is possible.");
   expect(atLimit(orchard.mock)).toMatchObject([{ number: 0, holds: false, then: { step: "reset", accountId: "acc-codex" } }]);
@@ -32,9 +34,9 @@ test("every account asks at its limit until the owner lets one go on, and that s
 test("a Claude plan is shown as locked with its reason, and has nothing to tap", async ({ page, orchard }) => {
   await orchard.open("accounts");
   const claude = part(page, "Claude Code");
-  await expect(claude).toContainText("Waits until the reset, then asks you. That is fixed, because work on a Claude plan never starts by itself. Anthropic’s terms allow that only in its own tools or with an API key.");
+  await expect(claude).toContainText("Waits until the reset, then asks you. That is fixed for a Claude plan. Anthropic's terms let another program go on by itself only with an API key.");
   await expect(claude.getByRole("button")).toHaveCount(0);
-  await expect(part(page, "Antigravity")).toContainText("You did not decide yet what it may spend.");
+  await expect(part(page, "Antigravity")).toContainText("You can change this once you allow it without a limit.");
 });
 
 test("a lighter model has to be named first", async ({ page, orchard }) => {
@@ -45,6 +47,7 @@ test("a lighter model has to be named first", async ({ page, orchard }) => {
   const go = codex.getByRole("button", { name: "Let it go on by itself" });
   await expect(go).toHaveAttribute("aria-disabled", "true");
   await expect(codex).toContainText("Choose the model first.");
+  await expect(codex).toContainText("It cannot take over the conversation. A new agent gets the brief and what was saved. Later steps");
   await codex.getByRole("button", { name: /^Lighter model: / }).click();
   const open = page.getByRole("dialog", { name: "Lighter model" });
   await expect(open.getByRole("button", { name: /Opus/ })).toHaveCount(0);
@@ -64,8 +67,9 @@ test("a backup is another company’s, starts anew there, and a Claude plan wait
   await change(page, "Codex").click();
   await expect(codex).toContainText("It cannot take over the conversation. A new agent gets the brief and what was saved.");
   await expect(codex).toContainText("Not Second Codex: It is a plan of the same company.");
-  await codex.getByRole("radio", { name: /^Go on at once on a backup account/ }).check();
-  await codex.getByRole("button", { name: /^Backup account: / }).click();
+  await codex.getByRole("radio", { name: /^Go on with a backup account/ }).check();
+  await expect(codex).toContainText("Choose the backup first.");
+  await codex.getByRole("button", { name: "Backup account: Choose a backup" }).click();
   const open = page.getByRole("dialog", { name: "Backup account" });
   await expect(open.locator("[data-row]").filter({ hasText: "GPT" })).toHaveCount(0);
   await takeRow(open.locator("[data-row]").filter({ hasText: "Opus" }).last());
@@ -92,9 +96,9 @@ test("a choice that ended says why, and another person is read first", async ({ 
   await expect(demo).toContainText("Goes on by itself at the reset");
   await row(page, "Stand-in").getByRole("button", { name: "Turn off automatic starts" }).click();
   // Now the account as a whole asks.
-  await expect(demo).toContainText("You did not decide yet what it may spend.");
+  await expect(demo).toContainText("You can change this once you allow it without a limit.");
   await row(page, "Stand-in").getByRole("button", { name: "Allow without a limit" }).click();
-  await expect(demo).toContainText("It asks you, because you took back what an account in it may spend.");
+  await expect(demo).toContainText("It asks you, because you turned off automatic starts for an account in your choice.");
 });
 
 const after = (more: Partial<AfterLimit>): AfterLimit => ({ generation: 1, next: "goes_on", step: "reset", accountId: "acc-codex", ...more });
@@ -106,6 +110,7 @@ test("the task says what happens next and when, and the owner can be asked inste
   await orchard.open("tasks/t-drafts");
   const next = page.getByRole("region", { name: "Continue Build" });
   await expect(next.getByRole("heading")).toHaveText(/^Goes on at .*\d.* with\s+Codex, gpt-large, on your ChatGPT plan$/);
+  await expect(next).not.toContainText("Usage limit reached");
   await expect(next.getByRole("button")).toHaveCount(1);
   await audit(page);
   await next.getByRole("button", { name: "Ask me instead" }).click();
@@ -117,16 +122,18 @@ test("the task says what happens next and when, and the owner can be asked inste
 test("what is in the way is said, and a backup on a Claude plan is ready for the tap", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [phase] = mock.phase("t-drafts-build");
-  phase.afterLimit = after({ stuck: "Codex is not signed in." });
+  phase.afterLimit = after({ step: "lighter", asks: { model: "gpt-small" }, stuck: "Codex is not signed in." });
   await orchard.open("tasks/t-drafts");
   const next = page.getByRole("region", { name: "Continue Build" });
-  await expect(next).toContainText("It could not go on yet: Codex is not signed in. Orchard tries again.");
-  await expect(next.getByRole("button", { name: "Ask me instead" })).toBeVisible();
+  await expect(next).toContainText("Orchard could not go on yet with Codex: Codex is not signed in. It tries again by itself.");
+  await expect(next.getByRole("button", { name: "Stop trying" })).toBeVisible();
+  // The tap goes on with what they chose for the limit.
+  await expect(next.getByRole("button", { name: "Agent and model: Codex, GPT Small" })).toBeVisible();
 
   phase.afterLimit = after({ next: "taps", step: "backup", accountId: "acc-claude", asks: { model: "claude-opus-9" } });
   mock.changed();
   await page.reload();
-  await expect(next).toContainText("You chose Claude Code for this. Nothing starts there without your tap.");
+  await expect(next).toContainText("You chose Claude Code as the backup for this limit. It starts only when you tap.");
   await expect(next.getByRole("button", { name: "Agent and model: Claude Code, Opus 9" })).toBeVisible();
   await expect(dock(page).getByRole("button", { name: "Continue with Claude Code" })).toBeVisible();
   await expect(next.getByRole("button", { name: "Ask me instead" })).toHaveCount(0);
@@ -141,4 +148,23 @@ test("a plan that is used up is no failure, and everything else that failed says
   delete phase.run!.atLimit;
   mock.changed();
   await expect(next.getByRole("heading").first()).toHaveText("The last worker failed");
+});
+
+test("by default nobody asks before the reset, and the owner can go on earlier", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-drafts-build");
+  phase.asksAt = new Date(Date.now() + 3 * 3_600_000).toISOString();
+  await orchard.open("tasks/t-drafts");
+  const next = page.getByRole("region", { name: "Continue Build" });
+  await expect(next).toContainText(/Orchard asks you at .*\d.*, after the reset\. If you do not want to wait, continue with another account or model\./);
+  await expect(dock(page).getByRole("button", { name: /^Continue with/ })).toBeVisible();
+  await audit(page);
+});
+
+test("the end of a pause says what goes on after a limit, and why not before", async ({ page, orchard }) => {
+  const [phase, task] = orchard.mock.phase("t-drafts-build");
+  orchard.mock.pause(task.projectId);
+  phase.afterLimit = after({ at: new Date(Date.now() + 3 * 3_600_000).toISOString() });
+  await orchard.open("tasks/t-drafts");
+  await expect(page.getByRole("region", { name: "Continue Build" }).getByRole("heading")).toHaveText(/^Goes on with\s+Codex, .*, once the project goes on, and not before .*\d/);
+  await expect(page.getByRole("region", { name: /is paused$/ })).toContainText("Build reached a limit, and it then goes on with Codex, once it can.");
 });

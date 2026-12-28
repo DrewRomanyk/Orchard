@@ -2940,8 +2940,9 @@ finish
     let task = orchard.until_status(&id, BUILD, "stopped");
     // As if it had ended at a limit. How it does that is in `after-a-limit`.
     place.rows(
-        "INSERT INTO after_limits(space,phase,generation,choice,at)
-        SELECT r.space,r.phase,r.generation,(SELECT max(number) FROM limit_choices),1 FROM runs r
+        "INSERT INTO after_limits(space,phase,generation,choice,at,plan)
+        SELECT r.space,r.phase,r.generation,(SELECT max(number) FROM limit_choices),1,
+            coalesce((SELECT version FROM plans WHERE task=p.task),0) FROM runs r
         JOIN phases p ON p.id=r.phase WHERE r.generation=2 AND p.name='Implement' RETURNING phase",
     );
     let path = at(implement, "ask-at-limit");

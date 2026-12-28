@@ -726,10 +726,11 @@ pub struct Changes {
 }
 
 /// The accounts that are at their usage limit now. A time after the year 9999 has no name in
-/// SQLite, so it counts like none.
+/// SQLite, so it counts like none. One counts for `more` seconds after its end.
 pub(crate) async fn limits(
     from: impl sqlx::SqliteExecutor<'_>,
     space: &str,
+    more: i64,
 ) -> Result<HashMap<String, AtLimit>> {
     let rows: Vec<(String, String, String, i64, bool)> = sqlx::query_as(
         "WITH named AS (SELECT *, limited_until<=?2 OR datetime(limited_until,'unixepoch') IS NULL
@@ -737,7 +738,7 @@ pub(crate) async fn limits(
         hits AS (SELECT account, detail, ended_at, guessed,
             iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named)
         SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until,'unixepoch'), until, guessed
-        FROM hits h WHERE unixepoch()<until
+        FROM hits h WHERE unixepoch()-?3<until
         AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
             AND n.started_at>h.ended_at AND n.ending IN ('asked','finished')
             -- A lighter model that works says nothing about the one that reached the limit.
@@ -747,6 +748,7 @@ pub(crate) async fn limits(
     )
     .bind(space)
     .bind(NO_RESET)
+    .bind(more)
     .fetch_all(from)
     .await?;
     // The newest one counts.
@@ -897,7 +899,7 @@ impl Store {
             Option<String>,
         );
         let mut tx = self.0.begin().await?;
-        let mut limits = limits(&mut *tx, space).await?;
+        let mut limits = limits(&mut *tx, space, 0).await?;
         let mut chosen = choices(&mut tx, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT id,name,kind,budget,balanced,by_use,choice,plugin FROM accounts a

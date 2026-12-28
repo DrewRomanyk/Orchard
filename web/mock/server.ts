@@ -563,7 +563,9 @@ export class Mock {
         } else if (phase.status === "result") {
           add({ ...at, section: phase.result!.offer?.with === "lead" ? "waiting" : "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
         } else if (phase.status === "stopped" && phase.afterLimit?.next === "goes_on" && !phase.afterLimit.stuck) {
-          add({ ...at, section: "waiting", kind: "waiting", title: name, detail: "It goes on by itself when the limit starts again.", at: phase.run?.endedAt ?? task.updatedAt });
+          add({ ...at, section: "waiting", kind: "waiting", title: name, detail: `It goes on by itself when the limit of ${this.#account(phase.afterLimit.accountId).name} resets.`, at: phase.run?.endedAt ?? task.updatedAt });
+        } else if (phase.status === "stopped" && phase.asksAt !== undefined) {
+          add({ ...at, section: "waiting", kind: "waiting", title: name, detail: `The limit of ${this.#account(phase.run!.accountId).name} is reached. It asks you once that resets.`, at: phase.run!.endedAt! });
         } else if (phase.status === "stopped") {
           add({ ...at, section: "needs_you", kind: "stopped", title: name, detail: phase.run?.detail ?? "It ended without a result.", at: phase.run?.endedAt ?? task.updatedAt });
         } else if (phase.status === "continue") {
@@ -688,6 +690,11 @@ export class Mock {
       const detail = this.#cannotStart(this.#account(accountId), asks);
       return { taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, accountId, ...(detail && { detail }) };
     }));
+    if (paused) for (const task of mine.filter((task) => this.#held(task))) for (const { id, name, status, afterLimit } of task.phaseDetails) {
+      if (status !== "stopped" || afterLimit?.next !== "goes_on") continue;
+      const detail = afterLimit.at === undefined ? undefined : "The limit has to reset first.";
+      goesOn.push({ taskId: task.id, title: task.title, phaseId: id, name, accountId: afterLimit.accountId, afterLimit: true, ...(detail && { detail }) });
+    }
     return { newest: this.#pauses.get(projectId) ?? 0, running, starts, goesOn };
   }
 
@@ -1263,7 +1270,7 @@ export class Mock {
       const { budget, was } = body as T.SetBudget;
       if (!repeat && was !== account.budget) throw outdated("The budget was changed after this was shown.");
       if (!repeat) account.budget = budget;
-      if (!repeat && budget === "not_set") this.limits.ends(account.id, "It asks you, because you took back what an account in it may spend.");
+      if (!repeat && budget === "not_set") this.limits.ends(account.id, "It asks you, because you turned off automatic starts for an account in your choice.");
       this.changed();
       return account;
     }

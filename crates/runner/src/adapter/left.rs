@@ -41,6 +41,19 @@ impl WhatIsLeft {
         limits.truncate(MOST);
         (!limits.is_empty()).then_some(Self { limits, more })
     }
+
+    /// When work can go on after a run hit a limit a moment before this was read. `None` if nothing here
+    /// is used up, if one that is does not say when it resets, and if they are for different models,
+    /// because then nobody knows which of them it was.
+    pub fn resets_after(&self, now: i64) -> Option<i64> {
+        let used_up: Vec<_> = self.limits.iter().filter(|one| one.left == 0).collect();
+        let first = used_up.first()?;
+        if used_up.iter().any(|one| one.of != first.of) {
+            return None;
+        }
+        let resets = used_up.iter().map(|one| one.resets.filter(|at| *at > now));
+        resets.collect::<Option<Vec<_>>>()?.into_iter().max()
+    }
 }
 
 /// From `agy usage --json`. `None` if any of it is not what Orchard knows, because then the rest is
@@ -449,6 +462,41 @@ mod tests {
             group["primary"]["windowDurationMins"] = minutes;
             let found = of_codex(&codex_answer(&json!({ "codex": group }))).unwrap();
             assert_eq!(short(&found)[0], "-: Limit 88 - 1800000000");
+        }
+    }
+
+    #[test]
+    fn a_limit_that_is_used_up_says_when_work_can_go_on() {
+        let one = |of: &str, left, resets| LeftOf {
+            of: (!of.is_empty()).then(|| of.into()),
+            name: "Weekly".into(),
+            left,
+            lasts: None,
+            resets,
+        };
+        let at = |limits: &[LeftOf]| {
+            let limits = limits.to_vec();
+            WhatIsLeft { limits, more: true }.resets_after(100)
+        };
+        assert_eq!(at(&[one("", 0, Some(101)), one("", 40, None)]), Some(101));
+        // Both have to be over.
+        assert_eq!(
+            at(&[one("A", 0, Some(300)), one("A", 0, Some(200))]),
+            Some(300)
+        );
+        assert_eq!(
+            at(&[one("A", 0, Some(300)), one("B", 1, Some(400))]),
+            Some(300)
+        );
+        for unknown in [
+            vec![one("", 1, Some(200))],
+            vec![one("", 0, None)],
+            vec![one("", 0, Some(100))],
+            vec![one("A", 0, Some(300)), one("A", 0, None)],
+            vec![one("A", 0, Some(300)), one("A", 0, Some(99))],
+            vec![one("A", 0, Some(300)), one("B", 0, Some(300))],
+        ] {
+            assert_eq!(at(&unknown), None, "{unknown:?}");
         }
     }
 

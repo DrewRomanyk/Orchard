@@ -176,6 +176,7 @@ pub fn phase() -> Phase {
         newer_base: None,
         goes_on: None,
         after_limit: None,
+        asks_at: None,
         tries: None,
         run: None,
         review: None,
@@ -334,6 +335,7 @@ pub fn full_phase() -> Phase {
             stuck: Some(s("This account’s budget is used up.")),
         }),
         after_limit: Some(after_limit(NextAtLimit::GoesOn)),
+        asks_at: Some(s(AT)),
         tries: Some(Tries {
             all: vec![Try {
                 n: 1,
@@ -807,6 +809,7 @@ pub fn pausing() -> Pausing {
         phase_id: s("p-2"),
         name: s("Build"),
         account_id: s("codex"),
+        after_limit: detail.map(|_| true),
         detail: detail.map(s),
     };
     Pausing {
@@ -1225,8 +1228,9 @@ pub fn after_limit(next: NextAtLimit) -> AfterLimit {
         account_id: s("codex"),
         asks: Some(asks()),
         at: goes_on.then(|| s("2026-12-27T14:00:00Z")),
-        says: (next == NextAtLimit::Asks)
-            .then(|| s("It asks you, because it went on after two resets and saved nothing.")),
+        says: (next == NextAtLimit::Asks).then(|| {
+            s("It asks you, because the agent went on after two resets and saved nothing.")
+        }),
         stuck: goes_on.then(|| s("Codex did not answer.")),
     }
 }
@@ -1252,8 +1256,7 @@ pub fn limit_choice(step: Option<LimitStep>, holds: bool) -> LimitChoice {
             ],
             false => vec![],
         },
-        locked: (!made)
-            .then(|| s("That is fixed, because work on a Claude plan never starts by itself.")),
+        locked: (!made).then(|| s("That is fixed for a Claude plan.")),
         step,
         account_id: made.then(|| s("claude")),
         asks: made.then(asks),

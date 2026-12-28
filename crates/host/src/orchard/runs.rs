@@ -22,8 +22,8 @@ use orchard_runner::{
     stop_hidden,
 };
 use orchard_store::{
-    Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, Reason as Because, SetAside,
-    Standing, Worker,
+    Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, ReachedLimit, Reason as Because,
+    SetAside, Standing, Worker,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -688,7 +688,7 @@ pub struct End {
     /// Only [`Because::NoResult`] lets anything start again.
     pub reason: Option<Because>,
     pub detail: String,
-    pub limited_until: Option<i64>,
+    pub limit: Option<ReachedLimit>,
 }
 
 impl End {
@@ -697,7 +697,7 @@ impl End {
             ending,
             reason: None,
             detail: detail.into(),
-            limited_until: None,
+            limit: None,
         }
     }
 
@@ -842,8 +842,15 @@ impl Orchard {
                 // Its other phases still start by themselves.
                 let standing = self.standing(worker).await;
                 if standing.is_ok_and(|now| now.automatic && now.is_for.task().is_some()) {
-                    detail += " You approved one start by itself, and this was it. The next one needs \
-                               your tap.";
+                    // Nobody knows if the store does not say it, and then nothing is claimed.
+                    detail += match self.store.is_after_limit(worker).await {
+                        Ok(true) => " It was to go on after a limit. The next try needs your tap.",
+                        Ok(false) => {
+                            " You approved one start by itself, and this was it. The next one needs \
+                             your tap."
+                        }
+                        Err(_) => " The next one needs your tap.",
+                    };
                 }
                 let end = End::new(Ending::Failed, detail).because(Because::NotStarted);
                 (end, None)
@@ -1447,39 +1454,58 @@ impl Orchard {
                     Failure::Connection => Because::Connection,
                     Failure::Unknown => Because::Crashed,
                 };
-                let (detail, limited_until) = self.failure(worker, failure, sure, &detail).await;
+                let (detail, limit) = self.failure(worker, failure, sure, &detail).await;
                 End {
                     ending: Ending::Failed,
                     reason: Some(reason),
                     detail,
-                    limited_until,
+                    limit,
                 }
             }
         }
     }
 
-    /// The sentence for the owner, and until when the account is at its limit. Nothing starts again
-    /// because of it.
+    /// The sentence for the owner, and the limit that it ended at.
     async fn failure(
         &self,
         worker: &Worker,
         failure: Failure,
         sure: bool,
         said: &str,
-    ) -> (String, Option<i64>) {
-        let (until, limited_until) = match &failure {
-            Failure::UsageLimit {
-                resets: Some(Reset::At(at)),
-            } => (self.store.clock(*at).await.unwrap_or_default(), Some(*at)),
-            Failure::UsageLimit { .. } => (String::new(), Some(NO_RESET)),
-            _ => (String::new(), None),
+    ) -> (String, Option<ReachedLimit>) {
+        let is_limit = matches!(failure, Failure::UsageLimit { .. });
+        // First, because what the owner chooses while this asks a tool is for the next time. If nobody
+        // can tell what they chose, they are asked.
+        let choice = match is_limit {
+            true => (self.store.limit_choice_of(worker).await).unwrap_or_default(),
+            false => None,
         };
         let account = self.standing(worker).await.map(|standing| standing.account);
         let account = account.unwrap_or_default();
+        let failure = match failure {
+            Failure::UsageLimit {
+                resets: resets @ (None | Some(Reset::Said(_))),
+            } => {
+                let at = self.store.now().await.unwrap_or_default();
+                let (orchard, id) = (self.clone(), account.clone());
+                let shown = blocking(move || orchard.tools.when_it_resets(&id, &at));
+                let shown = shown.await.ok().flatten().map(Reset::At);
+                Failure::UsageLimit {
+                    resets: shown.or(resets),
+                }
+            }
+            other => other,
+        };
+        let (when, until) = match &failure {
+            Failure::UsageLimit {
+                resets: Some(Reset::At(at)),
+            } => (self.store.clock(*at).await.unwrap_or_default(), *at),
+            _ => (String::new(), NO_RESET),
+        };
         let whose = Whose::of(&self.tools, &account);
         (
-            explained(&failure, &until, sure, &whose, said),
-            limited_until,
+            explained(&failure, &when, sure, &whose, said),
+            is_limit.then_some(ReachedLimit { until, choice }),
         )
     }
 
@@ -1495,14 +1521,14 @@ impl Orchard {
             ending,
             reason,
             detail,
-            limited_until,
+            limit,
         } = end;
         let detail = self.tokens.hide(&detail);
         if fault::fails("end recorded") {
             return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
         }
         // The first ending holds. This also fences, so nothing can be saved from here on.
-        let news = (self.store).end_run_for(worker, ending, reason, &detail, limited_until);
+        let news = (self.store).end_run_for(worker, ending, reason, &detail, limit);
         if news.await? && !detail.is_empty() {
             let kind = match ending {
                 Ending::Failed | Ending::Lost => LogKind::Problem,

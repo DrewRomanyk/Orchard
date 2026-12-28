@@ -22,6 +22,7 @@ use super::{
     first::StartedBy,
     lock,
     owner::{outdated, refused},
+    runs::now,
     show,
 };
 use crate::types::*;
@@ -35,7 +36,9 @@ const SETTLES: Duration = Duration::from_secs(15);
 impl Orchard {
     pub(super) async fn start_what_is_approved(self) {
         let mut closing = self.closing.subscribe();
+        let mut looked = now();
         loop {
+            looked = self.tell_of_resets(looked).await;
             self.start_approved().await;
             let settles = |since: &Instant| since.elapsed() < SETTLES;
             let again = match lock(&self.unconfirmed).values().any(settles) {
@@ -47,6 +50,37 @@ impl Orchard {
                 () = tokio::time::sleep(again) => {}
                 _ = closing.wait_for(|closing| *closing) => return,
             }
+        }
+    }
+
+    /// Work that waits for a reset to ask its owner has to ask then, and nothing else changes at that
+    /// moment. `since` and the result are in Unix milliseconds.
+    async fn tell_of_resets(&self, since: i64) -> i64 {
+        let until = now();
+        match (self
+            .store
+            .tasks_with_a_reset(SPACE, since / 1000, until / 1000))
+        .await
+        {
+            Ok(tasks) => {
+                self.tasks_changed(tasks);
+                until
+            }
+            Err(error) => {
+                eprintln!("Which limits reset is not known: {error}");
+                since
+            }
+        }
+    }
+
+    fn tasks_changed(&self, tasks: Vec<String>) {
+        if !tasks.is_empty()
+            && let Some(outside) = self.outside.get()
+        {
+            outside.feed.changed(Changed {
+                tasks,
+                ..Changed::default()
+            });
         }
     }
 
@@ -106,15 +140,7 @@ impl Orchard {
             before.get(*phase) != Some(*one) || stuck.get(*phase) != Some(*one)
         };
         let tasks = before.iter().chain(&stuck).filter(differs);
-        let tasks: Vec<_> = tasks.map(|(_, (task, _))| task.clone()).collect();
-        if !tasks.is_empty()
-            && let Some(outside) = self.outside.get()
-        {
-            outside.feed.changed(Changed {
-                tasks,
-                ..Changed::default()
-            });
-        }
+        self.tasks_changed(tasks.map(|(_, (task, _))| task.clone()).collect());
     }
 
     async fn start_one(&self, one: &ToStart) -> Reply<()> {
