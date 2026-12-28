@@ -1349,8 +1349,12 @@ async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {
     menu.runs = Contains::No;
     menu.look_at_place().await?;
     assert_eq!(many(&menu).await?, before + 1, "it was taken back");
-    // Nobody else looks at it any more.
+    // What came until then stays quiet. Nobody else looks at what comes later.
     done(menu.taps(RolloutTap::Leave).await?);
+    assert_eq!(many(&menu).await?, before + 1);
+    menu.now += HOUR;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
     assert_eq!(many(&menu).await?, before + 2);
     Ok(())
 }
