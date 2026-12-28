@@ -1216,6 +1216,9 @@ const STILL: &[(&str, &str)] = &[
     ("forget_reads", "about the Host"),
     ("end_first_look", "about the Host"),
     ("hand_up_overdue", "leaves out dropped tasks, see below"),
+    ("move_on", "the drop ended what it would move"),
+    ("may_still_move", "the drop ended what it would move"),
+    ("tap_rollout", "the drop ended what it is about"),
 ];
 
 /// The names of the methods that write, read from the store itself.
@@ -1413,6 +1416,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.approve(tap(), &undecided, approve).await?;
     check("approve", said == Tapped::Refused(NO)).await?;
+    let said = store.let_move(tap(), &undecided, (1, 1), &[]).await?;
+    check("let_move", said == Tapped::Refused(NO)).await?;
     let undoes = Undoes {
         publication: 1,
         ..Undoes::default()
