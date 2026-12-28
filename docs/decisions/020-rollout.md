@@ -33,7 +33,9 @@ clean up: 14 days after everyone has it
 - **Only Orchard uses it.** As long as it counts, no rule of the owner, no Lead and no worker moves this flag.
 - **It ends** with the next approval of the design, or when the owner leaves the flag as it is. A newer version of the design that nobody approved holds the steps.
 - **Another approval goes on where the flag is,** if it has the same share as one of its steps, or else with the next higher one. If the new design has no schedule for a flag that is open for somebody, the owner first turns it off or leaves it.
-- **From an old page only a pause and "off" count.** Going on, a yes and leaving the flag to the owner rest on the pause, on who has the flag and on whether it has to be off. Otherwise an old page could end a newer pause, or leave a flag open that it shows as off, and nobody would watch it.
+- **But it answers nothing that holds the flag or that the flag asks the owner.** A pause, "off", a move by hand, a crossed limit, a lost answer and a move that failed three times stay as they are, also if the yes for the flag comes only after the approval. The sentence beside the tap says what stays, and what the flag asked before stands under "Needs you" again. Whoever took the flag over themselves ended that, so a yes after it begins anew.
+- **A step that the old right began is not taken for undone.** If its program did not write yet, it does not write any more. If nobody knows, the flag asks. Turning off goes on.
+- **From an old page only a pause and "off" count.** Going on, a yes and leaving the flag to the owner rest on the pause, on who has the flag and on whether it has to be off. So does the approval of a design that moves the flag, and it rests on the last right as well. Otherwise an old page could end a newer pause, take a flag back that the owner took over, or leave one open that it shows as off, and nobody would watch it.
 - **A task cannot be dropped, and its project not archived or its initiative completed, while its flag is open for somebody and Orchard watches it.** Otherwise nobody would watch. The owner first turns it off or leaves it, which is one tap.
 - **Going back to an older Orchard ends it.** Only the newer data knows what was done since.
 
@@ -85,7 +87,8 @@ Two small things that name no product, both in [the format](../../contracts/arti
 2. After a crossed limit the owner is asked, also if little happened. A repair that starts by itself needs [several changes in one task](../proposals/many-changes.md#order).
 3. A number that is not good makes the time of the step begin again. The other way would be to ask at once.
 4. By itself Orchard turns a flag off only in the way that the owner agreed to. The other way would be to run whatever a new version of the kind does for "off", which is quicker and lets another program act without a yes.
-5. A step is a share in percent. A group such as "the team" needs a word in the contract, and comes with the first real product that has them.
+5. After the approval of another design a flag that was turned off stays off, and "Begin again" is a tap of its own. The other way would be to take the approval for that tap.
+6. A step is a share in percent. A group such as "the team" needs a word in the contract, and comes with the first real product that has them.
 
 ## Not taken
 

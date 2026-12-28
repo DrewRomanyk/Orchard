@@ -40,6 +40,10 @@ sent! {
         /// Stands for what the kind of the flag does for it. It is there once nothing is missing, and
         /// `ReadPlan` sends it back.
         shown: String,
+        /// Stands for the last right for this flag in the task: how it ended, the pause, the newest step,
+        /// who has the flag and whether it has to be off. Without it there was none. `ReadPlan` sends it
+        /// back.
+        before: String,
         /// What else has to happen after it is off, if that is not enough.
         not_enough: String,
     }
@@ -128,10 +132,12 @@ sent! {
 }
 
 received! {
-    /// One flag of a design, as the owner read it before the yes: `RolloutPlan.says` and `.shown`.
+    /// One flag of a design, as the owner read it before the yes: `RolloutPlan.says`, `.shown` and
+    /// `.before`.
     struct ReadPlan {
         says: String,
         shown: String,
+        before: Option<String>,
     }
 
     /// For a design that is approved already. `Approval.rollouts` does it with the approval.

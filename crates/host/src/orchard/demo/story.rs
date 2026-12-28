@@ -1020,6 +1020,7 @@ impl Visitor {
                         .map(|plan| ReadPlan {
                             says: plan.says.clone(),
                             shown: plan.shown.clone().unwrap_or_default(),
+                            before: plan.before.clone(),
                         })
                         .collect(),
                 };

@@ -8,7 +8,7 @@ mod shop;
 use std::fs;
 
 use program::*;
-use serde_json::json;
+use serde_json::{Value, json};
 use shop::*;
 
 #[test]
@@ -184,5 +184,76 @@ fn the_yes_for_a_flag_can_come_later_and_hands_move_it_too() {
     until_state(&host, &task, "opens");
     shop.passes(DAY, 0.01);
     until_share(&shop, &host, &task, 100);
+    host.stop();
+}
+
+/// An approval of the next design answers nothing for the flag, and says so before the tap.
+#[test]
+fn what_holds_a_flag_holds_it_after_the_next_approval_too() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    let revise = |after: i64, steps: &str| {
+        let text = shop.design().replace("100% for 24 hours", steps);
+        let new = json!({ "after": after, "text": text });
+        host.tap(&format!("/api/tasks/{task}/design"), &new)
+    };
+    let says = |task: &Value| text(&task["rolloutPlans"]["plans"][0]["says"]).to_owned();
+
+    // The page is open while the owner pauses the flag in another tab.
+    let old = revise(1, "50% for 24 hours, 100% for 24 hours");
+    assert!(!says(&old).contains("stays"), "{old}");
+    taps(&host, &rollout(&host, &task), "pause");
+    let mut body = approval(&old);
+    body["rollouts"] = read_plans(&old);
+    let path = format!("/api/tasks/{task}/approve");
+    assert_eq!(host.refused(&path, &body).0, 409);
+    let shown = host.task(&task);
+    assert_eq!(shown["design"]["publication"]["number"], 1, "{shown}");
+    let stays = "This flag stays paused. You let it go on yourself.";
+    assert!(says(&shown).contains(stays), "{shown}");
+    // Whoever made up a page that only leaves out what was there before gets nothing either.
+    let mut body = approval(&shown);
+    body["rollouts"] = read_plans(&shown);
+    body["rollouts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("before");
+    assert_eq!(host.refused(&path, &body).0, 409);
+    approve(&host, &task);
+    shop.passes(3 * DAY, 0.01);
+    until_seen(&host, &task, |one| {
+        one["state"] == "stands" && text(&one["now"]).starts_with("You paused it.")
+    });
+    assert_eq!(shop.flag(), (true, 10));
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+    taps(&host, &rollout(&host, &task), "go_on");
+    until_share(&shop, &host, &task, 10);
+    shop.passes(DAY, 0.01);
+    until_share(&shop, &host, &task, 50);
+
+    // Off is off for the next design as well, and it asks once.
+    taps(&host, &rollout(&host, &task), "off");
+    let next = revise(2, "100% for 12 hours");
+    let stays = "This flag is off and stays off until you let it begin again.";
+    assert!(says(&next).contains(stays), "{next}");
+    approve(&host, &task);
+    let asks = until_state(&host, &task, "asks");
+    assert_eq!(asks["asks"]["yes"], "Begin again with 10%", "{asks}");
+    shop.passes(3 * DAY, 0.01);
+    until_seen(&host, &task, |one| one["asks"] == asks["asks"]);
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    assert!(!shop.flag().0);
+    taps(&host, &asks, "yes");
+    until_share(&shop, &host, &task, 10);
+    assert_eq!(
+        shop.moves(),
+        ["10.0 did", "50.0 did", "0.0 did", "10.0 did"]
+    );
     host.stop();
 }

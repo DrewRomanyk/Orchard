@@ -52,7 +52,31 @@ pub struct MayMove<'a> {
     pub name: Option<&'a str>,
     /// Who gets the flag now, in percent.
     pub share: f64,
+    /// [`FlagBefore::shown`] as it was on screen. `None` if there was nothing before.
+    pub before: Option<&'a str>,
     pub now: i64,
+}
+
+/// The last right for a flag in the same task, before the owner gives another one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlagBefore {
+    pub flag: String,
+    /// Stands for that right, how it ended, and everything that a tap on the flag rests on.
+    pub shown: String,
+    pub stays: Option<Stays>,
+}
+
+/// What the new right takes over. Only a tap of its own ends it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stays {
+    pub paused: bool,
+    pub at: At,
+    /// The last move that no reading has shown yet.
+    pub tried: Option<Tried>,
+    /// The owner said off, and not only a number.
+    pub off_by_owner: bool,
+    /// Whose move [`Self::tried`] is.
+    pub rollout: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,7 +202,7 @@ pub struct Way<'a> {
 
 impl Way<'_> {
     /// Whether people get what the design says. What nobody can see is nobody's no.
-    fn is_as_agreed(&self, fields: &Values) -> bool {
+    pub fn is_as_agreed(&self, fields: &Values) -> bool {
         self.with.iter().all(|(name, value)| {
             let field = self.shows.get(name);
             field.is_none_or(|field| fields.get(field) == Some(value))
@@ -453,14 +477,58 @@ fn ended_as(state: &str) -> Ended {
 /// For the tap that approves, as it is stored. It has what the owner read and nothing that can change
 /// until the same tap comes again. Without one it says what it always said.
 pub(crate) fn moves(rollouts: &[MayMove<'_>]) -> String {
-    let all = rollouts.iter().map(|one| (one.says, one.digest));
+    let all = rollouts
+        .iter()
+        .map(|one| (one.says, one.digest, one.before));
     match rollouts {
         [] => String::new(),
         _ => json(&("rollouts", all.collect::<Vec<_>>())),
     }
 }
 
-/// Every approval of a design comes here. What an earlier one let Orchard do ends with it.
+/// The last right for each flag of this task.
+async fn flags_before(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Vec<FlagBefore>> {
+    let sql = format!(
+        "{COLUMNS} WHERE r.space=?1 AND r.task=?2 AND r.rowid=(SELECT max(n.rowid) FROM rollouts n
+            WHERE n.space=r.space AND n.task=r.task AND n.artifact=r.artifact)"
+    );
+    let rows = sqlx::query(&sql).bind(space).bind(task);
+    let mut all = vec![];
+    for row in rows.fetch_all(&mut *tx).await? {
+        let id: String = row.try_get("id")?;
+        let ended: Option<String> = row.try_get("ended")?;
+        let last = last_move(tx, space, &id).await?.map(|(_, tried)| tried);
+        // A step whose answer is lost keeps its number.
+        let is_lost = last.is_some_and(|tried| tried.ended == Ended::Unsure);
+        // An approval without a yes for the flag ends the right as well, and says nothing about a pause.
+        // Whoever took the flag over, or let it come to its end, begins anew.
+        let goes_on = matches!(ended.as_deref(), None | Some("replaced"));
+        let mut at = at_of(&row)?;
+        if ended.is_some() {
+            // Nobody could have it then, so the numbers since say nothing about it.
+            at.read_to = i64::MAX;
+        }
+        all.push(FlagBefore {
+            flag: row.try_get("artifact")?,
+            shown: json(&(&id, &ended, on_screen(&row)?, is_lost)),
+            stays: goes_on.then_some(Stays {
+                paused: row.try_get::<Option<i64>, _>("paused")?.is_some(),
+                at,
+                tried: last,
+                off_by_owner: row.try_get("off_by_owner")?,
+                rollout: id,
+            }),
+        });
+    }
+    Ok(all)
+}
+
+/// Every approval of a design comes here. What an earlier one let Orchard do ends with it, but not what
+/// holds the flag.
 pub(crate) async fn begin(
     tx: &mut SqliteConnection,
     tap: Tap<'_>,
@@ -484,8 +552,15 @@ pub(crate) async fn begin(
     if !rights.is_empty() && !asked.eq(schedules.iter().map(|one| &*one.text)) {
         return Ok(Err(Refusal::Outdated));
     }
-    let open: Vec<(String, i64, bool, String)> = sqlx::query_as(&format!(
-        "SELECT r.artifact, r.read_to, {CAN_BE_OPEN}, a.title FROM rollouts r
+    let before = flags_before(tx, space, task).await?;
+    let before_of = |flag: &str| before.iter().find(|one| one.flag == flag);
+    let is_as_shown =
+        |one: &MayMove<'_>| before_of(one.flag).map(|before| &*before.shown) == one.before;
+    if !rights.iter().all(is_as_shown) {
+        return Ok(Err(Refusal::Outdated));
+    }
+    let open: Vec<(String, bool, String)> = sqlx::query_as(&format!(
+        "SELECT r.artifact, {CAN_BE_OPEN}, a.title FROM rollouts r
         JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
         WHERE r.space=? AND r.task=? AND r.ended IS NULL"
     ))
@@ -493,10 +568,10 @@ pub(crate) async fn begin(
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
-    let nobody_watches = |(flag, _, can_be_open, _): &&(String, i64, bool, String)| {
+    let nobody_watches = |(flag, can_be_open, _): &&(String, bool, String)| {
         *can_be_open && rights.iter().all(|one| one.flag != flag)
     };
-    if let Some((_, _, _, title)) = open.iter().find(nobody_watches) {
+    if let Some((_, _, title)) = open.iter().find(nobody_watches) {
         return Ok(Err(Refusal::FlagIsOpen(title.clone())));
     }
     let now = rights.first().map(|one| one.now);
@@ -533,15 +608,18 @@ pub(crate) async fn begin(
             );
             return Ok(Err(Refusal::Schedule(why)));
         }
+        let stays = before_of(one.flag).and_then(|before| before.stays.as_ref());
         // Nobody read the numbers since then, and they can have crossed a limit.
-        let before = open.iter().find(|(flag, ..)| flag == one.flag);
-        let read_to = before.map_or(one.now, |(_, read_to, ..)| one.now.min(*read_to));
+        let at = stays.map_or_else(
+            || At::given(one.share, one.now),
+            |stays| stays.at.approved_again(one.now),
+        );
         let id = new_id(tx, "o").await?;
         sqlx::query(
             "INSERT INTO rollouts(space,id,task,publication,newest,artifact,place,numbers,schedule,
-                says,digest,set_by,set_at,share,seen,since,read_to,asked_at)
-            SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?12,?14,?12
-            FROM revisions WHERE space=?1 AND task=?3",
+                says,digest,set_by,set_at,seen,share,since,read_to,asked_at,is_off,off_by_owner,paused)
+            SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,
+                iif(?20,0,NULL) FROM revisions WHERE space=?1 AND task=?3",
         )
         .bind(space)
         .bind(&id)
@@ -556,14 +634,38 @@ pub(crate) async fn begin(
         .bind(tap.owner)
         .bind(one.now)
         .bind(one.share)
-        .bind(read_to)
+        .bind(at.share)
+        .bind(at.since)
+        .bind(at.read_to)
+        .bind(at.asked_at)
+        .bind(at.off)
+        .bind(stays.is_some_and(|stays| stays.off_by_owner))
+        .bind(stays.is_some_and(|stays| stays.paused))
         .execute(&mut *tx)
         .await?;
+        if let Some(stays) = stays {
+            take_over(tx, space, &stays.rollout, &id).await?;
+        }
     }
     if let Some(first) = rights.first() {
         name_flag(tx, space, task, first.name).await?;
     }
     Ok(Ok(()))
+}
+
+/// Nobody knows yet what came of the last move, whoever approved something since.
+async fn take_over(tx: &mut SqliteConnection, space: &str, from: &str, to: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO rollout_moves(space,rollout,number,action,was,becomes,why,tries,at)
+        SELECT space,?3,0,action,was,becomes,why,tries,at FROM rollout_moves
+        WHERE space=?1 AND rollout=?2 AND closed=0",
+    )
+    .bind(space)
+    .bind(from)
+    .bind(to)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// Others can wait for the flag of this task, and the task is done only once everyone has it. So it gets
@@ -1029,6 +1131,12 @@ impl Store {
         Ok(())
     }
 
+    /// What another yes for a flag of this task rests on.
+    pub async fn flags_before(&self, space: &str, task: &str) -> Result<Vec<FlagBefore>> {
+        let mut tx = self.0.begin().await?;
+        flags_before(&mut tx, space, task).await
+    }
+
     /// Those that Orchard moves now, the oldest first.
     pub async fn rollouts(&self, space: &str) -> Result<Vec<RolloutView>> {
         self.rollouts_where(space, "r.ended IS NULL AND ?2 IS NULL", None)
@@ -1180,15 +1288,19 @@ impl Store {
             let Some(row) = found else {
                 return Ok(false);
             };
-            let to: f64 =
-                sqlx::query_scalar("SELECT becomes FROM rollout_moves WHERE space=? AND action=?")
-                    .bind(space)
-                    .bind(action)
-                    .fetch_one(&mut *tx)
-                    .await?;
+            let (to, number): (f64, i64) = sqlx::query_as(
+                "SELECT becomes, number FROM rollout_moves WHERE space=? AND action=? AND rollout=?",
+            )
+            .bind(space)
+            .bind(action)
+            .bind(row.try_get::<&str, _>("id")?)
+            .fetch_one(&mut *tx)
+            .await?;
             let digest: String = row.try_get("digest")?;
+            // A step of the right before is none of this one.
             let goes = to <= 0.0
-                || !row.try_get::<bool, _>("is_off")? && held(tx, &row, &digest).await?.is_none();
+                || number > 0
+                    && !row.try_get::<bool, _>("is_off")? && held(tx, &row, &digest).await?.is_none();
             if goes {
                 sqlx::query("UPDATE artifact_actions SET decided_at=? WHERE space=? AND id=?")
                     .bind(now)
