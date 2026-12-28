@@ -53,7 +53,7 @@ export function PacksSection({ params }: { params: URLSearchParams }) {
 function Flows({ pack, uses }: { pack: Pack; uses: WorkflowUse[] | undefined }) {
   if (pack.workflows.length === 0) return null;
   return (
-    <ul aria-label={`Workflows of ${pack.name}`} className="list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
+    <ul aria-label={`Workflows of ${pack.name}`} className="list-none divide-y divide-border overflow-hidden pl-0! rounded-lg border border-border bg-background">
       {pack.workflows.map((flow) => <FlowRow key={flow.id} flow={flow} uses={uses} />)}
     </ul>
   );
@@ -184,11 +184,13 @@ export function wordsOf(pack: Pack, bundles: Bundles): string | undefined {
 const bundleOf = ({ from, name }: Pack, { attached }: Bundles) => (from === "bundle" ? attached.find(({ packs }) => packs.includes(name)) : undefined);
 
 /** Where a pack is from. */
-export const Source = ({ pack }: { pack: Pack }) => <>{packFrom[pack.from]}{pack.from !== "orchard" && <> · <Inert text={pack.name} /></>}</>;
+export function Source({ pack, bundles }: { pack: Pack; bundles: Bundles }) {
+  const bundle = bundleOf(pack, bundles);
+  return <>{packFrom[pack.from]}{bundle && <> <Inert text={bundle.name} /></>}{pack.from === "folder" && <>: <Folder path={pack.folder} /></>}</>;
+}
 
 function PackRow({ pack, bundles, fold }: { pack: Pack; bundles: Bundles; fold: Fold }) {
   const words = wordsOf(pack, bundles);
-  const bundle = bundleOf(pack, bundles);
   const all = <>
     <p><Inert text={pack.description} /></p>
     {pack.skills.length > 0 && (
@@ -204,7 +206,7 @@ function PackRow({ pack, bundles, fold }: { pack: Pack; bundles: Bundles; fold: 
     <li>
       <Collapsible open={fold.isOpen(`${pack.name}/skills`)} onOpenChange={(open) => fold.set(`${pack.name}/skills`, open)}>
         <CollapsibleTrigger className="text-left"><span><Inert text={pack.name} /> <Version of={pack.version} /></span></CollapsibleTrigger>
-        <p className={`${QUIET} pl-5.5`}>{packFrom[pack.from]}{bundle && <> <Inert text={bundle.name} /></>}{pack.from === "folder" && <>: <Folder path={pack.folder} /></>}</p>
+        <p className={`${QUIET} pl-5.5`}><Source {...{ pack, bundles }} /></p>
         <CollapsibleContent>
           <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 pt-2 pb-1 sm:pl-5.5">{words === undefined ? all : <Said by={words}>{all}</Said>}</div>
         </CollapsibleContent>

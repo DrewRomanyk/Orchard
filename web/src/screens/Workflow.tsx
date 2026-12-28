@@ -50,7 +50,7 @@ export function WorkflowPage({ id }: { id: string }) {
     <Wait of={usePacks()} what="the workflow">
       {({ packs, bundles }) => {
         const one = known(id, packs, bundles);
-        return one ? <FlowDetail {...one} /> : (
+        return one ? <FlowDetail {...one} bundles={bundles} /> : (
           <Missing title="This workflow does not exist" why="No pack has it any more. A task that began with it keeps it.">
             <p><a href={ALL}>All workflows</a></p>
           </Missing>
@@ -60,13 +60,13 @@ export function WorkflowPage({ id }: { id: string }) {
   );
 }
 
-function FlowDetail({ flow, pack, words }: Known) {
+function FlowDetail({ flow, pack, bundles, words }: Known & { bundles: Bundles }) {
   return (
     <div className="mx-auto grid w-full max-w-[calc(var(--col-table)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-7 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <header className="grid grid-cols-[minmax(0,1fr)] gap-1">
         <a href={ALL} className="inline-flex min-h-8 w-fit items-center gap-1 text-sm font-medium text-muted-foreground no-underline hover:text-foreground touch:min-h-touch"><ArrowLeft className="size-4" />All workflows</a>
         <Title name={plain(flow.name)} className="font-sans text-xl font-bold tracking-tight"><Inert text={flow.name} /></Title>
-        <p className={QUIET}><Source pack={pack} /> · Version <Inert text={flow.version} /></p>
+        <p className={QUIET}><Source {...{ pack, bundles }} /> · Version <Inert text={flow.version} /></p>
         <Uses id={flow.id} />
       </header>
       <Framed by={words}>
@@ -98,7 +98,7 @@ export function usesSay(use: WorkflowUse | undefined): string {
 const ABREAST: Record<number, [lanes: string, arrow: string]> = {
   1: ["", ""],
   2: ["@xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]", "@xl:top-3 @xl:-left-5 @xl:translate-x-0 @xl:rotate-0"],
-  3: ["@2xl:grid-cols-3", "@2xl:top-3 @2xl:-left-5 @2xl:translate-x-0 @2xl:rotate-0"],
+  3: ["@min-[40rem]:grid-cols-3", "@min-[40rem]:top-3 @min-[40rem]:-left-5 @min-[40rem]:translate-x-0 @min-[40rem]:rotate-0"],
   4: ["@4xl:grid-cols-4", "@4xl:top-3 @4xl:-left-5 @4xl:translate-x-0 @4xl:rotate-0"],
 };
 
@@ -112,7 +112,7 @@ function Lanes({ flow, pack }: { flow: Workflow; pack: Pack }) {
       <Lost flow={flow} />
       <ol aria-label={`Phases of ${plain(flow.name)}`} className={cn("grid list-none grid-cols-[minmax(0,1fr)] items-start gap-6", lanes)}>
         {design && (
-          <Lane {...lane} first off={false} head={<h2 className="px-1 text-base font-semibold">Design</h2>}>
+          <Lane {...lane} first off={false} head={<h2 className="flex min-h-8 items-center px-1 text-base font-semibold touch:min-h-touch">Design</h2>}>
             <ol aria-label="Steps of Design" className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
               <li>
                 <Tap flow={flow} part={{ is: "design" }} className={CARD}><b className="font-semibold">{DESIGN}</b><span className={SMALL}>You</span></Tap>
@@ -146,7 +146,7 @@ function PhaseLane({ flow, pack, arrow, phase, first }: { flow: Workflow; pack: 
     <Lane first={first} off={phase.off !== undefined} arrow={arrow} head={
       <div>
         <h2 className="text-base">
-          <Tap flow={flow} part={part} className="flex min-h-8 items-center justify-between gap-2 rounded-md px-1 touch:min-h-touch">
+          <Tap flow={flow} part={part} className="flex min-h-8 items-center justify-between gap-2 rounded-md px-1 aria-expanded:bg-accent touch:min-h-touch">
             <span className="min-w-0 font-semibold"><Inert text={phase.word} /></span>{phase.off && <span className={cn(SMALL, "shrink-0 font-normal")}>Optional</span>}
           </Tap>
         </h2>
@@ -154,20 +154,24 @@ function PhaseLane({ flow, pack, arrow, phase, first }: { flow: Workflow; pack: 
       </div>
     }>
       <ol aria-label={`Steps of ${plain(phase.word)}`} className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
-        {phase.steps.map((one) => <StepCard key={one.step.name} flow={flow} pack={pack} one={one} />)}
+        {phase.steps.map((one) => <StepCard key={one.step.name} {...{ flow, pack, phase, one }} />)}
       </ol>
     </Lane>
   );
 }
 
-function StepCard({ flow, pack, one: { step, begins, off } }: { flow: Workflow; pack: Pack; one: FlowStep }) {
+function StepCard({ flow, pack, phase, one }: { flow: Workflow; pack: Pack; phase: FlowPhase; one: FlowStep }) {
+  const { step, off } = one;
   const part: FlowPart = { is: "step", name: step.name };
-  const about = [off && "Optional", begins ? NEW_AGENT : "Same agent", step.review && "Independent review", step.readOnly ? "Reads only" : "May change files"].filter(Boolean).join(" · ");
+  const from = goesOnFrom(phase, one);
+  // After a step with an agent of its own, "same" would name the wrong one.
+  const agent = !from ? NEW_AGENT : from === phase.steps[phase.steps.indexOf(one) - 1] ? "Same agent" : `Agent of ${from.step.name}`;
+  const about = [off && "Optional", agent, step.review && "Independent review", step.readOnly ? "Reads only" : "May change files"].filter(Boolean).join(" · ");
   return (
     <li className="min-w-0">
       <Tap flow={flow} part={part} className={cn(CARD, off && "border-dashed border-input")}>
         <span className="font-semibold"><Inert text={step.name} /></span>
-        <span className={SMALL}>{about}</span>
+        <span className={SMALL}><Inert text={about} /></span>
       </Tap>
       <Below flow={flow} pack={pack} part={part} name={plain(step.name)} />
       <p className={cn(SMALL, "flex items-center gap-1.5 pt-2 pl-3")}><ArrowDown className="size-3.5 shrink-0" />Then it waits for you</p>
@@ -271,7 +275,7 @@ function PhaseBody({ phase: { word, off, steps }, words }: { phase: FlowPhase; w
   const agents = steps.filter(({ begins }) => begins).length;
   return <>
     {off && <Framed by={words}><Off of={off} /></Framed>}
-    <p>{steps.length === 1 ? "It has one step, and a new agent does it." : `Its ${steps.length} steps follow each other. ${agents === 1 ? "One agent does all of them." : agents === steps.length ? "Each has an agent of its own." : `${agents} agents share them.`}`} You see the result of each step before the next one begins.</p>
+    <p>{steps.length === 1 ? "It has one step, and a new agent does it." : `Its ${steps.length} steps follow each other. ${agents === 1 ? "One agent does all of them." : agents === steps.length ? "Each has an agent of its own." : `${agents} agents share them.`}`} The result of each step needs a yes before the next one begins.</p>
     <ol aria-label={`What ${plain(word)} does`} className="grid list-decimal gap-1 pl-5">
       {steps.map(({ step, begins, off }) => <li key={step.name}><Inert text={step.name} /> <span className={QUIET}>{[off && "optional", begins ? "new agent" : "same agent"].filter(Boolean).join(", ")}</span></li>)}
     </ol>

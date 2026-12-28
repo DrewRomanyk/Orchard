@@ -95,6 +95,16 @@ test("the page of a workflow shows its way from the design on, and a tap opens a
   await expect(shown(page, "Approve the design").getByRole("heading", { name: "Acceptance" })).toBeVisible();
 });
 
+test("a step whose agent had a break names whose agent goes on", async ({ page, orchard }) => {
+  const flow = orchard.mock.world.packs[0]!.workflows.find(({ id }) => id === "flow-build")!;
+  const step = (name: string, more: object) => ({ ...flow.phases[0]!, name, partOf: "Build", ...more });
+  flow.phases = [step("Write", { sharesAgent: true }), step("Tidy", { sharesAgent: true }), step("Doubt", {}), step("Settle", { sharesAgent: true })];
+  await orchard.open("packs/flow-build");
+  for (const [name, agent] of [["Write", "New agent"], ["Tidy", "Same agent"], ["Doubt", "New agent"], ["Settle", "Agent of Tidy"]] as const) await expect(lanes(page).getByRole("link", { name: new RegExp(`^${name}`) })).toContainText(`${name}${agent} · `);
+  await lanes(page).getByRole("link", { name: /^Settle/ }).click();
+  await expect(shown(page, "Settle")).toContainText("The agent of Tidy goes on.");
+});
+
 test("on a phone a step unfolds right below its card, which stays where it was", async ({ page, orchard }) => {
   test.skip(!phone(), "Beside the page there is room.");
   await orchard.open("packs/example-tools-incidents%2Flook-back");
@@ -203,6 +213,8 @@ test("without a bundle the page says what one is and how to attach it", async ({
 
 test("the text of a skill is shown word for word, as text, with whose words it is", async ({ page, orchard }) => {
   await orchard.open("packs");
+  const inList = await page.getByRole("link", { name: /^Look back at an incident/ }).evaluate((row) => row.getBoundingClientRect().left - row.closest("ul")!.getBoundingClientRect().left);
+  expect(inList).toBeLessThan(2);
   // Nothing of the pack stands outside of a frame, or it could speak as Orchard.
   await expect(page.getByRole("group", { name: "Words of the bundle example-tools" })).toContainText("Look back at an incident");
   const packs = page.getByRole("region", { name: "Packs", exact: true });
@@ -232,6 +244,7 @@ test("a workflow only suggests who accepts, and the page says so first", async (
   await expect(page.getByText("You accept each step unless you let the Lead do it.")).toBeVisible();
   await page.getByRole("link", { name: /^Look back at an incident/ }).click();
   await expect(page.getByRole("group", { name: "Words of the bundle example-tools" })).toContainText("Find out why an incident happened");
+  await expect(page.getByText("From the bundle example-tools · Version 1.0.0")).toBeVisible();
   await card(page, "Repair the cause").click();
   await expect(shown(page, "Repair the cause")).toContainText("The workflow suggests: the Lead accepts, and you when it is unsure, only if every check passed. That counts only if you choose it.");
   await card(page, "Reconstruct").click();

@@ -216,6 +216,12 @@ test("the page of a workflow says what is off, and when it is worth having", asy
   await expect(phases.getByRole("link", { name: /^Build$/ })).toHaveCount(1);
   await expect(phases.getByRole("link", { name: /^Log check/ })).toHaveText("Log checkOptional · New agent · Reads only");
   await phases.getByRole("link", { name: /^Rollout/ }).click();
+  if (test.info().project.name !== "phone") {
+    // Beside the open panel there is still room for its lanes on a usual wide screen.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.getByRole("complementary", { name: "A part of a workflow" })).toBeVisible();
+    await expect.poll(() => phases.locator(":scope > li").evaluateAll((all) => new Set(all.map((one) => one.getBoundingClientRect().top)).size)).toBe(1);
+  }
   const off = "Off until you switch it on for a task.";
   await expect(page.getByText(`${off} “When members get the change behind a feature flag.”`)).toBeVisible();
   await phases.getByRole("link", { name: /^Log check/ }).click();
