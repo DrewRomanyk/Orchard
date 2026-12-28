@@ -1,4 +1,4 @@
-import { audit, choices, doing, expect, more, test } from "./orchard.ts";
+import { audit, choices, dock, doing, expect, more, test } from "./orchard.ts";
 import type { Locator, Page } from "@playwright/test";
 
 // What the owner chooses on a task: a list opens on its button, and what needs words beside the task. Nothing opens in the middle.
@@ -45,6 +45,24 @@ test("a choice opens on its button, and Escape or a tap beside it closes it and 
       await expect(menuButton(page)).toBeFocused();
     }
   }
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("a tap beside a menu only closes it, also where the page has a button right there", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const start = dock(page).getByRole("button", { name: /^Start with/ });
+  await expect(start).toHaveAttribute("aria-disabled", "false");
+  const { x, y, width, height } = (await start.boundingBox())!;
+  const menu = page.getByRole("menu");
+  await menuButton(page).click();
+  await expect(menu).toBeVisible();
+  for (const open of [menu, page.getByRole("dialog")]) {
+    if (open !== menu) await choices(page, WAIT);
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await expect(open).toHaveCount(0);
+    await expect(menuButton(page)).toBeFocused();
+  }
+  await expect(start).toBeVisible();
   expect(orchard.sent()).toEqual([]);
 });
 

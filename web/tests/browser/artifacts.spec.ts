@@ -453,6 +453,7 @@ test("a draft that goes only after its question closed leaves the focus to the a
   const asks = draft.getByRole("button", { name: "Change or send…" });
   const opener = await asks.elementHandle();
   await asks.click();
+  await expect(question(page)).toBeVisible();
   // The page hears late that the draft is sent.
   let hears = () => {};
   const late = new Promise<void>((done) => (hears = done));

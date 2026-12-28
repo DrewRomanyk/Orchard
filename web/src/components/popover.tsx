@@ -37,7 +37,7 @@ export function PopoverContent({ align = "start", side = "bottom", sideOffset = 
   const focuses = (by: string) => { (first?.(by) ?? box.current)?.focus({ preventScroll: true }); return false; };
   return (
     <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Positioner className="isolate z-50 outline-none" collisionPadding={8} side={stays ?? side} collisionAvoidance={fits ? { side: "shift", align: "shift", fallbackAxisSide: "none" } : { side: "flip", fallbackAxisSide: "none" }} {...{ align, sideOffset, anchor }}>
+      <PopoverPrimitive.Positioner className="isolate z-50 outline-none" collisionPadding={8} positionMethod={fits ? "fixed" : "absolute"} side={stays ?? side} collisionAvoidance={fits ? { side: "shift", align: "shift", fallbackAxisSide: "none" } : { side: "flip", fallbackAxisSide: "none" }} {...{ align, sideOffset, anchor }}>
         <PopoverPrimitive.Popup ref={box} data-slot="popover-content" initialFocus={focuses} className={cn(popup, "max-h-(--available-height) max-w-(--available-width) overflow-y-auto outline-none", className)} {...props}>
           <LeavesFocus />
           <StaysThere keep={keep} />

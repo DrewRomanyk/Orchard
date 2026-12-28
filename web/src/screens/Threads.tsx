@@ -234,12 +234,12 @@ function Tools({ thread, newest }: { thread: Thread; newest: number }) {
         <Button variant="outline" className={cn(IN_BAR, ROOM)} disabled={works || busy} focusableWhenDisabled {...why} onClick={() => put(!settled)}>{settled ? <Again /> : <Settled />}<span className={WORDS}>{settle}</span></Button>
         <PanelLink panel={turn} className={cn(buttonVariants(), SIZE, TURN, ROOM)}><ToTask /><span className={WORDS}>Turn into a task</span></PanelLink>
         <DropdownMenu>
-          <DropdownMenuTrigger ref={menu} render={<Button variant="ghost" size="icon" aria-label="More about this thread" />}><Dots /></DropdownMenuTrigger>
+          <DropdownMenuTrigger ref={menu} id="more-thread" render={<Button variant="ghost" size="icon" aria-label="More about this thread" />}><Dots /></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => snooze(true)}>{snoozes}…</DropdownMenuItem>
             <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => put(!settled)}>{settle}</DropdownMenuItem>
-            <DropdownMenuItem className={IN_MENU} onClick={() => afterMenu(turn)}>Turn into a task</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => afterMenu(`log.${id}`)}>The log of its runs</DropdownMenuItem>
+            <DropdownMenuItem className={IN_MENU} onClick={() => afterMenu(turn, menu.current)}>Turn into a task</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => afterMenu(`log.${id}`, menu.current)}>The log of its runs</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </BarEnd>

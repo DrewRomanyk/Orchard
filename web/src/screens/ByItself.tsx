@@ -208,7 +208,7 @@ export function Arrange({ view }: { view: Pick<TaskView, "task" | "project" | "p
         </fieldset>
       )}
       <Starting task={task} accounts={accounts} held={isHeld(task, project)} goesOn of={itself} />
-      <Plan task={task} />
+      <Plan task={task} as="h2" />
       {projectUnread && <Unread />}
       <Act look="go" change={change} shown={shown} off={whyNotStarting(task, project, chosen, accounts)} onAct={(was) => {
         const starts = starting(was, chosen);

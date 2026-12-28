@@ -285,7 +285,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         {reopens && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
             <p className="min-w-0 flex-1 text-sm text-muted-foreground">Opens <Inert text={reopens.name} /> again, so an agent can work on it.</p>
-            <Button variant={hasNeeds || !page ? "outline" : "default"} id="ask-for-changes" onClick={() => openPanel(reopenPanel(task, reopens))}>Ask for changes</Button>
+            <Button variant={hasNeeds || !page ? "outline" : "default"} id={`changes-to-${artifact.id}`} onClick={() => openPanel(reopenPanel(task, reopens))}>Ask for changes</Button>
           </div>
         )}
       </section>

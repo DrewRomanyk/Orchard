@@ -84,11 +84,11 @@ const Ended = ({ check: { name, state, commit, output }, of: { result, save } }:
 const WHOLE = 3;
 
 /** What the plan says beside the design. The owner approves it with the design. */
-export function Plan({ task }: { task: Task }) {
+export function Plan({ task, as: Heading = "h3" }: { task: Task; as?: "h2" | "h3" }) {
   const { flag, waits } = task.plan;
   return (flag !== undefined || waits.length > 0) && (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
-      <h3 className="font-semibold">What the plan says</h3>
+      <Heading className="font-semibold">What the plan says</Heading>
       {flag !== undefined && <p>It ships behind the flag <code><Inert text={flag} /></code>.</p>}
       <WaitList task={task} />
     </section>
