@@ -48,10 +48,17 @@ test("a worker that Orchard cannot see is named in every list, needs the owner l
   // It comes back while the owner is about to stop it. Nothing of what they read there has changed.
   await page.getByRole("button", { name: "More about this task" }).click();
   await page.getByRole("menuitem", { name: "Stop Review…" }).click();
+  const work = page.locator('section[aria-labelledby^="work-"]');
+  // On a phone the question covers the task, which stands still until it is seen again. The bar above says that the news came.
+  if (!wide) await expect(work).toBeHidden();
   mock.losesSight(phase, undefined);
-  await expect(page.locator('section[aria-labelledby^="work-"]')).not.toContainText("Not seen");
+  if (wide) await expect(work).not.toContainText("Not seen");
+  else await expect(page.getByRole("button", { name: `Open the sidebar, needs you: ${waiting}`, exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Stop now" })).toBeEnabled();
   await page.getByRole("button", { name: "Close" }).click();
+  await expect(work).toBeVisible();
+  // At once, and not only after a moment.
+  expect(await work.textContent()).not.toContain("Not seen");
   await expect(step(page, "Review")).toHaveText(/, now$/);
   await expect(standing(page)).not.toContainText("cannot see");
   await page.goto(`${orchard.url}#/needs-you`);

@@ -2,6 +2,8 @@
 //! for that. A wish is about what one run hands in. Whether it still fits is read from the work each time,
 //! so nobody has to remember to end it. See decision 014.
 
+use std::collections::BTreeSet;
+
 use orchard_core::{
     RunFor,
     artifact::{Choice, Limit, Value, Values, Who},
@@ -819,6 +821,18 @@ impl Store {
     /// The no of the owner that holds for this task.
     pub async fn no_to_wish(&self, space: &str, task: &str) -> Result<Option<NoView>> {
         no(&mut *self.0.begin().await?, space, task).await
+    }
+
+    /// The tasks of all such noes, in one question.
+    pub async fn noes_to_wishes(&self, space: &str) -> Result<BTreeSet<String>> {
+        let all: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT task FROM create_wishes
+            WHERE space=? AND state='declined' AND back IS NULL",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
+        Ok(all.into_iter().collect())
     }
 
     /// The owner lets their right count for this task again, after a no. `id` is that no, and `rule` the
