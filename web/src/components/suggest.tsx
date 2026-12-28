@@ -23,6 +23,8 @@ export function Suggest({ all, value, onChange, called, className, ...props }: O
   const fits = typed && word ? all.filter((one) => one.toLowerCase().includes(word)) : all;
   // While the list is open, Base UI hides the rest of the page from a screen reader. So it only is with something to choose.
   const helps = fits.length > 1 || (fits.length === 1 && fits[0] !== value);
+  // For good, or it would open again by itself once something fits, wherever the owner is by then.
+  if (open && !helps) setOpen(false);
   return (
     <Autocomplete.Root items={fits.slice(0, MOST)} mode="none" value={value} openOnInputClick
       open={open && helps}

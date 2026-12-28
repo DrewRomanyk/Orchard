@@ -100,6 +100,22 @@ test("the branch comes from a list, and another name can still be typed", async 
   await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ base: "only-there" });
 });
 
+test("the list of branches never opens by itself after the owner has left the field", async ({ page, orchard }) => {
+  // Two of the names have this in them.
+  orchard.mock.world.projects.find(({ id }) => id === "prj-orchard")!.base = "ex";
+  await orchard.open("projects/prj-orchard/settings");
+  const field = page.getByLabel("Branch new work starts from");
+  await field.fill("only-there");
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await expect(field).toHaveValue("ex");
+  await page.waitForTimeout(300);
+  await expect(field).toHaveAttribute("aria-expanded", "false");
+  // Whoever types on finds it again, also after a name that it does not have.
+  await field.fill("only-there");
+  await field.fill("ne");
+  await expect(page.getByRole("listbox", { name: "Branches" }).getByRole("option")).toHaveText(["next"]);
+});
+
 test("on a phone the way back to the settings stands once above a section", async ({ page, orchard }) => {
   test.skip(!phone(), "Beside the list of sections no page needs a way back.");
   await orchard.open("accounts");
