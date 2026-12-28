@@ -3,6 +3,8 @@
 #
 #   scripts/github/runner.sh install    also brings a new version of the service and of before-job.sh, and ends a check that runs
 #   scripts/github/runner.sh remove     stops it, signs it off at GitHub and deletes its folder
+#   scripts/github/runner.sh let <login>...     only these people start something here from now on, and then the repository may be public. The
+#                                       owner decides that. Without a name nobody is on the list, and a public repository stops the runner.
 #   scripts/github/runner.sh whole <computer>   lets that one check next from now on, and no other. This works from any computer with a sign-in
 #
 # Without a sign-in to GitHub on this computer, after either word: --token-from-input. Then a computer that has one asks
@@ -50,6 +52,25 @@ if [ "${1:-}" = whole ]; then
   done
   exit 0
 fi
+if [ "${1:-}" = let ]; then
+  shift
+  [ $# -gt 0 ] || { rm -f "$home/may-start" "$home/refused"; echo "Nobody is on the list. A public repository stops this runner."; exit 0; }
+  mkdir -p "$home"
+  people=
+  for login; do
+    [[ $login =~ ^[A-Za-z0-9-]+$ ]] || { echo "Nobody at GitHub can have the name $login." >&2; exit 2; }
+    # Everybody can read the number, so this needs no sign-in.
+    one=$(curl -q -fsS -m 20 "https://api.github.com/users/$login" | jq -er 'select(.type == "User") | "\(.id) \(.login)"') || { echo "GitHub names no person $login. The list stays as it was." >&2; exit 1; }
+    people+=$one$'\n'
+  done
+  # In one step, so that no job reads half of it.
+  printf %s "$people" > "$home/may-start.new"
+  mv "$home/may-start.new" "$home/may-start"
+  # A person has looked, so before-job.sh counts from the beginning.
+  rm -f "$home/refused"
+  printf 'Only these start something here:\n%s' "$people"
+  exit 0
+fi
 case ${2:-} in
 "") ;;
 --token-from-input)
@@ -61,7 +82,7 @@ esac
 
 case ${1:-} in
 install)
-  is_private || { echo "Nobody can tell that $repository is private, so no runner belongs here." >&2; exit 1; }
+  [ -f "$home/may-start" ] || is_private || { echo "Nobody can tell that $repository is private, and no list says who may start something, so no runner belongs here." >&2; exit 1; }
   mkdir -p "$home/runner" "$units"
   if [ ! -x "$home/runner/run.sh" ]; then
     file=$(mktemp)
@@ -70,7 +91,9 @@ install)
     echo "$sum  $file" | sha256sum --check --quiet
     tar -xzf "$file" -C "$home/runner"
   fi
-  install -m 755 "$here/before-job.sh" "$home/before-job.sh"
+  # In one step, because half of it could allow a job.
+  install -m 755 "$here/before-job.sh" "$home/before-job.sh.new"
+  mv "$home/before-job.sh.new" "$home/before-job.sh"
   install -m 644 "$here/orchard-checks.service" "$units/orchard-checks.service"
   if [ ! -f "$home/runner/.runner" ]; then
     (cd "$home/runner" && ACTIONS_RUNNER_INPUT_TOKEN=$(token registration) ./config.sh --unattended --url "https://github.com/$repository" \
@@ -88,7 +111,7 @@ remove)
   systemctl --user daemon-reload
   ;;
 *)
-  echo "Usage: scripts/github/runner.sh install | remove [--token-from-input], or whole <computer>" >&2
+  echo "Usage: scripts/github/runner.sh install | remove [--token-from-input], let [<login>...], or whole <computer>" >&2
   exit 2
   ;;
 esac

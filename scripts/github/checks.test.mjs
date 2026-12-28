@@ -2,7 +2,7 @@
 // What GitHub starts on the owner's computer, with stand-ins for GitHub, mise and systemctl. The lane is the real one, in a home of its own.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
@@ -225,15 +225,15 @@ test("the workflow has the least rights and puts nothing from outside into a com
   assert.equal(text.match(/permissions:/g).length, 1);
   assert.doesNotMatch(text, /pull_request_target|workflow_run|issue_comment|secrets|\buses:|self-hosted/);
   assert.deepEqual([...text.matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name), ["pull_request", "push", "check"]);
-  assert.deepEqual([...text.matchAll(/runs-on: (.+)/g)].map(([, name]) => name), ["${{ github.event_name == 'push' && 'orchard-whole' || 'orchard-quick' }}"]);
+  assert.deepEqual([...text.matchAll(/runs-on: (.+)/g)].map(([, name]) => name), ["${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'push' && 'orchard-whole' || 'orchard-quick' }}"]);
   // Every `run`, in one line or in a block.
   const commands = [...text.matchAll(/^( *)(?:- )?run: (?:\|\n((?:\1 {2,}.*\n)+)|(.+)\n)/gm)].map(([, , block, line]) => block ?? line);
   assert.equal(commands.length, text.match(/\brun: /g).length);
   for (const one of commands) assert.doesNotMatch(one, /\$\{\{/);
-  // The variables that a step gets have only what GitHub makes itself, or one of three words.
+  // The variables that a step gets have only what GitHub makes itself, or one of four words.
   const given = [...text.matchAll(/^ +([A-Z_]+): (.+)$/gm)].map(([, name, value]) => `${name} ${value}`);
   assert.deepEqual([...new Set(given)], ["SHA ${{ github.event.pull_request.head.sha || github.sha }}",
-    "KIND ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
+    "KIND ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
   // GitHub and gh count a job that was skipped as good.
   assert.doesNotMatch(text, /^ {4}if:/m);
 });
@@ -242,7 +242,7 @@ test("each push and the label get one check, and nothing else gets or stops one"
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8");
   assert.match(text, /^ {4}types: \[opened, reopened, synchronize, labeled\]$/m, "a draft that is ready starts no empty job before each merge");
   // Of what GitHub's expressions can do, these use only what JavaScript means by it too.
-  const [group, name, kind] = [/^ {2}group: \$\{\{ (.+) \}\}$/m, /^ {4}name: \$\{\{ (.+) \}\}$/m, /^ {6}KIND: \$\{\{ (.+) \}\}$/m].map(one => {
+  const [group, name, kind, runsOn] = [/^ {2}group: \$\{\{ (.+) \}\}$/m, /^ {4}name: \$\{\{ (.+) \}\}$/m, /^ {6}KIND: \$\{\{ (.+) \}\}$/m, /^ {4}runs-on: \$\{\{ (.+) \}\}$/m].map(one => {
     const expression = one.exec(text)[1].replaceAll("github.event.pull_request.labels.*.name", "labels").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.");
     return new Function("github", "labels", "contains", `return ${expression}`);
   });
@@ -252,14 +252,18 @@ test("each push and the label get one check, and nothing else gets or stops one"
     ["labeled", { draft: true, label: "check", labels: ["check"] }, "check", "Check"], ["synchronize", { draft: true, labels: ["check"] }, "check", "Check"],
     ["labeled", { label: "other", labels: ["other", "check"] }, "nothing", "Nothing new to check"], ["labeled", { draft: true, label: "other", labels: ["other"] }, "nothing", "Nothing new to check"],
   ]) {
-    const github = { event_name: "pull_request", run_id: "own", event: { action, number: 7, ...(label && { label: { name: label } }), pull_request: { draft } } };
+    const from = full_name => ({ event_name: "pull_request", repository: "a/b", run_id: "own", event: { action, number: 7, ...(label && { label: { name: label } }), pull_request: { draft, head: { repo: full_name && { full_name } } } } });
+    const github = from("a/b");
     const given = [github, labels, (all, one) => all.includes(one)], why = `${action} ${labels} ${draft}`;
     assert.equal(kind(...given), is, why);
     assert.equal(name(...given), says, why);
     assert.equal(group(...given), is === "nothing" ? "own" : 7, why);
+    assert.equal(runsOn(...given), "orchard-quick", why);
+    // A fork that is gone has no repository.
+    for (const fork of ["c/b", null]) assert.deepEqual([runsOn, name, kind].map(one => one(from(fork), ...given.slice(1))), ["ubuntu-latest", "Not checked, because it comes from a fork", "fork"], why);
   }
-  const push = [{ event_name: "push", ref_name: "next", run_id: "own", event: {} }, [], () => false];
-  assert.deepEqual([group(...push), name(...push), kind(...push)], ["next", "Check", "check"]);
+  const push = [{ event_name: "push", repository: "a/b", ref_name: "next", run_id: "own", event: {} }, [], () => false];
+  assert.deepEqual([group(...push), name(...push), kind(...push), runsOn(...push)], ["next", "Check", "check", "orchard-whole"]);
 });
 
 test("a job that has nothing to check says so, and fails if it cannot tell", { skip: process.platform !== "linux" && "The runner is on Linux" }, () => inside(({ root, write, read, env }) => {
@@ -268,7 +272,7 @@ test("a job that has nothing to check says so, and fails if it cannot tell", { s
   write("step.sh", block);
   for (const [kind, there, code, said] of [
     ["check", "", 0, /state=pending\n-f\ndescription=The check runs/], ["draft", "", 0, /state=pending\n-f\ndescription=Not checked, because it is a draft/],
-    ["nothing", "0", 0, /state=pending\n-f\ndescription=Not checked\./], ["nothing", "1", 0, /^$/], ["nothing", undefined, 1, /^$/],
+    ["nothing", "0", 0, /state=pending\n-f\ndescription=Not checked\./], ["nothing", "1", 0, /^$/], ["nothing", undefined, 1, /^$/], ["fork", "", 1, /^$/],
   ]) {
     write("said", "");
     write("bin/gh", `#!/bin/sh\ncase "$2" in */status) ${there === undefined ? "exit 1" : `echo ${there}`} ;; *) printf '%s\\n' "$@" > "${root}/said" ;; esac\n`);
@@ -319,7 +323,34 @@ test("a runner is installed with a token from the input, where nobody is signed 
   assert.match(read("config"), /^abc --unattended --url https:\/\/github\.com\/DrewRomanyk\/Orchard --name second --no-default-labels --labels orchard-quick /);
   assert.equal(read("gh"), "");
   assert.match(read("systemctl"), /restart orchard-checks/);
+  // Where a list says who may start something, a new version can come although everybody can read the repository.
+  write("home/.local/share/orchard-checks/may-start", "7 Owner\n");
+  assert.equal(install("200", "abc\n", "--token-from-input").status, 0);
+  const folder = join(root, "home/.local/share/orchard-checks"), there = "home/.local/share/orchard-checks/before-job.sh";
+  assert.equal(read(there), readFileSync(join(ROOT, "scripts/github/before-job.sh"), "utf8"));
+  assert.deepEqual([statSync(join(root, there)).mode & 0o777, existsSync(join(folder, "before-job.sh.new"))], [0o755, false]);
 }));
+
+test("only people whom GitHub knows come onto the list of who may start something, and without a name nobody is on it", () => inside(({ root, write, read, env }) => {
+  const folder = "home/.local/share/orchard-checks", list = `${folder}/may-start`;
+  write("bin/curl", `#!/bin/sh\nfor last; do :; done\ncase $last in */owner) echo '{"id":7,"login":"Owner","type":"User"}' ;; */second) echo '{"id":8,"login":"second","type":"User"}' ;; */all) echo '{"id":9,"login":"all","type":"Organization"}' ;; *) exit 22 ;; esac\n`);
+  const run = (...more) => spawnSync("bash", [join(ROOT, "scripts/github/runner.sh"), ...more], { env, encoding: "utf8" }).status;
+  assert.equal(run("let", "owner"), 0);
+  assert.equal(read(list), "7 Owner\n");
+  write(`${folder}/refused`, "");
+  for (const names of [["owner", "nobody"], ["all"], ["../x"], ["second", ""]]) {
+    assert.notEqual(run("let", ...names), 0, names.join());
+    assert.deepEqual([read(list), existsSync(join(root, folder, "refused"))], ["7 Owner\n", true], "All stays as it was");
+  }
+  assert.equal(run("let", "owner", "second"), 0);
+  assert.deepEqual([read(list), existsSync(join(root, folder, "refused"))], ["7 Owner\n8 second\n", false]);
+  assert.equal(run("let"), 0);
+  assert.equal(existsSync(join(root, list)), false);
+}));
+
+test("before-job.sh runs a push of the branch that every change merges into", () => {
+  assert.equal(/^trunk=(.+)$/m.exec(readFileSync(join(ROOT, "scripts/github/before-job.sh"), "utf8"))[1], TRUNK);
+});
 
 test("one computer checks next, and it has that label before the other one loses it", () => inside(({ root, write, read, env }) => {
   write("bin/gh", `#!/bin/sh\necho "$*" >> "${root}/gh"\ncase "$*" in *per_page*) printf '7 athena\\n9 server\\n' ;; *runners/7/labels\\ --jq*) printf 'orchard-quick\\norchard-whole\\n' ;; esac\n`);
@@ -352,19 +383,82 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a disk that says nothing", code: 1, http: "404", df: "" },
     { name: "a used disk", code: 1, http: "404", more: { LIGHT_MOST_USED: "0" } },
   ];
-  for (const { name, code, http, event = PRIVATE, kind = "push", repository = "DrewRomanyk/Orchard", stops = false, more, df } of cases) {
+  // With the list of who may start something. These are what GitHub sends for a repository that everybody can read.
+  const LIST = "7 Owner\n8 second-one\n", OPEN = { id: 1, full_name: "DrewRomanyk/Orchard", private: false }, OWNER = { id: 7, login: "Owner" }, STRANGER = { id: 9, login: "stranger" };
+  const pushed = { repository: OPEN, sender: OWNER, ref: `refs/heads/${TRUNK}`, deleted: false };
+  const asked = (more = {}, repo = OPEN) => ({ repository: OPEN, sender: OWNER, pull_request: { head: { ref: "x", repo } }, ...more });
+  const by = ({ id, login }, again = login) => ({ GITHUB_ACTOR_ID: `${id}`, GITHUB_ACTOR: login, GITHUB_TRIGGERING_ACTOR: again });
+  const FORK = { id: 2, full_name: "stranger/Orchard", private: false }, pull = { kind: "pull_request" };
+  for (const one of [
+    { name: "a push of the trunk by the owner", code: 0, event: pushed },
+    { name: "a branch of the owner", code: 0, ...pull, event: asked() },
+    { name: "a branch of somebody else on the list, written in other letters", code: 0, ...pull, event: asked({ sender: { id: 8, login: "Second-One" } }), more: by({ id: 8, login: "SECOND-one" }) },
+    { name: "a rerun by somebody else on the list", code: 0, ...pull, event: asked(), more: by(OWNER, "second-one") },
+    { name: "a repository that is still private", code: 0, ...pull, event: asked({ repository: { ...OPEN, private: true } }) },
+    { name: "a fork", ...pull, event: asked({ sender: STRANGER }, FORK), more: by(STRANGER) },
+    { name: "a fork that the owner gave a label", ...pull, event: asked({}, FORK) },
+    { name: "a fork that calls itself as this repository", ...pull, event: asked({}, { ...FORK, full_name: OPEN.full_name }) },
+    { name: "a fork with the number of this repository", ...pull, event: asked({}, { ...FORK, id: 1 }) },
+    { name: "a fork that is gone", ...pull, event: asked({}, null) },
+    { name: "a branch here by somebody who is not on the list", ...pull, event: asked({ sender: STRANGER }), more: by(STRANGER) },
+    { name: "a branch here where only the sender is on the list", ...pull, event: asked(), more: by(STRANGER, "Owner") },
+    { name: "a branch here where only the sender is not on the list", ...pull, event: asked({ sender: STRANGER }) },
+    { name: "a rerun by somebody who is not on the list", ...pull, event: asked(), more: by(OWNER, "stranger") },
+    { name: "a rerun by nobody knows whom", ...pull, event: asked(), more: { GITHUB_TRIGGERING_ACTOR: undefined } },
+    { name: "a rerun by a number of the list", ...pull, event: asked(), more: by(OWNER, "7") },
+    { name: "somebody who took the name of the owner", ...pull, event: asked({ sender: { id: 9, login: "Owner" } }), more: by({ id: 9, login: "Owner" }) },
+    { name: "a push of another branch, which a changed workflow can ask for", event: { ...pushed, ref: "refs/heads/x" } },
+    { name: "a push of a tag with the name of the trunk", event: { ...pushed, ref: `refs/tags/${TRUNK}` } },
+    { name: "the end of the trunk", event: { ...pushed, deleted: true } },
+    { name: "a push of the trunk by somebody who is not on the list", event: { ...pushed, sender: STRANGER }, more: by(STRANGER) },
+    ...["workflow_run", "pull_request_target", "issue_comment", "workflow_dispatch", "schedule", "repository_dispatch", ""].map(kind => ({ name: `the event "${kind}" of the owner`, kind, event: { ...pushed, ...asked() } })),
+    { name: "a pull request that is called a push", event: asked() },
+    { name: "a push that is called a pull request", ...pull, event: pushed },
+    { name: "another repository in the event", event: { ...pushed, repository: { ...OPEN, full_name: "stranger/Orchard" } } },
+    { name: "an event without a number of the repository", ...pull, event: asked({ repository: { ...OPEN, id: undefined } }, { ...OPEN, id: undefined }) },
+    { name: "an event that nobody can read", event: "{" },
+    { name: "an empty event", event: "" },
+    { name: "two events", event: `${JSON.stringify(pushed)}\n${JSON.stringify(pushed)}` },
+    { name: "an empty list", event: pushed, list: "\n" },
+    { name: "a list with a name alone", event: pushed, list: `${LIST}Owner\n` },
+    { name: "a list that nobody can read", event: pushed, list: null },
+  ]) {
+    const { code = 1, list = LIST, more } = one, given = { ...one, code, list, more: { ...by(OWNER), ...more } };
+    // Nobody asks whether it is public, so that answer is never needed.
+    cases.push({ ...given, http: "000", name: `${one.name}, with a list,`, counts: code !== 0 });
+    if (code !== 0) cases.push({ ...given, http: "000", name: `${one.name}, with a list, and it is the second time,`, before: true, counts: true, stops: true });
+  }
+  cases.push(
+    { name: "a stranger in a private repository, with a list,", code: 1, http: "404", ...pull, list: LIST, event: asked({ repository: { ...OPEN, private: true }, sender: STRANGER }), more: by(STRANGER) },
+    { name: "the owner after one refusal, with a list,", code: 0, http: "000", list: LIST, event: pushed, more: by(OWNER), before: true, counts: true },
+    { name: "a full disk, with a list,", code: 1, http: "000", list: LIST, event: pushed, more: { ...by(OWNER), LIGHT_LEAST_FREE: "1000000" } },
+    { name: "a fork where nobody can count it, with a list,", code: 1, http: "000", ...pull, list: LIST, event: asked({}, FORK), more: by(OWNER), isClosed: true, stops: true },
+    { name: "a fork the second time where the runner cannot be stopped, with a list,", code: 1, http: "000", ...pull, list: LIST, event: asked({}, FORK), more: by(OWNER), before: true, counts: true, stops: true, fails: true },
+    { name: "a fork where the worker has a new name, with a list,", code: 1, http: "000", ...pull, list: LIST, event: asked({}, FORK), more: by(OWNER), counts: true, worker: "Worker (new) 2" },
+    { name: "a fork where no more file can be opened, with a list,", code: 1, http: "000", ...pull, list: LIST, event: asked({}, FORK), more: by(OWNER), counts: true, files: 4 },
+    { name: "a public repository where the runner cannot be stopped", code: 1, http: "200", stops: true, fails: true },
+    { name: "a public repository that a list allows, once that list is gone,", code: 1, http: "200", event: pushed, more: by(OWNER), stops: true },
+  );
+  for (const { name, code, http, event = PRIVATE, kind = "push", repository = "DrewRomanyk/Orchard", stops = false, more, df, list, before, counts = false, isClosed, fails, worker = "Runner.Worker", files } of cases) {
     test(`before a job: ${name} is ${code === 0 ? "allowed" : "refused, and no step runs, also none with always()"}`, () => inside(async ({ root, write, read, env }) => {
       write("event.json", typeof event === "string" ? event : JSON.stringify(event));
-      write("bin/curl", `#!/bin/sh\nprintf ${http}\n`);
-      write("bin/systemctl", `#!/bin/sh\necho "$*" >> "${root}/systemctl"\n`);
+      // Without an answer it fails as well.
+      write("bin/curl", `#!/bin/sh\nprintf ${http}\n${http === "000" ? "exit 7\n" : ""}`);
+      // It can fail too, and that saves no job.
+      write("bin/systemctl", `#!/bin/sh\necho "$*" >> "${root}/systemctl"\nexit ${fails ? 1 : 0}\n`);
+      const home = "home/.local/share/orchard-checks";
+      // One that nobody can read is a link that leads nowhere.
+      if (list === null) { write(`${home}/runner/x`, ""); symlinkSync("nowhere", join(root, home, "may-start")); } else if (list !== undefined) write(`${home}/may-start`, list);
+      if (before) write(`${home}/refused`, "");
+      if (isClosed) chmodSync(join(root, home), 0o555);
       if (df !== undefined) write("bin/df", `#!/bin/sh\necho "${df}"\n`);
       // This test can run inside of a check that GitHub started, so it stays away from the real ones.
       write("left/orchard-from-github-old/file", "");
       mkdirSync(join(root, "left/orchard-from-github-old/closed/inside"), { recursive: true });
       chmodSync(join(root, "left/orchard-from-github-old/closed"), 0);
-      symlinkSync("/bin/bash", join(root, "bin/Runner.Worker"));
-      // The runner goes on with such a step after the hook failed.
-      const { signal, stdout } = spawnSync(join(root, "bin/Runner.Worker"), ["-c", `bash "$1"; echo "ended with $?"; echo ran > "$2"`, "worker", join(ROOT, "scripts/github/before-job.sh"), join(root, "ran")], {
+      symlinkSync("/bin/bash", join(root, "bin", worker));
+      // The runner starts the hook like this, and goes on with such a step after it failed.
+      const { signal, stdout } = spawnSync(join(root, "bin", worker), ["-c", `${files ? `ulimit -n ${files}; ` : ""}bash --noprofile --norc -e -o pipefail "$1"; echo "ended with $?"; echo ran > "$2"`, "worker", join(ROOT, "scripts/github/before-job.sh"), join(root, "ran")], {
         env: { ...env, LIGHT_MOST_USED: "100000", LIGHT_LEAST_FREE: "0", ...more, ORCHARD_REFUSE_AFTER: "0", ORCHARD_LEFT_IN: join(root, "left"), GITHUB_REPOSITORY: repository, GITHUB_EVENT_NAME: kind, GITHUB_EVENT_PATH: join(root, "event.json") }, encoding: "utf8",
       });
       assert.equal(read("ran"), code === 0 ? "ran\n" : "", stdout);
@@ -372,6 +466,8 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
       assert.match(stdout, code === 0 ? /^Allowed: .*\nended with 0\n$/ : /^Refused: /);
       assert.equal(existsSync(join(root, "left/orchard-from-github-old")), code !== 0);
       if (code !== 0) chmodSync(join(root, "left/orchard-from-github-old/closed"), 0o700);
+      if (isClosed) chmodSync(join(root, home), 0o755);
+      assert.equal(existsSync(join(root, home, "refused")), counts, "Whether the next refusal stops the runner");
       assert.equal(read("systemctl"), stops ? "--user disable --now --no-block orchard-checks.service\n" : "");
     }));
   }
