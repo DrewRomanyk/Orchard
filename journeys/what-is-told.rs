@@ -1656,7 +1656,13 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             other[0][part] = format!("{}0", text(&read[0][part])).into();
             other
         });
-        return other.collect();
+        // A page from before the last right for this flag, or from another state of it.
+        let mut before = read.clone();
+        before[0]["before"] = match read[0].get("before") {
+            Some(_) => Value::Null,
+            None => json!("[\"o1\"]"),
+        };
+        return other.chain([before]).collect();
     }
     let Some(right) = right else {
         return vec![one];
