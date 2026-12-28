@@ -157,6 +157,51 @@ test("what one wrote is there after a reload and in a new window, for the same p
   await expect(wish(page)).toHaveValue("");
 });
 
+test("a second window that was open before keeps the words of the first one, and says that its own would be lost", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new");
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/projects/prj-pack/new`);
+  await expect(wish(other)).toHaveValue("");
+  await wish(page).fill("Ring only by day");
+  await wish(other).fill("Paint the tower");
+  const told = other.getByRole("status").filter({ hasText: "this page is from before" });
+
+  // Orchard starts again, so both pages want to load again once the owner is back.
+  orchard.mock.endSessions();
+  for (const one of [page, other]) await expect(one.getByLabel("One-time code")).toBeVisible();
+  const loaded = page.waitForEvent("load");
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.keyboard.press("Enter");
+  await loaded;
+  await expect(wish(page)).toHaveValue("Ring only by day");
+  await expect(wish(other)).toHaveValue("Paint the tower");
+  await expect(told).toContainText("Send what you are writing or copy it, then");
+  await wish(page).fill("");
+  await wish(other).fill("Paint the tower green");
+  await expect(told).toContainText("Nothing is lost if you");
+  await other.close();
+});
+
+test("signing out takes the words along, also if its answer got lost and the page loads again before it knows", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring only by day");
+  const kept = () => page.evaluate(() => JSON.stringify(localStorage));
+  expect(await kept()).toContain("Ring only by day");
+  await page.goto(`${orchard.url}#/settings`);
+  await page.route("**/api/session", async (route) => {
+    if (route.request().method() === "DELETE") await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page.getByText("Orchard is not answering.")).toBeVisible();
+  await page.reload();
+  await page.unroute("**/api/session");
+  await expect(page.getByLabel("One-time code")).toBeVisible();
+  expect(await kept()).not.toContain("Ring only by day");
+  await orchard.open("projects/prj-pack/new");
+  await expect(wish(page)).toHaveValue("");
+});
+
 test("until the end of a tap is known, the prompt stays with its project and does not arrive twice", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");

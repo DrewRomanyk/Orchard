@@ -4,12 +4,14 @@
  * when the owner signs out.
  */
 export interface Kept {
-  /** All that this owner left. What another one left goes. */
-  read(whose: Whose): Map<string, unknown>;
-  /** False if it lasts only as long as the page. */
-  write(whose: Whose, key: string, value: unknown): boolean;
-  /** Leaves what another window wrote since. */
-  drop(whose: Whose, key: string, was: unknown): void;
+  /** All that this owner left, without what the page `has` already. What another one left goes. */
+  read(whose: Whose, has?: (key: string) => boolean): Map<string, unknown>;
+  /** Not if another window wrote something there that this page never read. Nobody would know that it is lost. */
+  write(whose: Whose, key: string, value: unknown): void;
+  /** Whether the page can go without losing this: it is still there, or it was only read here and whoever changed it had read it too. */
+  holds(whose: Whose, key: string, value: unknown): boolean;
+  /** Takes away what this page read or wrote there last, and leaves what another window wrote since. */
+  drop(whose: Whose, key: string): void;
   clear(whose: Pick<Whose, "demo">): void;
 }
 
@@ -38,16 +40,43 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
   };
   const text = ({ owner }: Whose, value: unknown) => JSON.stringify({ owner, value });
   const names = (whose: Pick<Whose, "demo">) => quietly((all) => Array.from({ length: all.length }, (_, i) => all.key(i) ?? "").filter((name) => name.startsWith(place(whose)))) ?? [];
-  const remove = (name: string) => void quietly((all) => all.removeItem(name));
+  const there = (name: string) => quietly((all) => all.getItem(name)) ?? undefined;
+  /** What this page knows to have been there, and whether it only read it. */
+  const last = new Map<string, { text: string; read: boolean }>();
+  const remove = (name: string) => {
+    last.delete(name);
+    quietly((all) => all.removeItem(name));
+  };
   return {
-    read: (whose) => new Map(names(whose).flatMap((name): [string, unknown][] => {
-      const kept = quietly((all) => JSON.parse(all.getItem(name) ?? "") as { owner?: string; value?: unknown } | null);
-      if (kept?.owner === whose.owner && kept.value !== undefined) return [[name.slice(place(whose).length), kept.value]];
+    read: (whose, has = () => false) => new Map(names(whose).flatMap((name): [string, unknown][] => {
+      const key = name.slice(place(whose).length);
+      const found = there(name) ?? "";
+      const kept = quietly(() => JSON.parse(found) as { owner?: string; value?: unknown } | null);
+      if (kept?.owner === whose.owner && kept.value !== undefined) {
+        if (has(key)) return [];
+        last.set(name, { text: found, read: true });
+        return [[key, kept.value]];
+      }
       remove(name);
       return [];
     })),
-    write: (whose, key, value) => quietly((all) => { all.setItem(place(whose) + key, text(whose, value)); return true; }) ?? false,
-    drop: (whose, key, was) => { if (quietly((all) => all.getItem(place(whose) + key)) === text(whose, was)) remove(place(whose) + key); },
+    write: (whose, key, value) => {
+      const name = place(whose) + key;
+      const now = there(name);
+      if (now !== undefined && now !== last.get(name)?.text) return;
+      const next = text(whose, value);
+      quietly((all) => { all.setItem(name, next); last.set(name, { text: next, read: false }); });
+    },
+    holds: (whose, key, value) => {
+      const name = place(whose) + key;
+      const [mine, known] = [text(whose, value), last.get(name)];
+      return there(name) === mine || (known?.read === true && known.text === mine);
+    },
+    drop: (whose, key) => {
+      const name = place(whose) + key;
+      if (there(name) === last.get(name)?.text) remove(name);
+      last.delete(name);
+    },
     clear: (whose) => names(whose).forEach(remove),
   };
 }
@@ -57,4 +86,4 @@ export const wordsInBrowser: Kept = keptIn(() => localStorage);
 export const answersInTab: Kept = keptIn(() => sessionStorage);
 
 /** It keeps nothing, so nobody is told that it does. */
-export const keptNowhere: Kept = { read: () => new Map(), write: () => false, drop: () => {}, clear: () => {} };
+export const keptNowhere: Kept = { read: () => new Map(), write: () => {}, holds: () => false, drop: () => {}, clear: () => {} };

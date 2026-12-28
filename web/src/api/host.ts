@@ -1,5 +1,5 @@
 import { eventReader } from "./events.ts";
-import { ANSWER, keptNowhere, NEW_TASK, type Kept, type Whose } from "./kept.ts";
+import { ANSWER, keptNowhere, NEW_TASK, WISH_IN, type Kept, type Whose } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
@@ -148,8 +148,6 @@ export class Host {
   #whose: Whose | undefined;
   #words: Kept;
   #answers: Kept;
-  /** Those that the next page finds again. */
-  #lasting = new Set<string>();
   /**
    * Whether the page was here before the next session. Orchard may have been updated meanwhile, because
    * that ends every session. So the page is loaded again instead of going on with its old script.
@@ -187,9 +185,7 @@ export class Host {
       this.#tabs.onmessage = ({ data }) => {
         const { kind } = this.#status.phase;
         if (data === "ended") {
-          // It can come before this page knows whose answers its tab holds.
-          if (!this.#whose) for (const demo of [false, true]) this.#answers.clear({ demo });
-          this.#forgetDrafts();
+          this.#forget(this.#answers);
           if (kind === "signed_in") this.#end("elsewhere");
         }
         if (data === "began" && kind === "signed_in") this.#lost(); // Coming back finds out whose session this is.
@@ -228,17 +224,19 @@ export class Host {
   }
 
   setDraft(key: string, value: unknown): void {
-    const was = this.#drafts.get(key);
     if (value === undefined) this.#drafts.delete(key);
     else this.#drafts.set(key, value);
-    const kept = key.startsWith(NEW_TASK) ? this.#words : key.startsWith(ANSWER) ? this.#answers : undefined;
-    if (this.#whose && kept) {
-      this.#lasting.delete(key);
-      if (value === undefined) kept.drop(this.#whose, key, was);
-      else if (kept.write(this.#whose, key, value)) this.#lasting.add(key);
+    if (this.#whose) {
+      if (value === undefined) this.#keptAt(key)?.drop(this.#whose, key);
+      else this.#keptAt(key)?.write(this.#whose, key, value);
     }
     this.#tell();
   }
+
+  #keptAt = (key: string): Kept | undefined => (key.startsWith(NEW_TASK) ? this.#words : key.startsWith(ANSWER) ? this.#answers : undefined);
+
+  /** Another window changed what the browser keeps, so what this one says about that may be wrong now. */
+  keptChanged = (): void => this.#tell();
 
   /** Puts an answer where a read holds it among others. The next load of that read replaces it. */
   renew<T>(path: Read<T>, next: (was: T) => T): void {
@@ -260,7 +258,8 @@ export class Host {
 
   /** Whether loading the page again would lose anything. Closing the tab also takes the begun answers, and a browser does not say which of the two comes. */
   hasDrafts(): boolean {
-    return this.#drafts.size > this.#lasting.size;
+    // For which project a new task is was chosen, not written, and the address of its page says it too.
+    return [...this.#drafts].some(([key, value]) => key !== WISH_IN && !(this.#whose && this.#keptAt(key)?.holds(this.#whose, key, value)));
   }
 
   /** Finds out who is signed in, and signs in with a code if there is one. */
@@ -279,6 +278,7 @@ export class Host {
         } else if (answer.status !== 401) {
           throw new Error("No session answer");
         }
+        this.#left();
         this.#keep.drop(this.#key);
         this.#key = undefined;
         this.#set({ phase: { kind: "signed_out" }, online: true });
@@ -352,18 +352,39 @@ export class Host {
 
   async signOut(): Promise<Outcome<undefined>> {
     if (!this.#status.online) return { kind: "ignored" };
+    this.#keep.leave(this.#key);
     try {
       const answer = await this.#ask("DELETE", "/api/session");
-      if (!answer.ok && answer.status !== 401) return { kind: "refused", refusal: await refusalOf(answer) };
+      if (!answer.ok && answer.status !== 401) {
+        this.#keep.leave(undefined);
+        return { kind: "refused", refusal: await refusalOf(answer) };
+      }
     } catch {
-      this.#lost();
+      this.#lost(); // Coming back finds out whether the session is over.
       return { kind: "unknown" };
     }
-    if (this.#whose) this.#words.clear(this.#whose);
-    this.#forgetDrafts();
+    this.#keep.leave(undefined);
+    this.#signedOut();
     this.#end();
-    this.#tabs?.postMessage("ended");
     return { kind: "done", value: undefined };
+  }
+
+  /** The owner signed out, so nothing that they wrote stays in this browser. */
+  #signedOut(): void {
+    this.#forget(this.#words, this.#answers);
+    this.#tabs?.postMessage("ended");
+  }
+
+  /**
+   * Whether the owner signed out of a session and no page heard the Host's answer. Any page of the browser asks this as
+   * soon as it knows which session lives, if any. If it is the same one, the Host never got the wish and the words stay.
+   */
+  #left(lives?: string): boolean {
+    const leaving = this.#keep.leaving();
+    this.#keep.leave(undefined);
+    if (leaving === undefined || leaving === lives) return false;
+    this.#signedOut();
+    return true;
   }
 
   /**
@@ -727,16 +748,14 @@ export class Host {
 
   /** Starts a session from nothing. Of an earlier one only the same owner's drafts are left. */
   #enter(session: Session, key = session.pageKey ?? this.#key): void {
+    this.#left(key);
     if (session.pageKey !== undefined) this.#keep.write(session.pageKey);
     const owner = session.owner ?? "You";
     const whose = { owner, demo: session.demo === true };
-    if (this.#whose?.owner !== owner || this.#whose.demo !== whose.demo) this.#forgetDrafts();
+    if (this.#whose && (this.#whose.owner !== owner || this.#whose.demo !== whose.demo)) this.#forget(this.#answers);
     this.#whose = whose;
-    for (const [name, value] of [...this.#words.read(whose), ...this.#answers.read(whose)]) {
-      if (this.#drafts.has(name)) continue;
-      this.#drafts.set(name, value);
-      this.#lasting.add(name);
-    }
+    const has = (name: string) => this.#drafts.has(name);
+    for (const [name, value] of [...this.#words.read(whose, has), ...this.#answers.read(whose, has)]) this.#drafts.set(name, value);
     // Loading a page again that cannot keep its key would only sign the owner out.
     const old = (this.#old || this.#status.phase.kind === "signed_in") && this.#keep.read() === key;
     this.#clear();
@@ -809,7 +828,10 @@ export class Host {
     if (!answer.ok && answer.status !== 401) throw new Error("No session answer");
     const session: Session = answer.ok ? ((await answer.json()) as Session) : { signedIn: false };
     if (life !== this.#life) return false;
-    if (session.signedIn && key === this.#key) return true;
+    if (session.signedIn && key === this.#key) {
+      this.#left(key);
+      return true;
+    }
     if (session.signedIn) this.#enter(session, key);
     else this.#end("itself");
     return false;
@@ -827,16 +849,17 @@ export class Host {
   }
 
   #end(ended?: "itself" | "elsewhere"): void {
+    if (this.#left()) ended = undefined;
     this.#keep.drop(this.#key);
     this.#clear();
     this.#old = true;
     this.#set({ phase: { kind: "signed_out", ...(ended && { ended }) }, online: true });
   }
 
-  #forgetDrafts(): void {
+  /** Also what is kept in these. It can come before this page knows whose that is. */
+  #forget(...all: Kept[]): void {
     this.#drafts.clear();
-    this.#lasting.clear();
-    if (this.#whose) this.#answers.clear(this.#whose);
+    for (const demo of this.#whose ? [this.#whose.demo] : [false, true]) for (const kept of all) kept.clear({ demo });
   }
 
   /** Forgets everything that belongs to a session except the drafts, and stops whatever is on its way. */

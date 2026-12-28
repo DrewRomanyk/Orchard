@@ -725,7 +725,7 @@ test("the page waits with loading again while the owner is writing, and says so"
 /** What one browser keeps of the owner's words. */
 function words(): Kept & { all: Map<string, unknown> } {
   const all = new Map<string, unknown>();
-  return { all, read: () => new Map(all), write: (_, key, value) => { all.set(key, value); return true; }, drop: (_, key, was) => { if (all.get(key) === was) all.delete(key); }, clear: () => all.clear() };
+  return { all, read: () => new Map(all), write: (_, key, value) => void all.set(key, value), holds: (_, key, value) => all.get(key) === value, drop: (_, key) => void all.delete(key), clear: () => all.clear() };
 }
 
 test("words for a new task are there for the next page, so nothing waits for them", async () => {
@@ -755,7 +755,7 @@ test("other words are kept by the page alone, and it waits for them", async () =
 });
 
 test("words that the browser does not take count as ones that would be lost", async () => {
-  const { host } = await open({ words: { ...words(), write: () => false } });
+  const { host } = await open({ words: { ...words(), holds: () => false } });
   host.setDraft("new task", "Ring only by day");
   assert.equal(host.hasDrafts(), true);
 });
@@ -820,9 +820,85 @@ test("they also go if this tab does not know yet who is signed in, and a demo ta
 });
 
 test("a browser that keeps no answers asks before the page is left", async () => {
-  const { host } = await open({ answers: { ...words(), write: () => false } });
+  const { host } = await open({ answers: { ...words(), holds: () => false } });
   host.setDraft("answer q-1", { about: "x", text: "At ten." });
   assert.equal(host.hasDrafts(), true);
+});
+
+for (const arrived of [true, false]) {
+  test(`when the answer to signing out gets lost, the owner's words ${arrived ? "go, because the Host signed them out" : "stay, because the Host never heard it"}`, async () => {
+    const [box, tabs, said] = [storage(), tab(), [] as unknown[]];
+    tabs.postMessage = (data) => said.push(data);
+    const { wire, host } = await open({ words: keptIn(() => box), answers: keptIn(() => box), tabs });
+    for (const key of ["new task", "answer q-1", "note"]) host.setDraft(key, "Private.");
+    wire.held.add("DELETE /api/session");
+    const leaving = host.signOut();
+    wire.signedOut = arrived;
+    wire.calls.at(-1)!.drop();
+    assert.deepEqual(await leaving, { kind: "unknown" });
+    await settle();
+    await settle();
+    assert.deepEqual(host.status().phase, arrived ? { kind: "signed_out" } : { kind: "signed_in", owner: "Drew", session: 1, demo: false });
+    assert.equal(box.all.size, arrived ? 0 : 2);
+    assert.equal(host.draft("note"), arrived ? undefined : "Private.");
+    assert.deepEqual(said, arrived ? ["ended"] : [], "the other tabs hear it too");
+    assert.equal(wire.keep.leaving(), undefined);
+  });
+}
+
+for (const [now, stay] of [["nobody", false], ["the same session", true], ["the owner in a new session", false]] as const) {
+  test(`a page that loads after such a sign-out finds ${now} signed in, and the words ${stay ? "stay" : "go"}`, async () => {
+    const [wire, box] = [new Wire(), storage()];
+    keptIn(() => box).write({ owner: "Drew", demo: false }, "new task", "Private.");
+    wire.keep.leave("token");
+    if (now === "nobody") wire.signedOut = true;
+    if (now === "the owner in a new session") elsewhere(wire);
+    const host = new Host({ keep: wire.keep, words: keptIn(() => box), fetch: wire.fetch, tabs: tab(), wait: () => new Promise((done) => setImmediate(done)) });
+    await host.open();
+    await settle();
+    assert.equal(box.all.size, stay ? 1 : 0);
+    assert.equal(host.draft("new task"), stay ? "Private." : undefined);
+    assert.equal(wire.keep.leaving(), undefined);
+  });
+}
+
+test("a sign-out that the Host refuses takes nothing along, also when the session ends later", async () => {
+  const box = storage();
+  const { wire, host } = await open({ words: keptIn(() => box) });
+  host.setDraft("new task", "Private.");
+  wire.held.add("DELETE /api/session");
+  const leaving = host.signOut();
+  wire.calls.at(-1)!.answer(500, { error: "failed", message: "No" });
+  assert.equal((await leaving).kind, "refused");
+  wire.signedOut = true;
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.equal(host.status().phase.kind, "signed_out");
+  assert.equal(box.all.size, 1);
+});
+
+test("a page whose words another window keeps out waits with loading again, and the project alone is no words", async () => {
+  let renewed = 0;
+  const box = storage();
+  const { wire, host } = await open({ words: keptIn(() => box), renew: () => void renewed++ });
+  const other = keptIn(() => box);
+  other.write({ owner: "Drew", demo: false }, "new task", "First");
+  other.write({ owner: "Drew", demo: false }, "new task in", "prj-1");
+  host.setDraft("new task in", "prj-2");
+  assert.equal(host.hasDrafts(), false);
+  host.setDraft("new task", "Second");
+  assert.equal(host.hasDrafts(), true);
+  elsewhere(wire);
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.deepEqual([renewed, host.status().old, host.draft("new task")], [0, true, "Second"]);
+  let told = 0;
+  host.subscribe(() => void told++);
+  other.clear({ demo: false });
+  host.keptChanged();
+  assert.equal(told, 1);
 });
 
 test("signing out here ends the session in every tab", async () => {
@@ -887,7 +963,7 @@ test("a key that no longer fits is thrown away, but never the newer one of anoth
 
 test("a browser that stores nothing signs in once and does not load the page in a circle", async () => {
   let renewed = 0;
-  const nothing = { read: () => undefined, write: () => {}, drop: () => {}, works: () => false };
+  const nothing = { read: () => undefined, write: () => {}, drop: () => {}, leaving: () => undefined, leave: () => {}, works: () => false };
   const wire = new Wire();
   const host = new Host({ keep: nothing, fetch: wire.fetch, tabs: tab(), renew: () => void renewed++, wait: () => new Promise((done) => setImmediate(done)) });
   await host.open();
