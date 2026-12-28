@@ -238,9 +238,9 @@ fn no_project_begins_at_the_place_of_another_one() {
     let path = format!("/api/projects/{}/archive", text(&made["projectId"]));
     let began = Instant::now();
     // Its Lead can still be stopping.
-    while !orchard
+    while orchard
         .try_tap(&path, &archiving(&orchard.get(&path)))
-        .is_some_and(|(status, _)| status == 200)
+        .is_none_or(|(status, _)| status != 200)
     {
         assert!(began.elapsed().as_secs() < 30, "it is still there");
         thread::sleep(Duration::from_millis(40));
