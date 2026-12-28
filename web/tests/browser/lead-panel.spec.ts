@@ -322,6 +322,10 @@ test("the owner chooses another Lead where they write to it, and a line says fro
   // Escape or a click beside it closes it, and the button has the focus again.
   // On a phone the list and the bar at the top can cover the whole beginning of the conversation, so the tap goes right above the list.
   const above = async () => {
+    // It opens small, and grows to its place.
+    const box = () => list.boundingBox().then((it) => JSON.stringify(it));
+    await expect(list.getByRole("button", { name: /^All models \(/ })).toBeVisible();
+    await expect.poll(async () => { const was = await box(); await page.waitForTimeout(150); return was === await box(); }).toBe(true);
     const { x, y } = (await list.boundingBox())!;
     expect(y, "the list is above its button").toBeLessThan((await who.boundingBox())!.y);
     await page.mouse.click(x + 2, y - 6);
@@ -485,6 +489,8 @@ test("an effort that the owner only went to is not shown as chosen while they ta
   await open.getByRole("searchbox").fill("small");
   await page.keyboard.press("Enter");
   await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Small · high");
+  // Whoever opens it while it still fades out finds what they had searched for.
+  await expect(open).toHaveCount(0);
   await picker(page);
   await effort("high").focus();
   await page.keyboard.press("ArrowLeft");
