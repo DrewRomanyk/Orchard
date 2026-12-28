@@ -25,6 +25,7 @@ mod lead_marks;
 mod leads;
 mod left_out;
 mod overrides;
+mod own_words;
 mod pauses;
 mod plugins;
 mod projects;
@@ -94,6 +95,7 @@ pub use lead_marks::{Mark, MarkKind, MarkedLead};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use overrides::OverrideView;
+pub use own_words::{Fate, FateState, NewWords, OwnWords};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
 pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
@@ -121,8 +123,8 @@ pub use sendings::{
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{
-    AboutKind, MessageAbout, Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView,
-    ThreadForLead, UpTo, WishedIn, WithThread, Word,
+    AboutKind, MessageAbout, Ran as LeadRan, Said as LeadSaid, TalkForLead, TalkShown, TalkState,
+    TalkView, ThreadForLead, UpTo, WishedIn, WithThread, Word,
 };
 pub use tasks::{Approve, Began, NewPhase, NewTask, Published};
 pub use threads::{
@@ -130,7 +132,7 @@ pub use threads::{
     HandedTo, NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
 };
 pub use tries::{TriesView, TryView};
-pub use waits::{Impossible, NewWait, Plan, Planned};
+pub use waits::{CouldWait, Impossible, NewWait, Plan, Planned};
 pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
 };
@@ -195,7 +197,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 64;
+pub const VERSION: i64 = 65;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -669,6 +671,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),
+        ("deliveries", "given", "TEXT"),
+        ("deliveries", "first", "INTEGER"),
+        ("lead_messages", "given", "TEXT"),
+        ("thread_messages", "given", "TEXT"),
         (
             "deletions",
             "conversations",
@@ -709,6 +715,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                     "UPDATE artifact_actions SET read=1 WHERE state NOT IN ('asks','running')",
                 )
                 .await?;
+            }
+            if column == "given" {
+                own_words::given_before(&mut tx, table).await?;
             }
             never_said_where_undone |= (table, column) == ("workers", "undone_after");
             if (table, column) == ("sendings", "merge") {

@@ -1,10 +1,12 @@
-import { useState, type ReactNode } from "react";
-import { OneLine } from "../text/Text.tsx";
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { cn } from "cn";
+import { Inert, OneLine } from "../text/Text.tsx";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Button } from "./button.tsx";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./dialog.tsx";
-import { Close, Search } from "./icons.tsx";
-import { heading, row } from "./popup.ts";
+import { Check, Close, Search } from "./icons.tsx";
+import { Popover, PopoverClose, PopoverContent } from "./popover.tsx";
+import { heading, line, row } from "./popup.ts";
 
 export interface Found {
   id: string;
@@ -19,10 +21,17 @@ export interface Found {
   to?: string;
   /** Only shows the keys. Whoever uses it makes them work. */
   shortcut?: string;
+  /** It is the one that counts now. */
+  on?: boolean;
+  /** Why nobody can pick it now. It stays there to be read, so the row says so itself. */
+  off?: string | undefined;
+  /** It only opens something, so it goes also while `off` holds back every other row. */
+  opens?: true;
 }
 
 export interface FoundGroup {
-  label: string;
+  /** Without one, a line stands above it. */
+  label?: string | undefined;
   items: Found[];
 }
 
@@ -34,6 +43,21 @@ interface Searching {
   /** Said if nothing fits. */
   empty: string;
   onPick: (item: Found) => void;
+}
+
+/** What only a menu on a button needs. */
+interface InMenu {
+  close: ReactNode;
+  /** One tap decides here, so Enter picks nothing before the owner typed or moved to a row. */
+  decides?: boolean;
+  /** No row takes a tap now. `foot` says why. */
+  off?: boolean;
+  /** Stand at the end, whatever is typed. */
+  last?: Found[];
+  /** Said in place of the rows until they are here. */
+  waits?: ReactNode;
+  /** Stands below the rows, so it never moves one of them. */
+  foot?: ReactNode;
 }
 
 /**
@@ -62,7 +86,7 @@ export function CommandDialog({ open, onOpenChange, description, finalFocus, onP
       }} showCloseButton={false} className="top-[12dvh] flex max-h-[min(30rem,76dvh)] max-w-xl translate-y-0 flex-col gap-0 overflow-hidden p-0">
         <DialogTitle className="sr-only">{search.title}</DialogTitle>
         <DialogDescription className="sr-only">{description}</DialogDescription>
-        <Inside key={round} {...search} onPick={(item) => {
+        <Inside key={round} {...search} close={<DialogClose render={<Button variant="ghost" size="icon" aria-label="Close search" />}><Close /></DialogClose>} onPick={(item) => {
           onOpenChange(false);
           onPick(item);
         }} />
@@ -71,48 +95,115 @@ export function CommandDialog({ open, onOpenChange, description, finalFocus, onP
   );
 }
 
-function Inside({ title, placeholder, groups, empty, onPick }: Searching) {
+/** A finger brings up the keyboard only when it taps the field. It would cover half of the rows. */
+const byFinger = () => matchMedia("(pointer: coarse)").matches;
+/** Rows that came or moved by themselves take no tap for so long, in milliseconds. A finger can have been on its way to something else. */
+const SETTLES = 500;
+/** Nobody aims at anything in a menu that has been open for less than this. */
+const OPENED = 300;
+
+function Inside({ title, placeholder, groups, empty, onPick, close, decides = false, off = false, last, waits, foot }: Searching & InMenu) {
   const [query, setQuery] = useState("");
+  const list = useRef<HTMLDivElement>(null);
+  const here = waits === undefined;
+  const found = here ? groups(query) : [];
+  const items = last && here ? [...found, { items: last }] : found;
+  // What comes by itself can move the rows, or a reason in one of them. What the owner typed is no surprise.
+  const stands = here && JSON.stringify(found.flatMap((one) => one.items.map((item) => [item.id, item.off])));
+  const was = useRef({ query, stands });
+  const [opened] = useState(() => performance.now());
+  const [missed, miss] = useState(false);
+  useLayoutEffect(() => {
+    const before = was.current;
+    was.current = { query, stands };
+    const own = list.current;
+    if (!own || before.query !== query || before.stands === stands || performance.now() - opened < OPENED) return undefined;
+    own.dataset["moved"] = "";
+    const timer = setTimeout(() => delete own.dataset["moved"], SETTLES);
+    return () => clearTimeout(timer);
+  }, [query, stands, opened]);
+  const pick = (item: Found, taps: number) => {
+    // The second tap of a double tap was meant for what stood here before. A key was not.
+    if (off && !item.opens || item.off !== undefined || decides && taps > 1) return;
+    const early = decides && taps > 0 && list.current?.dataset["moved"] !== undefined;
+    miss(early);
+    if (!early) onPick(item);
+  };
+  const draw = (item: Found) => (
+    <Autocomplete.Item key={item.id} value={item} aria-disabled={off && !item.opens || item.off !== undefined || undefined} aria-current={item.on || undefined} className={cn(row, (off && !item.opens || item.off !== undefined) && "text-muted-foreground", item.off !== undefined && "items-start")} onClick={(event) => pick(item, event.detail)}>
+      {item.icon}
+      {item.before}{item.before && " "}
+      <span className="grid min-w-0 grid-cols-[minmax(0,1fr)]"><OneLine text={item.label} />{item.off && <> <span className="text-sm wrap-anywhere"><Inert text={item.off} /></span></>}</span>{" "}
+      {item.detail && <span className="ml-auto max-w-2/5 min-w-0 shrink-0 pl-2 text-sm text-muted-foreground">{item.detail}</span>}
+      {item.shortcut && <kbd className="ml-auto pl-4 font-sans text-xs text-muted-foreground">{item.shortcut}</kbd>}
+      {item.on && <Check className={item.detail ? "" : "ml-auto"} />}
+    </Autocomplete.Item>
+  );
   return (
     <Autocomplete.Root
-      items={groups(query)} mode="none" value={query} inline open autoHighlight="always" keepHighlight
+      items={items} mode="none" value={query} inline open autoHighlight={decides ? true : "always"} keepHighlight
       // Picking a row would write its name here.
       onValueChange={(next, { reason }) => { if (reason !== "item-press") setQuery(next); }}
       itemToStringValue={(item: Found) => item.label}
     >
-      <div className="flex items-center gap-2.5 border-b border-border pr-2 pl-3.5">
+      <div className="flex shrink-0 items-center gap-2.5 border-b border-border pr-2 pl-3.5">
         <Search className="size-4 shrink-0 text-muted-foreground" />
         <Autocomplete.Input
           data-slot="command-input"
           // At once, so nothing typed right after opening is lost.
-          autoFocus
+          autoFocus={!decides || !byFinger()}
           aria-label={title}
           placeholder={placeholder}
-          className="min-h-11 w-full border-0 bg-transparent p-0 text-lg outline-none placeholder:text-muted-foreground touch:text-field"
+          // Enter that is still held down was meant for what opened this.
+          onKeyDown={(event) => { if (decides && event.key === "Enter" && event.repeat) { event.preventDefault(); event.preventBaseUIHandler(); } }}
+          className={cn("w-full border-0 bg-transparent p-0 outline-none placeholder:text-muted-foreground touch:text-field", decides ? "min-h-9 text-base touch:min-h-touch" : "min-h-11 text-lg")}
         />
-        <DialogClose render={<Button variant="ghost" size="icon" aria-label="Close search" />}><Close /></DialogClose>
+        {close}
       </div>
-      <Autocomplete.Empty>
-        <div className="px-3.5 py-6 text-center text-muted-foreground">{empty}</div>
-      </Autocomplete.Empty>
-      <Autocomplete.List aria-label="Results" data-slot="command-list" className="min-h-0 scroll-py-1 overflow-y-auto p-1 empty:hidden">
-        {(group: FoundGroup) => (
-          <Autocomplete.Group key={group.label} items={group.items}>
-            <Autocomplete.GroupLabel className={heading}>{group.label}</Autocomplete.GroupLabel>
-            <Autocomplete.Collection>
-              {(item: Found) => (
-                <Autocomplete.Item key={item.id} value={item} className={row} onClick={() => onPick(item)}>
-                  {item.icon}
-                  {item.before}{item.before && " "}
-                  <OneLine text={item.label} />{" "}
-                  {item.detail && <span className="ml-auto max-w-2/5 min-w-0 shrink-0 pl-2 text-sm text-muted-foreground">{item.detail}</span>}
-                  {item.shortcut && <kbd className="ml-auto pl-4 font-sans text-xs text-muted-foreground">{item.shortcut}</kbd>}
-                </Autocomplete.Item>
-              )}
-            </Autocomplete.Collection>
-          </Autocomplete.Group>
+      {waits !== undefined && <div className="px-3.5 py-3">{waits}</div>}
+      <div role="status">{here && found.length === 0 && <div className={cn("px-3.5 text-muted-foreground", decides ? "py-3" : "py-6 text-center")}>{empty}</div>}</div>
+      <Autocomplete.List ref={list} aria-label="Results" data-slot="command-list" className="contents">
+        {found.length > 0 && (
+          <div className={cn("scroll-py-1 overflow-y-auto overscroll-contain p-1", decides ? "min-h-11" : "min-h-0")}>
+            {found.map((group, i) => (
+              <Autocomplete.Group key={group.label ?? ""} items={group.items}>
+                {group.label !== undefined ? <Autocomplete.GroupLabel className={heading}>{group.label}</Autocomplete.GroupLabel> : i > 0 && <div className={line} />}
+                {group.items.map(draw)}
+              </Autocomplete.Group>
+            ))}
+          </div>
         )}
+        {/* Always in sight, however many there are above. Where even that does not fit with the text below, the menu itself scrolls. */}
+        {last && here && <Autocomplete.Group items={last} className={cn("shrink-0 p-1", found.length > 0 && "border-t border-border")}>{last.map(draw)}</Autocomplete.Group>}
       </Autocomplete.List>
+      {missed && <p role="status" className="shrink-0 border-t border-border px-3.5 py-2.5 text-sm">The list had just moved, so nothing was sent.</p>}
+      {foot && <div className="grid shrink-0 grid-cols-[minmax(0,1fr)] gap-2 border-t border-border px-3.5 py-2.5 text-sm">{foot}</div>}
     </Autocomplete.Root>
+  );
+}
+
+/** The search inside of a `SearchMenu`. */
+export const SearchRows = (of: Searching & Omit<InMenu, "close" | "decides">) => (
+  <Inside {...of} decides close={<PopoverClose render={<Button variant="ghost" size="icon" aria-label="Close" />}><Close /></PopoverClose>} />
+);
+
+/**
+ * A choice from a list that can be long, on the button that asks for it. `children` is a `SearchRows`, and what one began to read
+ * there begins anew each time it opens. The focus goes back to `button`.
+ */
+export function SearchMenu({ open, onOpenChange, title, button, align = "start", finalFocus, children }: {
+  open: boolean; onOpenChange: (open: boolean) => void; title: string; button: RefObject<HTMLElement | null>; align?: "start" | "end";
+  finalFocus?: () => HTMLElement | null; children: () => ReactNode;
+}) {
+  const [{ was, round }, setRound] = useState({ was: open, round: 0 });
+  if (was !== open) setRound({ was: open, round: round + (open ? 1 : 0) });
+  return (
+    <Popover open={open} onOpenChange={onOpenChange} modal>
+      <PopoverContent align={align} anchor={button} aria-label={title} finalFocus={finalFocus ?? button}
+        first={() => (byFinger() ? null : document.querySelector<HTMLElement>("[data-slot=popover-content] [data-slot=command-input]"))}
+        className="flex max-h-[min(26rem,var(--available-height))] w-96 flex-col">
+        <Fragment key={round}>{children()}</Fragment>
+      </PopoverContent>
+    </Popover>
   );
 }

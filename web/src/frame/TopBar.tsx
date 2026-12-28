@@ -34,9 +34,9 @@ export function Where({ steps, up = false, comes = false }: { steps: Step[]; up?
   );
 }
 
-const Up = ({ step, className }: { step: Step; className?: string | undefined }) => <a href={step.to} className={cn("flex min-h-8 min-w-0 items-center text-muted-foreground no-underline hover:underline touch:min-h-touch", className)}><Name of={step} /></a>;
+const Up = ({ step, className, two = false }: { step: Step; className?: string | undefined; two?: boolean }) => <a href={step.to} className={cn("flex min-h-8 min-w-0 items-center text-muted-foreground no-underline hover:underline touch:min-h-touch", className)}><Name of={step} two={two} /></a>;
 
-const Name = ({ of: { name, own, project } }: { of: Step }) => (project ? <ProjectLine of={project} /> : own ? <span title={name} className="block truncate">{name}</span> : <OneLine text={name} />);
+const Name = ({ of: { name, own, project }, two = false }: { of: Step; two?: boolean }) => (project ? <ProjectLine of={project} two={two} /> : own ? <span title={name} className="block truncate">{name}</span> : <OneLine text={name} />);
 
 /** The pages with a bar of their own, and the forms for something new, whose names are long in large text. They need the room from their first moment, or something else would come under a finger. */
 const FILLS = /^(tasks|projects|initiatives|threads)\/[^/]+$|\/(new|write|new-initiative)$/;
@@ -77,7 +77,8 @@ export function TopBar({ place, steps, searching, needs, target, onSearch, child
       </Dialog>
       {here?.above ? (
         <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-sm">
-          {steps.map((step, i) => <Fragment key={step.to}>{i > 0 && <span aria-hidden="true" className="text-muted-foreground">/</span>}<Up step={step} className={step.project && "max-w-[70%] shrink-0"} /></Fragment>)}
+          {/* Between the buttons there is room for one name, and that is the project's. If a font is wide, it takes a second line before it is cut. */}
+          {steps.map((step, i) => <Fragment key={step.to}>{i > 0 && <span aria-hidden="true" className="text-muted-foreground @max-lg/bar:hidden">/</span>}<Up step={step} two className={i > 0 ? "@max-lg/bar:hidden" : steps.length > 1 ? "@lg/bar:max-w-[70%] @lg/bar:shrink-0" : undefined} /></Fragment>)}
         </nav>
       ) : <p title={here && plain(here.name)} className="min-w-0 flex-1 px-1.5 font-semibold">{here && (here.own ? <span className="line-clamp-2 leading-tight">{here.name}</span> : <Name of={here} />)}</p>}
       {/* Beside very large text there is no room for it here, so the drawer has it. */}

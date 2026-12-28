@@ -584,7 +584,7 @@ test("the owner chooses the model of the Lead with its account, and it counts fr
   await panel.getByRole("button", { name: "Save this Lead" }).click();
   await expect(panel).toHaveCount(0);
   await page.getByText("What it did and what it may do").click();
-  await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("Modelgpt-large, and Codex chooses the effort");
+  await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("gpt-large. Starts only when you tap");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ accountId: "acc-codex", asks: { model: "gpt-large" }, was: { accountId: "acc-codex", startsItself: false } });
 });
 

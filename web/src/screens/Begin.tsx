@@ -6,19 +6,22 @@ import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
+import { isSameAgent } from "../talk/models.ts";
+import { Became, LateWording, OUTDATED, Reword, type Rewords } from "../talk/Own.tsx";
 import { Act, Facts, More, Output, Quote, When } from "../ui/parts.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
-import { checkWord, count, howItEnded, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
+import { checkWord, count, howItEnded, isRunning, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
 import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { sentAsks, takesChanged } from "./Asks.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
-import { CheckSign, ToMade } from "./Shown.tsx";
+import { Stuck } from "./Limit.tsx";
+import { CheckSign, notesOf, ToMade } from "./Shown.tsx";
 import { Wrong } from "./Wrong.tsx";
 import type { TaskView } from "./Task.tsx";
 import { DesignWaits, Follows } from "./TaskHead.tsx";
@@ -52,23 +55,27 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
   ];
 }
 
-/** The messages that a phase's worker has not dealt with yet. */
-export const Waiting = ({ phase, title, messages = phase.waiting, children }: { phase: Phase; title: string; messages?: Message[]; children?: ReactNode }) => <Told messages={messages} title={title} of={phase}>{children}</Told>;
+/** The messages that no worker of this phase has now. What one got says so in its conversation. */
+export const Waiting = ({ phase, task, title, messages = phase.waiting, children }: { phase: Phase; task: Task; title: string; messages?: Message[]; children?: ReactNode }) => {
+  const rewords = notesOf(phase, task);
+  const waits = messages.filter((one) => !one.hasIt);
+  return <><Told messages={waits} title={title} of={phase} rewords={rewords}>{children}</Told><LateWording to={rewords} here={waits.map(({ id, first = id }) => first)} handled={[...phase.takenUp, ...phase.waiting.filter((one) => one.hasIt)]} /></>;
+};
 
 /** What was said to a phase, whole and in order. */
-function Told({ messages, title, of, children }: { messages: Message[]; title: string; of: Phase; children?: ReactNode }) {
+function Told({ messages, title, of, rewords, children }: { messages: Message[]; title: string; of: Phase; rewords?: Rewords; children?: ReactNode }) {
   return messages.length > 0 && (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
       <h3 className="font-semibold">{title}</h3>
       {children}
-      <Messages all={messages} of={of} />
+      <Messages all={messages} of={of} rewords={rewords} />
     </section>
   );
 }
 
-const Messages = ({ all, of }: { all: Message[]; of: Phase }) => (
+const Messages = ({ all, of, rewords }: { all: Message[]; of: Phase; rewords?: Rewords | undefined }) => (
   <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
-    {all.map((m) => <li key={m.id}>{m.check ? <Ended check={m.check} of={of} /> : <Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said>}</li>)}
+    {all.map((m) => <li key={m.id}>{m.check ? <Ended check={m.check} of={of} /> : <Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said>}{m.outdated && <p className="text-sm">{OUTDATED}</p>}{m.fate && rewords && <><p className="text-sm text-muted-foreground"><Became fate={m.fate} written={m.at} run={of.run} atWork={isRunning(of)} over={rewords.over} /></p><Reword message={m.id} first={m.first} text={m.text} fate={m.fate} to={rewords} /></>}</li>)}
   </ul>
 );
 
@@ -84,11 +91,11 @@ const Ended = ({ check: { name, state, commit, output }, of: { result, save } }:
 const WHOLE = 3;
 
 /** What the plan says beside the design. The owner approves it with the design. */
-export function Plan({ task }: { task: Task }) {
+export function Plan({ task, as: Heading = "h3" }: { task: Task; as?: "h2" | "h3" }) {
   const { flag, waits } = task.plan;
   return (flag !== undefined || waits.length > 0) && (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
-      <h3 className="font-semibold">What the plan says</h3>
+      <Heading className="font-semibold">What the plan says</Heading>
       {flag !== undefined && <p>It ships behind the flag <code><Inert text={flag} /></code>.</p>}
       <WaitList task={task} />
     </section>
@@ -193,6 +200,9 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
   });
   const account = accounts?.find((a) => a.id === chosen);
+  const goer = lastOfAgent(task, phase);
+  // Its files begin anew, but not what it knows.
+  const remembers = goer && isSameAgent(goer, chosen, agent.takes?.asks);
   const aside = last?.setAside;
   const verb = last ? "Continue" : "Start";
   const off =
@@ -217,7 +227,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold"><Inert text={goesOn.says} /></h2>
         {held && <p>Not before the project or this task goes on.</p>}
         {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
-        <Waiting phase={phase} title="It gets this first" />
+        <Waiting phase={phase} task={task} title="It gets this first" />
         <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />
       </section>
     );
@@ -229,13 +239,17 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
       {itself && <StartsItself task={task} accounts={accounts} />}
       {task.startsItself && !task.startsItself.holds && <p className="text-muted-foreground"><Inert text={task.startsItself.says} /></p>}
-      {goesOn && <p className="note">{goesOn.stuck && <b>It could not go on yet: </b>}<Inert text={goesOn.stuck ?? goesOn.says} />{goesOn.stuck && " Orchard tries again."}</p>}
+      {/* What follows the owner’s own answer needs no choice of a budget, only what is left of one. */}
+      {goesOn && (goesOn.stuck ? <Stuck what="It could not go on yet:" says={goesOn.stuck} account={accounts?.find((a) => a.id === goesOn.accountId && a.budget === "spent")} /> : <p className="note"><Inert text={goesOn.says} /></p>)}
       {goesOn?.holds && <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />}
       {last && (
         <>
           {(last.endedAt || last.detail) && <p>{last.detail && <Inert text={last.detail} />} {last.endedAt && <span className="text-muted-foreground"><When at={last.endedAt} /></span>}</p>}
           <p>
-            {phase.save
+            {remembers ? phase.save
+              ? <>The same agent goes on from save {phase.save.number}{brings && " together with what others merged since"}, if it can. Then it remembers what it did.</>
+              : <>Nothing was saved, so the files are those of {brings ? "the newest base branch" : "the beginning"}. The same agent goes on, if it can. Then it remembers what it did.</>
+              : phase.save
               ? <>The next one starts from save {phase.save.number}{brings && " together with what others merged since"}.</>
               : `Nothing was saved, so the next one starts from ${brings ? "the newest base branch" : "the beginning"}.`}
           </p>
@@ -254,7 +268,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         </>
       )}
       {newer && <Newer of={would} phase={phase} wanted={wanted} onWant={want} />}
-      <Waiting phase={phase} title="The next worker gets this first" />
+      <Waiting phase={phase} task={task} title="The next worker gets this first" />
       <DesignWaits view={view} />
       <AgentLine accounts={accounts} of={agent} phase={phase} whyNot={whyNot} />
       <Plan task={task} />

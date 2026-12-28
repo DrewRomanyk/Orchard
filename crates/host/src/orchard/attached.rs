@@ -1147,6 +1147,7 @@ impl Orchard {
             (shown.pays, shown.reach) = (String::new(), String::new());
         }
         shown.starts = Starts::Ask;
+        shown.cannot.steer = "This plugin cannot pass on words while its agent works.".into();
         shown.risk = self.risk(&known);
         let lost = self.plugins.lost_on(&known.account);
         shown.lost = lost.map(|lost| types::LostRun {

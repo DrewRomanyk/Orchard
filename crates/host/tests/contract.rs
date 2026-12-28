@@ -172,6 +172,14 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     add("TaskPlan", vec![json(&plan()), json(&full_plan())]);
     add("Wait", waits().iter().map(json).collect());
+    let could = could_wait();
+    add("CannotWait", vec![json(&could.not[0])]);
+    let merging = CouldWait {
+        step: StepKind::Merging,
+        phase: None,
+        not: vec![],
+    };
+    add("CouldWait", vec![json(&could), json(&merging)]);
     add("Word", words().iter().map(json).collect());
     add(
         "DroppedTask",
@@ -779,6 +787,8 @@ const PARTS: &[&str] = &[
     "CameFrom",
     "CheckThen",
     "CheckNews",
+    "Fate",
+    "Cannot",
     "ReviewThen",
     "Preparing",
     "Unseen",
@@ -799,6 +809,7 @@ const PARTS: &[&str] = &[
     "Becomes",
     "NotPassed",
     "ReadAt",
+    "Ran",
     "Reviewed",
     "Sends",
     "SendingShown",
@@ -930,6 +941,8 @@ fn the_host_reads_what_the_client_sends() {
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "RefreshLead" => reads::<RefreshLead>(name, &body, required),
             "WriteToLead" => reads::<WriteToLead>(name, &body, required),
+            "ChangeWords" => reads::<ChangeWords>(name, &body, required),
+            "ChangeNote" => reads::<ChangeNote>(name, &body, required),
             "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
             "UsualAgent" => reads::<UsualAgent>(name, &body, required),
             "LineStart" => reads::<LineStart>(name, &body, required),

@@ -27,6 +27,12 @@
       }
     ],
     "n": 2,
+    "ran": {
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      }
+    },
     "text": "What is left?"
   },
   {
@@ -38,6 +44,11 @@
     },
     "at": "2026-12-21T22:20:00Z",
     "by": "Drew",
+    "fate": {
+      "mayChange": true,
+      "mayTakeBack": true,
+      "state": "waits"
+    },
     "from": "owner",
     "initiative": {
       "initiativeId": "i-1",
@@ -84,6 +95,12 @@
     },
     "at": "2026-12-21T22:20:00Z",
     "by": "Drew",
+    "fate": {
+      "at": "2026-12-21T22:20:00Z",
+      "mayChange": false,
+      "mayTakeBack": false,
+      "state": "got"
+    },
     "from": "owner",
     "initiative": {
       "initiativeId": "i-1",
@@ -130,6 +147,12 @@
     },
     "at": "2026-12-21T22:20:00Z",
     "by": "Drew",
+    "fate": {
+      "at": "2026-12-21T22:20:00Z",
+      "mayChange": false,
+      "mayTakeBack": false,
+      "state": "read"
+    },
     "from": "owner",
     "initiative": {
       "initiativeId": "i-1",

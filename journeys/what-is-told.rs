@@ -1615,7 +1615,8 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         .is_some();
     let one = match field {
         "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
-        "waiting" => json!("m99"),
+        "waiting" | "message" => json!("m99"),
+        "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
         "leftOut" => json!("l99"),
@@ -2403,6 +2404,11 @@ fn tap_a_thread(taps: &mut Taps, place: &Place) {
     let route = "POST /api/threads/:id/messages";
     let told = taps.tap(route, &format!("{path}/messages"), &write);
     assert_eq!(told["newest"], 2, "sent twice, it is one message");
+    let route = "POST /api/threads/:id/messages/change";
+    let change = json!({ "message": "2", "was": "It was fast.", "text": "It was." });
+    taps.tap(route, &format!("{path}/messages/change"), &change);
+    let talk = taps.orchard.get(&format!("{path}/messages"));
+    assert_eq!(talk[1]["text"], "It was.");
     let stop = json!({ "generation": 1 });
     let ended = taps.tap("POST /api/threads/:id/stop", &format!("{path}/stop"), &stop);
     assert_eq!(ended["status"], "stopped");
@@ -2931,7 +2937,14 @@ finish
             "kind": "question", "taskId": id, "id": question_id, "says": format!("Question: {ask_words}"),
         },
     });
-    taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
+    let wrote = taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
+    let change = json!({ "message": wrote[0]["n"].to_string(), "was": "What is left?" });
+    let route = "POST /api/projects/:id/lead/messages/change";
+    let talk = taps.tap(route, &format!("{path}/change"), &change);
+    assert_eq!(
+        (&talk[0]["fate"]["state"], &talk[0]["text"]),
+        (&json!("taken_back"), &json!(""))
+    );
     tap_a_thread(&mut taps, &place);
     let path = format!("{question}/take");
     let take = json!({ "version": 2 });
@@ -2973,6 +2986,14 @@ finish
     let task = orchard.until_status(&id, BUILD, "stopped");
     let (path, body) = note(&task, BUILD, "And softer.");
     let task = orchard.tap(&path, &body);
+    let waits = phase(&task, BUILD)["waiting"].as_array().unwrap();
+    let noted = waits.iter().find(|one| one["text"] == "And softer.");
+    let change = json!({
+        "message": noted.unwrap()["id"], "was": "And softer.", "text": "Softer.",
+        "publication": task["design"]["publication"]["number"],
+    });
+    let route = "POST /api/phases/:id/notes/change";
+    let task = taps.tap(route, &format!("{path}/change"), &change);
     let (path, mut body) = resume(&task, BUILD);
     assert!(body["setAside"].is_string(), "{body}");
     // The result of a check may come in at any time, so the page leaves it out.
@@ -3649,7 +3670,19 @@ hang
     drop(orchard);
     let orchard = Orchard::start(&place);
     assert_eq!(orchard.get(&path), talk);
+    // Its answer still says with what it ran once another run is the newest one.
+    place.sql(
+        "UPDATE runs SET asked_model='big', asked_effort='high';
+        INSERT INTO run_models(space,phase,generation,model,answered)
+        SELECT space,phase,generation,'big-2',1 FROM runs",
+    );
     orchard.tap(&path, &write("Which?", 1, 2));
+    let talk = orchard.get(&path);
+    let ran = json!({
+        "asks": { "model": "big", "effort": "high" },
+        "models": [{ "name": "big-2", "answered": true }],
+    });
+    assert_eq!((&talk[0]["ran"], &talk[1]["ran"]), (&Value::Null, &ran));
     let phase = place
         .rows("SELECT id FROM phases WHERE task IS NULL")
         .remove(0);
@@ -3968,6 +4001,83 @@ fn a_pack_cannot_pass_for_orchards_own_or_mix_two_phases() {
     for branch in branches {
         place.git(&["rev-parse", "--verify", &format!("refs/heads/{branch}")]);
     }
+}
+
+/// The answer to a new task got lost, and the page sends the same again. By then the workflow can say
+/// something else, have another name or be gone. The task is there all the same, and stays the only one.
+#[test]
+fn a_task_sent_again_is_the_same_one_whatever_became_of_its_workflow() {
+    let place = Place::new();
+    let pack = place.path("packs/a-pack");
+    let flow = pack.join("workflows/ring");
+    fs::create_dir_all(&flow).unwrap();
+    let workflow = |name: &str, step: &str| {
+        let workflow = json!({
+            "version": "1.0.0", "name": name, "description": "It rings.",
+            "phases": [{ "name": step, "purpose": "Do it.", "proof": "It is there.",
+                "readOnly": false, "skills": [] }],
+        });
+        fs::write(flow.join("workflow.json"), workflow.to_string()).unwrap();
+    };
+    workflow("Ring", "Build");
+    fs::write(flow.join("design.md"), DESIGN).unwrap();
+    let about = |workflows: Value| {
+        let about = json!({
+            "format": 1, "name": "a-pack", "version": "1.0.0", "description": "Rings.",
+            "skills": [], "workflows": workflows,
+        });
+        fs::write(pack.join("pack.json"), about.to_string()).unwrap();
+    };
+    about(json!(["ring"]));
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let tasks = format!("/api/projects/{project}/tasks");
+    let mut sent = json!({
+        "requestId": new_id(), "title": "Noon", "outcome": "It rings.", "design": DESIGN,
+        "workflow": "a-pack/ring", "fingerprint": orchard.fingerprint("a-pack/ring"),
+    });
+    let made = orchard.tap(&tasks, &sent);
+    let same = |why: &str| {
+        assert_eq!(orchard.tap(&tasks, &sent)["id"], made["id"], "{why}");
+        let all = orchard.get("/api/tasks");
+        assert_eq!(all.as_array().unwrap().len(), 1, "{why}");
+    };
+    same("nothing changed");
+    workflow("Ring", "Build it");
+    same("other steps");
+    workflow("Ring loudly", "Build it");
+    same("another name");
+    about(json!([]));
+    same("gone");
+
+    // Only the very same is a repeat, and a new tap still needs a workflow.
+    for (field, other) in [("title", "Midnight"), ("workflow", "a-pack/other")] {
+        let mut another = sent.clone();
+        another[field] = other.into();
+        let (_, why) = orchard.refused(&tasks, &another);
+        assert!(why.contains("already sent with something else"), "{why}");
+    }
+    sent["requestId"] = new_id().into();
+    orchard.refused(&tasks, &sent);
+}
+
+/// The same with a new project, whose folder can be somewhere else by then.
+#[test]
+fn a_project_sent_again_is_the_same_one_wherever_its_folder_went() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let sent = json!({
+        "requestId": new_id(), "name": "Bells", "repo": place.repo(),
+        "git": place.repo().join(".git"), "base": "main", "checks": [],
+    });
+    let made = orchard.tap("/api/projects", &sent);
+    fs::rename(place.repo(), place.path("moved")).unwrap();
+    assert_eq!(orchard.tap("/api/projects", &sent)["id"], made["id"]);
+    assert_eq!(orchard.get("/api/projects").as_array().unwrap().len(), 1);
+    let mut new = sent.clone();
+    new["requestId"] = new_id().into();
+    let (_, why) = orchard.refused("/api/projects", &new);
+    assert!(why.contains("There is no folder"), "{why}");
 }
 
 /// The owner reads which sections of a design nobody has written yet, on the task and in a Lead's

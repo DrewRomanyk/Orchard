@@ -296,6 +296,10 @@ pub fn full_phase() -> Phase {
                 commit: s("abc123"),
                 output: s("1 failed"),
             }),
+            fate: (kind == MessageKind::Note).then(|| fate(FateState::Waits)),
+            first: (kind == MessageKind::Note).then(|| s("m-2")),
+            outdated: (kind == MessageKind::Note).then_some(true),
+            has_it: (kind == MessageKind::Note).then_some(true),
         }),
         part_of: Some(s("Build")),
         shares_agent: Some(true),
@@ -310,6 +314,10 @@ pub fn full_phase() -> Phase {
             text: s("Keep the old name too."),
             at: s(AT),
             check: None,
+            fate: Some(fate(FateState::Read)),
+            first: None,
+            outdated: Some(true),
+            has_it: None,
         }],
         blocked_by: Some(s("Its design is not approved.")),
         starts_without: Some(WithoutMerge {
@@ -622,6 +630,25 @@ pub fn initiative() -> Initiative {
     }
 }
 
+/// What became of the owner's words in this state.
+pub fn fate(state: FateState) -> Fate {
+    let waits = state == FateState::Waits;
+    Fate {
+        state,
+        may_change: waits,
+        may_take_back: waits,
+        at: (!waits && state != FateState::TakenBack).then(|| s(AT)),
+    }
+}
+
+fn fate_at(state: TalkState) -> FateState {
+    match state {
+        TalkState::Waits => FateState::Waits,
+        TalkState::WithLead => FateState::Got,
+        TalkState::Answered => FateState::Read,
+    }
+}
+
 /// One of the owner in this state, or one of the Lead.
 pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
     LeadMessage {
@@ -639,11 +666,16 @@ pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
             begins: s("Why is the export slow?"),
             newest: 4,
         }),
+        fate: state.map(|state| fate(fate_at(state))),
         about: state.is_some().then(|| about(AboutKind::Question)),
         marks: MarkKind::ALL.iter().map(|what| lead_mark(*what)).collect(),
         initiative: state.is_some().then(|| WishedIn {
             initiative_id: s("i-1"),
             name: s("Quiet nights"),
+        }),
+        ran: state.is_none().then(|| Ran {
+            asks: Some(asks()),
+            models: run().models,
         }),
         state,
     }
@@ -1114,6 +1146,7 @@ pub fn repository(branch: Option<&str>) -> Repository {
         commit: branch.map(|_| read_at().commit),
         checks: vec![check_command()],
         how_to_try: branch.map(|_| how_to_try()),
+        branches: vec![s("main"), s("next")],
     }
 }
 
@@ -1145,6 +1178,10 @@ pub fn lead(status: LeadStatus) -> Lead {
             text: s("Where do tests live?"),
             at: s(AT),
             check: None,
+            fate: None,
+            first: None,
+            outdated: None,
+            has_it: None,
         }],
         run: working.then(run),
         detail: working.then(|| s("It is busy.")),
@@ -1223,6 +1260,10 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         pays: s("Your plan"),
         budget,
         starts,
+        cannot: Cannot {
+            steer: s("It takes no words while it works."),
+            interrupt: s("Orchard cannot do this yet."),
+        },
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
         limit: (!available).then(|| UsageLimit {
             until: s("2026-12-27T09:30:00Z"),
@@ -1433,6 +1474,7 @@ pub fn thread_message(state: Option<TalkState>) -> ThreadMessage {
         at: s(AT),
         text: s("Why is the export slow?"),
         state,
+        fate: state.map(|state| fate(fate_at(state))),
         read: state.is_none().then(read_at),
     }
 }
@@ -1969,6 +2011,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "working": true, "outdates": "r"}),
         ),
         (
+            "ChangeWords",
+            json!({"requestId": "1", "message": "1", "was": "n", "text": "m"}),
+        ),
+        (
+            "ChangeNote",
+            json!({"requestId": "1", "message": "m1", "was": "n", "text": "m", "publication": 1}),
+        ),
+        (
             "AddBranch",
             json!({"requestId": "1", "resultId": "r", "branch": "orchard/t-build"}),
         ),
@@ -1997,7 +2047,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "AcceptProposal",
-            json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
+            json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
             "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3}),
         ),
@@ -2023,6 +2073,7 @@ pub fn proposal_wait(on: Option<Id>, on_new: Option<String>) -> ProposalWait {
         says: s("Implement waits until “Write a month as CSV” is merged."),
         why: s("It calls that code."),
         reached: false,
+        until: Point::Merged,
         on,
         on_new,
     }
@@ -2207,6 +2258,18 @@ pub fn would_bring() -> WouldBring {
         commits: 3,
         conflicts: vec![s("src/lib.rs")],
         taken_back: vec![s("src/bell.rs")],
+    }
+}
+
+pub fn could_wait() -> CouldWait {
+    let circle = CannotWait {
+        task_id: s("T2"),
+        why: s("It waits for this task, so both would wait for ever."),
+    };
+    CouldWait {
+        step: StepKind::Phase,
+        phase: Some(s("Build")),
+        not: vec![circle],
     }
 }
 

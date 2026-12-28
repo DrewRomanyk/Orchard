@@ -45,10 +45,15 @@ export type AcceptLost = {
 
 export type AcceptNeed = "checks_passed" | "independent_review";
 
-/** All tasks of the list on screen, or nothing. */
+/** All tasks of the list on screen but those that the owner leaves out, or nothing. */
 export type AcceptProposal = {
   requestId: string,
   proposal: number,
+  /**
+   * The `ProposalLine.key` of each line that becomes no task. Refused if another line waits for one,
+   * or if none is left. Absent if the owner takes all of them.
+   */
+  leaves?: Array<string>,
   /** Both from `Proposal`. If one is another one now, the tap is outdated. */
   base: string,
   flags: Array<AwaitedFlag>,
@@ -127,6 +132,7 @@ export type Account = {
    * `by_use` is there.
    */
   starts: Starts,
+  cannot: Cannot,
   why?: string,
   /** True while the tool has not said anything definite yet. Until then nothing is known about it. */
   asking?: boolean,
@@ -915,6 +921,23 @@ export type CameFrom = {
   begins: string,
 };
 
+/**
+ * Why the owner cannot do these with their words while an agent on this account works. The words can
+ * always wait until it has finished what it does then, and the owner can always stop it.
+ */
+export type Cannot = {
+  /** The agent reads them at its next step and goes on with its work. */
+  steer: string,
+  /** It ends what it does and goes on with them, in the same conversation. */
+  interrupt: string,
+};
+
+/** `why` is Orchard's sentence, such as that both would wait for ever. */
+export type CannotWait = {
+  taskId: string,
+  why: string,
+};
+
 /** All of it replaces what was there. */
 export type ChangeInitiative = {
   requestId: string,
@@ -936,6 +959,15 @@ export type ChangeLink = {
   byItself?: Array<ActsThen>,
 };
 
+/** The same for a note to a phase. The new words count under the approval on screen. */
+export type ChangeNote = {
+  requestId: string,
+  message: string,
+  was: string,
+  text?: string,
+  publication: number,
+};
+
 export type ChangeProject = {
   requestId: string,
   name: string,
@@ -955,6 +987,20 @@ export type ChangeThere = {
   /** What the answer rests on. Words of others. */
   says: string,
   link?: string,
+};
+
+/**
+ * The owner changes what they wrote to an agent, or takes it back. It starts nothing. Refused from
+ * the moment on that an agent got it.
+ */
+export type ChangeWords = {
+  requestId: string,
+  /** `n` of a message to a Lead or in a thread, as text. */
+  message: string,
+  /** Its text on screen. */
+  was: string,
+  /** Left out, it is taken back. */
+  text?: string,
 };
 
 export type Changed = {
@@ -1194,6 +1240,19 @@ export type Corrected = {
   note?: string,
 };
 
+/** What one more wait of the task would be about now. */
+export type CouldWait = {
+  /** The step that the task is at. It and every step after it would wait. */
+  step: StepKind,
+  /**
+   * The tasks that it cannot wait for from there until they are merged, or accepted if they
+   * only read.
+   */
+  not: Array<CannotWait>,
+  /** The name of the phase, if `step` is one. */
+  phase?: string,
+};
+
 export type CreateChoice = {
   /** The account, the kind and exactly what the actions in the sentence do. */
   shown: string,
@@ -1408,6 +1467,31 @@ export type FailedCheck = {
   attempt: number,
   output: string,
 };
+
+export type Fate = {
+  state: FateState,
+  /**
+   * `ChangeWords` or `ChangeNote` can give them another wording. Nobody got them yet, and they are not the reason
+   * of a decision.
+   */
+  mayChange: boolean,
+  /** The same call can take them back. Not the first ones of a thread. */
+  mayTakeBack: boolean,
+  /** When an agent got them last. Absent if none did, or if that was before Orchard wrote it down. */
+  at?: string,
+};
+
+/**
+ * What became of the owner's words to an agent, as far as anybody can say.
+ * - `waits`: no agent got them.
+ * - `got`: the agent at work asked for its messages and got them. It did not say more yet.
+ * - `read`: an agent answered them, or marked them as handled.
+ * - `unsure`: an agent got them and said nothing about them. They wait for whoever works next.
+ * - `may_work`: the same, but nobody has confirmed yet that this agent has ended.
+ * - `unknown`: they are from before Orchard wrote down what an agent got. They wait like `unsure`.
+ * - `taken_back`: the owner took them back before any agent got them. Their text is empty.
+ */
+export type FateState = "waits" | "got" | "read" | "unsure" | "may_work" | "unknown" | "taken_back";
 
 /** A model that the owner marked. It stands first wherever they choose one, and permits nothing. */
 export type Favorite = {
@@ -2205,12 +2289,16 @@ export type LeadMessage = {
    * `waits` needs a tap.
    */
   state?: TalkState,
+  /** Only for the owner's. */
+  fate?: Fate,
   /** Only for the owner's: the thread that they handed over with it. */
   thread?: WithThread,
   /** Only for the owner's. */
   about?: About,
   /** Only for the owner's: where they want what they ask for. */
   initiative?: WishedIn,
+  /** Only for the Lead's: which model it was. */
+  ran?: Ran,
 };
 
 /** Who has a result that the owner lets the Lead accept. The owner may decide it in any case. */
@@ -2461,6 +2549,17 @@ export type Message = {
    * names no commit. `text` is for agents and does.
    */
   check?: CheckNews,
+  /** Only for a note, and only on the owner's page. */
+  fate?: Fate,
+  /** The ID that a note had before the owner gave it other words. Only on the owner's page. */
+  first?: string,
+  /**
+   * A note from before the current approval, or before earlier work was reopened. Where it differs,
+   * the approved design counts. Only on the owner's page. For an agent, `text` says it.
+   */
+  outdated?: boolean,
+  /** The agent at work has it, so it is not on its way any more. Only on the owner's page. */
+  hasIt?: boolean,
 };
 
 /** `artifact` is news of a linked artifact, in the words of its kind and of others. */
@@ -3161,7 +3260,10 @@ export type ProjectIdentity = {
   key: string,
 };
 
-/** New tasks that the Lead proposes. The owner accepts all of them with one tap, or none. */
+/**
+ * New tasks that the Lead proposes. The owner accepts them with one tap, without those that they leave
+ * out, or declines all.
+ */
 export type Proposal = {
   number: number,
   projectId: string,
@@ -3213,7 +3315,7 @@ export type ProposalLine = {
    * them first.
    */
   starts?: ProposalStarts,
-  /** The task that it became. */
+  /** The task that it became. Absent in an accepted list if the owner left it out. */
   taskId?: string,
   /** The thread that the Lead made it of. The Host lets it name only one that it was given. */
   cameFrom?: CameFrom,
@@ -3247,6 +3349,8 @@ export type ProposalWait = {
    * for nothing else can start right after the tap.
    */
   reached: boolean,
+  /** What the other task has to reach. */
+  until: Point,
   /** The other task if it exists already. */
   on?: string,
   /** The other line of the list. */
@@ -3378,6 +3482,14 @@ export type PutWishAway = {
   wish: string,
 };
 
+/** Which model a run had. Both are absent if nobody knows. */
+export type Ran = {
+  /** What it was asked for. */
+  asks?: Asks,
+  /** As in `Run`. */
+  models?: Array<Model>,
+};
+
 /** A task has its initiative's, and that has its project's, unless it says its own. */
 export type Ranked = {
   level: Priority,
@@ -3498,6 +3610,11 @@ export type Repository = {
    * they count from when the owner takes them.
    */
   checks: Array<CheckCommand>,
+  /**
+   * The names of its branches to choose from, without Orchard's own. At most 1000, and none if
+   * they cannot be told. So one that is missing here can exist all the same.
+   */
+  branches: Array<string>,
   /** How a result can be tried there, found the same way. */
   howToTry?: HowToTry,
   /** The branch the folder stands on. Absent if it stands on none, or if that cannot be told. */
@@ -4530,7 +4647,7 @@ export type TakeUpTask = {
 
 /**
  * `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
- * `with_lead` means that the run that goes on has read it.
+ * `with_lead` means that the run that goes on got it. One that the owner took back is `answered`.
  */
 export type TalkState = "waits" | "with_lead" | "answered";
 
@@ -4755,8 +4872,10 @@ export type ThreadMessage = {
   by: string,
   at: string,
   text: string,
-  /** Only for the owner's. `with_lead` means that the agent at work has read it. */
+  /** Only for the owner's. `with_lead` means that the agent at work got it. */
   state?: TalkState,
+  /** Only for the owner's. */
+  fate?: Fate,
   /** Only for an agent's, in a thread that reads a folder: what it had of it. */
   read?: ReadAt,
 };
@@ -5264,7 +5383,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
-  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
+  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
@@ -5321,6 +5440,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ContainsIt: ["yes", "no", "cannot_tell"],
   Continue: { asks: "Asks" },
   Continues: { asks: "Asks" },
+  CouldWait: { step: "StepKind", not: "CannotWait" },
   CreateChoice: { who: "WhoMay" },
   Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },
@@ -5333,6 +5453,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Evidence: { file: "EvidenceFile", before: "EvidenceFile", chart: "Chart" },
   EvidenceFile: { sort: "EvidenceSort" },
   EvidenceSort: ["picture", "video", "text", "table", "data", "page"],
+  Fate: { state: "FateState" },
+  FateState: ["waits", "got", "read", "unsure", "may_work", "unknown", "taken_back"],
   FieldType: ["number", "choice", "time", "yes_no", "text", "long_text", "link"],
   FileChange: { becomes: "FileKind" },
   FileHolds: ["ordinary", "program", "link", "submodule"],
@@ -5370,7 +5492,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LatestStep: { kind: "LogKind" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
   LeadMark: { what: "MarkKind", was: "Agent", now: "Agent" },
-  LeadMessage: { from: "With", marks: "LeadMark", state: "TalkState", thread: "WithThread", about: "About", initiative: "WishedIn" },
+  LeadMessage: { from: "With", marks: "LeadMark", state: "TalkState", fate: "Fate", thread: "WithThread", about: "About", initiative: "WishedIn", ran: "Ran" },
   LeadOffer: { with: "With" },
   LeadShown: { asks: "Asks" },
   LeadStatus: ["idle", "working", "stopped"],
@@ -5385,7 +5507,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   MarkKind: ["refreshed", "changed"],
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay" },
-  Message: { kind: "MessageKind", check: "CheckNews" },
+  Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
   NewProject: { checks: "CheckCommand", howToTry: "HowToTry" },
@@ -5425,9 +5547,11 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", message: "ListFor", decision: "ProposalDecision" },
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
+  ProposalWait: { until: "Point" },
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
   ProposedToTry: { howToTry: "HowToTry" },
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", wish: "WishToSend", instead: "SendingShown" },
+  Ran: { asks: "Asks", models: "Model" },
   Ranked: { level: "Priority", from: "PriorityFrom" },
   Refusal: { error: "Problem" },
   Refused: { what: "FolderKind" },
@@ -5495,7 +5619,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TheirFile: { was: "FileWas", holds: "FileHolds" },
   Thread: { status: "LeadStatus", place: "ThreadPlace", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },
-  ThreadMessage: { from: "Speaker", state: "TalkState", read: "ReadAt" },
+  ThreadMessage: { from: "Speaker", state: "TalkState", fate: "Fate", read: "ReadAt" },
   ThreadPlace: ["yours", "working", "snoozed", "settled"],
   Tone: ["good", "warn", "bad"],
   ToolAnswer: { account: "Account" },

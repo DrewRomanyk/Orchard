@@ -14,9 +14,9 @@ use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, questio
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
-    LeadSetting, LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Ranks, Receiver,
-    Refusal as No, Running, Says, SeenArchiving, Settings, Shown, StartsByItself, StartsOn,
-    TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
+    LeadSetting, LeadShown, NewPhase, Order, OwnWords, PauseShown, Plan, ProjectView, Ranks,
+    Receiver, Refusal as No, Running, Says, SeenArchiving, Settings, Shown, StartsByItself,
+    StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
 };
 
 use super::{
@@ -51,6 +51,8 @@ const NEWS: i64 = 100;
 const TALK: i64 = 100;
 /// The most lists of new tasks beside those that are open, so that a tap shows what it did.
 const DECIDED: i64 = 3;
+/// The most branches of a repository to choose from.
+const MOST_BRANCHES: usize = 1000;
 
 pub(super) enum Did<T> {
     Now(T),
@@ -109,6 +111,14 @@ pub(super) fn refused(why: No) -> Refusal {
         No::NoteNeeded => (
             Problem::Invalid,
             "Write a note, so the next worker knows why.",
+        ),
+        No::AlreadyGiven => (
+            Problem::Outdated,
+            "An agent got this message or can have got it, so it stays as it is. Write another one.",
+        ),
+        No::ThreadBegins => (
+            Problem::Invalid,
+            "The thread begins with this message, so it stays. You can change it.",
         ),
         No::StillUnsure => (
             Problem::Blocked,
@@ -1142,6 +1152,15 @@ impl OwnerDesk for Orchard {
         self.would_bring(phase, of, save).await
     }
 
+    async fn could_wait(&self, task: &str) -> Reply<CouldWait> {
+        let could = self.store.could_wait(SPACE, task).await?;
+        let could = could.ok_or_else(|| nothing_here("task"))?;
+        let tasks = self.store.task_lines(SPACE, None).await?;
+        let own = tasks.iter().find(|one| one.id == task);
+        let own = own.ok_or_else(|| nothing_here("task"))?;
+        Ok(plans::could_wait(could, own, &tasks))
+    }
+
     async fn review_text(&self, task: &str) -> Reply<ReviewText> {
         self.text_of_review(task).await
     }
@@ -1311,12 +1330,15 @@ impl OwnerDesk for Orchard {
                 true => Refusal::new(Problem::NotFound, why.message),
                 false => why,
             })?;
-            Ok::<_, Refusal>((repository_of(&real)?, found::fits(&real)))
+            let found = repository_of(&real)?;
+            let branches = found.branches(MOST_BRANCHES);
+            Ok::<_, Refusal>((found, branches, found::fits(&real)))
         };
-        let (found, (checks, how_to_try)) = blocking(look).await??;
+        let (found, branches, (checks, how_to_try)) = blocking(look).await??;
         Ok(Repository {
             git: found.git.to_string_lossy().into_owned(),
             inside: found.inside,
+            branches,
             branch: found.branch,
             commit: found.commit.map(|commit| commit.as_str().to_owned()),
             checks,
@@ -1349,7 +1371,13 @@ impl OwnerDesk for Orchard {
         if let Some(how) = new.how_to_try.clone().map(show::stored_how_to_try) {
             check_how_to_try(&how)?;
         }
-        let repo = real_folder(&new.repo)?;
+        let repo = match real_folder(&new.repo) {
+            // The project is there, wherever its folder went since.
+            Err(_) if self.store.was_made(tap).await? => {
+                Path::new(&new.repo).components().collect()
+            }
+            found => found?,
+        };
         self.not_in_a_demo(&repo)?;
         let (path, base) = (repo.to_string_lossy().into_owned(), new.base.trim());
         if !self.store.was_made(tap).await? {
@@ -1882,6 +1910,17 @@ impl OwnerDesk for Orchard {
         self.talk_of(project, LogPart::default()).await
     }
 
+    async fn change_words_to_lead(
+        &self,
+        owner: &str,
+        project: &str,
+        change: ChangeWords,
+    ) -> Reply<Vec<LeadMessage>> {
+        self.change_words(owner, OwnWords::Lead(project), &change)
+            .await?;
+        self.talk_of(project, LogPart::default()).await
+    }
+
     async fn proposals(&self, project: &str) -> Reply<Vec<Proposal>> {
         self.project_view(project).await?;
         let lists = self.store.proposals(SPACE, project, DECIDED).await?;
@@ -1920,6 +1959,8 @@ impl OwnerDesk for Orchard {
                 return Err(refused(store::Refusal::Outdated));
             }
         }
+        let leaves = accept.leaves.iter().flatten().map(String::as_str);
+        let leaves: BTreeSet<_> = leaves.collect();
         let mut chosen = Vec::new();
         for one in &accept.starts {
             let mut lines = view.list.tasks.iter();
@@ -1927,6 +1968,10 @@ impl OwnerDesk for Orchard {
                 let why = "This list has no such task, so nothing of it can start.";
                 return Err(Refusal::new(Problem::Invalid, why));
             };
+            if leaves.contains(&*one.key) {
+                let why = "A task that you leave out cannot start.";
+                return Err(Refusal::new(Problem::Invalid, why));
+            }
             let account = self.account(&one.account_id).await?;
             if !made {
                 self.same_person(&account.id, &one.signed_in)?;
@@ -1970,6 +2015,7 @@ impl OwnerDesk for Orchard {
         let usual = accept.usual.map(|usual| usual.agent.map(asks::agent));
         let screen = Accept {
             number: accept.proposal,
+            leaves: &leaves,
             starts: &starts,
             asks: &asks.collect(),
             accounts: &accounts,
@@ -2022,23 +2068,34 @@ impl OwnerDesk for Orchard {
             }
         };
         let tap = tap(owner, &new.request_id);
+        let sent = store::NewTask {
+            project,
+            title: new.title.trim(),
+            outcome: new.outcome.trim(),
+            design: &new.design,
+            workflow: &new.workflow,
+            snapshot: "",
+            phases: &[],
+            initiative: new.initiative.as_deref(),
+        };
+        // Before the packs are read: whatever became of the workflow since, this tap made its task.
+        if let Some(made) = self.store.made_task(tap, sent, began).await? {
+            let (Did::Now(id) | Did::Before(id)) = did(made)?;
+            return self.full_task(&id).await;
+        }
         let (own, packs) = self.all_packs().await?;
         let kept = (packs.iter()).find_map(|pack| brief::kept(pack, &new.workflow, &own));
         let kept = kept.ok_or_else(|| nothing_here("workflow"))?;
-        if kept.fingerprint != new.fingerprint && !self.store.was_made(tap).await? {
+        if kept.fingerprint != new.fingerprint {
             return Err(outdated("The pack of this workflow has changed."));
         }
         let workflow = &kept.workflow;
         let phases: Vec<_> = (workflow.steps.iter()).map(new_phase).collect();
         let task = store::NewTask {
-            project,
-            title: new.title.trim(),
-            outcome: new.outcome.trim(),
-            design: &new.design,
             workflow: &workflow.name,
             snapshot: &kept.text,
             phases: &phases,
-            initiative: new.initiative.as_deref(),
+            ..sent
         };
         let _turn = self.owner_turn.lock().await;
         let done = self.store.create_task(tap, task, began);
@@ -2277,6 +2334,26 @@ impl OwnerDesk for Orchard {
         let done = (self.store).note(tap, phase, &note.text, note.publication, receiver);
         did(done.await?)?;
         self.changed();
+        self.full_task(&task).await
+    }
+
+    async fn change_note(&self, owner: &str, phase: &str, change: ChangeNote) -> Reply<Task> {
+        let task = self.task_of(phase).await?;
+        let ChangeNote {
+            request_id,
+            message,
+            was,
+            text,
+            publication,
+        } = change;
+        let of = OwnWords::Note { phase, publication };
+        let change = ChangeWords {
+            request_id,
+            message,
+            was,
+            text,
+        };
+        self.change_words(owner, of, &change).await?;
         self.full_task(&task).await
     }
 
@@ -2580,6 +2657,17 @@ impl OwnerDesk for Orchard {
 
     async fn stop_thread(&self, owner: &str, thread: &str, stop: Stop) -> Reply<Thread> {
         self.stop_there(owner, thread, stop).await
+    }
+
+    async fn change_words_in_thread(
+        &self,
+        owner: &str,
+        thread: &str,
+        change: ChangeWords,
+    ) -> Reply<Thread> {
+        self.change_words(owner, OwnWords::Thread(thread), &change)
+            .await?;
+        self.show_thread(thread).await
     }
 
     async fn see_thread(&self, _: &str, thread: &str, see: SeeThread) -> Reply<Thread> {

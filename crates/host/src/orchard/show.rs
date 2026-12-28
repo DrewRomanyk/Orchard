@@ -361,7 +361,7 @@ fn task_plan(task: &store::TaskSummary) -> TaskPlan {
     }
 }
 
-fn point(point: Reached) -> Point {
+pub fn point(point: Reached) -> Point {
     match point {
         Reached::DesignApproved => Point::DesignApproved,
         Reached::Accepted => Point::Accepted,
@@ -472,6 +472,23 @@ pub fn talk_line(message: store::TalkView) -> TalkLine {
     }
 }
 
+fn fate(fate: store::Fate) -> Fate {
+    Fate {
+        state: match fate.state {
+            store::FateState::Waits => FateState::Waits,
+            store::FateState::Got => FateState::Got,
+            store::FateState::Read => FateState::Read,
+            store::FateState::Unsure => FateState::Unsure,
+            store::FateState::MayWork => FateState::MayWork,
+            store::FateState::Unknown => FateState::Unknown,
+            store::FateState::TakenBack => FateState::TakenBack,
+        },
+        may_change: fate.may_change,
+        may_take_back: fate.may_take_back,
+        at: fate.at,
+    }
+}
+
 /// What a message about this is said to be about, in the words of the page's `about.ts`. `None` if the
 /// task has no such thing. No Lead gets the words of a review of somebody else's copy.
 pub fn says_about(task: &Task, about: &About) -> Option<String> {
@@ -558,6 +575,7 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             store::TalkState::WithLead => TalkState::WithLead,
             store::TalkState::Answered => TalkState::Answered,
         }),
+        fate: message.fate.map(fate),
         thread: message.thread.map(|with| WithThread {
             thread_id: with.thread,
             begins: with.begins,
@@ -579,7 +597,19 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             initiative_id: wished.initiative,
             name: wished.name,
         }),
+        ran: message.ran.map(|ran| Ran {
+            asks: asks::shown(&ran.asks),
+            models: (!ran.models.is_empty()).then(|| models(&ran.models)),
+        }),
     }
+}
+
+fn models(all: &[store::Named]) -> Vec<Model> {
+    let models = all.iter().map(|one| Model {
+        name: one.model.clone(),
+        answered: one.answered,
+    });
+    models.collect()
 }
 
 pub fn task(view: &store::TaskView, around: &Around) -> Task {
@@ -978,9 +1008,9 @@ fn phase(
         chosen_before: Some(chosen).filter(|chosen| !chosen.is_empty()),
         waiting: (full.waiting.iter())
             .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
-            .map(waiting)
+            .map(for_owner)
             .collect(),
-        taken_up: full.taken_up.iter().map(message).collect(),
+        taken_up: full.taken_up.iter().map(for_owner).collect(),
         part_of: full.part_of.clone(),
         shares_agent: full.shares_agent.then_some(true),
         same_agent: full.same_agent.clone().map(|one| RunOfTask {
@@ -1110,13 +1140,7 @@ pub fn run(run: &store::RunView) -> Run {
         }),
         kept: None,
         closing: (run.ended_at.is_some() && !run.settled).then_some(true),
-        models: run.models.as_ref().map(|models| {
-            let models = models.iter().map(|one| Model {
-                name: one.model.clone(),
-                answered: one.answered,
-            });
-            models.collect()
-        }),
+        models: run.models.as_deref().map(models),
     }
 }
 
@@ -1266,11 +1290,16 @@ pub fn message(message: &store::MessageView) -> Message {
         text,
         at: message.at.clone(),
         check: None,
+        fate: None,
+        first: None,
+        outdated: None,
+        has_it: None,
     }
 }
 
-/// The same for the owner's page, where a check says how it ended without a commit in front.
-fn waiting(message: &store::MessageView) -> Message {
+/// The same for the owner's page, where a check says how it ended without a commit in front, and a note
+/// has only the owner's own words, with what became of it.
+fn for_owner(message: &store::MessageView) -> Message {
     let check = (message.kind == CHECK_CHANGED).then(|| CheckNews {
         name: message.about.clone(),
         state: check_state(store::CheckState::named(&message.text)),
@@ -1279,7 +1308,14 @@ fn waiting(message: &store::MessageView) -> Message {
     });
     Message {
         check,
-        ..self::message(message)
+        fate: message.fate.clone().map(fate),
+        first: message.first.map(message_id),
+        outdated: message.outdated.then_some(true),
+        has_it: message.has_it.then_some(true),
+        ..self::message(&store::MessageView {
+            outdated: false,
+            ..message.clone()
+        })
     }
 }
 
@@ -2674,7 +2710,7 @@ fn phase_item(
                 (Next::Again(no), false) => {
                     format!("{}. The work goes back by itself.", capital(&no.words()))
                 }
-                _ => "Its checks run. If one fails, the work goes back by itself.".into(),
+                _ => "Its checks run.".into(),
             },
             at: ended.max(result).unwrap_or(base.at),
             ..base
@@ -2944,11 +2980,14 @@ mod tests {
             outdated: false,
             author: "orchard".into(),
             at: String::new(),
+            fate: None,
+            first: None,
+            has_it: false,
         };
         let agent = message(&ended);
         assert_eq!(agent.text, "Accessibility: fail, on commit cd7405edda12");
         assert_eq!(agent.check, None);
-        let check = waiting(&ended).check.unwrap();
+        let check = for_owner(&ended).check.unwrap();
         assert_eq!(
             (&*check.name, check.state),
             ("Accessibility", CheckState::Fail)
@@ -2959,24 +2998,28 @@ mod tests {
 
     #[test]
     fn an_old_note_says_what_counts_where_it_differs() {
-        let note = |outdated| {
-            message(&store::MessageView {
-                id: 1,
-                kind: "note".into(),
-                about: String::new(),
-                text: "Ring twice.".into(),
-                consequence: String::new(),
-                commit: String::new(),
-                output: String::new(),
-                outdated,
-                author: "Drew".into(),
-                at: String::new(),
-            })
-            .text
+        let old = |outdated| store::MessageView {
+            id: 1,
+            kind: "note".into(),
+            about: String::new(),
+            text: "Ring twice.".into(),
+            consequence: String::new(),
+            commit: String::new(),
+            output: String::new(),
+            outdated,
+            author: "Drew".into(),
+            at: String::new(),
+            fate: None,
+            first: None,
+            has_it: false,
         };
+        let note = |outdated| message(&old(outdated)).text;
         assert_eq!(note(false), "Ring twice.");
         assert!(note(true).starts_with("Ring twice.\n\nSaid before the current approval"));
         assert!(note(true).ends_with("the approved design counts."));
+        // The owner reads their own words, so a page can compare them, and beside them that they are old.
+        let shown = for_owner(&old(true));
+        assert_eq!((&*shown.text, shown.outdated), ("Ring twice.", Some(true)));
     }
 
     #[test]

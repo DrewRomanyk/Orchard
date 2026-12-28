@@ -1,5 +1,5 @@
-//! The Lead proposes a list of new tasks, and the owner accepts exactly that list or nothing. The
-//! contract is in `contracts/proposal`. The Host and the Lead are stand-ins.
+//! The Lead proposes a list of new tasks, and the owner accepts exactly that list, without what they
+//! leave out, or nothing. The contract is in `contracts/proposal`. The Host and the Lead are stand-ins.
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod cuts;
@@ -7,7 +7,7 @@ mod cuts;
 mod desk;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     future::{Future, poll_fn},
     pin::pin,
 };
@@ -124,6 +124,7 @@ type Accepted = std::result::Result<Tapped<BTreeMap<String, String>>, NotAccepte
 
 /// What the owner's page shows beside the list, and what they choose.
 struct Screen {
+    leaves: BTreeSet<&'static str>,
     starts: Starts,
     asks: BTreeMap<&'static str, Asks>,
     kind: AccountKind,
@@ -145,6 +146,7 @@ impl Screen {
         let projects = store.projects("home").await?;
         let its = projects.iter().find(|one| one.id == project);
         Ok(Self {
+            leaves: BTreeSet::new(),
             starts: starts(),
             asks: BTreeMap::new(),
             kind: AccountKind::Codex,
@@ -167,6 +169,7 @@ impl Screen {
         let accept = Accept {
             tries: 2,
             number,
+            leaves: &self.leaves,
             starts: &self.starts,
             asks: &self.asks,
             accounts: &accounts.collect(),
@@ -363,6 +366,99 @@ async fn one_line_that_cannot_start_creates_nothing_until_it_asks_first() -> Res
     let tasks = done(accept.await?.unwrap());
     assert!(desk.store.to_start("home").await?.is_empty());
     assert_eq!(desk.phases(&tasks["format"]).await?[0].1, Status::Ready);
+    Ok(())
+}
+
+impl Desk {
+    /// The owner leaves these lines out, and these start by themselves.
+    async fn accepts_without(
+        &self,
+        tap: Tap<'_>,
+        number: i64,
+        leaves: &[&'static str],
+        starts: Starts,
+    ) -> Result<Accepted> {
+        let screen = Screen {
+            leaves: leaves.iter().copied().collect(),
+            starts,
+            ..Screen::of(&self.store, number).await?
+        };
+        screen.accept(&self.store, tap, number).await
+    }
+}
+
+/// What the owner leaves out is no task, and the rest is created, approved and started as if the Lead
+/// had never proposed the other one.
+#[tokio::test]
+async fn the_owner_leaves_out_a_line_and_accepts_the_rest() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let list = says_nothing_of_starts();
+    let number = desk.sends(&desk.lead().await?, "c1", &list).await?;
+    // What waits for a line cannot stay without it. Its wait would be gone, and it could start too early.
+    let alone = desk.accepts_without(tap(), number, &["format"], Starts::new());
+    let why = Unfit::LeftOut(new("format"));
+    assert_eq!(alone.await?, unfit("button", why));
+    // What is left out cannot start either.
+    let left = desk.accepts_without(tap(), number, &["button"], [("button", "codex")].into());
+    assert_eq!(left.await?, unfit("button", Unfit::CannotStart));
+    let every = desk.accepts_without(tap(), number, &["format", "button", "draft"], Starts::new());
+    assert_eq!(every.await?, Err(NotAccepted::NothingLeft));
+    let unknown = desk.accepts_without(tap(), number, &["else"], Starts::new());
+    let why = NotAccepted::NoSuchLine("else".into());
+    assert_eq!(unknown.await?, Err(why));
+    assert_eq!(desk.count().await?, 0);
+    assert!(desk.is_open(number).await?);
+
+    let accept = desk.accepts_without(named("yes"), number, &["button"], starts());
+    let tasks = done(accept.await?.unwrap());
+    assert_eq!(Vec::from_iter(tasks.keys()), ["draft", "format"]);
+    assert_eq!(desk.count().await?, 2);
+    assert!(!desk.is_open(number).await?);
+    let ready = store.to_start("home").await?;
+    assert_eq!((ready.len(), &ready[0].task), (1, &tasks["format"]));
+    let draft = store.task("home", &tasks["draft"]).await?.unwrap();
+    assert!(draft.summary.publication.is_none(), "it is still a draft");
+    let shown = store.proposal("home", number).await?.unwrap();
+    assert_eq!(shown.left_out(), ["Export button"]);
+    assert_eq!(shown.list, list, "the whole list is kept");
+    // The same tap again shows what it did, and one that leaves out something else is another tap.
+    let same = desk.accepts_without(named("yes"), number, &["button"], starts());
+    assert_eq!(same.await?, Ok(Tapped::Repeat(number.to_string())));
+    let other = desk.accepts_without(named("yes"), number, &[], starts());
+    assert_ne!(other.await?, Ok(Tapped::Repeat(number.to_string())));
+    assert_eq!(desk.count().await?, 2);
+    Ok(())
+}
+
+/// One line that cannot be created any more holds back the others only until the owner leaves it out.
+#[tokio::test]
+async fn a_line_that_does_not_fit_any_more_can_be_left_out() -> Result<()> {
+    let desk = Desk::open().await?;
+    let there = desk.ready("There").await?;
+    let mut list = says_nothing_of_starts();
+    list.tasks[2].waits = vec![wait(On::Task(there.clone()), Point::Merged)];
+    let number = desk.sends(&desk.lead().await?, "c1", &list).await?;
+    desk.drop(&there).await?;
+    let refused = desk.accepts(tap(), number).await?;
+    assert_eq!(refused, unfit("draft", Unfit::Dropped(there)));
+    let accept = desk.accepts_without(tap(), number, &["draft"], starts());
+    assert_eq!(done(accept.await?.unwrap()).len(), 2);
+
+    // Its workflow is not in the packs of today any more.
+    let desk = Desk::open().await?;
+    let (mut list, mut then) = (says_nothing_of_starts(), workflows());
+    then.insert("gone".into(), then[CHANGE].clone());
+    list.tasks[2].workflow = "gone".into();
+    let lead = desk.lead().await?;
+    let sent = desk.store.propose(&lead, "c1", None, &list, &then);
+    let Proposed::Open(number) = sent.await? else {
+        panic!("this list fits")
+    };
+    let refused = desk.accepts(tap(), number).await?;
+    assert_eq!(refused, Err(NotAccepted::WorkflowChanged("gone".into())));
+    let accept = desk.accepts_without(tap(), number, &["draft"], starts());
+    assert_eq!(done(accept.await?.unwrap()).len(), 2);
     Ok(())
 }
 
@@ -620,6 +716,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
     let screen = Screen::of(store, newer).await?;
     let accept = Accept {
         tries: 0,
+        leaves: &BTreeSet::new(),
         number: newer,
         starts: &BTreeMap::new(),
         asks: &BTreeMap::new(),
@@ -1072,7 +1169,8 @@ async fn a_newer_list_replaces_only_the_one_for_the_same_message() -> Result<()>
         let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
         assert!(done(wrote.await?).is_none(), "it is at work");
         let talk = store.talk_before("home", &desk.project, None, 1).await?;
-        Ok(talk[0].seq)
+        // One that waits comes along, however few are asked for.
+        Ok(talk.last().unwrap().seq)
     };
     let export = store.talk_before("home", &desk.project, None, 1).await?[0].seq;
     let named = |title: &str| List {
@@ -1280,7 +1378,7 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
     let shown = TalkShown {
         generation: lead.generation,
         working: false,
-        newest: said[0].seq,
+        newest: said.last().unwrap().seq,
         mark: 0,
     };
     let says = Some("And now?".into());

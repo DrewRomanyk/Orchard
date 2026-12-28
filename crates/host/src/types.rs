@@ -189,8 +189,18 @@ words! {
     enum With { Lead, Owner, }
     enum AnswerKind { Decision, Interpretation, }
     /// `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
-    /// `with_lead` means that the run that goes on has read it.
+    /// `with_lead` means that the run that goes on got it. One that the owner took back is `answered`.
     enum TalkState { Waits, WithLead, Answered, }
+    /// What became of the owner's words to an agent, as far as anybody can say.
+    ///
+    /// - `waits`: no agent got them.
+    /// - `got`: the agent at work asked for its messages and got them. It did not say more yet.
+    /// - `read`: an agent answered them, or marked them as handled.
+    /// - `unsure`: an agent got them and said nothing about them. They wait for whoever works next.
+    /// - `may_work`: the same, but nobody has confirmed yet that this agent has ended.
+    /// - `unknown`: they are from before Orchard wrote down what an agent got. They wait like `unsure`.
+    /// - `taken_back`: the owner took them back before any agent got them. Their text is empty.
+    enum FateState { Waits, Got, Read, Unsure, MayWork, Unknown, TakenBack, }
     /// What the owner had before them when they wrote to a Lead.
     enum AboutKind { Task, Question, Result, Artifact, }
     /// - `refreshed`: the Lead begins anew. No later run gets what stands above, except what still has
@@ -621,6 +631,9 @@ sent! {
         /// The checks that fit to what stands at the top of the folder. Orchard only read that, so
         /// they count from when the owner takes them.
         checks: Vec<CheckCommand>,
+        /// The names of its branches to choose from, without Orchard's own. At most 1000, and none if
+        /// they cannot be told. So one that is missing here can exist all the same.
+        branches: Vec<String>,
         ;
         /// How a result can be tried there, found the same way.
         how_to_try: HowToTry,
@@ -1059,12 +1072,37 @@ sent! {
         /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
         /// `waits` needs a tap.
         state: TalkState,
+        /// Only for the owner's.
+        fate: Fate,
         /// Only for the owner's: the thread that they handed over with it.
         thread: WithThread,
         /// Only for the owner's.
         about: About,
         /// Only for the owner's: where they want what they ask for.
         initiative: WishedIn,
+        /// Only for the Lead's: which model it was.
+        ran: Ran,
+    }
+
+    /// Which model a run had. Both are absent if nobody knows.
+    struct Ran {
+        ;
+        /// What it was asked for.
+        asks: Asks,
+        /// As in `Run`.
+        models: Vec<Model>,
+    }
+
+    struct Fate {
+        state: FateState,
+        /// `ChangeWords` or `ChangeNote` can give them another wording. Nobody got them yet, and they are not the reason
+        /// of a decision.
+        may_change: bool,
+        /// The same call can take them back. Not the first ones of a thread.
+        may_take_back: bool,
+        ;
+        /// When an agent got them last. Absent if none did, or if that was before Orchard wrote it down.
+        at: String,
     }
 
     /// Something that the owner did to the Lead between two messages.
@@ -1489,6 +1527,15 @@ sent! {
         /// How a check ended that a phase still has to hear of. Only the owner's page gets it, which
         /// names no commit. `text` is for agents and does.
         check: CheckNews,
+        /// Only for a note, and only on the owner's page.
+        fate: Fate,
+        /// The ID that a note had before the owner gave it other words. Only on the owner's page.
+        first: Id,
+        /// A note from before the current approval, or before earlier work was reopened. Where it differs,
+        /// the approved design counts. Only on the owner's page. For an agent, `text` says it.
+        outdated: bool,
+        /// The agent at work has it, so it is not on its way any more. Only on the owner's page.
+        has_it: bool,
     }
 
     /// `output` is the end of what it printed, and empty once a later run on that commit replaced it.
@@ -1751,8 +1798,10 @@ sent! {
         at: String,
         text: String,
         ;
-        /// Only for the owner's. `with_lead` means that the agent at work has read it.
+        /// Only for the owner's. `with_lead` means that the agent at work got it.
         state: TalkState,
+        /// Only for the owner's.
+        fate: Fate,
         /// Only for an agent's, in a thread that reads a folder: what it had of it.
         read: ReadAt,
     }
@@ -1797,7 +1846,8 @@ sent! {
         message: i64,
     }
 
-    /// New tasks that the Lead proposes. The owner accepts all of them with one tap, or none.
+    /// New tasks that the Lead proposes. The owner accepts them with one tap, without those that they leave
+    /// out, or declines all.
     struct Proposal {
         number: i64,
         project_id: Id,
@@ -1851,7 +1901,7 @@ sent! {
         /// design. Once the list is accepted, what the owner let start, and absent for a line that asks
         /// them first.
         starts: ProposalStarts,
-        /// The task that it became.
+        /// The task that it became. Absent in an accepted list if the owner left it out.
         task_id: Id,
         /// The thread that the Lead made it of. The Host lets it name only one that it was given.
         came_from: CameFrom,
@@ -1866,6 +1916,8 @@ sent! {
         /// It holds nothing back any more, or the tap that accepts the list ends it. So a phase that waits
         /// for nothing else can start right after the tap.
         reached: bool,
+        /// What the other task has to reach.
+        until: Point,
         ;
         /// The other task if it exists already.
         on: Id,
@@ -1913,6 +1965,7 @@ sent! {
         /// No Lead does. On an account of a plugin nothing does. The owner can change it only if
         /// `by_use` is there.
         starts: Starts,
+        cannot: Cannot,
         ;
         why: String,
         /// True while the tool has not said anything definite yet. Until then nothing is known about it.
@@ -1944,6 +1997,15 @@ sent! {
         /// Present if the tool does not say who is signed in. The owner has to read it before
         /// anything starts on it, by a tap or by itself.
         runs_as: String,
+    }
+
+    /// Why the owner cannot do these with their words while an agent on this account works. The words can
+    /// always wait until it has finished what it does then, and the owner can always stop it.
+    struct Cannot {
+        /// The agent reads them at its next step and goes on with its work.
+        steer: String,
+        /// It ends what it does and goes on with them, in the same conversation.
+        interrupt: String,
     }
 
     /// Without a yes to this, a run like that keeps its place and nothing else starts in its task.
@@ -2394,6 +2456,21 @@ sent! {
         /// All others that changed, without what changed in them.
         more: Vec<ChangedName>,
     }
+
+    /// What one more wait of the task would be about now.
+    struct CouldWait {
+        /// The step that the task is at. It and every step after it would wait.
+        step: StepKind,
+        /// The tasks that it cannot wait for from there until they are merged, or accepted if they
+        /// only read.
+        not: Vec<CannotWait>,
+        ;
+        /// The name of the phase, if `step` is one.
+        phase: String,
+    }
+
+    /// `why` is Orchard's sentence, such as that both would wait for ever.
+    struct CannotWait { task_id: Id, why: String, }
 
     /// What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell.
     struct WouldBring {
@@ -3298,6 +3375,27 @@ received! {
         outdates: Option<Id>,
     }
 
+    /// The owner changes what they wrote to an agent, or takes it back. It starts nothing. Refused from
+    /// the moment on that an agent got it.
+    struct ChangeWords {
+        request_id: RequestId,
+        /// `n` of a message to a Lead or in a thread, as text.
+        message: String,
+        /// Its text on screen.
+        was: String,
+        /// Left out, it is taken back.
+        text: Option<String>,
+    }
+
+    /// The same for a note to a phase. The new words count under the approval on screen.
+    struct ChangeNote {
+        request_id: RequestId,
+        message: Id,
+        was: String,
+        text: Option<String>,
+        publication: i64,
+    }
+
     struct ResultDecision {
         request_id: RequestId,
         result_id: Id,
@@ -3592,10 +3690,13 @@ received! {
     /// A thread as far as the page showed it.
     struct UpTo { thread_id: Id, newest: i64, }
 
-    /// All tasks of the list on screen, or nothing.
+    /// All tasks of the list on screen but those that the owner leaves out, or nothing.
     struct AcceptProposal {
         request_id: RequestId,
         proposal: i64,
+        /// The `ProposalLine.key` of each line that becomes no task. Refused if another line waits for one,
+        /// or if none is left. Absent if the owner takes all of them.
+        leaves: Option<Vec<String>>,
         /// Both from `Proposal`. If one is another one now, the tap is outdated.
         base: String,
         flags: Vec<AwaitedFlag>,
