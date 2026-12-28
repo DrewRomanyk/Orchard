@@ -2191,6 +2191,8 @@ export type LeftOf = {
   of?: string,
   /** When it starts again. Absent if the tool does not say. */
   resets?: string,
+  /** Absent wherever it would be a guess, such as without a time to start again. */
+  pace?: Pace,
 };
 
 /**
@@ -2636,6 +2638,17 @@ export type OverrideProblem = {
   at: string,
   why: string,
 };
+
+/** How a limit is used, compared with its time, when it was read. It holds up nothing. */
+export type Pace = {
+  is: PaceIs,
+  /** What would be left with even use until it starts again. In whole percent, rounded down. */
+  even: number,
+  /** When nothing is left at the speed so far, only for `over`. It can have passed since then. */
+  runsOut?: string,
+};
+
+export type PaceIs = "under" | "on" | "over";
 
 export type Pack = {
   from: PackFrom,
@@ -5252,6 +5265,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LeadStatus: ["idle", "working", "stopped"],
   LeaveOut: { rest: "Rest" },
   LeavePullRequest: { shown: "SendingShown" },
+  LeftOf: { pace: "Pace" },
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
   LineOptional: { chosen: "ChosenOptional" },
   LineStart: { kind: "AccountKind", asks: "Asks" },
@@ -5274,6 +5288,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   OptionalPart: ["phase", "step"],
   Original: { options: "HelpOption" },
   OverrideLook: { problems: "OverrideProblem", atOnce: "TaskAtOnce" },
+  Pace: { is: "PaceIs" },
+  PaceIs: ["under", "on", "over"],
   Pack: { from: "PackFrom", skills: "Skill", workflows: "Workflow" },
   PackFrom: ["orchard", "bundle", "folder"],
   PartKind: ["extension", "kind", "connector", "runner"],
