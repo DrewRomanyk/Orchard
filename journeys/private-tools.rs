@@ -192,6 +192,14 @@ fn a_workflow_says_how_many_open_tasks_keep_which_text_of_it() {
     // Nobody gets a new one from a pack that is gone.
     fs::remove_dir_all(place.path("packs/own")).unwrap();
     assert_eq!(uses(), says(2, 2));
+
+    // Nothing of an archived project is open.
+    let archive = format!("/api/projects/{project}/archive");
+    let card = host.get(&archive);
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+        "pullRequests": [], "waitedForBy": [] });
+    host.tap(&archive, &seen);
+    assert_eq!(uses(), json!([]));
 }
 
 #[test]
