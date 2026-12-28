@@ -8,6 +8,7 @@ import { Decide } from "../frame/Bar.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Became, LateWording, OUTDATED, Reword, type Rewords } from "../talk/Own.tsx";
 import { Act, Facts, More, Output, Quote, When } from "../ui/parts.tsx";
+import { nameOf } from "../ui/design.ts";
 import { lastOfAgent } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
@@ -18,7 +19,8 @@ import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { sentAsks, takesChanged } from "./Asks.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
-import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
+import { accountsChanged, agentChanged, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen, yesFor } from "./facts.ts";
+import { useTextDraft, useWriting } from "./textDraft.ts";
 import { CheckSign, notesOf, ToMade } from "./Shown.tsx";
 import { Wrong } from "./Wrong.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -41,14 +43,15 @@ function earlierChanged(was: HandedOn, now: HandedOn): string {
 
 /** `phase` is absent for a worker that runs already. */
 function what(account: Account | undefined, task: Task, phase?: Phase): [string, ReactNode][] {
-  const { publication } = task.design;
+  const yes = phase?.designs ? task.designing?.accepted : task.design.publication;
+  const [text, done] = phase?.designs ? ["Brief", "accepted"] : [task.designing ? "Design" : "Brief", "approved"];
   return [
     ...(phase?.earlier.length ? [["Is told about", <ul className="list-none">{handedOn(task, phase).map((r) => (
       <li key={r.id}>The result of <Inert text={r.from} />, accepted <When at={r.at} /></li>
     ))}</ul>]] as [string, ReactNode][] : []),
     ...(phase?.save ? [["Newest save", <><code>{short(phase.save.commit)}</code>: <Quote text={phase.save.note} /></>]] as [string, ReactNode][] : []),
     ...(phase && !phase.run && phase.baseCommit ? [["Starts at", <>Commit <code>{short(phase.baseCommit)}</code></>]] as [string, ReactNode][] : []),
-    ["Works from", publication ? <>Brief r{publication.revision}, approved <When at={publication.at} /></> : "Nothing approved yet"],
+    ["Works from", yes ? <>{text} {nameOf(task, yes.revision)}, {done} <When at={yes.at} /></> : `Nothing ${done} yet`],
     ...(account ? [["Who pays", <Inert text={account.pays} />], ...(phase && account.plugin !== undefined ? [] : [["Can reach", <Inert text={account.reach} />]])] as [string, ReactNode][] : []),
   ];
 }
@@ -166,7 +169,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   // Without the project nobody knows whether it is paused. If the Host refuses to name it, it still refuses a start that needs that.
   const shown = useShown(accounts && sure && (project || view.projectUnread) ? {
     pause: pauseFor(project, task),
-    design: approved(task),
+    design: yesFor(task, phase),
     newer,
     base: phase.baseCommit,
     plan: task.plan.version,
@@ -202,7 +205,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const verb = last ? "Continue" : "Start";
   const off =
     phase.handoffBlocked ? "Not possible yet. The reason is above."
-    : !task.design.publication ? "Approve the brief first."
+    : phase.yes === 0 ? phase.designs ? "Accept the brief first." : `Approve the ${task.designing ? "design" : "brief"} first.`
     : !phase.baseCommit && phase.baseProblem ? "Not possible yet. The reason is above."
     : !phase.baseCommit ? "Off until it is known which commit this starts at."
     : !account ? "Choose an agent first."
@@ -267,7 +270,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         <p className="note">
           <Inert text={phase.startsWithout.says} />
           {/* Only a first worker starts from the base branch. Whatever goes on from earlier work does not get it by that. */}
-          {!last && phase.id === task.phaseDetails[0]?.id && " If you bring the merge into the base branch first, the worker gets that code."}
+          {!last && phase.id === task.phaseDetails.find(({ designs }) => designs === phase.designs)?.id && " If you bring the merge into the base branch first, the worker gets that code."}
         </p>
       )}
       {held && <p className="note"><b><ProjectName of={project!} /> is paused.</b> With this tap this task goes on, and the others stay paused.</p>}
@@ -283,6 +286,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           {phase.leadAcceptsIf && <p className="text-muted-foreground">{leadAccepts(phase.leadAcceptsIf)} <a className="text-primary" href={href(["projects", task.projectId, "accepts"])}>Change who accepts</a></p>}
         </>
       )}</More>
+      {phase.designs && !phase.review && <ByHand view={view} />}
       <Decide next={<Follows view={view} />}><Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
@@ -299,6 +303,13 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       </Act></Decide>
     </section>
   );
+}
+
+/** An agent that designs can fail, reach a limit or end without a design. The owner needs none to go on. */
+function ByHand({ view }: { view: TaskView }) {
+  const [draft] = useTextDraft(view.task, "design");
+  const write = useWriting(view.task, "design");
+  return <p className="text-muted-foreground">You can also <button type="button" className="link" onClick={() => { write(); view.design({ at: "design" }); }}>{draft ? "go on with the design that you began" : view.task.designing?.design ? "change the design yourself" : "write the design yourself"}</button>.</p>;
 }
 
 /**

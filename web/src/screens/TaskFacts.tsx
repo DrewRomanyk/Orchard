@@ -7,6 +7,7 @@ import { Facts, More, Quote, WaitPage, When } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
+import { calledOf, nameOf } from "../ui/design.ts";
 import { placeIn } from "../ui/way.ts";
 import { accountName, count, list, modelWord, runWord, short, steeredSays } from "../ui/words.ts";
 import { InWords } from "./Asks.tsx";
@@ -69,7 +70,7 @@ const Agent = ({ run, accounts }: { run: Run; accounts: Account[] | undefined })
 export function Details({ phase, view: { task, project, accounts }, open = false }: { phase: Phase; view: Pick<TaskView, "task" | "project" | "accounts">; open?: boolean }) {
   const { run, result, save, baseCommit, branch } = phase;
   const account = accounts?.find((one) => one.id === run?.accountId);
-  const { publication } = task.design;
+  const yes = phase.designs ? task.designing?.accepted : task.design.publication;
   const commit = result?.commit ?? save?.commit;
   const body = () => (
     <>
@@ -79,7 +80,7 @@ export function Details({ phase, view: { task, project, accounts }, open = false
         ...row(baseCommit, "Started from", () => <><code>{short(baseCommit!)}</code>{phase.baseMoved ? <>. {project ? <code><Inert text={project.base} /></code> : "The base branch"} has newer commits since. This work does not include them.</> : ", still the newest"}</>),
         ...row(save, "Last save", () => <><Quote text={save!.note} />, <code>{short(save!.commit)}</code>, <When at={save!.at} /></>),
         ...row(result, "Made", () => <When at={result!.at} />),
-        ["Brief", publication ? <>r{result?.revision ?? run?.revision ?? publication.revision}{(result?.publication ?? run?.publication ?? publication.number) !== publication.number && ", an earlier approval"}, approved by you, <When at={publication.at} /></> : "Nothing approved yet"],
+        [task.designing && !phase.designs ? "Design" : "Brief", yes ? <>{nameOf(task, result?.revision ?? run?.revision ?? yes.revision)}{(result?.publication ?? run?.publication ?? yes.number) !== yes.number && ", an earlier one"}, {phase.designs ? "accepted" : "approved"} by you, <When at={yes.at} /></> : phase.designs ? "Nothing accepted yet" : "Nothing approved yet"],
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
         ...row(run?.asks, "Asked for", () => <InWords asks={run!.asks!} name={accountName(accounts, run!.accountId)} />),
         ...row(account, "Who pays", () => <Inert text={account!.pays} />),
@@ -90,13 +91,13 @@ export function Details({ phase, view: { task, project, accounts }, open = false
         ["Done when", <Inert text={phase.proof} />],
       ]} />
       {result?.steered && result.steered.word !== "yes" && <p className="text-sm text-muted-foreground"><Inert text={steeredSays(result.steered)} /></p>}
-      <Runs phase={phase} accounts={accounts} />
+      <Runs phase={phase} task={task} accounts={accounts} />
     </>
   );
   return <More title="Details" open={open}>{body}</More>;
 }
 
-function Runs({ phase, accounts }: { phase: Phase; accounts: Account[] | undefined }) {
+function Runs({ phase, task, accounts }: { phase: Phase; task: Pick<Task, "design" | "designing">; accounts: Account[] | undefined }) {
   const runs = phase.run ? [phase.run, ...phase.history] : phase.history;
   if (runs.length === 0) return null;
   return (
@@ -105,7 +106,7 @@ function Runs({ phase, accounts }: { phase: Phase; accounts: Account[] | undefin
       <ol className="grid list-none gap-2">
         {runs.map((run) => (
           <li key={run.generation}>
-            <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from brief r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
+            <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from {calledOf(task, run.revision)}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
             {modelWord(run) && <> <Inert text={modelWord(run)!} />.</>}
             {run.detail && <> <Inert text={run.detail} /></>}
             {run.ownLogins && ` ${OWN_LOGINS}`}

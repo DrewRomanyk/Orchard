@@ -36,8 +36,8 @@ export function Changes({ view, artifacts, bar, merges, named, asked }: { view: 
   const { task } = view;
   const { pullRequest } = task;
   const sent = pullRequest?.state === "opened" ? pullRequest : undefined;
-  const made = task.phaseDetails.filter((phase) => phase.result || phase.save || phase !== asked && (phase.waiting.length > 0 || task.requests.some(({ phaseId }) => phaseId === phase.id)));
-  const about = named ?? made.at(-1) ?? task.phaseDetails.find((phase) => phase.status !== "left_out");
+  const made = task.phaseDetails.filter((phase) => !phase.designs).filter((phase) => phase.result || phase.save || phase !== asked && (phase.waiting.length > 0 || task.requests.some(({ phaseId }) => phaseId === phase.id)));
+  const about = (named?.designs ? undefined : named) ?? made.at(-1) ?? task.phaseDetails.find((phase) => !phase.designs && phase.status !== "left_out");
   return (
     <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={made.length === 0 && "Nothing yet"}>
       {task.review && <Reviews of={task.review} projectId={task.projectId} />}
@@ -46,7 +46,7 @@ export function Changes({ view, artifacts, bar, merges, named, asked }: { view: 
       {pullRequest && (task.stage !== "on_its_way" || delivered(task) !== undefined && task.plan.merged.includes(delivered(task)!)) && <PullRequestPart task={task} project={view.project} quiet looking={undefined} look={() => undefined} next={undefined} />}
       {pullsOf(task).map((one) => <OutsideCard key={one.linkId} of={one} {...artifacts} />)}
       {merges && <MergedYet key={task.id} task={task} />}
-      {made.length === 0 && <p className="text-muted-foreground">{task.design.publication ? "What an agent makes stands here from its first save on." : "Work begins after you approve the brief."}</p>}
+      {made.length === 0 && <p className="text-muted-foreground">{task.design.publication ? "What an agent makes stands here from its first save on." : `${task.designing ? "Building" : "Work"} begins after you approve the ${task.designing ? "design" : "brief"}.`}</p>}
       {made.length > 0 && (
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border *:py-2 *:first:pt-0 *:last:pb-0">
           {made.map((phase) => {

@@ -4,6 +4,7 @@ import type { Approval, ByItself, CheckCommand, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Decide, Ways } from "../frame/Bar.tsx";
 import { Inert } from "../text/Text.tsx";
+import { nameOf, textAt } from "../ui/design.ts";
 import { Act } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { chosenOf, everyStep, isOn, standsAt, type Switched } from "../ui/optional.ts";
@@ -31,22 +32,28 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const [later, setLater] = useState(false);
   const change = useChange("task");
   const [switched = {}, setSwitched] = useSwitched(task.id);
-  const steps = everyStep(task);
+  // Who designs is not started or stopped by a choice here: from this yes on, nobody designs any more.
+  const steps = everyStep(task).filter((step) => !("designs" in step && step.designs));
+  const { designing } = task;
+  const { word } = textAt(task, "design");
+  const name = nameOf(task, revision);
   const chosenFor = (optional = task.optional ?? []) => chosenOf(optional, switched, task.design.publication !== undefined, steps);
   const optional = chosenFor();
   const on = steps.filter((step) => isOn(optional, step));
-  const itself = useStarting(view, unfinished(task).filter(({ id }) => on.some((step) => step.id === id)));
+  const phases = unfinished(task).filter(({ id }) => steps.some((step) => step.id === id));
+  const itself = useStarting(view, phases.filter(({ id }) => on.some((step) => step.id === id)));
   const known = commandsOf({ task, project, projectUnread });
   const { publication, edit, latest, untouched } = task.design;
   const asks = new Map(task.requests.map((r) => [r.id, r]));
   const now = {
     revision, newest: latest.number, text: latest.text, publication: approvedOf(task), plan: task.plan.version,
     sections: edit && [edit.protectedSections, edit.otherSections],
-    ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes),
+    ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases),
     // Before the first approval the task has none of its own.
     checks: publication && known?.commands,
-    closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
-    running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
+    // Before the first approval a plain task has no work and no questions, and one with a design can have both.
+    closes: (edit?.closes ?? (designing && !publication ? task.requests.filter(({ state }) => state === "open").map(({ id }) => id) : [])).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
+    running: publication || designing ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
     leftOut: leftOut(task), optional: task.optional,
   };
@@ -80,45 +87,47 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
       ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }),
     }, {
-      say: (now) => `Approved r${was.revision}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
+      say: (now) => `Approved ${designing ? `design ${name}` : name}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
       shows: paths.read.task(task.id), sent: draft, done: () => setSwitched(undefined), next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
     });
   };
   const agent = accounts?.find((a) => a.id === chosen.accountId);
+  const first = on.find(({ id }) => itself.phases.some((phase) => phase.id === id));
   const button = (
     <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || begins && whyNotStarting(task, project, chosen, accounts)} onAct={(was) => {
       if (!begins) return approve(was);
       const itself = starting(was, chosen);
       if (itself) approve(was, { ...itself, ...(keeps && { keep: true }) });
-    }}>{begins ? <span>Approve and start{agent && <> with <Inert text={agent.name} /></>}</span> : starts ? "Approve, start later" : `Approve r${revision}${again ? " again" : ""}`}</Act>
+    }}>{begins ? designing && !again ? <span>Approve the design and start <Inert text={first?.partOf ?? first?.name ?? "work"} /></span> : <span>Approve and start{agent && <> with <Inert text={agent.name} /></>}</span>
+      : starts ? "Approve, start later" : `Approve ${name}${again ? " again" : ""}`}</Act>
   );
   return (
-    <section aria-label={`Approve r${revision}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
+    <section aria-label={`Approve ${name}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
       {task.optional && <Switches id={task.id} of={task.optional} steps={steps} switched={switched} approved={publication !== undefined} disabled={change.busy} set={setSwitched} />}
       {closes.length > 0 && (
         <>
-          <p>Approving closes {count(closes.length, "open question")} about r{publication?.revision}, without an answer:</p>
+          <p>Approving closes {count(closes.length, "open question")} about {publication ? nameOf(task, publication.revision) : "the brief"}, without an answer:</p>
           <ul className="pl-4.5">{closes.map((r) => <li key={r.id}>{r.ask === undefined ? "A question that has not loaded" : <Inert text={r.ask} />}</li>)}</ul>
         </>
       )}
       {running.length > 0 && (
         <>
           <p><b>Approving stops work that is running now:</b></p>
-          <ul className="pl-4.5">{running.map((p) => <li key={p.id}><Inert text={p.name} /> on <Inert text={accountName(accounts, p.accountId)} />. {!on.some(({ id }) => id === p.id) ? "It is left out from now on." : begins && chosen.phaseIds.includes(p.id) ? "It then goes on by itself, with the agent below." : "It waits until you continue it."}</li>)}</ul>
+          <ul className="pl-4.5">{running.map((p) => <li key={p.id}><Inert text={p.name} /> on <Inert text={accountName(accounts, p.accountId)} />. {!steps.some(({ id }) => id === p.id) ? "Nobody designs any more after this." : !on.some(({ id }) => id === p.id) ? "It is left out from now on." : begins && chosen.phaseIds.includes(p.id) ? "It then goes on by itself, with the agent below." : "It waits until you continue it."}</li>)}</ul>
         </>
       )}
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
-      {left && <p>You went on without <Inert text={list(left.phases)} />. That was for the brief before this one, so approving brings {left.phases.length === 1 ? "it" : "them"} back.</p>}
+      {left && <p>You went on without <Inert text={list(left.phases)} />. That was for the {word} before this one, so approving brings {left.phases.length === 1 ? "it" : "them"} back.</p>}
       <Plan task={task} />
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} of={itself} />}
-      {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched)} /></p>}
-      <Decide about={<span>Brief r{revision}</span>} next={<Follows view={view} />}>
-        {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the brief</Button>}
+      {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched, word)} /></p>}
+      <Decide about={<span>{designing ? "Design" : "Brief"} {name}</span>} next={<Follows view={view} />}>
+        {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the {word}</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
       </Decide>
-      {refused && <p className="note"><b>The brief is not approved yet.</b> Choose another agent, or approve it and start later.</p>}
+      {refused && <p className="note"><b>The {word} is not approved yet.</b> Choose another agent, or approve it and start later.</p>}
     </section>
   );
 }

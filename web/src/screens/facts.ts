@@ -1,5 +1,6 @@
 import type { Account, Agent, HelpRequest, Id, Message, OlderChecks, Phase, Project, Steered, Task, UsageLimit, Whose } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
+import { nameOf, newerIn, textAt } from "../ui/design.ts";
 import { same } from "../ui/shown.ts";
 import { list } from "../ui/words.ts";
 
@@ -8,24 +9,43 @@ import { list } from "../ui/words.ts";
 /** The checks of a task that keeps older ones than its project has now. */
 export const olderOf = (task: Pick<Task, "id">, project: Project | undefined): OlderChecks | undefined => project?.olderChecks?.find((o) => o.taskId === task.id);
 
+/** A yes of the owner that work rests on. */
 export interface Approved {
   number: number;
   revision: number;
+  /** Of a design, such as "v2". */
+  design?: string;
+  /** It is one to a brief that an agent designs from. */
+  accepted?: true;
 }
 
+/** The yes that lets agents build. */
 export function approved(task: Task): Approved | undefined {
   const { publication } = task.design;
-  return publication && { number: publication.number, revision: publication.revision };
+  return publication && { number: publication.number, revision: publication.revision, ...(task.designing && { design: nameOf(task, publication.revision) }) };
+}
+
+/** The yes that the work of this step rests on. An agent that designs has the one to the brief, because nobody approved a design yet. */
+export function yesFor(task: Task, phase: Pick<Phase, "designs">): Approved | undefined {
+  if (!phase.designs) return approved(task);
+  const yes = task.designing?.accepted;
+  return yes && { number: yes.number, revision: yes.revision, accepted: true };
 }
 
 export function designChanged(was: Approved | undefined, now: Approved | undefined): string {
-  if (!was || !now) return "the approval of the brief";
-  return was.revision === now.revision ? `the brief, approved again at r${now.revision}` : `the brief, approved at r${was.revision} and now at r${now.revision}`;
+  const { design, accepted } = now ?? was ?? {};
+  const [what, done] = [design === undefined ? "the brief" : "the design", accepted ? "accepted" : "approved"];
+  const name = (one: Approved) => one.design ?? `r${one.revision}`;
+  if (!was || !now) return accepted ? `your yes to ${what}` : `the approval of ${what}`;
+  return was.revision === now.revision ? `${what}, ${done} again at ${name(now)}` : `${what}, ${done} at ${name(was)} and now at ${name(now)}`;
 }
 
-/** While `design.edit` is there: a newer design waits for the owner, and what goes on meanwhile goes on with the approved one. */
-export const goesOnWithOlder = ({ design }: Pick<Task, "design">, short = false): string =>
-  `r${design.latest.number} of the brief waits for you. ${short ? "This" : "The work"} goes on with r${design.publication?.revision}${short ? "" : " until then"}.`;
+/** While a newer text waits for the owner: what goes on meanwhile goes on with the one that has their yes. */
+export function goesOnWithOlder(task: Pick<Task, "design" | "designing">, short = false): string {
+  const { at, word, newest, yes } = textAt(task, newerIn(task) ?? "design");
+  const name = (revision: number | undefined) => (revision === undefined ? "" : nameOf(task, revision));
+  return `${name(newest?.number)} of the ${word} waits for you. ${short ? "This" : at === "brief" ? "The design" : "The work"} goes on with ${name(yes?.revision)}${short ? "" : " until then"}.`;
+}
 
 /** Whether the pause of its project counts for this task. It does not for one that the owner lets go on. */
 export const isHeld = ({ id, stage }: Pick<Task, "id" | "stage">, project: Project | undefined): boolean =>
@@ -78,9 +98,12 @@ export function steeredChanged(was: Steered | undefined, now: Steered | undefine
 /** Why the owner cannot correct the Lead's answer now. The Host refuses it for the same two reasons. */
 export function whyFinal(request: HelpRequest, phase: Phase, task: Task): string | undefined {
   if (task.stage === "dropped") return "This task is dropped. To correct this answer, take the task up again first.";
-  const older = task.design.publication?.number !== request.publication;
-  if (phase.status !== "done") return older ? "The brief has a newer approval, so this can no longer be corrected here. Leave the worker a note instead." : undefined;
-  return older ? `${phase.name} is accepted and the brief has a newer approval, so this can no longer be corrected here. To change it, reopen ${phase.name} and say what should change.`
+  const older = phase.yes !== request.publication;
+  // The work rests on the approved design by now, and no agent designs any more.
+  if (phase.designs && task.design.publication) return "You approved a design since, so this can no longer be corrected here.";
+  const what = phase.designs || !task.designing ? "The brief" : "The design";
+  if (phase.status !== "done") return older ? `${what} has a newer approval, so this can no longer be corrected here. Leave the worker a note instead.` : undefined;
+  return older ? `${phase.name} is accepted and ${what.toLowerCase()} has a newer approval, so this can no longer be corrected here. To change it, reopen ${phase.name} and say what should change.`
     : `${phase.name} is accepted, so this answer is final for now. To correct it, reopen ${phase.name} first.`;
 }
 

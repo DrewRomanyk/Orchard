@@ -58,12 +58,12 @@ test("every address that a task ever had leads to its place", () => {
 test("only the design that waits or that the owner edits takes the bar, whatever the address says", () => {
   const edit = { design: { latest: { number: 2 }, publication: { revision: 1 }, edit: {} } };
   const asks = [phase("build", "asks"), phase("review", "blocked")];
-  const place = (of: Task, address: string, edits = false) => { const { at, leads } = placeIn(of, github, new URLSearchParams(address), edits); return [keyOf(at), leads]; };
+  const place = (of: Task, address: string, edits: ("brief" | "design")[] = []) => { const { at, leads } = placeIn(of, github, new URLSearchParams(address), edits); return [keyOf(at), leads]; };
   assert.deepEqual(place(task(asks), "show=design"), ["phase-build", "design"], "an approved one is only there to read");
-  assert.deepEqual(place(task(asks), "show=design", true), ["design", undefined]);
+  assert.deepEqual(place(task(asks), "show=design", ["design"]), ["design", undefined]);
   assert.deepEqual(place(task(asks, edit), "show=design"), ["design", undefined]);
   assert.deepEqual(place(task(asks, edit), "show=design&rev=1"), ["design", "design"], "an older one is not what is asked");
-  assert.deepEqual(place(task(asks, { ...edit, stage: "dropped" }), "show=design", true), ["phase-build", "design"]);
+  assert.deepEqual(place(task(asks, { ...edit, stage: "dropped" }), "show=design", ["design"]), ["phase-build", "design"]);
 });
 
 test("a newer revision of the design comes first, unless the worker needs the owner", () => {

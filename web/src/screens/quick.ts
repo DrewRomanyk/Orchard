@@ -1,5 +1,6 @@
 import type { Account, ArtifactSummary, Check, Finding, HelpOption, HelpRequest, Phase, PhaseResult, Project, Proposal, ProposalLine, Task } from "../api/types.ts";
 import { count, steeredSays } from "../ui/words.ts";
+import { nameOf, textAt } from "../ui/design.ts";
 import { olderOf } from "./facts.ts";
 
 // Which decisions can be made in a row of Home. An answer and a list are, if the row can draw every word that they rest on. A
@@ -13,10 +14,10 @@ const WORDS = 320;
 export const TITLES = 5;
 
 /** The question with all that belongs to it is short, and so are its answers, at most three. What happens without an answer stands only on its page. */
-export function inRow(request: HelpRequest, task: Pick<Task, "stage" | "design">): boolean {
+export function inRow(request: HelpRequest, task: Pick<Task, "stage" | "phaseDetails">): boolean {
   const { options, state, with: who, original, requestedScope, publication } = request;
   const words = [request.ask, request.situation, request.leadNote, request.ownerBecause, reasoned(request), ...options.map(({ consequence }) => consequence)];
-  return state === "open" && who === "owner" && task.stage !== "dropped" && task.design.publication?.number === publication
+  return state === "open" && who === "owner" && task.stage !== "dropped" && task.phaseDetails.some(({ id, yes }) => id === request.phaseId && yes === publication)
     && original === undefined && requestedScope === undefined && words.join("").length <= WORDS
     && options.length > 0 && options.length <= 3 && options.every(({ label }) => label.length <= SHORT);
 }
@@ -42,8 +43,8 @@ export function suggested({ options, recommendation }: Pick<HelpRequest, "option
 export const reasoned = (request: Pick<HelpRequest, "options" | "recommendation">) => (suggested(request) ? undefined : request.recommendation);
 
 /** The result that the owner can accept now. One for an older approval, or that the worker goes on from, can only be opened. */
-export const acceptable = ({ status, result }: Pick<Phase, "status" | "result">, { stage, design }: Pick<Task, "stage" | "design">): PhaseResult | undefined =>
-  (status === "result" && result && !result.decision && result.offer?.with !== "lead" && stage !== "dropped" && design.publication?.number === result.publication ? result : undefined);
+export const acceptable = ({ status, result, yes }: Pick<Phase, "status" | "result" | "yes">, { stage }: Pick<Task, "stage">): PhaseResult | undefined =>
+  (status === "result" && result && !result.decision && result.offer?.with !== "lead" && stage !== "dropped" && yes === result.publication ? result : undefined);
 
 /** How the checks ended, in a few words. The first part says of how many. */
 export function checksInShort(checks: Pick<Check, "state">[]): string {
@@ -69,9 +70,9 @@ function foundInShort(findings: Finding[]): string {
 /** The row cuts a summary that is longer than this, so nobody says yes to it before they had the rest. */
 export const isCut = ({ summary }: Pick<PhaseResult, "summary">): boolean => summary.length > WORDS;
 
-export function against(result: PhaseResult, checks: unknown[], task: Pick<Task, "id" | "design">, project: Project | undefined): Against[] {
+export function against(result: PhaseResult, checks: unknown[], task: Pick<Task, "id" | "design" | "designing">, project: Project | undefined): Against[] {
   const { gaps, findings = [], review, offer, steered } = result;
-  const { design } = task;
+  const { word, newest } = textAt(task, "design");
   const found: (Against | false | undefined)[] = [
     isCut(result) && { title: "What the worker says it made", all: [result.summary] },
     checks.length === 0 && { all: ["This task has no checks, so nothing but the worker’s word supports this result."] },
@@ -80,7 +81,7 @@ export function against(result: PhaseResult, checks: unknown[], task: Pick<Task,
     gaps.length > 0 && { few: `The ${review ? "reviewer" : "agent"} names ${count(gaps.length, "gap")}`, title: review ? "What the review could not check" : "What the worker did not show", all: gaps },
     offer?.because !== undefined && { few: offer.note || offer.repair ? "The Lead leaves it to you" : bareEnd(offer.because), title: "Why you have this, and not the Lead", all: [offer.because, offer.note, offer.repair].filter((one) => one !== undefined && one !== "") as string[] },
     steered?.word === "yes" && { few: "Somebody also wrote to this agent", all: [steeredSays(steered)] },
-    design.edit && { few: "A newer brief waits for you", all: [`r${design.latest.number} of the brief waits for you. This was made with r${result.revision}.`] },
+    task.design.edit && newest && { few: `A newer ${word} waits for you`, all: [`${nameOf(task, newest.number)} of the ${word} waits for you. This was made with ${nameOf(task, result.revision)}.`] },
     olderOf(task, project) && { few: "The project has other checks now", all: ["The project has other checks now. This task keeps those from its first approval."] },
   ];
   return found.filter((one) => one !== false && one !== undefined);

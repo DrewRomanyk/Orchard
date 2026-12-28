@@ -8,7 +8,7 @@ const KIND = { phase: "optional phase", step: "optional step" };
 const QUIET = "text-sm text-muted-foreground";
 
 /** What changed for `useShown`, where the workflow leaves something to the owner. */
-export const OPTIONAL_CHANGED = "what this task can leave out, or what the brief recommends for it";
+export const OPTIONAL_CHANGED = "what this task can leave out, or what is recommended for it";
 
 const Advised = ({ of: { advice } }: { of: Optional }) => (advice ? <>The brief recommends <b className="font-semibold">{advice.on ? "yes" : "no"}</b>: <Quote text={advice.why} /></> : null);
 

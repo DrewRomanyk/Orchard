@@ -8,8 +8,8 @@ import { Inert } from "../text/Text.tsx";
 import { Place, Quote } from "../ui/parts.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
-import { useDraft } from "../ui/use.ts";
-import type { At } from "../ui/way.ts";
+import { nameOf, newerIn, textAt, type TextAt } from "../ui/design.ts";
+import { isText, type At } from "../ui/way.ts";
 import { accountName, isRunning, short } from "../ui/words.ts";
 import { canAskAbout } from "./about.ts";
 import { PhaseWaits } from "./Artifact.tsx";
@@ -23,6 +23,7 @@ import { askedWith } from "./answer.ts";
 import { decidesAny, Question, Questions } from "./Question.tsx";
 import { ReviewTextPart } from "./ReviewText.tsx";
 import type { TaskView } from "./Task.tsx";
+import { useTextDraft } from "./textDraft.ts";
 import { useStanding } from "./TaskHead.tsx";
 import { Sent } from "./TaskSent.tsx";
 import { AtWork } from "./TaskWork.tsx";
@@ -55,7 +56,7 @@ const LINK = "text-foreground no-underline hover:underline touch:flex touch:min-
 const LINE = "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1.5 py-2 touch:py-0";
 
 /**
- * The one thing that is asked of the owner, or a calm line that nothing is. A design and a result stand in their own part below, so
+ * The one thing that is asked of the owner, or a calm line that nothing is. A brief, a design and a result stand in their own part below, so
  * for those it says which exact one waits. It keeps its place from the first question of a task to its end.
  */
 export function Asked({ view, at, phase, named, looking, look }: {
@@ -68,7 +69,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
   const dropped = task.stage === "dropped";
   const above = typeof at !== "string" || at === "ok";
   const toOpen = standing?.about.find(({ section, kind }) => section === "needs_you" && kind === "to_open");
-  const alone = at !== "design" && hasBar(named, task);
+  const alone = !isText(at) && hasBar(named, task);
   // Nobody decides them any more, but what stayed open is said.
   const left = dropped ? task.requests.filter((one) => one.state === "open" && !(named && askedWith(named.request, task).includes(one))) : [];
   if (dropped && !named && left.length === 0) return null;
@@ -77,33 +78,35 @@ export function Asked({ view, at, phase, named, looking, look }: {
       <h2 id={ASKED} tabIndex={-1} className="sr-only">What is asked of you</h2>
       {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" />{at === "pull-request" && !task.pullRequest && view.project?.upstream ? "It is accepted. You can open its pull request whenever you like." : "Nothing needs you now."}</p>}
       {toOpen && at === "pull-request" && <p className="font-semibold"><Inert text={toOpen.detail} /></p>}
-      {named && at !== "design" && <Questions key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
+      {named && !isText(at) && <Questions key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
       {left.map((one) => {
         const its = task.phaseDetails.find(({ id }) => id === one.phaseId);
         return its && <Question key={one.id} request={one} phase={its} view={view} />;
       })}
-      {!alone && !dropped && (at === "design" ? <DesignAsks view={view} phase={phase} />
+      {!alone && !dropped && (isText(at) ? <DesignAsks at={at} view={view} phase={phase} />
         : phase && (typeof at !== "string" || at === "ok") ? <PhaseBody key={phase.id} phase={phase} view={view} except={named?.request} result={<ResultAsks phase={phase} view={view} />} />
         : typeof at === "string" && at !== "ok" && <Sent at={at} view={view} looking={looking} look={look} />)}
       {at === "ok" && !alone && <ReviewTextPart task={task} />}
-      {above && task.design.edit && !dropped && <p className="note">{goesOnWithOlder(task)} <button type="button" className="link" onClick={() => view.design()}>Read it</button></p>}
+      {above && newerIn(task) && !dropped && <p className="note">{goesOnWithOlder(task)} <button type="button" className="link" onClick={() => view.design()}>Read it</button></p>}
       {above && !dropped && <Wishes task={task} />}
     </section>
   );
 }
 
-function DesignAsks({ view, phase }: { view: TaskView; phase: Phase | undefined }) {
+function DesignAsks({ at, view, phase }: { at: TextAt; view: TaskView; phase: Phase | undefined }) {
   const { task } = view;
-  const { latest, publication } = task.design;
-  const [draft] = useDraft<{ after: number }>(`design ${task.id}`);
-  const switches = publication?.revision === latest.number && !draft;
+  const { word, newest, yes } = textAt(task, at);
+  const [draft] = useTextDraft(task, at);
+  const switches = newest !== undefined && yes?.revision === newest.number && !draft;
+  const until = at === "brief" ? yes ? `The design goes on with ${nameOf(task, yes.revision)} until then.` : "No agent designs before that."
+    : yes ? `The work goes on with ${nameOf(task, yes.revision)} until then.` : task.designing ? "Nothing is built before that." : "No work starts before that.";
   // It has the bar only because the owner went there, and this waits all the same.
-  const waits = publication && phase && ["asks", "result", "stopped"].includes(phase.status) ? phase : undefined;
+  const waits = (yes || task.designing) && phase && ["asks", "result", "stopped", ...(task.designing && !yes ? ["ready", "continue"] : [])].includes(phase.status) ? phase : undefined;
   return (
     <>
       <div>
-        <p className="font-semibold">{draft ? `Your edit of r${draft.after} is not saved yet` : switches ? "You are changing what this task leaves out" : `r${latest.number} of the brief waits for your yes`}</p>
-        <p className="text-muted-foreground">{switches ? "Nothing changes until you approve it." : publication ? `The work goes on with r${publication.revision} until then.` : "No work starts before that."} <Button variant="link" className="h-auto px-0" onClick={() => leadTo("design")}>{switches ? "See it below" : "Read it below"}</Button></p>
+        <p className="font-semibold">{draft ? draft.after === 0 ? "Your own design is not saved yet" : `Your edit of ${nameOf(task, draft.after)} is not saved yet` : switches ? "You are changing what this task leaves out" : `${newest ? nameOf(task, newest.number) : "Nothing"} of the ${word} waits for your yes`}</p>
+        <p className="text-muted-foreground">{switches ? "Nothing changes until you approve it." : until} <Button variant="link" className="h-auto px-0" onClick={() => leadTo(at)}>{switches ? "See it below" : "Read it below"}</Button></p>
       </div>
       {waits && <ul className={ROWS}><li className={LINE}><a className={LINK} href={href(["tasks", task.id], { phase: waits.id })}><Inert text={waits.name} /></a><span className="text-sm text-muted-foreground">Waits for you too</span></li></ul>}
     </>

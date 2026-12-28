@@ -43,7 +43,9 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   stopped: "Stopped",
   unseen: "Worker not seen",
   continue: "Ready to continue",
-  approve_design: "Brief to approve",
+  accept_brief: "Brief to accept",
+  // It can be the brief of a task where no agent designs.
+  approve_design: "Ready to approve",
   start: "Ready to start",
   working: "Working",
   waiting: "Waiting",
@@ -229,8 +231,8 @@ export function steeredSays({ word, products }: Steered): string {
   return `${says} to this agent in ${word === "yes" ? list(products) : products.join(" or ")}.`;
 }
 
-/** What nobody has written yet in a design. Only a remark: whoever approves it may want it like that. */
-export const stillTemplate = ({ sections, all }: Untouched) => (all ? "This brief is still the template. The agent gets it as it is."
+/** What nobody has written yet in a brief or a design. Only a remark: whoever approves it may want it like that. */
+export const stillTemplate = ({ sections, all }: Untouched, word: "brief" | "design" = "brief") => (all ? `This ${word} is still the template. The agent gets it as it is.`
   : sections.length === 1 ? `${sections[0]} still has the words of the template. The agent gets it as it is.`
   : `${list(sections)} still have the words of the template. The agent gets them as they are.`);
 
@@ -253,8 +255,8 @@ export function triesSay({ tries, runs, change, each = false }: { tries: number;
 export const lastToChange = <T extends { readOnly: boolean }>(phases: T[]): T | undefined => phases.findLast(({ readOnly }) => !readOnly);
 
 /** What the agent of these steps does with the task, beside its name. */
-export const whatItDoes = (task: Pick<Task, "review">, steps: Pick<Phase, "readOnly" | "review">[]): string =>
-  lastToChange(steps) ? "Builds it" : task.review || (steps.length > 0 && steps.every(({ review }) => review)) ? "Reviews it" : "Works on it";
+export const whatItDoes = (task: Pick<Task, "review">, steps: Pick<Phase, "readOnly" | "review" | "designs">[]): string =>
+  lastToChange(steps) ? "Builds it" : steps.some(({ designs, review }) => designs && !review) ? "Designs it" : task.review || (steps.length > 0 && steps.every(({ review }) => review)) ? "Reviews it" : "Works on it";
 
 /** Every one of several. Nobody says "all 2". */
 export const every = (n: number) => (n === 2 ? "both" : `all ${n}`);

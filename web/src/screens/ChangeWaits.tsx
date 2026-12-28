@@ -6,6 +6,7 @@ import { CommandDialog } from "../components/command.tsx";
 import { findTasks } from "../frame/find.ts";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
+import { textAt } from "../ui/design.ts";
 import { Fields, useEdit } from "../ui/form.tsx";
 import { Act, Field, Wait } from "../ui/parts.tsx";
 import { ProjectLine, ProjectName, TaskName } from "../ui/project.tsx";
@@ -44,7 +45,7 @@ const stepFrom = (value: string): { step: StepKind; phase?: string } => (value.s
 function stepsOf(task: Task): { steps: [value: string, name: string][]; at: number } {
   const open = task.phaseDetails.findIndex((p) => !isFinished(p));
   return {
-    steps: [["designing", "Writing the brief"], ...task.phaseDetails.map((p): [string, string] => [`phase ${p.name}`, p.name]), ["merging", "Merging, which you do"]],
+    steps: [["designing", `Writing the ${textAt(task, "design").word}`], ...task.phaseDetails.map((p): [string, string] => [`phase ${p.name}`, p.name]), ["merging", "Merging, which you do"]],
     at: !task.design.publication ? 0 : open < 0 ? task.phaseDetails.length + 1 : open + 1,
   };
 }
@@ -58,7 +59,7 @@ const samePoint = (one: Listed, other: Listed) => one.on === other.on && one.unt
 /** What stands in the way of the step that the task is at, and what the owner can do there once no other task does. */
 const freed = (task: Task, at: number): [step: string, then: string] | undefined => {
   const phase = task.phaseDetails[at - 1];
-  return at === 0 ? ["Writing the brief", "you can approve its brief"] : at > task.phaseDetails.length ? ["Merging", "you can merge it"]
+  return at === 0 ? [`Writing the ${textAt(task, "design").word}`, `you can approve its ${textAt(task, "design").word}`] : at > task.phaseDetails.length ? ["Merging", "you can merge it"]
     : phase?.status === "blocked" ? [phase.name, "you can start it"] : undefined;
 };
 

@@ -142,7 +142,7 @@ function Empty({ projectId }: { projectId: string }) {
   );
 }
 
-const UNSEEN = "Say what should be true at the end. No agent sees it until you approve the brief and start the work.";
+const UNSEEN = "Say what should be true at the end. No agent sees it before you say yes to the brief and start one.";
 
 /** Beside a thread that the owner makes a task of. They chose the project and the initiative there. Nothing of the thread goes into the task by itself. */
 export function TaskOfThread({ thread, project, initiative, off }: { thread: string; project: Project; initiative: string | undefined; off?: string | undefined }) {
@@ -198,7 +198,9 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
   const unsure = useUnsure(at);
   const workflows = packs.flatMap((pack) => pack.workflows);
   const chosen = workflows.find((w) => w.id === draft.workflow) ?? (workflows.length === 1 ? workflows[0] : undefined);
-  const template = chosen?.designTemplate ?? "";
+  // Where an agent designs, the owner writes only the brief.
+  const isDesigned = chosen?.briefTemplate !== undefined;
+  const template = chosen?.briefTemplate ?? chosen?.designTemplate ?? "";
   const untouched = withOutcome(template, "", draft.outcome, hintOf(template));
   const design = draft.design ?? untouched;
   const fields = { title: useRef<HTMLTextAreaElement>(null), outcome: useRef<HTMLTextAreaElement>(null), design: useRef<HTMLTextAreaElement>(null) };
@@ -230,7 +232,7 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
       ...(begun && { draft: begun.draft.number }), ...(thread !== undefined && { thread }), ...(initiative !== undefined && { initiative }),
     }, {
       say: "Task created. Nothing has started.", sent: key, at,
-      next: (task) => go(href(["tasks", task.id], { show: "design" })),
+      next: (task) => go(href(["tasks", task.id], { show: task.designing ? "brief" : "design" })),
     });
   };
   const move = (to: string) => {
@@ -275,7 +277,7 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
       </fieldset>
       {(chosen || draft.design !== undefined && begun) && (
         <>
-          <Field label="Brief" hint={`${tools?.design === undefined || draft.design === undefined ? "Starts from the workflow’s template, with your outcome in it. " : changed.includes("design") ? "" : "The tool wrote this. "}Changes to sections such as Acceptance and Scope are pointed out later. ${ONLY_YOU}`}>
+          <Field label="Brief" hint={`${tools?.design === undefined || draft.design === undefined ? "Starts from the workflow’s template, with your outcome in it. " : changed.includes("design") ? "" : "The tool wrote this. "}${isDesigned ? "Say what you want and why. An agent asks you what is not clear, and then writes the design." : `Changes to sections such as Acceptance and Scope are pointed out later. ${ONLY_YOU}`}`}>
             {(ids) => <textarea {...ids} ref={fields.design} className={begun ? "design-text grows" : "design-text"} rows={begun ? linesOf(design) : 18} value={design} onChange={(e) => write(e.target.value)} />}
           </Field>
           {tools && changed.length > 0 && !begun.gone && (
@@ -302,7 +304,7 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
           {unsure && <Unsure at={at} what="task" where="the project" />}
           {begun?.gone && !change.busy && <p className="note" role="status">This draft is not here any more, so no task can be made of it. What you see is only on this page. You used it or threw it away somewhere else, or you disconnected its tool.</p>}
           <Act look="go" change={change} shown={shown} off={begun?.gone ? "The draft is not here any more." : off ?? long} onAct={save}>Create task</Act>
-          <p className="quiet">This starts nothing. You approve the brief next.</p>
+          <p className="quiet">This starts nothing. You {isDesigned ? "accept" : "approve"} the brief next.</p>
         </>
       )}
       {begun?.gone && kept && !change.busy && <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); go(NEEDS_YOU); }}>Discard changes</Button>}
