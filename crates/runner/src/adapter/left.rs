@@ -23,6 +23,8 @@ pub struct LeftOf {
     pub name: String,
     /// In whole percent, rounded down.
     pub left: u8,
+    /// In minutes from one start to the next. `None` if the tool does not say.
+    pub lasts: Option<u32>,
     /// Seconds since 1970, UTC. `None` if the tool does not say.
     pub resets: Option<i64>,
 }
@@ -63,13 +65,13 @@ pub fn of_antigravity(out: &str) -> Option<WhatIsLeft> {
             more |= has_others(limit, &known);
             let share = limit.get("remaining_fraction");
             let known = match limit.get("window").and_then(Value::as_str) {
-                Some("weekly") => Some(WEEKLY),
-                Some("5h") => Some(FIVE_HOURS),
+                Some("weekly") => Some(10_080),
+                Some("5h") => Some(300),
                 _ => None,
             };
             let (name, share) = match (known, words(limit.get("name")), share) {
                 // Without its share it could be used up, and the others would look like all.
-                (Some(known), _, share) => (known.to_owned(), share?),
+                (Some(_), _, share) => (lasting(known), share?),
                 (None, Some(name), Some(share)) => (name, share),
                 // One that counts in another way.
                 _ => {
@@ -81,6 +83,7 @@ pub fn of_antigravity(out: &str) -> Option<WhatIsLeft> {
                 of: of.clone(),
                 name,
                 left: percent(share.as_f64()? * 100.0)?,
+                lasts: known,
                 resets: limit
                     .get("reset_time")
                     .and_then(Value::as_str)
@@ -144,10 +147,14 @@ pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
             let window = group.get(window)?.as_object()?;
             let known = ["usedPercent", "windowDurationMins", "resetsAt"];
             more |= has_others(window, &known);
+            let lasts = window.get("windowDurationMins").and_then(Value::as_i64);
+            let lasts = lasts.and_then(|minutes| u32::try_from(minutes).ok());
+            let lasts = lasts.filter(|minutes| *minutes > 0);
             limits.push(LeftOf {
                 of: of.clone(),
-                name: lasting(window.get("windowDurationMins").and_then(Value::as_i64)),
+                name: lasting(lasts),
                 left: percent(100.0 - window.get("usedPercent")?.as_f64()?)?,
+                lasts,
                 resets: window
                     .get("resetsAt")
                     .and_then(Value::as_i64)
@@ -158,9 +165,6 @@ pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
     WhatIsLeft::new(limits, more)
 }
 
-const WEEKLY: &str = "Weekly";
-const FIVE_HOURS: &str = "Five hours";
-
 /// The end of the year 9999.
 const LAST: i64 = 253_402_300_799;
 
@@ -168,12 +172,12 @@ fn moment(at: i64) -> Option<i64> {
     (1..=LAST).contains(&at).then_some(at)
 }
 
-fn lasting(minutes: Option<i64>) -> String {
-    const HOUR: i64 = 60;
-    const DAY: i64 = 24 * HOUR;
+fn lasting(minutes: Option<u32>) -> String {
+    const HOUR: u32 = 60;
+    const DAY: u32 = 24 * HOUR;
     match minutes {
-        Some(300) => FIVE_HOURS.into(),
-        Some(10_080) => WEEKLY.into(),
+        Some(300) => "Five hours".into(),
+        Some(10_080) => "Weekly".into(),
         Some(DAY) => "Daily".into(),
         Some(minutes @ 1..) if minutes % DAY == 0 => format!("{} days", minutes / DAY),
         Some(minutes @ 1..) if minutes % HOUR == 0 => format!("{} hours", minutes / HOUR),
@@ -261,8 +265,9 @@ mod tests {
     fn short(found: &WhatIsLeft) -> Vec<String> {
         let one = |one: &LeftOf| {
             let of = one.of.as_deref().unwrap_or("-");
-            let resets = one.resets.map_or("-".into(), |at| at.to_string());
-            format!("{of}: {} {} {resets}", one.name, one.left)
+            let or = |number: Option<i64>| number.map_or("-".into(), |it| it.to_string());
+            let (lasts, resets) = (or(one.lasts.map(i64::from)), or(one.resets));
+            format!("{of}: {} {} {lasts} {resets}", one.name, one.left)
         };
         found.limits.iter().map(one).collect()
     }
@@ -283,10 +288,10 @@ mod tests {
         assert_eq!(
             short(&found),
             [
-                "Gemini Models: Weekly 29 1798508542",
-                "Gemini Models: Five hours 100 -",
-                "Others: Weekly 0 1798508542",
-                "Others: Monthly[2J 50 -",
+                "Gemini Models: Weekly 29 10080 1798508542",
+                "Gemini Models: Five hours 100 300 -",
+                "Others: Weekly 0 10080 1798508542",
+                "Others: Monthly[2J 50 - -",
             ]
         );
         assert!(!found.more);
@@ -370,7 +375,7 @@ mod tests {
         let one = codex_answer(&json!({ "codex": codex_group(&json!(12)) }));
         for answer in [one.clone(), codex_answer(&json!(null))] {
             let found = of_codex(&answer).unwrap();
-            let expected = ["-: Five hours 88 1800000000", "-: Weekly 60 -"];
+            let expected = ["-: Five hours 88 300 1800000000", "-: Weekly 60 10080 -"];
             assert_eq!(short(&found), expected);
             assert!(!found.more);
         }
@@ -381,9 +386,9 @@ mod tests {
         assert_eq!(
             short(&of_codex(&codex_answer(&two)).unwrap()),
             [
-                "codex: Five hours 88 1800000000",
-                "codex: Weekly 60 -",
-                "Small ones: Five hours 0 1800000000"
+                "codex: Five hours 88 300 1800000000",
+                "codex: Weekly 60 10080 -",
+                "Small ones: Five hours 0 300 1800000000"
             ]
         );
         for (field, value) in [
@@ -433,6 +438,18 @@ mod tests {
         assert_eq!(of_codex(&json!({ "rateLimits": {} })), None);
         assert_eq!(lasting(Some(43_200)), "30 days");
         assert_eq!(lasting(None), "Limit");
+        for minutes in [
+            json!(null),
+            json!(0),
+            json!(-300),
+            json!("300"),
+            json!(1_i64 << 40),
+        ] {
+            let mut group = codex_group(&json!(12));
+            group["primary"]["windowDurationMins"] = minutes;
+            let found = of_codex(&codex_answer(&json!({ "codex": group }))).unwrap();
+            assert_eq!(short(&found)[0], "-: Limit 88 - 1800000000");
+        }
     }
 
     #[test]

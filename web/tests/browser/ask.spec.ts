@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, expect, test, type Orchard, takes } from "./orchard.ts";
 
 // A new task is one prompt to the Lead of its project.
 
@@ -48,7 +48,7 @@ test("a new task is one prompt, and after it one sees the Lead at work on it", a
   await page.keyboard.type("Say in one line when a council is worth it");
   // What it costs is known, so it does not stand in the way.
   await expect(page.getByText(/^Paid by/)).toHaveCount(0);
-  await page.getByRole("button", { name: /^Claude Code, / }).click();
+  await page.getByRole("button", { name: /^Who answers: Claude Code/ }).click();
   await expect(page.getByRole("dialog").getByText(/^Paid by: Your Claude plan/)).toBeVisible();
   await audit(page);
   await page.keyboard.press("Escape");
@@ -100,7 +100,7 @@ test("a project without a Lead gets one right there, and what was written is sti
   await wish(page).fill("Ring only by day");
   await expect(page.getByRole("heading", { name: "Engineering pack has no Lead yet" })).toBeVisible();
   await expect(send(page)).toHaveCount(0);
-  await page.getByRole("radio", { name: /^Codex/ }).check();
+  await takes(page, /^Codex/);
   await audit(page);
   await page.getByRole("button", { name: "Make it the Lead" }).click();
   await expect(wish(page)).toBeFocused();

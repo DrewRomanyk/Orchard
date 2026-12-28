@@ -73,6 +73,16 @@ CREATE TABLE IF NOT EXISTS accounts (
     PRIMARY KEY (space, id)
 ) STRICT;
 
+-- The models that the owner marked. They stand first wherever one is chosen, and permit nothing.
+CREATE TABLE IF NOT EXISTS favorites (
+    number INTEGER PRIMARY KEY,
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    model TEXT NOT NULL CHECK (model <> ''),
+    UNIQUE (space, account, model),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id)
+) STRICT;
+
 -- `checks` is a JSON list of names, each with a program and its arguments, and `true` if it may
 -- reach this computer's own network. `lead_questions`
 -- counts what the Lead was given since the owner last did something in the project.
@@ -1808,6 +1818,39 @@ CREATE TABLE IF NOT EXISTS thread_handovers (
 
 CREATE INDEX IF NOT EXISTS thread_handovers_by_phase ON thread_handovers (space, phase);
 
+-- What the owner had before them when they wrote this to a Lead: a task, or in it a question, a result
+-- or an artifact with the ID `thing`. `says` is what they and the Lead read about it.
+CREATE TABLE IF NOT EXISTS lead_abouts (
+    message INTEGER PRIMARY KEY REFERENCES lead_messages (seq),
+    space TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('task', 'question', 'result', 'artifact')),
+    task TEXT NOT NULL,
+    thing TEXT,
+    says TEXT NOT NULL CHECK (trim(says) <> ''),
+    CHECK ((kind = 'task') = (thing IS NULL)),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id)
+) STRICT;
+
+-- A line across what the owner and the Leads of a project wrote, below the message `after`. At
+-- 'refreshed' the owner let the Lead begin anew: no later run gets what stands above, except what still
+-- has no answer. At 'changed' they chose another account, model or effort. `was` and `now` say which,
+-- and are empty if the project had no Lead. `ended` is the run that this stopped.
+CREATE TABLE IF NOT EXISTS lead_marks (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    after INTEGER NOT NULL REFERENCES lead_messages (seq),
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    what TEXT NOT NULL CHECK (what IN ('refreshed', 'changed')),
+    was TEXT CHECK (json_valid(was)),
+    now TEXT CHECK (json_valid(now)),
+    ended INTEGER,
+    FOREIGN KEY (space, project) REFERENCES projects (space, id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS lead_marks_by_message ON lead_marks (after);
+CREATE INDEX IF NOT EXISTS lead_marks_by_project ON lead_marks (space, project, what);
+
 -- The initiative in which the owner wants what they ask of a project's Lead with this message.
 CREATE TABLE IF NOT EXISTS wished_in (
     message INTEGER PRIMARY KEY REFERENCES lead_messages (seq),
@@ -1906,6 +1949,15 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS lead_messages_update AFTER UPDATE ON lead_messages BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS lead_marks_insert AFTER INSERT ON lead_marks BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+-- The owner took a choice back.
+CREATE TRIGGER IF NOT EXISTS lead_marks_delete AFTER DELETE ON lead_marks BEGIN
+    INSERT INTO changes (space, project) VALUES (old.space, old.project);
 END;
 
 -- What a task has reached shows on every task that waits for it too.

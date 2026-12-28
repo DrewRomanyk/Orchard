@@ -6,16 +6,18 @@ import { Choice, Choices } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Agent } from "../talk/Agent.tsx";
-import { nextAs } from "../talk/models.ts";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { arrive, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
+import { nextAs } from "../talk/models.ts";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { askedWord, count, requestWord } from "../ui/words.ts";
-import { AgentWords, BeforeStart, IfNew, NextAgent } from "./AgentLine.tsx";
+import { AgentWords, BeforeStart, IfNew, NextAgent, NotListed } from "./AgentLine.tsx";
+import { canAskAbout } from "./about.ts";
+import { TalkAbout } from "./Ask.tsx";
 import { AskAgain, askingFirst } from "./AskAgain.tsx";
 import { answering, follows, questionChanged, useAnswering, wentOn, wording } from "./answer.ts";
 import { chosenAccount, instructions, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal } from "./facts.ts";
@@ -209,8 +211,9 @@ function Form({ request: r, phase, view, replaces, cancel }: {
   const lead = view.project?.lead;
   const passedUp = r.leadNote !== undefined || r.original !== undefined;
   // It can be the words of somebody else, so the Host keeps it from every Lead.
-  const strangers = view.task.review?.whose === "others_copy";
+  const strangers = !canAskAbout(view.task, "question");
   const canAskLead = r.state === "open" && lead !== undefined && !passedUp && !strangers;
+  const canTalk = lead !== undefined && canAskAbout(view.task, "question");
   const off =
     !free && words.choice === undefined ? "Choose an answer first."
     : none && !words.text.trim() ? "Write your answer first."
@@ -275,6 +278,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
       {next === "older" && !receives && <p className="text-muted-foreground">Another worker went on since this was asked. The next one gets your answer.</p>}
       {next === "asks" && <ContinueYourself phase={phase} account={account} when="when it asked" />}
       {next === "continues" && account && <GoesOnWith account={account} phase={phase} view={view} />}
+      {canTalk && <TalkAbout project={view.task.projectId} about={{ kind: "question", taskId: view.task.id, id: r.id }} beside={view.beside} />}
       {canAskLead && <More title="Ask the Lead instead">{() => <AskLead request={r} view={view} lead={lead} />}</More>}
     </>
   );
@@ -294,6 +298,7 @@ export function GoesOnWith({ account, phase, view }: { account: Account; phase: 
     <>
       <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <NextAgent account={account} asks={phase.run?.asks} goesOn={goesOn} />.</p>
       <IfNew account={account} asks={phase.run?.asks} goesOn={goesOn} />
+      <NotListed account={account} asks={phase.run?.asks} alone />
       <DesignWaits view={view} />
       <BeforeStart account={account} who="worker" />
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
@@ -333,6 +338,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           ? <>Asking starts it with {account ? <AgentWords account={account} of={nextAs(lead.asks)} /> : <Inert text={lead.accountId} />}.</>
           : "It is at work now and gets this question too. Nothing else starts."}
       </p>
+      {starts && account && <NotListed account={account} asks={lead.asks} />}
       {lead.waiting.length > 0 && (
         <>
           <p className="text-muted-foreground">It also has {count(lead.waiting.length, "other question")} that {lead.waiting.length === 1 ? "waits" : "wait"}:</p>

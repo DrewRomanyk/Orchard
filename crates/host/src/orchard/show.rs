@@ -13,6 +13,7 @@ use orchard_core::{
     document,
     handoff::Blocked,
     initiative::Standing,
+    pace,
     phase::{Blocker, Status},
     point::{Point as Reached, Reading, Stage},
     priority::{self, Turn, held_up},
@@ -438,7 +439,79 @@ pub fn talk_line(message: store::TalkView) -> TalkLine {
             thread_id: with.thread_id,
             newest: with.newest,
         }),
+        about: told.about,
         initiative: told.initiative.map(|wished| wished.initiative_id),
+    }
+}
+
+/// What a message about this is said to be about, in the words of the page's `about.ts`. `None` if the
+/// task has no such thing. No Lead gets the words of a review of somebody else's copy.
+pub fn says_about(task: &Task, about: &About) -> Option<String> {
+    let id = about.id.as_ref();
+    let others = (task.review.as_ref()).is_some_and(|review| review.whose == Whose::OthersCopy);
+    if others && about.kind != AboutKind::Task {
+        return None;
+    }
+    match about.kind {
+        AboutKind::Task => id
+            .is_none()
+            .then(|| format!("Task: {}", task.summary.title)),
+        AboutKind::Question => {
+            let one = task.requests.iter().find(|one| Some(&one.id) == id)?;
+            Some(format!("Question: {}", one.ask))
+        }
+        AboutKind::Result => {
+            let is = |phase: &&Phase| phase.result.as_ref().map(|result| &result.id) == id;
+            let phase = task
+                .phase_details
+                .iter()
+                .filter(|_| id.is_some())
+                .find(is)?;
+            Some(format!("Result of {}: {}", phase.name, task.summary.title))
+        }
+        AboutKind::Artifact => {
+            let mut linked = task.artifacts.iter().map(|one| &one.artifact);
+            let one = linked.find(|one| Some(&one.id) == id)?;
+            Some(format!("{}: {}", one.kind, one.title))
+        }
+    }
+}
+
+pub fn kept_about(about: About) -> store::MessageAbout {
+    store::MessageAbout {
+        kind: match about.kind {
+            AboutKind::Task => store::AboutKind::Task,
+            AboutKind::Question => store::AboutKind::Question,
+            AboutKind::Result => store::AboutKind::Result,
+            AboutKind::Artifact => store::AboutKind::Artifact,
+        },
+        task: about.task_id,
+        thing: about.id,
+        says: about.says,
+    }
+}
+
+fn mark(mark: store::Mark) -> LeadMark {
+    let lead = |lead: store::MarkedLead| {
+        let asks = store::Asks {
+            model: lead.model,
+            effort: lead.effort,
+        };
+        Agent {
+            account_id: lead.account,
+            asks: asks::shown(&asks),
+        }
+    };
+    LeadMark {
+        n: mark.number,
+        at: mark.at,
+        what: match mark.what {
+            store::MarkKind::Refreshed => MarkKind::Refreshed,
+            store::MarkKind::Changed => MarkKind::Changed,
+        },
+        was: mark.was.map(lead),
+        now: mark.now.map(lead),
+        ended: mark.ended,
     }
 }
 
@@ -462,6 +535,18 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             begins: with.begins,
             newest: with.newest,
         }),
+        about: message.about.map(|about| About {
+            kind: match about.kind {
+                store::AboutKind::Task => AboutKind::Task,
+                store::AboutKind::Question => AboutKind::Question,
+                store::AboutKind::Result => AboutKind::Result,
+                store::AboutKind::Artifact => AboutKind::Artifact,
+            },
+            task_id: about.task,
+            id: about.thing,
+            says: about.says,
+        }),
+        marks: message.marks.into_iter().map(mark).collect(),
         initiative: message.initiative.map(|wished| WishedIn {
             initiative_id: wished.initiative,
             name: wished.name,
@@ -1672,6 +1757,14 @@ pub fn spending(budget: Budget) -> Spending {
         Budget::NoLimit => Spending::NoLimit,
         Budget::Left => Spending::Left,
         Budget::Spent => Spending::Spent,
+    }
+}
+
+pub fn pace(is: pace::Is) -> PaceIs {
+    match is {
+        pace::Is::Under => PaceIs::Under,
+        pace::Is::On => PaceIs::On,
+        pace::Is::Over => PaceIs::Over,
     }
 }
 
