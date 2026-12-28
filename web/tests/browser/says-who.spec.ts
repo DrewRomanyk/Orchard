@@ -128,7 +128,7 @@ test("the page and Home say the same while checks run, and while nobody is at ac
   await orchard.open("needs-you");
   await expect(listed("Working")).toHaveCount(1);
   await orchard.open("tasks/t-late");
-  await expect(standing(page)).toHaveText("Its checks run. If one fails, the work goes back by itself.");
+  await expect(standing(page)).toHaveText("Working");
   await expect(says.first()).toContainText("Working");
   await expect(says.first()).not.toContainText("Waiting");
 

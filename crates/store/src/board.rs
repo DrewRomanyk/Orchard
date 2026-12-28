@@ -628,7 +628,7 @@ impl<'a> Look<'a> {
             .map_or(Reading::Unknown, |task| task.reads(point))
     }
 
-    fn step(&self, known: &Known) -> Option<Step> {
+    pub fn step(&self, known: &Known) -> Option<Step> {
         let accepted = known.phases.iter().take_while(|p| p.accepted.is_some());
         let accepted = u32::try_from(accepted.count()).expect("a workflow is short");
         Step::of(&self.find(&known.id)?, accepted)

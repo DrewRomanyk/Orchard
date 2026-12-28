@@ -286,12 +286,20 @@ export function howLong(since: string, now = Date.now()): string {
 export const usualHours = (): 12 | 24 =>
   (new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle?.startsWith("h1") ? 12 : 24);
 
+/** The names in a calendar: a month with its year, the head of a column, and a day for whoever cannot see its place. */
+export const monthName = (at: Date): string => at.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+export const weekday = (at: Date): string => at.toLocaleDateString(undefined, { weekday: "short" });
+export const dayName = (at: Date): string => at.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+/** Only the time of day. */
+export const clockOnly = (at: Date, hours: 12 | 24 = usualHours()): string => at.toLocaleTimeString(undefined, hours === 12
+  ? { hour: "numeric", minute: "2-digit", hourCycle: "h12" } : { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
 /** A component takes `useClock` instead, which knows what the owner chose. */
 export function clock(at: string | Date, hours: 12 | 24 = usualHours(), now = new Date()): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return "at an unknown time";
-  const time = date.toLocaleTimeString(undefined, hours === 12
-    ? { hour: "numeric", minute: "2-digit", hourCycle: "h12" } : { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const time = clockOnly(date, hours);
   if (date.toDateString() === now.toDateString()) return time;
   const day = date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return `${day}, ${time}`;
