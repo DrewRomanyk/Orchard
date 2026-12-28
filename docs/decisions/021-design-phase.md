@@ -27,6 +27,18 @@ The first phase of a workflow can say [`designs`](../../contracts/pack/README.md
 - **It ends a step with a design.** `finish_phase` is refused as long as there is none that the step wrote for the accepted brief. One that the owner writes by hand takes the step's place, so nobody has to finish it.
 - **It can recommend yes or no for each [optional part](003-dispatch.md#optional-phases-and-steps),** with a reason. In a task with this phase the Lead recommends none, because nobody has designed anything yet.
 - **A reviewer gets one exact version,** the newest when its run begins, which the database notes down itself, and says about that one what they found. If a newer version comes, the page says that nobody reviewed it.
+- **A reviewer writes no design.** The Host offers it no `write_design`, and the store refuses one from a step that reviews.
+
+## What a review found
+
+A review is a step inside this phase. It has no conversation to offer and approves nothing. What it found stands on the page with the version that it is about.
+
+- **Each finding has a weight and a number,** the heaviest first. The number is the same for the agents and for the owner.
+- **The owner ticks what goes back.** Whatever is open and more than small is ticked at first. The tap sends one sentence with the numbers, which they read before, and their own words after it. A finding by itself starts nobody and is no order, because a model wrote it.
+- **Whoever designs answers with the version that they write:** repaired, and where, or not followed, and why. An answer is saved together with its version or not at all, and is refused if it names a finding that no review of this task has. It is the word of the agent, so the page says whose word it is.
+- **What nobody answered is open.** Nothing asks the agent for an answer to each, because the owner can have sent only some. What is open or was not followed stands first, and what is repaired is folded below.
+- **After a repair the task waits for the owner, not for another review.** The page and the list of what needs them say that nobody reviewed the new version. They can approve it like that, or have it reviewed. An agent that reviews every repair could go round for ever at the owner's cost.
+- **The first review is a step like any other.** Whoever wants to approve without it opens the design and does.
 
 ## How it goes on
 
