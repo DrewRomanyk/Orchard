@@ -91,13 +91,16 @@ export function DependsView({ shown, tasks, initiatives, projects, many, one: al
   suggested?: Suggestion[];
 }) {
   const areas = useMemo(() => {
+    // These stand beside the suggestion that waits for them, whatever area they are in.
+    const beside = new Set(suggested.flatMap(({ waits }) => waits.filter(({ reached }) => !reached).map(({ from }) => from)));
+    const adds = ({ task, group }: Shown) => group !== "done" && (!beside.has(task.id) || task.waits.length > 0);
     const byProject = Map.groupBy(shown, ({ task }) => task.projectId);
     return projects.flatMap((project) => {
       const its = Map.groupBy(byProject.get(project.id) ?? [], ({ task }) => initiatives.find(({ id }) => id === task.initiativeId)?.id);
       const fresh = Map.groupBy(suggested, ({ initiativeId }) => initiatives.find(({ id }) => id === initiativeId)?.id);
       return [...initiatives.filter((one) => one.projectId === project.id), undefined].map((one): Area => ({ key: `${project.id} ${one?.id}`, one, project, shown: its.get(one?.id) ?? [], fresh: fresh.get(one?.id) ?? NOTHING_NEW }));
-      // With suggestions the picture is about them. What they wait for elsewhere stands beside them.
-    }).filter((area) => (suggested.length ? area.fresh : area.shown).length > 0);
+      // With suggestions the picture is about them, so an area without one is there only for what stands nowhere else.
+    }).filter(({ shown, fresh }) => (suggested.length ? fresh.length > 0 || shown.some(adds) : shown.length > 0));
   }, [shown, initiatives, projects, suggested]);
   return <div className="grid grid-cols-[minmax(0,1fr)] gap-4">{areas.map((area) => <AreaOf key={area.key} area={area} tasks={tasks} initiatives={initiatives} many={many} alone={alone} suggested={suggested} />)}</div>;
 }
@@ -117,7 +120,7 @@ function AreaOf({ area: { one, project, shown, fresh }, tasks, initiatives, many
     const drawn = [...open, ...old, ...fresh].map(({ id }) => id);
     const lines = [...ties, ...old.flatMap(linesTo).filter(({ from }) => near.has(from))];
     // What is missing in another area stands here too, or nobody would see why something waits.
-    const far = new Set(lines.filter(({ from, over }) => !over && !drawn.includes(from) && (others.has(from) || news.has(from))).map(({ from }) => from));
+    const far = new Set(lines.filter(({ from, over }) => !over && !cards.has(from) && !fresh.some(({ id }) => id === from) && (others.has(from) || news.has(from))).map(({ from }) => from));
     return { ...draw([...far, ...drawn], lines, SIZES), past: shown.filter(({ task, group }) => group === "done" && !near.has(task.id)) };
   }, [shown, fresh, cards, others, news]);
   const card = (at: string) => {

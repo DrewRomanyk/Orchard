@@ -209,6 +209,22 @@ test("what is done and holds up nothing is only a number among the dependencies"
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Check in with a QR code");
 });
 
+test("a dropped task that another one still waits for is only a number among the dependencies", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  related(mock);
+  mock.task("k-renew").stage = "dropped";
+  await orchard.open("projects/prj-orchard");
+  await page.getByRole("radio", { name: "Dependencies" }).check();
+  const passes = main(page).getByRole("region", { name: "Passes renew by themselves" });
+  await expect(passes.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Remind people before a pass ends" }) })).toBeVisible();
+  await expect(passes.locator("[data-tie=merge]")).toHaveCount(0);
+  // Its only link stands in the folded list.
+  await expect(passes.locator("[data-task=k-renew]")).toHaveCount(1);
+  await expect(passes.locator("[data-task=k-renew]")).toBeHidden();
+  await passes.getByText(/1 dropped$/).click();
+  await expect(passes.locator("[data-task=k-renew]")).toBeVisible();
+});
+
 test("the board has a column for each group, and nothing on it can be dragged", async ({ page, orchard }) => {
   await orchard.open("work");
   await page.getByRole("radio", { name: "Board" }).check();

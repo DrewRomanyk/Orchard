@@ -174,3 +174,54 @@ test("the owner asks the Lead to change one task, and what they wrote before sta
   if (!phone()) await expect(field).toBeFocused();
   expect(sent(orchard)).toEqual([]);
 });
+
+test("what one of them waits for through another task stands there too, whatever initiative it is in", async ({ page, orchard }) => {
+  test.skip(phone(), "A phone has no picture.");
+  const { mock } = orchard;
+  const list = mock.proposes();
+  delete list.tasks[1]!.initiativeId;
+  await orchard.open(AT);
+  const area = picture(page).getByRole("region", { name: "Nothing is lost when a worker stops" });
+  await expect(picture(page).locator("[data-suggested]")).toHaveCount(3);
+  // It stands beside the button already, and there is nothing more to say about it.
+  await expect(area).toHaveCount(0);
+  await expect(picture(page)).toContainText("7 more open tasks have nothing to do with these.");
+  mock.task("t-late").waits = [{ on: "t-aside", until: "done", says: "Build waits until it is done." }];
+  mock.changed(["t-late"]);
+  await expect(area.locator("[data-task=t-aside]")).toBeVisible();
+  await expect(area.locator("[data-task=t-late]")).toBeVisible();
+  await expect(area.locator("[data-tie=done]")).toHaveCount(1);
+  await expect(picture(page)).toContainText("6 more open tasks have nothing to do with these.");
+});
+
+test("one that stays out because of another one says so to whoever takes it back", async ({ page, orchard }) => {
+  await open(orchard);
+  await leave(page, BUTTON);
+  await leave(page, FORMAT);
+  await takeBack(page, BUTTON).focus();
+  await page.keyboard.press("Enter");
+  await expect(line(page, BUTTON).getByText("Left out too, because it waits for “Write a month as CSV”.")).toBeFocused();
+  await expect(takeBack(page, BUTTON)).toHaveCount(0);
+});
+
+test("Home accepts no task that the owner has left out on the page of the list", async ({ page, orchard }) => {
+  const list = orchard.mock.proposes();
+  for (const task of list.tasks) {
+    task.approves = false;
+    delete task.starts;
+  }
+  const to = (at: string) => page.evaluate((hash) => { location.hash = hash; }, `#/${at}`);
+  const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "3 new tasks" });
+  await orchard.open(AT);
+  await leave(page, KEPT);
+  await expect(decide(page).getByRole("button", { name: "Accept 2 tasks" })).toBeVisible();
+  await to("");
+  await expect(row).toContainText("You left out some of these. Open the list to decide.");
+  await expect(row.getByRole("button", { name: /^Accept/ })).toHaveCount(0);
+  await audit(page);
+  await to(AT);
+  await takeBack(page, KEPT).click();
+  await to("");
+  await expect(row.getByRole("button", { name: "Accept all 3" })).toBeVisible();
+  expect(sent(orchard)).toEqual([]);
+});

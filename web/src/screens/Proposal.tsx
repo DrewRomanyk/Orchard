@@ -29,7 +29,7 @@ import { ModelPicker } from "./ModelPicker.tsx";
 import { Level } from "./Priority.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 import { ownPriority } from "./quick.ts";
-import { askingAbout, leftOut } from "./suggested.ts";
+import { askingAbout, type Chosen, chosenIn, leftOut } from "./suggested.ts";
 import { HowOften, MOST as MOST_TRIES } from "./Tries.tsx";
 import { eachShown, needOf } from "./WorkView.tsx";
 
@@ -94,8 +94,6 @@ type Starter = Agent | null | undefined;
 interface Wanted { line: ProposalLine; agent: Agent | undefined; takes: Takes | undefined; phases: string[]; why: string | undefined; from: "owner" | "Lead" | "usual" }
 type Begins = Wanted & { agent: Agent; takes: Takes };
 
-/** What the owner chose in a list, until they decide about it. */
-interface Chosen { agents?: Record<string, Agent | null>; left?: string[] }
 const NONE: string[] = [];
 
 function List({ list, project, initiatives }: { list: Proposal; project: Project; initiatives: InitiativeSummary[] | undefined }) {
@@ -103,7 +101,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
   const open = list.state === "open";
   // What was chosen or read for one list says nothing about the next one.
   const at = (key: string) => `${list.number} ${key}`;
-  const draft = `list ${list.number}`;
+  const draft = chosenIn(list.number);
   const [mine, setMine] = useDraft<Chosen>(draft);
   const { agents: chosen = {}, left = NONE } = mine ?? {};
   // One that waits for a task cannot do without it, so it goes too and comes back with it.
@@ -134,7 +132,12 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
   const change = useChange();
   const shows = (line: ProposalLine) => folds[at(line.key)] ?? (open && line.approves && !without.has(line.key));
   const fold = (line: ProposalLine, yes: boolean) => setFolds((was) => ({ ...was, [at(line.key)]: yes }));
-  const toggle = (key: string) => setMine({ agents: chosen, left: left.includes(key) ? left.filter((one) => one !== key) : [...left, key] });
+  const toggle = (line: ProposalLine) => {
+    const next = left.includes(line.key) ? left.filter((one) => one !== line.key) : [...left, line.key];
+    setMine({ agents: chosen, left: next });
+    // It stays out because of another one, so its button goes away and the reason has the focus.
+    if (leftOut(list.tasks, next).get(line.key)?.because !== undefined) focusOn(whyOf(list, line));
+  };
   return (
     <>
       <div className="grid gap-1">
@@ -152,7 +155,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
       <ol className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
         {list.tasks.map((line) => (
           <Task key={line.key} line={line} list={list} project={project} initiative={initiatives?.find((one) => one.id === line.initiativeId)} shows={shows(line)} fold={(yes) => fold(line, yes)}
-            left={without.get(line.key)} toggle={() => toggle(line.key)} off={change.busy}
+            left={without.get(line.key)} toggle={() => toggle(line)} off={change.busy}
             starts={<>
               {list.state === "accepted" && line.starts?.accountId !== undefined && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
               {open && <Starting line={line} accounts={accounts} usual={usual} starter={starter(line)} sure={sure} later={later} why={wants.find((one) => one.line === line)?.why} disabled={change.busy} choose={(next) => setMine({ left, agents: { ...chosen, [line.key]: next } })} />}
@@ -181,6 +184,9 @@ function Decided({ list }: { list: Proposal }) {
 
 /** The place of a task's brief, for whoever comes from its card in the picture. */
 const briefOf = ({ number }: Proposal, { key }: ProposalLine) => `brief ${number} ${key}`;
+
+/** Where a task says why it is left out. */
+const whyOf = ({ number }: Proposal, { key }: ProposalLine) => `why ${number} ${key}`;
 
 const ID = "new ";
 
@@ -234,7 +240,7 @@ function Task({ line, list, project, initiative, shows, fold, left, toggle, off,
           <div className="flex flex-wrap items-center gap-x-3"><h2 id={id} className={cn("text-lg font-semibold", gone && "text-muted-foreground")}>{taskId === undefined ? <Inert text={title} /> : <a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a>}</h2>{priority && <Level level={priority} />}</div>
           <p><Inert text={outcome} /></p>
         </div>
-        {gone ? <p>{because === undefined ? "Left out. No task is made of it." : <>Left out too, because it waits for “<Inert text={because} />”.</>}</p> : (
+        {gone ? <p id={whyOf(list, line)} tabIndex={-1}>{because === undefined ? "Left out. No task is made of it." : <>Left out too, because it waits for “<Inert text={because} />”.</>}</p> : (
           <>
             {workflow.packFrom !== "orchard" && <p>Its workflow <Inert text={workflow.name} /> comes from the pack <Inert text={workflow.pack} />, which is not Orchard’s own.</p>}
             {open.length > 0 && <Waits of={open} />}
