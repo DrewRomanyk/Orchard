@@ -1,6 +1,6 @@
 # 007 · Checks without GitHub, and what may be released
 
-Accepted by Drew on 2026-12-22: no CI on GitHub, checks run with the agents, one runner looks after `main`, and a release is not simply the newest `main`. The details are the Lead's proposal. Nothing is built, see [issue 27](https://github.com/DrewRomanyk/Orchard/issues/27).
+Accepted by Drew on 2026-12-22: no CI on GitHub, checks run with the agents, one runner looks after `main`, and a release is not simply the newest `main`. The details are the Lead's proposal. Nothing is built, see issue old-27.
 
 **Why.** Checking every merge in full makes everybody wait for the slowest check. Checking nothing lets a broken `main` go unnoticed.
 

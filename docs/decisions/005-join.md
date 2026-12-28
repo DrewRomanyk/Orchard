@@ -171,7 +171,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **A run that never read its brief ends as failed,** with "The agent never reached Orchard."
 - **At a usage limit only the owner starts something anyway.** An account counts as at its limit until the time that the tool named, or for an hour, which is a guess, or until a later run on it finishes. A Lead does not start by itself then, and its questions go to the owner.
 
-**Whoever changes something waits in one line.** SQLite has no line to wait in, so on a busy computer a run could lose its result ([issue 149](https://github.com/DrewRomanyk/Orchard/issues/149)). The [store](../../crates/store/src/lib.rs) has one connection for writing. A request waits up to 45 seconds, then hears that Orchard is too busy, and `orchard mcp` makes the same call again, with the same ID.
+**Whoever changes something waits in one line.** SQLite has no line to wait in, so on a busy computer a run could lose its result (old-149). The [store](../../crates/store/src/lib.rs) has one connection for writing. A request waits up to 45 seconds, then hears that Orchard is too busy, and `orchard mcp` makes the same call again, with the same ID.
 
 ## Checks
 
