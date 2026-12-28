@@ -249,8 +249,9 @@ const notesTo = (phase: Phase): Line[] => [...phase.takenUp, ...phase.waiting]
   .sort((a, b) => a.at.localeCompare(b.at));
 
 /** What happens once a worker ended without a result. Orchard says it itself if it tries again, or why it does not. */
-function afterwards({ tries }: Phase, { stage }: Task): string | undefined {
+function afterwards({ status, tries }: Phase, { stage }: Task): string | undefined {
   if (stage === "dropped") return "The task was dropped, so nobody goes on.";
+  if (status === "left_out") return "You went on without this step, so nobody takes it up again.";
   const next = tries?.next;
   return next ? `${next.says}${next.is === "owner" ? " It is yours to decide." : ""}` : "It goes on once you tap Continue, and the next agent gets what was not read.";
 }

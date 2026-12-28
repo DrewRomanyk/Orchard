@@ -4,7 +4,7 @@ import { Close, Narrow, Widen } from "../components/icons.tsx";
 import { Tabs, TabsContent } from "../components/tabs.tsx";
 import { arrive, closed, instead, isField, onTab, onTop, title } from "../ui/focus.ts";
 import { Title } from "../ui/parts.tsx";
-import { closePanel, fillWithPanel, openerOf, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
+import { cameBack, closePanel, fillWithPanel, openerOf, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { useWide } from "../ui/use.ts";
 import { TabStrip, type OpenTabs } from "./Tabs.tsx";
@@ -92,12 +92,19 @@ function FillIt({ full }: { full: boolean }) {
   return <Button variant="ghost" size="icon" aria-label={says} title={full ? `${says} (Esc)` : says} onClick={() => fillWithPanel(!full)}>{full ? <Narrow /> : <Widen />}</Button>;
 }
 
+/** All tabs scroll with the window there, so each begins at its top. It stands before what it is for, because a thread then goes to its end. */
+function FromTop() {
+  useLayoutEffect(() => { if (!cameBack()) scrollTo(0, 0); }, []);
+  return null;
+}
+
 /** In place of the page, where there is no room beside it. */
 export function PanelPage({ panel: { at, body, tabs }, walk }: { panel: Panel; walk?: ReactNode }) {
   useEscape();
   return (
     <Whole value={true}>
       <Tabs value={tabs.at} onValueChange={tabs.show} className="flex grow flex-col font-sans text-base [--panel-top:calc(var(--bar)+3rem)]">
+        <FromTop key={at} />
         <Head tabs={tabs} walk={walk} className="sticky top-(--bar) z-2 h-12" />
         <TabsContent key={at} value={tabs.at} className="flex grow flex-col *:shrink-0">{body}</TabsContent>
       </Tabs>

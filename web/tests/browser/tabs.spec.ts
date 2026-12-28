@@ -265,8 +265,13 @@ test("beside an open panel the buttons at the foot keep one line, and the projec
     await expect(seen(page)).toHaveText("Lead");
     await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
     for (const { says, lines: many, cut } of await lines()) expect({ says, many, cut }).toEqual({ says, many: 1, cut: false });
-    // The words beside them have their own line then.
-    if (task === "t-guide") await expect(page.locator("#dock button").filter({ hasText: /^Approve/ })).toBeVisible();
+    // The words beside them have a line of their own then, so they are whole too.
+    if (task === "t-guide") {
+      await expect(page.locator("#dock button").filter({ hasText: /^Approve/ })).toBeVisible();
+      const words = page.locator("#dock p.whitespace-nowrap > :first-child");
+      await expect(words).toBeVisible();
+      expect(await words.evaluate((one) => one.scrollWidth <= one.clientWidth + 1)).toBe(true);
+    }
   }
   const way = page.getByRole("navigation", { name: "Where you are" });
   await expect(way.getByRole("link", { name: /^Next: \d+ more need/ })).toHaveText("Next", { useInnerText: true });
@@ -284,4 +289,114 @@ test("what another version of the page had open is left out", async ({ page, orc
   await page.reload();
   await opens(page, orchard, PAYS, FLAG);
   await expect(tabs(page)).toHaveText(["Flag"]);
+});
+
+test("a tab that is closed stays closed, whichever way one goes on", async ({ page, orchard }) => {
+  test.skip(phone(), "There the panel has the place of the page.");
+  await orchard.open("projects/prj-orchard");
+  await page.getByRole("main").getByRole("link", { name: "Show who pays before every start" }).first().click();
+  const task = /#\/tasks\/t-pays$/;
+  await page.getByRole("link", { name: /Thread$/ }).click();
+  await part(page, "Rollout").getByRole("link", { name: "who-pays" }).click();
+  await expect(tabs(page)).toHaveText(["Build", "Flag"]);
+  // Back passes by one that is closed, whether it was seen or not. Behind it is the page without a panel.
+  await strip(page).getByRole("button", { name: "Close Build" }).click();
+  await expect(tabs(page)).toHaveText(["Flag"]);
+  await page.goBack();
+  await expect(strip(page)).toHaveCount(0);
+  await expect(page).toHaveURL(task);
+  // Forward does so too.
+  await page.goForward();
+  await expect(tabs(page)).toHaveText(["Flag"]);
+  await page.goBack();
+  await expect(page).toHaveURL(task);
+
+  await page.getByRole("link", { name: /Thread$/ }).click();
+  await part(page, "Rollout").getByRole("link", { name: "who-pays" }).click();
+  await tab(page, /^Thread of Build/).click();
+  await expect(seen(page)).toHaveText("Build");
+  await seen(page).focus();
+  await page.keyboard.press("Delete");
+  await expect(tabs(page)).toHaveText(["Flag"]);
+  await page.goBack();
+  await expect(strip(page)).toHaveCount(0);
+  await expect(page).toHaveURL(task);
+
+  // What is done leads back to the last one that is still open.
+  await page.getByRole("link", { name: /Thread$/ }).click();
+  await part(page, "Rollout").getByRole("link", { name: "who-pays" }).click();
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Stop Review…" }));
+  await expect(seen(page)).toHaveText("Stop");
+  await strip(page).getByRole("button", { name: "Close Flag" }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: "Keep working" }).click();
+  await expect(tabs(page)).toHaveText(["Build"]);
+  await expect(seen(page)).toHaveText("Build");
+});
+
+test("a link that brought a tab along leads to the page once that is closed", async ({ page, orchard }) => {
+  test.skip(phone(), "There the panel has the place of the page.");
+  await orchard.open("projects/prj-orchard");
+  await opens(page, orchard, PAYS, BUILD);
+  await part(page, "Rollout").getByRole("link", { name: "who-pays" }).click();
+  await expect(tabs(page)).toHaveText(["Build", "Flag"]);
+  await shut(page).click();
+  await expect(strip(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/tasks\/t-pays$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard$/);
+
+  await opens(page, orchard, PAYS, BUILD);
+  await part(page, "Rollout").getByRole("link", { name: "who-pays" }).click();
+  await strip(page).getByRole("button", { name: "Close Build" }).click();
+  await expect(tabs(page)).toHaveText(["Flag"]);
+  // The step itself led to the task, so the task stays.
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/tasks\/t-pays$/);
+  await expect(strip(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard$/);
+});
+
+test("the last tab is gone for good too, if steps share its agent", async ({ page, orchard }) => {
+  const [review, task] = orchard.mock.phase("t-pays-review");
+  for (const phase of task.phaseDetails) Object.assign(phase, { partOf: "Build", sharesAgent: true });
+  await orchard.open(PAYS);
+  await opens(page, orchard, PAYS, `talk.t-pays.${review.id}`);
+  await expect(seen(page)).toHaveAccessibleName(/^Thread of Build/);
+  await strip(page).getByRole("button", { name: "Close Build" }).click();
+  await expect(strip(page)).toHaveCount(0);
+  await opens(page, orchard, PAYS, FLAG);
+  await expect(tabs(page)).toHaveText(["Flag"]);
+});
+
+test("on a phone another tab begins at its top, and Back finds the place in the one before", async ({ page, orchard }) => {
+  test.skip(!phone(), "Elsewhere each scrolls by itself.");
+  await orchard.open(PAYS);
+  await opens(page, orchard, PAYS, PULL, FLAG);
+  await expect(page.getByRole("region", { name: "Artifact overview" })).toBeVisible();
+  const y = () => page.evaluate(() => scrollY);
+  await expect.poll(async () => { await page.evaluate(() => scrollTo(0, 300)); return y(); }).toBe(300);
+  await tab(page, /^Pull request/).click();
+  await expect(page.getByRole("region", { name: "Reviewers" })).toBeVisible();
+  await expect.poll(y).toBe(0);
+  await page.goBack();
+  await expect(seen(page)).toHaveText("Flag");
+  await expect.poll(y).toBe(300);
+});
+
+test("an address that is named as something of the browser's language is only not there", async ({ page, orchard }) => {
+  await orchard.open(PAYS);
+  await opens(page, orchard, PAYS, FLAG);
+  await page.goto(`${orchard.url}#/constructor`);
+  await expect(page.getByText("There is nothing at this address")).toBeVisible();
+});
+
+test("threads of their own are told apart where two are open", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard");
+  await opens(page, orchard, "projects/prj-orchard", "thread.h2");
+  await expect(seen(page)).toHaveAccessibleName(/^Thread: Why do people leave the first run\?/);
+  await expect(seen(page)).toHaveText("Thread");
+  await opens(page, orchard, "projects/prj-orchard", "thread.h1");
+  await expect(tabs(page)).toHaveText([/^Thread Why do people/, /^Thread Should a finished/]);
 });

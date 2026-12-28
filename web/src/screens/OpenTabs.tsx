@@ -9,9 +9,9 @@ import { useWork, type Work } from "../frame/Sidebar.tsx";
 import { ToolSign } from "../talk/ToolSign.tsx";
 import { thingWord, whatItIs } from "../ui/kinds.ts";
 import { sharing, tabWith, threadName } from "../ui/phases.ts";
-import { closeInto, closePanel, hasLeft, leavesWithStep, toTab, type Place } from "../ui/route.ts";
-import { useTabs } from "../ui/settings.ts";
-import { neighbour, numberOf, readOf, scopeOf, withTab } from "../ui/tabs.ts";
+import { closeInto, closePanel, hasLeft, leavesWithStep, passBy, toTab, type Place } from "../ui/route.ts";
+import { tabsAt, useTabs } from "../ui/settings.ts";
+import { neighbour, numberOf, readOf, scopeOf, tabOf, withTab } from "../ui/tabs.ts";
 import { useReads } from "../ui/use.ts";
 import { checkWord, isRunning } from "../ui/words.ts";
 import { KindIcon } from "./Artifact.tsx";
@@ -38,9 +38,18 @@ export function useOpenTabs({ path }: Place, link: string | undefined, known: (a
   const [work, accounts] = [useWork(), useAccounts().value];
   useLayoutEffect(() => {
     const closed = hasLeft();
-    const rest = open.filter((at) => keyOf(at) !== closed);
+    const rest = open.filter((at) => !closed.includes(tabOf(at)));
     keep(link === undefined ? rest : withTab(rest, link, keyOf));
   }, [scope, link]);
+  useLayoutEffect(() => passBy(({ path, query }, leaving) => {
+    const at = query.get("panel");
+    if (at === null || !known(at)) return false;
+    const there = tabsAt(scopeOf(path)).filter((one) => !leaving.includes(tabOf(one)));
+    if (there.some((one) => keyOf(one) === keyOf(at))) return false;
+    // Without the task nobody knows whether one that is open shares its agent.
+    const [kind, id = ""] = at.split(".");
+    return kind !== "talk" || taskOf(id) !== undefined || !there.some((one) => one.startsWith(`talk.${id}.`));
+  }));
   if (link === undefined) return undefined;
   const about = { taskOf, accounts, work, here: path[0] === "tasks" ? path[1] : undefined };
   const all = withTab(open, link, keyOf).map((at): OpenTab => ({ key: keyOf(at), link: at, ...faceOf(at, about) }));
@@ -50,7 +59,7 @@ export function useOpenTabs({ path }: Place, link: string | undefined, known: (a
     show: (key) => { const one = all.find((tab) => tab.key === key); if (one && key !== at) toTab(one.link); },
     close: (key) => {
       if (key !== at) return keep(open.filter((one) => keyOf(one) !== key));
-      leavesWithStep(key);
+      leavesWithStep([link, ...open.filter((one) => keyOf(one) === key)]);
       const next = all.find((tab) => tab.key === neighbour(keys, key));
       return next ? closeInto(next.link) : closePanel();
     },
@@ -126,7 +135,7 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
       const thread = work.threads?.find(({ id }) => id === of.join("."));
       if (!thread) return { name: "Thread", whole: "Thread", icon: toolOf(undefined) };
       const says = thread.waits ? "needs you" : thread.place === "working" ? "working" : thread.unread ? "new answer" : thread.back ? "back from a snooze" : undefined;
-      return { name: thread.begins, whole: `Thread: ${thread.begins}`, icon: toolOf(thread.run.accountId), ...(says && { sign: <ThreadGlyph thread={thread} />, says }) };
+      return { name: "Thread", more: thread.begins, whole: `Thread: ${thread.begins}`, icon: toolOf(thread.run.accountId), ...(says && { sign: <ThreadGlyph thread={thread} />, says }) };
     }
     default: return { name: "Panel", whole: "Panel", icon: plainIcon(Thing) };
   }

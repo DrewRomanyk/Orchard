@@ -3,6 +3,7 @@ import { Button } from "../components/button.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { isField, onTop } from "../ui/focus.ts";
 import { go, NEEDS_YOU, parse, usePlace } from "../ui/route.ts";
+import { scopeOf } from "../ui/tabs.ts";
 import { beginWalk, nextOf, useLines, useWalk, type Walking } from "./lines.ts";
 import { Glyph } from "./Glyph.tsx";
 import { useWork } from "./Sidebar.tsx";
@@ -36,7 +37,7 @@ function Steps({ walk: { all: began, at }, brief }: { walk: Walking; brief: bool
     beginWalk(all, next, to);
     // From one panel to the next is no step of its own, so that closing it leads back to the list.
     const [there, now] = [parse(to), parse(hash)];
-    go(to, { replace: there.query.has("panel") && now.query.has("panel") && there.path.join("/") === now.path.join("/") });
+    go(to, { replace: there.query.has("panel") && now.query.has("panel") && scopeOf(there.path) === scopeOf(now.path) });
   };
   const ends = next === undefined;
   useEffect(() => {

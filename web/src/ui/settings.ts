@@ -97,9 +97,14 @@ export function useView(place: string): [View, (view: View) => void] {
 
 /** What is open at the right of this place, and how to keep something else. */
 export function useTabs(place: string): [string[], (tabs: string[]) => void] {
-  return [useSettings().tabs?.[place] ?? NONE, (now) => {
-    const { [place]: was = NONE, ...others } = settings.tabs ?? {};
+  useSettings();
+  return [tabsAt(place), (now) => {
+    const was = tabsAt(place);
+    const { [place]: _, ...others } = settings.tabs ?? {};
     if (was.length !== now.length || was.some((one, i) => one !== now[i])) choose({ tabs: { ...others, [place]: now } });
   }];
 }
 const NONE: string[] = [];
+
+/** The same outside of a component. The name of a place comes from the address, which can say "constructor". */
+export const tabsAt = (place: string): string[] => (settings.tabs && Object.hasOwn(settings.tabs, place) ? settings.tabs[place]! : NONE);
