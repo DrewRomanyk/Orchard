@@ -653,6 +653,12 @@ sent! {
         up: String,
     }
 
+    /// A path where nothing is, for a new project. It is made only by the tap that sends it.
+    struct NewFolder { path: String, }
+
+    /// The project that the tap made or gave a Lead.
+    struct Begun { project_id: Id, }
+
     struct OneFolder {
         name: String,
         path: String,
@@ -1077,7 +1083,12 @@ sent! {
         about: About,
         /// Only for the owner's: where they want what they ask for.
         initiative: WishedIn,
+        /// Only for the owner's: what a connected tool wrote, which they gave the Lead to read.
+        draft: WithDraft,
     }
+
+    /// `GET /api/drafts/{number}` has all of it.
+    struct WithDraft { number: i64, title: String, tool: String, }
 
     struct Fate {
         state: FateState,
@@ -1792,8 +1803,8 @@ sent! {
         read: ReadAt,
     }
 
-    /// A new task that a connected tool wrote down. It is only a text until the owner creates a task
-    /// with it. The tool also reads what workers wrote, so any of this can be their idea.
+    /// A new task that a connected tool wrote down. It is only a text until the owner gives it to a
+    /// project's Lead, and then it is a text that this Lead reads. The tool also reads what workers wrote, so any of this can be their idea.
     struct Draft {
         number: i64,
         reader_id: Id,
@@ -1804,10 +1815,13 @@ sent! {
         title: String,
         outcome: String,
         at: String,
-        /// It is thrown away then, if the owner does not open it before.
-        goes_at: String,
         mentions: Mentions,
         ;
+        /// It is thrown away then, if the owner does not open it before. Absent once they gave it to a
+        /// Lead.
+        goes_at: String,
+        /// The number of the message to the Lead with which the owner gave it.
+        message: i64,
         /// Absent if the tool wrote none.
         design: String,
     }
@@ -1850,7 +1864,20 @@ sent! {
         ;
         /// The owner's message that it is for. Only a newer list for the same one takes its place.
         message: ListFor,
+        /// What the owner gave the Lead with that message. A line whose `design` is another one was worded
+        /// anew by the Lead.
+        draft: ProposalDraft,
         decision: ProposalDecision,
+    }
+
+    struct ProposalDraft {
+        number: i64,
+        tool: String,
+        title: String,
+        outcome: String,
+        ;
+        /// Absent if the tool wrote none.
+        design: String,
     }
 
     struct ListFor { n: i64, text: String, }
@@ -1892,6 +1919,9 @@ sent! {
         came_from: CameFrom,
         /// See `Design.untouched`.
         untouched: Untouched,
+        /// The number of the draft of a connected tool that `design` is, word for word. The Host says so,
+        /// not the Lead.
+        draft: i64,
     }
 
     struct ProposalWait {
@@ -3119,7 +3149,7 @@ received! {
         /// `Workflow.fingerprint` as it was on screen.
         fingerprint: String,
         design: String,
-        /// The draft that the owner began with. It ends with this.
+        /// The draft of a connected tool that it was made of. It ends with this.
         draft: Option<i64>,
         /// The thread that they had beside it. It stays, and the task says that it came from there.
         /// Not together with a draft.
@@ -3639,6 +3669,9 @@ received! {
         about: Option<About>,
         /// With a text: the open initiative of the project in which the owner wants it.
         initiative: Option<Id>,
+        /// The Lead gets this draft of a connected tool to read, and it waits for the owner no more.
+        /// Without a text the message says to make a task of it.
+        draft: Option<i64>,
         /// The Lead's account, which this may start.
         account_id: Id,
         /// `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts.
@@ -3654,6 +3687,37 @@ received! {
         /// As in `AskLead`.
         pause: Option<i64>,
     }
+
+    /// The first words to the Lead of a project that had none on screen, or that the same tap makes.
+    /// It chooses the Lead, keeps the words and starts it, or does nothing of this.
+    struct BeginWithLead {
+        request_id: RequestId,
+        /// Either this or `project`.
+        project_id: Option<Id>,
+        project: Option<FreshProject>,
+        /// The rest as in `WriteToLead`. It can be left out only with a draft.
+        text: Option<String>,
+        thread: Option<UpTo>,
+        draft: Option<i64>,
+        /// Not in a new project.
+        initiative: Option<Id>,
+        /// One that the same tap makes. Not together with `initiative`.
+        new_initiative: Option<NewAim>,
+        /// Leads the project from now on, and starts with this. No question of a worker starts it before
+        /// the owner allows that in the settings.
+        account_id: Id,
+        signed_in: Option<String>,
+        asks: Option<Asks>,
+        pause: Option<i64>,
+    }
+
+    struct FreshProject {
+        name: String,
+        /// The whole path as it was on screen. Refused if anything is there.
+        folder: String,
+    }
+
+    struct NewAim { name: String, goal: String, reached_when: String, wanted_by: Option<String>, }
 
     /// A thread as far as the page showed it.
     struct UpTo { thread_id: Id, newest: i64, }

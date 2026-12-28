@@ -329,6 +329,7 @@ impl Orchard {
             conversation_left_out: talk.left_out + too_many,
             conversation_more: talk.more,
             threads: vec![],
+            drafts: vec![],
         }))
     }
 }

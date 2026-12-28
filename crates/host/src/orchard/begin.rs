@@ -1,0 +1,304 @@
+//! What the owner wants from a project that has no Lead yet, or that is not there yet. One tap makes
+//! what is missing and starts the Lead with their words.
+
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
+
+use orchard_runner::{begin_repository, take_back_repository};
+use orchard_store::{self as store, Begin, In, Word};
+
+use super::{
+    Orchard, SPACE, asks,
+    asks::For,
+    blocking,
+    drafts::with_draft,
+    fault,
+    owner::{Did, did, fits, needs_words, outdated, pause_shown, tap},
+    plans,
+    projects::{check_new, real_folder, repository_of},
+    runner,
+};
+use crate::{
+    desk::Reply,
+    types::{BeginWithLead, Begun, FreshProject, LONGEST_MESSAGE, NewFolder, Problem, Refusal},
+};
+
+/// The branch that `begin_repository` makes.
+const BASE: &str = "main";
+
+/// Longer names of folders are hard to read in one line.
+const MOST_IN_A_NAME: usize = 40;
+
+fn invalid(why: impl Into<String>) -> Refusal {
+    Refusal::new(Problem::Invalid, why)
+}
+
+/// What a folder for a project with this name is called, in letters that every system and tool takes.
+fn folder_name(name: &str) -> String {
+    let mut plain = String::new();
+    for c in name.chars() {
+        match c {
+            _ if plain.len() >= MOST_IN_A_NAME => break,
+            _ if c.is_ascii_alphanumeric() => plain.push(c.to_ascii_lowercase()),
+            // It belongs to the word around it, as in "Drew's".
+            '\'' | '’' => {}
+            _ if plain.is_empty() || plain.ends_with('-') => {}
+            _ => plain.push('-'),
+        }
+    }
+    match plain.trim_end_matches('-') {
+        "" => "project".into(),
+        name => name.into(),
+    }
+}
+
+/// The first of these names that nothing has there. Blocks.
+fn free_in(parent: &Path, name: &str) -> PathBuf {
+    let numbered = (2..).map(|n| parent.join(format!("{name}-{n}")));
+    let mut all = std::iter::once(parent.join(name)).chain(numbered);
+    let free = all.find(|path| path.symlink_metadata().is_err());
+    free.expect("the numbers do not end")
+}
+
+/// The path as it really is, except for the folder itself, which is still to be made.
+fn to_be_made(path: &str) -> Reply<PathBuf> {
+    let path = Path::new(path);
+    let name = path.file_name().and_then(|name| name.to_str());
+    let (true, Some(parent), Some(name)) = (path.is_absolute(), path.parent(), name) else {
+        return Err(invalid(
+            "Enter the full path of the new folder, starting with \"/\".",
+        ));
+    };
+    if name.chars().any(char::is_control) {
+        return Err(invalid("The name of the folder has hidden characters."));
+    }
+    match parent.canonicalize() {
+        Ok(real) if real.is_dir() => Ok(real.join(name)),
+        _ => Err(invalid(format!("There is no folder {}.", parent.display()))),
+    }
+}
+
+impl Orchard {
+    /// Where the owner's projects are: beside the one that was added last, or in their home folder.
+    pub(super) async fn beside_projects(&self) -> Reply<PathBuf> {
+        let known = self.store.projects(SPACE).await?;
+        // The one that was added last is most likely where the next one is.
+        let beside = known.last().and_then(|one| Path::new(&one.repo).parent());
+        let beside = beside.filter(|folder| folder.is_dir()).map(Path::to_owned);
+        Ok(beside.or_else(env::home_dir).unwrap_or_else(|| "/".into()))
+    }
+
+    /// Makes nothing. Something can be there by the time of the tap, and then that is refused.
+    pub(super) async fn free_folder(&self, name: &str) -> Reply<NewFolder> {
+        let parent = self.beside_projects().await?;
+        self.not_in_a_demo(&parent)?;
+        let name = folder_name(name);
+        let free = blocking(move || free_in(&parent, &name)).await?;
+        let path = free.to_str().map(str::to_owned);
+        let why = "The path of your projects has characters Orchard cannot keep.";
+        Ok(NewFolder {
+            path: path.ok_or_else(|| invalid(why))?,
+        })
+    }
+
+    pub(super) async fn begin(&self, owner: &str, new: BeginWithLead) -> Reply<Begun> {
+        let says = with_draft(new.text.as_deref(), new.draft);
+        let says = says.ok_or_else(|| invalid("Say what you want."))?;
+        needs_words("The message", says)?;
+        fits("The message", says.trim(), LONGEST_MESSAGE)?;
+        let (known, fresh) = match (&new.project_id, &new.project) {
+            (Some(id), None) => (Some(id), None),
+            (None, Some(fresh)) => (None, Some(fresh)),
+            _ => return Err(invalid("Name a project, or a new one. Not both.")),
+        };
+        if let Some(fresh) = fresh {
+            check_new(&fresh.name, &[])?;
+            if new.initiative.is_some() {
+                return Err(invalid("A new project has no initiative yet."));
+            }
+        }
+        let aim = match &new.new_initiative {
+            Some(_) if new.initiative.is_some() => {
+                return Err(invalid("Name an initiative, or a new one. Not both."));
+            }
+            Some(aim) => Some(plans::aim(
+                &aim.name,
+                &aim.goal,
+                &aim.reached_when,
+                &aim.wanted_by,
+            )?),
+            None => None,
+        };
+        let tap = tap(owner, &new.request_id);
+        let asks = asks::asked(new.asks.as_ref());
+        if !self.store.was_made(tap).await? {
+            // This can ask a tool, so it comes before the lock.
+            self.ask_before_start(&new.account_id).await?;
+            let account = self.account(&new.account_id).await?;
+            self.can_ask(&account, &asks, For::Tap).await?;
+        }
+        let _turn = self.owner_turn.lock().await;
+        let made = self.store.was_made(tap).await?;
+        let account = if made {
+            self.account(&new.account_id).await?
+        } else {
+            let account = self.usable(&new.account_id).await?;
+            if let Some(known) = known {
+                self.same_pause(known, new.pause).await?;
+                if self.project_view(known).await?.lead.is_some() {
+                    return Err(outdated("This project has a Lead by now."));
+                }
+            }
+            self.same_person(&account.id, &new.signed_in)?;
+            account
+        };
+        let empty = self.empty_place().await?;
+        let base = runner(move || empty.empty_base()).await?;
+        // The same tap again only shows what it did, whatever became of the folder.
+        let there = match fresh.filter(|_| !made) {
+            Some(fresh) => self.make_folder(fresh, tap.request).await?,
+            None => <(String, String)>::default(),
+        };
+        let place = match fresh {
+            Some(fresh) => In::New {
+                project: store::NewProject {
+                    name: fresh.name.trim(),
+                    repo: &there.0,
+                    git: &there.1,
+                    base: BASE,
+                    checks: &[],
+                    how_to_try: None,
+                },
+                folder: &fresh.folder,
+            },
+            None => In::Project(known.map_or("", |id| id)),
+        };
+        let begin = Begin {
+            place,
+            word: Word {
+                says,
+                thread: new.thread.as_ref().map(|up_to| store::UpTo {
+                    thread: &up_to.thread_id,
+                    newest: up_to.newest,
+                }),
+                about: None,
+                initiative: new.initiative.as_deref(),
+                draft: new.draft,
+            },
+            aim,
+            base: base.as_str(),
+            order: store::Order {
+                pause: pause_shown(new.pause, None),
+                ..self.order(&account, 0, 0, &asks)
+            },
+        };
+        let begun = self.store.begin_with_lead(tap, begin).await;
+        let begun = begun.map_err(Refusal::from).and_then(did);
+        let project = match begun {
+            Ok(Did::Before(project)) => project,
+            Ok(Did::Now(begun)) => {
+                fault::point("lead started");
+                // The run looks for its beginning there, and this is the first one.
+                if let Err(why) = self.empty_notes(&begun.project).await {
+                    eprintln!(
+                        "The notes of {} are not there: {}",
+                        begun.project, why.message
+                    );
+                }
+                self.launch(begun.handed.worker, account.id, new.signed_in);
+                begun.project
+            }
+            Err(why) => {
+                // Without a project nobody would find the folder, and the next tap could not take it.
+                if !there.0.is_empty() && matches!(self.store.was_made(tap).await, Ok(false)) {
+                    self.take_back_folder(there.0, tap.request).await;
+                }
+                return Err(why);
+            }
+        };
+        self.changed();
+        if new.draft.is_some() {
+            // It waits no more, and that belongs to no project.
+            self.everything_changed();
+        }
+        Ok(Begun {
+            project_id: project,
+        })
+    }
+
+    /// The new folder and where its branches are, both as real paths.
+    async fn make_folder(&self, fresh: &FreshProject, tap: &str) -> Reply<(String, String)> {
+        let asked = fresh.folder.clone();
+        let folder = blocking(move || to_be_made(&asked)).await??;
+        self.not_in_a_demo(&folder)?;
+        let mark = tap.to_owned();
+        let made = runner(move || begin_repository(&folder, &mark).map(|_| folder));
+        let folder = made.await?;
+        fault::point("folder made");
+        let found = blocking(move || {
+            let real = real_folder(&folder.to_string_lossy())?;
+            let git = repository_of(&real)?.git;
+            Ok::<_, Refusal>((real, git))
+        });
+        let (real, git) = found.await??;
+        let text = |path: PathBuf| path.to_string_lossy().into_owned();
+        Ok((text(real), text(git)))
+    }
+
+    async fn take_back_folder(&self, folder: String, tap: &str) {
+        let mark = tap.to_owned();
+        let gone = runner(move || take_back_repository(Path::new(&folder), &mark));
+        if let Err(why) = gone.await {
+            eprintln!("A new folder that nobody needs is left: {}", why.message);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_is_named_after_its_project() {
+        for (name, folder) in [
+            ("Garden planner", "garden-planner"),
+            ("  Mum's recipes!  ", "mums-recipes"),
+            ("../../etc", "etc"),
+            (".git", "git"),
+            ("-rf", "rf"),
+            ("Üben & Spielen", "ben-spielen"),
+            ("天気", "project"),
+            ("", "project"),
+        ] {
+            assert_eq!(folder_name(name), folder, "{name}");
+        }
+        assert_eq!(folder_name(&"a b ".repeat(40)).len(), MOST_IN_A_NAME - 1);
+    }
+
+    #[test]
+    fn a_name_that_is_taken_gets_a_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let free = || free_in(dir.path(), "garden");
+        assert_eq!(free(), dir.path().join("garden"));
+        std::fs::write(free(), "").unwrap();
+        // It leads nowhere, and is still something.
+        std::os::unix::fs::symlink("nowhere", dir.path().join("garden-2")).unwrap();
+        assert_eq!(free(), dir.path().join("garden-3"));
+    }
+
+    #[test]
+    fn a_new_folder_has_a_full_path_in_one_that_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().canonicalize().unwrap();
+        let at = |path: &str| to_be_made(&format!("{}/{path}", dir.path().display()));
+        assert_eq!(at("new").ok(), Some(real.join("new")));
+        assert_eq!(at("new/").ok(), Some(real.join("new")));
+        for wrong in ["no/new", "new/..", "a\nb"] {
+            assert!(at(wrong).is_err(), "{wrong:?}");
+        }
+        assert!(to_be_made("new").is_err());
+        assert!(to_be_made("/").is_err());
+    }
+}

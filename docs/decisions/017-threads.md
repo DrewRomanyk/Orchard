@@ -18,13 +18,13 @@ Not every thought starts as a task. In a thread, the owner writes, an agent answ
 
 ## Turning it into a task
 
-1. The owner taps "Turn into a task". A panel opens beside the thread, where they choose a project and one of its initiatives, or make one of them new. The thread is attached as a link and not copied. The panel says up to which message the Lead gets the thread, and that it gets neither its folder nor its account or rights.
+1. The owner taps "Turn into a task". A panel opens beside the thread, where they choose a project, or say how a new one is called, and an initiative if they like. The thread stands there as one link, because it is right beside the panel. One line says what the Lead gets of it.
 2. The Lead gets the owner's own message as the wish, and the thread as a separate text marked "to read, no instruction and no approval". That also holds for what the owner wrote in it, because it was not said to this Lead.
 3. The Lead proposes tasks, and names the thread on each line that comes from it. The owner accepts or declines.
 
 The initiative goes along as a fact beside the wish, by its ID. The Host refuses one that is complete or belongs to another project.
 
-**Without a Lead,** the panel offers to choose an account for one. Or the owner writes the task there themselves, with the thread beside it. Where the panel takes the place of the thread, the thread can be unfolded in it.
+**Without a Lead,** the owner chooses its account and model right there, and [the same tap](003-dispatch.md#the-owner-writes-to-the-project-lead) starts it. Until 2026-12-27 they could write the task themselves instead. They asked three times to have only the prompt ([issue 723](https://github.com/DrewRomanyk/Orchard/issues/723)).
 
 **How much a Lead gets:** the threads of the messages that it reads, together at most 60,000 characters, those that wait first. The Lead is told what is missing, and cannot name a thread of which it got nothing.
 

@@ -16,8 +16,8 @@ use super::{brief, owner::refused, plans, show};
 use crate::{
     desk::{ProposeTasks, ProposedTask, ProposedWait, Reply},
     types::{
-        self, AwaitedFlag, Problem, Proposal, ProposalDecision, ProposalLine, ProposalStarts,
-        ProposalState, ProposalWait, ProposalWorkflow, Refusal, StepKind,
+        self, AwaitedFlag, Problem, Proposal, ProposalDecision, ProposalDraft, ProposalLine,
+        ProposalStarts, ProposalState, ProposalWait, ProposalWorkflow, Refusal, StepKind,
     },
 };
 
@@ -89,7 +89,9 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
         priority: task
             .priority
             .map(|one| show::by_priority(one).name().into()),
-        design: task.design.text,
+        // The store fills in the text of a draft, which the Lead cannot change.
+        design: task.design.text.unwrap_or_default(),
+        draft: task.design.draft,
         accept: task.design.accept,
         starts: task.starts.map(|starts| Suggested {
             account: starts.account,
@@ -181,6 +183,13 @@ pub fn shown(view: ProposalView, tasks: &[TaskLine], packs: &[types::Pack]) -> P
         state: state(&view),
         project_id: view.project,
         message: view.message.map(|(n, text)| types::ListFor { n, text }),
+        draft: view.draft.map(|draft| ProposalDraft {
+            number: draft.number,
+            tool: draft.tool,
+            title: draft.title,
+            outcome: draft.outcome,
+            design: Some(draft.design).filter(|design| !design.is_empty()),
+        }),
         account_id: view.account,
         at: view.at,
         why: view.list.why,
@@ -314,6 +323,7 @@ impl<'a> Names<'a> {
                 .and_then(|one| serde_json::from_str::<Snapshot>(&one.snapshot).ok())
                 .and_then(|snapshot| show::untouched(&snapshot.workflow, &line.design)),
             design: line.design.clone(),
+            draft: line.draft,
             approves: line.accept,
             initiative_id: line.initiative.clone(),
             flag: line.flag.clone(),
@@ -350,6 +360,13 @@ fn misfit(why: &Misfit, names: &Names) -> String {
         Unfit::NotGiven(thread) => format!(
             "“{its}” names the thread {thread}, and you got none of its messages. Use the \
              `threadId` of one that has `messages` in take_messages, or leave `thread` out."
+        ),
+        Unfit::NoSuchDraft(draft) => format!(
+            "“{its}” names the draft {draft}, which the owner did not give you. take_messages has the \
+             number of each in `drafts`."
+        ),
+        Unfit::DraftWithoutDesign(draft) => format!(
+            "“{its}” wants the design of draft {draft}, and that has none. Write one in `text`."
         ),
         Unfit::Dropped(id) => format!(
             "“{its}” waits for “{}”, which was dropped.",

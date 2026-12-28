@@ -17,7 +17,7 @@ use orchard_store::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Orchard, Reply, SPACE, brief, fault, lists,
+    Orchard, Reply, SPACE, brief, drafts, fault, lists,
     projects::check_how_to_try,
     runner,
     runs::{Answer, Why, left_out},
@@ -757,6 +757,7 @@ impl WorkerDesk for Orchard {
                 conversation_left_out: talk.left_out,
                 conversation_more: talk.more,
                 threads: talk.threads.into_iter().map(threads::to_read).collect(),
+                drafts: talk.drafts.into_iter().map(drafts::to_read).collect(),
             });
         }
         if worker.role == Role::Thread {
@@ -795,6 +796,7 @@ impl WorkerDesk for Orchard {
             conversation_left_out: 0,
             conversation_more: 0,
             threads: vec![],
+            drafts: vec![],
         })
     }
 

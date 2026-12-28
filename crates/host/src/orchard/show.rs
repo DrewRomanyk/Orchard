@@ -469,6 +469,7 @@ pub fn talk_line(message: store::TalkView) -> TalkLine {
         }),
         about: told.about,
         initiative: told.initiative.map(|wished| wished.initiative_id),
+        draft: told.draft.map(|draft| draft.number),
     }
 }
 
@@ -596,6 +597,11 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
         initiative: message.initiative.map(|wished| WishedIn {
             initiative_id: wished.initiative,
             name: wished.name,
+        }),
+        draft: message.draft.map(|draft| WithDraft {
+            number: draft.number,
+            title: draft.title,
+            tool: draft.tool,
         }),
     }
 }
