@@ -65,8 +65,8 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   }).toPass();
   await accept.click();
   await expect(step(page, "Implement")).toHaveText(/, done$/);
-  // The next phase started by itself, because the owner had said so. The one who plays can be done before the page looks.
-  await expect(step(page, "Verify")).toHaveText(/(, now|Result ready, needs you)$/);
+  // The next phase started by itself, because the owner had said so.
+  await expect(step(page, "Verify")).toHaveText(/, now$/);
 
   const git = (...args: string[]) => execFileSync("git", args, { cwd: orchard.repo, encoding: "utf8" }).trim();
   const added = () => git("branch", "--list", "--format=%(refname:short)", "orchard/*");
