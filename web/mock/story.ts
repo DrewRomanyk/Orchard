@@ -783,8 +783,8 @@ export function newTasks(project: Project, pack: Pack): Proposal {
         key: "button", title: "Export button", outcome: "Somebody can export the month that they look at.", workflow, approves: false, flag: "export",
         design: "## Outcome\n\nOne button exports the month on screen.\n\n## Acceptance\n\n1. The file has the month on screen.\n\nNot known: where the button goes on a phone.\n",
         waits: [
-          { onNew: "format", says: "Build waits until “Write a month as CSV” is merged.", why: "It calls the code that writes the file.", reached: false },
-          { on: "t-late", says: "Build waits until “Refuse late saves from a stopped worker” is merged.", why: "Both change the same screen.", reached: false },
+          { onNew: "format", says: "Build waits until “Write a month as CSV” is merged.", why: "It calls the code that writes the file.", reached: false, until: "merged" },
+          { on: "t-late", says: "Build waits until “Refuse late saves from a stopped worker” is merged.", why: "Both change the same screen.", reached: false, until: "merged" },
         ],
       },
     ],

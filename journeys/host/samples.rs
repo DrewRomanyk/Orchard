@@ -676,6 +676,10 @@ pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
             initiative_id: s("i-1"),
             name: s("Quiet nights"),
         }),
+        ran: state.is_none().then(|| Ran {
+            asks: Some(asks()),
+            models: run().models,
+        }),
         state,
     }
 }
@@ -1243,6 +1247,7 @@ pub fn repository(branch: Option<&str>) -> Repository {
         commit: branch.map(|_| read_at().commit),
         checks: vec![check_command()],
         how_to_try: branch.map(|_| how_to_try()),
+        branches: vec![s("main"), s("next")],
     }
 }
 
@@ -2163,7 +2168,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "AcceptProposal",
-            json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
+            json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
             "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3,
             "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}]}),
@@ -2190,6 +2195,7 @@ pub fn proposal_wait(on: Option<Id>, on_new: Option<String>) -> ProposalWait {
         says: s("Implement waits until “Write a month as CSV” is merged."),
         why: s("It calls that code."),
         reached: false,
+        until: Point::Merged,
         on,
         on_new,
     }
@@ -2376,6 +2382,18 @@ pub fn would_bring() -> WouldBring {
         commits: 3,
         conflicts: vec![s("src/lib.rs")],
         taken_back: vec![s("src/bell.rs")],
+    }
+}
+
+pub fn could_wait() -> CouldWait {
+    let circle = CannotWait {
+        task_id: s("T2"),
+        why: s("It waits for this task, so both would wait for ever."),
+    };
+    CouldWait {
+        step: StepKind::Phase,
+        phase: Some(s("Build")),
+        not: vec![circle],
     }
 }
 

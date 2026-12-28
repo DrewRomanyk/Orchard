@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use orchard_core::point::Point;
 use orchard_core::wait::{
-    Listed, Other, Refused, Step, Wait, check, is_looser, lead_may_set, need_flag,
+    Listed, Other, Refused, Step, Wait, cannot_wait, check, is_looser, lead_may_set, need_flag,
 };
 use sqlx::{Result, SqliteConnection};
 
@@ -31,6 +31,35 @@ pub struct NewWait<'a> {
     pub on: &'a str,
     pub until: Point,
     pub why: &'a str,
+}
+
+/// What one more wait of a task would be about now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CouldWait {
+    /// The step that the task is at, which would wait.
+    pub step: Step,
+    /// The tasks that it cannot wait for from there, until they are merged. One that only reads is
+    /// never merged, so that is until it is accepted.
+    pub not: Vec<(String, Refused<String>)>,
+}
+
+/// What somebody means who only says that they wait for a task.
+fn usual_end(only_reads: bool) -> Point {
+    if only_reads {
+        Point::Accepted
+    } else {
+        Point::Merged
+    }
+}
+
+/// The number of steps that a wait of this task can be from. Also those that are off, because the owner can
+/// switch them on. Until then such a wait holds back what follows.
+async fn steps_of(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<u32> {
+    sqlx::query_scalar("SELECT max(position) FROM phases WHERE space=? AND task=?")
+        .bind(space)
+        .bind(task)
+        .fetch_one(tx)
+        .await
 }
 
 /// Why nobody can set this plan.
@@ -91,6 +120,31 @@ impl Store {
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;
         Ok(Ok(Tapped::Done(version)))
+    }
+
+    /// What the owner can choose from to let this task wait for one more. `None` if it is not there.
+    pub async fn could_wait(&self, space: &str, task: &str) -> Result<Option<CouldWait>> {
+        let mut tx = self.0.begin().await?;
+        let board = Board::read(&mut tx, space).await?;
+        let Some(known) = board.find(task) else {
+            return Ok(None);
+        };
+        let words = board.words();
+        // What is merged is at no step. Only its merging is left to name.
+        let step = board.look(&words).step(known).unwrap_or(Step::Merging);
+        let all = board
+            .tasks
+            .iter()
+            .map(|known| (known.id.clone(), known.list()));
+        let all: BTreeMap<_, _> = all.collect();
+        let steps = steps_of(&mut tx, space, task).await?;
+        let others = board
+            .tasks
+            .iter()
+            .filter(|other| other.id != known.id && other.dropped.is_none() && !other.archived);
+        let others = others.map(|other| (other.id.clone(), usual_end(other.only_reads)));
+        let not = cannot_wait(&known.id, steps, step, &all, others);
+        Ok(Some(CouldWait { step, not }))
     }
 
     /// The Lead of the task's project sets it. It counts at once unless something could start
@@ -157,10 +211,7 @@ pub(crate) async fn set(
         until: wait.until,
     });
     let next: Vec<_> = next.collect();
-    // Also one that is off, because the owner can switch it on. Until then it holds back what follows.
-    let steps = "SELECT max(position) FROM phases WHERE space=? AND task=?";
-    let steps = sqlx::query_scalar(steps).bind(space).bind(task);
-    let steps: u32 = steps.fetch_one(&mut *tx).await?;
+    let steps = steps_of(tx, space, task).await?;
     if let Err(why) = possible(&board, known, steps, plan.flag, &next) {
         return Ok(Planned::Impossible(why));
     }

@@ -7,12 +7,12 @@ import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { arrive, isUnheard, writesElsewhere } from "../ui/focus.ts";
-import { Act, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
+import { Create, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
 import { phasesInShort } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHost, useRead, useSending, useUnsure, VoiceContext } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useHost, useRead, useSending, useSent, useUnsure, VoiceContext } from "../ui/use.ts";
 import { ONLY_YOU, tooLong } from "../ui/words.ts";
 import { ProjectChoice } from "./Choices.tsx";
 import { AboutDraft, AsksFirst, ThrowAway, useLeft } from "./Drafts.tsx";
@@ -196,13 +196,17 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
   // It can also be on its way from before the owner left and came back.
   const change = { ...sent, busy: useSending(at) || sent.busy };
   const unsure = useUnsure(at);
+  // The workflow can have other steps and another template by now, or be gone. What was sent stays on the page and goes out again.
+  const last = useSent<NewTask>(at);
   const workflows = packs.flatMap((pack) => pack.workflows);
-  const chosen = workflows.find((w) => w.id === draft.workflow) ?? (workflows.length === 1 ? workflows[0] : undefined);
+  const chosen = workflows.find((w) => w.id === (last?.workflow ?? draft.workflow)) ?? (workflows.length === 1 && !last ? workflows[0] : undefined);
+  /** Steps that are other ones now are not what was sent. */
+  const asSent = !last || last.fingerprint === chosen?.fingerprint;
   // Where an agent designs, the owner writes only the brief.
   const isDesigned = chosen?.briefTemplate !== undefined;
   const template = chosen?.briefTemplate ?? chosen?.designTemplate ?? "";
   const untouched = withOutcome(template, "", draft.outcome, hintOf(template));
-  const design = draft.design ?? untouched;
+  const design = last?.design ?? draft.design ?? untouched;
   const fields = { title: useRef<HTMLTextAreaElement>(null), outcome: useRef<HTMLTextAreaElement>(null), design: useRef<HTMLTextAreaElement>(null) };
   const tools = begun && written(begun.draft);
   /** What the owner changed of the tool's words, from the top. */
@@ -223,25 +227,26 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
     : undefined;
   const long = tooLong("The title", draft.title.trim(), LONGEST_TITLE) ?? tooLong("The brief", design, LONGEST_DESIGN);
   const shown = useShown({ workflows }, { workflows: "the workflows you can choose from" });
-  const save = (was: { workflows: Workflow[] }) => {
+  const make = (was: { workflows: Workflow[] }) => {
     setAsked(projectId);
-    if (missing || !chosen) return;
-    void change.send<Task, NewTask>(tasksOf(projectId), {
+    if (missing || !chosen) return undefined;
+    return {
       title: draft.title.trim(), outcome: draft.outcome.trim(), workflow: chosen.id, design,
       fingerprint: was.workflows.find((w) => w.id === chosen.id)?.fingerprint ?? "",
       ...(begun && { draft: begun.draft.number }), ...(thread !== undefined && { thread }), ...(initiative !== undefined && { initiative }),
-    }, {
-      say: "Task created. Nothing has started.", sent: key, at,
-      next: (task) => go(href(["tasks", task.id], { show: task.designing ? "brief" : "design" })),
-    });
+    };
   };
+  const send = (body: Omit<NewTask, "requestId">) => void change.send<Task, NewTask>(tasksOf(projectId), body, {
+    say: "Task created. Nothing has started.", sent: key, at,
+    next: (task) => go(href(["tasks", task.id], { show: task.designing ? "brief" : "design" })),
+  });
   const move = (to: string) => {
     if (begun) return go(href(["projects", to, "new"], { draft: String(begun.draft.number) }), { replace: true });
     moveWords(host, projectId, to);
     onPick(to);
     go(href(["projects", to, "write"]), { replace: true });
   };
-  if (!workflows.length) return <p>No workflow is installed, so a task has no phases to follow. Look at <a href={href(["packs"])}>Packs</a>.</p>;
+  if (!workflows.length && !last) return <p>No workflow is installed, so a task has no phases to follow. Look at <a href={href(["packs"])}>Packs</a>.</p>;
   // Whatever a tool wrote is all in sight, so nothing of it waits below the edge of a field.
   const whole = begun && "grows";
   return (
@@ -249,7 +254,7 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
       <fieldset className="whole" disabled={change.busy || unsure}>
       {(here ? projects.length > 1 : begun) && (
         <Field label="Project">
-          {(ids) => <ProjectChoice {...ids} projects={projects} value={here ? projects.find((one) => one.id === projectId) : undefined} onChange={move} className="border border-input text-foreground touch:min-h-touch" />}
+          {(ids) => <ProjectChoice {...ids} projects={projects} value={here ? projects.find((one) => one.id === projectId) : undefined} onChange={move} className="justify-between border border-input text-foreground touch:min-h-touch" />}
         </Field>
       )}
       <Field label="Title">
@@ -267,15 +272,17 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
         <legend>Workflow</legend>
         <Choices>
           {packs.flatMap((pack) => pack.workflows.map((flow) => (
-            <Choice key={flow.id} group="workflow" checked={chosen?.id === flow.id} onChoose={() => set({ ...draft, workflow: flow.id })} title={<Inert text={flow.name} />} below={<PhasesOfFlow flow={flow} />}>
+            <Choice key={flow.id} group="workflow" checked={chosen?.id === flow.id} onChoose={() => set({ ...draft, workflow: flow.id })} title={<Inert text={flow.name} />}>
               <span className="block"><Inert text={flow.description} /></span>
-              {chosen?.id !== flow.id && <span className="block">Phases: <Inert text={phasesInShort(flow)} /></span>}
+              {(chosen?.id !== flow.id || asSent) && <span className="block">Phases: <Inert text={phasesInShort(flow)} /></span>}
               <span className="block">Pack: <Inert text={pack.name} />{pack.from !== "orchard" && ", not Orchard’s own"}</span>
             </Choice>
           )))}
         </Choices>
+        {/* Below all of them, so that none moves away under a finger when another one is chosen. */}
+        {chosen && asSent && <div className="mt-3"><PhasesOfFlow flow={chosen} /></div>}
       </fieldset>
-      {(chosen || draft.design !== undefined && begun) && (
+      {(chosen || last || draft.design !== undefined && begun) && (
         <>
           <Field label="Brief" hint={`${tools?.design === undefined || draft.design === undefined ? "Starts from the workflow’s template, with your outcome in it. " : changed.includes("design") ? "" : "The tool wrote this. "}${isDesigned ? "Say what you want and why. An agent asks you what is not clear, and then writes the design." : `Changes to sections such as Acceptance and Scope are pointed out later. ${ONLY_YOU}`}`}>
             {(ids) => <textarea {...ids} ref={fields.design} className={begun ? "design-text grows" : "design-text"} rows={begun ? linesOf(design) : 18} value={design} onChange={(e) => write(e.target.value)} />}
@@ -298,12 +305,12 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
         </>
       )}
       </fieldset>
-      {asked === projectId && missing && <p className="note bad" role="alert">{missing}</p>}
+      {asked === projectId && missing && !last && <p className="note bad" role="alert">{missing}</p>}
       {lost ? <Lost at={at} projectId={projectId} project={projects.find((p) => p.id === projectId)} /> : (
         <>
           {unsure && <Unsure at={at} what="task" where="the project" />}
           {begun?.gone && !change.busy && <p className="note" role="status">This draft is not here any more, so no task can be made of it. What you see is only on this page. You used it or threw it away somewhere else, or you disconnected its tool.</p>}
-          <Act look="go" change={change} shown={shown} off={begun?.gone ? "The draft is not here any more." : off ?? long} onAct={save}>Create task</Act>
+          <Create<{ workflows: Workflow[] }, NewTask> at={at} change={change} shown={shown} off={begun?.gone ? "The draft is not here any more." : off ?? long} make={make} send={send}>Create task</Create>
           <p className="quiet">This starts nothing. You {isDesigned ? "accept" : "approve"} the brief next.</p>
         </>
       )}

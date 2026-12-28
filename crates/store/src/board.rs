@@ -654,7 +654,7 @@ impl<'a> Look<'a> {
             .map_or(Reading::Unknown, |task| task.reads(point))
     }
 
-    fn step(&self, known: &Known) -> Option<Step> {
+    pub fn step(&self, known: &Known) -> Option<Step> {
         let next = known.phases.iter().find(|phase| phase.accepted.is_none());
         let next = next.map_or(1, |phase| phase.number);
         match Step::of(&self.find(&known.id)?, next)? {

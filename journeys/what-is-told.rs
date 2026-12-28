@@ -3670,7 +3670,19 @@ hang
     drop(orchard);
     let orchard = Orchard::start(&place);
     assert_eq!(orchard.get(&path), talk);
+    // Its answer still says with what it ran once another run is the newest one.
+    place.sql(
+        "UPDATE runs SET asked_model='big', asked_effort='high';
+        INSERT INTO run_models(space,phase,generation,model,answered)
+        SELECT space,phase,generation,'big-2',1 FROM runs",
+    );
     orchard.tap(&path, &write("Which?", 1, 2));
+    let talk = orchard.get(&path);
+    let ran = json!({
+        "asks": { "model": "big", "effort": "high" },
+        "models": [{ "name": "big-2", "answered": true }],
+    });
+    assert_eq!((&talk[0]["ran"], &talk[1]["ran"]), (&Value::Null, &ran));
     let phase = place
         .rows("SELECT id FROM phases WHERE task IS NULL")
         .remove(0);
@@ -3989,6 +4001,83 @@ fn a_pack_cannot_pass_for_orchards_own_or_mix_two_phases() {
     for branch in branches {
         place.git(&["rev-parse", "--verify", &format!("refs/heads/{branch}")]);
     }
+}
+
+/// The answer to a new task got lost, and the page sends the same again. By then the workflow can say
+/// something else, have another name or be gone. The task is there all the same, and stays the only one.
+#[test]
+fn a_task_sent_again_is_the_same_one_whatever_became_of_its_workflow() {
+    let place = Place::new();
+    let pack = place.path("packs/a-pack");
+    let flow = pack.join("workflows/ring");
+    fs::create_dir_all(&flow).unwrap();
+    let workflow = |name: &str, step: &str| {
+        let workflow = json!({
+            "version": "1.0.0", "name": name, "description": "It rings.",
+            "phases": [{ "name": step, "purpose": "Do it.", "proof": "It is there.",
+                "readOnly": false, "skills": [] }],
+        });
+        fs::write(flow.join("workflow.json"), workflow.to_string()).unwrap();
+    };
+    workflow("Ring", "Build");
+    fs::write(flow.join("design.md"), DESIGN).unwrap();
+    let about = |workflows: Value| {
+        let about = json!({
+            "format": 1, "name": "a-pack", "version": "1.0.0", "description": "Rings.",
+            "skills": [], "workflows": workflows,
+        });
+        fs::write(pack.join("pack.json"), about.to_string()).unwrap();
+    };
+    about(json!(["ring"]));
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let tasks = format!("/api/projects/{project}/tasks");
+    let mut sent = json!({
+        "requestId": new_id(), "title": "Noon", "outcome": "It rings.", "design": DESIGN,
+        "workflow": "a-pack/ring", "fingerprint": orchard.fingerprint("a-pack/ring"),
+    });
+    let made = orchard.tap(&tasks, &sent);
+    let same = |why: &str| {
+        assert_eq!(orchard.tap(&tasks, &sent)["id"], made["id"], "{why}");
+        let all = orchard.get("/api/tasks");
+        assert_eq!(all.as_array().unwrap().len(), 1, "{why}");
+    };
+    same("nothing changed");
+    workflow("Ring", "Build it");
+    same("other steps");
+    workflow("Ring loudly", "Build it");
+    same("another name");
+    about(json!([]));
+    same("gone");
+
+    // Only the very same is a repeat, and a new tap still needs a workflow.
+    for (field, other) in [("title", "Midnight"), ("workflow", "a-pack/other")] {
+        let mut another = sent.clone();
+        another[field] = other.into();
+        let (_, why) = orchard.refused(&tasks, &another);
+        assert!(why.contains("already sent with something else"), "{why}");
+    }
+    sent["requestId"] = new_id().into();
+    orchard.refused(&tasks, &sent);
+}
+
+/// The same with a new project, whose folder can be somewhere else by then.
+#[test]
+fn a_project_sent_again_is_the_same_one_wherever_its_folder_went() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let sent = json!({
+        "requestId": new_id(), "name": "Bells", "repo": place.repo(),
+        "git": place.repo().join(".git"), "base": "main", "checks": [],
+    });
+    let made = orchard.tap("/api/projects", &sent);
+    fs::rename(place.repo(), place.path("moved")).unwrap();
+    assert_eq!(orchard.tap("/api/projects", &sent)["id"], made["id"]);
+    assert_eq!(orchard.get("/api/projects").as_array().unwrap().len(), 1);
+    let mut new = sent.clone();
+    new["requestId"] = new_id().into();
+    let (_, why) = orchard.refused("/api/projects", &new);
+    assert!(why.contains("There is no folder"), "{why}");
 }
 
 /// The owner reads which sections of a design nobody has written yet, on the task and in a Lead's

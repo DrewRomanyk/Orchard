@@ -341,6 +341,20 @@ async fn what_is_off_holds_nothing_up() -> Result<()> {
     Ok(())
 }
 
+/// The number of a step stays the same with one before it off, so it can be higher than how many are on.
+#[tokio::test]
+async fn a_step_after_one_that_is_off_can_wait_for_every_other_task() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Times").await?;
+    desk.ready("Other").await?;
+    done(approves(&desk, &task, &chosen(false, false), None).await?);
+    does(&desk, &task, "Build").await?;
+    let could = desk.store.could_wait("home", &task).await?.unwrap();
+    assert_eq!(could.step, Step::Phase(4));
+    assert_eq!(could.not, []);
+    Ok(())
+}
+
 /// If the last step is off, the one before it ends the task.
 #[tokio::test]
 async fn a_task_ends_with_its_last_step_that_is_on() -> Result<()> {

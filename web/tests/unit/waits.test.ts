@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { circle, holding, invalid, MERGING, placed, reads, sentence, stands, starts, stepOf, type Known, type Sent, type Waits } from "../../mock/waits.ts";
+import { cannotWait, circle, holding, invalid, MERGING, placed, reads, sentence, stands, starts, stepOf, type Known, type Sent, type Waits } from "../../mock/waits.ts";
 import { counts, outside, ownerSays, type Outside } from "../../src/ui/points.ts";
-import type { Point, PointRead, StepKind } from "../../src/api/types.ts";
+import type { Point, PointRead, StepKind, Task } from "../../src/api/types.ts";
 
 interface Listed { on: string; step?: StepKind; phase?: string; until?: Point }
 interface Said { by: string; point: Point; yes: boolean; result: string; flag?: string; at: number; fresh?: boolean }
@@ -94,4 +94,21 @@ test("all owners speak with one voice, and a no of theirs outlasts a later yes o
   assert.equal(counts([said(1, "owner", "Sam", false), said(2, "owner", "Kim", true)], about, "merged"), "reached");
   assert.equal(counts([said(1, "owner", "Sam", true), said(2, "owner", "Kim", false)], about, "merged"), "not_yet");
   assert.equal(counts([said(1, "owner", "Sam", false), said(2, "repository", "", true)], about, "merged"), "not_yet");
+});
+
+test("the mock says of each task that cannot be waited for what the Host would answer", () => {
+  const task = (id: string, onlyReads = false) => ({ id, title: id.toUpperCase(), onlyReads, plan: { waits: [] }, phaseDetails: [{ name: "Build" }] }) as unknown as Task;
+  const tasks = [task("own"), task("there"), task("circle"), task("reads", true), task("free")];
+  const until = (on: string, point: Point): Waits => ({ on, step: 1, until: point });
+  const all = new Map([["own", [until("there", "merged")]], ["circle", [until("own", "merged")]]]);
+  const said = new Map(cannotWait(tasks[0]!, 1, tasks.slice(1), all, tasks).map(({ taskId, why }) => [taskId, why]));
+  assert.deepEqual([...said.keys()], ["there", "circle"]);
+  assert.equal(said.get("there"), "This task waits for it already.");
+  assert.equal(said.get("circle"), "It waits for this task, so both would wait for ever.");
+  // A chain names who is between.
+  const chain = new Map(all).set("circle", [until("there", "merged")]).set("there", [until("own", "merged")]).set("own", []);
+  assert.deepEqual(cannotWait(tasks[0]!, 1, [tasks[2]!], chain, tasks), [{ taskId: "circle", why: "It waits for “THERE”, which waits for this task. So all would wait for ever." }]);
+  // Only what is accepted counts of a task that only reads.
+  all.set("own", [until("reads", "accepted")]);
+  assert.deepEqual(cannotWait(tasks[0]!, 1, [tasks[3]!], all, tasks).map(({ taskId }) => taskId), ["reads"]);
 });

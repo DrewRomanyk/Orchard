@@ -3,15 +3,17 @@ import * as paths from "../api/paths.ts";
 import { Button } from "../components/button.tsx";
 import { Setting } from "../components/setting.tsx";
 import type { Account, Agent, Lead, Project, SetLead, WhoAccepts } from "../api/types.ts";
+import { Agent as Shown } from "../talk/Agent.tsx";
+import { nextAs } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
-import { accountName, count, modelWord, runWord } from "../ui/words.ts";
+import { count, modelWord, runWord } from "../ui/words.ts";
 import { standing } from "./acceptDraft.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { MayGo, NotListed, PaidBy } from "./AgentLine.tsx";
-import { InWords, sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
+import { sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
@@ -37,18 +39,18 @@ export function LeadArea({ project }: { project: Project }) {
   return (
     <Setting id="lead" name="Project Lead"
       says={!lead ? "None. Every question from a worker comes straight to you." : (
-        <><Inert text={accountName(accounts, lead.accountId)} />. {lead.startsItself && account?.byUse !== undefined && account.starts === "ask" ? <>Only when you tap, until you <a className="text-primary" href={href(["accounts"])}>allow it for the account</a> too</>
+        <>{account ? <Shown account={account} of={nextAs(lead.asks)} /> : <Inert text={lead.accountId} />}. {lead.startsItself && account?.byUse !== undefined && account.starts === "ask" ? <>Only when you tap, until you <a className="text-primary" href={href(["accounts"])}>allow it for the account</a> too</>
           : lead.startsItself ? `By itself, when a worker asks${may.length ? " or leaves a result that it may accept" : ""}` : "Starts only when you tap"}</>
       )}
       end={!editing && <Button variant="outline" size="sm" className="touch:min-h-touch" onClick={() => setEditing(true)}>{lead ? "Change the Lead" : "Choose a Lead"}</Button>}>
       <Place id="lead" />
       {editing && accounts && <Settings project={project} accounts={accounts} close={() => { setEditing(false); focusOn("lead"); }} />}
-      {lead && <Current project={project} lead={lead} accounts={accounts} accepts={accepts} may={may} />}
+      {lead && <Current project={project} lead={lead} accepts={accepts} may={may} />}
     </Setting>
   );
 }
 
-function Current({ project, lead, accounts, accepts, may }: { project: Project; lead: Lead; accounts: Account[] | undefined; accepts: WhoAccepts | undefined; may: ReturnType<typeof standing> }) {
+function Current({ project, lead, accepts, may }: { project: Project; lead: Lead; accepts: WhoAccepts | undefined; may: ReturnType<typeof standing> }) {
   const run = lead.run;
   const inFlows = may.filter((one) => one.since === "same").length;
   return (
@@ -65,7 +67,6 @@ function Current({ project, lead, accounts, accepts, may }: { project: Project; 
         <>
           <p className="text-muted-foreground">It sees a worker’s question before you do, and answers a routine one or passes it to you. It cannot approve a brief or give permission.</p>
           <Facts rows={[
-            ...(lead.asks ? [["Model", <InWords asks={lead.asks} name={accountName(accounts, lead.accountId)} />] as [string, ReactNode]] : []),
             ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
             ...(lead.had ? [["Since your last tap here", `It got ${count(lead.had, "question")}${may.length ? ` or ${lead.had === 1 ? "result" : "results"}` : ""}.`] as [string, ReactNode]] : []),
             ["Accepts results", <>{accepts && (inFlows ? `Of ${count(inFlows, "workflow")}. ` : may.length ? "Only for older tasks. " : "None. ")}<a className="text-primary" href={href(["projects", project.id, "accepts"])}>Who accepts results</a></>],
