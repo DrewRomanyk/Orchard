@@ -43,6 +43,15 @@ const LEAVES: Record<string, (page: Page) => Promise<unknown>> = {
   "a key that is down": (page) => page.keyboard.down("Shift"),
   "the mouse somewhere": (page) => page.mouse.move(100, 200),
   "a full history": (page) => page.evaluate(() => { for (let i = 0; i < 60; i++) history.pushState(null, "", `#/${i}`); }),
+  "a page that is still on its way": async (page) => {
+    await page.route("**/never", () => {});
+    await Promise.all([page.waitForRequest("**/never"), page.evaluate(() => { location.href = "/never"; })]);
+  },
+  "a step back that has not ended": async (page) => {
+    await page.goto(new URL("/?other", page.url()).href);
+    await page.route("**/*", () => {});
+    await Promise.all([page.waitForRequest("**/*"), page.evaluate(() => history.back())]);
+  },
   "scripts, a size, colors and another tab": async (page) => {
     await page.addInitScript(() => Object.assign(window, { mark: true }));
     await page.setViewportSize({ width: 500, height: 500 });
