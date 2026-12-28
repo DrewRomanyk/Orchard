@@ -94,8 +94,9 @@ test("the branch comes from a list, and another name can still be typed", async 
   await expect(list.getByRole("option")).toHaveText(["main", "next"]);
   await field.fill("only-there");
   await expect(field).toHaveValue("only-there");
-  // One tap is enough, although the field was open until then.
-  await page.getByText("Save the settings").click();
+  // With nothing to choose the list is closed, so that nobody loses the rest of the page behind it.
+  await expect(field).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("button", { name: "Save the settings" }).click();
   await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ base: "only-there" });
 });
 

@@ -18,11 +18,18 @@ export function Suggest({ all, value, onChange, called, className, ...props }: O
   called: string;
 }) {
   const [typed, type] = useState(false);
+  const [open, setOpen] = useState(false);
   const word = value.trim().toLowerCase();
   const fits = typed && word ? all.filter((one) => one.toLowerCase().includes(word)) : all;
+  // While the list is open, Base UI hides the rest of the page from a screen reader. So it only is with something to choose.
+  const helps = fits.length > 1 || (fits.length === 1 && fits[0] !== value);
   return (
     <Autocomplete.Root items={fits.slice(0, MOST)} mode="none" value={value} openOnInputClick
-      onOpenChange={(open, { reason }) => { if (open && reason !== "input-change") type(false); }}
+      open={open && helps}
+      onOpenChange={(next, { reason }) => {
+        if (next && reason !== "input-change") type(false);
+        setOpen(next);
+      }}
       onValueChange={(next, { reason }) => {
         // Escape closes the list. Base UI would empty the field with the next one, and here that is a setting.
         if (reason === "escape-key") return;
