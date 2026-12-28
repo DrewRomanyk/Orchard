@@ -1246,6 +1246,59 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
     shop.host.stop();
 }
 
+/// The agent hands in its work, and only then its start breaks off. The next phase, which the owner approved
+/// to start by itself, does not join an agent that may still work, also after a restart of Orchard.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_approved_next_phase_does_not_start_beside_an_agent_that_nobody_noted() {
+    let mut shop = Workshop::like(&json!({ "proves": "yes", "stuck": "fails" }), WORKS);
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let path = format!("/api/accounts/{}/budget", shop.account);
+    shop.host.tap(&path, &budget);
+    let task = shop.begin();
+    let shown = shop.host.until_checked(&task, "Implement");
+    let mut starts = json!({
+        "accountId": shop.account, "publication": 1, "newest": 1,
+        "phases": seen_phases(&shown, &["Verify"]),
+        "plan": shown["plan"]["version"], "before": { "number": 0, "holds": false },
+        "startsFrom": shop.host.starts_from(&shown),
+    });
+    shop.host.choose(&mut starts, &shop.account);
+    let path = format!("/api/tasks/{task}/start-by-itself");
+    shop.host.tap(&path, &starts);
+    fs::write(shop.place.path("looked"), "").unwrap();
+    shop.until_said(&task, NOBODY_KNOWS);
+    shop.host.accept(&task, "Implement", true);
+    for again in [false, true] {
+        if again {
+            shop.host.stop();
+            shop.host = Orchard::start(&shop.place);
+            let confirmed = |one: &Value| one["accounts"][0]["account"].is_string();
+            plugin_when(&shop.host, "confirmed", confirmed);
+        }
+        let began = Instant::now();
+        while shop.shown()["lost"].is_null() {
+            assert!(began.elapsed().as_secs() < 40, "it does not wait");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(shop.starts(), 1, "it started beside it");
+        let (path, mut verify) = start(&shop.host.task(&task), "Verify");
+        shop.host.choose(&mut verify, &shop.account);
+        let (status, why) = shop.host.refused(&path, &verify);
+        assert_eq!(status, 422, "{why}");
+        let way_out = "If its start broke off, look there for what to do about that one run.";
+        assert!(why.ends_with(way_out), "{why}");
+    }
+
+    behaves(&shop.place, &json!({ "proves": "yes" }));
+    let (path, body) = shop.looked(&shop.shown()["lost"].clone());
+    shop.host.tap(&path, &body);
+    shop.host.until_status(&task, "Verify", "result");
+    assert_eq!(shop.starts(), 2);
+    shop.host.stop();
+}
+
 #[test]
 fn the_owner_stops_it_and_sees_what_it_waits_for() {
     let asks = "write quiet.txt Half.\nsay May I ring at night?\nhang";
