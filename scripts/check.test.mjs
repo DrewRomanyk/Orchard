@@ -212,10 +212,10 @@ const rustReport = (files, more = {}) => ({ isWhole: true, files: Object.fromEnt
  * A whole check in which everything passes but one test of the page or of Rust. `tries` and `rustTries` have how the next
  * runs of it end. `changes` is what the joint change brings.
  */
-function failsOnce({ page = [[MAY, "a (tap)", "unexpected"]], rust = [], pageMore, tries = [0, 5], rustTries = [0, 5], changes = "README.md", known = { open: [], seen: [] }, flags = ["--joint"], ends = [], more = {}, earlier } = {}) {
+function failsOnce({ page = [[MAY, "a (tap)", "unexpected"]], rust = [], pageMore, tries = [0, 5], rustTries = [0, 5], changes = "README.md", known = { open: [], seen: [] }, flags = ["--joint"], ends = [], more = {}, earlier, test: its = [MAY, "a (tap)"] } = {}) {
   const all = everything(), first = head(), path = root + "-known.json", before = root + "-before.json";
   const pages = all.filter(name => /^web\/tests\/browser\/[\w-]+\.spec\.ts$/.test(name)), programs = all.filter(name => name.endsWith(".rs"));
-  const triesOf = ([code, passed, wrong = 0, given = {}]) => [code, pageReport([...Array(passed).fill([MAY, "a (tap)", "expected"]), ...Array(wrong).fill([MAY, "a (tap)", "unexpected"])], given)];
+  const triesOf = ([code, passed, wrong = 0, given = {}]) => [code, pageReport([...Array(passed).fill([...its, "expected"]), ...Array(wrong).fill([...its, "unexpected"])], given)];
   git("update-ref", "refs/remotes/origin/next", first);
   appendFileSync(join(root, changes), "\n");
   git("commit", "--quiet", "--all", "--message", "A change");
@@ -289,7 +289,9 @@ test("a joint check stays red although all tries passed, where a failure by chan
 });
 
 test("a failure that the tests do not explain stays one, whatever the tries say", () => {
-  for (const how of [{ page: [[MAY, "a (tap)", "unexpected"], [MAY, "after it", "skipped"]] }, { pageMore: { errors: [{ message: "a worker died" }] } }, { ends: [["web/scripts/check.mjs", 1]] }]) {
+  const host = ["web/tests/host/proof.spec.ts", "a proof"], ofHost = more => ({ page: [], test: host, ends: [["test:host --reporter", 1, pageReport([[...host, "unexpected"]], more)]] });
+  assert.equal(failsOnce(ofHost()).status, 0);
+  for (const how of [ofHost({ errors: [{ message: "a worker died" }] }), { page: [[MAY, "a (tap)", "unexpected"], [MAY, "after it", "skipped"]] }, { pageMore: { errors: [{ message: "a worker died" }] } }, { ends: [["web/scripts/check.mjs", 1]] }]) {
     const { status, said } = failsOnce(how);
     assert.equal(status, 1, said);
     assert.match(said, /^The verdict: FAILED: .*1 step failed without the name of a test/m);
