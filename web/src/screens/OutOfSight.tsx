@@ -20,9 +20,11 @@ export function AtNow({ task, state, about }: { task: TaskSummary; state: State;
   );
 }
 
-/** What the owner can do about it, on the card of the worker. */
+/** What the owner can do about it, on the card of the worker. Or why that has not begun yet. */
 export function Unseen({ phase, task }: { phase: Phase; task: Task }) {
-  const unseen = task.phases.find(({ id }) => id === phase.id)?.unseen;
+  const { unseen, noRoom } = task.phases.find(({ id }) => id === phase.id) ?? {};
+  // Nothing of it is made yet, so there is nothing to see either.
+  if (noRoom !== undefined) return <p><Inert text={noRoom} /></p>;
   return unseen && (
     <p>Not seen since <When at={unseen.since} />. <Inert text={unseen.why} /> That does not end it, and what it hands in counts. Stop it if this stays so.</p>
   );

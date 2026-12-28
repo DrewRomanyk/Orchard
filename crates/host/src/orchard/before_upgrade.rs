@@ -3,14 +3,20 @@
 //! The database alone is not enough. It says where each branch in Orchard's git copies stands, and
 //! Orchard takes nothing over that the database does not know. So the copies belong to it, and so
 //! do the accounts that are paid by use. Everything else stays: runs are over, and the keys and
-//! the folders of plugins have no number.
+//! the folders of plugins have no number. Of folders with unfinished work it only notes which ones the
+//! data means, because they can be large.
 
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
 
-use super::{blocking, go_back, places::Places, sentence};
+use super::{
+    blocking, go_back,
+    places::Places,
+    sentence,
+    unsaved::{FOLDERS, Folders},
+};
 use crate::{
     data::{private_folder, write_private},
     desk::Reply,
@@ -41,7 +47,7 @@ pub async fn copy(places: &Places, program: &Path) -> Reply<Option<Copy>> {
         return Ok(None);
     };
     let all = places.before_upgrades();
-    match write(&places.private(), &all, number).await {
+    match write(places, &all, number).await {
         Ok(()) => {
             println!(
                 "An older Orchard left this data, and this one has to change it. How it was before \
@@ -63,7 +69,7 @@ pub async fn copy(places: &Places, program: &Path) -> Reply<Option<Copy>> {
     }
 }
 
-async fn write(private: &Path, all: &Path, number: i64) -> Reply<()> {
+async fn write(places: &Places, all: &Path, number: i64) -> Reply<()> {
     let (new, whole) = (all.join("new"), folder(all, number));
     let (all, making) = (all.to_owned(), new.clone());
     blocking(move || {
@@ -80,9 +86,13 @@ async fn write(private: &Path, all: &Path, number: i64) -> Reply<()> {
     })
     .await??;
     let copied = async {
-        copy_whole(private, &new).await?;
-        let from = new.clone();
+        copy_whole(&places.private(), &new).await?;
+        let runs = orchard_store::runs_there(&new.join(DATABASE)).await?;
+        let (from, root) = (new.clone(), places.root().to_owned());
         blocking(move || {
+            write_private(&from.join(FOLDERS), &Folders::of(&runs, &root)?.to_text())?;
+            let parts = fs::read_to_string(from.join(PARTS))?;
+            write_private(&from.join(PARTS), &format!("{parts}{FOLDERS}\n"))?;
             // The upgrade must not reach the disk before this does.
             rustix::fs::sync();
             // An upgrade that broke off left one of the same data, or of older data.

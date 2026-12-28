@@ -1,4 +1,4 @@
-import type { AgentEdit, AgentStep, LogLine, Run } from "../api/types.ts";
+import type { AgentEdit, AgentStep, LeadMark, LogLine, Run } from "../api/types.ts";
 
 // Turns the lines of a log and the messages of a talk into the rows of a conversation. It knows no tool: the Host's
 // runner did that. Only a plugin's lines have no step, so what they are is read from their kind here.
@@ -20,6 +20,8 @@ export type Row<M extends Spoken> =
   | { kind: "said" | "problem"; key: string; text: string; at: string }
   /** `lasted` is in milliseconds, with the words in between. */
   | { kind: "work"; key: string; run: number; all: Did[]; live: boolean; lasted: number }
+  /** Something that the owner did to the Lead in between. */
+  | { kind: "mark"; key: string; mark: LeadMark }
   | { kind: "ended"; key: string };
 
 const CALL = /^orchard (\w+)(?:: ([\s\S]*))?$/;
@@ -148,10 +150,13 @@ export const isWaiting = ({ from, state }: Spoken) => from === "owner" && state 
  * The rows of a conversation, oldest first. In a run that is over, everything it did up to the next words of the owner is
  * one line, and below that its answers. Without an answer its words are what it says to people, so all of them stay in sight. A problem always
  * does. While it works, its words and problems come one by one, and what it does between them is a line each. `run` is the newest one, and `live` says that it works.
+ * A run that a mark ended stands above it with all it did, also with what came a moment later.
  */
-export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefined, live: boolean): Row<M>[] {
+export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefined, live: boolean, marks: LeadMark[] = []): Row<M>[] {
   const out: Row<M>[] = [];
-  const messages = talk.filter((one) => !isWaiting(one));
+  const messages: (M | LeadMark)[] = [...talk.filter((one) => !isWaiting(one)), ...marks];
+  // A mark stands below the messages of its moment, which were there first.
+  if (marks.length) messages.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   let next = 0;
   // Everything between two messages of the owner that belongs to one run.
   let part: { run: number | undefined; events: (Did | { kind: "answer"; message: M })[] } | undefined;
@@ -183,14 +188,21 @@ export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefin
     for (const one of did) if (aside(one) && one.kind !== "step") out.push({ kind: one.kind === "problem" ? "problem" : "said", key: one.key, text: one.text, at: one.at });
     for (const message of answers) out.push({ kind: "answer", key: `a${message.n}`, message });
   };
-  const say = (message: M) => {
-    if (message.from === "owner") {
+  const say = (message: M | LeadMark) => {
+    if ("what" in message) {
+      close();
+      out.push({ kind: "mark", key: `mark ${message.n}`, mark: message });
+    } else if (message.from === "owner") {
       close();
       out.push({ kind: "owner", key: `m${message.n}`, message });
     } else (part ??= { run: undefined, events: [] }).events.push({ kind: "answer", message });
   };
   for (const did of all) {
-    for (; next < messages.length && messages[next]!.at <= did.at; next++) say(messages[next]!);
+    for (; next < messages.length && messages[next]!.at <= did.at; next++) {
+      const one = messages[next]!;
+      if ("what" in one && one.ended !== undefined && did.run <= one.ended) break;
+      say(one);
+    }
     if (part && part.run !== undefined && part.run !== did.run) close();
     part ??= { run: did.run, events: [] };
     part.run ??= did.run;
@@ -200,7 +212,10 @@ export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefin
   close();
   const last = out.at(-1);
   if (live && last?.kind === "work" && last.run === run?.generation) last.live = true;
-  if (!live && run && (run.ending ?? "finished") !== "finished" && run.ending !== "asked") out.push({ kind: "ended", key: `ended ${run.generation}` });
+  if (!live && run && (run.ending ?? "finished") !== "finished" && run.ending !== "asked") {
+    const after = out.findLastIndex((row) => row.kind !== "mark" || !(row.mark.ended === run.generation || run.endedAt !== undefined && row.mark.at >= run.endedAt)) + 1;
+    out.splice(after, 0, { kind: "ended", key: `ended ${run.generation}` });
+  }
   return out;
 }
 

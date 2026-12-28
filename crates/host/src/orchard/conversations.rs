@@ -286,6 +286,7 @@ impl Orchard {
     pub(super) async fn forget_one(&self, one: &Kept) -> Reply<()> {
         let first = began(one);
         let (kept, folder) = (self.as_kept(one, false), self.places.work(&first));
+        self.places.only_inside(&kept.home)?;
         // Without its tool, such as after an update that moved it, this has to wait. An account that is
         // paid by use has all of it in Orchard's folder.
         let by_use = self.tools.by_use(&one.account).is_some() || !self.tools.knows(&one.account);

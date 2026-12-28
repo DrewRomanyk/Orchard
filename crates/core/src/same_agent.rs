@@ -160,7 +160,10 @@ pub fn next(last: Option<Facts<'_>>) -> Agent {
     let model = match last.chosen {
         // By itself the tool can take another one today, so the old one has to be named to it.
         (None, None) => last.had.is_none().then_some(Why::UnknownModel),
-        (then, now) => (then != now).then_some(Why::OtherModel),
+        // The page sends the full name, also of what was left to the tool or had a short name then.
+        (then, now) => {
+            (then != now && (now.is_none() || last.had != now)).then_some(Why::OtherModel)
+        }
     };
     let first = |holds: bool, why| holds.then_some(why);
     let why = first(last.begins_anew, Why::BeginsAnew)
@@ -237,6 +240,22 @@ mod tests {
             ..by_itself
         };
         assert_eq!(next(Some(named)), Agent::Same);
+    }
+
+    #[test]
+    fn a_full_name_is_no_other_model_if_the_tool_asked_for_that_one_already() {
+        for then in [None, Some("big")] {
+            let facts = |had, now| Facts {
+                chosen: (then, now),
+                had,
+                ..GOOD
+            };
+            let next = |had, now| next(Some(facts(had, now)));
+            assert_eq!(next(Some("big-2"), Some("big-2")), Agent::Same);
+            let other = Agent::New(Why::OtherModel);
+            assert_eq!(next(Some("big-2"), Some("big-3")), other);
+            assert_eq!(next(None, Some("big-2")), other, "nobody knows it");
+        }
     }
 
     #[test]

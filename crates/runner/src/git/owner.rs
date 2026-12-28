@@ -100,7 +100,7 @@ impl Repository {
     }
 
     /// `reference` is the branch that is going to be read or written.
-    fn chosen(chosen: Chosen<'_>, reference: &str) -> Result<Self> {
+    pub(super) fn chosen(chosen: Chosen<'_>, reference: &str) -> Result<Self> {
         let found = Self::of(chosen.folder)?;
         let expected = match chosen.confirmed {
             Some(path) => path == found.git,
@@ -452,7 +452,11 @@ impl Project {
     /// through links. Git takes its settings from there, so the owner's are never read: not a
     /// hook, and nothing a later git may add. Locks are the owner's too, because git makes them
     /// beside each branch.
-    fn beside<T>(&self, owner: &Repository, work: impl Fn(&Path) -> Result<T>) -> Result<T> {
+    pub(super) fn beside<T>(
+        &self,
+        owner: &Repository,
+        work: impl Fn(&Path) -> Result<T>,
+    ) -> Result<T> {
         let window = self.scratch("window");
         let made = self.window(owner, &window).and_then(|()| work(&window));
         // Removes the links, never what they lead to.

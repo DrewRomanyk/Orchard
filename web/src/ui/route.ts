@@ -222,6 +222,10 @@ export const opensElsewhere = (event: { metaKey: boolean; ctrlKey: boolean; shif
 
 /** Opens something in the panel, or puts it in the place of what is open there. */
 export const openPanel = (panel: string): void => go(withPanel(place.hash, panel), place.query.has(PANEL) ? { replace: true } : { opened: true });
+/** The same panel goes by another address, as after a tap in it. Nothing happens once it is another one, or gone. */
+export function swapPanel(from: string, to: string): void {
+  if (from !== to && place.query.get(PANEL) === from) go(href(place.path, { ...Object.fromEntries(place.query), [PANEL]: to }), { replace: true });
+}
 /** Gives the panel the place of the page, or takes it back. It is the same step, so Back closes the panel either way. */
 export function fillWithPanel(full: boolean): void {
   go(href(place.path, { ...Object.fromEntries(place.query), [FULL]: full ? 1 : undefined }), { replace: true });

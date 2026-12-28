@@ -972,10 +972,10 @@ fn a_stopped_try_ends_when_the_owner_opens_earlier_work_again() {
     orchard.stop();
 }
 
-/// Data of number 59 did not say where a try ended. The last time that its phase began anew is known, and a
+/// Data of number 63 did not say where a try ended. The last time that its phase began anew is known, and a
 /// try that was only interrupted goes on.
 #[test]
-fn a_try_of_number_59_ends_where_its_phase_began_anew() {
+fn a_try_of_number_63_ends_where_its_phase_began_anew() {
     let (world, orchard) = world();
     (world.place).script("reproduce", &hands_in("zero"));
     let hangs = "call get_brief {}\nhang\n";
@@ -994,13 +994,13 @@ fn a_try_of_number_59_ends_where_its_phase_began_anew() {
     for back in [
         "DROP TRIGGER workers_undone",
         "ALTER TABLE workers DROP COLUMN undone_after",
-        "PRAGMA user_version = 59",
+        "PRAGMA user_version = 63",
     ] {
         world.place.rows(back);
     }
     let orchard = Orchard::start(&world.place);
     let copies = world.place.data().join("private/before");
-    assert!(copies.join("data-59").exists(), "what was there is kept");
+    assert!(copies.join("data-63").exists(), "what was there is kept");
     let now = |id: &str| phase(&orchard.task(id), "Fix")["tries"]["now"].as_i64();
     assert_eq!((now(undone), now(interrupted)), (None, Some(2)));
 
@@ -1009,7 +1009,7 @@ fn a_try_of_number_59_ends_where_its_phase_began_anew() {
     assert_eq!(now(interrupted), None);
     orchard.stop();
     let back = Command::new(own(env!("CARGO_BIN_EXE_orchard")))
-        .args(["go-back", "59", "--data"])
+        .args(["go-back", "63", "--data"])
         .arg(world.place.data())
         .output()
         .unwrap();

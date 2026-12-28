@@ -1098,6 +1098,155 @@ finish
     assert_eq!(run(&orchard)["generation"], 2);
 }
 
+/// The owner opens the Lead from a task. It gets the words that they read above theirs, and no others.
+/// A refresh keeps the conversation for the owner, leaves it out for the next Lead, and starts nothing.
+#[test]
+fn the_lead_gets_what_the_page_showed_and_begins_anew_on_a_tap() {
+    let place = Place::new();
+    place.script("lead", "hang\n");
+    place.script("implement", ASKS);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let task = orchard.add_task(&project, "Quiet hours");
+    let path = format!("/api/projects/{project}/lead/messages");
+    let title = json!({ "kind": "task", "taskId": task, "says": "Task: Quiet hours" });
+    let write = |says: &str, about: Value, generation: i64, newest: i64, mark: Option<i64>| {
+        let mut body = json!({
+            "text": says, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": generation,
+            "working": false, "newest": newest, "about": about,
+        });
+        if let Some(mark) = mark {
+            body["mark"] = mark.into();
+        }
+        body
+    };
+    for (about, status) in [
+        (
+            json!({ "kind": "task", "taskId": task, "says": "Task: Loud" }),
+            409,
+        ),
+        (
+            json!({ "kind": "task", "taskId": task, "id": "x", "says": "Task: Quiet hours" }),
+            409,
+        ),
+        (
+            json!({ "kind": "result", "taskId": task, "id": "r", "says": "Result of Build: Quiet hours" }),
+            409,
+        ),
+        (
+            json!({ "kind": "task", "taskId": "t-none", "says": "Task: Quiet hours" }),
+            404,
+        ),
+    ] {
+        let refused = orchard.refused(&path, &write("Now?", about, 0, 0, None));
+        assert_eq!(refused.0, status, "{refused:?}");
+    }
+    let mut silent = write("", title.clone(), 0, 0, None);
+    silent.as_object_mut().unwrap().remove("text");
+    assert_eq!(orchard.refused(&path, &silent).0, 400);
+    let runs = || place.number("SELECT count(*) FROM runs").unwrap();
+    assert_eq!(runs(), 0, "a tap that is refused starts nothing");
+
+    let talk = orchard.tap(&path, &write("Now?", title.clone(), 0, 0, None));
+    assert_eq!(talk[0]["about"], title);
+    let lead = lead_at_work(&place);
+    let read = call(&place, &lead, "take_messages", &json!({})).unwrap();
+    assert_eq!(read["conversation"][0]["about"], title);
+    let answer = json!({ "answers": 1, "text": "Yes." });
+    call(&place, &lead, "reply_to_owner", &answer).unwrap();
+
+    let refresh = format!("/api/projects/{project}/lead/refresh");
+    let mut fresh = json!({ "generation": 1, "working": false, "newest": 2 });
+    assert_eq!(orchard.refused(&refresh, &fresh).0, 409, "it is at work");
+    fresh["working"] = true.into();
+    let talk = orchard.tap(&refresh, &fresh);
+    let line = &talk[1]["marks"][0];
+    assert_eq!(
+        (&line["what"], &line["ended"]),
+        (&json!("refreshed"), &json!(1))
+    );
+    let shown = || orchard.get("/api/projects")[0]["lead"].clone();
+    assert_eq!(shown()["status"], "stopped");
+    let began = Instant::now();
+    while shown()["isEnding"] == true {
+        assert!(began.elapsed().as_secs() < 30, "{:#}", shown());
+        sleep(Duration::from_millis(40));
+    }
+    sleep(Duration::from_millis(500));
+    assert_eq!(runs(), 1, "nothing starts before the owner writes");
+
+    let next = write("And now?", Value::Null, 1, 2, line["n"].as_i64());
+    orchard.tap(&path, &next);
+    let lead = lead_in_run(&place, 2);
+    let read = call(&place, &lead, "take_messages", &json!({})).unwrap();
+    let lines = read["conversation"].as_array().unwrap();
+    assert_eq!((lines.len(), &lines[0]["text"]), (1, &json!("And now?")));
+    assert_eq!(read["conversationLeftOut"], 2);
+    assert_eq!(orchard.get(&path).as_array().unwrap().len(), 3);
+}
+
+/// Who wrote a pull request can steer what its reviewer says. No Lead reads that, also not as what the
+/// owner asks about.
+#[test]
+fn the_lead_gets_no_words_from_the_review_of_a_stranger_with_a_message() {
+    let place = Place::new();
+    place.script("lead", "hang\n");
+    place.script("quiet-hours.implement", ASKS);
+    place.script(
+        "alarms.implement",
+        "call take_messages {}\nwrite bell.txt Ring.\n\
+         call finish_phase {\"summary\": \"It rings.\", \"gaps\": [], \"handled\": \"$ids\"}\n\
+         finish\n",
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let [asks, ends] = ["Quiet hours", "Alarms"].map(|title| orchard.add_task(&project, title));
+    for task in [&asks, &ends] {
+        orchard.start_phase(task, "Implement");
+    }
+    let question = orchard.until_status(&asks, "Implement", "asks");
+    let question = open_question(&question);
+    let result = orchard.until_status(&ends, "Implement", "result");
+    let result = phase(&result, "Implement")["result"].clone();
+    orchard.add_lead(&project);
+    until_there(
+        &place,
+        "SELECT 'free' WHERE NOT EXISTS (SELECT 1 FROM runs WHERE ended_at IS NULL OR aside_files IS NULL)",
+    );
+    orchard.stop();
+    for (task, whose) in [(&asks, "others_copy"), (&ends, "own_copy")] {
+        place.sql(&format!(
+            "INSERT INTO reviews(space,task,host,scope,name,version,base,read_at,whose,copy)
+            SELECT space,id,'github.com','tide/timer','12','c','b',0,'{whose}','sam/timer' FROM tasks
+            WHERE id='{task}'"
+        ));
+        // A review has always checks of its own.
+        place.sql(&format!(
+            "INSERT INTO task_checks(space,task,checks) SELECT space,id,'[]' FROM tasks WHERE id='{task}'"
+        ));
+    }
+    let orchard = Orchard::start(&place);
+    let path = format!("/api/projects/{project}/lead/messages");
+    let write = |about: &Value, newest: i64| {
+        json!({
+            "text": "And this?", "accountId": STAND_IN, "signedIn": STAND_IN, "newest": newest,
+            "generation": newest.min(1), "working": newest > 0, "about": about,
+        })
+    };
+    let says = format!("Question: {}", text(&question["ask"]));
+    let asked = json!({ "kind": "question", "taskId": asks, "id": question["id"], "says": says });
+    assert_eq!(orchard.refused(&path, &write(&asked, 0)).0, 409);
+    let task = json!({ "kind": "task", "taskId": asks, "says": "Task: Quiet hours" });
+    orchard.tap(&path, &write(&task, 0));
+    lead_at_work(&place);
+    let own = json!({
+        "kind": "result", "taskId": ends, "id": result["id"], "says": "Result of Implement: Alarms",
+    });
+    let talk = orchard.tap(&path, &write(&own, 1));
+    assert_eq!((&talk[0]["about"], &talk[1]["about"]), (&task, &own));
+}
+
 /// Antigravity asks its servers for tools before its model says anything. If it did not, the model
 /// would go on for minutes and could save nothing.
 #[test]

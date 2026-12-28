@@ -1,6 +1,7 @@
 [
   {
     "id": "t-aside",
+    "shortName": "ORC-1",
     "projectId": "prj-orchard",
     "title": "Keep unfinished edits when a worker stops",
     "workflow": "Build and review",
@@ -29,6 +30,7 @@
   },
   {
     "id": "t-late",
+    "shortName": "ORC-2",
     "projectId": "prj-orchard",
     "title": "Refuse late saves from a stopped worker",
     "workflow": "Build and review",
@@ -57,6 +59,7 @@
   },
   {
     "id": "t-drafts",
+    "shortName": "ORC-3",
     "projectId": "prj-orchard",
     "title": "Package skills without their drafts",
     "workflow": "Build and review",
@@ -85,6 +88,7 @@
   },
   {
     "id": "t-replay",
+    "shortName": "ORC-4",
     "projectId": "prj-orchard",
     "title": "Replay an approval after a restart",
     "workflow": "Build and review",
@@ -113,6 +117,7 @@
   },
   {
     "id": "t-logs",
+    "shortName": "ORC-5",
     "projectId": "prj-orchard",
     "title": "Keep long logs readable",
     "workflow": "Build and review",
@@ -141,6 +146,7 @@
   },
   {
     "id": "t-names",
+    "shortName": "ORC-6",
     "projectId": "prj-orchard",
     "title": "Name branches the same way everywhere",
     "workflow": "Build and review",
@@ -169,6 +175,7 @@
   },
   {
     "id": "t-pays",
+    "shortName": "ORC-7",
     "projectId": "prj-orchard",
     "title": "Show who pays before every start",
     "workflow": "Build and review",
@@ -197,6 +204,7 @@
   },
   {
     "id": "t-guide",
+    "shortName": "ORC-8",
     "projectId": "prj-orchard",
     "title": "Write the first-run guide",
     "workflow": "Build and review",
@@ -225,6 +233,7 @@
   },
   {
     "id": "t-index",
+    "shortName": "ORC-9",
     "projectId": "prj-orchard",
     "title": "List every journey in one index",
     "workflow": "Build and review",

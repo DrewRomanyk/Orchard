@@ -257,7 +257,7 @@ test("two initiatives of the same name can be told apart", async ({ page, orchar
   await orchard.open("work");
   await page.getByRole("button", { name: "Initiative: " }).click();
   const all = page.getByRole("menuitemradio");
-  await expect(all).toHaveText(["Every initiative", `${name} Orchard`, `${name} Orchard, complete`, `${name} Engineering pack`, "Without an initiative"]);
+  await expect(all).toHaveText(["Every initiative", `${name} Orchard`, `${name} Orchard Complete`, `${name} Engineering pack`, "Without an initiative"]);
   await tapRow(all.nth(3));
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(rows(page)).toHaveText(/Say when a council is worth it/);
@@ -642,13 +642,13 @@ test("the owner moves a task between initiatives, but never out of a completed o
 test("what is accepted but not merged is on its way, and never called done or open", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-late");
-  await expect(page.locator("#main header p").first()).toContainText("Result ready");
+  await expect(page.locator("#main header [data-slot=standing]")).toContainText("Result ready");
   Object.assign(mock.task("t-late"), { stage: "on_its_way" });
   const { phaseDetails } = mock.task("t-late");
   for (const phase of phaseDetails) phase.status = "done";
   phaseDetails.at(-1)!.result = { ...phaseDetails[0]!.result!, id: "res-late-r" };
   mock.changed(["t-late"], ["prj-orchard"]);
-  await expect(page.locator("#main header p").first()).toContainText("Accepted, not finished yet");
+  await expect(page.locator("#main header [data-slot=standing]")).toContainText("Accepted, not finished yet");
   await page.goto(`${orchard.url}#/initiatives/i-handoff`);
   const main = page.getByRole("main");
   const row = main.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Refuse late saves from a stopped worker" }) });
