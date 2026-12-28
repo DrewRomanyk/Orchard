@@ -33,8 +33,8 @@ function usePressed() {
       const was = pressed.current;
       pressed.current = undefined;
       const row = rowOf(event.target);
-      // A key gives a click without a place.
-      if (!event.detail || (row ? beganOn(row) : !was)) return;
+      // A key gives a click without a place. A mouse that went down on the menu's button and is let go on a row chose that row, and Base UI makes the click for it.
+      if (!event.detail || !event.isTrusted || (row ? beganOn(row) : !was)) return;
       event.preventDefault();
       event.stopPropagation();
       // Whatever went down on no row meant none of them.

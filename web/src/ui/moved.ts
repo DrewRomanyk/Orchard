@@ -52,6 +52,12 @@ let key: Press | undefined;
 /** The click of a finger comes a moment after it went up, on some phones a third of a second. After this time, in milliseconds, none does. */
 const ENDS = 1000;
 
+/** Enter clicks as it goes down, and the space bar as it goes up. That it went up, the page may never hear, for example if another window comes. */
+const clicks = (name: string, within?: number) => {
+  const press = key = keys.get(name);
+  setTimeout(() => { if (key === press) key = undefined; }, within);
+};
+
 /**
  * Follows every press on the page. A button cannot do that itself: on a touch screen the browser gives the click to
  * whatever is under the finger by its end, also to a button that came there meanwhile and saw no press at all.
@@ -61,20 +67,19 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
   addEventListener("pointerdown", ({ target, pointerId }) => { fingers.set(pointerId, last = { on: target }); }, true);
   addEventListener("pointercancel", ({ pointerId }) => { fingers.delete(pointerId); }, true);
   addEventListener("pointerup", ({ pointerId }) => {
-    const press = lifted = fingers.get(pointerId);
+    // One that went down where the page could not see it, such as in a closed frame, meant nothing here.
+    const press = lifted = fingers.get(pointerId) ?? { on: null };
     fingers.delete(pointerId);
     setTimeout(() => { if (lifted === press) lifted = undefined; }, ENDS);
   }, true);
   addEventListener("keydown", ({ target, key: name, repeat }) => {
     last = undefined;
     if (!repeat && (name === " " || name === "Enter")) keys.set(name, last = { on: target });
-    key = keys.get(name);
+    clicks(name, ENDS);
   }, true);
   addEventListener("keyup", ({ key: name }) => {
-    const press = key = keys.get(name);
+    clicks(name);
     keys.delete(name);
-    // The space bar clicks right after this.
-    setTimeout(() => { if (key === press) key = undefined; });
   }, true);
   addEventListener("click", ({ detail }) => {
     // While everything that went down is still down, none of it can click.

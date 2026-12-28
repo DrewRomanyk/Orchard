@@ -44,25 +44,20 @@ test("a tap in the menu goes to the row that was pressed, also if another one co
   await page.keyboard.press("Escape");
   await expect(doing(page)).toHaveCount(0);
   const menu = page.getByRole("menu");
-  const rows = () => menu.getByRole("menuitem").evaluateAll((all) => all.map((one) => { const { x, y, width, height } = one.getBoundingClientRect(); return { x: x + width / 2, from: y, to: y + height }; }));
-  const opens = async () => {
-    await page.getByRole("button", { name: "More about this task" }).click();
-    await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
-    return rows();
+  const works = async (now: boolean) => {
+    Object.assign(review!, now ? atWork : { status: "blocked", run: undefined });
+    orchard.mock.changed(["t-pays"], ["prj-orchard"]);
+    await expect(late).toHaveCount(now ? 1 : 0);
+    return menu.getByRole("menuitem").evaluateAll((all) => all.map((one) => { const { x, y, width, height } = one.getBoundingClientRect(); return { x: x + width / 2, from: y, to: y + height }; }));
   };
-  const working = await opens();
-  await page.keyboard.press("Escape");
-  const stopped = () => { Object.assign(review!, { status: "blocked", run: undefined }); orchard.mock.changed(["t-pays"], ["prj-orchard"]); };
-  stopped();
-  await expect(menu).toHaveCount(0);
-  const before = await opens();
-  await expect(late).toHaveCount(0);
-  const between = before.slice(1).map(({ x, from }, i) => ({ x, y: (before[i]!.to + from) / 2, gap: from - before[i]!.to })).filter(({ gap, y }) => gap > 4 && working.some((row) => row.from + 4 < y && y < row.to - 4));
-  expect(between.length, "a place between two rows gets one").toBeGreaterThan(0);
-  const lift = await presses(page, between[0]!);
-  Object.assign(review!, atWork);
-  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
-  await expect(late).toBeVisible();
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
+  const [after, before] = [await works(true), await works(false)];
+  const at = before.slice(1).map(({ x, from }, i) => ({ x, y: (before[i]!.to + from) / 2, gap: from - before[i]!.to })).find(({ gap, y }) => gap > 4 && after.some((row) => row.from + 4 < y && y < row.to - 4));
+  expect(at, "a place between two rows gets one").toBeDefined();
+  const lift = await presses(page, at!);
+  await works(true);
+  expect(await page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest("[role=menuitem]")), at!), "a row is under the finger").toBe(true);
   await lift();
   await page.waitForTimeout(300);
   await expect(menu).toBeVisible();
@@ -80,6 +75,21 @@ test("a tap in the menu goes to the row that was pressed, also if another one co
   await page.mouse.up();
   await expect(page.getByRole("menu")).toBeVisible();
   await expect(doing(page)).toHaveCount(0);
+});
+
+test("the mouse can go down on the button of a menu and be let go on a row", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "A finger taps twice.");
+  await orchard.open("tasks/t-pays");
+  await page.getByRole("button", { name: "More about this task" }).hover();
+  await page.mouse.down();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
+  // The menu takes nothing that is let go right after it opened.
+  await page.waitForTimeout(400);
+  await page.getByRole("menuitem", { name: "Add an artifact…" }).hover();
+  await page.mouse.up();
+  await expect(doing(page)).toContainText("Paste a link or a path");
 });
 
 test("the head names no agent for a phase that nobody has started", async ({ page, orchard }) => {

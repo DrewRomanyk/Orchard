@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, beforeEach, test, type TestContext } from "node:test";
+import { after, before, beforeEach, mock, test, type TestContext } from "node:test";
 import type { ViteDevServer } from "vite";
 import { pageLoader } from "./page.ts";
 
@@ -90,13 +90,21 @@ before(async () => {
 });
 before(() => { performance.now = () => time; });
 after(() => vite.close());
+/** Lets the second pass after which nothing that went up can click any more. */
+const over = () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  fires("pointerup", { pointerId: 9 });
+  mock.timers.tick(1000);
+  mock.timers.reset();
+};
 beforeEach(() => {
   Object.assign(button, { y: 100, scrolled: 0, says: "Accept", inBar: false });
   time += 10_000;
   delete button.dataset.moved;
   // Whatever the owner did in the test before is over.
   for (const pointerId of [1, 2]) fires("pointercancel", { pointerId });
-  fires("pointerup", { pointerId: 1 });
+  // Whatever went up last is over as well.
+  over();
   page.news();
   page.drawn();
 });
@@ -279,6 +287,14 @@ test("a screen reader taps without any press, whatever was pressed before", (t) 
   assert.equal(ends("key"), false);
   t.mock.timers.tick(0);
   assert.equal(clicks("key"), true, "that press is over");
+  down("key", "accept", beside, { key: "Enter" });
+  assert.equal(clicks("key"), false);
+  t.mock.timers.tick(1000);
+  assert.equal(clicks("key"), true, "nobody said that this one went up, and it cannot click any more");
+  down("key", "accept the older one");
+  t.mock.timers.tick(5000);
+  assert.equal(ends("key"), false, "the space bar clicks at its end, however long it was held");
+  t.mock.timers.tick(0);
   down("finger", "accept", {});
   up("finger");
   t.mock.timers.tick(1000);
@@ -319,6 +335,23 @@ test("a finger that rests somewhere counts by its own start, whatever else is pr
   t.mock.timers.tick(1000);
   assert.equal(clicks("finger"), false, "a finger that is still down does not click");
   assert.equal(lifts(), false);
+});
+
+test("a tap on the button counts, whatever else happens during it", (t) => {
+  still(t);
+  down("finger");
+  down("finger", "accept", {}, { pointerId: 2 });
+  fires("pointercancel", { pointerId: 2 });
+  assert.equal(ends("finger"), true, "another finger scrolled");
+  down("finger");
+  fires("keydown", { target: {}, key: "Enter" });
+  fires("click", { detail: 0 });
+  up("key", { key: "Enter" });
+  assert.equal(ends("finger"), true, "a key pressed another button");
+  t.mock.timers.tick(1000);
+  up("finger", { pointerId: 7 });
+  assert.equal(clicks("finger"), false, "but nobody saw where this one went down");
+  t.mock.timers.tick(1000);
 });
 
 test("a button that is no answer by itself takes a tap that began on it, a key and a screen reader", (t) => {
