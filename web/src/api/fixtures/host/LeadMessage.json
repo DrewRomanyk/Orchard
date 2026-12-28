@@ -27,6 +27,12 @@
       }
     ],
     "n": 2,
+    "ran": {
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      }
+    },
     "text": "What is left?"
   },
   {

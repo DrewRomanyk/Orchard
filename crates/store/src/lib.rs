@@ -123,7 +123,7 @@ pub use sendings::{
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{
-    AboutKind, MessageAbout, Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView,
+    AboutKind, MessageAbout, Ran as LeadRan, Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView,
     ThreadForLead, UpTo, WishedIn, WithThread, Word,
 };
 pub use tasks::{Approve, Began, NewPhase, NewTask, Published};

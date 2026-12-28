@@ -37,7 +37,7 @@ pub struct PluginRun {
 }
 
 /// A model that a tool or a plugin named for a run.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 pub struct Named {
     pub model: String,
     /// It worked. Otherwise it was only asked for.

@@ -128,7 +128,7 @@ function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: 
         <div className="field">
           <label htmlFor={PROJECT}>Project</label>
           <ProjectChoice id={PROJECT} projects={projects} value={adds === "project" ? undefined : project} disabled={locked} describedBy={project && !adds ? "turn-lead" : undefined} onChange={pickProject}
-            none={adds === "project" ? "New project" : projects.length ? "Choose a project" : "You have no project yet"} onNew={demo ? undefined : () => add("project")} className="border border-input text-foreground touch:min-h-touch" />
+            none={adds === "project" ? "New project" : projects.length ? "Choose a project" : "You have no project yet"} onNew={demo ? undefined : () => add("project")} className="justify-between border border-input text-foreground touch:min-h-touch" />
           {project && adds !== "project" && <p id="turn-lead" className="text-sm text-muted-foreground">{lead ? <>Its Lead is on <Inert text={accountName(accounts, lead.accountId)} />.</> : "It has no Lead yet."}{project.paused && " It is paused."}</p>}
         </div>
         {project && adds !== "project" && (

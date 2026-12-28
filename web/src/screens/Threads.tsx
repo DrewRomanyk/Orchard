@@ -5,9 +5,10 @@ import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, PutAway, SeeThread, StartThread, Thread, ThreadMessage } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
+import { Calendar } from "../components/calendar.tsx";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/dialog.tsx";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
-import { Again, Dots, Outside, Settled, Snoozed, ToTask } from "../components/icons.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
+import { Again, ChevronDown, ChevronRight, Dots, Outside, Settled, Snoozed, ToTask } from "../components/icons.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
 import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
@@ -17,11 +18,11 @@ import { Inert } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
 import { Act, Place, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href, openPanel } from "../ui/route.ts";
-import { useClock } from "../ui/settings.ts";
+import { useClock, useSettings } from "../ui/settings.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
-import { chosenTime, laterFrom, typedAs } from "../ui/snooze.ts";
+import { lastDay, laterFrom, MORNING, timeOn, TIMES } from "../ui/snooze.ts";
 import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
-import { accountName, tooLong } from "../ui/words.ts";
+import { accountName, clockOnly, tooLong } from "../ui/words.ts";
 import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { chosenAccount, notReady } from "./facts.ts";
@@ -260,35 +261,53 @@ function usePutAway({ id, status, run: { generation } }: Thread, newest: number)
   return { busy: change.busy, put };
 }
 
+/** Opens a long menu where its choice is, and not at midnight. */
+function showIt(row: HTMLElement | null) {
+  requestAnimationFrame(() => {
+    const menu = row?.closest("[role=menu]");
+    if (row && menu) menu.scrollTop += row.getBoundingClientRect().top - menu.getBoundingClientRect().top - (menu.clientHeight - row.offsetHeight) / 2;
+  });
+}
+
 /** Until when. Without a time it is back now. */
 function Until({ place, until, put }: { place: Thread["place"]; until: string | undefined; put: (until?: Date) => void }) {
   const host = useHost();
   const clock = useClock();
+  const { hours } = useSettings();
+  const timeName = (at: Date) => clockOnly(at, hours);
   // What the Host takes for now, in the time zone of this device.
   const now = () => new Date(host.time() ?? Date.now());
   const [later] = useState(() => laterFrom(now()));
-  const [typed, type] = useState(() => typedAs(later[later.length - 2]!.at));
+  const [other, choose] = useState(false);
+  const [day, setDay] = useState(later[later.length - 2]!.at);
+  const [minutes, setMinutes] = useState(MORNING * 60);
   const [tried, setTried] = useState(false);
-  const chosen = chosenTime(typed, now());
-  const wrong = tried && typeof chosen === "string" ? chosen : undefined;
+  const chosen = timeOn(day, minutes);
+  const over = chosen <= now();
   const id = useId();
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
       {place === "snoozed" && until !== undefined && <p className="px-2 pt-1 text-sm text-muted-foreground">Snoozed until <When at={until} />.</p>}
       {place !== "yours" && <Button variant="ghost" className={ONE} onClick={() => put()}>Take it back now</Button>}
       {later.map(({ name, at }) => <Button key={name} variant="ghost" className={ONE} onClick={() => put(at)}>{name}<span className="ml-auto text-sm text-muted-foreground"><span className="sr-only">, </span>{clock(at)}</span></Button>)}
-      <form noValidate className="field mt-1 border-t border-border px-2 pt-2 pb-1" onSubmit={(event) => {
-        event.preventDefault();
-        setTried(true);
-        if (typeof chosen !== "string") put(chosen);
-      }}>
-        <label htmlFor={id}>Or until</label>
-        <div className="flex flex-wrap gap-2">
-          <input id={id} type="datetime-local" value={typed} onChange={(event) => type(event.target.value)} aria-invalid={wrong !== undefined} aria-describedby={wrong && `${id}-wrong`} className="w-auto! min-w-52 flex-1" />
-          <Button type="submit" variant="outline">Snooze</Button>
+      <Button variant="ghost" className={ONE} aria-expanded={other} aria-controls={other ? id : undefined} onClick={() => choose(!other)}>Another day or time<ChevronRight className={cn("ml-auto size-4 text-muted-foreground", other && "rotate-90")} /></Button>
+      {other && (
+        <div id={id} className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border px-2 pt-2 pb-1">
+          <Calendar value={day} first={now()} last={lastDay(now())} onChange={setDay} />
+          <div className="flex items-center gap-2">
+            <DropdownMenu>
+              <DropdownMenuTrigger aria-label={`Time: ${timeName(chosen)}`} render={<Button variant="outline" className="flex-1 justify-between border-input font-normal" />}>{timeName(chosen)}<ChevronDown /></DropdownMenuTrigger>
+              <DropdownMenuContent className="max-h-60">
+                <DropdownMenuRadioGroup value={minutes} onValueChange={(next: number) => setMinutes(next)}>
+                  {TIMES.map((one) => <DropdownMenuRadioItem key={one} value={one} ref={one === minutes ? showIt : undefined}>{timeName(timeOn(day, one))}</DropdownMenuRadioItem>)}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button aria-describedby={tried && over ? `${id}-wrong` : undefined} onClick={() => { setTried(true); if (!over) put(chosen); }}>Snooze</Button>
+          </div>
+          {tried && over && <p id={`${id}-wrong`} role="alert" className="text-sm text-destructive">This time is over already.</p>}
         </div>
-        {wrong && <p id={`${id}-wrong`} role="alert" className="text-sm text-destructive">{wrong}</p>}
-      </form>
+      )}
     </div>
   );
 }

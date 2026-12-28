@@ -564,7 +564,7 @@ export class Mock {
         if (phase.status === "asks" && open) {
           add({ ...at, section: open.with === "lead" ? "waiting" : "needs_you", kind: "question", title: open.ask, detail: task.title, requestId: open.id, at: open.askedAt });
         } else if (phase.status === "result" && phase.tries?.next?.is === "later") {
-          add({ ...at, section: "working", kind: "waiting", title: name, detail: "Its checks run. If one fails, the work goes back by itself.", at: phase.result!.at });
+          add({ ...at, section: "working", kind: "waiting", title: name, detail: "Its checks run.", at: phase.result!.at });
         } else if (phase.status === "result") {
           add({ ...at, section: phase.result!.offer?.with === "lead" ? "waiting" : "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
         } else if (phase.status === "stopped") {
@@ -1929,7 +1929,7 @@ export class Mock {
     if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
     const git = this.elsewhere.get(folder);
     const branch = this.standsOn.has(folder) ? this.standsOn.get(folder) : "main";
-    return { git: git ?? `${folder}/.git`, inside: !git, ...(this.fits.get(folder) ?? { checks: [] }), ...(branch !== undefined && { branch, commit: this.commits.get(folder) ?? "a41f09c2be70a41f09c2be70a41f09c2be70a41f" }) };
+    return { git: git ?? `${folder}/.git`, inside: !git, branches: ["export/faster", "main", "next"], ...(this.fits.get(folder) ?? { checks: [] }), ...(branch !== undefined && { branch, commit: this.commits.get(folder) ?? "a41f09c2be70a41f09c2be70a41f09c2be70a41f" }) };
   }
 
   #folders(at: string): T.Folders {

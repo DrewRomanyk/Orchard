@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     fs,
     io::{self, BufRead, BufReader},
     os::unix::fs::symlink,
@@ -16,6 +17,9 @@ use crate::{
 
 /// A repository can be large, or made to never finish.
 const FETCHING: Duration = Duration::from_secs(600);
+
+/// A repository can hold more names than anybody reads.
+const MOST_LOOKED_AT: usize = 20_000;
 
 /// A branch of this very name leaves no room for Orchard's.
 const OURS: &str = "refs/heads/orchard";
@@ -97,6 +101,56 @@ impl Repository {
             branch,
             commit,
         })
+    }
+
+    /// The names of its branches in the order of the alphabet, at most `most`. Orchard's own are left out.
+    /// Like [`Repository::of`] it runs nothing and follows no link. What cannot be read is not there.
+    #[must_use]
+    pub fn branches(&self, most: usize) -> Vec<String> {
+        let mut all = BTreeSet::new();
+        if fs::symlink_metadata(self.git.join("reftable")).is_ok() {
+            return Vec::new();
+        }
+        let packed = self.git.join("packed-refs");
+        if fs::symlink_metadata(&packed).is_ok_and(|facts| facts.is_file())
+            && let Ok(file) = fs::File::open(packed)
+        {
+            // Git keeps names in any encoding, and a name that is no text cannot be chosen here.
+            let lines = BufReader::new(file).split(b'\n').map_while(io::Result::ok);
+            let names = lines.take(MOST_LOOKED_AT).filter_map(|line| {
+                let line = str::from_utf8(&line).ok()?;
+                let (commit, name) = line.split_once(" refs/heads/")?;
+                Commit::parse(commit).ok().map(|_| name.to_owned())
+            });
+            all.extend(names);
+        }
+        let mut folders = vec![(self.git.join("refs/heads"), String::new())];
+        let mut looked_at = 0;
+        while let Some((folder, before)) = folders.pop() {
+            if !fs::symlink_metadata(&folder).is_ok_and(|facts| facts.is_dir()) {
+                continue;
+            }
+            for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+                looked_at += 1;
+                if looked_at > MOST_LOOKED_AT {
+                    break;
+                }
+                let (Ok(kind), Ok(name)) = (entry.file_type(), entry.file_name().into_string())
+                else {
+                    continue;
+                };
+                let name = format!("{before}{name}");
+                if kind.is_dir() {
+                    folders.push((entry.path(), format!("{name}/")));
+                } else if kind.is_file() {
+                    all.insert(name);
+                }
+            }
+        }
+        let ours = |name: &str| name == "orchard" || name.starts_with("orchard/");
+        let all = all.into_iter();
+        let all = all.filter(|name| is_branch_name(name) && !ours(name));
+        all.take(most).collect()
     }
 
     /// `reference` is the branch that is going to be read or written.

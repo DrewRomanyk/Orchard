@@ -247,7 +247,7 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
       <fieldset className="whole" disabled={change.busy || unsure}>
       {(here ? projects.length > 1 : begun) && (
         <Field label="Project">
-          {(ids) => <ProjectChoice {...ids} projects={projects} value={here ? projects.find((one) => one.id === projectId) : undefined} onChange={move} className="border border-input text-foreground touch:min-h-touch" />}
+          {(ids) => <ProjectChoice {...ids} projects={projects} value={here ? projects.find((one) => one.id === projectId) : undefined} onChange={move} className="justify-between border border-input text-foreground touch:min-h-touch" />}
         </Field>
       )}
       <Field label="Title">
@@ -265,13 +265,15 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
         <legend>Workflow</legend>
         <Choices>
           {packs.flatMap((pack) => pack.workflows.map((flow) => (
-            <Choice key={flow.id} group="workflow" checked={chosen?.id === flow.id} onChoose={() => set({ ...draft, workflow: flow.id })} title={<Inert text={flow.name} />} below={<PhasesOfFlow flow={flow} />}>
+            <Choice key={flow.id} group="workflow" checked={chosen?.id === flow.id} onChoose={() => set({ ...draft, workflow: flow.id })} title={<Inert text={flow.name} />}>
               <span className="block"><Inert text={flow.description} /></span>
-              {chosen?.id !== flow.id && <span className="block">Phases: <Inert text={phasesInShort(flow)} /></span>}
+              <span className="block">Phases: <Inert text={phasesInShort(flow)} /></span>
               <span className="block">Pack: <Inert text={pack.name} />{pack.from !== "orchard" && ", not Orchard’s own"}</span>
             </Choice>
           )))}
         </Choices>
+        {/* Below all of them, so that none moves away under a finger when another one is chosen. */}
+        {chosen && <div className="mt-3"><PhasesOfFlow flow={chosen} /></div>}
       </fieldset>
       {(chosen || draft.design !== undefined && begun) && (
         <>

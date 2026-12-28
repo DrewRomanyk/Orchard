@@ -1921,6 +1921,26 @@ fn a_bare_repository_and_packed_branches_work() {
 }
 
 #[test]
+fn a_repository_names_its_branches_but_not_those_of_orchard_or_behind_a_link() {
+    let desk = Desk::new();
+    let owner = desk.root().join("owner");
+    git(&owner, &["branch", "packed/one"]);
+    git(&owner, &["pack-refs", "--all"]);
+    git(&owner, &["branch", "feat/loose"]);
+    git(&owner, &["branch", "orchard/task-1-build"]);
+    git(&owner, &["branch", "packed-and-gone"]);
+    git(&owner, &["pack-refs", "--all"]);
+    git(&owner, &["branch", "-D", "packed-and-gone"]);
+    git(&owner, &["branch", "next"]);
+    std::os::unix::fs::symlink("next", owner.join(".git/refs/heads/link")).unwrap();
+    fs::write(owner.join(".git/refs/heads/half.lock"), "").unwrap();
+    let found = Repository::of(&owner).unwrap();
+    let all = ["feat/loose", "main", "next", "packed/one"];
+    assert_eq!(found.branches(10), all);
+    assert_eq!(found.branches(2), all[..2]);
+}
+
+#[test]
 fn a_repository_stored_in_a_form_we_cannot_read_is_refused() {
     let desk = Desk::new();
     let made = Command::new("git")

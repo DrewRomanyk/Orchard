@@ -77,11 +77,12 @@ export function TopBar({ place, steps, searching, needs, target, onSearch, child
       </Dialog>
       {here?.above ? (
         <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-sm">
-          {steps.map((step, i) => <Fragment key={step.to}>{i > 0 && <span aria-hidden="true" className="text-muted-foreground">/</span>}<Up step={step} className={step.project && "max-w-[70%] shrink-0"} /></Fragment>)}
+          {/* Between the buttons there is room for one name, and that is the project's. */}
+          {steps.map((step, i) => <Fragment key={step.to}>{i > 0 && <span aria-hidden="true" className="text-muted-foreground @max-lg/bar:hidden">/</span>}<Up step={step} className={i > 0 ? "@max-lg/bar:hidden" : steps.length > 1 ? "@lg/bar:max-w-[70%] @lg/bar:shrink-0" : undefined} /></Fragment>)}
         </nav>
       ) : <p title={here && plain(here.name)} className="min-w-0 flex-1 px-1.5 font-semibold">{here && (here.own ? <span className="line-clamp-2 leading-tight">{here.name}</span> : <Name of={here} />)}</p>}
       {/* Beside very large text there is no room for it here, so the drawer has it. */}
-      <Demo className="max-[17rem]:hidden" />
+      <Demo className={here?.above ? "@max-lg/bar:hidden" : "max-[17rem]:hidden"} />
       <BarEndPlace />
       {/* Both are in the sidebar too. */}
       {!FILLS.test(place) && <div className="flex gap-1"><Button variant="ghost" size="icon" aria-label="Search" aria-keyshortcuts="Meta+K Control+K" onClick={onSearch}><Search /></Button><New target={target} look="ghost" /></div>}
