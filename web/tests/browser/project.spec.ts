@@ -280,6 +280,21 @@ test("Back and Forward between groups put the page where it was, also from a sec
   // A focus that comes late would scroll it away again.
   await page.waitForTimeout(200);
   expect(await moved()).toBeLessThanOrEqual(2);
+  await expect(groups(page).getByRole("link", { name: "Work" })).toBeFocused();
+  // What the link was for is done there, so it is gone. The other one to the same group is no place to go back to.
+  await link.click();
+  await expect(groups(page).getByRole("link", { name: "Connections" })).toBeFocused();
+  project(orchard).upstream = { host: "github.com", repository: "tide/timer", branch: "next" };
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(page.getByText("github.com/tide/timer").first()).toBeVisible();
+  const there = await page.evaluate(() => scrollY);
+  await page.goBack();
+  await expect(page.getByText("None here, so nothing tests")).toBeInViewport();
+  await expect(link).toHaveCount(0);
+  expect(there).toBeLessThan(50);
+  await expect.poll(moved).toBeLessThanOrEqual(20);
+  // The groups stay, and with them the focus.
+  await expect(groups(page).getByRole("link", { name: "Connections" })).toBeFocused();
 });
 
 test("a link about one setting opens its group right there", async ({ page, orchard }) => {

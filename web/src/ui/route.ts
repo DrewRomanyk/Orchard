@@ -177,8 +177,8 @@ export function returnToSpot(stayed: boolean): (() => void) | undefined {
     // Something on it can still come, and only then there is room to go that far down.
     if (document.documentElement.scrollHeight - innerHeight < spot.y - 1 && goesOn) frame = requestAnimationFrame(look);
     else stop();
-    const all = spot.link ? linksTo(spot.link) : [];
-    const row = all[spot.nth ?? 0] ?? all[0];
+    // Once it is gone, another link to the same place says nothing about where the owner was.
+    const row = spot.link && linksTo(spot.link)[spot.nth ?? 0];
     scrollTo(0, spot.y);
     if (!row) return;
     scrollBy(0, row.getBoundingClientRect().top - spot.top!);

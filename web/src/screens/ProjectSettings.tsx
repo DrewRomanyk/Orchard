@@ -9,6 +9,7 @@ import { Inert } from "../text/Text.tsx";
 import { GROUPS, toSettings, type SettingsGroup } from "../ui/groups.ts";
 import { Act, Facts, Field, More, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
+import { arrive } from "../ui/focus.ts";
 import { cameBack, href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHandsOver, useHost, useRead } from "../ui/use.ts";
@@ -87,10 +88,12 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
   const unseen = (["general", "work"] as const).filter((one) => one !== group && saves[one]);
   // Back puts the page where it was.
   useEffect(() => {
-    if (cameBack()) return;
-    if (at !== null) focusOn(at);
-    // The link that led here can have stood only in the other group.
-    else if (document.activeElement === document.body) focusOn("group");
+    if (at !== null && !cameBack()) focusOn(at);
+    // What had the focus can have stood only in the other group.
+    else if (document.activeElement === document.body) {
+      if (cameBack()) arrive(document.getElementById("group"));
+      else focusOn("group");
+    }
   }, [at, group]);
   return (
     <div className="grow bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
