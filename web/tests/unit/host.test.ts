@@ -800,6 +800,15 @@ test("begun answers of this tab go when another tab signs out", async () => {
   assert.equal(kept.all.size, 0);
 });
 
+test("they also go if this tab does not know yet who is signed in", async () => {
+  const kept = words();
+  kept.write({ owner: "Drew", demo: false }, "answer q-1", { about: "x", text: "Private." });
+  const tabs: Pick<BroadcastChannel, "postMessage" | "onmessage"> = { postMessage: () => {}, onmessage: null };
+  new Host({ fetch: () => new Promise(() => {}), answers: kept, tabs });
+  tabs.onmessage!.call(tabs as BroadcastChannel, new MessageEvent("message", { data: "ended" }));
+  assert.equal(kept.all.size, 0);
+});
+
 test("a browser that keeps no answers asks before the page is left", async () => {
   const { host } = await open({ answers: { ...words(), write: () => false } });
   host.setDraft("answer q-1", { about: "x", text: "At ten." });

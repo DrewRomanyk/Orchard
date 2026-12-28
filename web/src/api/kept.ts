@@ -10,7 +10,7 @@ export interface Kept {
   write(whose: Whose, key: string, value: unknown): boolean;
   /** Leaves what another window wrote since. */
   drop(whose: Whose, key: string, was: unknown): void;
-  clear(whose: Whose): void;
+  clear(whose: Pick<Whose, "demo">): void;
 }
 
 /** A demo can run where the real one ran before, and its words are nobody's. */
@@ -25,7 +25,7 @@ export const WISH_IN = `${NEW_TASK} in`;
 export const ANSWER = "answer ";
 
 /** The number goes up if what stands there means something else, because another version of the page wrote what is there. */
-const place = ({ demo }: Whose) => `orchard.${demo ? "demo-" : ""}words.1 `;
+const place = ({ demo }: Pick<Whose, "demo">) => `orchard.${demo ? "demo-" : ""}words.1 `;
 
 /** Of a real browser, or one for a test. */
 export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">): Kept {
@@ -37,7 +37,7 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
     }
   };
   const text = ({ owner }: Whose, value: unknown) => JSON.stringify({ owner, value });
-  const names = (whose: Whose) => quietly((all) => Array.from({ length: all.length }, (_, i) => all.key(i) ?? "").filter((name) => name.startsWith(place(whose)))) ?? [];
+  const names = (whose: Pick<Whose, "demo">) => quietly((all) => Array.from({ length: all.length }, (_, i) => all.key(i) ?? "").filter((name) => name.startsWith(place(whose)))) ?? [];
   const remove = (name: string) => void quietly((all) => all.removeItem(name));
   return {
     read: (whose) => new Map(names(whose).flatMap((name): [string, unknown][] => {

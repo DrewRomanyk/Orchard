@@ -187,6 +187,8 @@ export class Host {
       this.#tabs.onmessage = ({ data }) => {
         const { kind } = this.#status.phase;
         if (data === "ended") {
+          // It can come before this page knows whose answers its tab holds.
+          for (const demo of [false, true]) this.#answers.clear({ demo });
           this.#forgetDrafts();
           if (kind === "signed_in") this.#end("elsewhere");
         }
@@ -256,7 +258,7 @@ export class Host {
     return this.#drafts.size > 0;
   }
 
-  /** Whether anything would be lost with this page. */
+  /** Whether loading the page again would lose anything. Closing the tab also takes the begun answers, and a browser does not say which of the two comes. */
   hasDrafts(): boolean {
     return this.#drafts.size > this.#lasting.size;
   }
@@ -834,7 +836,6 @@ export class Host {
   #forgetDrafts(): void {
     this.#drafts.clear();
     this.#lasting.clear();
-    // Another tab that signs out cannot reach these.
     if (this.#whose) this.#answers.clear(this.#whose);
   }
 
