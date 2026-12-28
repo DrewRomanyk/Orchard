@@ -198,7 +198,7 @@ export function go(to: string, { replace = false, opened, over, closes = false }
   returned = false;
   if (beside !== null && !closes && !next.query.has(PANEL) && next.path.join("/") === place.path.join("/")) to = withPanel(to, beside);
   if (replace) {
-    entry = { ...entry, ...(opened === undefined ? {} : { opened }) };
+    entry = { ...entry, ...(opened === undefined ? {} : { opened }), ...(over === undefined ? {} : { over }) };
     history.replaceState(entry, "", to);
   } else {
     leave();
@@ -232,7 +232,7 @@ export const opensElsewhere = (event: { metaKey: boolean; ctrlKey: boolean; shif
 export function openPanel(panel: string, over = false): void {
   from = { panel, tapped: document.activeElement };
   const other = place.query.has(PANEL);
-  go(withPanel(place.hash, panel), other && !over ? { replace: true } : { opened: true, over: other });
+  go(withPanel(place.hash, panel), other && !over ? { replace: true, over: false } : { opened: true, over: other });
 }
 let from: { panel: string; tapped: Element | null } | undefined;
 /** What had the focus when a tap opened this panel. What the panel draws at once can have taken it by the time that the page hears of it. */

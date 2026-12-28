@@ -109,7 +109,7 @@
   :root { --side: 0px; --bar: 3.25rem; --over: var(--bar); --panel: clamp(22rem, var(--panel-chosen, 28rem), min(60vw, 100vw - var(--side) - 25rem)); }
   @media (min-width: 40rem) { :root { --side: 14.125rem; } }
   @media (min-width: 67.5rem) { :root { --side: 16.75rem; } }
-  @media (min-width: 40rem) { :root:is([data-sidebar="folded"], [data-spread]) { --side: 3.25rem; } }
+  @media (min-width: 40rem) { :root:is([data-spread="folded"], [data-sidebar="folded"]:not([data-spread])) { --side: 3.25rem; } }
 
   /* The states for whoever sees red and green alike: done or added is blue, working violet, failed or removed a deep
      red. What needs the owner stays amber, which is the orange. A test compares every pair for three kinds of

@@ -65,22 +65,23 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   useCommandKey("k", search);
   useNewTaskKey(target, place);
   const room = useRoomForPanel();
-  const usual = !useWide("(min-width: 90rem)");
-  // It folds for the page only as long as the panel is there. That is no choice of the owner, so it is not kept, and they can still unfold it.
+  const { sidebar, text } = useSettings();
+  // The browser measures the window without the larger text, which needs more of it.
+  const usual = !useWide(text === "large" ? "(min-width: 101.25rem)" : "(min-width: 90rem)");
+  // It folds for the page only as long as the panel is there. The owner can unfold it meanwhile. What they chose for all pages stays as it is.
   const spreads = room && usual && panel?.spreads === true;
   const [anyway, setAnyway] = useState(false);
   useEffect(() => { if (!spreads) setAnyway(false); }, [spreads]);
-  const chosen = useSettings().sidebar === "folded";
-  const folded = chosen || spreads && !anyway;
+  const folded = spreads ? !anyway : sidebar === "folded";
   useLayoutEffect(() => {
-    document.documentElement.toggleAttribute("data-spread", folded && !chosen);
-    return () => document.documentElement.removeAttribute("data-spread");
-  }, [folded, chosen]);
+    if (spreads) document.documentElement.dataset.spread = folded ? "folded" : "open";
+    return () => { delete document.documentElement.dataset.spread; };
+  }, [spreads, folded]);
   const fold = useCallback(() => {
     // What had the focus in there goes with it.
     const inside = document.activeElement?.closest("[data-frame]");
-    if (folded || !spreads) choose({ sidebar: folded ? undefined : "folded" });
     if (spreads) setAnyway(folded);
+    else choose({ sidebar: folded ? undefined : "folded" });
     if (inside) focusOn("fold");
   }, [folded, spreads]);
   useCommandKey("b", fold, wide);

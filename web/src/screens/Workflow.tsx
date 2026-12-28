@@ -15,7 +15,7 @@ import { phasesOfFlow } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
 import { closePanel, href, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { useRead, useReads } from "../ui/use.ts";
-import { count, NEW_AGENT, suggestionWords } from "../ui/words.ts";
+import { count, NEW_AGENT, quoted, suggestionWords } from "../ui/words.ts";
 import { acceptWords, isForLead, stateOf } from "./acceptDraft.ts";
 import { Folder, Off, SkillText, Source, wordsOf } from "./Packs.tsx";
 import { MOST } from "./Tries.tsx";
@@ -41,7 +41,7 @@ function known(id: string, packs: Pack[], bundles: Bundles): Known | undefined {
 const usePacks = () => together({ packs: useRead(paths.read.packs), bundles: useRead(paths.read.bundles) });
 
 /** Without a frame a stranger's name for something stands in quotes, or it could pass for a sentence of Orchard's. */
-const named = (words: string | undefined, name: string) => (words === undefined ? name : `“${name}”`);
+const named = (words: string | undefined, name: string) => (words === undefined ? name : quoted(name));
 
 /** What a stranger wrote stands in a frame that names them. */
 const Framed = ({ by, children }: { by: string | undefined; children: ReactNode }) =>
@@ -77,7 +77,7 @@ function FlowDetail({ flow, pack, bundles, words }: Known & { bundles: Bundles }
         <p className="max-w-(--col-reading)"><Inert text={flow.description} /></p>
       </Framed>
       <Lanes {...{ flow, pack, words, who }} />
-      <WhoAcceptsIt flow={flow} who={who} />
+      <WhoAcceptsIt {...{ flow, words, who }} />
       <HowToChange pack={pack} />
     </div>
   );
@@ -364,7 +364,7 @@ function useWhoAccepts(flow: Workflow): Who {
 const whoseYes = ({ byLead }: Who, step: string) => (!byLead ? "a yes" : byLead.has(step) ? "you or a Lead" : "you");
 
 /** The only thing about a workflow that one can change so far. It is a choice for each project. */
-function WhoAcceptsIt({ flow, who: { projects, all } }: { flow: Workflow; who: Who }) {
+function WhoAcceptsIt({ flow, words, who: { projects, all } }: Omit<Shown, "pack">) {
   const room = useRoomForPanel();
   return (
     <Section name="Who accepts results">
@@ -376,7 +376,7 @@ function WhoAcceptsIt({ flow, who: { projects, all } }: { flow: Workflow; who: W
                 <li key={project.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3">
                   <div className="grid min-w-0 flex-1 basis-60 gap-0.5">
                     <p className="font-semibold"><ProjectName of={project} /></p>
-                    <Wait of={all[i] ?? {}} what="who accepts">{(accepts) => <p className={QUIET}><InProject {...{ project, accepts, flow }} /></p>}</Wait>
+                    <Wait of={all[i] ?? {}} what="who accepts">{(accepts) => <p className={QUIET}><InProject {...{ project, accepts, flow, words }} /></p>}</Wait>
                   </div>
                   {project.lead
                     ? <PanelLink panel={acceptsPanel(project.id, flow.id)} over={!room} aria-label={`Change who accepts results in ${plain(project.name)}`} className={LINK}>Change</PanelLink>
@@ -391,13 +391,13 @@ function WhoAcceptsIt({ flow, who: { projects, all } }: { flow: Workflow; who: W
   );
 }
 
-function InProject({ project, accepts, flow }: { project: Project; accepts: WhoAccepts; flow: Workflow }) {
+function InProject({ project, accepts, flow, words }: Omit<Known, "pack"> & { project: Project; accepts: WhoAccepts }) {
   const setting = accepts.settings.find(({ workflow }) => workflow === flow.id);
   const state = stateOf(setting, project.lead);
   if (!project.lead) return "You accept every result, because it has no Lead.";
   if (state === "changed") return "The workflow has changed since you chose, so you accept every result of new tasks. Look at it and choose again.";
   if (state !== "counts") return acceptWords([]);
-  return <><Inert text={acceptWords(setting!.phases)} />{accepts.onlyByTap && " But its Lead does not start by itself now, so every result comes to you."}</>;
+  return <><Inert text={acceptWords(setting!.phases.map((one) => ({ ...one, phase: named(words, one.phase) })))} />{accepts.onlyByTap && " But its Lead does not start by itself now, so every result comes to you."}</>;
 }
 
 function HowToChange({ pack }: { pack: Pack }) {

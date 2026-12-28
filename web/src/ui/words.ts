@@ -104,6 +104,9 @@ export const checkWord: Record<Check["state"], string> = {
 };
 
 /** Whose words a pack is made of. */
+/** In quotes that nothing in it can end, or its rest would stand there as Orchard's own words. */
+export const quoted = (text: string): string => `“${text.replace(/["“”„‟«»＂]/g, "'")}”`;
+
 export const packFrom: Record<Pack["from"], string> = {
   orchard: "Comes with Orchard",
   bundle: "From the bundle",

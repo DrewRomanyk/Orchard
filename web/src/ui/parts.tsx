@@ -15,7 +15,7 @@ import { useMoved } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
 import { VoiceContext, useHost, useSent, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
-import { exactly, list, shortly } from "./words.ts";
+import { exactly, list, quoted, shortly } from "./words.ts";
 import { cn } from "cn";
 
 /** `first` is the answer that somebody suggests. */
@@ -240,7 +240,7 @@ export function OldWords({ words, set }: { words: Words; set: (next: Partial<Wor
 
 /** Someone else's words inside one of Orchard's sentences. */
 export function Quote({ text }: { text: string }) {
-  return <span className="oneline">“<Inert text={text} />”</span>;
+  return <span className="oneline"><Inert text={quoted(text)} /></span>;
 }
 
 export function When({ at }: { at: string }) {

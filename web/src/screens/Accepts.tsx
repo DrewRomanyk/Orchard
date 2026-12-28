@@ -57,7 +57,7 @@ function Accepts({ project, accepts, packs, accounts, open }: Facts & { packs: P
         {accepts.onlyByTap && lead && <NoneByItself why={accepts.onlyByTap} project={project.id} account={accountName(accounts, lead.accountId)} />}
         {!lead && <p className="note"><b>This project has no Lead, so you accept every result.</b> <a className={LINK} href={toSettings(project.id, "lead")}>Choose a Lead</a> first.</p>}
         <p>
-          You accept the result of every phase, unless you let the Lead of this project do it. The Lead first reads the change and what the checks said.
+          You accept the result of every step, unless you let the Lead of this project do it. The Lead first reads the change and what the checks said.
           Its yes lets the task go on as yours would. When there is a reason for doubt, the result comes to you.
         </p>
         {lead && !accepts.onlyByTap && <p className={QUIET}>The Lead works on <Inert text={accountName(accounts, lead.accountId)} />. <a className={LINK} href={toSettings(project.id, "lead")}>Change the Lead</a></p>}
@@ -366,7 +366,7 @@ function Always() {
       <h3 className="font-semibold">Never the Lead’s</h3>
       <ul className="grid list-disc gap-1 pl-5">
         <li>Every design. No task begins without your yes to it.</li>
-        <li>Going on without a phase, and reopening a result.</li>
+        <li>Going on without a step, and reopening a result.</li>
         <li>Sending a pull request, merging and releasing. An accepted result is a branch here and nothing more.</li>
         <li>This page. No agent can change what it may accept.</li>
       </ul>
@@ -376,12 +376,12 @@ function Always() {
         <li>A check failed or still runs.</li>
         <li>A review of it found something, or the worker names a gap.</li>
         <li>You made the independent review a condition, and it gave no clear word.</li>
-        <li>The Lead answered a question of this phase itself. It would accept its own reading.</li>
+        <li>The Lead answered a question of this step itself. It would accept its own reading.</li>
         <li>The design says something under Money, Permissions, Personal data or Release.</li>
         <li>A heading of the design cannot be read for certain: it holds a hidden character, a letter that is not a plain one, such as an umlaut, or marks that hide one of these words.</li>
         <li>The change touches a file that a check names in its command, or one that agents follow, such as AGENTS.md.</li>
         <li>The Lead cannot read all of the change, because it is too long or not a text. Or Orchard cannot tell what changed.</li>
-        <li>You let its phase start by itself. So a phase has either a start by itself or a yes of the Lead, not both.</li>
+        <li>You let the step start by itself. So a step has either a start by itself or a yes of the Lead, not both.</li>
         <li>The project is paused.</li>
         <li>The Lead is unsure, cannot run, or did not decide within 15 minutes.</li>
       </ul>

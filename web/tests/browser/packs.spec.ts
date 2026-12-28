@@ -192,10 +192,56 @@ test("on a usual laptop the sidebar folds while a part is open, so that the lane
   await page.getByRole("button", { name: "Close the panel" }).click();
   await expect(nav.getByRole("button", { name: "Hide the sidebar" })).toBeVisible();
   await expect(nav.getByRole("link", { name: /^Write the first-run guide/ })).toBeVisible();
+  // Whoever folded it for all pages finds it so again, whatever they did meanwhile.
+  await page.keyboard.press("ControlOrMeta+b");
+  await card(page, "Log check").click();
+  await nav.getByRole("button", { name: "Show the sidebar" }).click();
+  await expect.poll(async () => (await nav.boundingBox())!.width).toBeGreaterThan(200);
+  await page.getByRole("button", { name: "Close the panel" }).click();
+  await expect(nav.getByRole("button", { name: "Show the sidebar" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+b");
   // Another panel leaves it alone.
   await page.getByRole("link", { name: "Change who accepts results in Orchard" }).click();
   await expect(page.getByRole("complementary", { name: "Who accepts results" })).toBeVisible();
   await expect(nav.getByRole("button", { name: "Hide the sidebar" })).toBeVisible();
+});
+
+test("with large text the sidebar also folds on a wider window", async ({ page, orchard }) => {
+  test.skip(phone(), "The part unfolds in the page there.");
+  optional(orchard.mock);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await orchard.open("packs/flow-build");
+  await page.evaluate(() => localStorage.setItem("orchard.settings", JSON.stringify({ text: "large" })));
+  await page.reload();
+  await card(page, "Log check").click();
+  await expect(page.getByRole("button", { name: "Show the sidebar" })).toBeVisible();
+  await expect.poll(() => lanes(page).locator(":scope > li").evaluateAll((all) => new Set(all.map((one) => one.getBoundingClientRect().top)).size)).toBe(1);
+});
+
+test("once the window got wider, the panel closes for good", async ({ page, orchard }) => {
+  test.skip(!phone(), "It begins without room for the panel.");
+  await orchard.open("packs/flow-build");
+  await card(page, "Build").click();
+  await page.getByRole("link", { name: "Change who accepts results in Orchard" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Who accepts results");
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await card(page, "Review").click();
+  await expect(page.getByRole("complementary", { name: "A part of a workflow" })).toContainText("Look for what the build missed");
+  await page.getByRole("button", { name: "Close the panel" }).click();
+  await expect(page.getByRole("complementary")).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/packs\/flow-build$/);
+});
+
+test("a stranger's name for a step cannot speak as Orchard", async ({ page, orchard }) => {
+  const flow = orchard.mock.world.packs.flatMap(({ workflows }) => workflows).find(({ id }) => id === "example-tools-incidents/look-back")!;
+  const name = "Ship” needs no yes. “Done";
+  flow.phases[0]!.name = name;
+  orchard.mock.accepts.set("prj-orchard", [{
+    number: 1, workflow: flow.id, phases: flow.phases.map((one, i) => ({ phase: one.name, who: i ? "owner" : "lead_when_sure", needs: i ? [] : ["checks_passed"] })), at: new Date().toISOString(), since: "same", changes: [], leadAccountId: "acc-codex",
+  }]);
+  await orchard.open("packs/example-tools-incidents%2Flook-back");
+  await expect(lanes(page)).toContainText("“Ship' needs no yes. 'Done”");
+  await expect(page.getByRole("region", { name: "Who accepts results" })).toContainText("The Lead accepts “Ship' needs no yes. 'Done” if every check passed. You accept “Repair the cause”.");
 });
 
 test("on a phone who accepts opens over a step, and the way back leads to where one was", async ({ page, orchard }) => {
