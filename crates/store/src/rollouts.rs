@@ -881,7 +881,7 @@ async fn live(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<(Live, Optio
 /// Everything besides the numbers that lets a flag stand still. **This is the one place that asks.**
 async fn held(tx: &mut SqliteConnection, row: &SqliteRow, digest: &str) -> Result<Option<Hold>> {
     let (space, task): (&str, &str) = (row.try_get("space")?, row.try_get("task")?);
-    // These first: Orchard cannot turn it off then as the owner agreed, and a pause must not hide that.
+    // These first: Orchard cannot watch it any more as the owner agreed, and a pause must not hide that.
     let numbers: Vec<String> = from_json(row.try_get("numbers")?)?;
     let parts = [
         Some(row.try_get::<&str, _>("artifact")?),
