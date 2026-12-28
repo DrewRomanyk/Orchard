@@ -144,6 +144,7 @@ async function make(name, ...numbers) {
     console.log(`#${number}  ${short(headRefOid)}  ${title}`);
   }
   for (const other of alongWith(commit, pulls.map(one => one.number), all)) console.log(`They bring this along: ${other}`);
+  keepEarlier(commit, present);
 
   mkdirSync(home, { recursive: true });
   git("worktree", "add", "--quiet", "--detach", folder, commit);
@@ -202,6 +203,24 @@ function locked(folder, log, command, lane) {
   });
 }
 
+/** The pull requests that somebody joined into this commit. */
+const joinedIn = commit => [...git("log", "--first-parent", "--reverse", "--format=%s", `origin/next..${commit}`).matchAll(/^Join #(\d+): (.+)$/gm)];
+
+/**
+ * A new name for the same pull requests must not forget what failed by chance under the old one. So those tests get their
+ * issues now, and then no check lets them do it again.
+ */
+function keepEarlier(commit, present) {
+  const parts = new Set(joinedIn(commit).map(([, number]) => number));
+  const pulls = JSON.parse(gh("pr", "list", "--state", "all", "--base", "next", "--limit", "200", "--json", "state,headRefName,headRefOid"));
+  const heads = new Set([...Object.entries(present), ...pulls.filter(one => one.state !== "MERGED").map(one => [one.headRefName, one.headRefOid])].filter(([name]) => name.startsWith("train/")).map(([, head]) => head));
+  if (heads.size === 0) return;
+  fetch(...heads);
+  const failures = [...heads].filter(head => joinedIn(head).some(([, number]) => parts.has(number)))
+    .flatMap(head => Object.values(COMPUTERS).flatMap(one => byChance(failedIn(lastResult(head, one)))));
+  if (failures.length > 0) for (const { key, url } of putDown(gh, readIssues(gh), failures)) console.log(`Failed by chance in an earlier joint change of these: ${key}: ${url}`);
+}
+
 /** GitHub takes 65536 letters. If a whole page of tests fails, only the names of the files stay. */
 const fitting = (result) => JSON.stringify(result).length < 30_000 ? result
   : { ...result, failed: Object.fromEntries(Object.keys(result.failed).map(name => [name, []])), again: result.again?.map(one => ({ ...one, said: one.first })) };
@@ -243,8 +262,8 @@ function isBefore(one, other) {
   }
 }
 
-/** The result of this computer on the nearest commit of the branch, which can be this one. */
-function lastResult(commit) {
+/** The result of a computer on the nearest commit of the branch, which can be this one. */
+function lastResult(commit, computer) {
   for (const at of git("rev-list", "--first-parent", `origin/next..${commit}`).split("\n").filter(Boolean)) {
     const { result } = resultOn(at, computer);
     if (!result) continue;
@@ -284,7 +303,7 @@ async function check(name, ...flags) {
   // Of this run alone, because another check of the same commit can begin while this one still reads its own.
   const log = join(logs, `${name}-${short(commit)}-${process.pid}.log`), written = `${log}.json`, before = `${log}.before.json`, known = `${log}.known.json`, end = `${log}.end`;
   console.log(`${branch} is at ${short(commit)}. The log: ${log}`);
-  const latest = lastResult(commit), earlier = flags.includes("--whole") ? undefined : latest;
+  const latest = lastResult(commit, computer), earlier = flags.includes("--whole") ? undefined : latest;
   /** All that failed in the checks of this joint change before. A test may do that by chance once, however often somebody checks. */
   const seen = failedIn(latest).map(one => ({ ...one, said: one.first })).slice(-50);
   let late;
@@ -379,7 +398,7 @@ function open(name, ...more) {
   const branch = branchOf(name);
   const commit = branches()[branch] ?? refuse(`There is no ${branch} at GitHub.`);
   fetch(commit);
-  const parts = [...git("log", "--first-parent", "--reverse", "--format=%s", `origin/next..${commit}`).matchAll(/^Join #(\d+): (.+)$/gm)];
+  const parts = joinedIn(commit);
   if (parts.length === 0) refuse(`${branch} has no pull requests that next does not have.`);
   const contains = [
     ...parts.map(([, number, title]) => `#${number}: ${title}`),
@@ -414,7 +433,7 @@ function merge(number) {
   if (baseRefName !== "next" || !headRefName.startsWith("train/")) refuse(`#${number} goes from ${headRefName} into ${baseRefName}. This only merges train/… into next.`);
   if (branches()[headRefName] !== headRefOid) refuse(`${headRefName} has moved on from ${short(headRefOid)}.`);
   fetch(headRefOid);
-  const failures = [];
+  const failures = [], once = new Map();
   for (const computer of Object.values(COMPUTERS)) {
     const { name, runs } = computer;
     const { status, result } = resultOn(headRefOid, computer);
@@ -425,6 +444,10 @@ function merge(number) {
     console.log(`${name}, ${runs}: ${status.description}`);
     for (const [at, names] of Object.entries(result.passed)) if (at !== headRefOid) console.log(`  Passed at ${short(at)}, and nothing since can reach it: ${inShort(names)}`);
     failures.push(...failedIn(result));
+    for (const key of new Set(byChance(result.again ?? []).map(keyOf))) {
+      if (once.has(key)) refuse(`${key} failed once on ${once.get(key)} and once on ${name}, so not once. It has to be repaired first.`);
+      once.set(key, name);
+    }
   }
   const since = git("rev-list", "--count", "--no-merges", `${headRefOid}..origin/next`);
   if (since !== "0") console.log(`next got ${since} commits meanwhile, which nobody tested together with this.`);

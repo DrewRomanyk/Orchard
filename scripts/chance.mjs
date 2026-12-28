@@ -4,7 +4,6 @@
 // failure is real. If all pass, a joint check may still pass, but only if nothing below holds the failure.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { nameOfPage } from "./repeat.mjs";
 import { modulesOf } from "./rust-files.mjs";
 
 /** At least so many times. More where the tests have more processors, because the load comes from the copies. */
@@ -20,31 +19,30 @@ export const LIMITS = { one: 600, all: 1200 };
  * The only tests whose failure may count as chance. EVERY OTHER ONE IS A SAFETY TEST, also a new one that nobody has
  * looked at: the closed room, the closed frame, gateways, rights, starting, saved data and going back.
  *
- * All tests of Rust are, because each program of them has one about rights, a start or saved data. Here are tests of the
- * page: what it shows, and the way through it. That a page asks for something never decides whether the Host does it, and
- * the Host's own tests are in Rust. Who adds a file says in chance.test.mjs too that it holds no such rule.
+ * In each of these files every test is about how the page looks, where its focus is or how one finds something. None is
+ * about what a tap decides, starts, sends or deletes, about signing in, or about a stranger's text. Tests against the
+ * real Host and all of Rust are not here. Who adds a file says in chance.test.mjs too that it holds no such rule, and
+ * whoever adds a test with such a rule puts it into another file.
  */
-export const MAY_BE_CHANCE = [
-  ...["accounts", "archive", "ask", "asked-for", "asks", "components", "conversation", "decisions", "drafts", "focus", "frame",
-    "hand-over", "home", "identity", "journey", "large", "lead-panel", "lead-settings-refresh", "left-out", "model-picker",
-    "new-task", "next", "notices", "packs", "project", "proof", "proposal", "question-lead-refresh", "reads", "requests",
-    "review", "routes", "search", "settings", "settle", "sidebar", "sign", "task", "template", "threads", "told", "try",
-    "unseen", "waits", "work"].map(name => `web/tests/browser/${name}.spec.ts`),
-  ...["ask", "conversation", "demo", "home", "main-path", "proof", "thread", "tries"].map(name => `web/tests/host/${name}.spec.ts`),
-];
+export const MAY_BE_CHANCE = ["components", "focus", "frame", "large", "model-picker", "new-task", "reads", "search", "settings",
+  "settle", "sidebar", "sign", "unseen"].map(name => `web/tests/browser/${name}.spec.ts`);
 
 /** The name of a test, on whatever screen it ran. Its issue is found by this. */
 export const keyOf = ({ file, name }) => `${file} › ${name}`;
 
-/** The files of web/tests and web/mock that a page test is made of. */
+const TESTS = /^web\/(tests|mock)\//;
+/** Of a part of the page or of its test, so that ui/notices.ts, Notices.tsx and notice.spec.ts have the same. */
+const nameOf = file => file.split("/").at(-1).split(".")[0].replaceAll(/\W/g, "").toLowerCase().replace(/s$/, "");
+/** The files that a page test is made of: those of web/tests and web/mock, and what these use of the page itself. */
 function partsOf(root, spec) {
   const parts = new Set([spec]);
   // A set also visits what is added on the way.
   for (const file of parts) {
     if (!existsSync(join(root, file))) continue;
-    for (const [, from] of readFileSync(join(root, file), "utf8").matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["'](\.[^"']+)["']/g)) {
+    if (!TESTS.test(file)) continue;
+    for (const [, isType, from] of readFileSync(join(root, file), "utf8").matchAll(/\b(?:import|export)(\s+type\b)?(?:[^"';]*?\bfrom)?\s*\(?\s*["'](\.[^"']+)["']/g)) {
       const part = relative(root, join(root, dirname(file), from));
-      if (/^web\/(tests|mock)\//.test(part)) parts.add(part);
+      if (TESTS.test(part) || !isType) parts.add(part);
     }
   }
   return parts;
@@ -61,11 +59,11 @@ export function touches(root, files, isUnknown, { file }) {
   if (other) return `${other} changed, which can reach every test`;
   const parts = file.endsWith(".rs") ? new Set(modulesOf(root, join(root, file)).keys()) : partsOf(root, file);
   if (files.includes(file)) return "it is new or changed here";
-  const near = files.find(one => parts.has(one) || nameOfPage(one) === file.split("/").at(-1)
+  const near = files.find(one => parts.has(one) || file.startsWith("web/") && /^web\/(src|components)\/.*\.tsx?$/.test(one) && nameOf(one) === nameOf(file)
     // One that is gone is part of nothing any more, and one that is data stands in no import.
     || file.startsWith("journeys/") && one.startsWith("journeys/") && !(one.endsWith(".rs") && existsSync(join(root, one)))
-    || file.startsWith("web/") && /^web\/(tests|mock)\//.test(one) && !(one.endsWith(".ts") && existsSync(join(root, one)))
-    || file.startsWith("web/") && one.startsWith("kinds/") // The page's mock reads them.
+    || file.startsWith("web/") && TESTS.test(one) && !(one.endsWith(".ts") && existsSync(join(root, one)))
+    || file.startsWith("web/") && /^(kinds|crates\/host\/src\/panel)\//.test(one) // The page's mock reads them.
     || file.startsWith("web/tests/host/") && /^crates\/host\/(demo|examples)\//.test(one));
   return near && `${near} changed, which belongs to it`;
 }
@@ -85,14 +83,16 @@ export function heldBy(failure, { isJoint, near, known }) {
   if (known.seen.includes(key)) return "it failed by chance before, in this joint change";
 }
 
-const isGood = ({ tries }) => tries !== undefined && tries.passed === tries.of && tries.of >= TRIES;
+/** Whether it failed more than once in one check, as on both screens. That is not once. */
+const isTwice = (failures, one) => failures.filter(other => keyOf(other) === keyOf(one)).length > 1;
+const isGood = ({ tries }) => tries !== undefined && tries.passed === tries.of && tries.of >= TRIES && !tries.isFileWrong;
 /**
  * Says of each failure what it `is`: `real`, `untried`, `held`, which is red although all tries passed, or `chance`.
  * Only the last one is no failure. `earlier` has those from an earlier commit of the same joint change.
  */
 export function judge(failures, earlier, hold) {
   for (const one of failures) {
-    if (isGood(one)) one.why = hold(one);
+    if (isGood(one)) one.why = hold(one) ?? (isTwice(failures, one) ? "it failed on more than one screen" : undefined);
     one.is = !isGood(one) ? one.tries ? "real" : "untried" : one.why ? "held" : "chance";
   }
   const byChance = [...failures, ...earlier].filter(one => ["held", "chance"].includes(one.is));

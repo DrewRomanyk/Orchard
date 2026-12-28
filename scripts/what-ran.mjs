@@ -10,7 +10,8 @@ export function read(log) {
   const steps = [...table.matchAll(/^(pass   |once   |FAIL   |not run) (.{8,9})  (.+)$/gm)].map(([, is, took, name]) => {
     is = is.trim();
     const from = log.indexOf(`\n== ${name}: `);
-    const said = from < 0 ? "" : log.slice(from + 1, log.indexOf(`\n${is} ${took}  ${name}\n`, from));
+    // One that failed once had failed when its output ended.
+    const said = from < 0 ? "" : log.slice(from + 1, log.indexOf(`\n${is === "once" ? "FAIL" : is} ${took}  ${name}\n`, from));
     return { is, name, said, ...count(said) };
   });
   const sum = (what, some = steps) => some.reduce((all, one) => all + one[what], 0);

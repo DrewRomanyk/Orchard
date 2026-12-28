@@ -517,7 +517,7 @@ async function finish() {
     for (const one of steps.filter(one => one.repeats)) for (const test of one.failures ?? []) test.why = `it is new or changed, and ran ${one.repeats} times`;
     const some = failures.filter(test => !test.why);
     if (some.length > MOST_TRIED) for (const test of some) test.why = `with ${some.length} failures none runs again`;
-    else await tryAgain(some.toSorted((a, b) => Boolean(hold(a)) - Boolean(hold(b))));
+    else await tryAgain(some.toSorted((a, b) => Boolean(hold(a)) - Boolean(hold(b))), hold);
     if (!stopped) judgeFailures(failures, keptByChance, hold);
     for (const one of steps.filter(one => one.isNamed)) {
       for (const [name] of one.failed) if (one.failures.every(test => test.part !== name || test.is === "chance")) one.failed.delete(name);
@@ -528,30 +528,38 @@ async function finish() {
 }
 
 /** One after the other, each several times at once, so that its copies are its load. */
-async function tryAgain(failures) {
+async function tryAgain(failures, hold) {
   const until = performance.now() + LIMITS.all * 1000;
+  const left = () => Math.min(LIMITS.one, (until - performance.now()) / 1000);
   for (const test of failures) {
-    const seconds = Math.min(LIMITS.one, (until - performance.now()) / 1000);
+    const one = steps.find(one => one.name === test.step);
     if (stopped) return;
-    if (seconds < 1) test.why = "no time was left to run it again";
-    else await tryOne(test, steps.find(one => one.name === test.step), seconds);
+    if (left() < 1) test.why = "no time was left to run it again";
+    else await tryOne(test, one, left());
+    // By itself it passes also if one before it in its file leaves something behind.
+    if (!stopped && one.isPlaywright && test.tries && test.tries.passed === test.tries.of && !hold(test)) await tryFile(test, one, Math.max(1, left()));
   }
 }
 
-const exactly = text => text.replaceAll(/[\\^$.*+?()[\]{}|]/g, "\\$&");
-async function tryOne(test, one, limit) {
-  const times = Math.max(TRIES, isSplit ? countOf(isOfPages(one) ? pagesOn : othersOn) : one.isPlaywright ? TRIES : most), report = reportOf("again");
-  const command = one.isPlaywright
-    // The names of the screen and the file stand before it, and tags behind.
-    ? [...one.command.slice(0, 4), test.file.slice("web/".length), `--project=${test.project}`, "--grep", ` ${exactly(test.title.join(" "))}( @\\S+)*$`,
-      "--repeat-each", String(times), "--workers", String(times), "--output", "test-results/again", ...REPORTS]
-    : [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(times), "--times", String(times), "--limit", String(Math.floor(limit)), "--write", report,
-      "--only", `${test.file} ${test.name}`, ...one.command.slice(one.command.indexOf("--"))];
+/** The whole file of a page test once, one test after the other in one process, as it can have been when it failed. */
+async function tryFile(test, one, limit) {
+  const report = reportOf("again"), from = performance.now();
+  const command = [...one.command.slice(0, 4), test.file.slice("web/".length), `--project=${test.project}`, "--workers", "1", "--output", "test-results/again", ...REPORTS];
+  const { code, isLate, said } = await again(one, command, report, limit);
+  if (stopped) return;
+  const isGood = code === 0 && !isLate && passedAgain(one, test, report) === 1;
+  if (!isGood) Object.assign(test.tries, { isFileWrong: true, why: isLate ? `Its whole file did not end within ${Math.floor(limit)} s` : "Its whole file failed when it ran in one process" });
+  if (flags.verbose || !isGood) console.log(`\n== Its file: ${test.file}: ${command.join(" ")}\n${flags.verbose ? said : brief(said).text}`);
+  console.log(`${isGood ? "pass" : "FAIL"} ${seconds(from)}  Its whole file in one process: ${test.file}`);
+}
+
+/** Runs one command of the tries, for so many seconds at most. */
+async function again(one, command, report, limit) {
   rmSync(report, { force: true });
-  const from = performance.now(), output = [], [program, ...args] = placed(one, command);
+  const output = [], [program, ...args] = placed(one, command);
   const child = spawn(program, args, { cwd, env: { ...env, ...(one.isPlaywright && { PLAYWRIGHT_JSON_OUTPUT_FILE: report }) }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-  const again = { child };
-  running.add(again);
+  const its = { child };
+  running.add(its);
   for (const out of [child.stdout, child.stderr]) out.on("data", part => output.push(part));
   let isLate = false, highest = 0;
   const looks = setInterval(() => highest = Math.max(highest, loadavg()[0]), 1000);
@@ -570,7 +578,20 @@ async function tryOne(test, one, limit) {
   clearInterval(looks);
   // What it left behind would be a load for the next one.
   if (child.pid) signal("SIGKILL");
-  running.delete(again);
+  running.delete(its);
+  return { code, isLate, highest, said: Buffer.concat(output).toString() };
+}
+
+const exactly = text => text.replaceAll(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+async function tryOne(test, one, limit) {
+  const times = Math.max(TRIES, isSplit ? countOf(isOfPages(one) ? pagesOn : othersOn) : one.isPlaywright ? TRIES : most), report = reportOf("again");
+  const command = one.isPlaywright
+    // The names of the screen and the file stand before it, and tags behind.
+    ? [...one.command.slice(0, 4), test.file.slice("web/".length), `--project=${test.project}`, "--grep", ` ${exactly(test.title.join(" "))}( @\\S+)*$`,
+      "--repeat-each", String(times), "--workers", String(times), "--output", "test-results/again", ...REPORTS]
+    : [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(times), "--times", String(times), "--limit", String(Math.floor(limit)), "--write", report,
+      "--only", `${test.file} ${test.name}`, ...one.command.slice(one.command.indexOf("--"))];
+  const from = performance.now(), { code, isLate, highest, said } = await again(one, command, report, limit);
   if (stopped) return;
   const passed = passedAgain(one, test, report);
   // Whoever did not run, or ran beside something that failed, did not pass.
@@ -578,7 +599,6 @@ async function tryOne(test, one, limit) {
   test.tries = { of: times, passed: isGood ? times : Math.min(passed, times - 1),
     ...(!isGood && { why: isLate ? `It did not end within ${Math.floor(limit)} s` : passed === times ? `It ended with ${code}` : undefined }) };
   test.load.again = Math.round(Math.max(highest, loadavg()[0]));
-  const said = Buffer.concat(output).toString();
   if (flags.verbose || !isGood) console.log(`\n== Again: ${keyOf(test)}: ${command.join(" ")}\n${flags.verbose ? said : brief(said).text}`);
   console.log(`${isGood ? "pass" : "FAIL"} ${seconds(from)}  Again, ${test.tries.passed} of ${times} times: ${keyOf(test)}`);
 }

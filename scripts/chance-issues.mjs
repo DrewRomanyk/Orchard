@@ -36,8 +36,9 @@ export const openOnes = issues => issues.filter(one => one.isOpen).map(({ number
 export const overdue = (issues, now = new Date()) => issues.filter(one => one.isOpen && new Date(one.about.until) < now)
   .map(({ number, about }) => `#${number} ${about.key}, since ${about.until.slice(0, 10)}, failed at ${about.commits.length} ${about.commits.length === 1 ? "commit" : "commits"}`);
 
-/** The issue that keeps this failure from passing: it is open, and was there before this commit. */
-export const openBefore = (issues, failure) => issues.find(one => one.isOpen && one.about.key === keyOf(failure) && !one.about.commits.includes(failure.commit));
+/** The issue that keeps this failure from passing: it is open, and since it was opened the test also failed at another commit. */
+export const openBefore = (issues, failure) => issues.find(({ isOpen, about }) => isOpen && about.key === keyOf(failure)
+  && about.commits.slice(about.repaired ?? 0).some(commit => commit !== failure.commit));
 
 const says = (failure) => [
   `At ${failure.commit}${failure.project ? `, ${failure.project}` : ""}, in "${failure.step}". It passed ${failure.tries.passed} of ${failure.tries.of} when it ran again beside itself. The load was ${failure.load.then}, and up to ${failure.load.again} in those tries.${failure.why ? ` The check stayed red, because ${failure.why}.` : ""}`,
@@ -60,6 +61,8 @@ export function putDown(gh, issues, failures, now = new Date()) {
     }
     const about = {
       key, commits: [...new Set([...there?.about.commits ?? [], ...fresh.map(one => one.commit)])],
+      // How many of these are from before the last repair.
+      repaired: there?.isOpen ? there.about.repaired ?? 0 : there?.about.commits.length ?? 0,
       // A later failure gives nobody more time. One that comes back after its repair begins anew.
       until: there?.isOpen ? there.about.until : new Date(now.getTime() + HOURS * 3_600_000).toISOString(),
     };

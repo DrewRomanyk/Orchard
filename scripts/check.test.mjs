@@ -201,7 +201,7 @@ test("outside of the lane the page tests run alone", () => {
   assert(!began.some(line => /taskset|--workers|\[built\]/.test(line)));
 });
 
-const NOT_NAMED = "web/tests/browser/ask.spec.ts", HELD = "journeys/answer-once.rs", MAY = "web/tests/browser/task.spec.ts";
+const NOT_NAMED = "web/tests/browser/search.spec.ts", HELD = "journeys/answer-once.rs", MAY = "web/tests/browser/settings.spec.ts";
 /** What Playwright writes about these tests, each with how it ended on which screen. */
 const pageReport = (tests, more = {}) => ({ config: { rootDir: join(root, "web/tests") }, errors: [], ...more, suites: tests.map(([file, title, status, project = "phone"]) => ({ title: file, suites: [{ title: "group", specs: [{
   title, file: file.slice("web/tests/".length), ok: status !== "unexpected",
@@ -212,17 +212,17 @@ const rustReport = (files, more = {}) => ({ isWhole: true, files: Object.fromEnt
  * A whole check in which everything passes but one test of the page or of Rust. `tries` and `rustTries` have how the next
  * runs of it end. `changes` is what the joint change brings.
  */
-function failsOnce({ page = [[MAY, "a (tap)", "unexpected"]], rust = [], pageMore, tries = [0, 5], rustTries = [0, 5], changes = "README.md", known = { open: [], seen: [] }, flags = ["--joint"], ends = [], more = {}, earlier, test: its = [MAY, "a (tap)"] } = {}) {
+function failsOnce({ page = [[MAY, "a (tap)", "unexpected"]], rust = [], pageMore, tries = [0, 5], rustTries = [0, 5], changes = "README.md", known = { open: [], seen: [] }, flags = ["--joint"], ends = [], more = {}, earlier, test: its = [MAY, "a (tap)"], file = [0, pageReport([[...its, "expected"]])] } = {}) {
   const all = everything(), first = head(), path = root + "-known.json", before = root + "-before.json";
   const pages = all.filter(name => /^web\/tests\/browser\/[\w-]+\.spec\.ts$/.test(name)), programs = all.filter(name => name.endsWith(".rs"));
-  const triesOf = ([code, passed, wrong = 0, given = {}]) => [code, pageReport([...Array(passed).fill([...its, "expected"]), ...Array(wrong).fill([...its, "unexpected"])], given)];
+  const triesOf = ([code, passed, wrong = 0, given = {}]) => [code, pageReport([...Array(passed).fill([...its, "expected"]), ...(given.both ? Array(passed).fill([...its, "expected", "desktop"]) : []), ...Array(wrong).fill([...its, "unexpected"])], given)];
   git("update-ref", "refs/remotes/origin/next", first);
   appendFileSync(join(root, changes), "\n");
   git("commit", "--quiet", "--all", "--message", "A change");
   if (known) writeFileSync(path, JSON.stringify(known));
   if (earlier) writeFileSync(before, JSON.stringify(earlier(first, all)));
   try {
-    return runWith(more, [...ends, [" --grep ", ...triesOf(tries)], [" --limit ", rustTries[0], rustReport([[HELD, Array(rustTries[2] ?? 0).fill("it_breaks"), rustTries[1] + (rustTries[2] ?? 0)]])],
+    return runWith(more, [...ends, [" --grep ", ...triesOf(tries)], ["--workers 1 --output test-results/again", ...file], [" --limit ", rustTries[0], rustReport([[HELD, Array(rustTries[2] ?? 0).fill("it_breaks"), rustTries[1] + (rustTries[2] ?? 0)]])],
       ["rust-tests.mjs --at-once", rust.length > 0 ? 1 : 0, rustReport(programs.map(file => [file, rust.filter(([its]) => its === file).map(([, name]) => name)]))],
       ["test:browser", page.length > 0 ? 1 : 0, pageReport([...pages.map(file => [file, "good", "expected"]), ...page], pageMore)],
       ["--reporter", 0, pageReport([])]], ...flags, ...(known ? ["--known", path] : []), ...(earlier ? ["--after", before] : []));
@@ -237,12 +237,13 @@ test("a test that failed runs again beside itself once all else has ended, and a
   const { status, said, began, failed, notRun, again, passed } = failsOnce();
   assert.equal(status, 0, said);
   const line = began.findIndex(line => line.includes("--grep"));
-  assert.equal(began[line], "pnpm --dir web test:browser tests/browser/task.spec.ts --project=phone --grep  group a \\(tap\\)( @\\S+)*$ --repeat-each 5 --workers 5 --output test-results/again --reporter list,json");
+  assert.equal(began[line], "pnpm --dir web test:browser tests/browser/settings.spec.ts --project=phone --grep  group a \\(tap\\)( @\\S+)*$ --repeat-each 5 --workers 5 --output test-results/again --reporter list,json");
   assert.equal(began.slice(0, line).filter(one => one.startsWith("ended: ")).length, line / 2, "all else had ended");
-  assert.equal(began.length, line + 2);
+  assert.equal(began[line + 2], "pnpm --dir web test:browser tests/browser/settings.spec.ts --project=phone --workers 1 --output test-results/again --reporter list,json");
+  assert.equal(began.length, line + 4);
   assert.match(said, /^The verdict: passed, with 1 test that failed once$/m);
   assert.match(said, /^once +[\d.]+ s {2}Browser: test:browser$/m);
-  assert.match(said, /task\.spec\.ts › group › a \(tap\) \(phone\)\n {4}Passed 5 of 5\. The load was \d+ when it failed and up to \d+ in the tries.*\n {4}Error: it broke/);
+  assert.match(said, /settings\.spec\.ts › group › a \(tap\) \(phone\)\n {4}Passed 5 of 5\. The load was \d+ when it failed and up to \d+ in the tries.*\n {4}Error: it broke/);
   assert.deepEqual([failed, notRun], [{}, []]);
   assert(Object.values(passed).flat().includes(MAY));
   const [{ commit, tries, load, ...one }] = again;
@@ -256,6 +257,12 @@ test("if one try fails, hangs or does not run, the failure is real", () => {
     assert.deepEqual([status, again[0].is, failed[MAY]], [1, "real", ["group › a (tap)"]], said);
     assert.match(said, /^The verdict: FAILED: 1 test failed again, which is real$/m);
     assert.match(said, why);
+  }
+  // By itself it passes also if one before it in its file left something behind.
+  for (const file of [[1, pageReport([[MAY, "a (tap)", "unexpected"]])], [1, pageReport([[MAY, "a (tap)", "expected"]])], [0, pageReport([[MAY, "another", "expected"]])]]) {
+    const { status, said, again } = failsOnce({ file });
+    assert.deepEqual([status, again[0].is], [1, "real"], said);
+    assert.match(said, /Passed 5 of 5\. Its whole file failed when it ran in one process\./);
   }
   const file = join(root, "scripts/chance.mjs"), text = readFileSync(file, "utf8");
   writeFileSync(file, text.replace("{ one: 600, all: 1200 }", "{ one: 2, all: 1200 }"));
@@ -279,9 +286,11 @@ test("a joint check stays red although all tries passed, where a failure by chan
     [{ known: null }, /nobody could read which tests/],
     [{ known: { open: [{ key: `${MAY} › group › a (tap)`, number: 12 }], seen: [] } }, /see #12/],
     [{ flags: [] }, /only a joint check into next/],
+    [{ page: [[MAY, "a (tap)", "unexpected"], [MAY, "a (tap)", "unexpected", "desktop"]], tries: [0, 5, 0, { both: true }] }, /it failed on more than one screen/],
   ]) {
-    const { status, said, again } = failsOnce(how);
+    const { status, said, began, again } = failsOnce(how);
     assert.deepEqual([status, again.find(one => one.tries)?.is], [1, "held"], said);
+    if (!/screen/.test(why)) assert(!began.some(line => line.includes("--workers 1 ")), "its whole file would change nothing");
     assert.match(said, /^The verdict: FAILED: .*1 test passed in all tries, and still counts$/m);
     assert.match(said, why);
     assert.match(said, /Passed \d+ of \d+\. It counts/);
@@ -290,7 +299,7 @@ test("a joint check stays red although all tries passed, where a failure by chan
 
 test("a failure that the tests do not explain stays one, whatever the tries say", () => {
   const host = ["web/tests/host/proof.spec.ts", "a proof"], ofHost = more => ({ page: [], test: host, ends: [["test:host --reporter", 1, pageReport([[...host, "unexpected"]], more)]] });
-  assert.equal(failsOnce(ofHost()).status, 0);
+  assert.doesNotMatch(failsOnce(ofHost()).said, /without the name of a test/);
   for (const how of [ofHost({ errors: [{ message: "a worker died" }] }), { page: [[MAY, "a (tap)", "unexpected"], [MAY, "after it", "skipped"]] }, { pageMore: { errors: [{ message: "a worker died" }] } }, { ends: [["web/scripts/check.mjs", 1]] }]) {
     const { status, said } = failsOnce(how);
     assert.equal(status, 1, said);

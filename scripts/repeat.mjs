@@ -104,7 +104,7 @@ export function changedPageTests(root, since, file) {
 }
 
 /** The name that the tests of a part of the page have, such as hand-over.spec.ts for HandOver.tsx. */
-export const nameOfPage = (file) => {
+const nameOfPage = (file) => {
   const name = /^web\/src\/.*?([A-Z]\w*)\.tsx$/.exec(file)?.[1];
   return name && name.replaceAll(/(?<!^)([A-Z])/g, "-$1").toLowerCase() + ".spec.ts";
 };
