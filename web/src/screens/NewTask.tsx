@@ -278,7 +278,7 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
           )))}
         </Choices>
         {/* Below all of them, so that none moves away under a finger when another one is chosen. */}
-        {chosen && asSent && <div className="mt-3"><PhasesOfFlow flow={chosen} /></div>}
+        {chosen && asSent && <div className="mt-3 w-full"><PhasesOfFlow flow={chosen} /></div>}
       </fieldset>
       {(chosen || last || draft.design !== undefined && begun) && (
         <>
