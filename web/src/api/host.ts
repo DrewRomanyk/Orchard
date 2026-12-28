@@ -1,4 +1,5 @@
 import { eventReader } from "./events.ts";
+import { keptNowhere, NEW_TASK, type Kept, type Whose } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
@@ -80,6 +81,8 @@ interface Options {
   renew?: () => void;
   /** Where the page's half of the sign-in stays while no page is open. */
   keep?: Keep;
+  /** Where the words for a new task stay while no page is open. */
+  words?: Kept;
 }
 
 const NOTHING: Loaded<never> = {};
@@ -140,7 +143,10 @@ export class Host {
   #listeners = new Set<() => void>();
   #drafts = new Map<string, unknown>();
   /** Whose drafts these are. */
-  #owner: string | undefined;
+  #whose: Whose | undefined;
+  #words: Kept;
+  /** Those that the next page finds again. */
+  #lasting = new Set<string>();
   /**
    * Whether the page was here before the next session. Orchard may have been updated meanwhile, because
    * that ends every session. So the page is loaded again instead of going on with its old script.
@@ -174,11 +180,12 @@ export class Host {
     this.#tabs = options.tabs;
     this.#renew = options.renew;
     this.#keep = options.keep ?? inMemory();
+    this.#words = options.words ?? keptNowhere;
     if (this.#tabs) {
       this.#tabs.onmessage = ({ data }) => {
         const { kind } = this.#status.phase;
         if (data === "ended") {
-          this.#drafts.clear();
+          this.#forgetDrafts();
           if (kind === "signed_in") this.#end("elsewhere");
         }
         if (data === "began" && kind === "signed_in") this.#lost(); // Coming back finds out whose session this is.
@@ -209,16 +216,22 @@ export class Host {
   }
 
   /**
-   * Text the owner is still writing. It survives refusals, new answers and a session that ended by itself.
-   * It goes when the owner signs out, or when somebody else signs in.
+   * Text the owner is still writing. It survives refusals, new answers and a session that ended by itself. What is for a new
+   * task also survives the page, see `kept.ts`. It goes when the owner signs out, or when somebody else signs in.
    */
   draft<T>(key: string): T | undefined {
     return this.#drafts.get(key) as T | undefined;
   }
 
   setDraft(key: string, value: unknown): void {
+    const was = this.#drafts.get(key);
     if (value === undefined) this.#drafts.delete(key);
     else this.#drafts.set(key, value);
+    if (this.#whose && key.startsWith(NEW_TASK)) {
+      this.#lasting.delete(key);
+      if (value === undefined) this.#words.drop(this.#whose, key, was);
+      else if (this.#words.write(this.#whose, key, value)) this.#lasting.add(key);
+    }
     this.#tell();
   }
 
@@ -235,8 +248,14 @@ export class Host {
     if (this.#drafts.get(key) === sent) this.setDraft(key, undefined);
   }
 
-  hasDrafts(): boolean {
+  /** Whether the owner finds anything again that they were writing. */
+  stillHas(): boolean {
     return this.#drafts.size > 0;
+  }
+
+  /** Whether anything would be lost with this page. */
+  hasDrafts(): boolean {
+    return this.#drafts.size > this.#lasting.size;
   }
 
   /** Finds out who is signed in, and signs in with a code if there is one. */
@@ -335,7 +354,8 @@ export class Host {
       this.#lost();
       return { kind: "unknown" };
     }
-    this.#drafts.clear();
+    if (this.#whose) this.#words.clear(this.#whose);
+    this.#forgetDrafts();
     this.#end();
     this.#tabs?.postMessage("ended");
     return { kind: "done", value: undefined };
@@ -404,6 +424,19 @@ export class Host {
   /** True while nobody knows whether the last change at this address, or of this form, happened. */
   isUnsure(at: string): boolean {
     return this.#unsure.has(at);
+  }
+
+  /** For a tap that is written down before it goes out. */
+  newId(): string {
+    return this.#newId();
+  }
+
+  /**
+   * What the page wrote down of a tap whose end it does not know, also from before a reload. The very same goes out with the ID
+   * that it had, so the Host does it once.
+   */
+  recall(at: string, sent: object, requestId: string): void {
+    this.#unsure.set(at, { body: JSON.stringify(sent), requestId, sent });
   }
 
   /** What was sent with that change. Only the very same goes out with the ID that it had, and anything else is another change. */
@@ -710,8 +743,14 @@ export class Host {
   #enter(session: Session, key = session.pageKey ?? this.#key): void {
     if (session.pageKey !== undefined) this.#keep.write(session.pageKey);
     const owner = session.owner ?? "You";
-    if (this.#owner !== owner) this.#drafts.clear();
-    this.#owner = owner;
+    const whose = { owner, demo: session.demo === true };
+    if (this.#whose?.owner !== owner || this.#whose.demo !== whose.demo) this.#forgetDrafts();
+    this.#whose = whose;
+    for (const [name, value] of this.#words.read(whose)) {
+      if (this.#drafts.has(name)) continue;
+      this.#drafts.set(name, value);
+      this.#lasting.add(name);
+    }
     // Loading a page again that cannot keep its key would only sign the owner out.
     const old = (this.#old || this.#status.phase.kind === "signed_in") && this.#keep.read() === key;
     this.#clear();
@@ -806,6 +845,11 @@ export class Host {
     this.#clear();
     this.#old = true;
     this.#set({ phase: { kind: "signed_out", ...(ended && { ended }) }, online: true });
+  }
+
+  #forgetDrafts(): void {
+    this.#drafts.clear();
+    this.#lasting.clear();
   }
 
   /** Forgets everything that belongs to a session except the drafts, and stops whatever is on its way. */

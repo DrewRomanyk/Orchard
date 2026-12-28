@@ -361,6 +361,7 @@ impl Orchard {
             conversation_left_out: talk.left_out + too_many,
             conversation_more: talk.more,
             threads: vec![],
+            drafts: vec![],
         }))
     }
 }
@@ -614,6 +615,7 @@ fn an_agent_gets_the_newest_messages_that_fit_and_every_one_that_waits() {
         about: None,
         marks: vec![],
         initiative: None,
+        draft: None,
         ran: None,
     };
     let (answered, waits) = (

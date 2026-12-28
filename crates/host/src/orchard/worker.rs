@@ -17,7 +17,7 @@ use orchard_store::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Orchard, Reply, SPACE, brief, fault, lists,
+    Orchard, Reply, SPACE, brief, drafts, fault, lists,
     projects::check_how_to_try,
     runner,
     runs::{Answer, Why, left_out},
@@ -28,8 +28,8 @@ use crate::{
     by_use::Token,
     desk::*,
     types::{
-        Finding, HelpKind, HelpState, Id, Problem, Refusal, ReviewWord, TaskStage, TaskSummary,
-        Weight, With,
+        Finding, HelpKind, HelpState, Id, NOT_ANSWERED, NOT_READ, Problem, Refusal, ReviewWord,
+        TaskStage, TaskSummary, Weight, With,
     },
 };
 
@@ -169,13 +169,17 @@ pub(super) fn not_saved(progress: &Progress) -> Refusal {
         ),
         Progress::Unread => refuse(
             Problem::Outdated,
-            "A message came for you that you have not read. Nothing was proposed, and your run \
-             goes on. Call take_messages, do what the message needs, and then finish.",
+            &format!(
+                "{NOT_READ} Nothing was proposed, and your run goes on. Call take_messages, do \
+                 what the message needs, and then finish."
+            ),
         ),
         Progress::OwnerWaits => refuse(
             Problem::Blocked,
-            "The owner wrote to you and waits for an answer. Call take_messages if you have not \
-             read it, answer with reply_to_owner, and then finish.",
+            &format!(
+                "{NOT_ANSWERED} Call take_messages if you have not read it, answer with \
+                 reply_to_owner, and then finish."
+            ),
         ),
         Progress::WrongRole => refuse(Problem::Forbidden, "This run cannot do that."),
         Progress::Saved(_) => refuse(Problem::Failed, "Orchard could not tell what it saved."),
@@ -757,6 +761,7 @@ impl WorkerDesk for Orchard {
                 conversation_left_out: talk.left_out,
                 conversation_more: talk.more,
                 threads: talk.threads.into_iter().map(threads::to_read).collect(),
+                drafts: talk.drafts.into_iter().map(drafts::to_read).collect(),
             });
         }
         if worker.role == Role::Thread {
@@ -795,6 +800,7 @@ impl WorkerDesk for Orchard {
             conversation_left_out: 0,
             conversation_more: 0,
             threads: vec![],
+            drafts: vec![],
         })
     }
 

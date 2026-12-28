@@ -1,4 +1,5 @@
-import { audit, expect, test } from "./orchard.ts";
+import type { WorkflowPhase } from "../../src/api/types.ts";
+import { audit, expect, test, type Orchard } from "./orchard.ts";
 
 const WIDTHS = [[1440, 900], [390, 844]] as const;
 
@@ -81,8 +82,26 @@ test("a pack from a folder of the owner is never called Orchard's", async ({ pag
   await expect(pack.getByRole("group", { name: "Words of the pack evenings" })).toContainText("Comes with Orchard.");
 });
 
-test("a new task says which pack a workflow is from", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/write");
-  await expect(page.getByRole("radio", { name: /^Look back at an incident/ })).toHaveAccessibleName(/Pack: example-tools-incidents, not Orchard’s own$/);
-  await expect(page.getByRole("radio", { name: /^Build and review/ })).toHaveAccessibleName(/Pack: engineering$/);
+const step = (name: string, partOf: string, more: Partial<WorkflowPhase> = {}): WorkflowPhase =>
+  ({ name, purpose: `What ${name} is for.`, proof: `What ${name} shows.`, readOnly: false, skills: [], partOf, ...more });
+
+/** As in Orchard's own pack, with a second phase. Tidy goes on with the agent of Reproduce, although Verify came between. */
+function fixABug({ mock }: Orchard) {
+  const [pack] = mock.world.packs;
+  pack!.workflows.push({
+    ...pack!.workflows[0]!, id: "flow-bug", name: "Fix a bug", description: "Find out why something breaks and repair the cause.", fingerprint: "flow-bug-1",
+    phases: [
+      step("Reproduce", "Build", { sharesAgent: true }), step("Fix", "Build", { sharesAgent: true }), step("Verify", "Build", { readOnly: true }),
+      step("Tidy", "Build", { sharesAgent: true }), step("Write it down", "Look back", { sharesAgent: true }),
+    ],
+  });
+}
+
+test("a workflow shows its phases with their steps, and where a new agent begins", async ({ page, orchard }) => {
+  fixABug(orchard);
+  await orchard.open("packs?open=flow-bug");
+  const phases = page.getByRole("list", { name: "Phases of Fix a bug" });
+  await expect(phases.getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/^Reproduce New agent/, /^Fix(?! New agent)/, /^Verify New agent, reads only, changes no files/, /^Tidy(?! New agent)/]);
+  await expect(phases.getByRole("list", { name: "Steps of Look back" }).getByRole("listitem")).toHaveText([/^Write it down New agent/]);
+  await audit(page);
 });

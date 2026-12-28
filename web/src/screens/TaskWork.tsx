@@ -50,7 +50,7 @@ export function TalkOf({ phase, task, accounts }: { phase: Phase; task: Task; ac
     <>
       <h2 id="talk" tabIndex={-1} className="sr-only">What the worker did</h2>
       {others.length > 1 && (
-        <nav aria-label="Steps with a conversation" className="flex flex-wrap gap-2">
+        <nav aria-label="Steps with a thread" className="flex flex-wrap gap-2">
           {others.map((one) => <ToMade key={one.id} what="talk" phase={one} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "text-foreground no-underline aria-[current=true]:bg-accent touch:min-h-touch")}><Inert text={one.name} /></ToMade>)}
         </nav>
       )}
@@ -69,7 +69,7 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
   const tap = useRef<HTMLButtonElement>(null);
   const id = `tell-${phase.id}`;
   const text = words.text.trim();
-  const { off, ways, interrupts } = useWays(noteKey(phase), account, true, `${phase.id} ${phase.run?.generation}`);
+  const { off, ways, interrupts } = useWays(noteKey(phase), account, true, `${phase.id} ${phase.run?.generation}`, text !== "");
   return (
     <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
       <OldWords words={words} set={set} />

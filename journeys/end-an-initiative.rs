@@ -1111,6 +1111,10 @@ const STILL: &[(&str, &str)] = &[
         "start_interrupted",
         "the drop ends that right, see `interrupt-an-agent`",
     ),
+    (
+        "begin_with_lead",
+        "the first word to a Lead that it chooses",
+    ),
     ("refresh_lead", "about the conversation with the Lead"),
     ("ask", "needs a worker that is not cut off"),
     ("attach", "needs a worker that is not cut off"),

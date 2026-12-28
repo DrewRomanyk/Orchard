@@ -1,4 +1,4 @@
-import { useEffect, useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { Account, Cannot } from "../api/types.ts";
 import { Segmented } from "../components/segmented.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -12,7 +12,7 @@ const NAMES: Record<Way, string> = { queue: "Queue", steer: "Steer", interrupt: 
 const DOES: Record<Way, string> = {
   queue: "It gets this when it has finished what it does now. If it ends before that, this waits for the next one and does not start it.",
   steer: "It reads this at its next step and goes on with its work.",
-  interrupt: "It stops what it does now and goes on with these words, in the same conversation.",
+  interrupt: "It stops what it does now and goes on with these words, in the same thread.",
 };
 
 /** A way that is not the usual one, and the run that it was chosen for. */
@@ -26,12 +26,16 @@ export const useChosen = (key: string) => useDraft<Chosen>(`${key} way`);
  * so Orchard never does another one in its place, also not after the agent ended. It is about the `run` that was at work
  * then, and nobody chose it for the next one, or for one in another project.
  */
-export function useWays(key: string, account: Account | undefined, atWork: boolean, run: string, words = true) {
+export function useWays(key: string, account: Account | undefined, atWork: boolean, run: string, words: boolean) {
   const [chosen, set] = useChosen(key);
   const way = chosen?.way ?? "queue";
   const choose = (way: Way) => set(way === "queue" ? undefined : { way, of: run });
   const over = chosen !== undefined && (!atWork || chosen.of !== run);
   useEffect(() => { if (over && !words) set(undefined); }, [over, words, set]);
+  // A field can go away with its agent. A choice without words is about nothing then.
+  const has = useRef(words);
+  useEffect(() => { has.current = words; }, [words]);
+  useEffect(() => () => { if (!has.current) set(undefined); }, [set]);
   if (over && words && atWork) {
     return { off: "Say first what happens with your words.", interrupts: false, clear: () => set(undefined), ways: (
       <p role="status" className="px-2 text-sm">You chose {NAMES[way]} for another run. <button type="button" className="link" onClick={() => choose(way)}>{NAMES[way]} this one</button> or <button type="button" className="link" onClick={() => choose("queue")}>let it wait</button></p>

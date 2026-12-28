@@ -13,6 +13,7 @@ mod asks;
 mod attached;
 mod before_upgrade;
 mod beforehand;
+mod begin;
 mod brief;
 mod bundles;
 mod checks;

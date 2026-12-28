@@ -14,9 +14,9 @@ use orchard_core::{
 };
 use orchard_store::{
     Approve, Away, Dropping, Ending, FateState, Finds, Handed, InterruptView, Interrupted,
-    Interrupting, LeadStarted, NewWords, Now, Order, Over, OwnWords, PauseShown, Process, Progress,
-    Reach, Receiver, Refusal, RunView, Running, Saving, SetAside, Store, TalkShown, Tap, Tapped,
-    Undoes, Until, Word, Worker,
+    Interrupting, LeadStarted, Left, NewDraft, NewWords, Now, Order, Over, OwnWords, PauseShown,
+    Process, Progress, Reach, Receiver, Refusal, RunView, Running, Saving, SetAside, Store,
+    TalkShown, Tap, Tapped, Undoes, Until, Word, Worker,
 };
 use sqlx::Result;
 
@@ -1033,7 +1033,7 @@ async fn data_from_before_anybody_could_interrupt_opens() -> Result<()> {
         let mut before: String = (triggers.iter())
             .map(|name| format!("DROP TRIGGER {name};"))
             .collect();
-        before += "DROP TABLE interrupts; PRAGMA user_version = 66;";
+        before += "DROP TABLE interrupts; PRAGMA user_version = 67;";
         sqlx::raw_sql(&before).execute(raw).await?;
 
         let store = Store::open(&scene.desk.file).await?;
@@ -1092,6 +1092,44 @@ async fn the_words_come_first_also_behind_many_others() -> Result<()> {
         let left = ["Number 18", "Number 19", "Number 20", "Number 21"];
         assert_eq!(says, left, "{kind:?}");
     }
+    Ok(())
+}
+
+/// What comes with the words comes with them here too, and one that another window gave away stops nobody.
+#[tokio::test]
+async fn a_draft_goes_along_with_the_words_that_interrupt() -> Result<()> {
+    let scene = Scene::begin(Kind::Lead).await?;
+    let (store, token) = (&scene.desk.store, &*"t".repeat(64));
+    let reader = done(store.allow_reader(tap(), "Claude Code", token).await?);
+    done(store.let_draft(tap(), &reader, true, 0).await?);
+    let new = NewDraft {
+        project: &scene.of,
+        title: "Export a month",
+        outcome: "A file",
+        design: "",
+    };
+    let Left::Here { number, .. } = store.leave_draft("home", token, "1", new).await? else {
+        panic!("no draft")
+    };
+    let shown = scene.shown().await?;
+    let gives = async |draft| {
+        let word = Word {
+            draft: Some(draft),
+            ..Word::from(WORDS)
+        };
+        store
+            .interrupt_lead(tap(), &scene.of, word, shown, order(), now())
+            .await
+    };
+    assert_eq!(gives(number + 1).await?, Refusal::Outdated.into());
+    assert!(scene.run().await?.ending.is_none(), "it still works");
+    assert_eq!(done(gives(number).await?), scene.agent);
+    scene.is_over(None).await?;
+    let next = scene.goes_on(goes_on()).await?.unwrap().worker;
+    let talk = store.talk_for_lead(&next, 20).await?.unwrap();
+    assert_eq!(talk.lines.last().unwrap().says, WORDS);
+    let drafts: Vec<_> = talk.drafts.iter().map(|draft| draft.number).collect();
+    assert_eq!(drafts, [number]);
     Ok(())
 }
 

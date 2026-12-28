@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Host, together, type Read } from "../../src/api/host.ts";
+import type { Kept } from "../../src/api/kept.ts";
 import { inMemory } from "../../src/api/key.ts";
 import type { LogLine } from "../../src/api/types.ts";
 import { tab } from "./tab.ts";
@@ -739,6 +740,53 @@ test("the page waits with loading again while the owner is writing, and says so"
   assert.equal(host.status().online, true);
   assert.equal(host.status().old, true);
   assert.equal(host.draft("note"), "half a sen");
+});
+
+/** What one browser keeps of the owner's words. */
+function words(): Kept & { all: Map<string, unknown> } {
+  const all = new Map<string, unknown>();
+  return { all, read: () => new Map(all), write: (_, key, value) => { all.set(key, value); return true; }, drop: (_, key, was) => { if (all.get(key) === was) all.delete(key); }, clear: () => all.clear() };
+}
+
+test("words for a new task are there for the next page, so nothing waits for them", async () => {
+  let renewed = 0;
+  const kept = words();
+  const { wire, host } = await open({ renew: () => void renewed++, words: kept });
+  host.setDraft("new task", "Ring only by day");
+  assert.equal(host.hasDrafts(), false);
+  assert.equal(host.stillHas(), true);
+  elsewhere(wire);
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.equal(renewed, 1);
+  const next = await open({ words: kept });
+  assert.equal(next.host.draft("new task"), "Ring only by day");
+  next.host.setDraft("new task", undefined);
+  assert.equal(kept.all.size, 0);
+});
+
+test("other words are kept by the page alone, and it waits for them", async () => {
+  const kept = words();
+  const { host } = await open({ words: kept });
+  host.setDraft("note", "half a sen");
+  assert.equal(kept.all.size, 0);
+  assert.equal(host.hasDrafts(), true);
+});
+
+test("words that the browser does not take count as ones that would be lost", async () => {
+  const { host } = await open({ words: { ...words(), write: () => false } });
+  host.setDraft("new task", "Ring only by day");
+  assert.equal(host.hasDrafts(), true);
+});
+
+test("signing out takes the kept words along", async () => {
+  const kept = words();
+  const { host } = await open({ words: kept });
+  host.setDraft("new task", "Ring only by day");
+  await host.signOut();
+  assert.equal(kept.all.size, 0);
+  assert.equal(host.draft("new task"), undefined);
 });
 
 test("signing out here ends the session in every tab", async () => {

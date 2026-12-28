@@ -648,7 +648,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS rollouts_of_a_flag ON rollouts (space, artifac
 CREATE INDEX IF NOT EXISTS rollouts_by_task ON rollouts (space, task);
 
 -- Each time that Orchard moved a flag. It is open until a reading shows what came of it, and there is
--- one open at a time.
+-- one open at a time. Number 0 is the one that was still open when another design was approved, taken over
+-- from the right before.
 CREATE TABLE IF NOT EXISTS rollout_moves (
     space TEXT NOT NULL,
     rollout TEXT NOT NULL,

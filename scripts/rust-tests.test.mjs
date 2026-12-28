@@ -2,7 +2,7 @@
 // What rust-tests.mjs does with programs that speak like tests of Rust, and a stand-in for cargo.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -104,6 +104,29 @@ test("only one test of the demo runs at a time, all of them run, and the others 
   const { status, said } = run({ one: { a_new_demo: demo, the_demo_ends: demo, demo_again: demo, beside: `sleep 0.1; [ -d "${root}/demo" ]` } }, "--at-once", "4");
   assert.equal(status, 0, said);
   assert.match(said, /^test result: ok\. 4 passed; 0 failed/m);
+});
+
+test("with an end what somebody named first comes first, what finds no time is named, and one that began runs each time", () => {
+  const source = name => relative(fileURLToPath(new URL("../", import.meta.url)), join(root, name + ".rs")), report = join(root, "report");
+  const programs = { one: { a: "true", b: "true" }, two: { long: "true", short: "true", other: "true" } }, last = join(root, ".cache/orchard/rust-tests.json");
+  mkdirSync(join(root, ".cache/orchard"), { recursive: true });
+  const until = (seconds, ...more) => {
+    writeFileSync(last, JSON.stringify({ "one a": 2, "one b": 1, "two long": 100, "two short": 0.1, "two other": 0.2 }));
+    rmSync(join(root, "order"), { force: true });
+    const { status, said } = run(programs, "--at-once", "1", "--until", String(Date.now() + seconds * 1000), "--only", `${source("two")} short`, "--only", source("one"), "--only", source("two"), "--write", report, ...more);
+    return { status, said, order: existsSync(join(root, "order")) ? readFileSync(join(root, "order"), "utf8").trim().split("\n") : [], ...JSON.parse(readFileSync(report, "utf8")) };
+  };
+  const { status, said, order, late } = until(60);
+  assert.equal(status, 0, said);
+  assert.deepEqual([order, late], [["short", "a", "b", "other"], [{ source: source("two"), name: "long", rank: 2 }]]);
+  assert.match(said, /^No time for 1 tests:\n {4}two long$[^]*^test result: ok\. 4 passed; 0 failed; 2 ignored; 0 measured; 1 filtered out/m);
+  // The first one takes all the time there is, and still runs as often as it has to.
+  programs.two.short = "sleep 0.5";
+  const often = until(0.9, "--times", "3");
+  assert.deepEqual([often.order, often.late.length], [["short", "short", "short"], 4]);
+  assert.deepEqual(until(-1).order, []);
+  const { untried } = until(60, "--only", `${source("one")} only_elsewhere`);
+  assert.deepEqual([until(60).untried, untried], [[], [{ source: source("one"), name: "only_elsewhere" }]], "one that this computer does not run by itself");
 });
 
 test("only what is marked runs for a Mac, the others are counted, and a mark for nothing fails", () => {
