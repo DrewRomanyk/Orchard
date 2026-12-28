@@ -8,11 +8,11 @@ use orchard_core::{
 };
 use orchard_packs::{Pack, Snapshot, visible};
 use orchard_store::{
-    GivenDraft, Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Suggested, TaskLine,
-    Unfit, Workflow, WorkflowPhase,
+    Advice, GivenDraft, Line, LineWait, List, Misfit, NotAccepted, On, Part, ProposalView,
+    Suggested, TaskLine, Unfit, Workflow, WorkflowPhase,
 };
 
-use super::{brief, owner::refused, plans, show};
+use super::{brief, optional, owner::refused, plans, show};
 use crate::{
     desk::{ProposeTasks, ProposedTask, ProposedWait, Reply},
     types::{
@@ -34,6 +34,7 @@ pub fn workflows(list: &ProposeTasks, own: &Pack, packs: &[Pack]) -> Workflows {
     let named = list.tasks.iter().filter_map(|line| {
         let id = &line.workflow;
         let kept = packs.iter().find_map(|pack| brief::kept(pack, id, own))?;
+        let parts = optional::parts(&kept.workflow);
         let phases = kept.workflow.steps.into_iter().map(|step| WorkflowPhase {
             review: step.is_review(),
             shares_agent: step.shares_agent(),
@@ -48,6 +49,7 @@ pub fn workflows(list: &ProposeTasks, own: &Pack, packs: &[Pack]) -> Workflows {
             name: kept.workflow.name,
             snapshot: kept.text,
             phases: phases.collect(),
+            optional: parts,
         };
         Some((id.clone(), workflow))
     });
@@ -93,6 +95,14 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
         design: task.design.text.unwrap_or_default(),
         draft: task.design.draft,
         accept: task.design.accept,
+        optional: (task.design.optional.into_iter())
+            .map(|one| Advice {
+                part: optional::by_part(one.part),
+                name: one.name,
+                on: one.on,
+                why: visible(&one.why.split_whitespace().collect::<Vec<_>>().join(" ")),
+            })
+            .collect(),
         starts: task.starts.map(|starts| Suggested {
             account: starts.account,
             phases: starts.phases,
@@ -221,6 +231,9 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
     let has = |pack: &&types::Pack| pack.workflows.iter().any(|one| one.id == id);
     let pack = packs.iter().find(has);
     let phases = kept.map_or(&[][..], |one| &one.phases).iter();
+    let parts = kept.map_or(&[][..], |one| &one.optional);
+    let is_optional =
+        |phase: &WorkflowPhase| optional::is_optional(parts, &phase.name, phase.part_of.as_deref());
     let phases = phases.map(|phase| types::WorkflowPhase {
         name: phase.name.clone(),
         purpose: phase.purpose.clone(),
@@ -230,6 +243,7 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         part_of: phase.part_of.clone(),
         shares_agent: phase.shares_agent.then_some(true),
         review: phase.review.then_some(true),
+        optional: is_optional(phase).then_some(true),
         // A list keeps nothing of it.
         accept: None,
     });
@@ -313,7 +327,11 @@ impl<'a> Names<'a> {
             }
         });
         let became = view.decision.as_ref().filter(|decision| decision.accepted);
-        let starts = view.may_start(line).and_then(|phases| {
+        let chosen = match became {
+            None => line.advised(),
+            Some(decision) => (decision.optional.get(&line.key).cloned()).unwrap_or_default(),
+        };
+        let starts = view.may_start(line, &chosen).and_then(|phases| {
             let account = match became {
                 None => line.starts.as_ref().map(|starts| &starts.account),
                 Some(decision) => Some(decision.starts.get(&line.key)?),
@@ -323,12 +341,22 @@ impl<'a> Names<'a> {
                 phases,
             })
         });
+        let parts = self.workflows.get(&line.workflow);
+        let parts = parts.map_or(&[][..], |one| &one.optional);
+        let workflow = workflow(&line.workflow, view, packs);
         ProposalLine {
             waits: waits.collect(),
             key: line.key.clone(),
             title: line.title.clone(),
             outcome: line.outcome.clone(),
-            workflow: workflow(&line.workflow, view, packs),
+            optional: optional::of(
+                parts,
+                &workflow.phases,
+                &line.optional,
+                // While the list is open nobody has chosen anything.
+                became.map_or(&[], |_| &chosen),
+            ),
+            workflow,
             untouched: (self.workflows.get(&line.workflow))
                 .and_then(|one| serde_json::from_str::<Snapshot>(&one.snapshot).ok())
                 .and_then(|snapshot| show::untouched(&snapshot.workflow, &line.design)),
@@ -360,6 +388,23 @@ fn misfit(why: &Misfit, names: &Names) -> String {
         Unfit::SameKey => format!("Two tasks of this list have the key {}.", why.line),
         Unfit::NoSuchWorkflow => format!("“{its}” names a workflow that Orchard does not have."),
         Unfit::NoSuchPhase(name) => no_such_phase(its, name),
+        Unfit::NoSuchOptional(part, name) => format!(
+            "The design of “{its}” says something about the optional {} {name}, which its workflow \
+             does not have.",
+            called(*part)
+        ),
+        Unfit::AdvisedTwice(part, name) => format!(
+            "The design of “{its}” says twice whether it wants the {} {name}.",
+            called(*part)
+        ),
+        Unfit::NotAdvised(part, name) => format!(
+            "The design of “{its}” does not say whether it wants the {} {name}. The workflow leaves \
+             that open. Say yes or no for it in `design.optional`, with a reason.",
+            called(*part)
+        ),
+        Unfit::StartsOff(name) => {
+            format!("“{its}” should start {name} by itself, but its design does not want that one.")
+        }
         Unfit::NoSuchAccount => format!("“{its}” names an account that Orchard does not have."),
         Unfit::NoSuchInitiative => {
             format!("“{its}” names an initiative that this project does not have.")
@@ -409,6 +454,13 @@ fn misfit(why: &Misfit, names: &Names) -> String {
             names.title(on)
         ),
         Unfit::Start(why) => cannot_start(its, &refused(why.clone())),
+    }
+}
+
+fn called(part: Part) -> &'static str {
+    match part {
+        Part::Phase => "phase",
+        Part::Step => "step",
     }
 }
 

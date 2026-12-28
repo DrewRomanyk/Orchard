@@ -30,7 +30,7 @@ use super::{
     found, lists, lock,
     merges::Attempt,
     newer::Together,
-    nothing_here, places, plans,
+    nothing_here, optional, places, plans,
     projects::{
         check_how_to_try, check_new, checked_identity, is_without_git, real_folder, repository_of,
         same_repository,
@@ -2051,6 +2051,14 @@ impl OwnerDesk for Orchard {
         let flags = accept.flags.into_iter();
         let flags = flags.map(|one| (one.task_id, one.flag)).collect();
         let usual = accept.usual.map(|usual| usual.agent.map(asks::agent));
+        let lines = accept.optional.unwrap_or_default();
+        let chosen: BTreeMap<_, _> = (lines.iter())
+            .map(|line| (&*line.key, optional::chosen(line.chosen.clone())))
+            .collect();
+        if chosen.len() != lines.len() {
+            let why = "A task of the list is named twice.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
         let screen = Accept {
             number: accept.proposal,
             leaves: &leaves,
@@ -2063,6 +2071,7 @@ impl OwnerDesk for Orchard {
             usual: usual.as_ref().map(Option::as_ref),
             pause: accept.pause,
             tries: accept.tries.unwrap_or(0),
+            optional: &chosen,
         };
         let accepted = self.store.accept_proposal(tap, screen, &today);
         match accepted.await? {
@@ -2115,6 +2124,8 @@ impl OwnerDesk for Orchard {
             snapshot: "",
             phases: &[],
             initiative: new.initiative.as_deref(),
+            optional: &[],
+            advice: &[],
         };
         // Before the packs are read: whatever became of the workflow since, this tap made its task.
         if let Some(made) = self.store.made_task(tap, sent, began).await? {
@@ -2129,10 +2140,12 @@ impl OwnerDesk for Orchard {
         }
         let workflow = &kept.workflow;
         let phases: Vec<_> = (workflow.steps.iter()).map(new_phase).collect();
+        let parts = optional::parts(workflow);
         let task = store::NewTask {
             workflow: &workflow.name,
             snapshot: &kept.text,
             phases: &phases,
+            optional: &parts,
             ..sent
         };
         let _turn = self.owner_turn.lock().await;
@@ -2174,6 +2187,7 @@ impl OwnerDesk for Orchard {
         self.look_who_has(tap, RolloutsOf::Task(task)).await?;
         let _turn = self.owner_turn.lock().await;
         let closes = seen(approval.closes);
+        let chosen = optional::chosen(approval.optional.unwrap_or_default());
         let stops = workers(&approval.stops);
         let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
         let starts = match starts {
@@ -2204,6 +2218,7 @@ impl OwnerDesk for Orchard {
             outdates: &approval.outdates,
             left_out: approval.left_out.as_deref(),
             starts,
+            optional: &chosen,
             rollouts: &rights.given(),
         };
         let done = did(self.store.approve(tap, task, shown).await?)?;

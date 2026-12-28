@@ -41,6 +41,7 @@ mod merges;
 mod moments;
 mod named_entries;
 mod newer;
+mod optional;
 mod owner;
 mod places;
 mod plans;

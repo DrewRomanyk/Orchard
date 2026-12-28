@@ -13,6 +13,7 @@ import { ArtifactsPart, type Opens } from "./Artifacts.tsx";
 import { Asked, hasBar, useNamed } from "./Asked.tsx";
 import { AsksThere } from "./AsksThere.tsx";
 import { Changes, CHANGES } from "./Changes.tsx";
+import { useSwitched } from "./Approve.tsx";
 import { DesignView } from "./DesignView.tsx";
 import { Dropped } from "./Drop.tsx";
 import { useAccounts } from "./Limit.tsx";
@@ -99,7 +100,8 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; params: URLSearchParams;
 }) {
   const [draft] = useDraft(`design ${task.id}`);
-  const { at, phase, named, leads, made } = placeIn(task, project, params, draft !== undefined);
+  const [switched] = useSwitched(task.id);
+  const { at, phase, named, leads, made } = placeIn(task, project, params, draft !== undefined || switched !== undefined);
   const question = useNamed(task, params.get("question"), params.has("correct"));
   useNoneOver(task);
   const panel = params.get("panel") ?? undefined;
