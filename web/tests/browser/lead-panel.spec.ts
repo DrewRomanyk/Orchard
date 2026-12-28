@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { asksFor, audit, chosen, expect, picker, sidebar, takes, tapRow, test, type Orchard } from "./orchard.ts";
+import { asksFor, audit, chosen, expect, picker, sidebar, takeRow, takes, tapRow, test, type Orchard } from "./orchard.ts";
 
 // The Lead answers in the panel that every page shares: what a message is about, and how it begins a fresh conversation.
 
@@ -500,6 +500,19 @@ test("an effort that the owner only went to is not shown as chosen while they ta
   expect(orchard.sent().map(({ body }) => body.asks)).toEqual([{ model: "gpt-small", effort: "high" }, { model: "gpt-small", effort: "medium" }]);
 });
 
+test("a tap in the list while Orchard does not answer is not lost, and waits for the owner", async ({ page, orchard }) => {
+  rests(orchard);
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  const open = await picker(page);
+  orchard.mock.up = false;
+  orchard.mock.dropStreams();
+  await expect(chosen(page)).toHaveAttribute("aria-disabled", "true", { timeout: 15_000 });
+  await takeRow(open.locator("[data-row]").filter({ hasText: "GPT Large" }).last());
+  await expect(asks(page)).toContainText("Codex, GPT Large");
+  await expect(asks(page)).toContainText("Off until Orchard answers again.");
+  expect(orchard.sent()).toEqual([]);
+});
+
 test("nobody can choose a model while Orchard does not answer", async ({ page, orchard }) => {
   rests(orchard);
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
@@ -548,7 +561,8 @@ test("a tap on a model is refused beside its button if the Lead was changed else
   const open = await picker(page);
   // The page did not hear of it yet.
   mock.project("prj-orchard").lead!.asks = { model: "gpt-small" };
-  await open.locator("[data-row]").filter({ hasText: "GPT Large" }).last().click();
+  await takeRow(open.locator("[data-row]").filter({ hasText: "GPT Large" }).last());
+  await expect.poll(() => orchard.sent().length, "the tap was sent").toBe(1);
   await expect(page.getByRole("alert").filter({ visible: true })).toContainText("The Lead was changed after this was shown.");
   expect(mock.project("prj-orchard").lead!.asks).toEqual({ model: "gpt-small" });
 });

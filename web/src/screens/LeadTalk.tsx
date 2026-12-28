@@ -164,14 +164,14 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
   const wakes = lead.startsItself && !isListed(now.asks ?? {}, offered);
   const later = (next: Agent | null) => { ask(next); focusOn(question); };
   const pick = (next: Agent, effort?: true) => {
-    if (saving || !online) return undefined;
+    if (saving) return undefined;
     const isHere = next.accountId === lead.accountId;
     // The list does not know every effort. So the model that is there already would come without the one that the owner chose.
     if (same(next, now) || !effort && !wakes && isHere && next.asks?.model === now.asks?.model) return ask(undefined);
     // The tool would choose how much effort, which can cost more, and the owner tapped only on a model.
     const loses = !effort && now.asks?.effort !== undefined && next.asks?.effort === undefined;
-    // With an account that is not ready the question says why, and saves nothing.
-    if (!isHere || loses || wakes || account && notReady(account) !== undefined) return later(next);
+    // With an account that is not ready, or without an answer from Orchard, the question says why, and saves nothing.
+    if (!isHere || loses || wakes || !online || account && notReady(account) !== undefined) return later(next);
     ask(undefined);
     return void change.send<Project, SetLead>(path, {
       accountId: next.accountId, startsItself: lead.startsItself, ...sentAsks(next), was: { ...now, startsItself: lead.startsItself },
