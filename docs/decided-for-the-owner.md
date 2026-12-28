@@ -79,7 +79,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 | 55 | Where does "Try it" stand? | Right below what the worker shows. What decides stands in the bar at the bottom, so nothing here moves it. | In a dialog |
 | 57 | The page moves a button right before a tap | Each button that sends ignores a pointer for a moment then | Keep everything above it still |
 | 145 | An older page gets a state that it does not know | It shows nothing there and says that it is out of date | Show the rest |
-| 167 | A tab of an earlier try may reach the page of a new one | Say so, with an issue ([457](https://github.com/DrewRomanyk/Orchard/issues/457)). A check would break pages with names of their own. | Check the address |
+| 167 | A tab of an earlier try may reach the page of a new one | Say so, with issue old-457. A check would break pages with names of their own. | Check the address |
 
 ## Runs, logs and stopping
 
@@ -94,7 +94,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 | 131 | Linux counts the threads of the whole account against a room | 4,000 for ordinary runs, and 1,000 for a room alone | One higher limit |
 | 141 | How many connections may one run have? | A sixteenth of the files for all runs, at most 100. Orchard raises its own limit to 8,192. | No limit |
 | 160 | Which hidden programs does Orchard end on a Mac? | Those in the guard's session or with the run's own `TMPDIR`. Others are named, they can be the owner's. | All in the run's folders |
-| 161 | Use Apple's undocumented trace for hidden programs ([461](https://github.com/DrewRomanyk/Orchard/issues/461))? | Not now. An update can take it away. | Yes |
+| 161 | Use Apple's undocumented trace for hidden programs (old-461)? | Not now. An update can take it away. | Yes |
 | 162 | After a killed guard on Linux, what is the run's? | Only its control group. A program that moved itself is missed. | All that descends from it, also what the owner opened since |
 
 ## Plugins and T3 Code
@@ -229,7 +229,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 | 78 | Several changes raise the number of the data | The next free one at the merge | Reserved numbers, of which a late one is skipped |
 | 152 | How does the owner go back to an older Orchard? | `orchard go-back` | Commands to paste. A wrong number empties the data. |
 | 163 | Runs may still work when it goes back | Refuse and name them, and go on with one more word | Go on, with two agents side by side |
-| 173 | How is a project removed ([421](https://github.com/DrewRomanyk/Orchard/issues/421))? Changed 2026-12-25. | Archived: hidden, its workers stop, and it comes back paused. An archived one can be deleted for good, by writing its name. | Only one of the two |
+| 173 | How is a project removed (old-421)? Changed 2026-12-25. | Archived: hidden, its workers stop, and it comes back paused. An archived one can be deleted for good, by writing its name. | Only one of the two |
 
 ## How Orchard is built
 
@@ -249,12 +249,12 @@ So that nobody asks again. What a decision or an issue already records is not re
 
 - **Accounts:** real agents may run on the owner's plans within each provider's rules, never Claude without a tap. API keys count as much as plans.
 - **Packages:** permissive licenses only, and only if well kept and they save code. pnpm, not npm.
-- **A new task is a prompt to the Lead and nothing else**, also in a project that the same tap makes ([723](https://github.com/DrewRomanyk/Orchard/issues/723)). The Lead asks, then proposes. The task exists once the owner accepts. One tap accepts exactly the list shown, without the tasks that the owner leaves out (2026-12-27), and there is no standing permission.
-- **Small edits of a design** should go through the Lead, once the comparison is reliable ([10](https://github.com/DrewRomanyk/Orchard/issues/10)).
-- **A new design interrupts a worker and does not stop it** ([5](https://github.com/DrewRomanyk/Orchard/issues/5)), and a question does not end a run while other work is left ([6](https://github.com/DrewRomanyk/Orchard/issues/6)). An interrupted worker keeps its place and asks after 30 minutes. None of it is built.
+- **A new task is a prompt to the Lead and nothing else**, also in a project that the same tap makes (old-723). The Lead asks, then proposes. The task exists once the owner accepts. One tap accepts exactly the list shown, without the tasks that the owner leaves out (2026-12-27), and there is no standing permission.
+- **Small edits of a design** should go through the Lead, once the comparison is reliable (old-10).
+- **A new design interrupts a worker and does not stop it** (old-5), and a question does not end a run while other work is left (old-6). An interrupted worker keeps its place and asks after 30 minutes. None of it is built.
 - **Verify stays.** The Lead chooses how, never whether.
-- **Every task has a design,** a small one a few lines. It also holds the build steps and the schedule of a rollout ([50](https://github.com/DrewRomanyk/Orchard/issues/50)).
+- **Every task has a design,** a small one a few lines. It also holds the build steps and the schedule of a rollout (old-50).
 - **Allowing something once** covers exactly the command shown. A tool's own questions go to the Lead first, permissions to the owner.
-- **From the phone** the owner may make every decision that the page offers, and change no settings ([47](https://github.com/DrewRomanyk/Orchard/issues/47)).
+- **From the phone** the owner may make every decision that the page offers, and change no settings (old-47).
 - **The way of working can be changed,** by packs and templates. The safety rules cannot.
 - **Order of work:** Orchard on Orchard first, then the rest.
