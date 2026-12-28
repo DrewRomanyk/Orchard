@@ -89,6 +89,10 @@
 }
 
 @layer base {
+  /* What catches a tap beside a menu has no height of its own, so our bars would lie above it and get that tap.
+     https://base-ui.com/react/overview/quick-start#portals */
+  #root { isolation: isolate; }
+
   /* As the system, unless the owner chose one. All colors above follow it.
      Not scoped to :root so a theme sample can show light and dark side by side with the same tokens. */
   :root { color-scheme: light dark; }

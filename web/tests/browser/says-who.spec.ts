@@ -1,5 +1,5 @@
 import type { Orchard } from "./orchard.ts";
-import { audit, dock, expect, standing, step, test } from "./orchard.ts";
+import { audit, dock, doing, expect, standing, step, test } from "./orchard.ts";
 
 // A task that waits for the owner says so, once, and in the same way on its page, on Home and in the lists.
 
@@ -128,7 +128,7 @@ test("the page and Home say the same while checks run, and while nobody is at ac
   await orchard.open("needs-you");
   await expect(listed("Working")).toHaveCount(1);
   await orchard.open("tasks/t-late");
-  await expect(standing(page)).toHaveText("Its checks run. If one fails, the work goes back by itself.");
+  await expect(standing(page)).toHaveText("Working");
   await expect(says.first()).toContainText("Working");
   await expect(says.first()).not.toContainText("Waiting");
 
@@ -234,8 +234,7 @@ test("work that GitHub calls merged and Orchard does not find asks the owner whe
   await expect(page.getByText("has not found this work")).toHaveCount(0);
   await audit(page);
   await filled(page, "Say whether it is merged…").click();
-  const box = page.getByRole("dialog", { name: "Is it merged?" });
-  await expect(box.getByRole("region", { name: "Is it merged?" })).toBeVisible();
+  await expect(doing(page).getByRole("region", { name: "Is it merged?" })).toBeVisible();
   await page.keyboard.press("Escape");
 
   const { mock } = orchard;

@@ -1,0 +1,6 @@
+[
+  {
+    "taskId": "T2",
+    "why": "It waits for this task, so both would wait for ever."
+  }
+]
