@@ -215,7 +215,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 | What | Gets on Linux |
 |---|---|
 | A push to a pull request into `next` | [The quick check](#the-quick-check), on a computer with the label `orchard-quick`. A newer push stops the older one. |
-| A push to a draft | Nothing, and the status `Linux` stays open. The job `Not checked, because it is a draft` has a green mark all the same, so go by the status. `merge.mjs` refuses a head that nobody checked. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. Then it gets no second check once it is ready. |
+| A push to a draft | Nothing, and the status `Linux` stays open. The job `Not checked, because it is a draft` has a green mark all the same, so go by the status. `merge.mjs` refuses a head that nobody checked. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. Marking it as ready starts nothing, so set the label then too if nobody checked it yet. |
 | A merge into `next` | `check.mjs --browser`, on the one computer with the label `orchard-whole`. Of those that wait, only the newest runs. `scripts/github/runner.sh whole <computer>` gives the label to another one. |
 
 | The status `Linux` | Which means |

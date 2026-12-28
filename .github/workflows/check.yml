@@ -4,7 +4,7 @@ name: Linux
 on:
   pull_request:
     branches: [next]
-    types: [opened, reopened, synchronize, ready_for_review, labeled]
+    types: [opened, reopened, synchronize, labeled]
   push:
     branches: [next]
 # The issues only say which tests have failed by chance before. merge.mjs writes them, with the sign-in of whoever merges.
@@ -14,15 +14,16 @@ permissions:
   checks: write
   issues: read
 # A newer push of a pull request stops the check of the older one. On next one goes on to its end, and only the newest waits.
-# Another label asks for nothing, and a draft with the label "check" had its check before it was ready. Those stop none.
+# Another label asks for nothing, so it stops none. A draft that is ready starts nothing either: it was checked by its label, and four
+# empty jobs held up the queue when several were merged (2026-12-28).
 concurrency:
-  group: ${{ github.event_name == 'push' && 'next' || (github.event.action == 'labeled' && github.event.label.name != 'check' || github.event.action == 'ready_for_review' && contains(github.event.pull_request.labels.*.name, 'check')) && github.run_id || github.event.number }}
+  group: ${{ github.event_name == 'push' && 'next' || github.event.action == 'labeled' && github.event.label.name != 'check' && github.run_id || github.event.number }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 jobs:
   check:
     # Nobody may take the end of a job that checked nothing for a check that passed. So none is ever skipped, which GitHub
     # counts as good, and each writes the status that counts.
-    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'check' || github.event.action == 'ready_for_review' && contains(github.event.pull_request.labels.*.name, 'check')) && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Check' }}
+    name: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Check' }}
     # The whole of next needs the computer that is fast at it, and takes it from no pull request that waits. Which one has that label
     # can change at any time, see runner.sh.
     runs-on: ${{ github.event_name == 'push' && 'orchard-whole' || 'orchard-quick' }}
@@ -33,7 +34,7 @@ jobs:
         shell: bash
     env:
       SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      KIND: ${{ (github.event.action == 'labeled' && github.event.label.name != 'check' || github.event.action == 'ready_for_review' && contains(github.event.pull_request.labels.*.name, 'check')) && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}
+      KIND: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}
     steps:
       - name: Say what happens
         env:
