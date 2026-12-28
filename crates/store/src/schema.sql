@@ -333,6 +333,12 @@ CREATE TABLE IF NOT EXISTS deliveries (
     generation INTEGER,
     -- Words of others that a worker took without a tap.
     automatic INTEGER NOT NULL DEFAULT 0 CHECK (automatic IN (0, 1)),
+    -- When a worker got it last, also if that one is over. Empty if a worker got it before Orchard
+    -- wrote that down.
+    given TEXT,
+    -- The delivery whose place this one took, because the owner gave a note other words. Always the
+    -- first of them.
+    first INTEGER,
     UNIQUE (space, phase, seq),
     CHECK ((generation IS NOT NULL) = (state IN ('leased', 'done'))),
     FOREIGN KEY (space, seq) REFERENCES events (space, seq),
@@ -623,7 +629,8 @@ CREATE TABLE IF NOT EXISTS rollouts (
     off_by_owner INTEGER NOT NULL DEFAULT 0 CHECK (off_by_owner IN (0, 1)),
     next INTEGER NOT NULL DEFAULT 0 CHECK (next IN (0, 1)),
     asked_at INTEGER NOT NULL,
-    paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+    -- The turn in which the owner paused it, so that nobody ends a newer pause from an old page.
+    paused INTEGER,
     -- The change that the owner said is live, if the design names no place.
     is_live TEXT,
     -- What it said the last time, and the numbers that this rests on.
@@ -641,7 +648,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS rollouts_of_a_flag ON rollouts (space, artifac
 CREATE INDEX IF NOT EXISTS rollouts_by_task ON rollouts (space, task);
 
 -- Each time that Orchard moved a flag. It is open until a reading shows what came of it, and there is
--- one open at a time.
+-- one open at a time. Number 0 is the one that was still open when another design was approved, taken over
+-- from the right before.
 CREATE TABLE IF NOT EXISTS rollout_moves (
     space TEXT NOT NULL,
     rollout TEXT NOT NULL,
@@ -1184,6 +1192,10 @@ CREATE TABLE IF NOT EXISTS result_offers (
 -- itself, and any other from the owner's hand. `lead_by_owner` means that the owner asked the
 -- Lead, also about one that it had already. `owner_because` says in plain words why the Lead is not answering it. `closed_by` is the
 -- approval that closed it. Without one, earlier work was reopened.
+--
+-- Asking ends the run, so a worker asks once, and everything that it asked then has its `generation`.
+-- `place` is the order in which it asked. Each question is answered for itself, and the phase goes on
+-- when none of them is open.
 CREATE TABLE IF NOT EXISTS requests (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1205,16 +1217,24 @@ CREATE TABLE IF NOT EXISTS requests (
     owner_because TEXT,
     lead_note TEXT,
     asked_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    place INTEGER NOT NULL DEFAULT 1 CHECK (place BETWEEN 1 AND 5),
     PRIMARY KEY (space, id),
-    -- Asking ends the run, so a worker asks at most once.
-    UNIQUE (space, phase, generation),
+    UNIQUE (space, phase, generation, place),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
-    FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number),
     CHECK (state = 'closed' OR closed_by IS NULL),
     CHECK (with_lead = 0 OR lead_deadline IS NOT NULL)
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS requests_by_task ON requests (space, task);
+
+-- A trigger and no foreign key, because a question before the first approval will be about something
+-- else, and a trigger can change without making the table anew.
+CREATE TRIGGER IF NOT EXISTS a_question_is_about_an_approval BEFORE INSERT ON requests
+WHEN NOT EXISTS (SELECT 1 FROM publications p WHERE p.space = new.space AND p.task = new.task
+    AND p.number = new.publication)
+BEGIN
+    SELECT RAISE(ABORT, 'a question needs an approval that it is about');
+END;
 
 -- Old wordings stay, because an answer may still refer to them. `version` is the question's version
 -- that this wording came with.
@@ -1862,7 +1882,9 @@ CREATE TABLE IF NOT EXISTS lead_news (
 -- What the owner and the Leads of a project wrote to each other. It outlives every run. The run is
 -- the one that read the owner's message last, or the one that wrote the Lead's. A message of the
 -- owner is answered once a Lead wrote back and named it or a later one, and `answer` is what it
--- wrote.
+-- wrote. One that the owner took back answers itself, so nobody waits for an answer to it, and no
+-- agent and no page gets its words. `given` is when that run got it, and empty if that was before
+-- Orchard wrote it down.
 CREATE TABLE IF NOT EXISTS lead_messages (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
@@ -1875,6 +1897,7 @@ CREATE TABLE IF NOT EXISTS lead_messages (
     generation INTEGER,
     call TEXT,
     answer INTEGER REFERENCES lead_messages (seq),
+    given TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
@@ -2022,6 +2045,7 @@ CREATE TABLE IF NOT EXISTS thread_messages (
     generation INTEGER,
     call TEXT,
     answer INTEGER REFERENCES thread_messages (seq),
+    given TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, phase) REFERENCES threads (space, phase),

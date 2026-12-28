@@ -13,8 +13,9 @@ Orchard lets agents work on tasks whose design a person approved. Start from the
 
 ## Checks
 
+- **Every change goes into `main` alone,** after a green quick check and [a review that says what it read](docs/first-tasks/README.md#merge-a-change). Take in `main` only if Git reports a conflict. A change of data, rights or what starts an agent is strict.
 - While you work: `mise exec -- node scripts/near.mjs` checks the types and the nearest tests, which is quicker than what follows and no replacement for it.
-- Once: `mise exec -- pnpm --dir web install --frozen-lockfile`. Before handing off, push and let [GitHub start the check](docs/first-tasks/README.md#github-starts-the-checks): watch the pull request, end your turn, and wake for the result. By hand it is `mise exec -- node scripts/check.mjs --changed`. It says what it left out. [When to run what](docs/first-tasks/README.md#when-to-run-what) has the whole rule. Inside an Orchard run neither can pass, so follow [the worker checks](docs/first-tasks/worker.md).
+- Once: `mise exec -- pnpm --dir web install --frozen-lockfile`. Before handing off, push and let [GitHub start the quick check](docs/first-tasks/README.md#github-starts-the-checks): watch the pull request, end your turn, and wake for the result. By hand it is `mise exec -- node scripts/check.mjs --changed`. It says what it left out. [When to run what](docs/first-tasks/README.md#when-to-run-what) has the whole rule. Inside an Orchard run neither can pass, so follow [the worker checks](docs/first-tasks/worker.md).
 - Several agents share a computer. On Linux a full check runs in [the lane](scripts/lane.mjs). Run other heavy jobs, such as Cargo for the whole workspace or all browser tests, one at a time: `flock -o ~/.cache/orchard/heavy.lock <command>`, on a Mac `lockf -k`, for the full check too. `--changed` is no heavy job unless its first line says so. On Linux put `scripts/light` before a small one.
 - After reporting an open pull request, preview your own caches with `node scripts/tidy.mjs --clear .` at the worktree root. Add `--go` to clear them once builds have stopped.
 - Stop only processes whose ID you noted, never by name.

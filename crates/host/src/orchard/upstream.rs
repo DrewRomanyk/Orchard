@@ -61,6 +61,8 @@ pub struct Asked {
     of: Option<UpstreamView>,
     began: Option<Instant>,
     pub read_at: Option<i64>,
+    /// When the last reading that worked began.
+    pub read_began: Option<Instant>,
     failed: u32,
     /// Since when it cannot be read, and why.
     pub problem: Option<(i64, String)>,
@@ -134,6 +136,7 @@ impl Orchard {
         let news = match read {
             Ok(commit) => {
                 asked.read_at = Some(now());
+                asked.read_began = asked.began;
                 asked.failed = 0;
                 asked.problem = None;
                 !was_fine || before != Some(commit)

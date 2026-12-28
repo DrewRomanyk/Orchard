@@ -357,6 +357,10 @@ const STILL: &[(&str, &str)] = &[
     ("take_back_reader", "about a connected tool"),
     ("start_thread", "a thread belongs to no project"),
     ("write_in_thread", "a thread belongs to no project"),
+    (
+        "change_words",
+        "in a thread, and see `change-your-words` for the others",
+    ),
     ("put_away", "a thread belongs to no project"),
     ("acted_before", "an artifact can belong to several projects"),
     ("begin_action", "an artifact can belong to several projects"),
@@ -382,6 +386,10 @@ const STILL: &[(&str, &str)] = &[
         "an artifact can belong to several projects",
     ),
     ("set_starts", "about an account"),
+    (
+        "tap_rollout",
+        "off is possible at any time, and nothing goes up, see `open-step-by-step`",
+    ),
 ];
 
 /// Whoever adds a tap says what it touches. If that is no project, it needs a reason here.

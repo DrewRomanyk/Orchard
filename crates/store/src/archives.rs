@@ -345,6 +345,9 @@ impl Store {
         if let Some(one) = board.look(&words).waiters_elsewhere(project).next() {
             return Ok(Refusal::WaitedFor(one.title.clone()).into());
         }
+        if let Some(title) = watched(&mut tx, space, RolloutsOf::Project(project)).await? {
+            return Ok(Refusal::FlagIsOpen(title).into());
+        }
         let runs: Vec<_> = runs.iter().map(|(id, n, ..)| (id, n)).collect();
         let conversations = left_of(&mut tx, space, project).await?;
         forget(&mut tx, space, project).await?;
@@ -574,7 +577,9 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     )
     .fetch_all(&mut *tx)
     .await?;
-    let mut shrunk = vec!["projects".to_owned(), "artifacts".to_owned()];
+    let mut shrunk = ["projects", "artifacts", "drafts"]
+        .map(str::to_owned)
+        .to_vec();
     while let Some(parent) = shrunk.pop() {
         for key in keys.chunk_by(|a, b| (&a.0, a.1) == (&b.0, b.1)) {
             let child = &key[0].0;

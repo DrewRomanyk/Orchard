@@ -31,6 +31,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Link a pull request or a flag in a file, see its news and change it with a tap | [`kinds-that-come-along`](kinds-that-come-along.rs), with recorded answers of GitHub |
 | See first what matters most to me, in my own order, with what each agent does right now | [`first-things-first`](first-things-first.rs) |
 | Ask a conversation of mine what needs me, and let it write down a new task | [`connected-tool`](connected-tool.rs) |
+| Say what I want, and have a project for it | [`begin-a-project`](begin-a-project.rs), with two taps at once, a crash in between, folders that are taken, and the demo |
 | Ask an agent something without a project | [`start-a-thread`](start-a-thread.rs) |
 | Keep my own way of working in a private folder | [`private-tools`](private-tools.rs) |
 | Ask for changes, and have them made by the same agent, which still knows what it did | [`same-agent`](same-agent.rs) |
@@ -56,6 +57,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 |---|---|
 | Recover my approval after losing a reply | [`recover-approval`](recover-approval.rs) |
 | Decide once, on exactly what I saw, while agents and a Lead work | [`answer-once`](answer-once.rs) |
+| Answer several questions of one agent, together or one after the other | [`several-questions`](several-questions.rs), with the data of an older Orchard |
 | Repeat a worker's call without doing it twice | [`told-once`](told-once.rs) |
 | Let one run at a time have a conversation, and only one that may go on with it | [`one-conversation`](one-conversation.rs) |
 | Keep my work going when a worker dies | [`survive-handoff`](survive-handoff.rs) |
@@ -65,11 +67,12 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Know what became of something I only asked for, also after a crash or an upgrade, and ask again only where that is safe | [`ask-and-hear`](ask-and-hear.rs), and with programs in [`hear-the-outcome`](hear-the-outcome.rs) |
 | Correct a project's checks while tasks are under way | [`change-checks`](change-checks.rs) |
 | Hear once what a merge frees, also after a crash or an upgrade | [`wait-for-others`](wait-for-others.rs) |
-| Accept the Lead's list of new tasks with one tap, or nothing of it | [`accept-a-list`](accept-a-list.rs) |
+| Accept the Lead's list of new tasks with one tap, without what I leave out, or nothing of it | [`accept-a-list`](accept-a-list.rs) |
 | Let the Lead accept results, and stay the one who decides | [`who-accepts`](who-accepts.rs) for the setting, [`lead-accepts`](lead-accepts.rs) for each answer |
 | Say no or change a right while somebody asks for a pull request | [`a-right-to-open`](a-right-to-open.rs) |
 | End work for good, and only for what I saw | [`end-an-initiative`](end-an-initiative.rs) |
 | Pause a project, and let only chosen tasks go on | [`pause-a-project`](pause-a-project.rs) |
+| Write to an agent at work, and change my words or take them back until it has them | [`change-your-words`](change-your-words.rs), and [in a browser](../web/tests/host/own-words.spec.ts) |
 | Talk with an agent about something that is no task yet | [`talk-in-a-thread`](talk-in-a-thread.rs) |
 
 **In a browser against the real Host,** at desktop and phone size: [the main path](../web/tests/host/main-path.spec.ts), [a thread](../web/tests/host/thread.spec.ts) and [a connection that breaks](../web/tests/host/harness.spec.ts), with `mise exec -- pnpm --dir web test:host`. They need Chrome, so they are not part of the full check.

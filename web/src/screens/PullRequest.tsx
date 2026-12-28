@@ -8,8 +8,8 @@ import { Textarea } from "../components/textarea.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { seen } from "../text/inert.ts";
 import { Doc, Inert, Said } from "../text/Text.tsx";
+import { toSettings } from "../ui/groups.ts";
 import { Act, Facts, Field, More, OldWords, When } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
 import { heard } from "../ui/points.ts";
 import { same, useShown, type Names } from "../ui/shown.ts";
 import { fromWord } from "../ui/kinds.ts";
@@ -25,6 +25,8 @@ import { Wrong } from "./Wrong.tsx";
 const HEAD = "pull-request";
 const Name = ({ of }: { of: string }) => <code><Inert text={of} /></code>;
 
+export type Asks = "to_open" | "to_settle" | undefined;
+
 interface Looking {
   /** Which replacement form is open ("1" or `<id>.<tries>`), kept in the address. */
   looking: string | undefined;
@@ -35,7 +37,9 @@ interface Looking {
 const anew = ({ shown }: SentPullRequest) => `${shown.id}.${shown.tries}`;
 
 /** The way of a finished task to GitHub: filled-in form, one tap to open, and tracked status after. */
-export function PullRequestPart({ task, project, quiet = false, next, ...open }: Looking & {
+export function PullRequestPart({ task, project, quiet = false, next, asked, ...open }: Looking & {
+  /** What the inbox asks about it. Only then a button to open it is the filled one. */
+  asked: Asks;
   /** The page shows already what is there. */
   quiet?: boolean;
   task: Task; project: Project | undefined; next: ReactNode;
@@ -52,16 +56,16 @@ export function PullRequestPart({ task, project, quiet = false, next, ...open }:
   if (sent) {
     return box(
       <>
-        <Sent task={task} project={project} sent={sent} result={result} may={may} next={next} quiet={quiet} {...open} />
+        <Sent task={task} project={project} sent={sent} result={result} may={may} next={next} quiet={quiet} asked={asked} {...open} />
         {sent.notLinked && <p className="text-sm text-muted-foreground">Linking pull request to this task…</p>}
       </>,
     );
   }
   if (!may || !project) return null;
   if (!project.upstream) {
-    return <p id={HEAD} tabIndex={-1} className="text-sm text-muted-foreground">Set a GitHub repository in <a className="text-primary" href={href(["projects", project.id, "settings"])}>project settings</a> to open a pull request.</p>;
+    return <p id={HEAD} tabIndex={-1} className="text-sm text-muted-foreground">Set a GitHub repository in <a className="text-primary" href={toSettings(project.id, "connections")}>project settings</a> to open a pull request.</p>;
   }
-  return box(<Proposal task={task} project={project} next={next} />);
+  return box(<Proposal task={task} project={project} next={next} helps={asked === "to_open" || task.wish?.state === "asks"} />);
 }
 
 function Branches({ all, now }: { all: LeftBranch[]; now: boolean }) {
@@ -166,7 +170,7 @@ export function NotNow({ of: { refusal, asking, again }, children }: { of: Prepa
   );
 }
 
-function Proposal({ task, project, next, leave }: { task: Task; project: Project; next: ReactNode; leave?: () => void }) {
+function Proposal({ task, project, next, helps, leave }: { task: Task; project: Project; next: ReactNode; helps: boolean; leave?: () => void }) {
   const one = useProposal(task, project);
   const change = useChange();
   // Up here, so that what the owner read is still known after a refusal in between.
@@ -180,7 +184,7 @@ function Proposal({ task, project, next, leave }: { task: Task; project: Project
       <WhatGoes task={task} project={project} one={one} busy={change.busy} />
       <Decide next={next}>
         {cancel}
-        <Act look="go" change={change} shown={shown} off={one.off} late="Still contacting GitHub…" onAct={(was) =>
+        <Act look={helps ? "go" : "plain"} change={change} shown={shown} off={one.off} late="Still contacting GitHub…" onAct={(was) =>
           void change.send<Task, SendPullRequest>(paths.task(task.id) + "/pull-request", one.body(was), {
             say: onto ? `Adding commit to #${onto}` : one.draft ? "Opening draft" : "Opening pull request", shows: paths.read.task(task.id), sent: one.key, focus: HEAD, ...(leave && { next: leave }),
           })}>{onto ? `Add commit to #${onto}` : one.draft ? "Open draft" : "Open pull request"}</Act>
@@ -375,14 +379,14 @@ export function standsOf(task: Task, sent: SentPullRequest): PrState | undefined
   return sent.stands === "merged" || sent.stands === "closed" ? sent.stands : (linked && prState(linked)) ?? (sent.draft ? "draft" : sent.stands);
 }
 
-function Sent({ task, project, sent, result, may, next: coming, quiet, looking, look }: Looking & { next: ReactNode; quiet: boolean; task: Task; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
+function Sent({ task, project, sent, result, may, next: coming, quiet, asked, looking, look }: Looking & { next: ReactNode; quiet: boolean; asked: Asks; task: Task; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
   // The Host puts it together from the place. Nothing else of an answer becomes a link.
   const address = addressOf(sent);
   const problem = sent.problem && <p className={sent.state === "half" ? "note bad" : "note"}><Inert text={sent.problem} /></p>;
   const own = result === sent.resultId;
   // An open one has what was accepted then. A closed one can be followed by another one for the same result.
   const next = may && sent.state === "opened" && (!own || sent.stands === "closed");
-  if ((next || (sent.state === "half" && may)) && looking === anew(sent) && project) return <>{problem}<Proposal task={task} project={project} next={coming} leave={() => { look(undefined); focusOn(HEAD); }} /></>;
+  if ((next || (sent.state === "half" && may)) && looking === anew(sent) && project) return <>{problem}<Proposal task={task} project={project} next={coming} helps leave={() => { look(undefined); focusOn(HEAD); }} /></>;
   const merged = task.plan.merged.includes(sent.resultId);
   const against = heard(task.plan.words, { resultId: sent.resultId, flag: task.plan.flag }, "merged").some((word) => word.reached);
   const into = project && project.base !== sent.base ? "the project’s base branch" : <Name of={sent.base} />;
@@ -406,7 +410,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
         : sent.state === "opened" && (
           <p className="text-sm text-muted-foreground empty:hidden">
             {against ? <>Marked as not merged in {into}.</>
-              : sent.stands === "merged" ? <>GitHub says so, but Orchard has not found this work in <Name of={sent.base} /> yet.{own && " If it is in, say so in the menu of the task."}</>
+              : sent.stands === "merged" ? asked !== "to_settle" && <>GitHub says so, but Orchard has not found this work in <Name of={sent.base} /> yet.</>
               : sent.stands === "closed" ? "Closed without merging."
               : may && own && sent.changed ? "Updated on GitHub — merge with a merge commit so Orchard detects it." : null}
           </p>
@@ -421,7 +425,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
       <Branches all={sent.left} now={false} />
       {next && project && (
         <Decide next={coming}>
-          <Button onClick={() => { look(anew(sent)); focusOn(HEAD); }}>{sent.stands === "open" ? "Add latest commit" : "Open another pull request"}</Button>
+          <Button variant={asked === "to_open" ? "default" : "outline"} onClick={() => { look(anew(sent)); focusOn(HEAD); }}>{sent.stands === "open" ? "Add latest commit" : "Open another pull request"}</Button>
         </Decide>
       )}
       {sent.state === "half" && may && <Finish task={task} sent={sent} own={own} anew={() => { look(anew(sent)); focusOn(HEAD); }} />}

@@ -1,10 +1,11 @@
 import { useId, useState } from "react";
-import type { Phase, Task, Try } from "../api/types.ts";
+import type { Account, Phase, Task, Try } from "../api/types.ts";
 import { Segmented } from "../components/segmented.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { More, Output, When } from "../ui/parts.tsx";
 import { currentTry, isRunning, triesSay } from "../ui/words.ts";
 import { AskMeFirst, StartsItself } from "./ByItself.tsx";
+import { Stuck } from "./Limit.tsx";
 import { CheckSign, ToMade } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -49,7 +50,7 @@ export function Tried({ phase, view, said = false }: { phase: Phase; view: TaskV
   return (
     <section aria-label="Tries" className="grid grid-cols-[minmax(0,1fr)] gap-3">
       {now && <p className="font-semibold"><Named of={now} /></p>}
-      {task.stage !== "dropped" && <Next phase={phase} task={task} said={said} />}
+      {task.stage !== "dropped" && <Next phase={phase} task={task} accounts={view.accounts} said={said} />}
       {all.length > 0 && (
         <ol aria-label="Each try" className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
           {all.map((one) => <li key={one.generation}><More title={one === now ? "What failed before this try" : <Named of={one} />}>{() => <One of={one} phase={phase} view={view} ended={one !== now} />}</More></li>)}
@@ -60,7 +61,7 @@ export function Tried({ phase, view, said = false }: { phase: Phase; view: TaskV
   );
 }
 
-function Next({ phase, task, said }: { phase: Phase; task: Task; said: boolean }) {
+function Next({ phase, task, accounts, said }: { phase: Phase; task: Task; accounts: Account[] | undefined; said: boolean }) {
   const next = phase.tries?.next;
   if (!next) return null;
   const yes = task.startsItself?.holds ? task.startsItself : undefined;
@@ -79,7 +80,7 @@ function Next({ phase, task, said }: { phase: Phase; task: Task; said: boolean }
   return (
     <>
       <p><Inert text={next.says} /></p>
-      {stuck && <p className="note"><b>It could not go back yet:</b> <Inert text={stuck} /> Orchard tries again.</p>}
+      {stuck && <Stuck what="It could not go back yet:" says={stuck} account={accounts?.find((one) => one.id === yes?.accountId)} />}
       {yes && <AskMeFirst task={task} number={yes.number} focus="title" />}
     </>
   );

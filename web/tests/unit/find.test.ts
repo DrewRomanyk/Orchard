@@ -18,7 +18,8 @@ const names = (query: string, target: string | undefined = "o") =>
 test("without words it shows what needs the owner and what they can start", () => {
   assert.deepEqual(names(""), { "Needs you": ["Keep long logs readable", "Zeit für später"], Start: ["New task", "New project", "New thread"] });
   assert.deepEqual(names("  "), names(""));
-  assert.deepEqual(find("", {}, undefined), [{ label: "Start", hits: [{ to: "#/projects/new", name: "New project", starts: true }, { to: "#/threads/new", name: "New thread", starts: true }] }]);
+  assert.equal(find("", { projects: [] }, "new")[0]!.hits[0]!.to, "#/new", "without a project a task begins a new one");
+  assert.deepEqual(find("", {}, undefined), [{ label: "Start", hits: [{ to: "#/new", name: "New project", starts: true }, { to: "#/threads/new", name: "New thread", starts: true }] }]);
 });
 
 test("what is most urgent comes first, so the end of a long list cuts off the rest", () => {
@@ -37,6 +38,8 @@ test("every word has to fit, in any order, by the project too, and accents make 
   assert.deepEqual(names("変更"), { Tasks: ["予定の変更を知らせる"] });
   assert.deepEqual(names("orchard settings"), { "Settings of projects": ["Settings of Orchard"] });
   assert.deepEqual(names("cafe checks"), { "Settings of projects": ["Settings of Café Kalender"] });
+  const leads = (query: string) => find(query, { projects }, undefined).flatMap(({ hits }) => hits.map(({ to }) => to));
+  assert.deepEqual([leads("orchard settings"), leads("orchard checks"), leads("orchard branch")].map(([to]) => to?.replace(/^.*\/settings/, "")), ["", "/work", "/work"]);
   assert.deepEqual(names("budget"), { Settings: ["Agents and plans"] });
   assert.deepEqual(names("new task"), { Start: ["New task"] });
   assert.deepEqual(names(".*"), {});

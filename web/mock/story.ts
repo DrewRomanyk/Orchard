@@ -3,6 +3,7 @@ import type {
   Project, Proposal, Ranked, Reader, Run, Task, Untouched,
 } from "../src/api/types.ts";
 import { everyWay } from "./proof.ts";
+import { CANNOT } from "./fates.ts";
 import type { KeptThread } from "./threads.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
@@ -175,24 +176,24 @@ export function story(now = Date.now()): World {
 
   const accounts: Account[] = [
     {
-      id: "acc-codex", name: "Codex", kind: "codex", available: true, budget: "no_limit", starts: "balanced",
+      id: "acc-codex", name: "Codex", kind: "codex", cannot: CANNOT, available: true, budget: "no_limit", starts: "balanced",
       runsAs: "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.",
       pays: "Your ChatGPT plan. Each run uses its limits.",
       reach: "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
     },
     {
-      id: "acc-claude", name: "Claude Code", kind: "claude", available: true, budget: "not_set", starts: "ask",
+      id: "acc-claude", name: "Claude Code", kind: "claude", cannot: CANNOT, available: true, budget: "not_set", starts: "ask",
       signedIn: "somebody-1",
       pays: "Your Claude plan. Each run uses its limits.",
       reach: "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
     },
     {
-      id: "acc-google", name: "Antigravity", kind: "antigravity", available: false, why: "Signed out. Open Antigravity and sign in.",
+      id: "acc-google", name: "Antigravity", kind: "antigravity", cannot: CANNOT, available: false, why: "Signed out. Open Antigravity and sign in.",
       budget: "not_set", starts: "balanced", pays: "Your Google plan.", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
       runsAs: "Orchard cannot tell who is signed in to Antigravity, so it runs as whoever that is then.",
     },
     {
-      id: "acc-demo", name: "Stand-in", kind: "stand_in", available: true, budget: "no_limit", starts: "balanced",
+      id: "acc-demo", name: "Stand-in", kind: "stand_in", cannot: CANNOT, available: true, budget: "no_limit", starts: "balanced",
       signedIn: "somebody-1",
       pays: "Nobody. It is a small script for trying things out.", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
     },
@@ -765,7 +766,7 @@ export function newTasks(project: Project, pack: Pack): Proposal {
   return {
     number: 4, projectId: project.id, accountId: "acc-codex", at: new Date().toISOString(), state: "open",
     why: "You asked for a way to take a month of work out of Orchard. The button comes last, because it calls the other two.",
-    checks: project.checks, base: project.base, flags: [],
+    checks: project.checks, base: project.base, flags: [], drafts: [],
     tasks: [
       {
         key: "format", title: "Write a month as CSV", outcome: "A month can be written to a file that a spreadsheet opens.", workflow, approves: true, waits: [],
@@ -780,8 +781,8 @@ export function newTasks(project: Project, pack: Pack): Proposal {
         key: "button", title: "Export button", outcome: "Somebody can export the month that they look at.", workflow, approves: false, flag: "export",
         design: "## Outcome\n\nOne button exports the month on screen.\n\n## Acceptance\n\n1. The file has the month on screen.\n\nNot known: where the button goes on a phone.\n",
         waits: [
-          { onNew: "format", says: "Build waits until “Write a month as CSV” is merged.", why: "It calls the code that writes the file.", reached: false },
-          { on: "t-late", says: "Build waits until “Refuse late saves from a stopped worker” is merged.", why: "Both change the same screen.", reached: false },
+          { onNew: "format", says: "Build waits until “Write a month as CSV” is merged.", why: "It calls the code that writes the file.", reached: false, until: "merged" },
+          { on: "t-late", says: "Build waits until “Refuse late saves from a stopped worker” is merged.", why: "Both change the same screen.", reached: false, until: "merged" },
         ],
       },
     ],

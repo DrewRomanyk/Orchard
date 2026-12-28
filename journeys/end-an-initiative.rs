@@ -23,10 +23,10 @@ use orchard_core::{
 use orchard_store::{
     About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing, Decide,
     Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked,
-    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewsView, NotNow, PauseShown,
-    Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown, Stops, Store,
-    TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting,
-    WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
+    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow,
+    OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown,
+    Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict,
+    Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -1031,6 +1031,7 @@ const STILL: &[(&str, &str)] = &[
     ("looked", "what GitHub says of a tap from before"),
     ("stands", "what GitHub says of a tap from before"),
     ("was_made", "only reads"),
+    ("made_task", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
     ("report", "a word about what is outside"),
@@ -1099,6 +1100,10 @@ const STILL: &[(&str, &str)] = &[
     ("talk_for_lead", "about the Lead's own run"),
     ("reply_to_owner", "a word to the owner"),
     ("write_to_lead", "a word to the project's Lead"),
+    (
+        "begin_with_lead",
+        "the first word to a Lead that it chooses",
+    ),
     ("refresh_lead", "about the conversation with the Lead"),
     ("ask", "needs a worker that is not cut off"),
     ("attach", "needs a worker that is not cut off"),
@@ -1211,6 +1216,13 @@ const STILL: &[(&str, &str)] = &[
     ("forget_reads", "about the Host"),
     ("end_first_look", "about the Host"),
     ("hand_up_overdue", "leaves out dropped tasks, see below"),
+    ("move_on", "the drop ended what it would move"),
+    ("may_still_move", "the drop ended what it would move"),
+    ("tap_rollout", "the drop ended what it is about"),
+    (
+        "saw_flag",
+        "the drop ended what it is about, see `open-step-by-step`",
+    ),
 ];
 
 /// The names of the methods that write, read from the store itself.
@@ -1359,6 +1371,17 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.note(tap(), &of_undecided, "Softer", 1, none).await?;
     check("note", said == Tapped::Refused(NO)).await?;
+    let change = NewWords {
+        of: OwnWords::Note {
+            phase: &of_undecided,
+            publication: 1,
+        },
+        message: 1,
+        was: "Loud",
+        says: None,
+    };
+    let said = store.change_words(tap(), change).await?;
+    check("change_words", said == Tapped::Refused(NO)).await?;
     let said = desk.decide(store, tap(), &result).await?;
     check("decide", said == Tapped::Refused(NO)).await?;
     let back = Decide {
@@ -1397,6 +1420,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.approve(tap(), &undecided, approve).await?;
     check("approve", said == Tapped::Refused(NO)).await?;
+    let said = store.let_move(tap(), &undecided, (1, 1), &[]).await?;
+    check("let_move", said == Tapped::Refused(NO)).await?;
     let undoes = Undoes {
         publication: 1,
         ..Undoes::default()
@@ -1574,9 +1599,9 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         generation: 1,
         ..Receiver::default()
     };
-    let said = store.answer(tap(), choice, none).await?;
+    let said = store.answer(tap(), &[choice], none).await?;
     check("answer", said == Tapped::Refused(NO)).await?;
-    let said = store.answer_and_go_on(tap(), choice, none, on).await?;
+    let said = store.answer_and_go_on(tap(), &[choice], none, on).await?;
     check("answer_and_go_on", said == Tapped::Refused(NO)).await?;
     let said = store.take(tap(), &question, 1).await?;
     check("take", said == Tapped::Refused(NO)).await?;

@@ -26,6 +26,7 @@ use crate::{
     initiatives::{asking, members},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
+    own_words::{Fate, note_fate, place},
     pauses::{self, For, PauseView},
     plugins::steered,
     projects::{Agent, budget_named, kind_named},
@@ -384,6 +385,8 @@ pub struct TaskSummary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InboxView {
     pub tasks: Vec<TaskSummary>,
+    /// Those of archived projects. Nothing in them waits, but somebody can still get a flag there.
+    pub put_away: Vec<TaskSummary>,
     /// The initiatives that ask whether they are complete.
     pub asking: Vec<AskingInitiative>,
     /// The projects that are paused now.
@@ -602,6 +605,12 @@ pub struct MessageView {
     pub outdated: bool,
     pub author: String,
     pub at: String,
+    /// What became of a note of the owner. `None` for everything else.
+    pub fate: Option<Fate>,
+    /// The ID that it had before the owner gave it other words.
+    pub first: Option<i64>,
+    /// The agent at work got it.
+    pub has_it: bool,
 }
 
 /// A question as its worker or the Lead put it.
@@ -979,9 +988,10 @@ impl Store {
     /// What can wait for the owner, all of it from one moment. Nothing in an archived project does.
     pub async fn inbox(&self, space: &str) -> Result<InboxView> {
         let mut tx = self.0.begin().await?;
-        let mut tasks = summaries(&mut tx, space, None).await?;
+        let all = summaries(&mut tx, space, None).await?.into_iter();
         let archived = archives::ids(&mut tx, space).await?;
-        tasks.retain(|task| !archived.contains(&task.project));
+        let (put_away, tasks): (Vec<_>, Vec<_>) =
+            all.partition(|task| archived.contains(&task.project));
         let asking = asking(&mut tx, space, &tasks).await?;
         let mut paused = pauses::paused(&mut tx, space).await?;
         paused.retain(|project| !archived.contains(project));
@@ -996,6 +1006,7 @@ impl Store {
         });
         Ok(InboxView {
             tasks,
+            put_away,
             asking,
             paused,
             projects: ranked.collect(),
@@ -1044,7 +1055,8 @@ impl Store {
         let sending = sending(&mut tx, space, task).await?;
         let drafted_by = sqlx::query_scalar(
             "SELECT r.name FROM drafts d JOIN readers r ON r.space=d.space AND r.id=d.reader
-            WHERE d.space=? AND d.task=?",
+            WHERE d.space=?1 AND (d.task=?2 OR d.number=
+                (SELECT draft FROM draft_tasks WHERE space=?1 AND task=?2))",
         )
         .bind(space)
         .bind(task)
@@ -1496,7 +1508,8 @@ async fn lead(
     .await?;
     let waiting = sqlx::query(
         "SELECT d.id, e.kind, e.artifact AS key, e.value, '' AS consequence,
-        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at FROM lead_queue q
+        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at, NULL AS fate, d.given, d.first,
+        0 AS has_it FROM lead_queue q
         JOIN events e USING(space,seq) JOIN deliveries d USING(space,seq)
         WHERE q.space=? AND q.lead=? AND d.phase=q.lead ORDER BY q.seq",
     )
@@ -2027,7 +2040,7 @@ const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
 
 /// A check's result says nothing once the same check ended again for this phase. What a check
 /// printed is left out if another command ran under its name since.
-const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at,
+const WAITING: &str = concat!("SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at, ", note_fate!(), ",
     coalesce(o.consequence,'') AS consequence, coalesce(k.output,'') AS output,
     iif(e.kind='check_changed',e.revision,'') AS ran_on, 0 AS outdated
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
@@ -2046,7 +2059,7 @@ const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e
         WHERE l.space=d.space AND l.phase=d.phase AND l.seq>d.seq
         AND n.connection IS NULL AND n.kind=e.kind AND n.key=e.key))
     AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
-    ORDER BY e.kind='check_changed', d.seq";
+    ORDER BY e.kind='check_changed', ", place!());
 
 const JOINED: &str = "SELECT j.*,
     EXISTS (SELECT 1 FROM results r WHERE r.space=j.space AND r.phase=j.phase
@@ -2058,7 +2071,10 @@ const JOINED: &str = "SELECT j.*,
 /// What was said to a worker, and whether it still counts.
 macro_rules! said {
     () => {
-        "SELECT d.phase, p.name, d.id, e.kind, e.key, e.value, e.author, e.at,
+        concat!(
+            "SELECT d.phase, p.name, d.id, e.kind, e.key, e.value, e.author, e.at, ",
+            note_fate!(),
+            ",
     coalesce(o.consequence,'') AS consequence, '' AS output, '' AS ran_on,
     e.kind='note' AND (d.generation<=p.redo_after OR e.revision<>(SELECT max(b.number)
         FROM publications b WHERE b.space=p.space AND b.task=p.task)) AS outdated
@@ -2074,6 +2090,7 @@ macro_rules! said {
     AND NOT (e.kind='interpretation' AND EXISTS (SELECT 1 FROM answers n
         WHERE n.space=d.space AND n.request=e.artifact AND n.kind='decision'))
     "
+        )
     };
 }
 
@@ -2085,7 +2102,8 @@ const TAKEN_UP: &str = concat!(
     said!(),
     "AND p.task=?2 AND d.state='done' AND d.generation > coalesce((SELECT max(r.generation) FROM results r
         WHERE r.space=d.space AND r.phase=d.phase AND r.decision='accepted'),0)
-    ORDER BY d.seq"
+    ORDER BY ",
+    place!()
 );
 
 /// The same for an agent that takes over the work of another one in the middle of a phase of the
@@ -2098,7 +2116,9 @@ const TOLD_BEFORE: &str = concat!(
     said!(),
     "AND (d.state='done' OR d.state='leased' AND d.phase<>?2)
     AND p.shares_agent=1 AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
-    ORDER BY d.seq) WHERE outdated=0"
+    ORDER BY ",
+    place!(),
+    ") WHERE outdated=0"
 );
 
 async fn with_files(
@@ -2300,6 +2320,12 @@ impl MessageView {
             outdated: row.try_get("outdated")?,
             author: row.try_get("author")?,
             at: row.try_get("at")?,
+            fate: match row.try_get("fate")? {
+                Some(fate) => Some(Fate::named(fate, row.try_get("given")?)),
+                None => None,
+            },
+            first: row.try_get("first")?,
+            has_it: row.try_get("has_it")?,
         })
     }
 }

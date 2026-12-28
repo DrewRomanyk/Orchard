@@ -29,6 +29,8 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
   const plans = revision === task.design.latest.number ? task.rolloutPlans?.plans ?? [] : [];
   const wrong = revision === task.design.latest.number ? task.rolloutPlans?.wrong : undefined;
   const moves = isReady(plans) && !alone;
+  // Without a yes for it nobody would watch such a flag any more, so the Host refuses that.
+  const watched = moves ? [] : task.rollouts.filter(({ can }) => can.includes("off"));
   const itself = useStarting(view);
   const known = commandsOf({ task, project, projectUnread });
   const { publication, edit, latest, untouched } = task.design;
@@ -43,7 +45,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
     leftOut: leftOut(task),
-    rollouts: plans.map(({ says, shown, missing }) => ({ says, shown, missing })), wrong,
+    rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong,
   };
   const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);
@@ -67,7 +69,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     read(round);
     setTaken(undefined);
   }, [own, read, round]);
-  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : off;
+  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off;
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
@@ -109,9 +111,10 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
         <>
           <Plans plans={plans} />
           {isReady(plans) ? <Tick checked={!alone} onTick={(yes) => moveAlone(!yes)}>Let Orchard move {plans.length === 1 ? "this flag" : "these flags"} by {plans.length === 1 ? "this schedule" : "these schedules"}</Tick>
-            : <p className="text-sm text-muted-foreground">You can approve the design now and say yes to this later, under Rollout.</p>}
+            : watched.length === 0 && <p className="text-sm text-muted-foreground">You can approve the design now and say yes to this later, under Rollout.</p>}
         </>
       )}
+      {watched.length > 0 && <p className="note"><b>Orchard still watches <Inert text={list(watched.map(({ flag }) => flag))} />, and somebody can have {watched.length === 1 ? "it" : "them"}.</b> After this approval nobody would. Turn {watched.length === 1 ? "it" : "them"} off or move {watched.length === 1 ? "it" : "them"} yourself first, under Rollout.</p>}
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} of={itself} />}

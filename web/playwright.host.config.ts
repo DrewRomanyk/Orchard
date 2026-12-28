@@ -6,6 +6,8 @@ export default defineConfig({
   ...base,
   testDir: "tests/host",
   globalSetup: "./tests/host/prepared.ts",
+  // Only the fixtures of the mock's tests take back what Playwright leaves.
+  use: { ...base.use, reuseContext: false },
   timeout: 60_000,
   expect: { timeout: 20_000 },
 });

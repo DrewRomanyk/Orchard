@@ -19,7 +19,7 @@ export default defineConfig({
   timeout: 20_000,
   expect: { timeout: 4_000 },
   reporter: "list",
-  use: { ...(chrome ? { channel: "chrome" } : {}), locale: "en-GB", trace: "off" },
+  use: { ...(chrome ? { channel: "chrome" } : {}), locale: "en-GB", trace: "off", reuseContext: true },
   projects: [
     { name: "desktop", use: { viewport: { width: 1280, height: 800 } } },
     { name: "phone", use: { viewport: { width: 360, height: 740 }, hasTouch: true }, testIgnore: "notices.spec.ts", // They look the same there.

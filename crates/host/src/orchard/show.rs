@@ -366,7 +366,7 @@ fn task_plan(task: &store::TaskSummary) -> TaskPlan {
     }
 }
 
-fn point(point: Reached) -> Point {
+pub fn point(point: Reached) -> Point {
     match point {
         Reached::DesignApproved => Point::DesignApproved,
         Reached::Accepted => Point::Accepted,
@@ -456,6 +456,24 @@ pub fn talk_line(message: store::TalkView) -> TalkLine {
         }),
         about: told.about,
         initiative: told.initiative.map(|wished| wished.initiative_id),
+        draft: told.draft.map(|draft| draft.number),
+    }
+}
+
+fn fate(fate: store::Fate) -> Fate {
+    Fate {
+        state: match fate.state {
+            store::FateState::Waits => FateState::Waits,
+            store::FateState::Got => FateState::Got,
+            store::FateState::Read => FateState::Read,
+            store::FateState::Unsure => FateState::Unsure,
+            store::FateState::MayWork => FateState::MayWork,
+            store::FateState::Unknown => FateState::Unknown,
+            store::FateState::TakenBack => FateState::TakenBack,
+        },
+        may_change: fate.may_change,
+        may_take_back: fate.may_take_back,
+        at: fate.at,
     }
 }
 
@@ -545,6 +563,7 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             store::TalkState::WithLead => TalkState::WithLead,
             store::TalkState::Answered => TalkState::Answered,
         }),
+        fate: message.fate.map(fate),
         thread: message.thread.map(|with| WithThread {
             thread_id: with.thread,
             begins: with.begins,
@@ -566,7 +585,24 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             initiative_id: wished.initiative,
             name: wished.name,
         }),
+        draft: message.draft.map(|draft| WithDraft {
+            number: draft.number,
+            title: draft.title,
+            tool: draft.tool,
+        }),
+        ran: message.ran.map(|ran| Ran {
+            asks: asks::shown(&ran.asks),
+            models: (!ran.models.is_empty()).then(|| models(&ran.models)),
+        }),
     }
+}
+
+fn models(all: &[store::Named]) -> Vec<Model> {
+    let models = all.iter().map(|one| Model {
+        name: one.model.clone(),
+        answered: one.answered,
+    });
+    models.collect()
 }
 
 pub fn task(view: &store::TaskView, around: &Around) -> Task {
@@ -967,9 +1003,9 @@ fn phase(
         chosen_before: Some(chosen).filter(|chosen| !chosen.is_empty()),
         waiting: (full.waiting.iter())
             .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
-            .map(waiting)
+            .map(for_owner)
             .collect(),
-        taken_up: full.taken_up.iter().map(message).collect(),
+        taken_up: full.taken_up.iter().map(for_owner).collect(),
         part_of: full.part_of.clone(),
         shares_agent: full.shares_agent.then_some(true),
         same_agent: full.same_agent.clone().map(|one| RunOfTask {
@@ -1099,13 +1135,7 @@ pub fn run(run: &store::RunView) -> Run {
         }),
         kept: None,
         closing: (run.ended_at.is_some() && !run.settled).then_some(true),
-        models: run.models.as_ref().map(|models| {
-            let models = models.iter().map(|one| Model {
-                name: one.model.clone(),
-                answered: one.answered,
-            });
-            models.collect()
-        }),
+        models: run.models.as_deref().map(models),
     }
 }
 
@@ -1255,11 +1285,16 @@ pub fn message(message: &store::MessageView) -> Message {
         text,
         at: message.at.clone(),
         check: None,
+        fate: None,
+        first: None,
+        outdated: None,
+        has_it: None,
     }
 }
 
-/// The same for the owner's page, where a check says how it ended without a commit in front.
-fn waiting(message: &store::MessageView) -> Message {
+/// The same for the owner's page, where a check says how it ended without a commit in front, and a note
+/// has only the owner's own words, with what became of it.
+fn for_owner(message: &store::MessageView) -> Message {
     let check = (message.kind == CHECK_CHANGED).then(|| CheckNews {
         name: message.about.clone(),
         state: check_state(store::CheckState::named(&message.text)),
@@ -1268,7 +1303,14 @@ fn waiting(message: &store::MessageView) -> Message {
     });
     Message {
         check,
-        ..self::message(message)
+        fate: message.fate.clone().map(fate),
+        first: message.first.map(message_id),
+        outdated: message.outdated.then_some(true),
+        has_it: message.has_it.then_some(true),
+        ..self::message(&store::MessageView {
+            outdated: false,
+            ..message.clone()
+        })
     }
 }
 
@@ -1995,6 +2037,17 @@ pub fn inbox(
     let mut items: Vec<_> = (tasks.clone())
         .flat_map(|task| about(task, &known.tasks, around))
         .collect();
+    for one in &around.rollouts {
+        let task = known.put_away.iter().find(|task| task.id == one.task);
+        let detail = task.and_then(|task| {
+            let names = (task.title.as_str(), task.project_name.as_str());
+            rollouts::asks_although_put_away(one, &around.outside, names)
+        });
+        items.extend(
+            task.zip(detail)
+                .map(|(task, detail)| flag_asks(task, one, detail)),
+        );
+    }
     // What they looked at stands with its task.
     items.retain(|item| {
         let request = item.request_id.as_ref();
@@ -2095,6 +2148,15 @@ pub fn inbox(
                 InboxKind::ToOpen,
                 "What you accepted last is not in its pull request yet.",
             ),
+            AfterYes::Settles { number, base } => new(
+                "to-settle",
+                Section::NeedsYou,
+                InboxKind::ToSettle,
+                &format!(
+                    "#{number} was merged at GitHub, but Orchard does not find this work in {base}. \
+                     Say whether it is in."
+                ),
+            ),
             AfterYes::Rests => new(
                 "rests",
                 Section::Waiting,
@@ -2108,7 +2170,7 @@ pub fn inbox(
 }
 
 /// What comes after the owner accepted all of a task, until it is merged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AfterYes {
     /// Only the owner's tap opens its pull request.
     Opens,
@@ -2116,7 +2178,10 @@ pub enum AfterYes {
     Adds,
     /// Somebody is at it, here or at GitHub.
     GoesOn,
-    /// The owner said no to a pull request, or there is no place for one.
+    /// GitHub says that it is merged and Orchard does not find it, so only the owner can say whether
+    /// this work is in. `base` is the branch, or words for it.
+    Settles { number: i64, base: String },
+    /// The owner said no to a pull request or that it is not merged, or there is no place for one.
     Rests,
 }
 
@@ -2128,14 +2193,30 @@ pub struct Way {
     pub said_no: bool,
     /// A right of the owner opens it without a tap, or their tap is just being written down.
     pub opens_itself: bool,
-    /// Somebody linked a pull request that Orchard did not open.
+    /// A pull request that Orchard did not open is open, see [`is_open_for`].
     pub has_other: bool,
+    /// The owner said that what they accepted last is not merged.
+    pub not_merged: bool,
+    /// Orchard looked for the work itself since GitHub said that it is merged.
+    pub looked: bool,
+}
+
+/// Whether this pull request takes the task further: the owner knows that it belongs there, and it was
+/// open when somebody last read it. Any agent can link one, and that must not silence what asks.
+pub fn is_open_for(task: &str, one: &store::ArtifactView) -> bool {
+    use orchard_core::artifact::Value;
+    let open = |value: &Value| matches!(value, Value::Text(is) if is == "open");
+    let state = one.fields.get("state");
+    !one.gone
+        && state.is_some_and(open)
+        && (one.links.iter()).any(|link| link.confirmed && link.task == task)
 }
 
 /// What was sent last for a task.
 #[derive(Clone, Copy, Debug)]
 pub struct LastSent<'a> {
     pub state: &'a store::SendingState,
+    pub base: &'a str,
     /// It has what was accepted last.
     pub newest: bool,
     /// See [`store::SendingView::let_be`].
@@ -2147,28 +2228,41 @@ pub fn after_yes(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
     if way.opens_itself {
         return AfterYes::GoesOn;
     }
+    let rests = match way.has_other {
+        true => AfterYes::GoesOn,
+        false => AfterYes::Rests,
+    };
+    let opens = match way.has_place && !way.said_no && !way.has_other {
+        true => AfterYes::Opens,
+        false => rests.clone(),
+    };
     let Some(sent) = sent else {
-        return match way {
-            Way {
-                has_other: true, ..
-            } => AfterYes::GoesOn,
-            Way { said_no: true, .. }
-            | Way {
-                has_place: false, ..
-            } => AfterYes::Rests,
-            _ => AfterYes::Opens,
-        };
+        return opens;
     };
     match sent.state {
         SendingState::Sending => AfterYes::GoesOn,
-        SendingState::Opened { stood, .. } => match stood {
-            Stood::Open if !sent.newest => AfterYes::Adds,
-            Stood::Merged if !sent.newest && way.has_place => AfterYes::Opens,
-            Stood::Open | Stood::Merged => AfterYes::GoesOn,
-            Stood::Closed => AfterYes::Rests,
+        SendingState::Opened {
+            stood: Stood::Open, ..
+        } => match sent.newest {
+            true => AfterYes::GoesOn,
+            false => AfterYes::Adds,
         },
+        SendingState::Opened { .. } if !sent.newest => opens,
+        SendingState::Opened {
+            stood: Stood::Merged,
+            number,
+            ..
+        } if !way.not_merged => match way.looked {
+            // It says so before Orchard read the branch, and mostly the work is there.
+            false => AfterYes::GoesOn,
+            true => AfterYes::Settles {
+                number: *number,
+                base: sent.base.into(),
+            },
+        },
+        SendingState::Opened { .. } => rests,
         // Before the owner left it as it is, it asks for itself.
-        SendingState::Half { .. } if sent.let_be => AfterYes::Rests,
+        SendingState::Half { .. } if sent.let_be => rests,
         SendingState::Half { .. } => AfterYes::GoesOn,
     }
 }
@@ -2214,22 +2308,21 @@ pub struct More {
 /// Everything that needs the owner. What a paused project would ask is only counted.
 pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More) -> Inbox {
     let mut waits: BTreeMap<Id, WaitsThere> = BTreeMap::new();
-    let mut waits_in = |project: &str, question: bool| {
+    let mut waits_in = |project: &str, questions: Option<i64>| {
         let there = waits.entry(project.into()).or_insert_with(|| WaitsThere {
             project_id: project.into(),
             questions: 0,
             others: 0,
         });
-        if question {
-            there.questions += 1;
-        } else {
-            there.others += 1;
+        match questions {
+            Some(questions) => there.questions += questions,
+            None => there.others += 1,
         }
     };
     let mut may = |project: &str| {
         let may = may_ask(Asks::Project(project), &known.paused);
         if !may {
-            waits_in(project, false);
+            waits_in(project, None);
         }
         may
     };
@@ -2246,7 +2339,8 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         };
         if !may_ask(Asks::Task(task, item.kind), &known.paused) {
             item.section = Section::Paused;
-            waits_in(&task.project, item.kind == InboxKind::Question);
+            let question = item.kind == InboxKind::Question;
+            waits_in(&task.project, question.then(|| item.questions.unwrap_or(1)));
         }
     }
     let weights = Turns::of(known);
@@ -2428,8 +2522,24 @@ fn item(task: &store::TaskSummary) -> InboxItem {
         request_id: None,
         artifact_id: None,
         action_id: None,
+        questions: None,
         why: None,
         step: None,
+    }
+}
+
+fn flag_asks(task: &store::TaskSummary, one: &store::RolloutView, detail: String) -> InboxItem {
+    InboxItem {
+        id: format!("{}:rollout:{}", task.id, one.id),
+        section: Section::NeedsYou,
+        kind: InboxKind::Rollout,
+        title: match one.flag_title == task.title {
+            true => "Its flag stands still".into(),
+            false => format!("The flag {} stands still", one.flag_title),
+        },
+        detail,
+        at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
+        ..item(task)
     }
 }
 
@@ -2510,21 +2620,9 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
         });
     }
     for one in around.rollouts.iter().filter(|one| one.task == task.id) {
-        let Some(detail) = rollouts::asks_owner(one, &around.outside) else {
-            continue;
-        };
-        items.push(InboxItem {
-            id: format!("{}:rollout:{}", task.id, one.id),
-            section: Section::NeedsYou,
-            kind: InboxKind::Rollout,
-            title: match one.flag_title == task.title {
-                true => "Its flag stands still".into(),
-                false => format!("The flag {} stands still", one.flag_title),
-            },
-            detail,
-            at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
-            ..item(task)
-        });
+        items.extend(
+            rollouts::asks_owner(one, &around.outside).map(|detail| flag_asks(task, one, detail)),
+        );
     }
     for news in around.news.iter().filter(|news| news.task == task.id) {
         let Some((many, since)) = asks_for(news, task.plan.stage) else {
@@ -2683,7 +2781,7 @@ fn phase_item(
                 (Next::Again(no), false) => {
                     format!("{}. The work goes back by itself.", capital(&no.words()))
                 }
-                _ => "Its checks run. If one fails, the work goes back by itself.".into(),
+                _ => "Its checks run.".into(),
             },
             at: ended.max(result).unwrap_or(base.at),
             ..base
@@ -2703,11 +2801,18 @@ fn phase_item(
     Some(match phase.status {
         Status::Blocked(_) | Status::Done | Status::LeftOut => return None,
         Status::Asks => {
-            let mut asked = task.requests.iter();
-            let request = asked.find(|r| r.phase == phase.id && r.state == State::Open)?;
+            let asked = task.requests.iter();
+            let open: Vec<_> = asked
+                .filter(|r| r.phase == phase.id && r.state == State::Open)
+                .collect();
+            // What the Lead still looks at hides nothing that waits for the owner.
+            let with_lead = open.iter().all(|r| r.with_lead);
+            let mut its = open.iter().filter(|r| r.with_lead == with_lead);
+            let request = its.next()?;
+            let more = i64::try_from(its.count()).unwrap_or(i64::MAX - 1);
             InboxItem {
                 kind: InboxKind::Question,
-                section: if request.with_lead {
+                section: if with_lead {
                     Section::Waiting
                 } else {
                     Section::NeedsYou
@@ -2715,6 +2820,7 @@ fn phase_item(
                 title: request.worded.wording.ask.clone(),
                 detail: task.title.clone(),
                 request_id: Some(request.id.clone()),
+                questions: (more > 0).then_some(more + 1),
                 at: request.asked_at.clone(),
                 ..base
             }
@@ -2821,7 +2927,16 @@ mod tests {
         use store::{SendingState, Stood};
         let there = Way {
             has_place: true,
+            looked: true,
             ..Way::default()
+        };
+        let merged = |as_sent| SendingState::Opened {
+            number: 7,
+            as_sent,
+            draft: false,
+            stood: Stood::Merged,
+            merged_as: None,
+            by_us: true,
         };
         let opened = |stood| SendingState::Opened {
             number: 7,
@@ -2835,54 +2950,166 @@ mod tests {
             why: String::new(),
             seen: String::new(),
         };
-        let says = |state: SendingState, let_be, newest| {
+        let says_with = |state: SendingState, let_be, newest, way| {
             let sent = LastSent {
                 state: &state,
+                base: "main",
                 newest,
                 let_be,
             };
-            after_yes(Some(sent), there)
+            after_yes(Some(sent), way)
         };
+        let says = |state, let_be, newest| says_with(state, let_be, newest, there);
         assert_eq!(after_yes(None, there), AfterYes::Opens);
         assert_eq!(says(opened(Stood::Open), false, false), AfterYes::Adds);
-        assert_eq!(says(opened(Stood::Merged), false, false), AfterYes::Opens);
+        // What was accepted since is in none that is over, however that ended.
+        for stood in [Stood::Merged, Stood::Closed] {
+            assert_eq!(says(opened(stood), false, false), AfterYes::Opens);
+            let nowhere = says_with(opened(stood), false, false, Way::default());
+            assert_eq!(nowhere, AfterYes::Rests);
+            let way = Way {
+                has_other: true,
+                ..there
+            };
+            let another = says_with(opened(stood), false, false, way);
+            assert_eq!(another, AfterYes::GoesOn);
+        }
         for (state, let_be) in [
             (SendingState::Sending, false),
             (opened(Stood::Open), false),
-            (opened(Stood::Merged), false),
             (half(), false),
         ] {
             assert_eq!(says(state, let_be, true), AfterYes::GoesOn);
         }
         assert_eq!(says(opened(Stood::Closed), false, true), AfterYes::Rests);
         assert_eq!(says(half(), true, true), AfterYes::Rests);
-        let (yes, no) = (AfterYes::GoesOn, AfterYes::Rests);
+
+        // Merged with something else in it, so nobody but the owner can say whether the work is in.
+        let settles = AfterYes::Settles {
+            number: 7,
+            base: "main".into(),
+        };
+        assert_eq!(says(merged(false), false, true), settles);
+        // Somebody took it over in one of their own.
+        let another = Way {
+            has_other: true,
+            ..there
+        };
+        for (state, let_be) in [(opened(Stood::Closed), false), (half(), true)] {
+            let after = says_with(state, let_be, true, another);
+            assert_eq!(after, AfterYes::GoesOn);
+        }
+        let not_yet = Way {
+            looked: false,
+            ..there
+        };
+        let said = Way {
+            not_merged: true,
+            ..there
+        };
+        for (as_sent, way, then) in [
+            (false, not_yet, AfterYes::GoesOn),
+            (true, not_yet, AfterYes::GoesOn),
+            (true, there, settles),
+            (false, said, AfterYes::Rests),
+            (true, said, AfterYes::Rests),
+        ] {
+            assert_eq!(says_with(merged(as_sent), false, true, way), then);
+        }
         for (way, then) in [
-            (Way::default(), no),
+            (Way::default(), AfterYes::Rests),
             (
                 Way {
                     said_no: true,
                     ..there
                 },
-                no,
+                AfterYes::Rests,
             ),
             (
                 Way {
                     opens_itself: true,
                     ..there
                 },
-                yes,
+                AfterYes::GoesOn,
             ),
             (
                 Way {
                     has_other: true,
                     ..there
                 },
-                yes,
+                AfterYes::GoesOn,
             ),
         ] {
             assert_eq!(after_yes(None, way), then, "{way:?}");
         }
+    }
+
+    fn unread() -> store::ArtifactView {
+        store::ArtifactView {
+            id: "a".into(),
+            kind: "acme/pull".into(),
+            theirs: "7".into(),
+            title: "Pull request".into(),
+            link: None,
+            acts_as: None,
+            reading: 1,
+            version: String::new(),
+            fields: BTreeMap::new(),
+            more: false,
+            data: String::new(),
+            digest: String::new(),
+            changed_at: 0,
+            read_at: None,
+            asked_at: None,
+            not_before: None,
+            gone: false,
+            why: None,
+            why_since: None,
+            began_again: None,
+            unseen: 0,
+            place: orchard_core::effective::Where::default(),
+            asks: 0,
+            links: vec![],
+            contains: None,
+        }
+    }
+
+    #[test]
+    fn a_linked_pull_request_goes_on_only_if_it_is_open_and_the_owner_knows_it() {
+        use orchard_core::artifact::Value;
+        let one = |state: &str, confirmed, gone| store::ArtifactView {
+            fields: [("state".to_owned(), Value::Text(state.into()))].into(),
+            gone,
+            links: vec![store::LinkView {
+                id: "l".into(),
+                artifact: "a".into(),
+                task: "t".into(),
+                role: String::new(),
+                wants: vec![],
+                phase: None,
+                by: store::LinkedBy::Agent,
+                confirmed,
+                made_by: None,
+                number: 1,
+                at: 0,
+            }],
+            ..unread()
+        };
+        assert!(is_open_for("t", &one("open", true, false)));
+        assert!(!is_open_for("another", &one("open", true, false)));
+        for (state, confirmed, gone) in [
+            ("open", false, false),
+            ("closed", true, false),
+            ("merged", true, false),
+            ("open", true, true),
+        ] {
+            assert!(!is_open_for("t", &one(state, confirmed, gone)), "{state}");
+        }
+        let never = store::ArtifactView {
+            fields: BTreeMap::new(),
+            ..one("open", true, false)
+        };
+        assert!(!is_open_for("t", &never), "nobody read it yet");
     }
 
     #[test]
@@ -2953,11 +3180,14 @@ mod tests {
             outdated: false,
             author: "orchard".into(),
             at: String::new(),
+            fate: None,
+            first: None,
+            has_it: false,
         };
         let agent = message(&ended);
         assert_eq!(agent.text, "Accessibility: fail, on commit cd7405edda12");
         assert_eq!(agent.check, None);
-        let check = waiting(&ended).check.unwrap();
+        let check = for_owner(&ended).check.unwrap();
         assert_eq!(
             (&*check.name, check.state),
             ("Accessibility", CheckState::Fail)
@@ -2968,24 +3198,28 @@ mod tests {
 
     #[test]
     fn an_old_note_says_what_counts_where_it_differs() {
-        let note = |outdated| {
-            message(&store::MessageView {
-                id: 1,
-                kind: "note".into(),
-                about: String::new(),
-                text: "Ring twice.".into(),
-                consequence: String::new(),
-                commit: String::new(),
-                output: String::new(),
-                outdated,
-                author: "Drew".into(),
-                at: String::new(),
-            })
-            .text
+        let old = |outdated| store::MessageView {
+            id: 1,
+            kind: "note".into(),
+            about: String::new(),
+            text: "Ring twice.".into(),
+            consequence: String::new(),
+            commit: String::new(),
+            output: String::new(),
+            outdated,
+            author: "Drew".into(),
+            at: String::new(),
+            fate: None,
+            first: None,
+            has_it: false,
         };
+        let note = |outdated| message(&old(outdated)).text;
         assert_eq!(note(false), "Ring twice.");
         assert!(note(true).starts_with("Ring twice.\n\nSaid before the current approval"));
         assert!(note(true).ends_with("the approved design counts."));
+        // The owner reads their own words, so a page can compare them, and beside them that they are old.
+        let shown = for_owner(&old(true));
+        assert_eq!((&*shown.text, shown.outdated), ("Ring twice.", Some(true)));
     }
 
     #[test]

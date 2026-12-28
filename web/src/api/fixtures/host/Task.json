@@ -558,8 +558,15 @@
         "takenUp": [
           {
             "at": "2026-12-21T22:20:00Z",
+            "fate": {
+              "at": "2026-12-21T22:20:00Z",
+              "mayChange": false,
+              "mayTakeBack": false,
+              "state": "read"
+            },
             "id": "m-0",
             "kind": "note",
+            "outdated": true,
             "text": "Keep the old name too."
           }
         ],
@@ -605,8 +612,16 @@
           },
           {
             "at": "2026-12-21T22:20:00Z",
+            "fate": {
+              "mayChange": true,
+              "mayTakeBack": true,
+              "state": "waits"
+            },
+            "first": "m-2",
+            "hasIt": true,
             "id": "m-1",
             "kind": "note",
+            "outdated": true,
             "text": "Keep it."
           },
           {
@@ -1011,6 +1026,7 @@
     "rolloutPlans": {
       "plans": [
         {
+          "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]",
           "cleanUp": "14 days after everyone has it",
           "flag": "menu",
           "missing": [
@@ -1071,6 +1087,7 @@
         "paused": false,
         "says": "Orchard moves “menu” by itself: 10% for 1 day.",
         "share": "0%",
+        "shown": "[4,2,0.0,true]",
         "since": "2026-12-21T22:20:00Z",
         "state": "asks",
         "steps": [

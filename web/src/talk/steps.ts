@@ -1,23 +1,24 @@
-import type { AgentEdit, AgentStep, LeadMark, LogLine, Run } from "../api/types.ts";
+import { NOT_ANSWERED, NOT_READ } from "../api/generated.ts";
+import type { AgentEdit, AgentStep, LeadMark, LogLine, Ran, Run } from "../api/types.ts";
 
 // Turns the lines of a log and the messages of a talk into the rows of a conversation. It knows no tool: the Host's
 // runner did that. Only a plugin's lines have no step, so what they are is read from their kind here.
 
 /** The part of a message that a row needs. */
-export interface Spoken { n: number; from: string; by: string; at: string; text: string; state?: string }
+export interface Spoken { n: number; id?: string; from: string; by: string; at: string; text: string; state?: string; ran?: Ran }
 
-/** One thing in a run: words, a step, or a line of Orchard's own. */
+/** One thing in a run: words, a step, or a line of Orchard's own. With `held` it wanted to end too early, and goes on. */
 export type Did = { key: string; run: number; at: string; until: string } & (
-  | { kind: "said" | "note" | "problem"; text: string }
+  | { kind: "said" | "note" | "problem" | "held"; text: string }
   | { kind: "step"; text: string; step: AgentStep; /** The lines whose long texts have an address of their own. */ whole: number[] });
 export type StepDid = Extract<Did, { kind: "step" }>;
 
 export type Row<M extends Spoken> =
   | { kind: "owner"; key: string; message: M }
-  /** An agent begins to speak or to work. `by` is the ID of its account, if anything says that. */
-  | { kind: "who"; key: string; run: number | undefined; by: string | undefined; at: string }
+  /** An agent begins to speak or to work. `by` is the ID of its account, if anything says that, and `ran` what its answer says of its run. */
+  | { kind: "who"; key: string; run: number | undefined; by: string | undefined; at: string; ran?: Ran }
   | { kind: "answer"; key: string; message: M }
-  | { kind: "said" | "problem"; key: string; text: string; at: string }
+  | { kind: "said" | "problem" | "held"; key: string; text: string; at: string }
   /** `lasted` is in milliseconds, with the words in between. */
   | { kind: "work"; key: string; run: number; all: Did[]; live: boolean; lasted: number }
   /** Something that the owner did to the Lead in between. */
@@ -82,7 +83,16 @@ export function read(lines: LogLine[]): { all: Did[]; room: LogLine[] } {
     words.set(`${line.run} ${kind}`, did);
     all.push(did);
   }
-  return { all, room };
+  return { all: all.map(heldIn), room };
+}
+
+const HELD: [refusal: string, says: string][] = [[NOT_READ, "It had not read a message yet, so it goes on."], [NOT_ANSWERED, "It had not answered you yet, so it goes on."]];
+
+/** Orchard lets no agent end before it read what came for it. That is no fault, and its words are for the agent. */
+function heldIn(did: Did): Did {
+  const answer = did.kind === "problem" ? did.text : did.kind === "step" && did.step.does === "call" && did.step.state === "failed" ? did.step.got : undefined;
+  const says = HELD.find(([refusal]) => answer?.includes(refusal))?.[1];
+  return says === undefined ? did : { kind: "held", key: did.key, run: did.run, at: did.at, until: did.until, text: says };
 }
 
 /** Helpers and background commands that run now. */
@@ -148,8 +158,8 @@ export const isWaiting = ({ from, state }: Spoken) => from === "owner" && state 
 
 /**
  * The rows of a conversation, oldest first. In a run that is over, everything it did up to the next words of the owner is
- * one line, and below that its answers. Without an answer its words are what it says to people, so all of them stay in sight. A problem always
- * does. While it works, its words and problems come one by one, and what it does between them is a line each. `run` is the newest one, and `live` says that it works.
+ * one line, and below that its answers. Without an answer its words are what it says to people, so all of them stay in sight. A problem and
+ * an end that came too early always do. While it works, its words and problems come one by one, and what it does between them is a line each. `run` is the newest one, and `live` says that it works.
  * A run that a mark ended stands above it with all it did, also with what came a moment later.
  */
 export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefined, live: boolean, marks: LeadMark[] = []): Row<M>[] {
@@ -169,12 +179,12 @@ export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefin
     const works = live && now.run === run?.generation;
     const by = answers[0]?.by ?? (now.run === run?.generation ? run?.accountId : undefined);
     const key = first!.kind === "answer" ? `a${first!.message.n}` : first!.key;
-    out.push({ kind: "who", key: `who ${key}`, run: now.run, by, at: first!.kind === "answer" ? first!.message.at : first!.at });
+    out.push({ kind: "who", key: `who ${key}`, run: now.run, by, at: first!.kind === "answer" ? first!.message.at : first!.at, ...(answers[0]?.ran && { ran: answers[0].ran }) });
     if (works) {
       let work: Extract<Row<M>, { kind: "work" }> | undefined;
       for (const one of now.events) {
         if (one.kind === "answer") out.push({ kind: "answer", key: `a${one.message.n}`, message: one.message });
-        else if (one.kind === "said" || one.kind === "problem") out.push({ kind: one.kind, key: one.key, text: one.text, at: one.at });
+        else if (one.kind === "said" || one.kind === "problem" || one.kind === "held") out.push({ kind: one.kind, key: one.key, text: one.text, at: one.at });
         else if (work) { work.all.push(one); work.lasted = lasted(work.all); continue; }
         else { out.push(work = { kind: "work", key: `work ${one.key}`, run: one.run, all: [one], live: false, lasted: lasted([one]) }); continue; }
         work = undefined;
@@ -182,10 +192,10 @@ export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefin
       return;
     }
     const did = now.events.filter((one) => one.kind !== "answer");
-    const aside = (one: Did) => one.kind === "problem" || one.kind === "said" && !answers.length;
+    const aside = (one: Did) => one.kind === "problem" || one.kind === "held" || one.kind === "said" && !answers.length;
     const rest = did.filter((one) => !aside(one));
     if (rest.length) out.push({ kind: "work", key: `work ${rest[0]!.key}`, run: rest[0]!.run, all: rest, live: false, lasted: lasted(did) });
-    for (const one of did) if (aside(one) && one.kind !== "step") out.push({ kind: one.kind === "problem" ? "problem" : "said", key: one.key, text: one.text, at: one.at });
+    for (const one of did) if (aside(one) && one.kind !== "step" && one.kind !== "note") out.push({ kind: one.kind, key: one.key, text: one.text, at: one.at });
     for (const message of answers) out.push({ kind: "answer", key: `a${message.n}`, message });
   };
   const say = (message: M | LeadMark) => {
@@ -194,7 +204,7 @@ export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefin
       out.push({ kind: "mark", key: `mark ${message.n}`, mark: message });
     } else if (message.from === "owner") {
       close();
-      out.push({ kind: "owner", key: `m${message.n}`, message });
+      out.push({ kind: "owner", key: `m${message.id ?? message.n}`, message });
     } else (part ??= { run: undefined, events: [] }).events.push({ kind: "answer", message });
   };
   for (const did of all) {
