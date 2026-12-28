@@ -328,6 +328,33 @@ test("a runner is installed with a token from the input, where nobody is signed 
   assert.equal(install("200", "abc\n", "--token-from-input").status, 0);
 }));
 
+test("a runner gets another name and starts again, also if GitHub does not sign it on", () => inside(({ root, write, read, env }) => {
+  const runner = "home/.local/share/orchard-checks/runner";
+  write("bin/gh", `#!/bin/sh\ncase "$*" in *per_page*) printf 'athena\\nserver\\n' ;; *remove-token*) echo off ;; *registration-token*) echo on ;; esac\n`);
+  write("bin/systemctl", `#!/bin/sh\necho "$*" >> "${root}/said"\n`);
+  const name = (fails, ...more) => {
+    write("said", "");
+    write(`${runner}/.runner`, "");
+    write(`${runner}/config.sh`, `#!/bin/sh\necho "$ACTIONS_RUNNER_INPUT_TOKEN $*" | cut -d" " -f1-7 >> "${root}/said"\n[ "$1" != "${fails}" ] || exit 1\ncase $1 in remove) rm .runner ;; *) touch .runner ;; esac\n`);
+    chmodSync(join(root, runner, "config.sh"), 0o755);
+    return [spawnSync("bash", [join(ROOT, "scripts/github/runner.sh"), "name", ...more], { env, encoding: "utf8" }).status, read("said").split("\n").filter(Boolean)];
+  };
+  const stop = "--user stop orchard-checks", start = "--user start orchard-checks", on = "on --unattended --url https://github.com/DrewRomanyk/Orchard --name checks-1 --no-default-labels";
+  assert.deepEqual(name("", "checks-1"), [0, [stop, "off remove", on, start]]);
+  assert.deepEqual(name("remove", "checks-1"), [1, [stop, "off remove", start]]);
+  // Then nothing is there that could start, and `install` signs it on.
+  assert.deepEqual(name("--unattended", "checks-1"), [1, [stop, "off remove", on]]);
+  for (const more of [[], ["Of Drew"], ["server"]]) assert.deepEqual(name("", ...more), [2, []]);
+}));
+
+test("no log gets the name of a user from the path of the hook", () => {
+  const unit = readFileSync(join(ROOT, "scripts/github/orchard-checks.service"), "utf8");
+  // The link has to lead to the folder where runner.sh puts before-job.sh, or no job starts.
+  assert.match(unit, /^ExecStartPre=\/bin\/ln -sfn %h\/\.local\/share\/orchard-checks %t\/orchard-checks\/home$/m);
+  assert.match(unit, /^Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=%t\/orchard-checks\/home\/before-job\.sh$/m);
+  assert.match(unit, /^RuntimeDirectory=orchard-checks$/m);
+});
+
 test("only people whom GitHub knows come onto the list of who may start something, and without a name nobody is on it", () => inside(({ root, write, read, env }) => {
   const folder = "home/.local/share/orchard-checks", list = `${folder}/may-start`;
   write("bin/curl", `#!/bin/sh\nfor last; do :; done\ncase $last in */owner) echo '{"id":7,"login":"Owner","type":"User"}' ;; */second) echo '{"id":8,"login":"second","type":"User"}' ;; */all) echo '{"id":9,"login":"all","type":"Organization"}' ;; *) exit 22 ;; esac\n`);

@@ -3,6 +3,8 @@
 #
 #   scripts/github/runner.sh install    also brings a new version of the service and of before-job.sh, and ends a check that runs
 #   scripts/github/runner.sh remove     stops it, signs it off at GitHub and deletes its folder
+#   scripts/github/runner.sh name <name>        gives the runner of this computer another name at GitHub, which each log shows. It ends a check that
+#                                       runs, keeps what is built and needs a sign-in here
 #   scripts/github/runner.sh let <login>...     only these people start something here from now on, and then the repository may be public. The
 #                                       owner decides that. Without a name nobody is on the list, and a public repository stops the runner.
 #   scripts/github/runner.sh whole <computer>   lets that one check next from now on, and no other. This works from any computer with a sign-in
@@ -14,7 +16,7 @@
 #
 # For `remove` that is remove-token. All runners have the label orchard-quick, so whichever is free takes the next pull request, and
 # one of them has orchard-whole too, for main. A check that runs goes on where it is. Each needs a name of its own at GitHub, which
-# is the one of its computer.
+# is the one of its computer until `name` gives it another.
 #
 # To stop it for now: systemctl --user disable --now orchard-checks. To go on: systemctl --user enable --now orchard-checks
 set -euo pipefail
@@ -39,7 +41,25 @@ is_private() {
   else [ "$(curl -q -s -o /dev/null -m 20 -w '%{http_code}' "https://github.com/$repository")" = 404 ]; fi
 }
 
+# The name is $1.
+sign_on() {
+  (cd "$home/runner" && ACTIONS_RUNNER_INPUT_TOKEN=$(token registration) ./config.sh --unattended --url "https://github.com/$repository" \
+    --name "$1" --no-default-labels --labels "$label" --work "$home/work")
+}
+
 given=
+if [ "${1:-}" = name ]; then
+  [[ ${2:-} =~ ^[a-z0-9-]+$ ]] || { echo "Name the runner with small letters, digits and hyphens." >&2; exit 2; }
+  runners=$(gh api "repos/$repository/actions/runners?per_page=100" --jq '.runners[].name')
+  ! grep -qx "$2" <<< "$runners" || { echo "There is a runner $2 already." >&2; exit 2; }
+  systemctl --user stop orchard-checks
+  # Whatever goes wrong here, the runner starts again if GitHub still or again knows it.
+  trap '[ ! -f "$home/runner/.runner" ] || systemctl --user start orchard-checks' EXIT
+  [ ! -f "$home/runner/.runner" ] || (cd "$home/runner" && ACTIONS_RUNNER_INPUT_TOKEN=$(token remove) ./config.sh remove)
+  sign_on "$2"
+  echo "It has only the label $label now. If it checked main before: scripts/github/runner.sh whole $2"
+  exit 0
+fi
 if [ "${1:-}" = whole ]; then
   runners=$(gh api "repos/$repository/actions/runners?per_page=100" --jq '.runners[] | "\(.id) \(.name)"')
   id=$(awk -v name="${2:-}" '$2 == name { print $1 }' <<< "$runners")
@@ -92,10 +112,7 @@ install)
   fi
   install -m 755 "$here/before-job.sh" "$home/before-job.sh"
   install -m 644 "$here/orchard-checks.service" "$units/orchard-checks.service"
-  if [ ! -f "$home/runner/.runner" ]; then
-    (cd "$home/runner" && ACTIONS_RUNNER_INPUT_TOKEN=$(token registration) ./config.sh --unattended --url "https://github.com/$repository" \
-      --name "$(uname -n)" --no-default-labels --labels "$label" --work "$home/work")
-  fi
+  [ -f "$home/runner/.runner" ] || sign_on "$(uname -n)"
   systemctl --user daemon-reload
   systemctl --user enable orchard-checks
   systemctl --user restart orchard-checks
@@ -108,7 +125,7 @@ remove)
   systemctl --user daemon-reload
   ;;
 *)
-  echo "Usage: scripts/github/runner.sh install | remove [--token-from-input], let [<login>...], or whole <computer>" >&2
+  echo "Usage: scripts/github/runner.sh install | remove [--token-from-input], let [<login>...], name <name>, or whole <computer>" >&2
   exit 2
   ;;
 esac

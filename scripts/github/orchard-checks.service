@@ -4,11 +4,15 @@ Description=Checks that GitHub starts for Orchard
 
 [Service]
 WorkingDirectory=%h/.local/share/orchard-checks/runner
+# GitHub's runner writes the path of the hook into each log, which can be public. So it gets one without the name of a user. This folder
+# goes with the service, and only the link is in it.
+RuntimeDirectory=orchard-checks
+ExecStartPre=/bin/ln -sfn %h/.local/share/orchard-checks %t/orchard-checks/home
 ExecStart=%h/.local/share/orchard-checks/runner/run.sh
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # Without this, run.sh passes no stop on, and GitHub thinks for minutes that this runner is still there.
 Environment=RUNNER_MANUALLY_TRAP_SIG=1
-Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=%h/.local/share/orchard-checks/before-job.sh
+Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=%t/orchard-checks/home/before-job.sh
 KillMode=mixed
 KillSignal=SIGINT
 TimeoutStopSec=40
