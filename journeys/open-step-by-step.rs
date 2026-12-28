@@ -437,6 +437,22 @@ impl Menu {
         store.tap_rollout(tap(), &id, wants, self.now).await
     }
 
+    /// From a page that is up to date. The question can be an older one.
+    async fn yes(&self, asks: &str) -> Result<Tapped<()>> {
+        let shown = &self.view().await?.shown;
+        self.taps(RolloutTap::Yes { asks, shown }).await
+    }
+
+    async fn goes_on(&self) -> Result<Tapped<()>> {
+        let shown = self.view().await?.shown;
+        self.taps(RolloutTap::GoOn(&shown)).await
+    }
+
+    async fn leaves(&self) -> Result<Tapped<()>> {
+        let shown = self.view().await?.shown;
+        self.taps(RolloutTap::Leave(&shown)).await
+    }
+
     /// How often its program was started.
     async fn started(&self) -> Result<i64> {
         let all = "SELECT count(*) FROM artifact_actions WHERE state<>'refused'";
@@ -667,7 +683,7 @@ async fn a_lost_answer_is_neither_done_again_nor_taken_for_done() -> Result<()> 
     assert_eq!(menu.later(DAY).await?, asks);
     assert_eq!(menu.started().await?, 1);
     let shown = menu.asked().await?;
-    done(menu.taps(RolloutTap::Yes(&shown)).await?);
+    done(menu.yes(&shown).await?);
     assert_eq!(menu.tick().await?, watching(0, DAY));
     assert_eq!(menu.wrote, [10.0]);
     Ok(())
@@ -799,7 +815,7 @@ async fn a_yes_forgets_no_number_that_nobody_read_yet() -> Result<()> {
     let read_to = menu.now;
     menu.now += HOUR;
     let shown = menu.asked().await?;
-    done(menu.taps(RolloutTap::Yes(&shown)).await?);
+    done(menu.yes(&shown).await?);
     let at = menu.view().await?.at;
     assert_eq!((at.since, at.read_to), (menu.now, read_to));
 
@@ -819,7 +835,7 @@ async fn a_yes_forgets_no_number_that_nobody_read_yet() -> Result<()> {
     menu.outside.version += 1;
     assert_eq!(menu.later(HOUR).await?, asks);
     menu.now += HOUR;
-    done(menu.taps(RolloutTap::Yes(&shown)).await?);
+    done(menu.yes(&shown).await?);
     assert_eq!(menu.later(2 * HOUR).await?, watching(2 * HOUR, DAY));
     Ok(())
 }
@@ -863,13 +879,13 @@ async fn a_yes_counts_only_for_the_question_that_was_shown() -> Result<()> {
     let old = menu.asked().await?;
     assert_eq!(menu.later(HOUR).await?, asks);
     assert_eq!(menu.asked().await?, old, "nothing happened");
-    done(menu.taps(RolloutTap::Yes(&old)).await?);
+    done(menu.yes(&old).await?);
     menu.worst = 0.05;
     assert_eq!(menu.tick().await?, watching(0, DAY));
     menu.worst = 0.9;
     assert_eq!(menu.later(HOUR).await?, asks);
     let refused = Tapped::Refused(Refusal::Outdated);
-    assert_eq!(menu.taps(RolloutTap::Yes(&old)).await?, refused);
+    assert_eq!(menu.yes(&old).await?, refused);
 
     // "It runs" is about one merge.
     let ask_me = |text: &str| text.replace("runs in: production", "runs in: ask me");
@@ -896,8 +912,8 @@ async fn a_yes_counts_only_for_the_question_that_was_shown() -> Result<()> {
     let old = menu.asked().await?;
     menu.merge_of("r2", "c2").await?;
     assert_eq!(menu.later(1).await?, is_live("c2"));
-    assert_eq!(menu.taps(RolloutTap::Yes(&old)).await?, refused);
-    done(menu.taps(RolloutTap::Yes(&menu.asked().await?)).await?);
+    assert_eq!(menu.yes(&old).await?, refused);
+    done(menu.yes(&menu.asked().await?).await?);
     assert_eq!(menu.tick().await?, watching(0, DAY));
     Ok(())
 }
@@ -921,7 +937,7 @@ async fn only_what_the_owner_agreed_to_turns_it_off() -> Result<()> {
     let asks = Next::Asks(Ask::MayTurnOff(bad));
     assert_eq!(menu.later(HOUR).await?, asks);
     assert_eq!(menu.wrote, [10.0]);
-    done(menu.taps(RolloutTap::Yes(&menu.asked().await?)).await?);
+    done(menu.yes(&menu.asked().await?).await?);
     assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
     assert_eq!(menu.wrote, [10.0, 0.0]);
 
@@ -1025,10 +1041,10 @@ async fn a_crossed_limit_turns_it_off_and_only_the_owner_begins_again() -> Resul
     menu.worst = 0.0;
     assert_eq!(menu.later(5 * DAY).await?, asks);
     // An old page asked something else.
-    let old = menu.taps(RolloutTap::Yes("is_live")).await?;
+    let old = menu.yes("is_live").await?;
     assert_eq!(old, Tapped::Refused(Refusal::Outdated));
     let shown = menu.asked().await?;
-    done(menu.taps(RolloutTap::Yes(&shown)).await?);
+    done(menu.yes(&shown).await?);
     assert_eq!(menu.tick().await?, watching(0, DAY));
     assert_eq!(menu.wrote, [10.0, 0.0, 10.0]);
     Ok(())
@@ -1073,10 +1089,10 @@ async fn somebody_else_who_moves_it_makes_orchard_ask() -> Result<()> {
     menu.outside.share = Some(31.0);
     menu.outside.version += 1;
     menu.tick().await?;
-    let old = menu.taps(RolloutTap::Yes(&shown)).await?;
+    let old = menu.yes(&shown).await?;
     assert_eq!(old, Tapped::Refused(Refusal::Outdated));
     let shown = menu.asked().await?;
-    done(menu.taps(RolloutTap::Yes(&shown)).await?);
+    done(menu.yes(&shown).await?);
     assert_eq!(menu.tick().await?, watching(0, DAY));
     menu.later(DAY).await?;
     assert_eq!(menu.wrote, [10.0, 50.0]);
@@ -1095,7 +1111,7 @@ async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
         menu.later(3 * DAY).await?,
         Next::Stands(Why::Hold(Hold::Owner))
     );
-    done(menu.taps(RolloutTap::GoOn).await?);
+    done(menu.goes_on().await?);
     assert_eq!(menu.later(HOUR).await?, watching(HOUR, DAY));
 
     done(menu.taps(RolloutTap::Off).await?);
@@ -1105,7 +1121,8 @@ async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
     let id = menu.view().await?.id;
     let one = named("takes it over");
     let store = &menu.desk.store;
-    let leave = || store.tap_rollout(one, &id, RolloutTap::Leave, menu.now);
+    let shown = menu.view().await?.shown;
+    let leave = || store.tap_rollout(one, &id, RolloutTap::Leave(&shown), menu.now);
     done(leave().await?);
     assert_eq!(leave().await?, Tapped::Repeat(id.clone()));
     let turn = menu.view().await?.turn;
@@ -1115,6 +1132,64 @@ async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
         "it is over"
     );
     assert_eq!(menu.view().await?.ended.unwrap().0, RolloutEnd::Left);
+    Ok(())
+}
+
+/// Two tabs are open, and the older one shows what is over.
+#[tokio::test]
+async fn an_old_page_ends_no_newer_pause_and_leaves_no_open_flag_alone() -> Result<()> {
+    let refused = Refusal::Outdated.into();
+    let mut menu = Menu::at_ten().await?;
+    done(menu.taps(RolloutTap::Pause).await?);
+    let old = menu.view().await?.shown;
+    done(menu.goes_on().await?);
+    done(menu.taps(RolloutTap::Pause).await?);
+    assert_eq!(menu.taps(RolloutTap::GoOn(&old)).await?, refused);
+    assert_eq!(menu.taps(RolloutTap::Leave(&old)).await?, refused);
+    assert!(menu.view().await?.paused);
+    done(menu.goes_on().await?);
+
+    // A step can be on its way before a look shows it.
+    let mut other = Menu::at_ten().await?;
+    other.now += DAY;
+    let view = other.view().await?;
+    let place = AtPlace::Looked(other.look_at_place().await?);
+    let moved = other.decide(view.turn, place).await?;
+    assert!(matches!(moved, FlagMove::Now { .. }), "{moved:?}");
+    let leave = RolloutTap::Leave(&view.shown);
+    assert_eq!(other.taps(leave).await?, refused);
+
+    // Somebody else can open it further.
+    let mut other = Menu::at_ten().await?;
+    let old = other.view().await?.shown;
+    other.outside.share = Some(60.0);
+    other.outside.version += 1;
+    other.later(HOUR).await?;
+    let leave = RolloutTap::Leave(&old);
+    assert_eq!(other.taps(leave).await?, refused);
+
+    // Looking alone changes nothing on the page, and a step does.
+    let old = menu.view().await?.shown;
+    menu.later(HOUR).await?;
+    assert_eq!(menu.view().await?.shown, old);
+    menu.later(DAY).await?;
+    assert_eq!(menu.wrote, [10.0, 50.0]);
+    assert_eq!(menu.taps(RolloutTap::Leave(&old)).await?, refused);
+    // Stopping counts from any page, and nobody takes that back from an old one before it happened.
+    let old = menu.view().await?.shown;
+    done(menu.taps(RolloutTap::Off).await?);
+    assert_eq!(menu.taps(RolloutTap::Leave(&old)).await?, refused);
+    menu.tick().await?;
+
+    // It asks, and was paused since this page was read. A yes would end that.
+    let (asks, shown) = (menu.asked().await?, menu.view().await?.shown);
+    done(menu.taps(RolloutTap::Pause).await?);
+    let yes = |shown| RolloutTap::Yes { asks: &asks, shown };
+    assert_eq!(menu.taps(yes(&shown)).await?, refused);
+    assert!(menu.view().await?.paused);
+    let shown = menu.view().await?.shown;
+    done(menu.taps(yes(&shown)).await?);
+    assert!(!menu.view().await?.paused);
     Ok(())
 }
 
@@ -1139,7 +1214,7 @@ async fn nobody_else_moves_a_flag_with_a_schedule() -> Result<()> {
         store.begin_by_rule("home", wanted, menu.now).await
     };
     assert_eq!(by_rule().await?, Allowed::No(NotNow::HasSchedule));
-    done(menu.taps(RolloutTap::Leave).await?);
+    done(menu.leaves().await?);
     assert_ne!(by_rule().await?, Allowed::No(NotNow::HasSchedule));
     Ok(())
 }
@@ -1147,14 +1222,18 @@ async fn nobody_else_moves_a_flag_with_a_schedule() -> Result<()> {
 /// A tap can come while the program of a move is about to write.
 #[tokio::test]
 async fn a_tap_stops_what_did_not_write_yet() -> Result<()> {
-    for wants in [RolloutTap::Pause, RolloutTap::Off, RolloutTap::Leave] {
+    for wants in ["pause", "off", "leave"] {
         let menu = Menu::open().await?;
         let place = AtPlace::Looked(menu.look_at_place().await?);
         let moved = menu.decide(menu.view().await?.turn, place).await?;
         let FlagMove::Now { id, .. } = &moved else {
             panic!("{moved:?}")
         };
-        done(menu.taps(wants).await?);
+        done(match wants {
+            "pause" => menu.taps(RolloutTap::Pause).await?,
+            "off" => menu.taps(RolloutTap::Off).await?,
+            _ => menu.leaves().await?,
+        });
         let store = &menu.desk.store;
         assert!(
             !store.may_still_move("home", id, menu.now).await?,
@@ -1350,7 +1429,7 @@ async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {
     menu.look_at_place().await?;
     assert_eq!(many(&menu).await?, before + 1, "it was taken back");
     // What came until then stays quiet. Nobody else looks at what comes later.
-    done(menu.taps(RolloutTap::Leave).await?);
+    done(menu.leaves().await?);
     assert_eq!(many(&menu).await?, before + 1);
     menu.now += HOUR;
     menu.runs = Contains::Yes;

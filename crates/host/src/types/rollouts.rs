@@ -78,6 +78,9 @@ sent! {
         by: String,
         at: String,
         paused: bool,
+        /// Stands for this pause, the newest step, who has the flag and whether it has to be off.
+        /// `MoveRollout.shown` sends it back.
+        shown: String,
         /// What the owner can do with it now.
         can: Vec<RolloutDoes>,
         ;
@@ -146,6 +149,8 @@ received! {
         does: RolloutDoes,
         /// `Rollout.asks.id` on screen, for a yes.
         asks: Option<String>,
+        /// `Rollout.shown`, for each but `pause` and `off`, which count from an old page as well.
+        shown: Option<String>,
     }
 }
 

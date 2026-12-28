@@ -1852,7 +1852,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "MoveRollout",
-            json!({"requestId": "1", "does": "yes", "asks": "again 10% 1800000000000"}),
+            json!({"requestId": "1", "does": "yes", "asks": "again 10% 1800000000000", "shown": "[4,2,0.0,true]"}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
@@ -2531,6 +2531,7 @@ pub fn rollout(state: RolloutState) -> Rollout {
         by: s("Drew"),
         at: s(AT),
         paused: false,
+        shown: s("[4,2,0.0,true]"),
         can: RolloutDoes::ALL.to_vec(),
         since: Some(s(AT)),
         asks: Some(rollout_asks()),

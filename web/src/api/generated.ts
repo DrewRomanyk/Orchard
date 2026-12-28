@@ -2582,6 +2582,8 @@ export type MoveRollout = {
   does: RolloutDoes,
   /** `Rollout.asks.id` on screen, for a yes. */
   asks?: string,
+  /** `Rollout.shown`, for each but `pause` and `off`, which count from an old page as well. */
+  shown?: string,
 };
 
 /** Tasks go only into an open initiative, and only out of an open one. */
@@ -3743,6 +3745,11 @@ export type Rollout = {
   by: string,
   at: string,
   paused: boolean,
+  /**
+   * Stands for this pause, the newest step, who has the flag and whether it has to be off.
+   * `MoveRollout.shown` sends it back.
+   */
+  shown: string,
   /** What the owner can do with it now. */
   can: Array<RolloutDoes>,
   /** Who gets it by the last look, such as "10%". Without it nobody can say that now. */

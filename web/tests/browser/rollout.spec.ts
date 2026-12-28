@@ -21,7 +21,7 @@ test("a design says what Orchard would do with its flag, and the yes to it is a 
   await (await startLater(page)).click();
   await expect(flag(page)).toContainText("It waits until this change is merged.");
   await expect(flag(page).getByRole("list", { name: "Numbers" })).not.toContainText("Not known");
-  expect(orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ says: "Orchard moves “who-pays” by itself: 10% for 1 day, 50% for 2 days, 100% for 1 day.", shown: "k1 k2" }] });
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ says: "Orchard moves “who-pays” by itself: 10% for 1 day, 50% for 2 days, 100% for 1 day.", shown: "k1 k2" }] });
 });
 
 test("a design whose flag is not there yet can be approved, and the flag gets its yes later", async ({ page, orchard }) => {
@@ -47,7 +47,7 @@ test("a design whose flag is not there yet can be approved, and the flag gets it
   await rollout.getByRole("button", { name: "I read what changed" }).click();
   await expect(yes).toBeEnabled();
   await yes.click();
-  expect(orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ shown: "k1 k3" }] });
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ shown: "k1 k3" }] });
   await expect(flag(page)).toContainText("It waits until this change is merged.");
 });
 
@@ -82,11 +82,20 @@ test("an open flag shows its step, and pausing and turning it off are one tap aw
   await expect(flag(page)).toContainText("0% have it, was 10%");
   await audit(page);
   await asks.getByRole("button", { name: "Begin again with 10%" }).click();
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/rollouts/o-t-index", body: { does: "yes", asks: "again 10%" } });
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/rollouts/o-t-index", body: { does: "yes", asks: "again 10%", shown: "m4" } });
   await expect(asks).toHaveCount(0);
 
   await flag(page).getByText("Moves and what you agreed to").click();
-  await flag(page).getByRole("button", { name: "Move it myself" }).click();
+  // It opened further since the owner read this. Turning it off needs no second look.
+  const leave = flag(page).getByRole("button", { name: "Move it myself" });
+  await expect(leave).toBeEnabled();
+  Object.assign(orchard.mock.task("t-index").rollouts[0]!, { share: "50%", shown: "m9" });
+  orchard.mock.changed(["t-index"]);
+  await expect(leave).toBeDisabled();
+  await expect(flag(page)).toContainText("how far the flag is, or whether it is paused");
+  await expect(flag(page).getByRole("button", { name: "Turn off for everyone" })).toBeEnabled();
+  await flag(page).getByRole("button", { name: "I read what changed" }).click();
+  await leave.click();
   await expect(flag(page)).toContainText("You move this flag yourself now.");
   await expect(flag(page).getByRole("button", { name: /Pause|Turn off/ })).toHaveCount(0);
   await expect(flag(page).first()).not.toContainText("have it");
@@ -105,7 +114,7 @@ test("a flag that nobody can read says so, and what asks for the owner always ha
   await expect(asks.getByRole("button", { name: "Turn off for everyone" })).toBeVisible();
   await audit(page);
   await asks.getByRole("button", { name: "Move it myself" }).click();
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/rollouts/o-t-index", body: { does: "leave" } });
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/rollouts/o-t-index", body: { does: "leave", shown: "m1" } });
   await expect(asks).toHaveCount(0);
 });
 

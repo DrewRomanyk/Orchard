@@ -95,6 +95,8 @@ pub struct RolloutView {
     /// Who gets the flag by the last look. `None` if nobody could read it.
     pub seen: Option<f64>,
     pub paused: bool,
+    /// See [`on_screen`].
+    pub shown: String,
     /// What it said the last time, and since when.
     pub stands: Option<(Next, i64)>,
     pub measured: Vec<Option<Measured>>,
@@ -210,13 +212,16 @@ pub enum FlagMove {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RolloutTap<'a> {
     Pause,
-    /// Go on after a pause.
-    GoOn,
-    /// Yes to what it asks, by [`asks`] as it was on screen.
-    Yes(&'a str),
+    /// Go on after a pause. This and what follows have [`RolloutView::shown`] as it was on screen.
+    GoOn(&'a str),
+    /// Yes to what it asks, by [`asks`].
+    Yes {
+        asks: &'a str,
+        shown: &'a str,
+    },
     Off,
-    /// The owner moves the flag from now on. This is whether some people had it on screen.
-    Leave,
+    /// The owner moves the flag from now on.
+    Leave(&'a str),
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -375,6 +380,16 @@ pub fn asks((said, since): &(Next, i64)) -> Option<String> {
     let one = stored(said);
     let share = one.share.map(percent).unwrap_or_default();
     Some(format!("{} {share} {since}", one.is))
+}
+
+/// What a tap rests on that lets it go on or leaves it alone: this pause, the newest step, who has the
+/// flag, and whether it has to be off. A yes ends a pause too, and a step can be on its way before a
+/// look shows it.
+fn on_screen(row: &SqliteRow) -> Result<String> {
+    let (paused, moved): (Option<i64>, Option<i64>) =
+        (row.try_get("paused")?, row.try_get("moved")?);
+    let (seen, is_off): (Option<f64>, bool) = (row.try_get("seen")?, row.try_get("is_off")?);
+    Ok(json(&(paused, moved, seen, is_off)))
 }
 
 /// Whether both say the same but for the time that passed.
@@ -762,7 +777,7 @@ async fn held(tx: &mut SqliteConnection, row: &SqliteRow, digest: &str) -> Resul
             _ => Hold::TaskIsOver,
         }));
     }
-    if row.try_get("paused")? {
+    if row.try_get::<Option<i64>, _>("paused")?.is_some() {
         return Ok(Some(Hold::Owner));
     }
     let paused: bool =
@@ -829,7 +844,9 @@ async fn last_move(
     row.map(read).transpose()
 }
 
-const COLUMNS: &str = "SELECT r.*, t.project, a.title FROM rollouts r
+const COLUMNS: &str = "SELECT r.*, t.project, a.title,
+        (SELECT max(m.number) FROM rollout_moves m WHERE m.space=r.space AND m.rollout=r.id) AS moved
+    FROM rollouts r
     JOIN tasks t ON t.space=r.space AND t.id=r.task
     JOIN artifacts a ON a.space=r.space AND a.id=r.artifact";
 
@@ -896,7 +913,8 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         turn: row.try_get("turn")?,
         at: at_of(row)?,
         seen: row.try_get("seen")?,
-        paused: row.try_get("paused")?,
+        paused: row.try_get::<Option<i64>, _>("paused")?.is_some(),
+        shown: on_screen(row)?,
         stands: stands.transpose()?,
         measured: measured_of(row.try_get("measured")?)?,
         moves: moves.collect::<Result<_>>()?,
@@ -1223,7 +1241,8 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// What the owner wants. Pausing and turning off count whatever changed on screen since.
+    /// What the owner wants. Pausing and turning off count whatever changed on screen since. With
+    /// anything else more people can get the flag, or nobody watches it any more.
     pub async fn tap_rollout(
         &self,
         tap: Tap<'_>,
@@ -1233,11 +1252,11 @@ impl Store {
     ) -> Result<Tapped<()>> {
         let space = tap.space;
         let what = json(&match wants {
-            RolloutTap::Pause => ("rollout", id, "pause", ""),
-            RolloutTap::GoOn => ("rollout", id, "go on", ""),
-            RolloutTap::Yes(shown) => ("rollout", id, "yes", shown),
-            RolloutTap::Off => ("rollout", id, "off", ""),
-            RolloutTap::Leave => ("rollout", id, "leave", ""),
+            RolloutTap::Pause => ("rollout", id, "pause", "", ""),
+            RolloutTap::GoOn(shown) => ("rollout", id, "go on", "", shown),
+            RolloutTap::Yes { asks, shown } => ("rollout", id, "yes", asks, shown),
+            RolloutTap::Off => ("rollout", id, "off", "", ""),
+            RolloutTap::Leave(shown) => ("rollout", id, "leave", "", shown),
         });
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
@@ -1249,15 +1268,21 @@ impl Store {
         if row.try_get::<Option<&str>, _>("ended")?.is_some() {
             return Ok(Refusal::Outdated.into());
         }
+        if let RolloutTap::GoOn(shown) | RolloutTap::Yes { shown, .. } | RolloutTap::Leave(shown) =
+            wants
+            && shown != on_screen(&row)?
+        {
+            return Ok(Refusal::Outdated.into());
+        }
         let mut at = at_of(&row)?;
-        let mut paused: bool = row.try_get("paused")?;
+        let mut paused: Option<i64> = row.try_get("paused")?;
         let mut is_live: Option<String> = row.try_get("is_live")?;
         let mut by_owner: bool = row.try_get("off_by_owner")?;
         let mut left = None;
         match wants {
-            RolloutTap::Pause => paused = true,
-            RolloutTap::GoOn => paused = false,
-            RolloutTap::Leave => left = Some("left"),
+            RolloutTap::Pause => paused = Some(row.try_get::<i64, _>("turn")? + 1),
+            RolloutTap::GoOn(_) => paused = None,
+            RolloutTap::Leave(_) => left = Some("left"),
             RolloutTap::Off => {
                 (at.off, by_owner) = (true, true);
                 // Somebody else can have opened it, and then it is not what Orchard gave.
@@ -1266,7 +1291,7 @@ impl Store {
                 at.share = most.max(open_now(&row)?);
                 close_last(&mut tx, (space, id)).await?;
             }
-            RolloutTap::Yes(shown) => {
+            RolloutTap::Yes { asks: shown, .. } => {
                 let stands: Option<&str> = row.try_get("stands")?;
                 let asked = stands.map(read).transpose()?;
                 let asked =
@@ -1295,7 +1320,7 @@ impl Store {
                     // What was not read yet can still cross a limit.
                     (at.since, at.next) = (now, false);
                 }
-                paused = false;
+                paused = None;
             }
         }
         sqlx::query(

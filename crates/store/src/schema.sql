@@ -629,7 +629,8 @@ CREATE TABLE IF NOT EXISTS rollouts (
     off_by_owner INTEGER NOT NULL DEFAULT 0 CHECK (off_by_owner IN (0, 1)),
     next INTEGER NOT NULL DEFAULT 0 CHECK (next IN (0, 1)),
     asked_at INTEGER NOT NULL,
-    paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+    -- The turn in which the owner paused it, so that nobody ends a newer pause from an old page.
+    paused INTEGER,
     -- The change that the owner said is live, if the design names no place.
     is_live TEXT,
     -- What it said the last time, and the numbers that this rests on.

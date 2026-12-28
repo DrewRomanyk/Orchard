@@ -34,6 +34,7 @@
     ],
     "paused": false,
     "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "shown": "[4,2,0.0,true]",
     "state": "waits",
     "steps": [
       {
@@ -84,6 +85,7 @@
     "paused": false,
     "says": "Orchard moves “menu” by itself: 10% for 1 day.",
     "share": "0%",
+    "shown": "[4,2,0.0,true]",
     "since": "2026-12-21T22:20:00Z",
     "state": "waits",
     "steps": [
@@ -136,6 +138,7 @@
     "paused": false,
     "says": "Orchard moves “menu” by itself: 10% for 1 day.",
     "share": "0%",
+    "shown": "[4,2,0.0,true]",
     "since": "2026-12-21T22:20:00Z",
     "state": "opens",
     "steps": [
@@ -188,6 +191,7 @@
     "paused": false,
     "says": "Orchard moves “menu” by itself: 10% for 1 day.",
     "share": "0%",
+    "shown": "[4,2,0.0,true]",
     "since": "2026-12-21T22:20:00Z",
     "state": "stands",
     "steps": [
@@ -240,6 +244,7 @@
     "paused": false,
     "says": "Orchard moves “menu” by itself: 10% for 1 day.",
     "share": "0%",
+    "shown": "[4,2,0.0,true]",
     "since": "2026-12-21T22:20:00Z",
     "state": "asks",
     "steps": [
@@ -292,6 +297,7 @@
     "paused": false,
     "says": "Orchard moves “menu” by itself: 10% for 1 day.",
     "share": "0%",
+    "shown": "[4,2,0.0,true]",
     "since": "2026-12-21T22:20:00Z",
     "state": "off",
     "steps": [
@@ -344,6 +350,7 @@
     "paused": false,
     "says": "Orchard moves “menu” by itself: 10% for 1 day.",
     "share": "0%",
+    "shown": "[4,2,0.0,true]",
     "since": "2026-12-21T22:20:00Z",
     "state": "done",
     "steps": [
@@ -396,6 +403,7 @@
     "paused": false,
     "says": "Orchard moves “menu” by itself: 10% for 1 day.",
     "share": "0%",
+    "shown": "[4,2,0.0,true]",
     "since": "2026-12-21T22:20:00Z",
     "state": "replaced",
     "steps": [
@@ -448,6 +456,7 @@
     "paused": false,
     "says": "Orchard moves “menu” by itself: 10% for 1 day.",
     "share": "0%",
+    "shown": "[4,2,0.0,true]",
     "since": "2026-12-21T22:20:00Z",
     "state": "left",
     "steps": [
@@ -500,6 +509,7 @@
     "paused": false,
     "says": "Orchard moves “menu” by itself: 10% for 1 day.",
     "share": "0%",
+    "shown": "[4,2,0.0,true]",
     "since": "2026-12-21T22:20:00Z",
     "state": "over",
     "steps": [

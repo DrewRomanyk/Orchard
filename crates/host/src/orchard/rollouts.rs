@@ -647,6 +647,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         by: one.by.clone(),
         at: moment(one.set_at),
         paused: one.paused,
+        shown: one.shown.clone(),
         can: can(one),
         since: said.map(|(_, since)| moment(*since)),
         asks: said.and_then(|said| {
@@ -991,14 +992,14 @@ impl Orchard {
         let known = self.store.rollout(SPACE, rollout).await?;
         let known = known.ok_or_else(|| nothing_here("flag"))?;
         self.project_view(&known.project).await?;
-        let wants = match (new.does, &new.asks) {
-            (RolloutDoes::Pause, None) => RolloutTap::Pause,
-            (RolloutDoes::GoOn, None) => RolloutTap::GoOn,
-            (RolloutDoes::Off, None) => RolloutTap::Off,
-            (RolloutDoes::Leave, None) => RolloutTap::Leave,
-            (RolloutDoes::Yes, Some(asks)) => RolloutTap::Yes(asks),
+        let wants = match (new.does, &new.asks, &new.shown) {
+            (RolloutDoes::Pause, None, None) => RolloutTap::Pause,
+            (RolloutDoes::Off, None, None) => RolloutTap::Off,
+            (RolloutDoes::GoOn, None, Some(shown)) => RolloutTap::GoOn(shown),
+            (RolloutDoes::Leave, None, Some(shown)) => RolloutTap::Leave(shown),
+            (RolloutDoes::Yes, Some(asks), Some(shown)) => RolloutTap::Yes { asks, shown },
             _ => {
-                let why = "Only a yes says what it is an answer to.";
+                let why = "Only a yes says what it answers, and only a pause and off count without what was on screen.";
                 return Err(Refusal::new(Problem::Invalid, why));
             }
         };
@@ -1106,6 +1107,7 @@ mod tests {
             },
             seen: Some(share),
             paused: false,
+            shown: String::new(),
             stands: Some((said, 0)),
             measured: vec![None],
             moves: vec![],

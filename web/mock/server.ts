@@ -1456,7 +1456,7 @@ export class Mock {
       id: `o-${task.id}`, artifactId: "art-flag", flag: "who-pays", state: "opens", share: "10%",
       steps: [{ share: "10%", lasts: "1 day", is: "now" }, { share: "50%", lasts: "2 days", is: "next" }, { share: "100%", lasts: "1 day", is: "next" }],
       now: "All was good for 14 hours of 1 day. Then it goes to 50%.", since: iso(), numbers: [{ artifactId: "art-errors", title: "errors.jsonl", limits: "good up to 0.1, off from 0.2, with 500 measured at least", is: "good", value: "0.04 at worst, 1240 measured" }],
-      moves: [{ actionId: "x-1", says: "0% → 10%", at: iso(), seen: true }], cleanUp: "14 days after everyone has it", says: "Orchard moves “who-pays” by itself: 10% for 1 day, 50% for 2 days, 100% for 1 day.", by: this.world.owner, at: iso(), paused: false, can: ["pause", "off", "leave"], ...more,
+      moves: [{ actionId: "x-1", says: "0% → 10%", at: iso(), seen: true }], cleanUp: "14 days after everyone has it", says: "Orchard moves “who-pays” by itself: 10% for 1 day, 50% for 2 days, 100% for 1 day.", by: this.world.owner, at: iso(), paused: false, shown: "m1", can: ["pause", "off", "leave"], ...more,
     };
     task.rollouts = [one];
     this.changed([task.id], [task.projectId]);
@@ -1481,8 +1481,10 @@ export class Mock {
     one.numbers = this.#unmeasured(one);
   }
 
-  #moveRollout(one: T.Rollout, { does, asks }: T.MoveRollout): void {
+  #moveRollout(one: T.Rollout, { does, asks, shown }: T.MoveRollout): void {
     if (!one.can.includes(does) || does === "yes" && asks !== one.asks?.id) throw outdated("What it asks has changed.");
+    if (shown !== (does === "pause" || does === "off" ? undefined : one.shown)) throw outdated("How far the flag is has changed.");
+    one.shown = `m${Number(one.shown.slice(1)) + 1}`;
     const goes = { state: "opens", now: "Orchard moves it, and waits until the flag shows that.", paused: false, can: ["pause", "off", "leave"] } satisfies Partial<T.Rollout>;
     const again = { id: "again 10%", yes: "Begin again with 10%" };
     if (does !== "leave") delete one.asks;
