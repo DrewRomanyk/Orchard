@@ -482,17 +482,23 @@ test("a question stands still while the page below it grows, so its yes stays un
   await orchard.open(PULL);
   await openActions(page);
   const button = doing(page, "Write a comment").getByRole("button", { name: "Write a comment…" });
+  // Behind the question no role finds it.
+  const behind = (await button.elementHandle())!;
   await button.click();
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
   const yes = question(page).getByRole("button", { name: "Write a comment" });
   const place = async () => (await yes.boundingBox())!.y;
   await expect(yes).toBeInViewport({ ratio: 1 });
-  const [before, below] = [await place(), (await button.boundingBox())!.y];
+  await question(page).evaluate((one) => Promise.all(one.getAnimations().map(({ finished }) => finished)));
+  const [before, below] = [await place(), (await behind.boundingBox())!.y];
   await page.locator("#artifact").evaluate((all) => {
-    document.documentElement.style.overflowAnchor = "none";
+    // Else the browser itself would hold the button in its place.
+    for (let one: HTMLElement | null = all as HTMLElement; one; one = one.parentElement) one.style.overflowAnchor = "none";
     (all.querySelector("section") ?? all).prepend(Object.assign(document.createElement("p"), { innerText: "More\n".repeat(6) }));
   });
-  await expect.poll(async () => Math.abs((await button.boundingBox())!.y - below), "its button moved").toBeGreaterThan(50);
+  await expect.poll(async () => Math.abs((await behind.boundingBox())!.y - below), "its button moved").toBeGreaterThan(50);
+  // Whatever scrolls a little makes a menu look for its button again.
+  await page.evaluate(() => dispatchEvent(new Event("scroll")));
   await page.waitForTimeout(300);
   expect(Math.abs(await place() - before)).toBeLessThan(1);
 });
