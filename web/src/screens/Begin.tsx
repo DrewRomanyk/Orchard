@@ -54,7 +54,7 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
 }
 
 /** The messages that a phase's worker has not dealt with yet. */
-export const Waiting = ({ phase, title }: { phase: Phase; title: string }) => <Told messages={phase.waiting} title={title} of={phase} />;
+export const Waiting = ({ phase, title, messages = phase.waiting, children }: { phase: Phase; title: string; messages?: Message[]; children?: ReactNode }) => <Told messages={messages} title={title} of={phase}>{children}</Told>;
 
 /** What was said to a phase, whole and in order. */
 function Told({ messages, title, of, children }: { messages: Message[]; title: string; of: Phase; children?: ReactNode }) {

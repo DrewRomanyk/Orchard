@@ -422,6 +422,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/accounts/{id}/starts", set_starts),
         tap!("/api/accounts/{id}/at-limit", set_at_limit),
         tap!("/api/accounts/{id}/risk", accept_risk),
+        tap!("/api/accounts/{id}/lost", accept_lost),
         tap!("/api/plugins/{id}/agree", agree_to_plugin),
         tap!("/api/plugins/{id}/accounts", confirm_account),
         tap!("/api/plugins/{id}/take-back", take_back_plugin),

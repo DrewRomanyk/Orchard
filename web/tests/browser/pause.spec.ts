@@ -210,7 +210,7 @@ test("a start in a paused project lets that task go on, until the owner holds it
   const start = page.getByRole("region", { name: "Start Build" });
   await expect(start).toContainText("Orchard is paused. With this tap this task goes on, and the others stay paused.");
   await expect(card(page)).toContainText("Nothing of this task starts by itself.");
-  await expect(standing(page)).toContainText("Waits");
+  await expect(standing(page)).toContainText("Waiting");
   await audit(page);
   await takes(start, /Codex/);
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();

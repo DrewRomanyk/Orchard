@@ -12,7 +12,7 @@ import { terms } from "./facts.ts";
 import { AllLeft } from "./Left.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelsOf } from "./Models.tsx";
-import { FullAccess, Plugins, RiskOf } from "./Plugins.tsx";
+import { FullAccess, Lost, Plugins, RiskOf } from "./Plugins.tsx";
 import { TakeBack } from "./TakeBack.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
@@ -113,6 +113,7 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
         ...((account.available || account.limit) && hasLimits(account) ? [["What is left", <AllLeft account={account} />]] as [string, ReactNode][] : []),
       ]} />}
       {account.plugin !== undefined && <FullAccess reach={account.reach} />}
+      <Lost account={account} />
       <RiskOf account={account} />
       {(account.available || account.limit) && account.kind !== "stand_in" && <ModelsOf account={account} />}
       {account.pays !== "" && account.budget === "not_set" && (

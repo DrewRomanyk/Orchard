@@ -2573,6 +2573,24 @@ impl OwnerDesk for Orchard {
         self.account_on_page(account).await
     }
 
+    async fn accept_lost(&self, owner: &str, account: &str, accept: AcceptLost) -> Reply<Account> {
+        let _turn = self.owner_turn.lock().await;
+        let worker = store::Worker {
+            space: SPACE.into(),
+            phase: accept.run.phase_id,
+            generation: accept.run.generation,
+        };
+        let is_lost = self.plugins.is_lost(account, &worker);
+        let tap = tap(owner, &accept.request_id);
+        did(self
+            .store
+            .accept_lost(tap, account, &worker, is_lost)
+            .await?)?;
+        self.plugins.look_again();
+        self.everything_changed();
+        self.account_on_page(account).await
+    }
+
     async fn threads(&self) -> Reply<Vec<Thread>> {
         self.all_threads().await
     }

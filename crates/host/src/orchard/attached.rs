@@ -509,6 +509,7 @@ impl Attached {
             folder: self.folder.clone(),
             env: env.map_err(|refused| told(&refused))?,
             data: self.data.clone(),
+            mark: None,
         })
     }
 
@@ -1096,7 +1097,7 @@ impl Orchard {
         if is_moot && known.risk_accepted_at.is_none() {
             return None;
         }
-        let product = told.map_or_else(|| known.plugin.clone(), |told| said(&told.name));
+        let product = self.product_of(&known.plugin);
         Some(types::Risk {
             says: format!(
                 "{product} closes the agent's thread, but can't prove that every program it \
@@ -1105,6 +1106,13 @@ impl Orchard {
             accepted_at: known.risk_accepted_at.clone(),
             number: known.risk,
         })
+    }
+
+    /// What its agents run in, such as T3 Code.
+    pub(super) fn product_of(&self, plugin: &str) -> String {
+        let told = self.plugin_called(plugin).ok();
+        let told = told.and_then(|one| Some(one.answer().ok()?.told));
+        told.map_or_else(|| plugin.into(), |told| said(&told.name))
     }
 
     /// What a tap that starts something on this account was made for: the person whom its tool named,
@@ -1142,6 +1150,12 @@ impl Orchard {
         shown.starts = Starts::Ask;
         shown.at_limit = known.holds.then(|| limits::choice(account, all));
         shown.risk = self.risk(&known);
+        let lost = self.plugins.lost_on(&known.account);
+        shown.lost = lost.map(|lost| types::LostRun {
+            phase_id: lost.worker.phase,
+            generation: lost.worker.generation,
+            says: lost.says,
+        });
         shown.plugin = Some(known.plugin.clone());
         // The account's ID stands for who is signed in. The plugin watches that, see decision 008.
         shown.runs_as = None;

@@ -654,6 +654,41 @@ test("Home begins with what needs the owner, and without a project it says how t
   await expect(page).toHaveURL(/#\/projects\/new$/);
 });
 
+test("Home names each project whole where there is room, and a name that is cut whole on hover", async ({ page, orchard }) => {
+  test.skip(phone(), "A phone has no room for the project in a row.");
+  const { world } = orchard.mock;
+  const [first, second] = [world.projects.find(({ id }) => id === "prj-orchard")!, world.projects.find(({ id }) => id === "prj-pack")!];
+  first.name = "ridgeline-payments";
+  const task = world.tasks.find(({ id }) => id === "t-late")!;
+  task.projectId = second.id;
+  second.name = "ridgeline-web";
+  const names = needs(page).locator("[data-project-name] .inert");
+  const shown = () => names.evaluateAll((all) => [...new Set(all.map((one) => `${one.textContent} ${one.scrollWidth > one.clientWidth || one.scrollHeight > one.clientHeight ? "cut" : "whole"} ${one.getClientRects()[0]!.height < 25 ? 1 : 2}`))].sort());
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await orchard.open();
+  await expect.poll(shown).toEqual(["ridgeline-payments whole 1", "ridgeline-web whole 1"]);
+  // All rows and the heads stand in the same columns.
+  const lefts = await needs(page).locator("tr > :nth-child(3)").evaluateAll((all) => [...new Set(all.map((one) => Math.round(one.getBoundingClientRect().left)))]);
+  expect(lefts).toHaveLength(1);
+  await audit(page);
+
+  // Two names that only differ at their end get a second line before anything is cut.
+  [first.name, second.name] = ["ridgeline-membership-payments", "ridgeline-membership-website"];
+  orchard.mock.changed();
+  await expect.poll(shown).toEqual(["ridgeline-membership-payments whole 2", "ridgeline-membership-website whole 2"]);
+  first.name = "ridgeline-membership-payments-and-everything-else-that-a-member-can-owe-us";
+  orchard.mock.changed();
+  await expect.poll(async () => (await shown())[0]).toMatch(/^ridgeline-membership-payments-and.* cut 2$/);
+  // What the pointer meets there has the whole name, and a tap still opens the row.
+  const long = names.filter({ hasText: first.name }).first();
+  const meets = await long.evaluate((one) => { const { x, y, width, height } = one.getBoundingClientRect(); return document.elementFromPoint(x + width / 2, y + height / 2)!.closest("[title]")?.getAttribute("title"); });
+  expect(meets).toBe(first.name);
+  const link = needs(page).getByRole("row").filter({ hasText: first.name }).first().getByRole("link");
+  const to = (await link.getAttribute("href"))!;
+  await long.click();
+  await expect.poll(() => page.url()).toContain(to.slice(to.indexOf("#")));
+});
+
 test("what is being worked on says what happens right now", async ({ page, orchard }) => {
   orchard.mock.home.steps.set("t-pays-review", { kind: "ran", text: "pnpm test", at: new Date().toISOString() });
   await orchard.open();

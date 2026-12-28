@@ -223,7 +223,7 @@ function earlierRow({ asks }: Agent, account: Account, offered: Models | undefin
   const one = asks?.model === undefined ? defaultOf(offered?.models) : listed(asks.model, offered?.models);
   const gone = isGone(asks?.model, offered);
   const says = one ? realName(one, offered!.models) : asks?.model !== undefined ? modelName(asks.model) : account.kind === "stand_in" ? account.name : `${account.name} chooses the model`;
-  return { account, says: [says, ...(asks?.effort === undefined ? [] : [asks.effort])].join(" · "), ...(asks?.model !== undefined && { model: asks.model }), ...(one && { mark: one.name }), ...(gone && { off: "Not listed now" }) };
+  return { account, says: [says, ...(asks?.effort === undefined ? [] : [asks.effort])].join(" · "), effort: asks?.effort ?? null, ...(asks?.model !== undefined && { model: asks.model }), ...(one && { mark: one.name }), ...(gone && { off: "Not listed now" }) };
 }
 
 /** A star can add a line above the one that was tapped. What is under the finger stays there. */

@@ -1026,13 +1026,9 @@ fn tries(phase: &store::PhaseSummary) -> Option<Tries> {
     });
     Some(Tries {
         all: all.collect(),
+        now: tries.open().map(|one| one.generation),
         next: next.map(|(is, says)| NextTry { is, says }),
     })
-}
-
-/// The one that the newest run belongs to, if that has no result yet.
-pub fn within(tries: &store::TriesView) -> Option<&store::TryView> {
-    tries.all.last().filter(|one| one.summary.is_none())
 }
 
 fn next_try(phase: &store::PhaseSummary) -> Option<(TryStep, String)> {
@@ -1056,7 +1052,7 @@ fn next_try(phase: &store::PhaseSummary) -> Option<(TryStep, String)> {
         Next::Owner(why, no) => Some((TryStep::Owner, why.words(no, of))),
         Next::Nothing => {
             let stopped = matches!(phase.status, Status::Stopped | Status::Continue);
-            let one = within(tries).filter(|_| stopped)?;
+            let one = tries.open().filter(|_| stopped)?;
             Some((
                 TryStep::Interrupted,
                 format!(
@@ -1936,7 +1932,8 @@ pub fn blocked(why: Blocked) -> &'static str {
         Blocked::OtherPhaseRuns => {
             "The agent of another phase of this task may still be working, so nothing starts here \
              before that is settled. The log of that phase says why. If nobody can prove that it \
-             has ended, you can accept that once for its account, on the Agents and plans page."
+             has ended, you can accept that once for its account, on the Agents and plans page. \
+             If its start broke off, look there for what to do about that one run."
         }
         Blocked::AskOwner => "This needs your tap.",
         Blocked::Paused => "The project is paused.",
@@ -2013,6 +2010,7 @@ pub fn inbox(
     around: &Around,
     half_sent: &[(String, store::SendingView)],
     wishes: &[store::WishView],
+    after: &BTreeMap<Id, AfterYes>,
 ) -> Vec<InboxItem> {
     let tasks = (known.tasks.iter()).filter(|task| task.plan.dropped.is_none());
     let mut items: Vec<_> = (tasks.clone())
@@ -2081,7 +2079,127 @@ pub fn inbox(
             ..item(task)
         });
     }
+    for task in tasks {
+        let Some(after) = after.get(&task.id).filter(|_| may_go_on(task)) else {
+            continue;
+        };
+        // One line for each decision. What stopped halfway or was asked for says more.
+        let asks = |item: &InboxItem| {
+            use InboxKind::{Branch, PullRequest, Wish};
+            item.task_id == task.id && matches!(item.kind, Branch | PullRequest | Wish)
+        };
+        if items.iter().any(asks) {
+            continue;
+        }
+        let at = task.phases.iter().rev().find_map(accepted_at);
+        let new = |id: &str, section, kind, detail: &str| InboxItem {
+            id: format!("{}:{id}", task.id),
+            section,
+            kind,
+            detail: detail.into(),
+            at: at.unwrap_or(&task.updated_at).into(),
+            ..item(task)
+        };
+        items.push(match after {
+            AfterYes::Opens => new(
+                "to-open",
+                Section::NeedsYou,
+                InboxKind::ToOpen,
+                &format!(
+                    "It is {}. Its pull request waits for you to open it.",
+                    accepted(&without(task))
+                ),
+            ),
+            AfterYes::Adds => new(
+                "to-open",
+                Section::NeedsYou,
+                InboxKind::ToOpen,
+                "What you accepted last is not in its pull request yet.",
+            ),
+            AfterYes::Rests => new(
+                "rests",
+                Section::Waiting,
+                InboxKind::Waiting,
+                "It is accepted and not merged, and nobody works on it.",
+            ),
+            AfterYes::GoesOn => continue,
+        });
+    }
     items
+}
+
+/// What comes after the owner accepted all of a task, until it is merged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterYes {
+    /// Only the owner's tap opens its pull request.
+    Opens,
+    /// It is open without what was accepted since, and only their tap adds that.
+    Adds,
+    /// Somebody is at it, here or at GitHub.
+    GoesOn,
+    /// The owner said no to a pull request, or there is no place for one.
+    Rests,
+}
+
+/// What is known about the way of accepted work to the project's branch.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Way {
+    /// The project names a place for pull requests.
+    pub has_place: bool,
+    pub said_no: bool,
+    /// A right of the owner opens it without a tap, or their tap is just being written down.
+    pub opens_itself: bool,
+    /// Somebody linked a pull request that Orchard did not open.
+    pub has_other: bool,
+}
+
+/// What was sent last for a task.
+#[derive(Clone, Copy, Debug)]
+pub struct LastSent<'a> {
+    pub state: &'a store::SendingState,
+    /// It has what was accepted last.
+    pub newest: bool,
+    /// See [`store::SendingView::let_be`].
+    pub let_be: bool,
+}
+
+pub fn after_yes(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
+    use store::{SendingState, Stood};
+    if way.opens_itself {
+        return AfterYes::GoesOn;
+    }
+    let Some(sent) = sent else {
+        return match way {
+            Way {
+                has_other: true, ..
+            } => AfterYes::GoesOn,
+            Way { said_no: true, .. }
+            | Way {
+                has_place: false, ..
+            } => AfterYes::Rests,
+            _ => AfterYes::Opens,
+        };
+    };
+    match sent.state {
+        SendingState::Sending => AfterYes::GoesOn,
+        SendingState::Opened { stood, .. } => match stood {
+            Stood::Open if !sent.newest => AfterYes::Adds,
+            Stood::Merged if !sent.newest && way.has_place => AfterYes::Opens,
+            Stood::Open | Stood::Merged => AfterYes::GoesOn,
+            Stood::Closed => AfterYes::Rests,
+        },
+        // Before the owner left it as it is, it asks for itself.
+        SendingState::Half { .. } if sent.let_be => AfterYes::Rests,
+        SendingState::Half { .. } => AfterYes::GoesOn,
+    }
+}
+
+/// The last result of a task that was not left out.
+pub fn last_result(task: &store::TaskSummary) -> Option<&str> {
+    let done = task.phases.iter().rev();
+    let last = done.skip_while(|phase| phase.status == Status::LeftOut);
+    let last = last.map(|phase| phase.result.as_ref()).next().flatten();
+    last.map(|last| &*last.id)
 }
 
 /// Something that would ask the owner.
@@ -2302,11 +2420,9 @@ fn lines(
 }
 
 /// All of it is accepted, and nobody saw it merged. Otherwise there is nothing to send any more.
-fn may_go_on(task: &store::TaskSummary) -> bool {
-    let done = task.phases.iter().rev();
-    let last = done.skip_while(|phase| phase.status == Status::LeftOut);
-    let last = last.map(|phase| phase.result.as_ref()).next().flatten();
-    let merged = last.is_some_and(|last| task.plan.merged.contains(&last.id));
+pub fn may_go_on(task: &store::TaskSummary) -> bool {
+    let last = last_result(task);
+    let merged = last.is_some_and(|last| task.plan.merged.iter().any(|one| one == last));
     task.plan.stage == Stage::OnItsWay && !merged
 }
 
@@ -2782,7 +2898,7 @@ fn phase_item(
             InboxItem {
                 section: Section::Working,
                 kind: InboxKind::Working,
-                detail: match within(&phase.tries) {
+                detail: match phase.tries.open() {
                     _ if around.no_room.contains_key(&phase.id) => {
                         around.no_room[&phase.id].clone()
                     }
@@ -2801,6 +2917,75 @@ fn phase_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepted_work_waits_for_the_owner_only_if_nobody_else_goes_on_with_it() {
+        use store::{SendingState, Stood};
+        let there = Way {
+            has_place: true,
+            ..Way::default()
+        };
+        let opened = |stood| SendingState::Opened {
+            number: 7,
+            as_sent: true,
+            draft: false,
+            stood,
+            merged_as: None,
+            by_us: true,
+        };
+        let half = || SendingState::Half {
+            why: String::new(),
+            seen: String::new(),
+        };
+        let says = |state: SendingState, let_be, newest| {
+            let sent = LastSent {
+                state: &state,
+                newest,
+                let_be,
+            };
+            after_yes(Some(sent), there)
+        };
+        assert_eq!(after_yes(None, there), AfterYes::Opens);
+        assert_eq!(says(opened(Stood::Open), false, false), AfterYes::Adds);
+        assert_eq!(says(opened(Stood::Merged), false, false), AfterYes::Opens);
+        for (state, let_be) in [
+            (SendingState::Sending, false),
+            (opened(Stood::Open), false),
+            (opened(Stood::Merged), false),
+            (half(), false),
+        ] {
+            assert_eq!(says(state, let_be, true), AfterYes::GoesOn);
+        }
+        assert_eq!(says(opened(Stood::Closed), false, true), AfterYes::Rests);
+        assert_eq!(says(half(), true, true), AfterYes::Rests);
+        let (yes, no) = (AfterYes::GoesOn, AfterYes::Rests);
+        for (way, then) in [
+            (Way::default(), no),
+            (
+                Way {
+                    said_no: true,
+                    ..there
+                },
+                no,
+            ),
+            (
+                Way {
+                    opens_itself: true,
+                    ..there
+                },
+                yes,
+            ),
+            (
+                Way {
+                    has_other: true,
+                    ..there
+                },
+                yes,
+            ),
+        ] {
+            assert_eq!(after_yes(None, way), then, "{way:?}");
+        }
+    }
 
     #[test]
     fn news_of_a_task_that_is_over_asks_for_nothing_unless_something_failed() {

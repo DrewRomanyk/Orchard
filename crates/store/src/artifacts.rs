@@ -4,7 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
-    artifact::{Choice, Event, Field, GAP, GONE, How, Known, Look, News, Value, Values},
+    artifact::{
+        Choice, Contained, Event, Field, GAP, GONE, How, Known, Look, News, OF_CHANGES, Value,
+        Values,
+    },
     delivery::NEWS,
     effective::Where,
     own_work::{Own, gave, whose},
@@ -16,6 +19,7 @@ use crate::{
     action_rules::settle_grounds,
     artifact_actions::{ActionBy, ActionView, ActionWords, actions_of},
     artifact_links::{self, Link, LinkView, UNREADABLE},
+    contained::{self, STILL_WANTED},
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
@@ -140,6 +144,9 @@ pub struct ArtifactView {
     pub unseen: i64,
     /// Where it is, and whether that counts.
     pub place: Where,
+    /// Whether it contains the changes of the tasks that it is linked to. `None` if its kind cannot tell. If the
+    /// last look could not read it, nobody can tell.
+    pub contains: Option<Vec<Contained>>,
     /// Actions that wait for the owner.
     pub asks: i64,
     pub links: Vec<LinkView>,
@@ -283,7 +290,8 @@ impl Store {
                     WHERE r.space=l.space AND r.project=t.project AND r.kind=a.kind
                     AND r.who='by_itself' AND r.ended_at IS NULL AND r.binds IS NULL
                     AND (r.task IS NULL OR r.task=t.id) AND (r.artifact IS NULL OR r.artifact=a.id))
-                    OR a.changed_at>?2 AND a.kind IN ({BY_ITSELF}))
+                    OR a.changed_at>?2 AND a.kind IN ({BY_ITSELF})
+                    OR {STILL_WANTED})
                 AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=l.space AND d.task=l.task
                     AND d.taken_up IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM archived_projects j WHERE j.space=t.space
@@ -506,12 +514,23 @@ async fn keep_reading(
     let anew = !first && before.digest != kind.digest;
     let events: Vec<Event> = kind.events.iter().map(|one| one.event.clone()).collect();
     let reading = &look.reading;
-    let (next, news) = Known::compare(known.as_ref(), anew, &kind.fields, &events, reading);
+    let (next, mut news) = Known::compare(known.as_ref(), anew, &kind.fields, &events, reading);
     let entries = keep_entries(tx, space, id, look).await?;
     let before_this = place_of(row)?;
     let place = before_this.after(look.place.as_deref());
     let fields = values_json(&reading.fields);
     let parts = parts_json(look.parts.as_ref());
+    let mut now_has = look.contains.clone();
+    let mut turned = vec![];
+    if let Some(now) = &mut now_has {
+        let known = contained::of(row)?.unwrap_or_default();
+        turned = Contained::turned(&known, now);
+        now.extend(contained::left_out(tx, (space, id), &known, now).await?);
+    }
+    if !first && !anew {
+        news.extend(turned);
+    }
+    let contains = contained::to_text(now_has.as_deref());
     let same = *number > 0
         && !before.gone
         && !entries
@@ -524,6 +543,7 @@ async fn keep_reading(
         && row.try_get::<bool, _>("none_of_more")? == next.none_of_more
         && row.try_get::<&str, _>("data")? == look.data
         && row.try_get::<Option<String>, _>("parts")? == parts
+        && row.try_get::<Option<String>, _>("contains")? == contains
         && before_this == place;
     let number = number + i64::from(!same);
     sqlx::query(
@@ -531,7 +551,7 @@ async fn keep_reading(
         known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL,
         why_since=NULL, changed_at=iif(reading=?4,changed_at,?11),
         began_again=iif(?12,?11,began_again), none_of_more=?13, place=?16, place_before=?17,
-        parts=?18
+        parts=?18, contains=?19
         WHERE space=?14 AND id=?15",
     )
     .bind(&look.title)
@@ -552,6 +572,7 @@ async fn keep_reading(
     .bind(place.place)
     .bind(place.before)
     .bind(parts)
+    .bind(contains)
     .execute(&mut *tx)
     .await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
@@ -682,7 +703,10 @@ async fn tell(
             "There may be entries in between that nobody read",
             How::of_own(GAP).expect("it is Orchard's own"),
         ),
-        (None, _) => ("Its source says that it is gone", How::Wake),
+        (None, own) => match OF_CHANGES.iter().find(|(name, _)| *name == own) {
+            Some((name, says)) => (*says, How::of_own(name).expect("it is Orchard's own")),
+            None => ("Its source says that it is gone", How::Wake),
+        },
     };
     let made_by = action_of(tx, (space, id), one, of_kind, since).await?;
     // Text needs an owner who read it, and an entry can be edited before the first look at it.
@@ -733,7 +757,7 @@ async fn tell(
     .bind(id)
     .execute(&mut *tx)
     .await?;
-    for link in links {
+    for link in contained::those_of(tx, (space, id), one, links).await? {
         // An answer that Orchard wrote cannot set off the next one in the task that it came from.
         if let Some(by) = &made_by
             && entry.is_some()
@@ -825,7 +849,13 @@ async fn views(
     let mut links = artifact_links::by_artifact(tx, space, id).await?;
     let view = |row: &SqliteRow| {
         let id: String = row.try_get("id")?;
+        let (gone, why): (bool, Option<String>) = (row.try_get("gone")?, row.try_get("why")?);
+        let contains = contained::of(row)?.map(|all| match gone || why.is_some() {
+            true => all.into_iter().map(Contained::unread).collect(),
+            false => all,
+        });
         Ok(ArtifactView {
+            contains,
             links: links.remove(&id).unwrap_or_default(),
             id,
             kind: row.try_get("kind")?,
@@ -843,8 +873,8 @@ async fn views(
             read_at: row.try_get("read_at")?,
             asked_at: row.try_get("asked_at")?,
             not_before: row.try_get("not_before")?,
-            gone: row.try_get("gone")?,
-            why: row.try_get("why")?,
+            gone,
+            why,
             why_since: row.try_get("why_since")?,
             began_again: row.try_get("began_again")?,
             unseen: row.try_get("unseen")?,

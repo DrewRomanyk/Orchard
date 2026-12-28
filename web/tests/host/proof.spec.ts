@@ -38,6 +38,8 @@ test("the owner opens what a worker attached, before and after, and accepts", as
 
   // What it was accepted by stays with it. The page goes on to the next phase by itself first.
   await expect(step(page, "Verify")).toHaveAttribute("aria-current", "step");
+  // The news of the decision can be here before the answer to the tap. Only that leaves the address of the result, and folds it.
+  await expect(page).not.toHaveURL(/[?&]phase=/);
   await made(page, "Implement");
   await expect(shows(page)).toBeVisible();
   await expect.poll(() => widths(page)).toEqual([720, 720]);
