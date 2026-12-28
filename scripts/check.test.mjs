@@ -114,6 +114,7 @@ function runWith(more, ends, ...args) {
     const real = cp.spawn, plan = JSON.parse(fs.readFileSync(${JSON.stringify(plan)}, "utf8"));
     Object.defineProperty(process, "platform", { value: "linux" });
     os.cpus = () => Array(Number(process.env.PROCESSORS)).fill({});
+    os.availableParallelism = () => Number(process.env.PROCESSORS);
     cp.spawn = (command, args, options) => {
       const line = [command, ...args].join(" ");
       const [, code = 0, report, says = ""] = plan.find(([part]) => line.includes(part)) ?? [];
@@ -223,7 +224,7 @@ test("in the lane the page tests run beside the Rust tests, on processors of the
   // The last one of its side.
   const others = began.filter(line => !isOfPages(line));
   assert.match(others.at(-1), / test:host .* \[built\]$/);
-  for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, / --reporter list,json --workers 4 --output \S+ \[built\]$/);
+  for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, line.includes("test:browser") ? / --reporter list,json --workers 6 --output \S+ \[built\]$/ : / --reporter list,json --workers 4 --output \S+ \[built\]$/);
   // While one of them reads the page, no other one may build it.
   assert.match(began[0], / env -u ORCHARD_PAGE_IS_BUILT pnpm --dir web built /);
   const { notRun } = runWith(LANE, [["web built", 1]]);
@@ -241,7 +242,14 @@ test("outside of the lane the page tests run alone", () => {
   const { began } = run([]);
   const first = began.findIndex(line => /^pnpm .* test:browser/.test(line));
   assert(first > 0 && began.slice(0, first).filter(line => line.startsWith("ended: ")).length === first / 2, "all that began before them had ended");
-  assert(!began.some(line => /taskset|--workers|\[built\]/.test(line)));
+  assert(!began.some(line => /taskset|\[built\]/.test(line)));
+});
+test("outside of the lane three quarters of the processors play page tests, and those with a real Host as many as Playwright says", () => {
+  for (const [processors, workers] of [["16", 12], ["10", 8]]) {
+    const began = runWith({ PROCESSORS: processors }, []).began.filter(line => / test:\w+/.test(line) && !line.startsWith("ended: "));
+    assert(began.length > 2);
+    for (const line of began) assert.equal(/ --workers (\d+)/.exec(line)?.[1], line.includes(" test:browser ") ? String(workers) : undefined, line);
+  }
 });
 
 const NOT_NAMED = "web/tests/browser/search.spec.ts", HELD = "journeys/answer-once.rs", MAY = "web/tests/browser/settings.spec.ts";
