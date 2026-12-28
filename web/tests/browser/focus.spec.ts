@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { connected, drafted } from "../../mock/story.ts";
-import { audit, dock, expect, pick, sidebar, styled, test, type Orchard, takes } from "./orchard.ts";
+import { audit, dock, expect, pick, sidebar, styled, test, type Orchard } from "./orchard.ts";
 
 // What comes by itself never takes the keyboard out of what the owner is in. Each test types on after it came.
 
@@ -192,10 +192,10 @@ test("an answer and a refusal leave the search its focus", async ({ page, orchar
 });
 
 test("an answer and a refusal leave the field its focus in which the owner writes by now", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   await page.getByRole("button", { name: "Change how a result is tried" }).click();
   const line = page.getByLabel("A line beside the link, if you want one");
-  await page.getByLabel("Name", { exact: true }).fill("Orchard two");
+  await page.getByLabel("Branch new work starts from").fill("main");
   const answers = await hold(page, "**/api/projects/prj-orchard/settings");
   await page.getByRole("button", { name: "Save the settings" }).click();
   await line.fill("");
@@ -226,10 +226,10 @@ test("an answer and a refusal leave the field its focus in which the owner write
 test("a refusal out of sight of the field in which the owner writes is named, with a way there", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 500 });
   // On the page of a task the decision and its refusal are always in sight, as in the bar that saves the settings.
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   await page.getByRole("button", { name: "Change Repository checks" }).click();
-  // The last field of the page, far below. A check that is open has a name too.
-  const own = page.getByRole("region", { name: "Project", exact: true }).getByLabel("Name", { exact: true });
+  // Far above the checks.
+  const own = page.getByLabel("Branch new work starts from");
   const refusal = await refuses(page, "Somebody holds it.");
   await page.getByRole("button", { name: "Try Repository checks" }).click();
   await own.focus();
@@ -263,7 +263,7 @@ test("a refusal leaves the panel its focus in which the owner writes by now", as
   </script>`);
   const [review, task] = orchard.mock.phase("t-pays-review");
   orchard.mock.finish(review, task);
-  await orchard.open("tasks/t-pays?artifact=art-flag");
+  await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-flag");
   const reason = page.frameLocator("iframe[data-shown]").getByLabel("Reason");
   await expect(reason).toBeVisible();
   const back = dock(page).getByRole("button", { name: "Ask for changes" });
@@ -366,26 +366,23 @@ test("a draft that is gone says so behind the search", async ({ page, orchard })
   mock.world.readers.push(tool);
   mock.world.drafts.push(drafted(1, tool, {}));
   await orchard.open("projects/prj-orchard/new?draft=1");
-  await page.getByRole("radio").first().check();
-  await page.getByLabel("Title").fill("Ring later");
-  mock.loseAnswers = true;
-  const answers = await hold(page, "**/api/projects/prj-orchard/tasks");
-  await page.getByRole("button", { name: "Create task" }).click();
+  const wish = page.locator("#wish");
+  await wish.fill("Ring later");
   await search(page, "late");
-  answers();
-  await expect(page.locator("#main").getByText("The answer got lost, and the draft is gone.")).toBeVisible();
-  await expect(said(page)).toHaveText("The answer got lost, and the draft is gone.");
+  mock.world.drafts = [];
+  mock.changed();
+  await expect(page.locator("#main").getByText("which is not here any more")).toBeVisible();
   await page.keyboard.type(" saves");
   await expect(field(page)).toHaveValue("late saves");
   await closeSearch(page);
-  // The button that had it went with the draft.
-  await expect(title(page)).toBeFocused();
+  await expect(wish).toBeFocused();
+  await expect(wish).toHaveValue("Ring later");
 });
 
 test("a question whose button is gone gives its focus to the title", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   artifacts.fill();
-  await orchard.open("tasks/t-pays?artifact=art-pull");
+  await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-pull");
   const button = page.getByRole("button", { name: "Open outside" });
   await button.click();
   await expect(page.getByRole("dialog")).toBeVisible();
@@ -450,22 +447,26 @@ test("the card of a pause gets the focus as soon as it is there, also after a sl
   await expect(page.locator("#paused")).toBeFocused();
 });
 
-for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the field"} while the new Lead is on its way ${stays ? "goes on in the same place" : "does not get it back"}`, async ({ page, orchard }) => {
+for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the field"} while another window gives the project its first Lead ${stays ? "goes on in the same place" : "does not get it back"}`, async ({ page, orchard }) => {
   const { mock } = orchard;
-  const [wish, send] = [page.locator("#wish"), page.getByRole("button", { name: "Send", exact: true })];
+  const wish = page.locator("#wish");
+  const lead = mock.project("prj-pack").lead!;
   mock.world.leadTalk.delete("prj-pack");
   delete mock.project("prj-pack").lead;
   await orchard.open("projects/prj-pack/new");
-  await takes(page, /^Codex/);
-  const arrives = await slowProjects(page, mock, () => page.getByRole("button", { name: "Make it the Lead" }).click(), () => mock.project("prj-pack").lead !== undefined);
+  const without = page.getByText("has no Lead yet");
+  await expect(without).toBeVisible();
   await expect(wish).toBeFocused();
+  const arrives = await hold(page, "**/api/projects");
+  mock.project("prj-pack").lead = lead;
+  mock.changed([], ["prj-pack"]);
   await page.keyboard.type("Ring by day");
   for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowLeft");
   // As the button of a phone that puts its keyboard away.
   if (!stays) await wish.blur();
-  await expect(send).toHaveCount(0);
   arrives();
-  await expect(send).toBeVisible();
+  await expect(without).toHaveCount(0);
+  await expect(wish).toHaveValue("Ring by day");
   if (stays) {
     await expect(wish).toBeFocused();
     await page.keyboard.type(" only");

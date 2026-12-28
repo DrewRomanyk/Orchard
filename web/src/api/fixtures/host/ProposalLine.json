@@ -10,6 +10,7 @@
         "onNew": "format",
         "reached": false,
         "says": "Implement waits until “Write a month as CSV” is merged.",
+        "until": "merged",
         "why": "It calls that code."
       }
     ],
@@ -46,6 +47,7 @@
       "threadId": "h1"
     },
     "design": "## Outcome",
+    "draft": 7,
     "flag": "new-export",
     "initiativeId": "i-1",
     "key": "button",
@@ -70,6 +72,7 @@
         "onNew": "format",
         "reached": false,
         "says": "Implement waits until “Write a month as CSV” is merged.",
+        "until": "merged",
         "why": "It calls that code."
       }
     ],

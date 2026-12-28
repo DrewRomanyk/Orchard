@@ -135,7 +135,7 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await tap(page, "Open pull request");
   await expect(main.getByRole("heading", { name: /#213$/ })).toBeVisible();
   await main.getByRole("region", { name: "Sell day passes to guests #213" }).getByRole("button", { name: "All about this pull request" }).click();
-  await main.getByText("Conversations and files", { exact: true }).click();
+  await page.locator("[data-panel]").getByText("Conversations and files", { exact: true }).click();
   const panel = page.frameLocator("iframe[data-shown]");
   await panel.getByRole("button", { name: "Suggest to merge…" }).click();
   // So soon after another tap Orchard cannot tell that this one was the owner's, and asks. Somebody slower gets the question at once.

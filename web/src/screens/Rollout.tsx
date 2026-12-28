@@ -2,18 +2,25 @@ import type { Project, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { flagsOf, phasesOf } from "../ui/phases.ts";
 import type { Opens } from "./Artifacts.tsx";
+import { isOver, LetMoves, MovedFlag } from "./MovedFlag.tsx";
 import { OutsideCard } from "./OutsideCard.tsx";
 import { Part } from "./Part.tsx";
 
 export const ROLLOUT = "rollout";
 
-/** The flags of a task, each as its own kind reports it. */
+/** The flags of a task. Orchard says how one stands that it moves itself, and its kind says it of any other. */
 export function Rollout({ task, project, artifacts }: { task: Task; project: Project | undefined; artifacts: Opens }) {
-  const flags = flagsOf(task);
-  const { flag } = task.plan;
+  const { plan: { flag }, rollouts, rolloutPlans, design } = task;
+  const flags = flagsOf(task).filter(({ artifact }) => !rollouts.some((one) => one.artifactId === artifact.id && !isOver(one)));
+  const plans = rolloutPlans?.plans ?? [];
+  const waits = !design.publication || design.edit !== undefined;
   return (
     <Part id={ROLLOUT} title="Rollout">
-      {flags.length === 0 && flag !== undefined && (
+      {rollouts.map((one) => <MovedFlag key={one.id} task={task} of={one} {...artifacts} />)}
+      {plans.length > 0 && task.stage !== "dropped" && (waits
+        ? <p className="text-muted-foreground">The brief says how {plans.length === 1 ? <>the flag <Inert text={plans[0]!.flag} /> opens</> : `${plans.length} flags open`}. You decide about that when you approve it.</p>
+        : <LetMoves task={task} plans={plans} />)}
+      {flags.length === 0 && rollouts.length === 0 && plans.length === 0 && flag !== undefined && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
           <p>It ships behind the flag <code><Inert text={flag} /></code>. Nobody linked that flag to this task, so Orchard only knows what somebody said about it.</p>
           <ul className="grid list-none gap-1 text-muted-foreground">

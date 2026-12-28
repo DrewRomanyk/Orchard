@@ -53,7 +53,7 @@ async function run(page: Page, code: string, open: boolean, least = 1200, most =
   const stranger = await Stranger.open();
   const site = await serve(code.replaceAll("{S}", stranger.address).replaceAll("{P}", stranger.packets).replaceAll("{H}", "sha256-dpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z/0Me0="), open);
   const from = performance.now();
-  // Only for the message when nothing gets out where it should: https://github.com/DrewRomanyk/Orchard/issues/687
+  // Only for the message when nothing gets out where it should: issue old-687
   const did: string[] = [];
   const say = (what: string) => did.push(`${Math.round(performance.now() - from)} ms: ${what}`);
   page.on("request", (request) => say(`asks for ${request.url()}`));
@@ -75,6 +75,26 @@ async function run(page: Page, code: string, open: boolean, least = 1200, most =
     site.close();
   }
 }
+
+// Else Chrome now and then drops what the control opens at once, and the control says that there is no way out.
+test("without walls the panel does not get the frame's first window", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (self !== top) return;
+    const added = new MutationObserver(() => {
+      if (!frames[0]) return;
+      added.disconnect();
+      Object.assign(frames[0], { isFirst: true });
+    });
+    added.observe(document, { childList: true, subtree: true });
+  });
+  const says = `<script>parent.postMessage(location.pathname + ("isFirst" in window ? ": the first" : ": a new one"), "*")</script>`;
+  // The page before the panel says it too, or nobody would notice that the mark is missing.
+  await page.route("**/before", (route) => route.fulfill({ contentType: "text/html", body: says }));
+  const site = await serve(says, true);
+  await page.goto(site.address);
+  await expect.poll(() => page.evaluate("heard")).toEqual(["/before: the first", "/panels/one: a new one"]);
+  site.close();
+});
 
 test.describe("nothing gets out", () => {
   test.describe.configure({ timeout: 45_000 });

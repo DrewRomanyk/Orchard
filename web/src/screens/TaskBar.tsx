@@ -1,38 +1,27 @@
 import { cn } from "cn";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Phase, Task } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
-import { Dialog, DialogContent, DialogTitle } from "../components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { Dots, SidePanel } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
 import { useLines, useWalk } from "../frame/lines.ts";
 import { useWork } from "../frame/Sidebar.tsx";
 import { leadIs } from "../frame/state.ts";
-import { PanelLink } from "../frame/SidePanel.tsx";
+import { afterMenu, PanelLink } from "../frame/SidePanel.tsx";
 import { nextWords, NextWords } from "../frame/Walk.tsx";
 import { Inert } from "../text/Text.tsx";
 import { closed, isField, onTop } from "../ui/focus.ts";
 import { placeOf } from "../ui/notices.ts";
-import { go, href, openPanel, opensElsewhere, withPanel } from "../ui/route.ts";
-import { DoneContext, useChange, useDraft } from "../ui/use.ts";
-import { isSent } from "../ui/way.ts";
-import { isRunning } from "../ui/words.ts";
+import { go, href, opensElsewhere, withPanel } from "../ui/route.ts";
+import { useChange, useDraft } from "../ui/use.ts";
 import { leadPanel } from "./about.ts";
-import { Add } from "./Artifacts.tsx";
 import { LeadButton } from "./Ask.tsx";
-import { Move, useBelongs } from "./Belongs.tsx";
-import { StopNow } from "./Begin.tsx";
-import { canStart, Arrange } from "./ByItself.tsx";
-import { ChangeWaits } from "./ChangeWaits.tsx";
-import { Drop } from "./Drop.tsx";
-import { BringItBack, comesBack, GoOn, restOf } from "./LeftOut.tsx";
+import { MoveMenu } from "./Belongs.tsx";
+import { WaitMenu } from "./ChangeWaits.tsx";
 import { useMerge } from "./Merge.tsx";
-import { Merged, saysMerged } from "./Merged.tsx";
-import { Note, takesNotes } from "./Note.tsx";
+import { doPanel, thingsFor, type Thing } from "./OnTask.tsx";
 import { PriorityChoices, usePriorityKey } from "./Priority.tsx";
-import { Reopen } from "./Reopen.tsx";
-import { Tested } from "./Result.tsx";
 import type { TaskView } from "./Task.tsx";
 
 /**
@@ -81,68 +70,52 @@ function NextDecision({ id }: { id: string }) {
   );
 }
 
-/** One without `draw` opens something of its own. */
-interface Item { key: string; name: string; title: string; wide?: true; bad?: true; draw?: (close: () => void) => ReactNode; ask?: () => void }
-
 /** How the design is read that is on the page, and the other way. */
 interface Reads { exact: boolean; turn: () => void }
 
-/** Whatever one does to a task now and then. Each opens in a window of its own above the page. */
+/** Whatever one does to a task now and then. What is a choice opens on the button, and all else beside the task. */
 function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
-  const initiatives = useBelongs(task);
-  // Only which one. What stands in it is drawn from what the Host says now.
-  const [chosen, choose] = useState<string>();
-  const close = () => choose(undefined);
+  const button = useRef<HTMLButtonElement>(null);
+  const [chooses, choose] = useState<"wait" | "initiative">();
+  // An answer that comes late closes only its own menu.
+  const shut = (own: typeof chooses) => choose((now) => (now === own ? undefined : now));
   const [opened, setOpened] = useState(false);
   const change = useChange("task");
   usePriorityKey(() => setOpened(true));
-  const goes = task.stage === "open" || task.stage === "on_its_way";
-  const running = goes ? task.phaseDetails.filter(isRunning) : [];
-  const noted = task.phaseDetails.find((one) => takesNotes(one, task) && !["done", "left_out"].includes(one.status));
-  const accepted = task.stage === "dropped" ? [] : task.phaseDetails.filter((one) => one.status === "done" && one.result);
-  const without = task.stage === "dropped" ? undefined : restOf(task);
-  const left = comesBack(task);
   const merge = useMerge(task);
   // Whoever edits it has the exact text in the field.
   const [edits] = useDraft(`design ${task.id}`);
-  const { publication, edit } = task.design;
-  const items: (Item | false | undefined)[][] = [
+  const [listed] = useDraft(`waits ${task.id}`);
+  const goes = task.stage === "open" || task.stage === "on_its_way";
+  // Once there is a list, also one that is not saved, one more tap would not say what becomes of it.
+  const waits = goes && !task.plan.waits.length && listed === undefined;
+  const [now, about, ends] = thingsFor(view, { is: phase });
+  // The menu goes first. Else the next one would take the focus from the button before it has it.
+  const then = (open: () => void) => () => { const at = location.hash; void closed().then(() => { if (location.hash === at) open(); }); };
+  const item = ({ key, name, bad }: Thing) => <DropdownMenuItem key={key} variant={bad ? "destructive" : "default"} onClick={() => afterMenu(doPanel(task.id, key))}><Inert text={name} /></DropdownMenuItem>;
+  const groups = [
     [
-      !edits && { key: "exact", name: design.exact ? "Read the brief as usual" : "Show the exact text of the brief", title: "", ask: design.turn },
-      ...running.map((one): Item => ({ key: `stop ${one.id}`, name: `Stop ${one.name}…`, title: `Stop ${one.name}?`, draw: (close) => <StopNow phase={one} task={task} cancel={close} /> })),
-      noted && { key: "note", name: "Leave a note for the worker…", title: `A note for ${noted.name}`, draw: () => <Note phase={noted} task={task} /> },
-      phase?.status === "result" && phase.result && !phase.result.decision && { key: "tested", name: "Say what you tested yourself…", title: "What you tested yourself", draw: (close) => <Tested phase={phase} result={phase.result!} reads={!isSent(task)} close={close} /> },
-      publication && !edit && canStart(task) && !(task.startsItself?.holds && task.startsItself.phaseIds.length) && { key: "itself", name: "Let phases start by themselves…", title: "Let phases start by themselves", draw: () => <Arrange view={view} /> },
+      !edits && <DropdownMenuItem key="exact" onClick={design.turn}>{design.exact ? "Read the brief as usual" : "Show the exact text of the brief"}</DropdownMenuItem>,
+      ...now!.map(item),
     ],
     [
-      goes && { key: "waits", name: task.plan.waits.length ? "Change what it waits for…" : "Let it wait for another task…", title: "What it waits for", wide: true, draw: () => <ChangeWaits task={task} /> },
-      task.stage !== "dropped" && initiatives && { key: "belongs", name: task.initiativeId === undefined ? "Put it into an initiative…" : "Move it to another initiative…", title: "Where does this task belong?", draw: () => <Move task={task} all={initiatives} /> },
-      task.stage !== "dropped" && { key: "artifact", name: "Add an artifact…", title: "Add an artifact", draw: (close) => <Add task={task} open={(id) => { close(); go(href(["tasks", task.id], { artifact: id })); }} /> },
+      waits && <DropdownMenuItem key="wait" onClick={then(() => choose("wait"))}>Let it wait for another task…</DropdownMenuItem>,
+      task.stage !== "dropped" && <DropdownMenuItem key="move" onClick={then(() => choose("initiative"))}>{task.initiativeId === undefined ? "Put it into an initiative…" : "Move it to another initiative…"}</DropdownMenuItem>,
+      ...about!.filter(({ key }) => key !== "initiative" && !(key === "waits" && waits)).map(item),
     ],
     [
       // Once nothing stands in its way, it stands in the bar at the bottom.
-      merge && !merge.ready && { key: "merge", name: "Merge…", title: "", ask: merge.ask },
-      saysMerged(task) && { key: "merged", name: "Say whether it is merged…", title: task.plan.flag === undefined ? "Is it merged?" : "Is it merged and on?", wide: true, draw: () => <Merged task={task} bare /> },
-      left !== undefined && { key: "bring back", name: `Bring ${left} back…`, title: `Bring ${left} back?`, draw: () => <BringItBack task={task} left={task.leftOut!} /> },
-      without !== undefined && { key: "without", name: `Go on without ${without}…`, title: `Go on without ${without}?`, draw: () => <GoOn task={task} rest={task.rest!} /> },
-      ...accepted.map((one): Item => ({ key: `reopen ${one.id}`, name: `Reopen ${one.name}…`, title: `Reopen ${one.name}?`, draw: () => <Reopen phase={one} task={task} resultId={one.result!.id} /> })),
-      goes && { key: "drop", name: "Drop this task…", title: "Drop this task?", bad: true, draw: () => <Drop task={task} /> },
+      merge && !merge.ready && <DropdownMenuItem key="merge" onClick={merge.ask}>Merge…</DropdownMenuItem>,
+      ...ends!.map(item),
     ],
-  ];
-  const open = items.flat().find((one): one is Item => Boolean(one) && (one as Item).key === chosen);
-  const groups = items.map((group) => group.filter((one): one is Item => Boolean(one))).filter((group) => group.length);
+  ].map((group) => group.filter(Boolean)).filter((group) => group.length);
   return (
     <>
       <DropdownMenu open={opened} onOpenChange={setOpened}>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More about this task" title="More about this task (P sets the priority)" aria-keyshortcuts="P" />}><Dots /></DropdownMenuTrigger>
+        <DropdownMenuTrigger ref={button} render={<Button variant="ghost" size="icon" id="more" aria-label="More about this task" title="More about this task (P sets the priority)" aria-keyshortcuts="P" />}><Dots /></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <PriorityChoices of="task" id={task.id} priority={task.priority} above={task.initiativeId === undefined ? "project" : "initiative"} change={change} />
-          {groups.map((group, i) => (
-            <div key={i} role="none">
-              <DropdownMenuSeparator />
-              {group.map((one) => <DropdownMenuItem key={one.key} variant={one.bad ? "destructive" : "default"} onClick={one.ask ?? (() => choose(one.key))}><Inert text={one.name} /></DropdownMenuItem>)}
-            </div>
-          ))}
+          {groups.map((group, i) => <div key={i} role="none"><DropdownMenuSeparator />{group}</div>)}
           <DropdownMenuSeparator />
           {/* A phone has no room for the button. */}
           {view.project?.lead && <PanelItem className="hidden max-sm:flex" panel={leadPanel(task.projectId, { kind: "task", taskId: task.id })}>Ask the Lead</PanelItem>}
@@ -150,32 +123,20 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
           <DropdownMenuLink href={href(["projects", task.projectId])}>{view.project?.paused ? "The project is paused" : "Pause its project"}</DropdownMenuLink>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Window title={open?.title ?? ""} open={open !== undefined} close={close} wide={open?.wide === true}>{() => open?.draw?.(close)}</Window>
+      <WaitMenu task={task} open={chooses === "wait"} close={() => shut("wait")} button={button} form={() => { choose(undefined); afterMenu(doPanel(task.id, "waits")); }} />
+      <MoveMenu task={task} open={chooses === "initiative"} close={() => shut("initiative")} button={button} add={() => { choose(undefined); afterMenu(doPanel(task.id, "initiative")); }} />
       {merge?.question}
     </>
   );
 }
 
-/** Leads from the menu to a panel. On a phone that hides the page, and a menu of a hidden page never finishes closing. So the panel comes after it. */
+/** Leads from the menu to a panel. */
 function PanelItem({ panel, className, children }: { panel: string; className: string; children: string }) {
   return (
     <DropdownMenuLink className={className} href={withPanel(location.hash, panel)} onClick={(event) => {
       if (opensElsewhere(event)) return;
       event.preventDefault();
-      const at = location.hash;
-      void closed().then(() => { if (location.hash === at) openPanel(panel); });
+      afterMenu(panel);
     }}>{children}</DropdownMenuLink>
-  );
-}
-
-/** Something one does to a task, above its page. It closes once that is done. */
-export function Window({ title, open, close, wide = false, children }: { title: string; open: boolean; close: () => void; wide?: boolean; children: () => ReactNode }) {
-  return (
-    <Dialog open={open} onOpenChange={(is) => { if (!is) close(); }}>
-      <DialogContent className={wide ? "max-w-xl" : "max-w-lg"}>
-        <DialogTitle className="pr-9"><Inert text={title} /></DialogTitle>
-        <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3"><DoneContext value={close}>{open && children()}</DoneContext></div>
-      </DialogContent>
-    </Dialog>
   );
 }

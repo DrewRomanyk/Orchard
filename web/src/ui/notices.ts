@@ -2,6 +2,7 @@ import type { Inbox, InboxItem, InitiativeSummary, Project, Thread } from "../ap
 import { plain } from "../text/inert.ts";
 import { updateWords } from "./kinds.ts";
 import { href, NEEDS_YOU } from "./route.ts";
+import { artifactPanel } from "./tabs.ts";
 import { stateWord } from "./words.ts";
 
 // What a notification says, which thing it belongs to and where it leads. frame/Notices.tsx shows them.
@@ -26,22 +27,23 @@ export interface Need extends Notice {
 
 /** Where one can decide about an item. */
 export function placeOf(item: InboxItem): string {
-  if (item.artifactId !== undefined) return href(["tasks", item.taskId], { artifact: item.artifactId });
+  if (item.artifactId !== undefined) return href(["tasks", item.taskId], { panel: artifactPanel(item.taskId, item.artifactId) });
   return href(["tasks", item.taskId], {
     phase: item.phaseId,
     question: item.requestId,
-    show: item.kind === "approve_design" ? "design" : undefined,
+    show: item.kind === "approve_design" ? "design" : item.kind === "rollout" ? "rollout" : undefined,
   });
 }
 
 /**
  * The Host's ID stays when a phase needs something else. A second result, stop, time out of sight or design can take the place
  * of the first while this page hears nothing, so their time counts too, or the text that names the revision. The ID of
- * a pull request has the try in it.
+ * a pull request has the try in it. Of several questions one can be answered first, and the others are nothing new, so for
+ * a question its time counts and not which one it is.
  */
 function thingOf({ id, kind, taskId, phaseId, requestId, artifactId, actionId, at, detail }: InboxItem): string {
-  const which = kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" || kind === "wish" ? id : kind === "news" || kind === "to_open" ? at : "";
-  return JSON.stringify([kind, taskId, phaseId ?? "", requestId ?? actionId ?? artifactId ?? "", which]);
+  const which = kind === "question" || kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" || kind === "wish" ? id : kind === "news" || kind === "to_open" || kind === "to_settle" ? at : kind === "rollout" ? `${id} ${detail}` : "";
+  return JSON.stringify([kind, taskId, phaseId ?? "", (kind === "question" ? undefined : requestId) ?? actionId ?? artifactId ?? "", which]);
 }
 
 /** Systems show a few lines, and a text without an end should not fill the screen. */
@@ -60,7 +62,7 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
       thing: thingOf(item),
       title: `${stateWord[item.kind]} · ${line(item.project)}`,
       // The words of a question are a worker's, or the Lead's. They stand in quotes and never in the title.
-      body: item.kind === "question" ? `${line(item.detail)}\nAsked: “${line(item.title)}”` : line(item.kind === "news" ? updateWords(item.title) : item.title),
+      body: item.kind === "question" ? `${line(item.detail)}\n${item.questions === undefined ? "Asked" : `${item.questions} questions, the first`}: “${line(item.title)}”` : line(item.kind === "news" ? updateWords(item.title) : item.title),
       to: placeOf(item),
     })),
     ...proposals.map(({ projectId, message }) => ({

@@ -15,7 +15,7 @@ export interface Voice {
 export const VoiceContext = createContext<Voice>({ say: () => {}, troubles: new Troubles() });
 
 /** Told of each change from inside that has happened, as a window is that closes then. */
-export const DoneContext = createContext<(() => void) | undefined>(undefined);
+export const DoneContext = createContext<((how: "done" | "goes_on" | "unknown") => void) | undefined>(undefined);
 
 export function useHost(): Host {
   const host = useContext(HostContext);
@@ -155,14 +155,19 @@ export interface Words {
  */
 export function useWords(key: string, about: string): [Words, (next: Partial<Words>) => void, () => void] {
   const [kept, set] = useDraft<Words>(key);
-  const words: Words = !kept ? { about, text: "" }
-    : kept.about === about ? kept
-    : { about, text: "", old: kept.text.trim() ? kept.text : (kept.old ?? "") };
-  const change = (next: Partial<Words>) => {
-    const all = { ...words, ...next, about };
-    set(all.text || all.old || all.choice !== undefined ? all : undefined);
-  };
-  return [words, change, () => set(undefined)];
+  const words = wordsAbout(about, kept);
+  return [words, (next) => set(withWords(words, next)), () => set(undefined)];
+}
+
+/** What of the kept words counts for this wording. */
+export const wordsAbout = (about: string, kept: Words | undefined): Words => (!kept ? { about, text: "" }
+  : kept.about === about ? kept
+  : { about, text: "", old: kept.text.trim() ? kept.text : (kept.old ?? "") });
+
+/** Nothing written and nothing chosen is no draft. */
+export function withWords(words: Words, next: Partial<Words>): Words | undefined {
+  const all = { ...words, ...next, about: words.about };
+  return all.text || all.old || all.choice !== undefined ? all : undefined;
 }
 
 export interface Change {
@@ -180,8 +185,8 @@ export interface Then<T> {
   at?: string;
   /** The Host copies a repository first, which can take minutes. */
   copies?: boolean;
-  /** The draft that was sent. It is dropped unless the owner has written more since. */
-  sent?: string;
+  /** The draft that was sent, or several of them. Each is dropped unless the owner has written more since. */
+  sent?: string | readonly string[];
   done?: (value: T) => void;
   /** Orchard said no, so nothing happened. It is not called while nobody knows. */
   refused?: () => void;
@@ -215,7 +220,7 @@ export function useChange(near = FRAME, keep = false): Change {
     troubles.set(undefined);
     const from = location.hash;
     const had = document.activeElement;
-    const draft = then.sent === undefined ? undefined : host.draft(then.sent);
+    const drafts = [then.sent ?? []].flat().map((key) => [key, host.draft(key)] as const);
     const outcome = await host.change(path, body, then.shows, at, then.copies);
     const stayed = location.hash === from;
     const samePage = parse(location.hash).path.join("/") === parse(from).path.join("/");
@@ -223,13 +228,14 @@ export function useChange(near = FRAME, keep = false): Change {
     setBusy(false);
     if (outcome.kind === "done") {
       say(typeof then.say === "string" ? then.say : then.say(outcome.value));
-      if (then.sent !== undefined) host.dropDraft(then.sent, draft);
+      for (const [key, draft] of drafts) host.dropDraft(key, draft);
       then.done?.(outcome.value);
-      told?.();
+      told?.(then.focus === undefined ? "done" : "goes_on");
       if (stayed) then.next?.(outcome.value);
       if (stayed && then.focus && !writesElsewhere(had)) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
     }
     if (outcome.kind === "refused") then.refused?.();
+    if (outcome.kind === "unknown") told?.("unknown");
     const text = outcome.kind === "refused" ? outcome.refusal.message
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +
         "Doing the same thing again here is safe and will not happen twice."
@@ -243,6 +249,16 @@ export function useChange(near = FRAME, keep = false): Change {
 export function useUnsure(at: string): boolean {
   const host = useHost();
   const snapshot = () => host.isUnsure(at) && !host.isBusy(at);
+  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+}
+
+/**
+ * What a form sent, as long as nobody knows what became of it, also while it goes out again. Whatever the form reads can change
+ * meanwhile, so only this may be sent and shown. `Create` sends it.
+ */
+export function useSent<B extends Command>(at: string): Omit<B, "requestId"> | undefined {
+  const host = useHost();
+  const snapshot = () => host.sentTo(at) as Omit<B, "requestId"> | undefined;
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 

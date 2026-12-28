@@ -21,7 +21,7 @@ export const COVERS = "font-semibold text-foreground no-underline outline-none a
 export interface Says { kind: string; state: State | "complete"; title: ReactNode; about?: ReactNode; standalone?: boolean }
 
 const KIND: Partial<Record<InboxItem["kind"], string>> = {
-  question: "Question", result: "Result", approve_design: "Brief", start: "Start", continue: "Continue", stopped: "Stopped", unseen: "Not seen", branch: "Branch", pull_request: "Pull request", wish: "Pull request", to_open: "Pull request", action: "To send", news: "Updates",
+  question: "Question", result: "Result", approve_design: "Brief", start: "Start", continue: "Continue", stopped: "Stopped", unseen: "Not seen", branch: "Branch", pull_request: "Pull request", wish: "Pull request", to_open: "Pull request", to_settle: "Pull request", rollout: "Flag", action: "To send", news: "Updates",
 };
 
 const STANDALONE = new Set<InboxItem["kind"]>(["approve_design", "branch", "unseen", "stopped", "continue", "start"]);
@@ -33,12 +33,13 @@ export function saysOf({ line, item, list: waits, thread, draft, initiative }: W
     const name = phase === undefined ? "the next phase" : phase;
     // Until its task is here, the Host's own line stands there.
     const title = <Inert text={task?.title ?? (item.kind === "question" ? item.detail : item.kind === "news" ? updateWords(item.title) : item.title)} />;
-    const about = item.kind === "question" || item.kind === "action" ? <Inert text={item.title} />
+    const about = item.kind === "question" || item.kind === "action" ? <>{item.questions !== undefined && `${count(item.questions, "question")}: `}<Inert text={item.title} /></>
       : item.kind === "news" ? <News item={item} />
-      : item.kind === "result" || item.kind === "to_open" ? <Inert text={item.detail} />
+      : item.kind === "result" || item.kind === "to_open" || item.kind === "to_settle" ? <Inert text={item.detail} />
       : item.kind === "approve_design" ? "Brief to approve"
       : item.kind === "branch" ? <>The result of <Inert text={name} /> is not in your repository</>
       : item.kind === "pull_request" ? "It stopped halfway"
+      : item.kind === "rollout" ? <Inert text={item.detail} />
       : item.kind === "wish" ? "Decide whether it is opened"
       : item.kind === "unseen" ? <>Orchard cannot see the worker of <Inert text={name} /></>
       : item.kind === "stopped" ? <><Inert text={name} /> stopped{item.detail && <>. <Inert text={item.detail} /></>}</>

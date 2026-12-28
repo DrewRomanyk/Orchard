@@ -93,12 +93,12 @@ const WHY: [(Why, &str, &str); 13] = [
     (
         Why::ToolCannot,
         "tool_cannot",
-        "Orchard cannot go on with a conversation in this tool",
+        "Orchard cannot go on with a thread in this tool",
     ),
     (
         Why::NotKept,
         "not_kept",
-        "the conversation of the last one is not there",
+        "the thread of the last one is not there",
     ),
     (
         Why::NotOver,
@@ -108,12 +108,12 @@ const WHY: [(Why, &str, &str); 13] = [
     (
         Why::Stuck,
         "stuck",
-        "the last one never got to work in its conversation",
+        "the last one never got to work in its thread",
     ),
     (
         Why::TooLong,
         "too_long",
-        "the conversation of the last one was too long",
+        "the thread of the last one was too long",
     ),
 ];
 

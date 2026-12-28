@@ -1,5 +1,5 @@
-//! The Lead proposes a list of new tasks, and the owner accepts exactly that list or nothing. The
-//! contract is in `contracts/proposal`. The Host and the Lead are stand-ins.
+//! The Lead proposes a list of new tasks, and the owner accepts exactly that list, without what they
+//! leave out, or nothing. The contract is in `contracts/proposal`. The Host and the Lead are stand-ins.
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod cuts;
@@ -7,7 +7,7 @@ mod cuts;
 mod desk;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     future::{Future, poll_fn},
     pin::pin,
 };
@@ -24,10 +24,10 @@ use orchard_core::{
     wait::{Refused, Step},
 };
 use orchard_store::{
-    Accept, Agent, Aim, Asks, Completing, Ending, LeadSaid, Line, LineWait, List, Misfit,
-    NotAccepted, On, OpenList, Order, ProjectView, Proposed, Refusal, Running, Saving, Settings,
-    StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit, UpTo, UpstreamView, Word, Worker,
-    Workflow, WorkflowPhase,
+    Accept, Agent, Aim, Asks, Completing, Ending, Handed, LeadSaid, Left, Line, LineWait, List,
+    Misfit, NewDraft, NewWords, NotAccepted, On, OpenList, Order, OwnWords, ProjectView, Proposed,
+    Refusal, Running, Saving, Settings, StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit,
+    UpTo, UpstreamView, Word, Worker, Workflow, WorkflowPhase,
 };
 use sqlx::Result;
 
@@ -74,6 +74,7 @@ fn line(key: &str, title: &str) -> Line {
         thread: None,
         priority: None,
         waits: vec![],
+        draft: None,
         design: format!("How {title} works"),
         accept: false,
         starts: None,
@@ -124,6 +125,7 @@ type Accepted = std::result::Result<Tapped<BTreeMap<String, String>>, NotAccepte
 
 /// What the owner's page shows beside the list, and what they choose.
 struct Screen {
+    leaves: BTreeSet<&'static str>,
     starts: Starts,
     asks: BTreeMap<&'static str, Asks>,
     kind: AccountKind,
@@ -145,6 +147,7 @@ impl Screen {
         let projects = store.projects("home").await?;
         let its = projects.iter().find(|one| one.id == project);
         Ok(Self {
+            leaves: BTreeSet::new(),
             starts: starts(),
             asks: BTreeMap::new(),
             kind: AccountKind::Codex,
@@ -167,6 +170,7 @@ impl Screen {
         let accept = Accept {
             tries: 2,
             number,
+            leaves: &self.leaves,
             starts: &self.starts,
             asks: &self.asks,
             accounts: &accounts.collect(),
@@ -363,6 +367,99 @@ async fn one_line_that_cannot_start_creates_nothing_until_it_asks_first() -> Res
     let tasks = done(accept.await?.unwrap());
     assert!(desk.store.to_start("home").await?.is_empty());
     assert_eq!(desk.phases(&tasks["format"]).await?[0].1, Status::Ready);
+    Ok(())
+}
+
+impl Desk {
+    /// The owner leaves these lines out, and these start by themselves.
+    async fn accepts_without(
+        &self,
+        tap: Tap<'_>,
+        number: i64,
+        leaves: &[&'static str],
+        starts: Starts,
+    ) -> Result<Accepted> {
+        let screen = Screen {
+            leaves: leaves.iter().copied().collect(),
+            starts,
+            ..Screen::of(&self.store, number).await?
+        };
+        screen.accept(&self.store, tap, number).await
+    }
+}
+
+/// What the owner leaves out is no task, and the rest is created, approved and started as if the Lead
+/// had never proposed the other one.
+#[tokio::test]
+async fn the_owner_leaves_out_a_line_and_accepts_the_rest() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let list = says_nothing_of_starts();
+    let number = desk.sends(&desk.lead().await?, "c1", &list).await?;
+    // What waits for a line cannot stay without it. Its wait would be gone, and it could start too early.
+    let alone = desk.accepts_without(tap(), number, &["format"], Starts::new());
+    let why = Unfit::LeftOut(new("format"));
+    assert_eq!(alone.await?, unfit("button", why));
+    // What is left out cannot start either.
+    let left = desk.accepts_without(tap(), number, &["button"], [("button", "codex")].into());
+    assert_eq!(left.await?, unfit("button", Unfit::CannotStart));
+    let every = desk.accepts_without(tap(), number, &["format", "button", "draft"], Starts::new());
+    assert_eq!(every.await?, Err(NotAccepted::NothingLeft));
+    let unknown = desk.accepts_without(tap(), number, &["else"], Starts::new());
+    let why = NotAccepted::NoSuchLine("else".into());
+    assert_eq!(unknown.await?, Err(why));
+    assert_eq!(desk.count().await?, 0);
+    assert!(desk.is_open(number).await?);
+
+    let accept = desk.accepts_without(named("yes"), number, &["button"], starts());
+    let tasks = done(accept.await?.unwrap());
+    assert_eq!(Vec::from_iter(tasks.keys()), ["draft", "format"]);
+    assert_eq!(desk.count().await?, 2);
+    assert!(!desk.is_open(number).await?);
+    let ready = store.to_start("home").await?;
+    assert_eq!((ready.len(), &ready[0].task), (1, &tasks["format"]));
+    let draft = store.task("home", &tasks["draft"]).await?.unwrap();
+    assert!(draft.summary.publication.is_none(), "it is still a draft");
+    let shown = store.proposal("home", number).await?.unwrap();
+    assert_eq!(shown.left_out(), ["Export button"]);
+    assert_eq!(shown.list, list, "the whole list is kept");
+    // The same tap again shows what it did, and one that leaves out something else is another tap.
+    let same = desk.accepts_without(named("yes"), number, &["button"], starts());
+    assert_eq!(same.await?, Ok(Tapped::Repeat(number.to_string())));
+    let other = desk.accepts_without(named("yes"), number, &[], starts());
+    assert_ne!(other.await?, Ok(Tapped::Repeat(number.to_string())));
+    assert_eq!(desk.count().await?, 2);
+    Ok(())
+}
+
+/// One line that cannot be created any more holds back the others only until the owner leaves it out.
+#[tokio::test]
+async fn a_line_that_does_not_fit_any_more_can_be_left_out() -> Result<()> {
+    let desk = Desk::open().await?;
+    let there = desk.ready("There").await?;
+    let mut list = says_nothing_of_starts();
+    list.tasks[2].waits = vec![wait(On::Task(there.clone()), Point::Merged)];
+    let number = desk.sends(&desk.lead().await?, "c1", &list).await?;
+    desk.drop(&there).await?;
+    let refused = desk.accepts(tap(), number).await?;
+    assert_eq!(refused, unfit("draft", Unfit::Dropped(there)));
+    let accept = desk.accepts_without(tap(), number, &["draft"], starts());
+    assert_eq!(done(accept.await?.unwrap()).len(), 2);
+
+    // Its workflow is not in the packs of today any more.
+    let desk = Desk::open().await?;
+    let (mut list, mut then) = (says_nothing_of_starts(), workflows());
+    then.insert("gone".into(), then[CHANGE].clone());
+    list.tasks[2].workflow = "gone".into();
+    let lead = desk.lead().await?;
+    let sent = desk.store.propose(&lead, "c1", None, &list, &then);
+    let Proposed::Open(number) = sent.await? else {
+        panic!("this list fits")
+    };
+    let refused = desk.accepts(tap(), number).await?;
+    assert_eq!(refused, Err(NotAccepted::WorkflowChanged("gone".into())));
+    let accept = desk.accepts_without(tap(), number, &["draft"], starts());
+    assert_eq!(done(accept.await?.unwrap()).len(), 2);
     Ok(())
 }
 
@@ -620,6 +717,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
     let screen = Screen::of(store, newer).await?;
     let accept = Accept {
         tries: 0,
+        leaves: &BTreeSet::new(),
         number: newer,
         starts: &BTreeMap::new(),
         asks: &BTreeMap::new(),
@@ -1222,6 +1320,7 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
         }),
         about: None,
         initiative: None,
+        draft: None,
     };
     let shown = TalkShown::default();
     let wrote = store.write_to_lead(tap(), &desk.project, Some(word), shown, "base", order());
@@ -1318,6 +1417,7 @@ async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other()
             thread: Some(UpTo { thread, newest }),
             about: None,
             initiative: None,
+            draft: None,
         };
         let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
         Ok(done(wrote.await?).map(|handed| handed.worker))
@@ -1356,5 +1456,265 @@ async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other()
     store.reply_to_owner(&lead, "c1", first, "Done").await?;
     assert_eq!(read().await?, [(short, 2, 0), (long, 0, 2)]);
     desk.sends_for(&lead, "c2", Some(first), &list).await?;
+    Ok(())
+}
+
+const DRAFT: &str = "## Outcome\n\nThe file has a line for each day.\n\n## Money\n\nNothing.";
+
+/// Drafts of a connected tool that wait for the owner, one for each of these designs.
+async fn drafts(desk: &Desk, designs: &[&str]) -> Result<Vec<i64>> {
+    let (store, token) = (&desk.store, &*"t".repeat(64));
+    let reader = done(store.allow_reader(tap(), "Claude Code", token).await?);
+    done(store.let_draft(tap(), &reader, true, 0).await?);
+    let mut numbers = vec![];
+    for (call, design) in designs.iter().enumerate() {
+        let new = NewDraft {
+            project: &desk.project,
+            title: "Export a month",
+            outcome: "A file",
+            design,
+        };
+        let call = call.to_string();
+        let left = store.leave_draft("home", token, &call, new);
+        let Left::Here { number, .. } = left.await? else {
+            panic!("no draft")
+        };
+        numbers.push(number);
+    }
+    Ok(numbers)
+}
+
+/// The owner writes this to a Lead and gives it the draft.
+async fn gives(
+    store: &Store,
+    project: &str,
+    draft: i64,
+    shown: TalkShown,
+) -> Result<Tapped<Option<Handed>>> {
+    let word = Word {
+        draft: Some(draft),
+        ..Word::from("Do this.")
+    };
+    let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
+    wrote.await
+}
+
+/// The Lead names the number of a draft in place of a design. Then the owner accepts exactly what the
+/// tool wrote, and a Lead can name only what the owner gave it.
+#[tokio::test]
+async fn a_line_can_take_the_design_of_a_draft_word_for_word() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let [given, kept, empty] = drafts(&desk, &[DRAFT, "Mine", ""]).await?[..] else {
+        panic!("three drafts")
+    };
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let nothing = TalkShown::default();
+    let handed = done(gives(store, &desk.project, given, nothing).await?);
+    let lead = handed.unwrap().worker;
+    // It waits for nobody else any more, and all of it can still be read.
+    let waits: Vec<_> = store.drafts("home").await?;
+    assert_eq!(
+        waits.iter().map(|one| one.number).collect::<Vec<_>>(),
+        [kept, empty]
+    );
+    let (shown, to) = store.draft("home", given).await?.unwrap();
+    assert_eq!((&*shown.design, to), (DRAFT, Some(desk.project.clone())));
+    let away = store.throw_away_draft(tap(), given).await?;
+    assert_eq!(away, Refusal::Outdated.into());
+    let elsewhere = new_project(store).await?;
+    let lead_there = store.set_lead(tap(), &elsewhere, Some("codex"), false, None, None);
+    done(lead_there.await?);
+    let twice = gives(store, &elsewhere, given, nothing).await?;
+    assert!(
+        matches!(twice, Tapped::Refused(Refusal::Outdated)),
+        "{twice:?}"
+    );
+
+    let with = |draft| {
+        let mut list = example();
+        list.tasks[0].draft = Some(draft);
+        // Whatever the Lead writes beside the number counts for nothing.
+        list.tasks[0].design = "Not this".into();
+        list
+    };
+    let misfit = async |lead: &Worker, wish, draft, why| -> Result<()> {
+        let (list, workflows) = (with(draft), workflows());
+        let sent = store.propose(lead, "c0", wish, &list, &workflows).await?;
+        let line = "format".into();
+        assert_eq!(sent, Proposed::Misfit(Misfit { line, why }));
+        Ok(())
+    };
+    // The Lead has not read it yet.
+    misfit(&lead, None, given, Unfit::NoSuchDraft(given)).await?;
+    let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+    let read = &talk.drafts[0];
+    assert_eq!(
+        (read.number, &*read.design, read.left_out),
+        (given, DRAFT, 0)
+    );
+    let line = talk.lines[0].draft.as_ref().unwrap();
+    assert_eq!((line.number, &*line.tool), (given, "Claude Code"));
+    let wish = Some(talk.lines[0].seq);
+    // Nobody gave it these.
+    misfit(&lead, wish, kept, Unfit::NoSuchDraft(kept)).await?;
+    misfit(&lead, wish, 99, Unfit::NoSuchDraft(99)).await?;
+
+    let number = desk.sends_for(&lead, "c1", wish, &with(given)).await?;
+    let list = store.proposal("home", number).await?.unwrap();
+    let [shown] = &list.drafts[..] else {
+        panic!("{:?}", list.drafts)
+    };
+    assert_eq!((shown.draft.number, shown.earlier), (given, false));
+    let first = &list.list.tasks[0];
+    assert_eq!((first.draft, &*first.design), (Some(given), DRAFT));
+    assert_eq!(list.list.tasks[1].draft, None);
+
+    let tasks = done(desk.accepts(tap(), number).await?.unwrap());
+    let format = store.task("home", &tasks["format"]).await?.unwrap();
+    assert_eq!(format.drafted_by.as_deref(), Some("Claude Code"));
+    assert_eq!(format.text, DRAFT);
+    let button = store.task("home", &tasks["button"]).await?.unwrap();
+    assert_eq!(button.drafted_by, None);
+    // It stays, also once the tool is gone.
+    let reader = shown.draft.reader.clone();
+    done(store.take_back_reader(tap(), &reader).await?);
+    assert!(store.drafts("home").await?.is_empty());
+    assert_eq!(store.draft("home", given).await?.unwrap().0.design, DRAFT);
+    Ok(())
+}
+
+/// A Lead can ask back and answer the next message with its list. The owner still sees that they gave
+/// it a draft, until they accept such a list.
+#[tokio::test]
+async fn a_draft_from_an_earlier_message_stands_at_the_list() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let given = drafts(&desk, &[DRAFT]).await?[0];
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let wrote = gives(store, &desk.project, given, TalkShown::default()).await?;
+    let lead = done(wrote).unwrap().worker;
+    let first = store.talk_for_lead(&lead, 20).await?.unwrap().lines[0].seq;
+    let asked = store.reply_to_owner(&lead, "r1", first, "Which month?");
+    let LeadSaid::Kept(newest) = asked.await? else {
+        panic!("it was asked")
+    };
+    let shown = TalkShown {
+        generation: 1,
+        working: true,
+        newest,
+        mark: 0,
+    };
+    let word = Some(Word::from("Any month."));
+    let wrote = store.write_to_lead(tap(), &desk.project, word, shown, "base", order());
+    done(wrote.await?);
+    let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+    let second = talk.lines.iter().map(|line| line.seq).max();
+    assert_ne!(second, Some(first));
+
+    let shows = async |number| -> Result<Vec<(i64, bool)>> {
+        let list = store.proposal("home", number).await?.unwrap();
+        let drafts = list.drafts.iter();
+        Ok(drafts.map(|one| (one.draft.number, one.earlier)).collect())
+    };
+    let one = desk.sends_for(&lead, "c1", second, &example()).await?;
+    assert_eq!(shows(one).await?, [(given, true)]);
+    let newer = desk.sends_for(&lead, "c2", second, &example()).await?;
+    assert_eq!(shows(newer).await?, [(given, true)]);
+    done(desk.accepts(tap(), newer).await?.unwrap());
+    // They saw it with that one, and a list never changes what it says of itself.
+    assert_eq!(shows(newer).await?, [(given, true)]);
+    let later = desk.sends_for(&lead, "c3", second, &example()).await?;
+    assert_eq!(shows(later).await?, []);
+    // Unless a line takes its design after all.
+    let mut taken = example();
+    taken.tasks[0].draft = Some(given);
+    let last = desk.sends_for(&lead, "c4", second, &taken).await?;
+    assert_eq!(shows(last).await?, [(given, true)]);
+    let own = desk.sends_for(&lead, "c5", Some(first), &example()).await?;
+    assert_eq!(shows(own).await?, [(given, false)]);
+    Ok(())
+}
+
+/// A tool can leave only a title and an outcome. Then the Lead has to write the design.
+#[tokio::test]
+async fn a_draft_without_a_design_is_none_for_a_line() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let empty = drafts(&desk, &[""]).await?[0];
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let handed = gives(store, &desk.project, empty, TalkShown::default());
+    let lead = done(handed.await?).unwrap().worker;
+    let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+    let wish = Some(talk.lines[0].seq);
+    let mut list = example();
+    list.tasks[0].draft = Some(empty);
+    let sent = store
+        .propose(&lead, "c0", wish, &list, &workflows())
+        .await?;
+    let (line, why) = ("format".into(), Unfit::DraftWithoutDesign(empty));
+    assert_eq!(sent, Proposed::Misfit(Misfit { line, why }));
+    Ok(())
+}
+
+/// The owner takes a message back before any Lead got it. Its draft waits for them again.
+#[tokio::test]
+async fn a_draft_comes_back_with_the_message_that_the_owner_takes_back() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let draft = drafts(&desk, &[DRAFT]).await?[0];
+    // This Lead is at work, so the message only waits.
+    let lead = desk.lead().await?;
+    store.talk_for_lead(&lead, 20).await?.unwrap();
+    let said = store.talk_before("home", &desk.project, None, 1).await?;
+    let shown = TalkShown {
+        generation: lead.generation,
+        working: true,
+        newest: said[0].seq,
+        mark: 0,
+    };
+    assert!(done(gives(store, &desk.project, draft, shown).await?).is_none());
+    assert!(store.drafts("home").await?.is_empty());
+    let said = store.talk_before("home", &desk.project, None, 9).await?;
+    let mine = said.iter().find(|line| line.draft.is_some()).unwrap();
+    let change = NewWords {
+        of: OwnWords::Lead(&desk.project),
+        message: mine.seq,
+        was: "Do this.",
+        says: None,
+    };
+    done(store.change_words(tap(), change).await?);
+    let back = store.drafts("home").await?;
+    assert_eq!((back[0].number, &*back[0].design), (draft, DRAFT));
+    assert_eq!(store.draft("home", draft).await?.unwrap().1, None);
+    Ok(())
+}
+
+/// Drafts are older than this number, and the ones that wait go on waiting.
+#[tokio::test]
+async fn drafts_of_number_65_still_wait_and_can_be_given() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let draft = drafts(&desk, &[DRAFT]).await?[0];
+    let sql: String = sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name='open_drafts'")
+        .fetch_one(&desk.raw)
+        .await?;
+    let given = "AND number NOT IN (SELECT draft FROM given_drafts)";
+    assert!(sql.contains(given), "{sql}");
+    let before = format!(
+        "DROP VIEW open_drafts; {}; DROP TABLE given_drafts; DROP TABLE draft_tasks;
+        PRAGMA user_version = 65;",
+        sql.replace(given, "")
+    );
+    sqlx::raw_sql(&before).execute(&desk.raw).await?;
+    desk.restart().await?;
+    let store = &desk.store;
+    assert_eq!(store.drafts("home").await?[0].number, draft);
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    done(gives(store, &desk.project, draft, TalkShown::default()).await?);
+    assert!(store.drafts("home").await?.is_empty());
     Ok(())
 }

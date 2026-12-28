@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Task, Wait } from "../../src/api/types.ts";
-import { about, audit, dock, expect, more, test, type Orchard, takes } from "./orchard.ts";
+import { about, audit, choices, dock, doing, expect, more, type Orchard, takes, tapRow, test } from "./orchard.ts";
 
 /** What the Host would say. The mock does not have its rules yet. */
 function waits(orchard: Orchard, id: string, list: (Partial<Wait> & Pick<Wait, "on">)[], says?: string): Task {
@@ -151,7 +151,18 @@ test("a finished task does not list what it waited for", async ({ page, orchard 
 });
 
 /** Opens the list of waits of a task to change it. */
-const change = (page: Page, name = "Let it wait for another task") => more(page, `${name}…`);
+const change = async (page: Page, name?: string) => {
+  if (name) return more(page, `${name}…`);
+  await (await choices(page, "Let it wait for another task…")).getByRole("option", { name: "Set the step and the point yourself…" }).click();
+  await expect(doing(page)).toBeVisible();
+  return doing(page);
+};
+/** Takes one of a few from a field that opens a menu. */
+const take = async (field: Locator, name: string) => {
+  await field.click();
+  await tapRow(field.page().getByRole("menuitemradio", { name, exact: true }));
+  await expect(field).toHaveText(name);
+};
 const pick = async (form: Locator, title: string) => {
   await form.getByRole("button", { name: /^(Add another task|Choose a task to wait for)$/ }).click();
   const search = form.page().getByRole("dialog", { name: "Task to wait for" });
@@ -170,9 +181,9 @@ test("the owner lets a phase wait for another task, which then frees it", async 
   await pick(form, "Refuse late saves from a stopped worker");
   const first = form.getByRole("group", { name: "Refuse late saves from a stopped worker" });
   await expect(first.getByLabel("What waits")).toBeFocused();
-  await expect(first.getByLabel("What waits")).toHaveValue("phase Build");
-  await expect(first.getByLabel("Until")).toHaveValue("merged");
-  await first.getByLabel("Until").selectOption("It is accepted");
+  await expect(first.getByLabel("What waits")).toHaveText("Build");
+  await expect(first.getByLabel("Until")).toHaveText("It is merged");
+  await take(first.getByLabel("Until"), "It is accepted");
   await first.getByLabel("Why (optional)").fill(" Both change the log. ");
   await expect(form).toContainText("so the Lead cannot loosen it. Saving starts nothing.");
   await audit(page);
@@ -219,16 +230,16 @@ test("a later phase that waits for a merge is said to go on without the merged c
   await pick(form, "Refuse late saves from a stopped worker");
   const row = form.getByRole("group", { name: "Refuse late saves from a stopped worker" });
   const says = row.getByText("Review goes on from the work before it. If that does not have the merged code, you read so beside Start, and it does not start by itself.");
-  await expect(row.getByLabel("Until")).toHaveValue("merged");
+  await expect(row.getByLabel("Until")).toHaveText("It is merged");
   await expect(says).toHaveCount(0);
-  await row.getByLabel("What waits").selectOption("Review");
+  await take(row.getByLabel("What waits"), "Review");
   await expect(says).toBeVisible();
   await audit(page);
-  await row.getByLabel("Until").selectOption("It is accepted");
+  await take(row.getByLabel("Until"), "It is accepted");
   await expect(says).toHaveCount(0);
-  await row.getByLabel("Until").selectOption("done");
+  await take(row.getByLabel("Until"), "It is done: merged, and on for everyone if it has a flag");
   await expect(says).toBeVisible();
-  await row.getByLabel("What waits").selectOption("Merging, which you do");
+  await take(row.getByLabel("What waits"), "Merging, which you do");
   await expect(says).toHaveCount(0);
 });
 
@@ -244,14 +255,14 @@ test("a list that cannot be is refused in the Host's words, and stays as the own
   const other = await change(page);
   await pick(other, "Keep long logs readable");
   const group = other.getByRole("group", { name: "Keep long logs readable" });
-  await group.getByLabel("What waits").selectOption("Build");
-  await group.getByLabel("Until").selectOption("Its flag is on for everyone");
+  await take(group.getByLabel("What waits"), "Build");
+  await take(group.getByLabel("Until"), "Its flag is on for everyone");
   await other.getByRole("button", SAVE).click();
   await expect(other).toContainText("“Keep long logs readable” ships behind no flag, so nothing can wait for one.");
-  await group.getByLabel("Until").selectOption("It is merged");
+  await take(group.getByLabel("Until"), "It is merged");
   await other.getByRole("button", SAVE).click();
   await expect(other).toContainText("None of these could ever start.");
-  await expect(group.getByLabel("Until")).toHaveValue("merged");
+  await expect(group.getByLabel("Until")).toHaveText("It is merged");
   expect(mock.task("t-names").plan.waits).toEqual([]);
   await audit(page);
 });
@@ -510,7 +521,8 @@ test("the search for a task finds words inside a title, tells the projects apart
   const added = form.getByRole("group", { name: "Refuse late saves from a stopped worker in Engineering pack" });
   await expect(added.getByLabel("What waits")).toBeFocused();
   // The design is approved, so nothing can wait there any more.
-  await expect(added.getByLabel("What waits").getByRole("option")).toHaveText(["Build", "Review", "Merging, which you do"]);
+  await added.getByLabel("What waits").click();
+  await expect(page.getByRole("menuitemradio")).toHaveText(["Build", "Review", "Merging, which you do"]);
 });
 
 test("what another window changed around the list holds the tap", async ({ page, orchard }) => {
@@ -522,7 +534,7 @@ test("what another window changed around the list holds the tap", async ({ page,
   const form = await change(page, "Change what it waits for");
   const save = form.getByRole("button", SAVE);
   const row = form.getByRole("group", { name: "Show who pays before every start" });
-  await expect(row.getByLabel("What waits"), "a step that is over stays where it was set").toHaveValue("designing");
+  await expect(row.getByLabel("What waits"), "a step that is over stays where it was set").toHaveText("Writing the brief");
   await expect(form).toContainText("It ships behind the flag long-logs. That stays as it is.");
   await row.getByLabel("Why (optional)").fill("It comes first.");
   await expect(save).toHaveAttribute("aria-disabled", "false");

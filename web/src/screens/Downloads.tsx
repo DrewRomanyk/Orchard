@@ -13,7 +13,7 @@ export function Downloads({ project }: { project: Project }) {
   return (
     <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <Summary>If a check wants to download something</Summary>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 pb-1 pl-5.5">
+      {open && <div className="grid grid-cols-[minmax(0,1fr)] gap-3 pb-1 pl-5.5">
         <p>Checks have no network, so prepare their downloads once, and again when a lock file changes.</p>
         <Wait of={found} what="lock files">
           {({ preparing, more }) => preparing.length === 0
@@ -34,7 +34,7 @@ export function Downloads({ project }: { project: Project }) {
           How that works is in <code>docs/prepare-downloads.md</code> of Orchard.
         </p>
         {project.prepared !== undefined && <ToCopy text={project.prepared} what="the path" />}
-      </div>
+      </div>}
     </details>
   );
 }

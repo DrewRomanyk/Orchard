@@ -1,16 +1,12 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, startLater, test, type Orchard } from "./orchard.ts";
+import { audit, expect, newTask, startLater, test, type Orchard } from "./orchard.ts";
 
 // A new design starts with the hints of its workflow. Whoever approves it reads which of them still stand there.
 
 /** Straight from the template, with nothing in it but the outcome. */
 const begin = async (page: Page, orchard: Orchard, outcome: string) => {
-  await orchard.open("projects/prj-orchard/write");
-  await page.getByRole("textbox", { name: "Title" }).fill("Ring at noon");
-  await page.getByRole("textbox", { name: "Outcome" }).fill(outcome);
-  await page.getByRole("radio", { name: /^Build and review/ }).check();
-  await page.getByRole("button", { name: "Create task" }).click();
-  await expect(page.locator("h1")).toHaveText("Ring at noon");
+  await orchard.open();
+  await newTask(page, "prj-orchard", { title: "Ring at noon", outcome, workflow: "Build and review" });
   await page.goto(`${page.url().split("?")[0]}?show=design`);
 };
 

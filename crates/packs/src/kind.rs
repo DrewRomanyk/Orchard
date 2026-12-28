@@ -9,13 +9,16 @@ use std::{
     time::Duration,
 };
 
-use orchard_core::artifact::{
-    Condition, Contained, Contains, Entry, Event, Field, Followed, How, Input, Look, OWN_EVENTS,
-    Of, Reading, Signed, Test, Titled, Type, VERSION, Value, ValueTitles, Values, When,
-    check_input,
-};
 pub use orchard_core::effective::Action as KindAction;
-use orchard_core::effective::{Later, MINUTES, OfKind, Part, PartState, Ready};
+use orchard_core::{
+    artifact::{
+        ByShare, Condition, Contained, Contains, Entry, Event, Field, Followed, How, Input, Look,
+        Measured, OWN_EVENTS, Of, Reading, Signed, Test, Titled, Type, VERSION, Value, ValueTitles,
+        Values, When, check_input,
+    },
+    effective::{Later, MINUTES, OfKind, Part, PartState, Ready},
+    moment::{moment, moment_of},
+};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 
@@ -124,6 +127,10 @@ pub struct Kind {
     pub parts: Option<Parts>,
     /// It can say whether one contains a change that was made elsewhere.
     pub contains: bool,
+    /// Each is a number, and it can say how that was between two moments.
+    pub measures: bool,
+    /// How it gives something to a part of the people.
+    pub share: Option<ByShare>,
     /// The way of one from its beginning to its end.
     pub steps: Vec<KindStep>,
     pub actions: Vec<KindAction>,
@@ -195,6 +202,8 @@ pub struct ToLook {
     pub follow: Vec<Follow>,
     /// Changes that were made elsewhere, such as commits. Only for a kind that can tell.
     pub contains: Vec<String>,
+    /// The time that somebody wants to know the number of. Only for a kind that measures.
+    pub measure: Option<(i64, i64)>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -353,6 +362,9 @@ struct KindFile {
     #[serde(default)]
     contains: bool,
     #[serde(default)]
+    measures: bool,
+    share: Option<ShareFile>,
+    #[serde(default)]
     steps: Vec<StepFile>,
     #[serde(default)]
     actions: Vec<ActionFile>,
@@ -482,6 +494,29 @@ struct LaterFile {
     #[serde(default)]
     failed: Vec<ConditionFile>,
     minutes: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShareFile {
+    field: String,
+    set: SetFile,
+    off: OffFile,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetFile {
+    action: String,
+    input: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OffFile {
+    when: Vec<ConditionFile>,
+    action: String,
+    input: Json,
 }
 
 #[derive(Deserialize)]
@@ -711,6 +746,8 @@ impl Kind {
                 one.parts = Some(ends.clone());
             }
         }
+        let share = file.share.map(|one| by_share(one, &fields, &actions));
+        let share = share.transpose()?;
         let taken = actions.iter().any(|one| one.name == CREATE);
         ensure(file.creates.is_none() || !taken, || {
             format!("a kind with creates cannot have an action with the name {CREATE}")
@@ -744,6 +781,8 @@ impl Kind {
             events,
             parts: file.parts,
             contains: file.contains,
+            measures: file.measures,
+            share,
             steps,
             asks_before,
             actions,
@@ -859,6 +898,9 @@ impl Kind {
             if !one.contains.is_empty() {
                 asked["contains"] = json!(one.contains);
             }
+            if let Some((from, until)) = one.measure {
+                asked["measure"] = json!({"from": moment(from), "until": moment(until)});
+            }
             asked
         });
         let asked: Vec<_> = asked.collect();
@@ -914,10 +956,10 @@ impl Kind {
         decide: &mut dyn FnMut() -> Result<(), String>,
     ) -> (Acted, String) {
         let mut body = self.action_body(act, "act");
+        if let Some(account) = account {
+            body["account"] = json!(account);
+        }
         if self.asks_before.contains(act.action) {
-            if let Some(account) = account {
-                body["account"] = json!(account);
-            }
             let mut decision = None;
             let mut check = || {
                 let answer = decide();
@@ -1145,9 +1187,9 @@ impl Kind {
     }
 
     fn reading(&self, asked: &ToLook, body: &Json) -> Result<Look, String> {
-        const KNOWN: [&str; 11] = [
+        const KNOWN: [&str; 12] = [
             "title", "link", "version", "fields", "entries", "more", "data", "actsAs", "place",
-            "parts", "contains",
+            "parts", "contains", "measured",
         ];
         let body = fields_of(body, &KNOWN)?;
         let version = line_of(body.get("version"), "version", 200)?;
@@ -1222,6 +1264,9 @@ impl Kind {
             data,
             parts,
             contains: self.contained(&asked.contains, body.get("contains"))?,
+            measured: (body.get("measured"))
+                .map(|given| self.measured(asked.measure, given))
+                .transpose()?,
         };
         Ok(look.with_parts())
     }
@@ -1264,6 +1309,39 @@ impl Kind {
         let all = asked.iter();
         let all = all.map(|one| answers.remove(one).unwrap_or_else(|| silent(one)));
         Ok(Some(all.collect()))
+    }
+
+    /// Nobody asked about another time, so an answer about one is none.
+    fn measured(&self, asked: Option<(i64, i64)>, given: &Json) -> Result<Measured, String> {
+        ensure(self.measures, || {
+            "it has measured, and kind.json does not say measures".into()
+        })?;
+        let (first, last) = asked.ok_or("it has measured, and nobody asked for a time")?;
+        let given = fields_of(given, &["highest", "lowest", "samples", "from", "until"])?;
+        let one = |name: &str| {
+            let value = given.get(name).and_then(number);
+            value.ok_or_else(|| format!("measured needs the number {name}"))
+        };
+        let at = |name: &str| {
+            let time = time_of(given.get(name).unwrap_or(&Json::Null))?;
+            moment_of(&time).ok_or_else(|| format!("{name} is no day or hour that there is"))
+        };
+        let measured = Measured {
+            highest: one("highest")?,
+            lowest: one("lowest")?,
+            samples: one("samples")?,
+            from: at("from")?,
+            until: at("until")?,
+        };
+        let is_in = first <= measured.from && measured.until <= last;
+        ensure(is_in && measured.from <= measured.until, || {
+            "measured needs from and until in the time that was asked for".into()
+        })?;
+        let fits = measured.lowest <= measured.highest && measured.samples >= 0.0;
+        ensure(fits, || {
+            "measured needs a lowest that is no more than its highest, and samples from 0".into()
+        })?;
+        Ok(measured)
     }
 
     fn parts(&self, follow: &[Follow], given: &Json) -> Result<Followed, String> {
@@ -1936,6 +2014,41 @@ fn setting(file: SettingFile) -> Result<(Input, Value), String> {
     let value = value_of(&file.value).filter(|value| input.takes(value));
     let value = value.ok_or("the value of a setting is none that it can have")?;
     Ok((input, value))
+}
+
+/// Whoever turns off or gives a share has nothing else to say, so everything has to be here.
+fn by_share(file: ShareFile, fields: &[Titled], actions: &[KindAction]) -> Result<ByShare, String> {
+    let field = fields.iter().find(|one| one.field.name == file.field);
+    ensure(
+        field.is_some_and(|one| one.field.of == Type::Number),
+        || "share needs a field of the type number".into(),
+    )?;
+    let find = |name: &str| {
+        let action = actions.iter().find(|one| one.name == name);
+        // One that only asks says nothing about when anybody gets it.
+        action
+            .filter(|one| one.later.is_none())
+            .ok_or_else(|| "share needs an action that does it at once".to_owned())
+    };
+    let set = find(&file.set.action)?.inputs.iter();
+    let set = set.clone().find(|input| input.name == file.set.input);
+    ensure(set.is_some_and(|input| input.of == Type::Number), || {
+        "share.set needs an input of the type number".into()
+    })?;
+    ensure(!file.off.when.is_empty(), || {
+        "share.off.when has nothing in it".into()
+    })?;
+    let off_input = values_of(&file.off.input)?;
+    check_input(&find(&file.off.action)?.inputs, &off_input)
+        .map_err(|why| format!("share.off does not fit its action. {why}"))?;
+    Ok(ByShare {
+        field: file.field,
+        set: file.set.action,
+        input: file.set.input,
+        off_if: conditions("share.off.when", file.off.when, fields)?,
+        off: file.off.action,
+        off_input,
+    })
 }
 
 fn step(file: StepFile, fields: &[Titled]) -> Result<KindStep, String> {

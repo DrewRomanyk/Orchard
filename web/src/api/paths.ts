@@ -21,12 +21,15 @@ export const readers = "/api/readers";
 export const reader = (id: T.Id) => `${readers}/${segment(id)}`;
 
 export const drafts = "/api/drafts";
-export const draft = (number: number) => `${drafts}/${number}`;
+export const draft = (number: number) => `${drafts}/${segment(String(number))}`;
+
+export const beginnings = "/api/beginnings";
 
 export const artifacts = "/api/artifacts";
 export const artifact = (id: T.Id) => `${artifacts}/${segment(id)}`;
 export const link = (id: T.Id) => `/api/links/${segment(id)}`;
 export const action = (id: T.Id) => `/api/actions/${segment(id)}`;
+export const rollout = (id: T.Id) => `/api/rollouts/${segment(id)}`;
 export const kinds = "/api/kinds";
 export const kind = (id: T.Id) => `/api/kinds/${segment(id)}`;
 
@@ -37,6 +40,8 @@ export const read = {
   repository: (folder: string) => `/api/repository?folder=${encodeURIComponent(folder)}` as Read<T.Repository>,
   /** The folders in one, to choose a repository from. Without one, those where the owner has others. */
   folders: (at: string) => `/api/folders${at && `?at=${encodeURIComponent(at)}`}` as Read<T.Folders>,
+  /** A path where nothing is, for a new project with this name. Asking makes nothing. */
+  newFolder: (name: string) => `/api/new-folder?name=${encodeURIComponent(name)}` as Read<T.NewFolder>,
   accounts: "/api/accounts" as Read<T.Account[]>,
   favorites: "/api/favorites" as Read<T.Favorite[]>,
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
@@ -49,6 +54,8 @@ export const read = {
   readers: readers as Read<T.Reader[]>,
   /** What they wrote down for the owner, oldest first. */
   drafts: drafts as Read<T.Draft[]>,
+  /** One of them, also after the owner gave it to a Lead. */
+  oneDraft: (number: number) => draft(number) as Read<T.Draft>,
   packs: "/api/packs" as Read<T.Pack[]>,
   skill: (pack: string, name: string) => `/api/packs/${segment(pack)}/skills/${segment(name)}` as Read<T.SkillText>,
   bundles: "/api/bundles" as Read<T.Bundles>,
@@ -57,6 +64,7 @@ export const read = {
   task: (id: T.Id) => task(id) as Read<T.Task>,
   /** The task with a short name such as `RGW-14`, also with a key that its project had before. */
   taskNamed: (name: string) => `/api/task-names/${segment(name)}` as Read<T.FoundTask>,
+  couldWait: (id: T.Id) => `${task(id)}/waits` as Read<T.CouldWait>,
   /** What would be sent of a finished task. The Host asks GitHub for it. */
   reviewText: (id: T.Id) => `${task(id)}/review-text` as Read<T.ReviewText>,
   /** With `accepting`, what would be sent once this result is accepted. */

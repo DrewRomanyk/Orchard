@@ -828,6 +828,7 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/threads/:id/away", "Drew put_away x 1"),
     ("POST /api/readers/:id/drafts", "Drew let_draft x 1"),
     ("GET /api/drafts", ""),
+    ("GET /api/drafts/:id", "draft x"),
     ("POST /api/drafts/:id/opened", "Drew opened_draft x 1"),
     (
         "POST /api/drafts/:id/throw-away",
@@ -835,6 +836,8 @@ const DOES: &[(&str, &str)] = &[
     ),
     ("GET /api/repository", "repository c1"),
     ("GET /api/folders", "folders Some(\"c1\")"),
+    ("GET /api/new-folder", "new_folder c1"),
+    ("POST /api/beginnings", "Drew begin_with_lead 1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
         "GET /api/projects/:id/lead/log",
@@ -872,6 +875,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
     ("GET /api/task-names/:id", "task_named x"),
+    ("GET /api/tasks/:id/waits", "could_wait x"),
     ("GET /api/tasks/:id/review-text", "review_text x"),
     ("GET /api/tasks/:id/pull-request", "pull_request x accepted"),
     ("GET /api/tasks/:id/design/:revision", "design_revision x 1"),
@@ -939,6 +943,8 @@ const DOES: &[(&str, &str)] = &[
     ),
     ("POST /api/tasks/:id/design", "Drew edit_design x 1"),
     ("POST /api/tasks/:id/approve", "Drew approve x 1"),
+    ("POST /api/tasks/:id/rollouts", "Drew let_move x 1"),
+    ("POST /api/rollouts/:id", "Drew move_rollout x 1"),
     ("POST /api/phases/:id/start", "Drew start x 1"),
     ("POST /api/phases/:id/continue", "Drew resume x 1"),
     ("POST /api/phases/:id/stop", "Drew stop x 1"),
@@ -1042,6 +1048,12 @@ fn sample_of(answer: &str) -> Value {
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
         "Project" => json!(samples::project(None)),
         "Folders" => json!(samples::folders(None)),
+        "NewFolder" => json!(orchard_host::types::NewFolder {
+            path: "/home/owner/garden".into()
+        }),
+        "Begun" => json!(orchard_host::types::Begun {
+            project_id: "p-1".into()
+        }),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),
         "Task" => json!(samples::full_task()),
@@ -1055,6 +1067,7 @@ fn sample_of(answer: &str) -> Value {
         "AgentStep" => json!(samples::a_step()),
         "Changes" => json!(samples::changes()),
         "WouldBring" => json!(samples::would_bring()),
+        "CouldWait" => json!(samples::could_wait()),
         "ReviewText" => json!(samples::review_text()),
         "PullRequest" => json!(samples::pull_request()),
         "HelpRequest" => json!(samples::request()),

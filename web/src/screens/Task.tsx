@@ -5,11 +5,11 @@ import { Covered, DockPlace, type Covers } from "../frame/Bar.tsx";
 import { Place, WaitPage, When } from "../ui/parts.tsx";
 import { namedBy } from "../talk/models.ts";
 import { hasRollout, phasesOf } from "../ui/phases.ts";
-import { cameBack, closePanel, go, href, withPanel, type Params } from "../ui/route.ts";
-import { focusOn, useAnswered, useDraft, useRead, useStatus, useWide } from "../ui/use.ts";
+import { cameBack, closePanel, go, href, openPanel, withPanel, type Params } from "../ui/route.ts";
+import { artifactPanel, readOf } from "../ui/tabs.ts";
+import { focusOn, useAnswered, useDraft, useRead, useStatus } from "../ui/use.ts";
 import { placeIn } from "../ui/way.ts";
-import { ArtifactPage } from "./Artifact.tsx";
-import { ArtifactsPart, BesideArtifact, type Opens } from "./Artifacts.tsx";
+import { ArtifactsPart, type Opens } from "./Artifacts.tsx";
 import { Asked, hasBar, useNamed } from "./Asked.tsx";
 import { AsksThere } from "./AsksThere.tsx";
 import { Changes, CHANGES } from "./Changes.tsx";
@@ -19,6 +19,7 @@ import { useAccounts } from "./Limit.tsx";
 import { arriveAt, leadTo, Part } from "./Part.tsx";
 import { PausedTask } from "./Pause.tsx";
 import { Rollout, ROLLOUT } from "./Rollout.tsx";
+import { useNoneOver } from "./said.ts";
 import { panelOf } from "./Shown.tsx";
 import { TaskBar } from "./TaskBar.tsx";
 import { Head } from "./TaskHead.tsx";
@@ -42,10 +43,13 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   const loaded = useRead(paths.read.task(id));
   const { value: projects, refusal } = useRead(paths.read.projects);
   const accounts = useAccounts().value;
-  const artifact = params.get("artifact");
   const whole = useWhole(id);
-  // Without room beside the task it is a page of its own, at the same address.
-  if (!useRoom() && artifact !== null) return <ArtifactPage key={artifact} taskId={id} id={artifact} />;
+  // An artifact had an address of its own before it was a tab. Whatever is open beside the task then stays in sight.
+  const artifact = params.get("artifact");
+  useEffect(() => {
+    if (artifact === null) return;
+    go(href(["tasks", id], { ...Object.fromEntries(params), artifact: undefined, panel: params.get("panel") ?? artifactPanel(id, artifact) }), { replace: true });
+  }, [id, artifact, params]);
   return (
     <WaitPage of={whole || loaded.refusal ? loaded : {}} name="task">
       {(task) => (
@@ -88,8 +92,6 @@ function useWhole(id: string): boolean {
   return whole;
 }
 
-const useRoom = () => useWide("(min-width: 67.5rem)");
-
 const DESIGN = "design";
 
 /** One task on one page: where it stands, what is asked of the owner, and then all that it has. Only what has a bar of its own opens beside it. */
@@ -99,11 +101,8 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const [draft] = useDraft(`design ${task.id}`);
   const { at, phase, named, leads, made } = placeIn(task, project, params, draft !== undefined);
   const question = useNamed(task, params.get("question"), params.has("correct"));
-  // A panel of the frame takes the room beside the task. What stood there comes back when it closes.
+  useNoneOver(task);
   const panel = params.get("panel") ?? undefined;
-  const wide = useRoom() && !panel;
-  const artifact = panel ? undefined : params.get("artifact") ?? undefined;
-  const opener = useRef<HTMLElement | null>(null);
   const dropped = task.stage === "dropped";
   const rev = Number(params.get("rev")) || undefined;
   const exact = params.get("read") === "exact";
@@ -134,23 +133,17 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     },
   };
 
-  const toArtifact = (one: string) => address({ artifact: one, panel: undefined });
-  const openArtifact = (one: string) => {
-    opener.current = document.activeElement as HTMLElement | null;
-    go(toArtifact(one), { ...(wide ? { replace: artifact !== undefined } : { opened: true }), closes: true });
-    if (wide) focusOn("beside");
+  const beside = panel?.startsWith("artifact.") ? readOf(panel.slice("artifact.".length)) : undefined;
+  const artifacts: Opens = {
+    chosen: beside?.[0] === task.id ? beside[1] : undefined,
+    open: (one) => openPanel(artifactPanel(task.id, one)),
+    to: (one) => address({ panel: artifactPanel(task.id, one), full: undefined }),
   };
-  const close = () => {
-    go(address({ artifact: undefined }), { replace: true });
-    if (opener.current?.checkVisibility()) opener.current.focus({ preventScroll: true });
-    else focusOn("title");
-  };
-  const artifacts: Opens = { chosen: artifact, open: openArtifact, to: toArtifact };
 
   // What had the place of the page once opens beside it.
   const moved = made && panelOf(made.what, made.phase, ...(made.what === "changes" ? [params.get("of") ?? undefined, params.get("since") ?? undefined] : []));
   useEffect(() => {
-    if (moved) go(address({ panel: moved, show: undefined, phase: undefined, of: undefined, since: undefined, artifact: undefined }), { replace: true });
+    if (moved) go(address({ panel: moved, show: undefined, phase: undefined, of: undefined, since: undefined }), { replace: true });
   }, [moved]);
   // An address leads to its part, also from a link on this page. Back has a place of its own.
   const place = JSON.stringify([leads, named?.id, params.get("rev"), params.get("read")]);
@@ -175,7 +168,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     rollout: { to: address({ show: "rollout" }), lead: () => leadTo(ROLLOUT) },
   };
   return (
-    <div className={`grid grow bg-background font-sans text-base ${artifact ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
+    <div className="grid grow grid-cols-[minmax(0,1fr)] bg-background font-sans text-base">
       <div className="@container min-w-0">
         <div className="flex min-h-full flex-col [--gutter:1rem] @2xl:[--gutter:2rem]">
           <TaskBar task={task} view={view} phase={named ?? phase} design={{ exact, turn: () => view.design({ ...(rev !== undefined && { rev }), ...(!exact && { read: "exact" }) }) }} />
@@ -201,7 +194,6 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
           <DockPlace />
         </div>
       </div>
-      {artifact && wide && <BesideArtifact task={task} id={artifact} close={close} />}
     </div>
   );
 }

@@ -10,8 +10,8 @@ use crate::{
     phase::{self, Blocker, Outcome, Status, Worker, went_ahead},
     point::{News, Point, Reading, Source, Stage, Task, Word, number},
     wait::{
-        About, Affected, Flag, Listed, Other, Refused, Sent, Step, Wait, check, holding, in_vain,
-        lead_may_set, news, sentence, turned,
+        About, Affected, Flag, Listed, Other, Refused, Sent, Step, Wait, cannot_wait, check,
+        holding, in_vain, lead_may_set, news, sentence, turned,
     },
 };
 
@@ -391,6 +391,39 @@ fn a_circle_is_about_steps_and_points() {
             }
         }
         assert_eq!(refused, yes(&case["circle"]), "{}", case["name"]);
+    }
+}
+
+/// What the owner can choose from and what is refused afterwards are one rule.
+#[test]
+fn what_cannot_be_chosen_is_what_would_be_refused() {
+    for case in waits_cases("circles") {
+        let lists = case["waits"].as_object().unwrap();
+        let (last, list) = lists.iter().next_back().unwrap();
+        let mut list = waits(list);
+        let wait = list.pop().unwrap();
+        let mut all: BTreeMap<_, _> = lists.iter().map(|(id, l)| (id.clone(), waits(l))).collect();
+        all.insert(last.clone(), list);
+        let others = [(wait.on.clone(), wait.until), ("free".into(), wait.until)];
+        let not = cannot_wait(last, 3, wait.step, &all, others.clone());
+        let circle = not
+            .iter()
+            .any(|(on, why)| *on == wait.on && matches!(why, Refused::Circle(_)));
+        assert_eq!(circle, yes(&case["circle"]), "{}", case["name"]);
+        assert!(not.iter().all(|(on, _)| on != "free"), "{}", case["name"]);
+
+        all.entry(last.clone()).or_default().push(Wait {
+            step: wait.step,
+            on: "free".into(),
+            until: wait.until,
+        });
+        let again = cannot_wait(last, 3, wait.step, &all, others);
+        let free = again.iter().find(|(on, _)| on == "free");
+        assert!(
+            matches!(free, Some((_, Refused::Repeated(_)))),
+            "{}",
+            case["name"]
+        );
     }
 }
 

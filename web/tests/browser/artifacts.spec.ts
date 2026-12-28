@@ -1,9 +1,9 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, more, part, test } from "./orchard.ts";
+import { audit, beside, doing as besideTask, expect, more, part, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
-const PULL = "tasks/t-pays?artifact=art-pull";
-const FLAG = "tasks/t-pays?artifact=art-flag";
+const PULL = "tasks/t-pays?panel=artifact.t-pays.art-pull";
+const FLAG = "tasks/t-pays?panel=artifact.t-pays.art-flag";
 // Before Orchard shows it, a tap would not reach it.
 const panelOf = (page: Page, kind: string) => page.frameLocator(`iframe[title="Panel by ${kind}"][data-shown]`);
 const question = (page: Page) => page.getByRole("dialog");
@@ -24,7 +24,7 @@ const READY = `say("ui/initialize", {}, 1); say("ui/notifications/initialized");
 
 test.beforeEach(({ orchard }) => { orchard.mock.artifacts.fill(); });
 
-test("a task lists its artifacts, and each opens beside it or as a page of its own", async ({ page, orchard }) => {
+test("a task lists its artifacts, and each opens in the panel beside it", async ({ page, orchard }) => {
   const small = (page.viewportSize()?.width ?? 0) < 1000;
   await orchard.open("tasks/t-pays");
   // Each has its part of the page and its own steps, and says first what it is.
@@ -44,14 +44,11 @@ test("a task lists its artifacts, and each opens beside it or as a page of its o
   await expect(panelOf(page, "orchard/flag-file").getByText("On. 15 % get “new”")).toBeVisible();
   await audit(page);
   // The way back is one tap, and the keyboard is where it was.
-  if (small) await page.getByRole("link", { name: "Show who pays before every start" }).click();
-  else {
-    await expect(page.getByRole("heading", { name: "Show who pays before every start", level: 1 })).toBeVisible();
-    await page.getByRole("button", { name: "Close what is beside the task" }).click();
-    await expect(list.getByRole("link", { name: "who-pays" })).toBeFocused();
-  }
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(small ? "Flag" : "Show who pays before every start");
+  await page.getByRole("button", { name: "Close the panel" }).click();
   await expect(opened).toHaveCount(0);
   await expect(list).toBeVisible();
+  await expect(list.getByRole("link", { name: "who-pays" })).toBeFocused();
 });
 
 test("where nobody works, one more thing is linked right at the list, and opens beside the task", async ({ page, orchard }) => {
@@ -67,7 +64,7 @@ test("where nobody works, one more thing is linked right at the list, and opens 
   await audit(page);
   const add = list.getByRole("button", { name: "Add" });
   await add.click();
-  await expect(page.getByRole("dialog", { name: "Add an artifact" })).toBeVisible();
+  await expect(besideTask(page).getByRole("heading", { name: "Add an artifact" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(add).toBeFocused();
   await add.click();
@@ -75,8 +72,10 @@ test("where nobody works, one more thing is linked right at the list, and opens 
   await field.fill("/home/kim/flags.json#menu");
   await field.press("Enter");
   await page.getByRole("button", { name: "Add it to this task" }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(besideTask(page)).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Artifact overview" }).getByRole("heading", { name: "menu" })).toBeVisible();
+  // It took the place of what added it, so nothing is left to add there.
+  await expect(page.getByRole("tablist", { name: "Open beside the page" }).getByRole("tab", { name: /^Add/ })).toHaveCount(0);
 });
 
 test("the owner changes what an agent prepared, and sends exactly that", async ({ page, orchard }) => {
@@ -453,6 +452,7 @@ test("a draft that goes only after its question closed leaves the focus to the a
   const asks = draft.getByRole("button", { name: "Change or send…" });
   const opener = await asks.elementHandle();
   await asks.click();
+  await expect(question(page)).toBeVisible();
   // The page hears late that the draft is sent.
   let hears = () => {};
   const late = new Promise<void>((done) => (hears = done));
@@ -475,6 +475,31 @@ test("a draft that goes only after its question closed leaves the focus to the a
   hears();
   await expect(draft).toBeHidden();
   await expect(page.locator("#artifact")).toBeFocused();
+});
+
+test("a question stands still while the page below it grows, so its yes stays under the finger", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await openActions(page);
+  const button = doing(page, "Write a comment").getByRole("button", { name: "Write a comment…" });
+  // Behind the question no role finds it.
+  const behind = (await button.elementHandle())!;
+  await button.click();
+  await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
+  const yes = question(page).getByRole("button", { name: "Write a comment" });
+  const place = async () => (await yes.boundingBox())!.y;
+  await expect(yes).toBeInViewport({ ratio: 1 });
+  await question(page).evaluate((one) => Promise.all(one.getAnimations().map(({ finished }) => finished)));
+  const [before, below] = [await place(), (await behind.boundingBox())!.y];
+  await page.locator("#artifact").evaluate((all) => {
+    // Else the browser itself would hold the button in its place.
+    for (let one: HTMLElement | null = all as HTMLElement; one; one = one.parentElement) one.style.overflowAnchor = "none";
+    (all.querySelector("section") ?? all).prepend(Object.assign(document.createElement("p"), { innerText: "More\n".repeat(6) }));
+  });
+  await expect.poll(async () => Math.abs((await behind.boundingBox())!.y - below), "its button moved").toBeGreaterThan(50);
+  // Whatever scrolls a little makes a menu look for its button again.
+  await page.evaluate(() => document.dispatchEvent(new Event("scroll", { bubbles: true })));
+  await page.waitForTimeout(300);
+  expect(Math.abs(await place() - before)).toBeLessThan(1);
 });
 
 /** The line at the edge of the page that leads to what is out of sight. */
@@ -641,11 +666,9 @@ test("a panel that takes the keyboard while the owner types is closed, and their
 });
 
 test("an address of an artifact that is gone says so and leaves the task", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-pays?artifact=art-gone");
-  if (test.info().project.name === "phone") {
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("This artifact does not exist");
-    await page.getByRole("link", { name: "Show who pays before every start" }).click();
-  } else await expect(page.getByRole("complementary", { name: "Artifact" })).toContainText("not here any more");
+  await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-gone");
+  await expect(beside(page, "Artifact")).toContainText("not here any more");
+  if (test.info().project.name === "phone") await page.getByRole("button", { name: "Close the panel" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Show who pays before every start");
 });
 
@@ -1503,7 +1526,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const [mine] = place.contains;
     // The merge of another task is none of this one's business.
     place.contains.push({ ...mine!, taskId: "t-index", version: "0".repeat(40), is: "no", says: "Of another task." });
-    await orchard.open("tasks/t-pays?artifact=art-place");
+    await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-place");
     const said = page.getByRole("region", { name: "Does it contain this change?" });
     await expect(said.getByRole("listitem")).toHaveCount(1);
     await expect(said).toContainText("Yes");

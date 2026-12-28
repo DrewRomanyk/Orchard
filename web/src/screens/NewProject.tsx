@@ -2,16 +2,17 @@ import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
 import type { HowToTry, NewProject, Project, Repository } from "../api/types.ts";
+import { Suggest } from "../components/suggest.tsx";
 import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { ArrowLeft, ChevronRight, Close, Folder } from "../components/icons.tsx";
 import { Group, Setting } from "../components/setting.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
-import { Act, Field, Title, Unsure } from "../ui/parts.tsx";
+import { Create, Field, Title, Unsure } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
-import { go, href } from "../ui/route.ts";
-import { useConfirmed, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDemo, useDraft, useRead, useSettled, useUnsure, type Change } from "../ui/use.ts";
+import { go, href, NEW, promptAt } from "../ui/route.ts";
+import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
+import { focusOn, useChange, useDemo, useDraft, useRead, useSent, useSettled, useUnsure } from "../ui/use.ts";
 import { joinCommand } from "../ui/words.ts";
 import { BringBack } from "./Archived.tsx";
 import { CheckRow } from "./CheckRow.tsx";
@@ -35,6 +36,7 @@ export function NewProjectPage() {
     <div className="grow bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <div className="@container mx-auto grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-4">
         <Title name="New project" className="font-sans text-xl font-bold tracking-tight">Which repository?</Title>
+        <p className="text-muted-foreground">Nothing to start from yet? <a className="text-primary" href={promptAt(NEW)}>Say what you want</a>, and Orchard makes the folder.</p>
         {useDemo() ? (
           <p>
             This is a demo, and it works only in its own projects. To add a repository of yours, stop it and start Orchard
@@ -63,6 +65,13 @@ export function ChooseRepository({ pick }: { pick?: (project: Project) => void }
   const { value } = found;
   const archived = useRead(paths.read.archived).value?.filter((one) => value && one.repo === repo) ?? [];
   const same = value && projects.filter((one) => one.git === value.git);
+  // The folder can be gone by the time that the answer to the first tap is lost. What was sent goes out again all the same.
+  const sent = useSent<NewProject>(PROJECTS);
+  const nothing = useNothingShown();
+  const add: Add = {
+    at: PROJECTS, change, children: "Add project",
+    send: (body) => void change.send<Project, NewProject>(PROJECTS, body, { say: "Project added", sent: DRAFT, next: pick ?? (({ id }) => go(href(["projects", id]))) }),
+  };
   return (
     <>
       {unsure && <Unsure at={PROJECTS} what="project" where="Projects" />}
@@ -71,11 +80,12 @@ export function ChooseRepository({ pick }: { pick?: (project: Project) => void }
           {(ids) => <input {...ids} value={draft.repo} placeholder="Search, or paste a path" spellCheck={false} autoComplete="off" autoCapitalize="off" className="w-full!"
             onChange={(e) => set({ ...draft, repo: e.target.value })} />}
         </Field>
-        {!value && <Folders path={repo} found={found} projects={projects} pick={pick} choose={(path) => { set({ ...draft, repo: path }); focusOn("folders"); }} />}
+        {!value && !sent && <Folders path={repo} found={found} projects={projects} pick={pick} choose={(path) => { set({ ...draft, repo: path }); focusOn("folders"); }} />}
         {same?.map((one) => <p key={one.id}>Added already: <Known project={one} pick={pick} className="link text-primary">{pick ? "take" : "open"} <ProjectName of={one} /></Known></p>)}
         {archived.map((one) => <div key={one.id} className="flex flex-wrap items-center gap-3"><p>You archived this as <ProjectName of={one} />.</p><BringBack project={one} quiet /></div>)}
         </fieldset>
-      {value && <Found key={repo} value={value} draft={draft} set={set} change={change} taken={unsure ? [] : [...same ?? [], ...archived]} next={pick ?? (({ id }) => go(href(["projects", id])))} unsure={unsure} />}
+      {value && <Found key={repo} value={value} draft={draft} set={set} add={add} taken={[...same ?? [], ...archived]} unsure={unsure} />}
+      {!value && sent && <Create<object, NewProject> {...add} shown={nothing} make={() => undefined} />}
     </>
   );
 }
@@ -128,8 +138,11 @@ function Folders({ path, found, projects, pick, choose }: { path: string; found:
   );
 }
 
+/** How a project is added, wherever its button stands. */
+type Add = Pick<Parameters<typeof Create<object, NewProject>>[0], "at" | "change" | "children" | "send">;
+
 /** Adds the project, for exactly the repository that is on screen. */
-function Found({ value, draft, set, change, taken, next, unsure }: { value: Repository; draft: Written; set: (next: Written) => void; change: Change; taken: { base: string }[]; next: (project: Project) => void; unsure: boolean }) {
+function Found({ value, draft, set, add, taken, unsure }: { value: Repository; draft: Written; set: (next: Written) => void; add: Add; taken: { base: string }[]; unsure: boolean }) {
   const { git, inside, branch } = value;
   const shown = useShown({
     git, inside,
@@ -156,15 +169,15 @@ function Found({ value, draft, set, change, taken, next, unsure }: { value: Repo
     : !base.trim() ? "Enter the branch new work starts from."
     : already ? "There is a project for this branch already. Use that, or enter another branch."
     : wrongChecks(wanted);
-  const save = (git: string) => {
+  const make = (git: string) => {
     const body = { name: name.trim(), repo: draft.repo.trim(), git, base: base.trim(), checks: wanted, ...(howToTry && { howToTry }) };
     // If the answer gets lost, the same is asked again, whatever the folder holds by then.
     set({ repo: draft.repo, name, base: body.base, checks, howToTry: howToTry ?? null });
-    void change.send<Project, NewProject>(PROJECTS, body, { say: "Project added", sent: DRAFT, next });
+    return body;
   };
   return (
     <>
-      <fieldset className="contents" disabled={change.busy || unsure}>
+      <fieldset className="contents" disabled={add.change.busy || unsure}>
         {!inside && (
           <div role="group" aria-label="Another repository" className="grid gap-2 border-y border-border py-3">
             <p><b>This folder belongs to a repository somewhere else:</b> <code><Inert text={git} /></code></p>
@@ -180,7 +193,7 @@ function Found({ value, draft, set, change, taken, next, unsure }: { value: Repo
             {(ids) => <input {...ids} value={name} autoComplete="off" onChange={(e) => set({ ...draft, name: e.target.value })} />}
           </Field>
           <Field label="Branch new work starts from" hint={branch === undefined ? "Orchard cannot tell which branch this folder stands on, so enter one." : <>This folder stands on <code><Inert text={branch} /></code>.</>}>
-            {(ids) => <input {...ids} value={base} spellCheck={false} autoComplete="off" onChange={(e) => set({ ...draft, base: e.target.value })} />}
+            {(ids) => <Suggest {...ids} called="Branches" all={value.branches} value={base} onChange={(base) => set({ ...draft, base })} />}
           </Field>
         </div>
         <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-9">
@@ -208,7 +221,7 @@ function Found({ value, draft, set, change, taken, next, unsure }: { value: Repo
       </fieldset>
       <div className="sticky bottom-0 z-2 mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border bg-background py-3">
         <p className="text-sm text-muted-foreground">Orchard works in its own copy of it.</p>
-        <Act look="go" change={change} shown={shown} off={off} onAct={(was) => save(was.git)}>Add project</Act>
+        <Create<{ git: string }, NewProject> {...add} shown={shown} off={off} make={(was) => make(was.git)} />
       </div>
     </>
   );

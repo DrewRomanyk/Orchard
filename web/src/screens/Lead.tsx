@@ -3,15 +3,17 @@ import * as paths from "../api/paths.ts";
 import { Button } from "../components/button.tsx";
 import { Setting } from "../components/setting.tsx";
 import type { Account, Agent, Lead, Project, SetLead, WhoAccepts } from "../api/types.ts";
+import { Agent as Shown } from "../talk/Agent.tsx";
+import { nextAs } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useRead } from "../ui/use.ts";
-import { accountName, count, modelWord, runWord } from "../ui/words.ts";
+import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
+import { count, modelWord, runWord } from "../ui/words.ts";
 import { standing } from "./acceptDraft.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { MayGo, NotListed, PaidBy } from "./AgentLine.tsx";
-import { InWords, sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
+import { sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
@@ -26,10 +28,22 @@ const STATUS: Record<Lead["status"], string> = {
   stopped: "Stopped",
 };
 
+/** Its agent, and whether a question may start it. Both have to come back together. */
+export const leadDrafts = (project: string) => [`agent lead ${project}`, `lead starts ${project}`] as const;
+
+/** Who accepts the results of a project, in a few words. */
+export function acceptsWord(accepts: WhoAccepts, lead: Lead | undefined): string {
+  const may = accepts.onlyByTap ? [] : standing(accepts.settings, lead);
+  const flows = may.filter((one) => one.since === "same").length;
+  return flows ? `You, and the Lead where you let it: in ${count(flows, "workflow")}` : may.length ? "You. The Lead only for older tasks." : "You";
+}
+
 /** In the settings of a project. What it did is folded, because its conversation is in the panel. */
 export function LeadArea({ project }: { project: Project }) {
   const accounts = useAccounts().value;
-  const [editing, setEditing] = useState(false);
+  const host = useHost();
+  // What the owner began there stays in sight until it is saved.
+  const [editing, setEditing] = useState(() => leadDrafts(project.id).some((key) => host.draft(key) !== undefined));
   const { lead } = project;
   const account = accounts?.find((a) => a.id === lead?.accountId);
   const accepts = useRead(paths.read.accepts(project.id)).value;
@@ -37,18 +51,18 @@ export function LeadArea({ project }: { project: Project }) {
   return (
     <Setting id="lead" name="Project Lead"
       says={!lead ? "None. Every question from a worker comes straight to you." : (
-        <><Inert text={accountName(accounts, lead.accountId)} />. {lead.startsItself && account?.byUse !== undefined && account.starts === "ask" ? <>Only when you tap, until you <a className="text-primary" href={href(["accounts"])}>allow it for the account</a> too</>
+        <>{account ? <Shown account={account} of={nextAs(lead.asks)} /> : <Inert text={lead.accountId} />}. {lead.startsItself && account?.byUse !== undefined && account.starts === "ask" ? <>Only when you tap, until you <a className="text-primary" href={href(["accounts"])}>allow it for the account</a> too</>
           : lead.startsItself ? `By itself, when a worker asks${may.length ? " or leaves a result that it may accept" : ""}` : "Starts only when you tap"}</>
       )}
       end={!editing && <Button variant="outline" size="sm" className="touch:min-h-touch" onClick={() => setEditing(true)}>{lead ? "Change the Lead" : "Choose a Lead"}</Button>}>
       <Place id="lead" />
       {editing && accounts && <Settings project={project} accounts={accounts} close={() => { setEditing(false); focusOn("lead"); }} />}
-      {lead && <Current project={project} lead={lead} accounts={accounts} accepts={accepts} may={may} />}
+      {lead && <Current project={project} lead={lead} accepts={accepts} may={may} />}
     </Setting>
   );
 }
 
-function Current({ project, lead, accounts, accepts, may }: { project: Project; lead: Lead; accounts: Account[] | undefined; accepts: WhoAccepts | undefined; may: ReturnType<typeof standing> }) {
+function Current({ project, lead, accepts, may }: { project: Project; lead: Lead; accepts: WhoAccepts | undefined; may: ReturnType<typeof standing> }) {
   const run = lead.run;
   const inFlows = may.filter((one) => one.since === "same").length;
   return (
@@ -65,7 +79,6 @@ function Current({ project, lead, accounts, accepts, may }: { project: Project; 
         <>
           <p className="text-muted-foreground">It sees a worker’s question before you do, and answers a routine one or passes it to you. It cannot approve a brief or give permission.</p>
           <Facts rows={[
-            ...(lead.asks ? [["Model", <InWords asks={lead.asks} name={accountName(accounts, lead.accountId)} />] as [string, ReactNode]] : []),
             ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
             ...(lead.had ? [["Since your last tap here", `It got ${count(lead.had, "question")}${may.length ? ` or ${lead.had === 1 ? "result" : "results"}` : ""}.`] as [string, ReactNode]] : []),
             ["Accepts results", <>{accepts && (inFlows ? `Of ${count(inFlows, "workflow")}. ` : may.length ? "Only for older tasks. " : "None. ")}<a className="text-primary" href={href(["projects", project.id, "accepts"])}>Who accepts results</a></>],
@@ -104,12 +117,20 @@ function Notes({ id }: { id: string }) {
   );
 }
 
-/** Who the Lead is, for the whole project. It stands in the settings, and wherever one writes to the Lead. */
-export function Settings({ project, accounts, close, heading: Heading = "h4" }: { project: Project; accounts: Account[]; close: () => void; heading?: "h2" | "h4" }) {
-  const change = useChange("lead");
+/**
+ * Who the Lead is, for the whole project. `asked` is one that the owner took from the list where they write to the Lead. Then this
+ * only asks what is new with it: who pays, and what may start by itself there.
+ */
+export function Settings({ project, accounts, close, asked, place = "lead" }: { project: Project; accounts: Account[]; close: () => void; asked?: Agent | null; place?: string }) {
+  const host = useHost();
+  const change = useChange(place);
   const now = project.lead;
-  const [itself, setItself] = useState(now?.startsItself ?? false);
-  const { agent, pick, drop, draft } = useChosen<Agent | null>(`lead ${project.id}`, now ? { accountId: now.accountId, ...sentAsks(now) } : null);
+  // An unfinished choice in the settings stays there. What is asked beside the Lead is for this once and leaves that one alone.
+  const settings = useDraft<boolean>(leadDrafts(project.id)[1]), once = useState<boolean>();
+  const [ticked, tick] = asked === undefined ? settings : once;
+  const itself = ticked ?? now?.startsItself ?? false;
+  const { agent: kept, pick, drop, draft } = useChosen<Agent | null>(`lead ${project.id}`, now ? { accountId: now.accountId, ...sentAsks(now) } : null);
+  const agent = asked === undefined ? kept : asked;
   const chosen = agent?.accountId ?? "";
   // The setting keeps what the owner chose. What that means now is news all the same, if it changes while they look at it.
   const takes = useTakes(agent, accounts);
@@ -126,12 +147,23 @@ export function Settings({ project, accounts, close, heading: Heading = "h4" }: 
   const startsItself = Boolean(account) && !never && itself;
   return (
     <div className="panel">
-      <Heading className="font-semibold">Who sees questions first?</Heading>
+      {asked !== undefined ? (
+        <>
+          <h2 className="text-base font-semibold">{!account ? "Go on without a Lead?" : account.id === now?.accountId ? "Save this for the Lead?" : <>Make <Inert text={account.name} /> the Lead?</>}</h2>
+          {!account && <p>Every question then comes straight to you.</p>}
+          {account && <p><Shown account={account} of={nextAs(asked?.asks)} listed />. Who pays: <Inert text={account.pays} /></p>}
+          {account && account.id === now?.accountId && now.asks?.effort !== undefined && asked?.asks?.effort === undefined && (
+            <p>The effort <Inert text={now.asks.effort} /> does not go along. <Inert text={account.name} /> then chooses how much, and that can cost more.</p>
+          )}
+        </>
+      ) : <>
+      <h4 className="font-semibold">Who sees questions first?</h4>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <ModelPicker setting called="Agent for the Lead" accounts={accounts} chosen={agent ?? undefined} onPick={pick} whyNot={notReady} alone={startsItself}
           others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: !agent, onPick: () => pick(null) }]} />
         {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
       </div>
+      </>}
       {account && <NotListed account={account} asks={agent?.asks} alone={startsItself} />}
       {account && startsItself && agent?.asks?.model !== undefined && <MayGo name={account.name} />}
       {account && <Kept account={account} />}
@@ -146,7 +178,7 @@ export function Settings({ project, accounts, close, heading: Heading = "h4" }: 
       {account && !never && (
         <>
           <label className="tick">
-            <input type="checkbox" checked={itself} onChange={(e) => setItself(e.target.checked)} />
+            <input type="checkbox" checked={itself} onChange={(e) => tick(e.target.checked === (now?.startsItself ?? false) ? undefined : e.target.checked)} />
             <span>A worker’s question may start the Lead</span>
           </label>
           <p className="note">
@@ -172,13 +204,18 @@ export function Settings({ project, accounts, close, heading: Heading = "h4" }: 
       {account && <RunsAs account={account} />}
       {account && <Through account={account} who="Lead" />}
       <div className="flex flex-wrap items-start justify-end gap-2">
-        <Button variant="outline" onClick={() => { drop(); close(); }}>Cancel</Button>
+        <Button variant="outline" onClick={() => { if (asked === undefined) drop(); tick(undefined); close(); }}>Cancel</Button>
         <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {
           const next = was.accounts.find((a) => a.id === chosen);
           void change.send<Project, SetLead>(paths.project(project.id) + "/lead", {
             ...(next ? { accountId: next.id } : {}), startsItself, ...(next && sentAsks(was.chose)), ...(was.lead ? { was: was.lead } : {}),
             ...(was.working === undefined ? {} : { working: was.working }),
-          }, { say: next ? "Lead saved" : "Lead turned off", sent: draft, done: close });
+          }, { say: next ? "Lead saved" : "Lead turned off", ...(asked === undefined && { sent: draft }), done: (answer) => {
+            // The list beside it is there again at once, and would still take the one before for the one that is there.
+            if (asked !== undefined) host.renew(paths.read.projects, (all) => all.map((one) => (one.id === answer.id ? answer : one)));
+            tick(undefined);
+            close();
+          } });
         }}>
           {!account ? "Save without a Lead" : startsItself ? "Save and let questions start it" : "Save this Lead"}
         </Act>

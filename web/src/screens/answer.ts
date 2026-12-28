@@ -1,6 +1,7 @@
-import type { Account, Answer, HelpRequest, Phase, Project, Task } from "../api/types.ts";
-import { useShown } from "../ui/shown.ts";
-import { accountsChanged, BRANCHES_CHANGED, branchesOf, chosenAccount, pauseChanged, pauseFor, terms, type undecided, worker, workerChanged } from "./facts.ts";
+import type { Account, Answer, HelpRequest, MoreAnswer, Phase, Project, Task } from "../api/types.ts";
+import { same, useShown } from "../ui/shown.ts";
+import { list } from "../ui/words.ts";
+import { accountsChanged, BRANCHES_CHANGED, branchesOf, chosenAccount, pauseChanged, pauseFor, terms, undecided, worker, workerChanged } from "./facts.ts";
 
 // What an answer rests on, what follows it, and what is sent, wherever the owner taps it.
 
@@ -19,6 +20,16 @@ export function questionChanged(was: Wording, now: Wording): string {
     : !same("suggestion") ? "what is suggested"
     : !same("with", "state") ? "who the question is with"
     : "the question";
+}
+
+/** All that one agent asked at once, in its order. */
+export const askedWith = ({ phaseId, generation }: HelpRequest, { requests }: Pick<Task, "requests">): HelpRequest[] =>
+  requests.filter((one) => one.phaseId === phaseId && one.generation === generation);
+
+/** Of several questions it says which ones, by the numbers that stand before them. */
+function questionsChanged(was: Asks[], now: Asks[]): string {
+  if (now.length === 1 && was.length === 1) return questionChanged(was[0]!, now[0]!);
+  return list(now.flatMap((one, i) => (same(was[i], one) ? [] : `question ${i + 1}`)));
 }
 
 /**
@@ -42,40 +53,57 @@ export function wentOn(now: Task, { id, name }: Phase): string {
 }
 
 export interface Answered {
-  request: HelpRequest;
+  /** What the owner reads: all that the agent asked at once. */
+  asked: HelpRequest[];
+  /** Which of them the tap answers. */
+  answers: string[];
   phase: Phase;
   task: Task;
   project: Project | undefined;
   accounts: Account[] | undefined;
-  /** The result that this answer makes outdated. */
-  outdates?: ReturnType<typeof undecided>;
+  /** Whether it takes the place of an answer of the Lead. That makes a result that waits outdated. */
+  replaces?: boolean;
 }
 
-/** Whether somebody `receives` the answer at once or with their first start, and else who goes on after it. */
-export function follows({ request, phase, project, accounts }: Answered) {
+/** Whether somebody `receives` the answer at once or with their first start, and else who goes on after it. It `waits` for the other questions that stay open, and `later` says what follows the last of them. */
+export function follows({ asked, answers, phase, task, project, accounts }: Answered) {
   const account = accounts?.find((a) => a.id === phase.run?.accountId);
   // Before the project is there, nobody knows whether a pause holds it or which branches it goes on from.
-  return { account, next: goesOn(request.generation, phase, account, accounts !== undefined && project !== undefined), receives: worker(phase).working || !phase.run };
+  const next = goesOn(asked[0]!.generation, phase, account, accounts !== undefined && project !== undefined);
+  const waits = next !== "older" && task.requests.some((one) => one.phaseId === phase.id && one.state === "open" && !answers.includes(one.id));
+  return { account, next: waits ? "waits" as const : next, later: next, receives: worker(phase).working || !phase.run };
 }
 type Next = ReturnType<typeof follows>["next"];
 
+const asks = (request: HelpRequest) => ({ id: request.id, ...wording(request) });
+type Asks = ReturnType<typeof asks>;
+
 function factsOf(of: Answered) {
-  const { request, phase, task, project, accounts, outdates } = of;
+  const { asked, phase, task, project, accounts } = of;
   const { run } = phase;
   const { account } = follows(of);
   const loaded = accounts !== undefined && project !== undefined;
   return {
-    question: { id: request.id, ...wording(request) }, receiver: worker(phase), outdates, plan: task.plan.version, newest: task.design.latest.number, without: phase.startsWithout?.says,
+    questions: asked.map(asks), receiver: worker(phase), outdates: undecided(phase), plan: task.plan.version, newest: task.design.latest.number, without: phase.startsWithout?.says,
     run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, account: account && terms(account), pause: loaded ? { now: pauseFor(project, task) } : undefined, from: loaded ? branchesOf(project) : undefined,
   };
 }
-type Facts = ReturnType<typeof factsOf>;
+export type Facts = ReturnType<typeof factsOf>;
+
+/** What the owner had read before a tap of their own on some of these questions, which begins the button anew. */
+export interface ReadBefore { facts: Facts; own: readonly string[] }
+
+/** What they did themselves is no news. Whatever else came with it, or was news already, still is. */
+export const stillRead = ({ facts, own }: ReadBefore, now: Facts): Facts => ({
+  ...facts, outdates: now.outdates, questions: now.questions.map((one) => (own.includes(one.id) ? one : facts.questions.find(({ id }) => id === one.id) ?? one)),
+});
 
 /** What the tap rests on. Without anything to answer nothing can be tapped. */
-export function useAnswering(of: Answered | undefined) {
+export function useAnswering(of: Answered | undefined, before?: ReadBefore) {
   const { next, receives } = of ? follows(of) : { next: "older", receives: true };
-  return useShown(of && factsOf(of), {
-    question: questionChanged, receiver: workerChanged, outdates: "the result that waits for you", run: "the last worker",
+  const now = of && factsOf(of);
+  return useShown(now, {
+    questions: questionsChanged, receiver: workerChanged, outdates: () => (of?.replaces ? "the result that waits for you" : undefined), run: "the last worker",
     // One at work gets the answer, whatever it costs and waits for.
     plan: (_, now) => (receives ? undefined : now === undefined ? undefined : "what this task waits for"),
     newest: () => (next === "continues" ? "the newest revision of the brief" : undefined),
@@ -83,11 +111,23 @@ export function useAnswering(of: Answered | undefined) {
     pause: (was, now) => (next !== "continues" || !was || !now ? undefined : pauseChanged(was.now, now.now)),
     from: (was, now) => (next === "continues" && was && now ? BRANCHES_CHANGED : undefined),
     account: (was, now) => (receives || !was || !now ? undefined : accountsChanged([was], [now])),
-  });
+  }, now && before && stillRead(before, now));
 }
 
-/** What every answer sends from what was read, beside the answer itself. With `continues` the same tap lets the worker go on. */
-export const answering = ({ question, receiver, run, plan, newest, without, account, pause, from }: Facts, next: Next): Omit<Answer, "requestId"> => ({
-  version: question.version, publication: question.publication, ...receiver,
-  ...(next === "continues" && run && account && from && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now, ...from } }),
-});
+/** What the owner says to one question. Without a `wording` it is about the newest one. */
+export interface Said extends Pick<MoreAnswer, "wording" | "responseId" | "note"> { id: string }
+
+/**
+ * One tap answers one question or several, and all of them or none. Everything else that it sends is from what was read. With
+ * `continues` the same tap lets the worker go on.
+ */
+export function answering({ questions, receiver, outdates, run, plan, newest, without, account, pause, from }: Facts, next: Next, said: [Said, ...Said[]], replaces = false): Omit<Answer, "requestId"> {
+  const [first, ...more] = said.map(({ id, ...says }) => {
+    const { version, publication } = questions.find((one) => one.id === id)!;
+    return { id, says: { version, publication, ...says } };
+  });
+  return {
+    ...first!.says, ...receiver, ...(more.length > 0 && { more: more.map(({ id, says }) => ({ questionId: id, ...says })) }), ...(replaces && outdates && { outdates: outdates.id }),
+    ...(next === "continues" && run && account && from && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now, ...from } }),
+  };
+}

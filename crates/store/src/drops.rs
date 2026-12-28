@@ -9,6 +9,7 @@ use crate::{
     initiatives::open_for,
     lead_accepts::{Which, to_owner},
     leads::hand_up_held,
+    rollouts::{self, RolloutEnd, RolloutsOf, watched},
     runs::{Of, cut_off},
     tasks::project_of,
     values::json,
@@ -81,6 +82,9 @@ impl Store {
             && (working, waiters) == (stops, waited);
         if !current {
             return Ok(Refusal::Outdated.into());
+        }
+        if let Some(title) = watched(&mut tx, space, RolloutsOf::Task(task)).await? {
+            return Ok(Refusal::FlagIsOpen(title).into());
         }
         let at = tick(&mut tx).await?;
         let cut_off = cancel(&mut tx, tap, task, at, note, None).await?;
@@ -165,5 +169,8 @@ pub(crate) async fn cancel(
         .bind(initiative)
         .execute(&mut *tx)
         .await?;
+    // Nobody has its flag, or the owner would have had to turn that off first.
+    let of = RolloutsOf::Task(task);
+    rollouts::end(tx, tap.space, of, RolloutEnd::Over, Some(tap.owner), None).await?;
     cut_off(tx, tap.space, Of::Task(task)).await
 }

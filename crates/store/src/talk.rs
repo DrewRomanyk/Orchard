@@ -12,15 +12,17 @@ use sqlx::{Result, SqliteConnection};
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
+    drafts::{self, DraftForLead, WithDraft},
     initiatives::takes_no_more,
     lead_marks::{self, Mark},
     leads::{Lead, allow_time, end_overdue, may_act},
     own_words::Fate,
     pauses::{For, is_same},
+    plugins::Named,
     projects::dispatch,
     threads::{ReadAt, hand_over, read_for_lead},
     values::{PhaseFacts, json, one_line},
-    workers::{Handed, LOOKED, Order, Worker, with_pause},
+    workers::{Asks, Handed, LOOKED, Order, Worker, with_pause},
 };
 
 /// How often one run may write to the owner.
@@ -40,6 +42,9 @@ pub struct Word<'a> {
     pub about: Option<&'a MessageAbout>,
     /// They want it in this initiative of the project.
     pub initiative: Option<&'a str>,
+    /// They give the Lead this draft of a connected tool, by its number. It is only to read, and it
+    /// waits for the owner no more.
+    pub draft: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +74,7 @@ impl<'a> From<&'a str> for Word<'a> {
             thread: None,
             about: None,
             initiative: None,
+            draft: None,
         }
     }
 }
@@ -91,7 +97,7 @@ pub struct WithThread {
 }
 
 /// The initiative in which the owner wants what they ask of a Lead.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct WishedIn {
     pub initiative: String,
     pub name: String,
@@ -139,6 +145,18 @@ pub struct TalkView {
     /// The lines that stand below this message, oldest first.
     pub marks: Vec<Mark>,
     pub initiative: Option<WishedIn>,
+    pub draft: Option<WithDraft>,
+    /// `None` for the owner's words, and in a thread.
+    pub ran: Option<Ran>,
+}
+
+/// What a run of a Lead was asked for, and what its tool named.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Ran {
+    #[serde(flatten)]
+    pub asks: Asks,
+    /// In the order in which they were named.
+    pub models: Vec<Named>,
 }
 
 /// What came of a Lead's message to the owner.
@@ -187,7 +205,10 @@ impl Talk {
                 " LEFT JOIN thread_handovers x ON x.message=m.seq
                 LEFT JOIN threads t ON t.space=x.space AND t.phase=x.phase
                 LEFT JOIN wished_in g ON g.message=m.seq
-                LEFT JOIN initiatives i ON i.space=g.space AND i.id=g.initiative"
+                LEFT JOIN initiatives i ON i.space=g.space AND i.id=g.initiative
+                LEFT JOIN given_drafts z ON z.message=m.seq
+                LEFT JOIN drafts d ON d.number=z.draft
+                LEFT JOIN readers r ON r.space=d.space AND r.id=d.reader"
             }
             Self::Thread => {
                 " LEFT JOIN thread_reads f ON f.space=m.space AND f.phase=m.phase
@@ -203,9 +224,22 @@ impl Talk {
                 (SELECT json_group_array(json_object('number', k.number, 'at', k.at,
                     'what', k.what, 'was', json(k.was), 'now', json(k.now), 'ended', k.ended)
                     ORDER BY k.number) FROM lead_marks k WHERE k.after=m.seq),
-                i.id, i.name"
+                json_object(
+                    'initiative', json(iif(i.id IS NULL, NULL,
+                        json_object('initiative', i.id, 'name', i.name))),
+                    'draft', json(iif(d.number IS NULL, NULL,
+                        json_object('number', d.number, 'title', d.title, 'tool', r.name))),
+                    'ran', json(iif(m.speaker='owner', NULL, (SELECT json_object(
+                        'model', u.asked_model, 'effort', u.asked_effort, 'models', json((
+                            SELECT json_group_array(json_object('model', n.model,
+                                'answered', json(iif(n.answered=1,'true','false'))))
+                            FROM (SELECT * FROM run_models o WHERE o.space=u.space
+                                AND o.phase=u.phase AND o.generation=u.generation
+                                ORDER BY o.rowid) n)))
+                        FROM runs u WHERE u.space=m.space AND u.phase=m.phase
+                            AND u.generation=m.generation))))"
             }
-            Self::Thread => "f.branch, f.version, NULL, NULL, NULL, NULL, NULL, NULL, NULL",
+            Self::Thread => "f.branch, f.version, NULL, NULL, NULL, NULL, NULL, NULL",
         };
         let first = match self {
             Self::Lead => "",
@@ -242,6 +276,14 @@ impl Talk {
     }
 }
 
+/// What only a message to or from a Lead has. In one column, because a row can have only 16.
+#[derive(Default, Deserialize)]
+struct More {
+    initiative: Option<WishedIn>,
+    draft: Option<WithDraft>,
+    ran: Option<Ran>,
+}
+
 pub(crate) type Row = (
     i64,
     String,
@@ -252,7 +294,6 @@ pub(crate) type Row = (
     Option<String>,
     Option<String>,
     Option<i64>,
-    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -275,11 +316,11 @@ pub(crate) fn view(row: Row) -> TalkView {
         begins,
         about,
         marks,
-        initiative,
-        name,
+        more,
         fate,
         given,
     ) = row;
+    let more: More = more.map_or_else(More::default, |more| read(&more));
     TalkView {
         seq,
         by,
@@ -301,7 +342,9 @@ pub(crate) fn view(row: Row) -> TalkView {
         fate: fate.map(|fate| Fate::named(&fate, given)),
         about: about.map(|about| read(&about)),
         marks: marks.map_or_else(Vec::new, |marks| read(&marks)),
-        initiative: (initiative.zip(name)).map(|(initiative, name)| WishedIn { initiative, name }),
+        initiative: more.initiative,
+        draft: more.draft,
+        ran: more.ran,
     }
 }
 
@@ -321,6 +364,8 @@ pub struct TalkForLead {
     pub more: i64,
     /// The threads that came with these messages. Those of messages that wait are first.
     pub threads: Vec<ThreadForLead>,
+    /// The drafts that came with them, in the same order.
+    pub drafts: Vec<DraftForLead>,
 }
 
 /// A thread as a Lead reads it.
@@ -355,6 +400,7 @@ impl Store {
         let thread = word.and_then(|word| word.thread);
         let about = word.and_then(|word| word.about);
         let initiative = word.and_then(|word| word.initiative);
+        let draft = word.and_then(|word| word.draft);
         let what = json(&(
             ("write-to-lead", project, says, order.account),
             (shown.generation, shown.working, LOOKED, shown.newest),
@@ -370,6 +416,10 @@ impl Store {
         let what = match initiative {
             None => what,
             Some(initiative) => json(&(what, "in", initiative)),
+        };
+        let what = match draft {
+            None => what,
+            Some(draft) => json(&(what, "draft", draft)),
         };
         let what = with_pause(what, order.pause);
         let space = tap.space;
@@ -420,7 +470,8 @@ impl Store {
                 || !unanswered
                 || thread.is_some()
                 || about.is_some()
-                || initiative.is_some())
+                || initiative.is_some()
+                || draft.is_some())
         {
             return Ok(Refusal::NoteNeeded.into());
         }
@@ -438,39 +489,11 @@ impl Store {
         if working && answer != Disposition::EligibleForDispatch {
             return Ok(Refusal::Handoff(Blocked::Denied).into());
         }
-        if let Some(says) = says {
-            let message: i64 = sqlx::query_scalar(
-                "INSERT INTO lead_messages(space,project,speaker,written_by,says,phase)
-                VALUES (?,?,'owner',?,?,?) RETURNING seq",
-            )
-            .bind(space)
-            .bind(project)
-            .bind(tap.owner)
-            .bind(says)
-            .bind(&lead.phase)
-            .fetch_one(&mut *tx)
-            .await?;
-            if let Some(up_to) = thread
-                && !hand_over(&mut tx, space, message, up_to).await?
-            {
-                return Ok(Refusal::Missing.into());
-            }
-            if let Some(about) = about
-                && !keep_about(&mut tx, space, project, message, about).await?
-            {
-                return Ok(Refusal::Missing.into());
-            }
-            if let Some(initiative) = initiative {
-                if let Some(not) = takes_no_more(&mut tx, space, project, initiative).await? {
-                    return Ok(not.into());
-                }
-                sqlx::query("INSERT INTO wished_in(message,space,initiative) VALUES (?,?,?)")
-                    .bind(message)
-                    .bind(space)
-                    .bind(initiative)
-                    .execute(&mut *tx)
-                    .await?;
-            }
+        if let Some(word) = word
+            && says.is_some()
+            && let Err(not) = say(&mut tx, tap, project, &lead.phase, word).await?
+        {
+            return Ok(not.into());
         }
         let mut handed = None;
         if !working {
@@ -644,9 +667,11 @@ impl Store {
         let left_out = all - rows.len() as i64;
         let lines: Vec<_> = rows.into_iter().map(view).collect();
         let threads = read_for_lead(&mut tx, lead, &lines).await?;
+        let drafts = drafts::read_for_lead(&mut tx, &lines).await?;
         tx.commit().await?;
         Ok(Some(TalkForLead {
             threads,
+            drafts,
             left_out,
             lines,
             more: (waits - AT_ONCE).max(0),
@@ -751,6 +776,57 @@ impl Store {
         .await?;
         Ok(rows.into_iter().map(view).collect())
     }
+}
+
+/// Keep what the owner writes to the Lead of this project, with all that comes with it. The words are
+/// not empty.
+pub(crate) async fn say(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    project: &str,
+    phase: &str,
+    word: Word<'_>,
+) -> Result<std::result::Result<(), Refusal>> {
+    let space = tap.space;
+    let message: i64 = sqlx::query_scalar(
+        "INSERT INTO lead_messages(space,project,speaker,written_by,says,phase)
+        VALUES (?,?,'owner',?,?,?) RETURNING seq",
+    )
+    .bind(space)
+    .bind(project)
+    .bind(tap.owner)
+    .bind(word.says.trim())
+    .bind(phase)
+    .fetch_one(&mut *tx)
+    .await?;
+    if let Some(up_to) = word.thread
+        && !hand_over(tx, space, message, up_to).await?
+    {
+        return Ok(Err(Refusal::Missing));
+    }
+    if let Some(about) = word.about
+        && !keep_about(tx, space, project, message, about).await?
+    {
+        return Ok(Err(Refusal::Missing));
+    }
+    if let Some(initiative) = word.initiative {
+        if let Some(not) = takes_no_more(tx, space, project, initiative).await? {
+            return Ok(Err(not));
+        }
+        sqlx::query("INSERT INTO wished_in(message,space,initiative) VALUES (?,?,?)")
+            .bind(message)
+            .bind(space)
+            .bind(initiative)
+            .execute(&mut *tx)
+            .await?;
+    }
+    // One that another window gave or threw away waits no more.
+    if let Some(draft) = word.draft
+        && !drafts::give(tx, space, project, message, draft).await?
+    {
+        return Ok(Err(Refusal::Outdated));
+    }
+    Ok(Ok(()))
 }
 
 /// Keep what the owner had before them with this message. `false` if the project has no such task.

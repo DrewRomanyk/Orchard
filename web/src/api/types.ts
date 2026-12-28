@@ -28,6 +28,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  *                                                      `not_found` only if the folder is there, and neither it nor one above it has Git
  *                                                      Also the checks and the way to try a result that fit to what is there. It runs nothing
  * GET    /api/folders?at=x                 Folders     Those in this folder, to choose one from. Without `at`, where the owner has others
+ * GET    /api/new-folder?name=x            NewFolder   A path where nothing is, for a new project with this name. Makes nothing
+ * POST   /api/beginnings         BeginWithLead → Begun   The first words to a Lead. The same tap makes it the Lead, and the project too if that is new. Starts it
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * GET    /api/evidence/:id                 The bytes of an `EvidenceFile`, but not those of a page. Any text comes as plain text
  * POST   /api/projects/:id/tasks NewTask → Task
@@ -61,6 +63,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
  * GET    /api/task-names/:id               FoundTask   By a name such as `RGW-14`, also with a key that its project had before
+ * GET    /api/tasks/:id/waits              CouldWait   What one more wait would be about now, and the tasks it cannot wait for, with the reason
  * GET    /api/tasks/:id/review-text        ReviewText  For the owner to copy from an accepted review. Asks nobody and sends nothing
  * GET    /api/tasks/:id/pull-request       PullRequest  What would be sent. Asks GitHub, and sends nothing
  * GET    /api/initiatives                  InitiativeSummary[], oldest first
@@ -82,6 +85,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/pull-request/finish FinishPullRequest → Task  Goes on with one that is half there
  * POST   /api/tasks/:id/wish/decline DeclineWish → Task  Opens nothing that somebody asked for, and no right opens anything for the task any more
  * POST   /api/tasks/:id/wish/put-away PutWishAway → Task  Takes one off the page that is out of date
+ * POST   /api/tasks/:id/rollouts LetMove → Task      Orchard moves the flags of the approved design from now on
+ * POST   /api/rollouts/:id       MoveRollout → Task    Pause, go on, yes, off or leave. Off answers once that was tried
  * POST   /api/tasks/:id/wish/let-rule-count LetRuleCount → Task  The right counts for the task again, after a no
  * POST   /api/tasks/:id/pull-request/leave LeavePullRequest → Task  Leaves that one as it is
  * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.
@@ -120,7 +125,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work
  * POST   /api/projects/:id/lead/messages/change ChangeWords → LeadMessage[]
  * GET    /api/projects/:id/proposals      Proposal[]   The Lead's open lists of new tasks, one for each message, and the last decided ones
- * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks, or none
+ * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks but those that the owner leaves out, or none
  * POST   /api/projects/:id/proposals/decline DeclineProposal → Proposal[]
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
@@ -187,6 +192,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/readers/:id/take-back TakeBackReader → Reader[]   Its next question is refused, and its drafts are gone
  * POST   /api/readers/:id/drafts LetDraft → Reader[]   It may leave drafts of new tasks, or not any more
  * GET    /api/drafts                       Draft[]     What connected tools wrote down for the owner. Oldest first
+ * GET    /api/drafts/:id                   Draft       Also one that the owner gave to a Lead
  * POST   /api/drafts/:id/opened OpenedDraft → Draft[]   It is on screen, so its 30 days begin again
  * POST   /api/drafts/:id/throw-away ThrowAwayDraft → Draft[]
  * GET    /api/events                       Server-sent events: `id` is a cursor, `data` is Changed

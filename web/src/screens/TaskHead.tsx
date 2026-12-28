@@ -25,7 +25,7 @@ const aboutOf = (task: Task, items: InboxItem[] | undefined) => items?.filter((i
 
 /** The step below says which phase that is about, unless there is more than one. */
 const wordOf = (task: Task, state: State, about: Parameters<typeof inWords>[2]) =>
-  (state === "working" && task.phases.some(({ status }) => status === "working") || !isQuiet(state) && state !== "to_open" && task.phaseDetails.length > 0 ? stateWord[state] : inWords(task, state, about));
+  (state === "working" || !isQuiet(state) && state !== "to_open" && task.phaseDetails.length > 0 ? stateWord[state] : inWords(task, state, about));
 
 /** The worker that the top of the page names: the last one, unless what stands below names it, as the field does while it works, or whoever goes on. */
 function namedOnTop(task: Task): Run | undefined {

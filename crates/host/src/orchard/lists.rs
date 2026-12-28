@@ -8,16 +8,16 @@ use orchard_core::{
 };
 use orchard_packs::{Pack, Snapshot, visible};
 use orchard_store::{
-    Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Suggested, TaskLine, Unfit,
-    Workflow, WorkflowPhase,
+    GivenDraft, Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Suggested, TaskLine,
+    Unfit, Workflow, WorkflowPhase,
 };
 
 use super::{brief, owner::refused, plans, show};
 use crate::{
     desk::{ProposeTasks, ProposedTask, ProposedWait, Reply},
     types::{
-        self, AwaitedFlag, Problem, Proposal, ProposalDecision, ProposalLine, ProposalStarts,
-        ProposalState, ProposalWait, ProposalWorkflow, Refusal, StepKind,
+        self, AwaitedFlag, Problem, Proposal, ProposalDecision, ProposalDraft, ProposalLine,
+        ProposalStarts, ProposalState, ProposalWait, ProposalWorkflow, Refusal, StepKind,
     },
 };
 
@@ -89,7 +89,9 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
         priority: task
             .priority
             .map(|one| show::by_priority(one).name().into()),
-        design: task.design.text,
+        // The store fills in the text of a draft, which the Lead cannot change.
+        design: task.design.text.unwrap_or_default(),
+        draft: task.design.draft,
         accept: task.design.accept,
         starts: task.starts.map(|starts| Suggested {
             account: starts.account,
@@ -158,6 +160,12 @@ pub fn not_accepted(why: &NotAccepted, view: &ProposalView, tasks: &[TaskLine]) 
             format!("The workflow {name} has changed {again}")
         }
         NotAccepted::ChecksChanged => format!("The checks of this project have changed {again}"),
+        NotAccepted::NoSuchLine(_) => {
+            "This list has no such task, so it cannot be left out.".into()
+        }
+        NotAccepted::NothingLeft => {
+            "Every task of the list is left out. Take one back, or decline the list.".into()
+        }
     };
     Refusal::new(Problem::Blocked, format!("Nothing was created. {words}"))
 }
@@ -181,6 +189,16 @@ pub fn shown(view: ProposalView, tasks: &[TaskLine], packs: &[types::Pack]) -> P
         state: state(&view),
         project_id: view.project,
         message: view.message.map(|(n, text)| types::ListFor { n, text }),
+        drafts: (view.drafts.into_iter())
+            .map(|GivenDraft { draft, earlier }| ProposalDraft {
+                number: draft.number,
+                tool: draft.tool,
+                title: draft.title,
+                outcome: draft.outcome,
+                earlier,
+                design: Some(draft.design).filter(|design| !design.is_empty()),
+            })
+            .collect(),
         account_id: view.account,
         at: view.at,
         why: view.list.why,
@@ -289,6 +307,7 @@ impl<'a> Names<'a> {
                 says,
                 why: wait.why.clone(),
                 reached: *reached,
+                until: show::point(wait.until),
                 on,
                 on_new,
             }
@@ -314,6 +333,7 @@ impl<'a> Names<'a> {
                 .and_then(|one| serde_json::from_str::<Snapshot>(&one.snapshot).ok())
                 .and_then(|snapshot| show::untouched(&snapshot.workflow, &line.design)),
             design: line.design.clone(),
+            draft: line.draft,
             approves: line.accept,
             initiative_id: line.initiative.clone(),
             flag: line.flag.clone(),
@@ -351,6 +371,13 @@ fn misfit(why: &Misfit, names: &Names) -> String {
             "“{its}” names the thread {thread}, and you got none of its messages. Use the \
              `threadId` of one that has `messages` in take_messages, or leave `thread` out."
         ),
+        Unfit::NoSuchDraft(draft) => format!(
+            "“{its}” names the draft {draft}, which the owner did not give you. take_messages has the \
+             number of each in `drafts`."
+        ),
+        Unfit::DraftWithoutDesign(draft) => format!(
+            "“{its}” wants the design of draft {draft}, and that has none. Write one in `text`."
+        ),
         Unfit::Dropped(id) => format!(
             "“{its}” waits for “{}”, which was dropped.",
             plans::title_of(names.tasks, id)
@@ -376,6 +403,10 @@ fn misfit(why: &Misfit, names: &Names) -> String {
         Unfit::CannotStart => format!(
             "“{its}” cannot start by itself, because the list does not have its brief approved \
              or names no phase."
+        ),
+        Unfit::LeftOut(on) => format!(
+            "“{its}” waits for “{}”, which you leave out. Leave out both, or neither.",
+            names.title(on)
         ),
         Unfit::Start(why) => cannot_start(its, &refused(why.clone())),
     }

@@ -1015,10 +1015,10 @@ fn only_the_owner_makes_a_task_of_a_draft() {
         }
     };
     let read = a_lead_reads("Which file?");
-    assert!(
-        !read.contains("Sirens") && !read.contains("draft"),
-        "{read}"
-    );
+    // Its instructions say what a draft is, but no word of this one is there.
+    for word in ["Sirens", "at dawn"] {
+        assert!(!read.contains(word), "{word}: {read}");
+    }
 
     let task = json!({
         "title": "Sirens", "outcome": "They ring.", "workflow": BUILD_A_CHANGE,

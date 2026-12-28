@@ -6,7 +6,7 @@ import { asksAt, isReviewer, lastOfAgent, phasesInShort, phasesOf, phasesOfFlow 
 const run = (startedAt: string) => ({ generation: 1, accountId: "a", startedAt });
 const phase = (id: string, status: string, more: object = {}) => ({ id, name: id[0]!.toUpperCase() + id.slice(1), status, ...(["result", "done"].includes(status) && { result: { id: `res-${id}` } }), ...more }) as unknown as Phase;
 const task = (phases: Phase[], more: object = {}) => ({
-  id: "t", stage: "open", onlyReads: false, design: { latest: { number: 2 }, publication: { revision: 2 } }, plan: { merged: [], words: [] }, requests: [], phaseDetails: phases, artifacts: [], ...more,
+  id: "t", stage: "open", onlyReads: false, design: { latest: { number: 2 }, publication: { revision: 2 } }, plan: { merged: [], words: [] }, requests: [], phaseDetails: phases, artifacts: [], rollouts: [], ...more,
 }) as unknown as Task;
 const github = { upstream: { host: "github.com" } } as Project;
 const flag = (id: string, title: string, reached: boolean[]) => ({ linkId: `l-${id}`, artifact: { id, title, icon: "flag", state: "known", steps: reached.map((is, i) => ({ title: `Step ${i + 1}`, reached: is })) } });
@@ -41,6 +41,21 @@ test("the rollout has the steps that the flag reports, and without one only what
   assert.equal(not("unknown"), "Rollout: Step 1 past, Step 2 past, New timer Cannot be read now now");
   assert.equal(not("new"), "Rollout: New timer Not read yet now");
   assert.equal(phasesOf(task(work), undefined).length, 2, "without a flag there is no rollout");
+});
+
+test("a flag that Orchard moves has the steps of its schedule", () => {
+  const work = [phase("implement", "done")];
+  const rollout = (more: object) => says(task(work, more)).at(-1);
+  const step = (share: string, is?: string) => ({ share, lasts: "1 day", ...(is && { is }) });
+  const moved = { id: "o", artifactId: "f", flag: "menu", state: "opens", steps: [step("10%", "over"), step("50%", "now"), step("100%", "next")] };
+  assert.equal(rollout({ rollouts: [moved], artifacts: [flag("f", "menu", [true])] }), "Rollout: 10% past, 50% now, 100% later", "and not those of the flag beside them");
+  assert.equal(rollout({ rolloutPlans: { plans: [{ flag: "menu", steps: [step("10%"), step("100%")] }] } }), "Rollout: 10% later, 100% later");
+  assert.equal(rollout({ rollouts: [{ ...moved, state: "left" }], artifacts: [flag("f", "menu", [true])] }), "Rollout: Step 1 past", "the owner moves it now");
+  assert.equal(rollout({ rollouts: [{ ...moved, state: "left" }], rolloutPlans: { plans: [{ flag: "menu", steps: [step("10%")] }] }, artifacts: [flag("f", "menu", [true])] }), "Rollout: Step 1 past", "also while its schedule can get another yes");
+  const opens = (state: string) => phasesOf(task(work, { rollouts: [{ ...moved, state }] }), undefined).at(-1)!.steps.map(({ opens }) => opens ?? false);
+  assert.deepEqual(opens("opens"), [false, true, false]);
+  assert.deepEqual(opens("stands"), [false, false, false]);
+  assert.equal(asksAt(task(work, { rollouts: [moved] }), { kind: "rollout" } as InboxItem), "rollout");
 });
 
 test("a phase offers the last conversation that is no reviewer's", () => {

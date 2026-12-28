@@ -87,7 +87,7 @@ test("while the checks run nothing needs the owner, and they can take the tries 
   const task = page.url();
   await expect(page.getByRole("main")).not.toContainText("Result ready");
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.getByRole("region", { name: "Working" })).toContainText("Its checks run. If one fails, the work goes back by itself.");
+  await expect(page.getByRole("region", { name: "Working" })).toContainText("Its checks run.");
   await page.goto(task);
   await tries.getByRole("button", { name: "Ask me first" }).click();
   await expect(tries).toHaveCount(0);

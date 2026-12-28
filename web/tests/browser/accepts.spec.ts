@@ -83,7 +83,7 @@ test("a workflow that changed asks again, shows what is new, and one tap gives t
 
 /** The owner gives the project another Lead in its settings. */
 async function leadOn(page: Page, orchard: Orchard, name: string, ends: boolean): Promise<void> {
-  await page.goto(`${orchard.url}#/projects/prj-orchard/settings`);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/settings/lead`);
   const lead = page.getByRole("region", { name: "Project Lead" });
   await lead.getByRole("button", { name: /^(Change the|Choose a) Lead$/ }).click();
   await takes(lead, name);
@@ -116,7 +116,7 @@ test("a Lead that the owner saved themselves is no news on the next page, howeve
   await orchard.open("projects/prj-orchard");
   await leadOn(page, orchard, "Stand-in", true);
   // What this test holds back below must not be the news of this first save.
-  await expect(page.getByRole("region", { name: "Project Lead" })).toContainText(/^Project LeadStand-in\./);
+  await expect(page.getByRole("region", { name: "Project Lead" })).toContainText(/^Project Lead\s*Stand-in\./);
   let hear = () => {};
   const late = new Promise<void>((done) => (hear = done));
   await page.route("**/api/projects", async (route) => { await late; await route.continue(); });
@@ -256,7 +256,7 @@ test("where no result reaches the Lead by itself, that stands before every choic
   project.lead!.accountId = "acc-claude";
   orchard.mock.changed([], ["prj-orchard"]);
   await expect(says).toContainText("This Lead is on a Claude plan, so Orchard never starts it by itself. Every result comes to you, whatever you choose here.");
-  await expect(says.getByRole("link", { name: "Change the Lead" })).toHaveAttribute("href", "#/projects/prj-orchard/settings");
+  await expect(says.getByRole("link", { name: "Change the Lead" })).toHaveAttribute("href", "#/projects/prj-orchard/settings/lead");
   // It says so, and still lets the owner choose for later.
   await expect(flow(page, "Investigate").getByRole("button", { name: "Change" })).toBeEnabled();
   project.lead!.accountId = "acc-codex";
@@ -264,7 +264,7 @@ test("where no result reaches the Lead by itself, that stands before every choic
   orchard.mock.changed([], ["prj-orchard"]);
   await expect(says).toContainText("You did not allow that work on Codex starts by itself");
   await expect(says.getByRole("link", { name: "Go to Agents and plans" })).toBeVisible();
-  await page.goto(`${orchard.url}#/projects/prj-orchard/settings`);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/settings/lead`);
   await page.getByText("What it did and what it may do").click();
   await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("None. Who accepts results");
   codex.starts = "balanced";
