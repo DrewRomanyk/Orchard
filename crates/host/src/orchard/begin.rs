@@ -1,5 +1,6 @@
 //! What the owner wants from a project that has no Lead yet, or that is not there yet. One tap makes
 //! what is missing and starts the Lead with their words.
+#![cfg_attr(on_a_mac_too, doc = "A name that is not text makes no folder there")]
 
 use std::{
     env,
