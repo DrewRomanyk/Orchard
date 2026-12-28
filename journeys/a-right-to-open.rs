@@ -624,7 +624,9 @@ async fn a_right_rests_where_pushing_or_opening_needs_a_person() -> Result<()> {
 /// half-way nor for work that the Host had not come to.
 #[tokio::test]
 async fn moving_a_task_out_opens_nothing_that_waited() -> Result<()> {
-    for action in [Action::Push, Action::Open] {
+    // Also if the setting ended before the task left.
+    let all = [Action::Push, Action::Open].map(|action| [(action, false), (action, true)]);
+    for (action, ended) in all.into_iter().flatten() {
         let office = Office::open(Who::ByItself).await?;
         let store = &office.desk.store;
         let aim = orchard_store::Aim {
@@ -652,7 +654,7 @@ async fn moving_a_task_out_opens_nothing_that_waited() -> Result<()> {
         let shown = (&*sent.id, sent.tries);
 
         let at = NeedsAt::Initiative(&initiative);
-        done(store.always_needs_person(tap(), at, action).await?);
+        let number = done(store.always_needs_person(tap(), at, action).await?);
         office.desk.accept_all(&missed).await?;
         let stopped = store.may_push("home", shown).await?;
         assert_eq!(stopped, Err(Stops::NeedsPerson));
@@ -665,6 +667,10 @@ async fn moving_a_task_out_opens_nothing_that_waited() -> Result<()> {
             request: Some(false),
         };
         store.sent("home", shown, &state, there).await?;
+        if ended {
+            let end = store.needs_no_person(tap(), at, number, (&[], &[]));
+            done(end.await?);
+        }
         for task in [&half, &missed] {
             done(
                 store
@@ -677,7 +683,11 @@ async fn moving_a_task_out_opens_nothing_that_waited() -> Result<()> {
         let allowed = all[0].1.allowed.as_ref().expect("a right sent it");
         assert!(!allowed.goes_on, "it is with the owner");
         assert_eq!(store.send_on_by_rule("home", &half, shown).await?, None);
-        assert_eq!(office.due(&missed).await?, None, "{action:?}");
+        assert_eq!(
+            office.due(&missed).await?,
+            None,
+            "{action:?}, ended: {ended}"
+        );
         let next = office.accepted("Next").await?;
         assert_eq!(office.due(&next).await?.expect("covered").needs, None);
     }

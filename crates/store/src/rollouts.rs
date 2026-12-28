@@ -54,7 +54,43 @@ pub struct MayMove<'a> {
     pub name: Option<&'a str>,
     /// Who gets the flag now, in percent.
     pub share: f64,
+    /// [`FlagBefore::shown`] as it was on screen. `None` if there was nothing before.
+    pub before: Option<&'a str>,
     pub now: i64,
+}
+
+/// The last right for a flag in the same task, and what the next one takes over from it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlagBefore {
+    pub flag: String,
+    /// Stands for that right, how it ended, and everything that a tap on the flag rests on.
+    pub shown: String,
+    pub paused: bool,
+    /// The owner said off, and not only a number.
+    pub off_by_owner: bool,
+    /// `None` if the owner took the flag over, or all of its steps were over. Then the next one begins
+    /// where the flag is.
+    pub at: Option<At>,
+    /// The last move, as long as nobody knows what came of it. "Off" twice is off, so of that only one
+    /// whose program runs now.
+    pub tried: Option<Tried>,
+    /// Its next step waited for the owner because a person opens flags there. An approval is no answer to
+    /// that.
+    pub waited: bool,
+    /// The ID of that right.
+    pub rollout: String,
+}
+
+impl FlagBefore {
+    /// Where the flag is for the next right, if it has this share now.
+    pub fn begins(&self, share: f64, now: i64) -> At {
+        let at = self.at.map(|at| at.approved_again(now));
+        at.unwrap_or_else(|| At {
+            // It is being turned off right now, and only the owner lets it go up after that.
+            off: self.tried.is_some_and(|tried| tried.to <= 0.0),
+            ..At::given(share, now)
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,7 +218,7 @@ pub struct Way<'a> {
 
 impl Way<'_> {
     /// Whether people get what the design says. What nobody can see is nobody's no.
-    fn is_as_agreed(&self, fields: &Values) -> bool {
+    pub fn is_as_agreed(&self, fields: &Values) -> bool {
         self.with.iter().all(|(name, value)| {
             let field = self.shows.get(name);
             field.is_none_or(|field| fields.get(field) == Some(value))
@@ -458,14 +494,67 @@ fn ended_as(state: &str) -> Ended {
 /// For the tap that approves, as it is stored. It has what the owner read and nothing that can change
 /// until the same tap comes again. Without one it says what it always said.
 pub(crate) fn moves(rollouts: &[MayMove<'_>]) -> String {
-    let all = rollouts.iter().map(|one| (one.says, one.digest));
+    let all = rollouts
+        .iter()
+        .map(|one| (one.says, one.digest, one.before));
     match rollouts {
         [] => String::new(),
         _ => json(&("rollouts", all.collect::<Vec<_>>())),
     }
 }
 
-/// Every approval of a design comes here. What an earlier one let Orchard do ends with it.
+/// The last right for each flag of this task.
+async fn flags_before(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Vec<FlagBefore>> {
+    let sql = format!(
+        "{COLUMNS} WHERE r.space=?1 AND r.task=?2 AND r.rowid=(SELECT max(n.rowid) FROM rollouts n
+            WHERE n.space=r.space AND n.task=r.task AND n.artifact=r.artifact)"
+    );
+    let rows = sqlx::query(&sql).bind(space).bind(task);
+    let mut all = vec![];
+    for row in rows.fetch_all(&mut *tx).await? {
+        let id: String = row.try_get("id")?;
+        let ended: Option<String> = row.try_get("ended")?;
+        let last = last_move(tx, space, &id).await?.map(|(_, tried)| tried);
+        // A step whose answer is lost keeps its number.
+        let is_lost = last.is_some_and(|tried| tried.ended == Ended::Unsure);
+        // Every other end says nothing about what held the flag: an approval without a yes for it, a task
+        // that was dropped and taken up again, or an older Orchard.
+        let is_over = matches!(ended.as_deref(), Some("left" | "done"));
+        let tried = last.filter(|tried| match tried.ended {
+            Ended::Running => true,
+            _ if tried.to <= 0.0 => false,
+            Ended::Refused => !is_over,
+            Ended::Did | Ended::Unsure => true,
+        });
+        let is_paused = row.try_get::<Option<i64>, _>("paused")?.is_some();
+        let mut at = at_of(&row)?;
+        let nobody_had_it = at.share <= 0.0
+            && last.is_none()
+            && row.try_get::<Option<f64>, _>("seen")? == Some(0.0);
+        if ended.is_some() && nobody_had_it {
+            // Then what was measured since says nothing about whoever has it now.
+            at.read_to = i64::MAX;
+        }
+        all.push(FlagBefore {
+            flag: row.try_get("artifact")?,
+            shown: json(&(&id, &ended, on_screen(&row)?, is_lost)),
+            paused: !is_over && is_paused,
+            off_by_owner: !is_over && row.try_get("off_by_owner")?,
+            at: (!is_over).then_some(at),
+            tried,
+            waited: !is_over && waited_for(&row)?.is_some(),
+            rollout: id,
+        });
+    }
+    Ok(all)
+}
+
+/// Every approval of a design comes here. What an earlier one let Orchard do ends with it, but not what
+/// holds the flag.
 pub(crate) async fn begin(
     tx: &mut SqliteConnection,
     tap: Tap<'_>,
@@ -489,8 +578,15 @@ pub(crate) async fn begin(
     if !rights.is_empty() && !asked.eq(schedules.iter().map(|one| &*one.text)) {
         return Ok(Err(Refusal::Outdated));
     }
-    let open: Vec<(String, i64, bool, String)> = sqlx::query_as(&format!(
-        "SELECT r.artifact, r.read_to, {CAN_BE_OPEN}, a.title FROM rollouts r
+    let before = flags_before(tx, space, task).await?;
+    let before_of = |flag: &str| before.iter().find(|one| one.flag == flag);
+    let is_as_shown =
+        |one: &MayMove<'_>| before_of(one.flag).map(|before| &*before.shown) == one.before;
+    if !rights.iter().all(is_as_shown) {
+        return Ok(Err(Refusal::Outdated));
+    }
+    let open: Vec<(String, bool, String)> = sqlx::query_as(&format!(
+        "SELECT r.artifact, {CAN_BE_OPEN}, a.title FROM rollouts r
         JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
         WHERE r.space=? AND r.task=? AND r.ended IS NULL"
     ))
@@ -498,10 +594,10 @@ pub(crate) async fn begin(
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
-    let nobody_watches = |(flag, _, can_be_open, _): &&(String, i64, bool, String)| {
+    let nobody_watches = |(flag, can_be_open, _): &&(String, bool, String)| {
         *can_be_open && rights.iter().all(|one| one.flag != flag)
     };
-    if let Some((_, _, _, title)) = open.iter().find(nobody_watches) {
+    if let Some((_, _, title)) = open.iter().find(nobody_watches) {
         return Ok(Err(Refusal::FlagIsOpen(title.clone())));
     }
     let now = rights.first().map(|one| one.now);
@@ -538,15 +634,22 @@ pub(crate) async fn begin(
             );
             return Ok(Err(Refusal::Schedule(why)));
         }
+        let before = before_of(one.flag);
         // Nobody read the numbers since then, and they can have crossed a limit.
-        let before = open.iter().find(|(flag, ..)| flag == one.flag);
-        let read_to = before.map_or(one.now, |(_, read_to, ..)| one.now.min(*read_to));
+        let at = before.map_or_else(
+            || At::given(one.share, one.now),
+            |before| before.begins(one.share, one.now),
+        );
+        let waits = before.is_some_and(|before| before.waited);
+        let step = schedule.after(at.share).filter(|_| waits);
+        let waits = step.map(|step| step.share);
         let id = new_id(tx, "o").await?;
         sqlx::query(
             "INSERT INTO rollouts(space,id,task,publication,newest,artifact,place,numbers,schedule,
-                says,digest,set_by,set_at,share,seen,since,read_to,asked_at)
-            SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?12,?14,?12
-            FROM revisions WHERE space=?1 AND task=?3",
+                says,digest,set_by,set_at,seen,share,since,read_to,asked_at,is_off,off_by_owner,paused,
+                waited_for)
+            SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,
+                iif(?20,0,NULL),?21 FROM revisions WHERE space=?1 AND task=?3",
         )
         .bind(space)
         .bind(&id)
@@ -561,14 +664,39 @@ pub(crate) async fn begin(
         .bind(tap.owner)
         .bind(one.now)
         .bind(one.share)
-        .bind(read_to)
+        .bind(at.share)
+        .bind(at.since)
+        .bind(at.read_to)
+        .bind(at.asked_at)
+        .bind(at.off)
+        .bind(before.is_some_and(|before| before.off_by_owner))
+        .bind(before.is_some_and(|before| before.paused))
+        .bind(waits)
         .execute(&mut *tx)
         .await?;
+        if let Some(before) = before.filter(|before| before.tried.is_some()) {
+            take_over(tx, space, &before.rollout, &id).await?;
+        }
     }
     if let Some(first) = rights.first() {
         name_flag(tx, space, task, first.name).await?;
     }
     Ok(Ok(()))
+}
+
+/// Nobody knows yet what came of the last move, whoever approved something since.
+async fn take_over(tx: &mut SqliteConnection, space: &str, from: &str, to: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO rollout_moves(space,rollout,number,action,was,becomes,why,tries,at)
+        SELECT space,?3,0,action,was,becomes,why,tries,at FROM rollout_moves
+        WHERE space=?1 AND rollout=?2 AND closed=0",
+    )
+    .bind(space)
+    .bind(from)
+    .bind(to)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// Others can wait for the flag of this task, and the task is done only once everyone has it. So it gets
@@ -869,6 +997,19 @@ pub struct WaitingFlag {
     pub yes: Option<i64>,
 }
 
+/// The next step, if that is the one that waited.
+fn waited_for(row: &SqliteRow) -> Result<Option<f64>> {
+    let Some(waited) = row.try_get::<Option<f64>, _>("waited_for")? else {
+        return Ok(None);
+    };
+    // Without a number the design itself asks before each step but the first.
+    let schedule = schedule_of(row.try_get("schedule")?)?;
+    let share = at_of(row)?.share;
+    let goes = !schedule.watch.is_empty() || share <= 0.0;
+    let next = schedule.after(share).map(|step| step.share);
+    Ok(next.filter(|to| goes && is(*to, waited)))
+}
+
 pub(crate) async fn waiting(tx: &mut SqliteConnection, space: &str) -> Result<Vec<WaitingFlag>> {
     let rows = sqlx::query(&format!(
         "{COLUMNS} WHERE r.space=? AND r.ended IS NULL AND r.paused IS NULL AND r.is_off=0
@@ -879,13 +1020,7 @@ pub(crate) async fn waiting(tx: &mut SqliteConnection, space: &str) -> Result<Ve
     .await?;
     let mut all = Vec::new();
     for row in &rows {
-        // Without a number the design itself asks before each step but the first.
-        let schedule = schedule_of(row.try_get("schedule")?)?;
-        let share = at_of(row)?.share;
-        let goes = !schedule.watch.is_empty() || share <= 0.0;
-        let waited: f64 = row.try_get("waited_for")?;
-        let next = schedule.after(share).map(|step| step.share);
-        if let Some(to) = next.filter(|to| goes && is(*to, waited)) {
+        if let Some(to) = waited_for(row)? {
             all.push(WaitingFlag {
                 rollout: row.try_get("id")?,
                 task: row.try_get("task")?,
@@ -1135,6 +1270,12 @@ impl Store {
         Ok(())
     }
 
+    /// What another yes for a flag of this task rests on.
+    pub async fn flags_before(&self, space: &str, task: &str) -> Result<Vec<FlagBefore>> {
+        let mut tx = self.0.begin().await?;
+        flags_before(&mut tx, space, task).await
+    }
+
     /// Those that Orchard moves now, the oldest first.
     pub async fn rollouts(&self, space: &str) -> Result<Vec<RolloutView>> {
         self.rollouts_where(space, "r.ended IS NULL AND ?2 IS NULL", None)
@@ -1297,15 +1438,19 @@ impl Store {
             let Some(row) = found else {
                 return Ok(false);
             };
-            let to: f64 =
-                sqlx::query_scalar("SELECT becomes FROM rollout_moves WHERE space=? AND action=?")
-                    .bind(space)
-                    .bind(action)
-                    .fetch_one(&mut *tx)
-                    .await?;
+            let (to, number): (f64, i64) = sqlx::query_as(
+                "SELECT becomes, number FROM rollout_moves WHERE space=? AND action=? AND rollout=?",
+            )
+            .bind(space)
+            .bind(action)
+            .bind(row.try_get::<&str, _>("id")?)
+            .fetch_one(&mut *tx)
+            .await?;
             let digest: String = row.try_get("digest")?;
+            // A step of the right before is none of this one.
             let goes = to <= 0.0
-                || !row.try_get::<bool, _>("is_off")?
+                || number > 0
+                    && !row.try_get::<bool, _>("is_off")?
                     && match held(tx, &row, &digest).await? {
                         None => true,
                         // The owner tapped for exactly this step.

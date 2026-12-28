@@ -220,17 +220,34 @@ test("a new initiative is made beside the task and takes it at once", async ({ p
   await expect(menu).toContainText("No initiative fits. Try fewer words.");
   await row(menu, "New initiative…").click();
   const form = doing(page);
-  await form.getByLabel("Name").fill("Logs that people read");
-  await form.getByLabel("Goal").fill("Nobody scrolls for an error.");
-  await form.getByLabel("Reached when").fill("The first error is on the first screen.");
+  // The task says it already, so one tap is enough. Its name is only a guess.
+  const name = form.getByLabel("Name");
+  const guessed = await name.inputValue();
+  expect(orchard.mock.task("t-logs").title).toContain(guessed);
+  await expect(form.getByRole("button", { name: "Create initiative" })).toHaveAttribute("aria-disabled", "false");
+  await form.getByLabel("What is it about?").fill("Logs that people read, so that nobody scrolls for an error.");
+  await expect(name).toHaveValue("Logs");
+  for (const label of ["Reached when", "Wanted by"]) await expect(form.getByLabel(label)).toHaveCount(0);
   await audit(page);
   await form.getByRole("button", { name: "Create initiative" }).click();
   await expect(form).toHaveCount(0);
   if (phone()) await page.getByRole("link", { name: "About this task" }).click();
-  await expect((phone() ? page : page.getByRole("navigation", { name: "Where you are" })).getByRole("link", { name: "Logs that people read" })).toBeVisible();
+  await expect((phone() ? page : page.getByRole("navigation", { name: "Where you are" })).getByRole("link", { name: "Logs", exact: true })).toBeVisible();
   const { initiativeId } = orchard.mock.task("t-logs");
   expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/initiatives", "/api/tasks/t-logs/initiative"]);
   expect(orchard.sent()[1]!.body).toMatchObject({ initiativeId });
+});
+
+test("a new initiative needs nothing but the tap, because its task says what it is for", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs?panel=do.t-logs.initiative");
+  const form = doing(page);
+  const name = await form.getByLabel("Name").inputValue();
+  await form.getByRole("button", { name: "Create initiative" }).click();
+  await expect(form).toHaveCount(0);
+  expect(orchard.sent()[0]!.body).toMatchObject({ name, goal: "", reachedWhen: "" });
+  await page.goto(`${orchard.url}#/initiatives/${orchard.mock.task("t-logs").initiativeId}`);
+  await expect(page.locator("h1")).toHaveText(name);
+  await expect(page.getByText("Reached when")).toHaveCount(0);
 });
 
 test("if a new initiative is there but the task did not go into it, the page says so and has the button for it", async ({ page, orchard }) => {
@@ -238,8 +255,7 @@ test("if a new initiative is there but the task did not go into it, the page say
   await orchard.open("tasks/t-logs?panel=do.t-logs.initiative");
   const form = doing(page);
   await form.getByLabel("Name").fill("Logs that people read");
-  await form.getByLabel("Goal").fill("Nobody scrolls for an error.");
-  await form.getByLabel("Reached when").fill("The first error is on the first screen.");
+  await form.getByLabel("What is it about?").fill("Nobody scrolls for an error.");
   await page.route("**/api/tasks/t-logs/initiative", (route) => {
     mock.task("t-logs").initiativeId = "i-handoff";
     mock.initiatives[0]!.tasks.push("t-logs");
@@ -337,8 +353,7 @@ test("a new initiative whose task went into it says so, also if that answer is l
   await orchard.open("tasks/t-logs?panel=do.t-logs.initiative");
   const form = doing(page);
   await form.getByLabel("Name").fill("Logs that people read");
-  await form.getByLabel("Goal").fill("Nobody scrolls for an error.");
-  await form.getByLabel("Reached when").fill("The first error is on the first screen.");
+  await form.getByLabel("What is it about?").fill("Nobody scrolls for an error.");
   await form.getByRole("button", { name: "Create initiative" }).click();
   await expect(page.getByText(/it is not known whether this happened/)).toBeVisible();
   await expect(form).toContainText("The initiative Logs that people read is there, and this task is in it.");
@@ -384,8 +399,7 @@ test("a new initiative takes the task also if the panel is closed before it is t
   await orchard.open("tasks/t-logs?panel=do.t-logs.initiative");
   const form = doing(page);
   await form.getByLabel("Name").fill("Logs that people read");
-  await form.getByLabel("Goal").fill("Nobody scrolls for an error.");
-  await form.getByLabel("Reached when").fill("The first error is on the first screen.");
+  await form.getByLabel("What is it about?").fill("Nobody scrolls for an error.");
   orchard.mock.slow = 600;
   await form.getByRole("button", { name: "Create initiative" }).click();
   await page.getByRole("button", { name: "Close the panel" }).click();

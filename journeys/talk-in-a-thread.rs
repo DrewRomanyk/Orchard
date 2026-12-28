@@ -694,6 +694,7 @@ async fn a_lead_reads_a_thread_as_far_as_the_owner_handed_it_over() -> Result<()
         thread: Some(UpTo { thread, newest }),
         about: None,
         initiative: None,
+        draft: None,
     };
     let write = async |tap, word, shown| {
         let wrote = store.write_to_lead(tap, project, Some(word), shown, "base", order());
@@ -779,6 +780,7 @@ async fn a_thread_handed_over_again_reaches_as_far_as_it_ever_did() -> Result<()
         }),
         about: None,
         initiative: None,
+        draft: None,
     };
     let shown = TalkShown::default();
     let wrote = store.write_to_lead(tap(), project, Some(hand(late)), shown, "base", order());
@@ -1035,6 +1037,7 @@ async fn a_wish_names_the_initiative_that_the_owner_chose_for_it() -> Result<()>
         thread: None,
         about: None,
         initiative: Some(initiative),
+        draft: None,
     };
     let nothing = TalkShown::default();
     let write = async |tap, word| {

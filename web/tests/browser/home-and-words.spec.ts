@@ -58,22 +58,6 @@ test("an older answer of the Lead keeps the name of its model", async ({ page, o
   await expect(page.getByRole("log").getByText("GPT-6.2 Sol · high")).toHaveCount(1);
 });
 
-test("choosing a workflow moves none of the others, and shows its phases below them", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/write");
-  const list = page.getByRole("group", { name: "Workflow" });
-  const all = list.getByRole("radio");
-  await expect(all.first()).toBeVisible();
-  const places = () => list.evaluate((group) => [...group.querySelectorAll("input[type=radio]")].map((one) => one.getBoundingClientRect().top - group.getBoundingClientRect().top));
-  await all.nth(0).check();
-  const before = await places();
-  await all.nth(1).check();
-  expect(await places()).toEqual(before);
-  const phases = await list.getByRole("list", { name: /^Phases of/ }).boundingBox();
-  expect(phases!.y).toBeGreaterThan((await all.last().boundingBox())!.y);
-  const fonts = await page.evaluate(() => ["body", "h1", "legend"].map((one) => getComputedStyle(document.querySelector(one)!).fontFamily));
-  expect(new Set(fonts).size, fonts.join(" | ")).toBe(1);
-});
-
 test("the branch comes from a list, and another name can still be typed", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard/settings/work");
   const field = page.getByLabel("Branch new work starts from");

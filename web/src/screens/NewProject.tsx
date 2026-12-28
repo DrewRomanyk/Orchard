@@ -10,7 +10,7 @@ import { Group, Setting } from "../components/setting.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
 import { Create, Field, Title, Unsure } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
-import { go, href } from "../ui/route.ts";
+import { go, href, NEW, promptAt } from "../ui/route.ts";
 import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDemo, useDraft, useRead, useSent, useSettled, useUnsure } from "../ui/use.ts";
 import { joinCommand } from "../ui/words.ts";
@@ -36,6 +36,7 @@ export function NewProjectPage() {
     <div className="grow bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <div className="@container mx-auto grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-4">
         <Title name="New project" className="font-sans text-xl font-bold tracking-tight">Which repository?</Title>
+        <p className="text-muted-foreground">Nothing to start from yet? <a className="text-primary" href={promptAt(NEW)}>Say what you want</a>, and Orchard makes the folder.</p>
         {useDemo() ? (
           <p>
             This is a demo, and it works only in its own projects. To add a repository of yours, stop it and start Orchard

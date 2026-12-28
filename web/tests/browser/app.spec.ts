@@ -65,8 +65,23 @@ test("after an update of Orchard an open window goes on with the new page, in ev
   await expect(other).toHaveTitle(/^\(8\) All work/);
 });
 
+test("words for a new task outlive an update, and nothing waits for them", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/new");
+  const wish = page.getByLabel("What should be done?");
+  await wish.fill("Ring only by day");
+  orchard.mock.build = (html) => html.replace("<html", '<html data-build="newer"');
+  orchard.mock.endSessions();
+  await expect(page.getByText("What you were writing is still here")).toBeVisible();
+  expect(await page.evaluate(() => document.body.innerText)).not.toContain("Ring only by day");
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.locator("html[data-build=newer]")).toHaveCount(1);
+  await expect(wish).toHaveValue("Ring only by day");
+  expect(orchard.sent()).toEqual([]);
+});
+
 test("words that were not sent are still there after an update, and the page waits with the new one", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/write");
+  await orchard.open("threads/new");
   const title = page.getByRole("main").getByRole("textbox").first();
   await title.fill("Ring only by day");
   orchard.mock.build = (html) => html.replace("<html", '<html data-build="newer"');

@@ -3,12 +3,21 @@ import { brief } from "./first-wrong.mjs";
 
 /** What check.mjs calls the check of a branch. It is no permission to merge. */
 export const QUICK = "the quick check";
-/** Whether the status `Linux` of a pull request says that its own check repeated the tests that it brings. The other words are older than 2026-12-28. */
+/** The line of check.mjs that counts what it repeated of the tests that a change brings. */
+export const REPEATED = /^Repeated: (\d+) of (\d+) new and changed tests/m;
+/** How a quick check says that a test which the change itself touched did not fit into its time. That is no pass, and the joint check decides. */
+export const TOO_LARGE = "Too large for a quick check";
+/**
+ * Whether the status `Linux` of a pull request says that its own check repeated the tests that it brings. One that did
+ * so with only some of them has other words before the colon. "only what the changes need" is older than 2026-12-28.
+ */
 export const hasRepeated = (status) => status?.state === "success" && [QUICK, "only what the changes need"].some(runs => status.description.startsWith(`Passed ${runs}:`));
 /** Of `next` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
 export const PASSED_THE_WHOLE = "Passed the whole";
 /** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */
 export const lastLinux = statuses => statuses.find(one => one.context === "Linux" && ["success", "failure"].includes(one.state));
+/** Whether such a result is of a check that ran, good or not. GitHub also marks a job as good that only said that nobody checked a draft, and what failed before its first step says nothing about the change. */
+export const isOfCheck = status => status?.state === "success" ? status.description.startsWith("Passed ") : status?.state === "failure" && !/^Failed with \S+ before any step did/.test(status.description);
 /** How the status of `next` begins if each test that failed passed in all tries. Any other failure is real. */
 export const ONLY_BY_CHANCE = "Red by chance only";
 
@@ -24,7 +33,7 @@ export function read(log) {
     const from = log.indexOf(`\n== ${name}: `);
     // One that failed once had failed when its output ended.
     const said = from < 0 ? "" : log.slice(from + 1, log.indexOf(`\n${is === "once" ? "FAIL" : is} ${took}  ${name}\n`, from));
-    return { is, name, said, ...count(said) };
+    return { is, name, took: took.trim(), said, ...count(said) };
   });
   const sum = (what, some = steps) => some.reduce((all, one) => all + one[what], 0);
   const ran = /^\nWhat ran: (.+), [\d.]+ s:$/m.exec(table)?.[1];

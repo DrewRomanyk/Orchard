@@ -13,7 +13,7 @@ import { Inert, OneLine } from "../text/Text.tsx";
 import { toSettings } from "../ui/groups.ts";
 import { Summary, Title, Wait } from "../ui/parts.tsx";
 import { ProjectLine, ProjectName } from "../ui/project.tsx";
-import { cameBack, href } from "../ui/route.ts";
+import { cameBack, href, NEW, promptAt } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { askToNotify, sendTest, usePermission } from "../ui/teller.ts";
 import { focusOn, useHost, useRead, useStatus } from "../ui/use.ts";
@@ -264,7 +264,7 @@ function Projects() {
         )}
       </Wait>
       <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-        <a href={href(["projects", "new"])} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">Add a project</a>
+        <a href={promptAt(NEW)} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">Add a project</a>
       </div>
       <ArchivedProjects />
     </div>

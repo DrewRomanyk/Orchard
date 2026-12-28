@@ -461,8 +461,8 @@ const RIGHTS: &str = "SELECT * FROM (
                     OR e.initiative IS NULL AND e.project=t.project
                     OR e.initiative IN (SELECT m.initiative FROM members m
                         WHERE m.space=t.space AND m.task=t.task))),0),
-            coalesce((SELECT max(k.until) FROM needed_person k WHERE k.space=t.space
-                AND k.task=t.task AND k.action IN ('push','open')),0)) AS since,
+            coalesce((SELECT k.until FROM opening_needed_person k WHERE k.space=t.space
+                AND k.task=t.task),0)) AS since,
         coalesce(d.turn,0) AS accepted
     FROM task_results t
     JOIN action_rules a ON a.space=t.space AND a.project=t.project AND a.binds IS NOT NULL

@@ -425,7 +425,16 @@ pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str, task: &str) 
             opens.push(action);
         }
     }
-    Ok(Resting { all, opens })
+    let ended = sqlx::query_scalar(
+        "SELECT max(n.ended_at) FROM needs_person n JOIN members m ON m.space=n.space
+            AND m.initiative=n.initiative
+        WHERE n.space=? AND m.task=? AND n.action IN ('push','open')",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(Resting { all, opens, ended })
 }
 
 /// What [`resting`] found.
@@ -433,6 +442,8 @@ pub(crate) struct Resting {
     all: GoesOnThen,
     /// What a right to open pull requests could not do for the task.
     opens: Vec<Action>,
+    /// Until when its initiative kept that before. What waited then stays with the owner too.
+    ended: Option<i64>,
 }
 
 /// Whatever is not kept for a person any more by what just changed waits for its own tap. Nothing starts
@@ -441,7 +452,7 @@ pub(crate) async fn keep_resting(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    Resting { all, opens }: Resting,
+    Resting { all, opens, ended }: Resting,
 ) -> Result<()> {
     let mut then = GoesOnThen::default();
     for one in all.starts {
@@ -462,18 +473,19 @@ pub(crate) async fn keep_resting(
             then.flags.push(one);
         }
     }
+    let mut until = ended;
     for action in opens {
-        if held(tx, space, action, About::Task(task)).await?.is_some() {
-            continue;
+        if held(tx, space, action, About::Task(task)).await?.is_none() {
+            until = Some(tick(tx).await?);
         }
-        let until = tick(tx).await?;
+    }
+    if let Some(until) = until {
         sqlx::query(
-            "INSERT INTO needed_person(space,task,action,until) VALUES (?,?,?,?)
-            ON CONFLICT DO UPDATE SET until=excluded.until",
+            "INSERT INTO opening_needed_person(space,task,until) VALUES (?,?,?)
+            ON CONFLICT DO UPDATE SET until=max(until,excluded.until)",
         )
         .bind(space)
         .bind(task)
-        .bind(action.name())
         .bind(until)
         .execute(&mut *tx)
         .await?;

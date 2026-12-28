@@ -20,8 +20,8 @@ One rule in [core](../../crates/core/src/needs_person.rs): any level is enough, 
 
 **What nobody can be sure about is more of them, never less.** Any switch that fits keeps it.
 
-- **A merge** has "merge" in its name or in what its program is told, stands in for one that does, or proves itself by a part with "merge" in its name or by the state `merged`. So do words on a pull request that are a command such as `/merge`, or that are done once it is not open any more. Those are an answer as well, and a merge at a kind that Orchard does not know is also something outside.
-- **Orchard cannot know what a bot makes of other words,** such as `/ship`. The page says so at the switch: keep "Answer on a pull request" too.
+- **A merge** has "merge" in its name or in what its program is told, stands in for one that does, or proves itself by a part with "merge" in its name or by the state `merged`. So do words on a pull request that tell a bot to merge, such as `/merge`, `@bot ship it` or `bors r+`, or that are done once it is not open any more. Those are an answer as well, and a merge at a kind that Orchard does not know is also something outside.
+- **Orchard cannot know every word that a bot takes for a merge.** The page says so at the switch: keep "Answer on a pull request" too.
 - **A flag** is every kind that gives something to a share of the people. The exact way in which its kind turns it off is none of the eight, so no switch holds it.
 
 ## What does not ask

@@ -1525,40 +1525,47 @@ async fn a_new_place_waits_for_the_owner() -> Result<()> {
 /// again, also if it needs no person any more.
 #[tokio::test]
 async fn a_question_that_went_away_for_a_moment_comes_back_to_the_owner() -> Result<()> {
-    let post = Post::open().await?;
-    let store = &post.desk.store;
-    post.let_act(Who::ByItself).await?;
-    let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Outside);
-    let number = done(kept.await?);
-    let held = |now: &Allowed| matches!(now, Allowed::No(NotNow::NeedsPerson(_)));
-    assert!(held(&post.by_rule(None, 1).await?));
-    let asks = async || -> Result<usize> {
-        let all = post.drafts().await?.into_iter();
-        Ok(all.filter(|(_, state, _)| state == "asks").count())
-    };
-    assert_eq!(asks().await?, 1);
+    // What an agent proposes meanwhile is no answer to it.
+    for proposes in [false, true] {
+        let post = Post::open().await?;
+        let store = &post.desk.store;
+        post.let_act(Who::ByItself).await?;
+        let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Outside);
+        let number = done(kept.await?);
+        let held = |now: &Allowed| matches!(now, Allowed::No(NotNow::NeedsPerson(_)));
+        assert!(held(&post.by_rule(None, 1).await?));
+        let asks = async || -> Result<usize> {
+            let all = post.drafts().await?.into_iter();
+            Ok(all.filter(|(_, state, _)| state == "asks").count())
+        };
+        assert_eq!(asks().await?, 1);
 
-    let id = &post.ids.artifact;
-    let look = store.begin_look("home", id, 2).await?.unwrap();
-    let away = Seen::Unknown("Nobody answers.", None);
-    store
-        .keep_look("home", id, look, &post.kind, away, 2)
-        .await?;
-    assert!(store.ask_no_more("home", id, &[], 2).await?);
-    assert_eq!(asks().await?, 0);
-    let ended = store.needs_no_person(tap(), NeedsAt::Space, number, (&[], &[]));
-    done(ended.await?);
+        let id = &post.ids.artifact;
+        let look = store.begin_look("home", id, 2).await?.unwrap();
+        let away = Seen::Unknown("Nobody answers.", None);
+        store
+            .keep_look("home", id, look, &post.kind, away, 2)
+            .await?;
+        assert!(store.ask_no_more("home", id, &[], 2).await?);
+        assert_eq!(asks().await?, 0);
+        let ended = store.needs_no_person(tap(), NeedsAt::Space, number, (&[], &[]));
+        done(ended.await?);
 
-    post.see(&signed(1)).await?;
-    for now in [3, 4] {
-        let again = post.by_rule(None, now).await?;
-        assert_eq!(again, Allowed::No(NotNow::AskedOwner));
-        assert_eq!(asks().await?, 1, "once");
+        post.see(&signed(1)).await?;
+        if proposes {
+            let worker = done(post.desk.start(&post.task, 0).await?).worker;
+            post.wants(&worker).await?;
+        }
+        for now in [3, 4] {
+            let again = post.by_rule(None, now).await?;
+            assert_eq!(again, Allowed::No(NotNow::AskedOwner));
+            assert_eq!(asks().await?, 1, "once, and an agent proposes: {proposes}");
+        }
+        // The next version has nothing to do with that.
+        post.see(&signed(2)).await?;
+        let next = post.by_rule(None, 5).await?;
+        assert!(matches!(next, Allowed::Now { .. }), "{next:?}");
     }
-    // The next version has nothing to do with that.
-    post.see(&signed(2)).await?;
-    let next = post.by_rule(None, 5).await?;
-    assert!(matches!(next, Allowed::Now { .. }), "{next:?}");
     Ok(())
 }
 

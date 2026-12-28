@@ -152,7 +152,7 @@ impl Does<'_> {
                 || later.happened.iter().chain(&later.instead).any(proves)
         });
         let mut said = self.said.into_iter().flat_map(Values::values);
-        let told = |text: &str| text.lines().any(|line| is_command(line) && merge(line));
+        let told = |text: &str| text.lines().any(tells_a_bot_to_merge);
         merge(self.name)
             || merge(self.runs)
             || proven
@@ -164,9 +164,15 @@ fn merge(text: &str) -> bool {
     text.to_lowercase().contains("merge")
 }
 
-/// Such as `/merge` or `@bot merge`.
-fn is_command(line: &str) -> bool {
-    line.trim_start().starts_with(['/', '@'])
+/// Such as `/merge`, `@bot ship it` or `bors r+`. It takes talk about a merge for one too soon rather
+/// than too late, and no list can have every word that a bot knows.
+fn tells_a_bot_to_merge(line: &str) -> bool {
+    const LANDS: [&str; 7] = ["land", "ship", "shipit", "queue", "enqueue", "submit", "r+"];
+    let line = line.to_lowercase();
+    let mut words = line.split_whitespace();
+    let to_a_bot = words.any(|word| word.starts_with(['/', '@']) || word == "bors");
+    let mut said = line.split(|c: char| !c.is_alphanumeric() && c != '+');
+    to_a_bot && (merge(&line) || said.any(|word| LANDS.contains(&word)))
 }
 
 /// Where the owner can say it. The widest comes first.
@@ -302,13 +308,26 @@ mod tests {
             let said = [&fixed, &rest];
             Does { said, ..does }.all()
         };
-        for told in ["/merge", "Thank you.\n  @acme-bot Merge this"] {
+        for told in [
+            "/merge",
+            "Thank you.\n  @acme-bot Merge this",
+            "Good, /automerge now",
+            "bors r+",
+            "@acme ship it",
+            "/land",
+            "/queue",
+        ] {
             for all in [is(told, ""), is("", told)] {
                 assert_eq!(all, [Action::Merge, Action::Answer]);
             }
         }
-        let talk = "I would merge this after a look at /tests.";
-        assert_eq!(is("", talk), [Action::Answer]);
+        for talk in [
+            "I would merge this once the tests pass.",
+            "@kim Can you look at the queues again?",
+            "Done.\nThe relationship is in https://acme.example/docs.",
+        ] {
+            assert_eq!(is("", talk), [Action::Answer]);
+        }
     }
 
     #[test]

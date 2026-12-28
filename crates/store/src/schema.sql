@@ -654,7 +654,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS rollouts_of_a_flag ON rollouts (space, artifac
 CREATE INDEX IF NOT EXISTS rollouts_by_task ON rollouts (space, task);
 
 -- Each time that Orchard moved a flag. It is open until a reading shows what came of it, and there is
--- one open at a time.
+-- one open at a time. Number 0 is the one that was still open when another design was approved, taken over
+-- from the right before.
 CREATE TABLE IF NOT EXISTS rollout_moves (
     space TEXT NOT NULL,
     rollout TEXT NOT NULL,
@@ -2712,14 +2713,13 @@ CREATE TABLE IF NOT EXISTS needs_person (
     CHECK ((ended_at IS NULL) = (ended_by IS NULL))
 ) STRICT;
 
--- Until when a task was in an initiative that kept this for a person. What waited then stays with the
--- owner.
-CREATE TABLE IF NOT EXISTS needed_person (
+-- Until when a task was in an initiative that kept its push or its pull request for a person. What
+-- waited then stays with the owner.
+CREATE TABLE IF NOT EXISTS opening_needed_person (
     space TEXT NOT NULL,
     task TEXT NOT NULL,
-    action TEXT NOT NULL,
     until INTEGER NOT NULL,
-    PRIMARY KEY (space, task, action),
+    PRIMARY KEY (space, task),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id)
 ) STRICT;
 

@@ -1443,7 +1443,10 @@ async fn took_it_back(
 ) -> Result<bool> {
     let newest: Option<bool> = sqlx::query_scalar(
         "SELECT kept=1 AND by='rule' AND state='outdated' FROM artifact_actions
-        WHERE space=? AND artifact=? AND action=? AND version=? ORDER BY rowid DESC LIMIT 1",
+        WHERE space=? AND artifact=? AND action=? AND version=?
+        -- What an agent only proposes answers nothing.
+        AND (by='rule' OR state NOT IN ('asks','declined','outdated'))
+        ORDER BY rowid DESC LIMIT 1",
     )
     .bind(space)
     .bind(artifact)
