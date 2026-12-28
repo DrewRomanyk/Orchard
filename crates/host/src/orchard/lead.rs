@@ -65,6 +65,7 @@ impl Orchard {
                 return Ok(());
             };
             let held = self.store.pause_holds_lead(SPACE, project).await?;
+            let keeps = self.account(&asked.account).await?.keeps;
             // If it may not start by itself or the project is paused, the store says no in any case.
             // Then its tool is not asked for nothing.
             let ready = match asked.starts_itself && !held {
@@ -85,9 +86,14 @@ impl Orchard {
             if setting(&lead) != setting(&asked) {
                 continue;
             }
+            let account = self.account(&lead.account).await?;
+            // The owner can keep less by now, and then the Lead gets the question after all.
+            if ready == Err(Skip::KeepsRest) && account.keeps != keeps {
+                continue;
+            }
             // Only one that may start by itself was asked about the rest.
             let starts = asked.starts_itself && !held && ready == Ok(true);
-            if !starts || self.still_leaves_the_rest(&self.account(&lead.account).await?) {
+            if !starts || self.still_leaves_the_rest(&account) {
                 break (lead, ready, turn);
             }
         };

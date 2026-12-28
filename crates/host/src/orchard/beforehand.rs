@@ -182,12 +182,12 @@ impl Orchard {
             return Ok(());
         }
         let ready = self.ready_to_start(&one.phase, &one.account, head).await?;
-        if !self.still_leaves_the_rest(&ready.account) {
-            return Ok(());
-        }
         // A merge can have come since it was looked at.
         self.has_its_merges(&ready.view, ready.position, &ready.base, None)
             .await?;
+        if !self.still_leaves_the_rest(&ready.account) {
+            return Ok(());
+        }
         let order = Order {
             publication: (ready.view.summary.publication.as_ref()).map_or(0, |p| p.number),
             ..self.order(
@@ -240,17 +240,18 @@ impl Orchard {
             return Ok(());
         }
         let account = self.usable(&one.account).await?;
+        let (view, position) = self.phase_in_task(&one.phase).await?;
+        self.goes_on_with_its_merges(&view, position, one).await?;
         let goes_on = match one.answers {
             // The owner can have approved a newer design meanwhile, and that is no answer.
             true => (self.store.to_start(SPACE).await?.iter())
                 .any(|now| (&now.phase, now.approval) == (&one.phase, one.approval)),
+            // After git, which can take long.
             false => self.still_leaves_the_rest(&account),
         };
         if !goes_on {
             return Ok(());
         }
-        let (view, position) = self.phase_in_task(&one.phase).await?;
-        self.goes_on_with_its_merges(&view, position, one).await?;
         let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         self.hand_to(one, "", order, room).await

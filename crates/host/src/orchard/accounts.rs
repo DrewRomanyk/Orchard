@@ -1375,7 +1375,8 @@ fn rest_of(read: i64, found: orchard_runner::WhatIsLeft, keeps: u8) -> RestNow {
         return RestNow::Unknown;
     }
     let left: Vec<_> = limits.iter().map(|one| one.left).collect();
-    match limit::rest(keeps, &left, found.unsure) {
+    // Also if the tool forbids the use for a reason that none of these shows.
+    match limit::rest(keeps, &left, found.more) {
         Rest::Enough => RestNow::Enough,
         Rest::Below(place) => RestNow::Below(limits.swap_remove(place)),
         Rest::Unknown => RestNow::Unknown,
@@ -2025,6 +2026,11 @@ mod tests {
         two.limits[1].resets = Some(now - 10);
         assert_eq!(rest_of(now - 30, two.clone(), 20), RestNow::Unknown);
         assert!(matches!(rest_of(now - 5, two, 20), RestNow::Below(_)));
+
+        // The tool forbids the use, and no share shows why.
+        let mut forbidden = weekly(90);
+        forbidden.more = true;
+        assert_eq!(rest_of(now, forbidden, 20), RestNow::Unknown);
     }
 
     #[test]

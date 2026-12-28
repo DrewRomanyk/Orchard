@@ -948,6 +948,22 @@ fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
         question.to_string().contains("Less is left on the Lead's"),
         "{question:#}"
     );
+
+    // And also if they keep nothing any more.
+    place.script("lead", "call get_brief {}\nhang\n");
+    hold.on();
+    let fourth = new_task(&orchard, &project, "Dials");
+    orchard.start_phase(&fourth, "Implement");
+    hold.until_there();
+    nothing_is_kept();
+    hold.go_on();
+    orchard.until_status(&fourth, "Implement", "asks");
+    until("a Lead runs", || {
+        let leads = "SELECT count(*) FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase \
+            WHERE p.task IS NULL AND p.project IS NOT NULL";
+        place.number(leads) == Some(1)
+    });
+    assert_eq!(orchard.task(&fourth)["requests"][0]["with"], "lead");
     orchard.stop();
 }
 

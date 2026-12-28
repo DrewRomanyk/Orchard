@@ -362,12 +362,12 @@ impl Orchard {
             return Ok(());
         }
         let account = self.usable(&one.account).await?;
+        let view = self.still_has_its_merges(&one.phase).await?;
         let has_rest = !counts || self.still_leaves_the_rest(&account);
         if self.mark_of(&one.account) != who || !has_rest {
             // Another answer came meanwhile. The next look asks again.
             return Ok(());
         }
-        let view = self.still_has_its_merges(&one.phase).await?;
         let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         fault::point("limit is over");
