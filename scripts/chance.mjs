@@ -78,7 +78,7 @@ export function touches(root, files, isUnknown, { file }) {
  */
 export function heldBy(failure, { isJoint, near, known }) {
   const key = keyOf(failure);
-  if (!isJoint) return "only a whole check of main may pass with one";
+  if (!isJoint) return "no check passes with a test that failed";
   if (!MAY_BE_CHANCE.includes(failure.file)) return "it is a safety test";
   if (near(failure)) return near(failure);
   if (!known) return "nobody could read which tests have failed by chance before";

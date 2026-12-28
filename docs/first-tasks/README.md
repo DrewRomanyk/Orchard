@@ -231,7 +231,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 
 - One check runs at a time on each of the two computers, also with those that somebody starts by hand in the lane.
 - To check again, take the label `check` off and put it on again, or start the run again at GitHub.
-- **Nothing starts if the branch conflicts with `main`,** or goes into another branch than `main`. That is GitHub's rule for the first. For a pull request that goes into `main` only later, set the label.
+- **Nothing starts if the branch conflicts with `main`,** or goes into a branch that `check.yml` does not name. That is GitHub's rule for the first. For a pull request that goes into `main` only later, set the label.
 - A branch without `scripts/github` has to take in `main` first.
 - The whole output of the last check is in `~/.local/share/orchard-checks/work/last-check.log` on the computer that ran it, until the next one begins there. The log at GitHub names that computer under "Set up job". Nobody but the owner's Mac reaches the server's, so go by `gh run view --log-failed`.
 

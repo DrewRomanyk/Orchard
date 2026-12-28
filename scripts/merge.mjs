@@ -80,7 +80,7 @@ function isBefore(one, other) {
 }
 
 /** Since when `main` is really red, with the commit that began it. Only a check of the whole ends that. */
-function redNext() {
+function redTrunk() {
   let red, isKnown = false;
   for (const at of git("rev-list", "--first-parent", "-n", "50", ORIGINS).split("\n")) {
     const its = statusesOf(at).filter(one => one.state !== "success" || one.description.startsWith(PASSED_THE_WHOLE)), status = lastLinux(its);
@@ -114,7 +114,7 @@ const reviewsIn = pull => saidAt(pull).filter(one => one.state !== "DISMISSED").
   const no = others.map(line => asReview(line, text)).filter(one => one && !one.isGood);
   if (begins && !(begins.isGood && /^(\s*(```|~~~)| {4}|\t)/.test(raw[0]))) return [begins, ...no];
   if (no.length > 0) return no;
-  return raw.length > 0 && !/^(answer(s|ed)?|(next|main) is red for)\b/i.test(first) ? [{ line: first || raw[0] }] : [];
+  return raw.length > 0 && !new RegExp(`^(answer(s|ed)?|${TRUNK} is red for)\\b`, "i").test(first) ? [{ line: first || raw[0] }] : [];
 });
 /** Those with something open that nobody took back: only the same reader does, of the same commit or a later one, and as strictly. */
 const openIn = (reviews, head) => reviews.filter((bad, at) => !bad.isGood && !reviews.slice(at + 1).some(one => one.isGood && one.by.toLowerCase() === bad.by.toLowerCase() && (one.isStrict || !bad.isStrict)
@@ -169,7 +169,7 @@ function merge(number, flag, how) {
   const mac = statuses.find(one => one.context === "Mac" && one.state !== "pending");
   if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(head)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}. On a Mac: node scripts/merge.mjs mac ${number}`);
 
-  const red = redNext(), isLate = red?.minutes > PATIENCE;
+  const red = redTrunk(), isLate = red?.minutes > PATIENCE;
   if (red && !how && isLate) refuse(`${sayRed(red)}. After ${PATIENCE} only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
   if (red && how && !isBefore(red.at, head)) refuse(`#${number} does not contain ${short(red.at)}, where ${TRUNK} became red, so its check says nothing about that. Take in ${TRUNK}.`);
 
@@ -184,7 +184,7 @@ function merge(number, flag, how) {
 function status() {
   const pulls = JSON.parse(gh("pr", "list", "--state", "open", "--base", TRUNK, "--limit", "200", "--json", FIELDS));
   fetch(...pulls.map(one => one.headRefOid));
-  const red = redNext(), good = git("rev-list", "--first-parent", "-n", "50", ORIGINS).split("\n").find((at) => {
+  const red = redTrunk(), good = git("rev-list", "--first-parent", "-n", "50", ORIGINS).split("\n").find((at) => {
     const statuses = statusesOf(at);
     return lastLinux(statuses)?.description.startsWith(PASSED_THE_WHOLE) && statuses.find(one => one.context === "Mac" && one.state !== "pending")?.state === "success";
   });

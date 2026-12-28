@@ -49,9 +49,9 @@ test("a failure is chance only if every try passed, and there were enough of the
   }
 });
 
-test("all tries passed, and it still counts outside of a whole check of main, near the change, or if it did that before", () => {
+test("all tries passed, and it still counts as every failure does, near the change, or if it did that before", () => {
   for (const [how, why] of [
-    [{ isJoint: false }, /only a whole check of main/],
+    [{ isJoint: false }, /no check passes with a test that failed/],
     [{ near: () => "it is new or changed here" }, /new or changed/],
     [{ known: undefined }, /nobody could read/],
     [{ known: { open: [{ key: `${LOOK} › a › b`, number: 7 }], seen: [] } }, /see #7/],
