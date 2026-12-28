@@ -17,6 +17,7 @@ use tokio::time::Instant;
 use super::{
     Orchard, Reply, SPACE,
     asks::For,
+    disk_room::Taken,
     fault,
     first::StartedBy,
     lock,
@@ -109,8 +110,9 @@ impl Orchard {
             return Ok(());
         }
         self.may_go_on(&view, &one.account)?;
+        let room = self.disk_for_start(&view.summary.project).await?;
         if one.follows > 0 {
-            return self.follow_one(one, &account).await;
+            return self.follow_one(one, &account, room).await;
         }
         // Before the tool, so that it is not asked for nothing again and again.
         self.is_known_to_have(&account, &one.asks).await?;
@@ -134,7 +136,7 @@ impl Orchard {
                 &one.asks,
             )
         };
-        self.hand_to(one, &ready.base, order).await
+        self.hand_to(one, &ready.base, order, room).await
     }
 
     /// False while Orchard still cleans up after the last worker. If that takes long, it is an error with
@@ -153,7 +155,7 @@ impl Orchard {
     }
 
     /// The same for a phase that had a worker. It goes on from its save, on what the owner chose.
-    async fn follow_one(&self, one: &ToStart, account: &AccountView) -> Reply<()> {
+    async fn follow_one(&self, one: &ToStart, account: &AccountView, room: Taken) -> Reply<()> {
         self.is_known_to_have(account, &one.asks).await?;
         if let Some(why) = self.just_said_no(&one.account) {
             return Err(Refusal::new(Problem::Blocked, why));
@@ -173,7 +175,7 @@ impl Orchard {
         self.goes_on_with_its_merges(&view, position, one).await?;
         let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
-        self.hand_to(one, "", order).await
+        self.hand_to(one, "", order, room).await
     }
 
     async fn goes_on_with_its_merges(
@@ -190,7 +192,7 @@ impl Orchard {
     }
 
     /// Call this under the owner's turn. `base` is for the first worker of a task.
-    async fn hand_to(&self, one: &ToStart, base: &str, order: Order<'_>) -> Reply<()> {
+    async fn hand_to(&self, one: &ToStart, base: &str, order: Order<'_>, room: Taken) -> Reply<()> {
         let account = order.account.to_owned();
         let who = self.mark_of(&account);
         if one.again {
@@ -216,7 +218,7 @@ impl Orchard {
         if one.again {
             fault::point("tried again");
         }
-        self.launch(handed.worker, account, who);
+        self.launch_with(handed.worker, account, who, Some(room));
         Ok(())
     }
 
@@ -225,6 +227,8 @@ impl Orchard {
     async fn continue_one(&self, one: &ToContinue) -> Reply<()> {
         let account = self.usable(&one.account).await?;
         may_spend(&account)?;
+        let project = self.task_view(&one.task).await?.summary.project;
+        let room = self.disk_for_start(&project).await?;
         self.is_known_to_have(&account, &one.asks).await?;
         self.ask_before_start(&one.account).await?;
         self.can_ask(&account, &one.asks, For::Start).await?;
@@ -255,7 +259,7 @@ impl Orchard {
             Err(why) => return Err(refused(why)),
         };
         fault::point("went on");
-        self.launch(handed.worker, account.id, who);
+        self.launch_with(handed.worker, account.id, who, Some(room));
         Ok(())
     }
 

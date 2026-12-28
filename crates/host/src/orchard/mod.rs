@@ -18,6 +18,7 @@ mod bundles;
 mod checks;
 mod conversations;
 mod demo;
+mod disk_room;
 mod downloads;
 mod drafts;
 mod evidence;
@@ -150,6 +151,7 @@ pub struct Parts {
     missing: Vec<PluginFolder>,
     confirmed: Mutex<Vec<PluginAccount>>,
     rooms: rooms::Rooms,
+    disk_room: disk_room::DiskRoom,
     /// One change of the owner at a time, so what the Host compared still holds when the store
     /// makes the change. An agent of a plugin is let go in it too, so a stop comes before or after.
     owner_turn: Arc<tokio::sync::Mutex<()>>,
@@ -273,7 +275,9 @@ impl From<orchard_store::Error> for Refusal {
 impl From<orchard_runner::Error> for Refusal {
     fn from(error: orchard_runner::Error) -> Self {
         let problem = match error {
-            orchard_runner::Error::Refused(_) => Problem::Blocked,
+            orchard_runner::Error::Refused(_) | orchard_runner::Error::NoRoom(_) => {
+                Problem::Blocked
+            }
             orchard_runner::Error::Moved(_) | orchard_runner::Error::Failed(_) => Problem::Failed,
         };
         Self::new(problem, sentence(&error.to_string()))
@@ -378,6 +382,7 @@ impl Orchard {
             missing: loaded.missing,
             confirmed: Mutex::default(),
             rooms: rooms::Rooms::default(),
+            disk_room: disk_room::DiskRoom::default(),
             owner_turn: Arc::default(),
             live: runs::Live::default(),
             tokens: Tokens::default(),
@@ -571,15 +576,20 @@ impl Orchard {
         let mut swept: Option<tokio::time::Instant> = None;
         let mut giving: Option<JoinHandle<()>> = None;
         let mut looking: Option<JoinHandle<()>> = None;
+        let mut cleaned: Option<tokio::time::Instant> = None;
+        let mut cleaning: Option<JoinHandle<()>> = None;
+        let sweep = fault::limit("sweep", SWEEP);
+        let clean = fault::limit("clean up", orchard_core::room::LOOK);
         loop {
             self.stop_overdue_leads().await;
+            self.start_what_waits_for_room();
             self.throw_away_old_drafts().await;
             self.wake_snoozed().await;
             self.ask_tools(Ask::Due);
             if let Err(refusal) = self.look_outside().await {
                 eprintln!("What is outside could not be read: {}", refusal.message);
             }
-            if swept.is_none_or(|at| at.elapsed() >= SWEEP) {
+            if swept.is_none_or(|at| at.elapsed() >= sweep) {
                 swept = Some(tokio::time::Instant::now());
                 if giving.as_ref().is_none_or(JoinHandle::is_finished) {
                     let give = |orchard: Self| async move { orchard.give_all_accepted().await };
@@ -597,6 +607,13 @@ impl Orchard {
                         refusal.message
                     );
                 }
+                self.tidy_again().await;
+            }
+            if cleaned.is_none_or(|at| at.elapsed() >= clean)
+                && cleaning.as_ref().is_none_or(JoinHandle::is_finished)
+            {
+                cleaned = Some(tokio::time::Instant::now());
+                cleaning = Some(self.spawn(Self::clean_up));
             }
             tokio::select! {
                 () = tokio::time::sleep(tick) => {}

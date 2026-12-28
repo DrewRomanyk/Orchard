@@ -64,6 +64,8 @@ export class Mock {
   up = true;
   /** The phases whose workers it cannot see, as if a plugin ran them. `asks` once that is too long. */
   readonly unseen = new Map<string, { since: string; why: string; asks: boolean }>();
+  /** Why a phase that was started has not begun: the disk has no room for it. */
+  readonly noRoom = new Map<string, string>();
   /** What it knows of phases where somebody wrote to an agent. It stays with the phase, whatever becomes of its result. */
   readonly #wrote = new Map<string, T.Steered>();
   /** How far its clock is ahead, in milliseconds, for a test that lets time pass. */
@@ -570,7 +572,7 @@ export class Mock {
           const { since, why } = this.unseen.get(phase.id)!;
           add({ ...at, section: "needs_you", kind: "unseen", title: name, detail: `${why} That does not end it, and what it hands in counts. Stop it if this stays so.`, at: since });
         } else if (phase.status === "working") {
-          add({ ...at, section: "working", kind: "working", title: name, detail: `On ${this.#account(phase.run!.accountId).name}`, at: phase.run!.startedAt, ...this.#step(phase.id) });
+          add({ ...at, section: "working", kind: "working", title: name, detail: this.noRoom.get(phase.id) ?? `On ${this.#account(phase.run!.accountId).name}`, at: phase.run!.startedAt, ...this.#step(phase.id) });
         }
       }
       for (const r of task.requests.filter((r) => r.answer?.kind === "interpretation" && !this.home.lookedAt.has(r.id))) {
@@ -2801,7 +2803,8 @@ export class Mock {
   #summary({ id, projectId, title, workflow, updatedAt, stage, waits, followed: known, waitedForBy, onlyReads, initiativeId, phaseDetails, plan }: T.Task): T.TaskSummary {
     const phases = phaseDetails.map(({ id, name, status }): T.PhaseLine => {
       const unseen = status === "working" ? this.unseen.get(id) : undefined;
-      return { id, name, status, ...(unseen && { unseen: { since: unseen.since, why: unseen.why } }) };
+      const noRoom = status === "working" ? this.noRoom.get(id) : undefined;
+      return { id, name, status, ...(unseen && { unseen: { since: unseen.since, why: unseen.why } }), ...(noRoom && { noRoom }) };
     });
     const agent = phaseDetails.findLast(({ run }) => run)?.run!.accountId;
     const followed = plan.waits.length ? [...new Set(plan.waits.map(({ on }) => on))].filter((on) => !waits.some((one) => one.on === on)).sort() : known;

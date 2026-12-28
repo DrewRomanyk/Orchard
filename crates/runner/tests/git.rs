@@ -40,6 +40,178 @@ fn program(path: &Path, script: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
+/// Only then may Orchard throw its copy away. Anything else could be the last place of a commit.
+#[test]
+fn a_copy_can_go_only_if_the_owner_has_every_commit_of_it() {
+    let desk = Desk::new();
+    let is_all_in = || desk.project.is_all_in(&*desk.owner);
+    assert!(is_all_in().unwrap());
+
+    // One that the owner took back, and that git threw away since.
+    fs::write(desk.owner.join("b.txt"), "More").unwrap();
+    git(&desk.owner, &["add", "b.txt"]);
+    git(&desk.owner, &["commit", "-qm", "more"]);
+    desk.project.fetch_base(&desk.owner, "main").unwrap();
+    git(&desk.owner, &["reset", "-q", "--hard", "HEAD~1"]);
+    assert!(!is_all_in().unwrap(), "only until the next `git gc`");
+    git(&desk.owner, &["tag", "kept", "ORIG_HEAD"]);
+    assert!(is_all_in().unwrap());
+    git(&desk.owner, &["tag", "-d", "kept"]);
+    git(&desk.owner, &["reflog", "expire", "--expire=now", "--all"]);
+    git(&desk.owner, &["prune", "--expire=now"]);
+    assert!(!is_all_in().unwrap());
+
+    // Another repository at the same place, one that is gone, and one that lost its history.
+    let place = desk.root().join("elsewhere");
+    fs::rename(&desk.owner, &place).unwrap();
+    assert!(is_all_in().is_err());
+    git(&desk.root(), &["init", "-q", "-b", "main", "owner"]);
+    git(
+        &desk.owner,
+        &["commit", "-q", "--allow-empty", "-m", "another"],
+    );
+    assert!(!is_all_in().unwrap());
+}
+
+/// Git leaves out what it cannot read of the copy, and still says that all went well.
+#[test]
+fn a_copy_that_git_cannot_read_whole_stays() {
+    let damage = |file: &Path, at: usize| {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+        let mut bytes = fs::read(file).unwrap();
+        bytes[at..at + 4].copy_from_slice(b"xxxx");
+        fs::write(file, bytes).unwrap();
+    };
+    let close = |file: &Path| fs::set_permissions(file, fs::Permissions::from_mode(0o000)).unwrap();
+    for wrong in [
+        "nothing",
+        "damaged index",
+        "closed index",
+        "no index",
+        "damaged pack",
+        "closed packs",
+        "closed folder",
+        "damaged object",
+    ] {
+        let desk = Desk::new();
+        let copy = desk.root().join("private/project.git");
+        let packs = copy.join("objects/pack");
+        let files = || {
+            let entries = fs::read_dir(&packs).unwrap();
+            let files: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+            files
+        };
+        git(&copy, &["repack", "-qad"]);
+        let before = files();
+        fs::write(desk.owner.join("b.txt"), "More").unwrap();
+        git(&desk.owner, &["add", "b.txt"]);
+        git(&desk.owner, &["commit", "-qm", "more"]);
+        let lost = git(&desk.owner, &["rev-parse", "HEAD"]).trim().to_owned();
+        desk.project.fetch_base(&desk.owner, "main").unwrap();
+        // Of the two packs only this one is damaged. Git can still read the commit in the other one.
+        let new = |end: &str| {
+            let mut found = files().into_iter();
+            let is_new =
+                |file: &PathBuf| !before.contains(file) && file.extension().unwrap() == end;
+            found.find(is_new).unwrap()
+        };
+        if ["closed folder", "damaged object"].contains(&wrong) {
+            let pack = desk.root().join("away.pack");
+            fs::remove_file(new("idx")).unwrap();
+            fs::rename(new("pack"), &pack).unwrap();
+            let mut unpack = Command::new("git");
+            unpack.arg("-C").arg(&copy).args(["unpack-objects", "-q"]);
+            let input = fs::File::open(pack).unwrap();
+            assert!(unpack.stdin(input).status().unwrap().success());
+        }
+        git(&desk.owner, &["reset", "-q", "--hard", "HEAD~1"]);
+        git(&desk.owner, &["reflog", "expire", "--expire=now", "--all"]);
+        git(&desk.owner, &["prune", "--expire=now"]);
+        let folder = copy.join("objects").join(&lost[..2]);
+        match wrong {
+            "nothing" => {}
+            "damaged index" => damage(&new("idx"), 8),
+            "closed index" => close(&new("idx")),
+            "no index" => fs::remove_file(new("idx")).unwrap(),
+            "damaged pack" => damage(&new("pack"), 40),
+            "closed packs" => close(&packs),
+            "closed folder" => close(&folder),
+            _ => damage(&folder.join(&lost[2..]), 0),
+        }
+        let said = desk.project.is_all_in(&*desk.owner);
+        assert!(!matches!(said, Ok(true)), "{wrong}: {said:?}");
+        for folder in [packs, folder] {
+            _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o700));
+        }
+    }
+}
+
+/// Only a branch of a server has the commit. The next `git fetch --prune` can take that away.
+#[test]
+fn a_copy_stays_if_only_a_branch_of_a_server_has_its_commit() {
+    let desk = Desk::new();
+    git(
+        &desk.owner,
+        &["commit", "-q", "--allow-empty", "-m", "theirs"],
+    );
+    desk.project.fetch_base(&desk.owner, "main").unwrap();
+    let theirs = "refs/remotes/origin/feature";
+    git(&desk.owner, &["update-ref", theirs, "HEAD"]);
+    git(&desk.owner, &["reset", "-q", "--hard", "HEAD~1"]);
+    assert!(!desk.project.is_all_in(&*desk.owner).unwrap());
+    git(&desk.owner, &["branch", "mine", theirs]);
+    assert!(desk.project.is_all_in(&*desk.owner).unwrap());
+}
+
+/// Git names a folder that it cannot open in a line of its own, and this name has a line break.
+#[test]
+fn a_closed_folder_with_an_odd_name_is_not_lost() {
+    for name in ["odd\nname", "odd': name"] {
+        let desk = Desk::new();
+        desk.write(&format!("{name}/work.txt"), "Valuable");
+        let folder = desk.folder.join(name);
+        let mode = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        mode(0);
+        let discarded = desk.project.discard(&desk.folder, &desk.base);
+        assert!(folder.exists(), "{name:?} is gone");
+        mode(0o700);
+        refused(discarded);
+    }
+}
+
+#[test]
+fn a_copy_with_more_history_than_the_owner_has_now_stays() {
+    let desk = Desk::new();
+    git(
+        &desk.owner,
+        &["commit", "-q", "--allow-empty", "-m", "second"],
+    );
+    desk.project.fetch_base(&desk.owner, "main").unwrap();
+    assert!(desk.project.is_all_in(&*desk.owner).unwrap());
+    // As if the owner had cloned it again with only its newest commit. Even if every ID was there, its
+    // files need not be.
+    let newest = git(&desk.owner, &["rev-parse", "HEAD"]);
+    fs::write(desk.owner.join(".git/shallow"), newest).unwrap();
+    assert!(!desk.project.is_all_in(&*desk.owner).unwrap());
+}
+
+#[test]
+fn a_full_disk_is_told_from_edits_that_cannot_be_saved() {
+    let desk = Desk::new();
+    desk.write("b.txt", "New");
+    let objects = desk.root().join("private/project.git/objects");
+    let shut = |mode| fs::set_permissions(&objects, fs::Permissions::from_mode(mode)).unwrap();
+    shut(0o500);
+    let refused = desk
+        .project
+        .set_aside(&desk.folder, &desk.base, &phase(), 1);
+    shut(0o700);
+    assert!(
+        !matches!(refused, Err(Error::NoRoom(_)) | Ok(_)),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn a_save_holds_new_changed_and_removed_files() {
     let desk = Desk::with(|owner| fs::write(owner.join("old.txt"), "old").unwrap());
@@ -409,6 +581,25 @@ fn a_replaced_git_entry_changes_nothing() {
         assert_eq!(desk.files(&saved), ["100644 .gitignore", "100644 a.txt"]);
     }
     assert!(!desk.marker().exists());
+}
+
+/// The files after it are saved all the same.
+#[test]
+fn a_file_that_is_too_large_is_named_and_holds_up_no_other() {
+    let desk = Desk::new();
+    let large = fs::File::create(desk.folder.join("a-large")).unwrap();
+    large.set_len(50 * 1024 * 1024 + 1).unwrap();
+    desk.write("b.txt", "b");
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "")
+        .unwrap();
+    assert_eq!(
+        written.left_out.other,
+        [("a-large".into(), Reason::TooLarge)]
+    );
+    assert_eq!(desk.text(&written.commit, "b.txt"), "b");
+    refused(desk.project.discard(&desk.folder, &written.commit));
 }
 
 #[test]

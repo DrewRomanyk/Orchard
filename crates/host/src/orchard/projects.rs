@@ -9,7 +9,7 @@ use std::{
 
 use orchard_core::RunFor;
 use orchard_runner::{
-    Branch, Chosen, Commit, Error, Project, Repository, move_away, remove_what_moved,
+    Branch, Chosen, Commit, Error, Project, Repository, Size, move_away, remove_what_moved,
 };
 use orchard_store::{
     self as store, Deleted, Given, HowToTry, LogKind, Owed, ProjectView, UpstreamView, Worker,
@@ -21,7 +21,9 @@ use tokio::{
 };
 
 use super::{
-    Orchard, Reply, SPACE, blocking, fault, lock,
+    Orchard, Reply, SPACE, blocking,
+    disk_room::refused as no_room,
+    fault, lock,
     merges::{Attempt, Done},
     owner::{outdated, refused},
     places, runner, sentence, show,
@@ -212,11 +214,11 @@ impl Orchard {
     /// Whether something that Orchard started for it still reads or writes there. Its workers are in the
     /// store.
     pub(super) fn uses_its_folders(&self, project: &str) -> bool {
+        // Checks that wait for room use nothing, and deleting a project can make that room.
+        let checks = self.checks.is_busy(project) && self.checks_wait(project).is_none();
         let tried = |trial: &Trial| trial.state == CheckState::Running;
         let shown = |one: &Preview| one.project_id == project && one.state != PreviewState::Ended;
-        self.checks.is_busy(project)
-            || self.trials_of(project).iter().any(tried)
-            || self.all_previews().iter().any(shown)
+        checks || self.trials_of(project).iter().any(tried) || self.all_previews().iter().any(shown)
     }
 
     fn looking_at(&self, project: &str) -> Arc<RwLock<()>> {
@@ -267,6 +269,9 @@ impl Orchard {
                     forgotten = forgotten.and(self.forget_one(one).await);
                 }
                 let folders = self.places.of_project(&project, &runs);
+                for folder in &folders {
+                    self.places.only_inside(folder)?;
+                }
                 let mut open = self.copies.lock().await;
                 folders.iter().for_each(|folder| drop(open.remove(folder)));
                 drop(open);
@@ -327,6 +332,7 @@ impl Orchard {
 
     /// Orchard's copy of a repository that threads read. It is made again if it is missing.
     pub(super) async fn copy_to_read(&self, git: &str) -> Reply<Project> {
+        self.asked_to_read(git);
         self.open_copy(self.places.read_by_threads(git), None).await
     }
 
@@ -339,6 +345,16 @@ impl Orchard {
         last: Option<&str>,
     ) -> Reply<store::ReadAt> {
         fault::point("folder asked");
+        // The first time all of its history arrives, and later only what is new.
+        let _room = match self.places.read_by_threads(&folder.git).exists() {
+            true => None,
+            false => {
+                let objects = PathBuf::from(&folder.git).join("objects");
+                let size = blocking(move || Size::of(&objects)).await?;
+                let own = size.map_or(0, |size| size.bytes);
+                Some(self.take_room(own).map_err(no_room)?)
+            }
+        };
         let copy = self.copy_to_read(&folder.git).await?;
         let reading = self.reading(&folder.git);
         let _reading = reading.lock().await;
@@ -382,9 +398,10 @@ impl Orchard {
     }
 
     /// `of` is the project that the folder is a part of.
-    async fn open_copy(&self, folder: PathBuf, of: Option<&str>) -> Reply<Project> {
+    pub(super) async fn open_copy(&self, folder: PathBuf, of: Option<&str>) -> Reply<Project> {
         fault::point("copy wanted");
         let mut copies = self.copies.lock().await;
+        fault::point("copies held");
         if let Some(copy) = copies.get(&folder).filter(|_| folder.join("HEAD").exists()) {
             return Ok(copy.clone());
         }
@@ -410,6 +427,10 @@ impl Orchard {
     ) -> Reply<()> {
         let trial = format!("trial-{}", crate::secret::random::<8>());
         let folder = self.places.project(&trial);
+        // Its history arrives as a whole, and is as large here as there.
+        let objects = git.join("objects");
+        let size = blocking(move || Size::of(&objects)).await?;
+        let _room = (self.take_room(size.map_or(0, |size| size.bytes))).map_err(no_room)?;
         runner(move || {
             let tried = Project::open(&folder)
                 .and_then(|trial| trial.fetch_base(connected(&repo, &git)?, &base));

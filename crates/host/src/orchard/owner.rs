@@ -394,6 +394,8 @@ impl Orchard {
             last_signs: self.live.last_signs(),
             products: self.products(),
             unseen: self.live.out_of_sight(),
+            no_room: self.live.waiting(),
+            checks_wait: project.and_then(|project| self.checks_wait(&project.id)),
             stuck,
             news_waits: (waits.into_iter())
                 .map(|wait| (wait.phase.clone(), wait))
@@ -413,9 +415,11 @@ impl Orchard {
     }
 
     fn summaries(&self, tasks: &[store::TaskLine]) -> Vec<TaskSummary> {
-        let unseen = self.live.out_of_sight();
+        let (unseen, no_room) = (self.live.out_of_sight(), self.live.waiting());
         let tasks = tasks.iter().map(show::summary);
-        tasks.map(|task| show::with_sight(task, &unseen)).collect()
+        tasks
+            .map(|task| show::with_sight(task, &unseen, &no_room))
+            .collect()
     }
 
     async fn at_work_on(&self, yes: store::Yes<'_>) -> Reply<Vec<RunsNow>> {

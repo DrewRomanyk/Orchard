@@ -181,7 +181,7 @@ impl GoBack {
                 for name in OF_RUNS {
                     move_away(&root, &newer, name)?;
                 }
-                for name in ["runs", "conversations"]
+                for name in ["runs", "waits", "conversations"]
                     .iter()
                     .chain(&WITH_IT)
                     .chain(&OF_DATABASE)

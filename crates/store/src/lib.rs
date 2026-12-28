@@ -122,8 +122,8 @@ pub use talk::{
 };
 pub use tasks::{Approve, Began, NewPhase, NewTask, Published};
 pub use threads::{
-    Away, Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, HandedTo,
-    NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
+    Away, Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, FolderUsed,
+    HandedTo, NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
 };
 pub use tries::{TriesView, TryView};
 pub use waits::{Impossible, NewWait, Plan, Planned};

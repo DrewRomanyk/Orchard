@@ -42,6 +42,14 @@ test("a worker that Orchard cannot see is still at work, and needs the owner onl
   assert.deepEqual(unseenIn(lost, "approve_design", [item("approve_design")]).unseen, []);
 });
 
+test("a worker that waits for room on the disk is at work, and the list says what for", () => {
+  const seen = task("done", "working");
+  const waits = { ...seen, phases: seen.phases.map((phase) => (phase.status === "working" ? { ...phase, noRoom: "The disk has 3.1 GB free." } : phase)) };
+  assert.equal(state(waits, item("working", "working")), "working");
+  assert.equal(inWords(waits, "working", []), "Phase 1: waits for room on the disk");
+  assert.equal(inWords(seen, "working", []), "Phase 1: working");
+});
+
 test("a task stands under its initiative, and under its project if that is complete and the task still needs the owner", () => {
   const one = { id: "i", projectId: "p" } as InitiativeSummary, over = { ...one, confirmedAt: "2026-12-22T10:00:00Z" };
   const its = { ...task("done"), initiativeId: "i" };

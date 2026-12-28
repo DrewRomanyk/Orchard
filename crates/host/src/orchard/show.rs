@@ -60,6 +60,10 @@ pub struct Around {
     pub products: BTreeMap<String, String>,
     /// The runs of now whose agents Orchard cannot see.
     pub unseen: BTreeMap<(String, i64), OutOfSight>,
+    /// Why a worker waits for room on the disk, by its phase.
+    pub no_room: BTreeMap<String, String>,
+    /// The same for the checks of the project.
+    pub checks_wait: Option<String>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     pub stuck: BTreeMap<String, (String, String)>,
     /// The wait of the last run of a phase for something outside, by phase.
@@ -212,6 +216,7 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
         name: phase.name.clone(),
         status: status(phase.status),
         unseen: None,
+        no_room: None,
     });
     TaskSummary {
         id: task.id.clone(),
@@ -242,10 +247,30 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
     }
 }
 
-/// Names what Orchard cannot see now. A phase whose worker handed its result in misses nothing.
+/// Only a check that counts and does not run now. The commit is the one of the newest save.
+fn waits_for_room<'a>(
+    check: &store::CheckView,
+    commit: &str,
+    around: &'a Around,
+) -> Option<&'a String> {
+    let is_open = matches!(
+        check.state,
+        store::CheckState::Waiting | store::CheckState::Running
+    );
+    let running = around.running.as_ref();
+    let runs = running.is_some_and(|now| now.is(commit, &check.name, check.attempt));
+    around
+        .checks_wait
+        .as_ref()
+        .filter(|_| is_open && check.counts && !runs)
+}
+
+/// Names what Orchard cannot see now, and what waits for room. A phase whose worker handed its result
+/// in misses nothing.
 pub fn with_sight(
     mut task: TaskSummary,
     unseen: &BTreeMap<(String, i64), OutOfSight>,
+    no_room: &BTreeMap<String, String>,
 ) -> TaskSummary {
     let working = task.phases.iter_mut();
     for phase in working.filter(|phase| phase.status == PhaseStatus::Working) {
@@ -253,6 +278,7 @@ pub fn with_sight(
             since: moment(one.since),
             why: one.why.clone(),
         });
+        phase.no_room = no_room.get(&phase.id).cloned();
     }
     task
 }
@@ -563,7 +589,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
     });
     let snapshot = brief::snapshot(view);
     Task {
-        summary: with_sight(summary(&design.line()), &around.unseen),
+        summary: with_sight(summary(&design.line()), &around.unseen, &around.no_room),
         outcome: view.outcome.clone(),
         design: Design {
             // A task has one design, so they share an ID.
@@ -912,15 +938,19 @@ fn phase(
             .checks
             .iter()
             .zip(commit.into_iter().cycle())
-            .map(|(check, commit)| Check {
+            .map(|(check, commit)| (check, commit, waits_for_room(check, commit, around)))
+            .map(|(check, commit, no_room)| Check {
                 name: check.name.clone(),
-                state: check_state(check.state),
+                state: match no_room {
+                    Some(_) => CheckState::Waiting,
+                    None => check_state(check.state),
+                },
                 commit: commit.clone(),
                 attempt: check.attempt,
                 started_at: (around.running.as_ref())
                     .filter(|now| check.counts && now.is(commit, &check.name, check.attempt))
                     .map(|now| now.since.clone()),
-                output: some(&check.output),
+                output: no_room.cloned().or_else(|| some(&check.output)),
             })
             .collect(),
         evidence: full
@@ -2607,6 +2637,9 @@ fn phase_item(
                 section: Section::Working,
                 kind: InboxKind::Working,
                 detail: match within(&phase.tries) {
+                    _ if around.no_room.contains_key(&phase.id) => {
+                        around.no_room[&phase.id].clone()
+                    }
                     Some(one) => {
                         format!("Try {} of {}: {}", one.n, one.of, capital(&one.no.words()))
                     }
