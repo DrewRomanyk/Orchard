@@ -1,8 +1,9 @@
 import { useId } from "react";
 import type { Read } from "../api/host.ts";
-import type { ChangeWords, Fate, Run } from "../api/types.ts";
+import type { ChangeNote, ChangeWords, Fate, Run } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Textarea } from "../components/textarea.tsx";
+import { type Approved, designChanged } from "../screens/facts.ts";
 import { Act } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft } from "../ui/use.ts";
@@ -27,14 +28,17 @@ export function Became({ fate, written, run, atWork, over = false }: { fate: Fat
 export const OUTDATED = "Said before the current approval, or before earlier work was reopened. Where it differs, the approved design counts.";
 
 /** Where a change of the owner's words goes, and what the Host answers with. */
-export interface Rewords { path: string; shows?: Read<unknown> | undefined; over?: boolean; /** The Host takes no longer words there. */ longest?: number }
+export interface Rewords { path: string; shows?: Read<unknown> | undefined; over?: boolean; /** The words count under the one that the owner saw. */ design?: Approved | undefined; /** The Host takes no longer words there. */ longest?: number }
 
 /** `first` is the ID that the message had before it got other words, if those gave it another one. */
 interface Mine { message: string; first?: string | undefined; text: string; fate: Fate; to: Rewords }
 
 /** What the owner is writing in place of one message, by the first ID of that. There is one at a time for each address, so it is found again whatever becomes of the message. */
-interface Draft { message: string; was: string; text: string }
+interface Draft { message: string; was: string; text: string; design?: Approved | undefined }
 const useRewording = ({ path }: Rewords) => useDraft<Draft>(`change ${path}`);
+
+/** A note to a phase counts under the approval on screen, and other messages have none. */
+const under = (design: Approved | undefined) => design && { publication: design.number };
 
 /** Another wording, or none, for as long as no agent got it. */
 export function Reword(mine: Mine) {
@@ -45,7 +49,7 @@ export function Reword(mine: Mine) {
   return (fate.mayChange || fate.mayTakeBack) && (
     <div className="flex flex-wrap justify-end gap-1.5">
       {/* What the owner began to write elsewhere is not thrown away for this. */}
-      {fate.mayChange && !draft && <Button variant="outline" size="sm" onClick={() => { set({ message: first, was: text, text }); focusOn(id); }}>Change</Button>}
+      {fate.mayChange && !draft && <Button variant="outline" size="sm" onClick={() => { set({ message: first, was: text, text, design: to.design }); focusOn(id); }}>Change</Button>}
       {fate.mayTakeBack && <TakeBack {...mine} />}
     </div>
   );
@@ -64,22 +68,22 @@ export function LateWording({ to, here, handled = [] }: { to: Rewords; here: str
   return draft && !here.includes(draft.message) && <Editor id={id} message={draft.message} draft={draft} set={set} text={draft.was} to={to} late={hasThem ? HAS_THEM : AWAY} />;
 }
 
-function TakeBack({ message, text, to: { path, shows } }: Mine) {
+function TakeBack({ message, text, to: { path, shows, design } }: Mine) {
   const change = useChange();
   // The words stand right above it. Those that the owner just gave them come a moment later and must not stop it.
-  const shown = useShown({ text }, { text: () => undefined });
+  const shown = useShown({ text, design }, { text: () => undefined, design: () => undefined });
   return (
     <Act size="sm" change={change} shown={shown} onAct={(was) =>
-      void change.send<unknown, ChangeWords>(path, { message, was: was.text }, { say: "You took your message back", ...(shows && { shows }) })}>Take back</Act>
+      void change.send<unknown, ChangeWords | ChangeNote>(path, { message, was: was.text, ...under(was.design) }, { say: "You took your message back", ...(shows && { shows }) })}>Take back</Act>
   );
 }
 
 /** `late` is why these words cannot take the place of the others any more. They stay until the owner lets go of them. */
-function Editor({ id, message, draft, set, text, to: { path, shows, longest = Infinity }, late }: { id: string; message: string; draft: Draft; set: (draft: Draft | undefined) => void; text: string; to: Rewords; late: string | false }) {
+function Editor({ id, message, draft, set, text, to: { path, shows, design, longest = Infinity }, late }: { id: string; message: string; draft: Draft; set: (draft: Draft | undefined) => void; text: string; to: Rewords; late: string | false }) {
   const change = useChange();
-  const shown = useShown({ text }, { text: "your message" }, { text: draft.was });
+  const shown = useShown({ text, design }, { text: "your message", design: designChanged }, { text: draft.was, design: draft.design });
   // Nothing can be sent then, so there is nothing to read first either.
-  const tooLate = useShown({ text }, { text: () => undefined });
+  const tooLate = useShown({ text, design }, { text: () => undefined, design: () => undefined });
   const says = draft.text.trim();
   const off = late || (!says ? "Write something, or take the message back." : says === text ? "These are the same words." : tooLong("The message", says, longest));
   return (
@@ -88,7 +92,7 @@ function Editor({ id, message, draft, set, text, to: { path, shows, longest = In
       <div className="flex flex-wrap items-start justify-end gap-1.5">
         <Button variant="outline" size="sm" focusableWhenDisabled disabled={change.busy} onClick={() => set(undefined)}>{late ? "Throw these away" : "Leave it as it was"}</Button>
         <Act size="sm" look="go" change={change} shown={late ? tooLate : shown} off={off} onAct={(was) =>
-          void change.send<unknown, ChangeWords>(path, { message, was: was.text, text: says }, { say: "Your message has its new words", sent: `change ${path}`, ...(shows && { shows }) })}>Change it</Act>
+          void change.send<unknown, ChangeWords | ChangeNote>(path, { message, was: was.text, text: says, ...under(was.design) }, { say: "Your message has its new words", sent: `change ${path}`, ...(shows && { shows }) })}>Change it</Act>
       </div>
     </div>
   );

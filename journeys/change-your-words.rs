@@ -7,8 +7,8 @@ mod desk;
 
 use desk::*;
 use orchard_store::{
-    Aim, Change, Decide, Ending, Fate, FateState, Finds, Handed, LeadStatus, MessageView, Order,
-    OwnWords, Progress, Receiver, Refusal, Saving, Store, TalkShown, TalkView, Tapped, UpTo,
+    Aim, Approve, Change, Decide, Ending, Fate, FateState, Finds, Handed, LeadStatus, MessageView,
+    Order, OwnWords, Progress, Receiver, Refusal, Saving, Store, TalkShown, TalkView, Tapped, UpTo,
     Verdict, Word, Worker,
 };
 use sqlx::Result;
@@ -456,8 +456,22 @@ impl OnTask {
     }
 
     async fn change(&self, id: i64, was: &str, says: Option<&str>) -> Result<Tapped<()>> {
+        self.change_under(1, id, was, says).await
+    }
+
+    /// From a page that shows this approval.
+    async fn change_under(
+        &self,
+        publication: i64,
+        id: i64,
+        was: &str,
+        says: Option<&str>,
+    ) -> Result<Tapped<()>> {
         let change = Change {
-            of: OwnWords::Phase(&self.phase),
+            of: OwnWords::Note {
+                phase: &self.phase,
+                publication,
+            },
             message: id,
             was,
             says,
@@ -610,6 +624,74 @@ async fn the_reason_of_a_decision_stays() -> Result<()> {
     Ok(())
 }
 
+/// The owner approved again since the note was written. Its new words are from now, so they count, and
+/// whoever takes over hears of them. Those of a page that shows the earlier approval change nothing.
+#[tokio::test]
+async fn other_words_for_a_note_count_under_the_approval_of_now() -> Result<()> {
+    let on = OnTask::begin().await?;
+    let store = &on.desk.store;
+    let steps = on.desk.phases(&on.task).await?;
+    sqlx::query("UPDATE phases SET part_of='Build', shares_agent=1 WHERE id IN (?,?)")
+        .bind(&steps[0].0)
+        .bind(&steps[1].0)
+        .execute(&on.desk.raw)
+        .await?;
+    on.note("Twice", 0, false).await?;
+    let id = on.note("Louder", 0, false).await?;
+    let gone = on.note("Never mind", 0, false).await?;
+    let again = Approve {
+        revision: 1,
+        newest: 1,
+        publication: 1,
+        plan: on.desk.plan(&on.task).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts: None,
+    };
+    done(store.approve(tap(), &on.task, again).await?);
+    let refused = on.change(id, "Louder", Some("Softer")).await?;
+    assert_eq!(refused, Refusal::Outdated.into());
+    done(on.change_under(2, id, "Louder", Some("Softer")).await?);
+    done(on.change_under(2, gone, "Never mind", None).await?);
+    let starts = async |at: usize| -> Result<Handed> {
+        let view = store.task("home", &on.task).await?.unwrap();
+        let waits: Vec<_> = view.phases[at].waiting.iter().map(|one| one.id).collect();
+        let order = Order {
+            publication: 2,
+            pause: on.desk.sees(&on.task).await?,
+            plan: on.desk.plan(&on.task).await?.version,
+            ..order()
+        };
+        let started = store.start(tap(), &steps[at].0, "base", &[], &waits, order);
+        Ok(done(started.await?))
+    };
+    let begun = starts(0).await?;
+    assert_eq!(on.gets(&begun.worker).await?, ["Twice", "Softer"]);
+    let result = on.desk.propose(&begun).await?;
+    let decide = Decide {
+        result: &result,
+        commit: "base",
+        publication: 2,
+        checks: &[],
+        verdict: Verdict::Accept {
+            despite_checks: false,
+        },
+        note: "",
+    };
+    done(store.decide(tap(), decide).await?);
+    let next = starts(1).await?.worker;
+    let told = store.told_before(&next).await?;
+    let told: Vec<_> = told.iter().map(|(_, one)| &*one.text).collect();
+    assert_eq!(
+        told,
+        ["Softer"],
+        "what was said before the approval is over"
+    );
+    Ok(())
+}
+
 /// One agent does both steps in one conversation. Still each message is for one of them, and what the first one
 /// got without a word about it is there for whoever takes its place.
 #[tokio::test]
@@ -705,7 +787,10 @@ async fn an_agent_and_the_owner_never_have_different_words() -> Result<()> {
             thread.reads(&thread.agent)
         );
         let of_note = Change {
-            of: OwnWords::Phase(&on.phase),
+            of: OwnWords::Note {
+                phase: &on.phase,
+                publication: 1,
+            },
             message: id,
             was: &old,
             says,

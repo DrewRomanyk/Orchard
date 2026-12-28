@@ -67,7 +67,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/continue` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |
 | `POST /api/phases/:id/stop` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
-| `POST /api/phases/:id/notes/change` | `message` `was` | `text` |
+| `POST /api/phases/:id/notes/change` | `message` `was` `publication` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `continues` `sends` | `decision` `despiteChecks` `note` |
 | `POST /api/phases/:id/result/take` | `resultId` | |
 | `POST /api/phases/:id/preview` | `resultId` `commit` `howToTry` `newest` | |

@@ -93,7 +93,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/phases/:id/continue Continue → Task
  * POST   /api/phases/:id/stop    {generation} → Task
  * POST   /api/phases/:id/notes   Note → Task
- * POST   /api/phases/:id/notes/change ChangeWords → Task   Another wording for the owner's note, or none, until an agent got it. Starts nothing, like the next two
+ * POST   /api/phases/:id/notes/change ChangeNote → Task   Another wording for the owner's note, or none, until an agent got it. Starts nothing, like the next two
  * POST   /api/phases/:id/result  ResultDecision → Task
  * POST   /api/phases/:id/result/take {resultId} → Task  The owner decides that result, which is with the Lead
  * POST   /api/phases/:id/reopen  Reopen → Task

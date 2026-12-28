@@ -1131,9 +1131,10 @@ export class Mock {
     if (kind === "threads") return this.threads.shown(!id ? repeat ?? this.#startThread(body) : repeat ? id : this.#changeThread(this.thread(id), part, body));
     if (kind === "phases" && part === "notes" && more === "change") {
       const [phase, task] = this.phase(id);
-      if (!repeat) this.#reword(phase.waiting.find((one) => one.id === (body as T.ChangeWords).message), body, [task.id], [task.projectId]);
+      const { message, text, publication } = body as T.ChangeNote;
+      if (!repeat && publication !== task.design.publication?.number) throw new Refused("outdated", "This has changed since the page showed it.");
+      if (!repeat) this.#reword(phase.waiting.find((one) => one.id === message), body, [task.id], [task.projectId]);
       // Another wording is another note, or a tap that starts a worker could rest on the old one.
-      const { message, text } = body as T.ChangeWords;
       phase.waiting = phase.waiting.filter(({ fate }) => fate?.state !== "taken_back");
       if (!repeat && text !== undefined) phase.waiting = phase.waiting.map((one) => (one.id === message ? { ...one, id: randomUUID(), first: one.first ?? one.id } : one));
       return this.#full(task);

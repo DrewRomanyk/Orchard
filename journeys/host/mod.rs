@@ -358,7 +358,7 @@ impl OwnerDesk for Desk {
         tap ask_first(AskFirst) -> Task = samples::full_task();
         tap stop(Stop) -> Task = samples::full_task();
         tap add_note(Note) -> Task = samples::full_task();
-        tap change_note(ChangeWords) -> Task = samples::full_task();
+        tap change_note(ChangeNote) -> Task = samples::full_task();
         tap decide_result(ResultDecision) -> Task = samples::full_task();
         tap reopen(Reopen) -> Task = samples::full_task();
         tap add_branch(AddBranch) -> Task = samples::full_task();

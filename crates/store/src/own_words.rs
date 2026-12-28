@@ -9,7 +9,7 @@ use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     talk::Talk,
-    values::json,
+    values::{PhaseFacts, json},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,8 +59,11 @@ pub enum OwnWords<'a> {
     /// To the Lead of this project.
     Lead(&'a str),
     Thread(&'a str),
-    /// To whoever works on this phase of a task.
-    Phase(&'a str),
+    /// To whoever works on this phase of a task, under the approval on screen.
+    Note {
+        phase: &'a str,
+        publication: i64,
+    },
 }
 
 /// Another wording for a message, or none at all.
@@ -91,9 +94,13 @@ impl Store {
         let (kind, id, touches) = match of {
             OwnWords::Lead(id) => ("lead", id, Touches::Project(id)),
             OwnWords::Thread(id) => ("thread", id, Touches::NoWork),
-            OwnWords::Phase(id) => ("phase", id, Touches::Phase(id)),
+            OwnWords::Note { phase, .. } => ("phase", phase, Touches::Phase(phase)),
         };
-        let what = json(&("change-words", kind, id, message, was, says));
+        let approval = match of {
+            OwnWords::Note { publication, .. } => Some(publication),
+            _ => None,
+        };
+        let what = json(&("change-words", kind, id, message, was, says, approval));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, touches).await? {
             return Ok(earlier.into());
@@ -101,7 +108,7 @@ impl Store {
         let found = match of {
             OwnWords::Lead(_) => in_talk(&mut tx, tap.space, Talk::Lead, id, message).await?,
             OwnWords::Thread(_) => in_talk(&mut tx, tap.space, Talk::Thread, id, message).await?,
-            OwnWords::Phase(_) => in_phase(&mut tx, tap.space, id, message).await?,
+            OwnWords::Note { .. } => in_phase(&mut tx, tap.space, id, message).await?,
         };
         let Some((now, fate)) = found else {
             return Ok(Refusal::Missing.into());
@@ -124,9 +131,13 @@ impl Store {
             _ => {}
         }
         match (of, says) {
-            (OwnWords::Phase(phase), says) => {
+            (OwnWords::Note { phase, publication }, says) => {
+                let facts = PhaseFacts::read(&mut tx, tap.space, phase).await?;
+                if facts.is_none_or(|facts| facts.publication != publication) {
+                    return Ok(Refusal::Outdated.into());
+                }
                 if let Some(says) = says {
-                    note_again(&mut tx, tap, phase, message, says).await?;
+                    note_again(&mut tx, tap, phase, message, (says, publication)).await?;
                 }
                 sqlx::query("UPDATE deliveries SET state='withdrawn' WHERE space=? AND id=?")
                     .bind(tap.space)
@@ -140,7 +151,7 @@ impl Store {
         let project: Option<String> = match of {
             OwnWords::Lead(id) => Some(id.into()),
             OwnWords::Thread(_) => None,
-            OwnWords::Phase(id) => {
+            OwnWords::Note { .. } => {
                 sqlx::query_scalar("SELECT project FROM phases WHERE space=? AND id=?")
                     .bind(tap.space)
                     .bind(id)
@@ -257,19 +268,20 @@ async fn in_phase(
 
 /// Another wording is another note at the same place, so an agent still reads them in their order. A tap
 /// that starts a worker names the notes that were on screen, so one from a page with the old words is
-/// refused.
+/// refused. The owner says these words under the approval of now, whenever they wrote the earlier ones.
 async fn note_again(
     tx: &mut SqliteConnection,
     tap: Tap<'_>,
     phase: &str,
     delivery: i64,
-    says: &str,
+    (says, publication): (&str, i64),
 ) -> Result<()> {
     let seq: i64 = sqlx::query_scalar(
         "INSERT INTO events(space,artifact,kind,revision,key,value,required,author,at)
-        SELECT e.space, e.artifact, e.kind, e.revision, e.key, ?, e.required, ?, e.at
+        SELECT e.space, e.artifact, e.kind, ?, e.key, ?, e.required, ?, e.at
         FROM deliveries d JOIN events e USING(space,seq) WHERE d.space=? AND d.id=? RETURNING seq",
     )
+    .bind(publication)
     .bind(says)
     .bind(tap.owner)
     .bind(tap.space)

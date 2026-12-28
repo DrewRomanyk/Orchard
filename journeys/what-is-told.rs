@@ -2902,8 +2902,10 @@ finish
     let task = orchard.tap(&path, &body);
     let waits = phase(&task, BUILD)["waiting"].as_array().unwrap();
     let noted = waits.iter().find(|one| one["text"] == "And softer.");
-    let change =
-        json!({ "message": noted.unwrap()["id"], "was": "And softer.", "text": "Softer." });
+    let change = json!({
+        "message": noted.unwrap()["id"], "was": "And softer.", "text": "Softer.",
+        "publication": task["design"]["publication"]["number"],
+    });
     let route = "POST /api/phases/:id/notes/change";
     let task = taps.tap(route, &format!("{path}/change"), &change);
     let (path, mut body) = resume(&task, BUILD);

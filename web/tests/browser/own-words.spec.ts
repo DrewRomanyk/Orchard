@@ -243,3 +243,25 @@ test("a note to a task can be as long after a change as it could before", async 
   await page.getByRole("textbox", { name: "Your message" }).fill(long);
   await expect(page.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription(/At most 4000 are possible/);
 });
+
+for (const elsewhere of [false, true]) test(`other words for a note count under the approval that the owner saw${elsewhere ? ", also if it is from while they were elsewhere" : ""}`, async ({ page, orchard }) => {
+  const [phase, task] = orchard.mock.phase("t-pays-review");
+  phase.waiting = [{ id: "m7", kind: "note", text: "Louder", at: new Date().toISOString(), fate: { state: "waits", mayChange: true, mayTakeBack: true } }];
+  await orchard.open("tasks/t-pays");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("textbox", { name: "Your message" }).fill("Softer");
+  if (elsewhere) {
+    await page.goto(`${orchard.url}#/threads/h1`);
+    await expect(page.locator("h1")).toHaveText(/^Should a finished task/);
+  }
+  const number = task.design.publication!.number + 1;
+  task.design.publication = { ...task.design.publication!, number };
+  orchard.mock.changed([task.id]);
+  if (elsewhere) await page.goto(`${orchard.url}#/tasks/t-pays`);
+  await expect(page.getByRole("group", { name: "What changed" })).toContainText("the design, approved again at");
+  await expect(page.getByRole("button", { name: "Change it" })).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await page.getByRole("button", { name: "Change it" }).click();
+  await expect(page.getByRole("textbox", { name: "Your message" })).toHaveCount(0);
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ was: "Louder", text: "Softer", publication: number });
+});

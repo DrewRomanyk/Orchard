@@ -234,7 +234,7 @@ desk! {
         resume(owner: &str, phase: &str, resume: Continue) -> Task;
         stop(owner: &str, phase: &str, stop: Stop) -> Task;
         add_note(owner: &str, phase: &str, note: Note) -> Task;
-        change_note(owner: &str, phase: &str, change: ChangeWords) -> Task;
+        change_note(owner: &str, phase: &str, change: ChangeNote) -> Task;
         decide_result(owner: &str, phase: &str, decision: ResultDecision) -> Task;
         reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
         take_result(owner: &str, phase: &str, take: TakeResult) -> Task;

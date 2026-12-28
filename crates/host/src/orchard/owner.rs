@@ -2199,10 +2199,23 @@ impl OwnerDesk for Orchard {
         self.full_task(&task).await
     }
 
-    async fn change_note(&self, owner: &str, phase: &str, change: ChangeWords) -> Reply<Task> {
+    async fn change_note(&self, owner: &str, phase: &str, change: ChangeNote) -> Reply<Task> {
         let task = self.task_of(phase).await?;
-        self.change_words(owner, OwnWords::Phase(phase), &change)
-            .await?;
+        let ChangeNote {
+            request_id,
+            message,
+            was,
+            text,
+            publication,
+        } = change;
+        let of = OwnWords::Note { phase, publication };
+        let change = ChangeWords {
+            request_id,
+            message,
+            was,
+            text,
+        };
+        self.change_words(owner, of, &change).await?;
         self.full_task(&task).await
     }
 

@@ -1046,7 +1046,7 @@ sent! {
 
     struct Fate {
         state: FateState,
-        /// `ChangeWords` can give them another wording. Nobody got them yet, and they are not the reason
+        /// `ChangeWords` or `ChangeNote` can give them another wording. Nobody got them yet, and they are not the reason
         /// of a decision.
         may_change: bool,
         /// The same call can take them back. Not the first ones of a thread.
@@ -3225,12 +3225,21 @@ received! {
     /// the moment on that an agent got it.
     struct ChangeWords {
         request_id: RequestId,
-        /// `Message.id`, or `n` of a message to a Lead or in a thread, as text.
+        /// `n` of a message to a Lead or in a thread, as text.
         message: String,
         /// Its text on screen.
         was: String,
         /// Left out, it is taken back.
         text: Option<String>,
+    }
+
+    /// The same for a note to a phase. The new words count under the approval on screen.
+    struct ChangeNote {
+        request_id: RequestId,
+        message: Id,
+        was: String,
+        text: Option<String>,
+        publication: i64,
     }
 
     struct ResultDecision {

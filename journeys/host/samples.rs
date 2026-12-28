@@ -1919,7 +1919,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "ChangeWords",
-            json!({"requestId": "1", "message": "m1", "was": "n", "text": "m"}),
+            json!({"requestId": "1", "message": "1", "was": "n", "text": "m"}),
+        ),
+        (
+            "ChangeNote",
+            json!({"requestId": "1", "message": "m1", "was": "n", "text": "m", "publication": 1}),
         ),
         (
             "AddBranch",

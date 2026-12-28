@@ -1350,7 +1350,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let said = store.note(tap(), &of_undecided, "Softer", 1, none).await?;
     check("note", said == Tapped::Refused(NO)).await?;
     let change = Change {
-        of: OwnWords::Phase(&of_undecided),
+        of: OwnWords::Note {
+            phase: &of_undecided,
+            publication: 1,
+        },
         message: 1,
         was: "Loud",
         says: None,

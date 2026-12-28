@@ -915,6 +915,15 @@ export type ChangeLink = {
   byItself?: Array<ActsThen>,
 };
 
+/** The same for a note to a phase. The new words count under the approval on screen. */
+export type ChangeNote = {
+  requestId: string,
+  message: string,
+  was: string,
+  text?: string,
+  publication: number,
+};
+
 export type ChangeProject = {
   requestId: string,
   name: string,
@@ -931,7 +940,7 @@ export type ChangeProject = {
  */
 export type ChangeWords = {
   requestId: string,
-  /** `Message.id`, or `n` of a message to a Lead or in a thread, as text. */
+  /** `n` of a message to a Lead or in a thread, as text. */
   message: string,
   /** Its text on screen. */
   was: string,
@@ -1388,7 +1397,7 @@ export type FailedCheck = {
 export type Fate = {
   state: FateState,
   /**
-   * `ChangeWords` can give them another wording. Nobody got them yet, and they are not the reason
+   * `ChangeWords` or `ChangeNote` can give them another wording. Nobody got them yet, and they are not the reason
    * of a decision.
    */
   mayChange: boolean,

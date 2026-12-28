@@ -912,6 +912,7 @@ fn the_host_reads_what_the_client_sends() {
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "WriteToLead" => reads::<WriteToLead>(name, &body, required),
             "ChangeWords" => reads::<ChangeWords>(name, &body, required),
+            "ChangeNote" => reads::<ChangeNote>(name, &body, required),
             "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
             "UsualAgent" => reads::<UsualAgent>(name, &body, required),
             "LineStart" => reads::<LineStart>(name, &body, required),

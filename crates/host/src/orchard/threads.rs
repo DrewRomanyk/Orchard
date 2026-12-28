@@ -200,12 +200,12 @@ impl Orchard {
     ) -> Reply<()> {
         if let Some(text) = &change.text {
             needs_words("The message", text)?;
-            if !matches!(of, OwnWords::Phase(_)) {
+            if !matches!(of, OwnWords::Note { .. }) {
                 fits("The message", text.trim(), LONGEST_MESSAGE)?;
             }
         }
         let named = match of {
-            OwnWords::Phase(_) => change.message.strip_prefix('m'),
+            OwnWords::Note { .. } => change.message.strip_prefix('m'),
             _ => Some(&*change.message),
         };
         let Some(message) = named.and_then(|named| named.parse().ok()) else {
