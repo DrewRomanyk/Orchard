@@ -2445,7 +2445,7 @@ CREATE TABLE IF NOT EXISTS after_limits (
     phase TEXT NOT NULL,
     generation INTEGER NOT NULL,
     choice INTEGER NOT NULL,
-    -- A time of the one clock.
+    -- The last time of the one clock before it ended.
     at INTEGER NOT NULL,
     -- The version of the task's plan then.
     plan INTEGER NOT NULL,

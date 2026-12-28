@@ -24,7 +24,7 @@ export function AtLimit({ account, accounts }: { account: Account; accounts: Acc
   const id = `at-limit-${account.id}`;
   if (!now) return null;
   if (now.locked !== undefined) {
-    return <Setting id={id} name={NAME} says={<>{ASKS}. <Inert text={now.locked} /></>} />;
+    return <Setting id={id} name={NAME} says={<Inert text={now.locked} />} />;
   }
   return (
     <Fold id={id} name={NAME} called={`what follows when the limit of ${account.name} is reached`} says={<InShort now={now} account={account} accounts={accounts} />}>
@@ -101,13 +101,14 @@ function Choosing({ now, account, accounts }: { now: LimitChoice; account: Accou
           {taps ? <>Orchard starts nothing there by itself. It asks you to go on with <AgentWords account={next} of={nextAs(known?.asks)} />.</>
             : <>With this you let Orchard start the next run without asking you, {step === "reset" ? <>after the reset, with the same model<Paid account={account} /></> : <>at once, with <AgentWords account={next} of={nextAs(known?.asks)} /></>}.</>}
           {" "}It counts for runs on tasks that reach the limit from now on.
-          {step !== "reset" && " Orchard still asks you if it cannot tell when the limit resets, or if the next agent reaches a limit too."}
+          {step !== "reset" && (taps ? " If Orchard cannot tell when the limit resets, or if the next agent reaches a limit too, it asks you without proposing this backup."
+            : " Orchard still asks you if it cannot tell when the limit resets, or if the next agent reaches a limit too.")}
           {" "}It ends if you change {next === account ? "the account" : "one of the accounts"} or turn off {taps ? <>the automatic starts of <Inert text={account.name} /></> : <>{next === account ? "its" : "their"} automatic starts</>}
           {step !== "reset" && (both.every(isSilent) ? ", or if the model is not listed any more" : ", if the model is not listed any more")}
           {!both.every(isSilent) && ", or if somebody else signs in"}.
           {both.map((one) => (isSilent(one)
             ? <span key={one.id} className="block"><Inert text={one.name} /> does not say who is signed in, so Orchard cannot notice somebody else there.</span>
-            : one.runsAs !== undefined && <span key={one.id} className="block">Orchard asks <Inert text={one.name} /> who is signed in when you tap, and again right before each start.</span>
+            : one.runsAs !== undefined && <span key={one.id} className="block">Orchard asks <Inert text={one.name} /> who is signed in when you tap{taps ? " here" : ", and again right before each start"}.</span>
           ))}
         </p>
       )}
@@ -143,7 +144,7 @@ export function GoesOnAfter({ held, ...of }: { phase: Phase; task: Task; account
   const after = of.phase.afterLimit!;
   const who = <NextAfterLimit {...of} />;
   const at = after.at !== undefined && <When at={after.at} />;
-  if (held) return <>Goes on with {who}, once you resume it{at && <>, and not before {at}</>}</>;
+  if (held) return <>Goes on with {who}, once you resume this task{at && <>, and not before {at}</>}</>;
   return <>Goes on {at ? <>at {at}</> : "in a moment"} with {who}</>;
 }
 

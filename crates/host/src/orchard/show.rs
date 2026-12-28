@@ -931,6 +931,7 @@ fn phase(
         after_limit: (line.after_limit.as_ref())
             .map(|one| limits::after(one, around.stuck(&line.id))),
         asks_at: waits_to_ask(&view.summary, line).map(|at| moment(at * 1000)),
+        limit_is_over: limit_is_over(&view.summary, line).then_some(true),
         tries: tries(line),
         run: runs.next(),
         history: runs.collect(),
@@ -2551,7 +2552,7 @@ fn after_limit(one: &store::AfterLimitView, held: bool, around: &Around) -> Stri
     match (one.next, one.step) {
         (NextAfterLimit::Asks(why), _) => limits::why_asks(why),
         (NextAfterLimit::Taps, _) => {
-            format!("You chose {name} as the backup, and it waits for your tap.")
+            format!("{name}, your backup, waits for your tap.")
         }
         (NextAfterLimit::GoesOn(_), _) if held => {
             format!("It goes on by itself with {name}, once the project goes on.")
@@ -2576,6 +2577,19 @@ fn is_about_to(task: &store::TaskSummary, phase: &Id) -> bool {
     goes_on(task, phase).is_some_and(|one| holds(one.ended))
         || (task.plan.starts.as_ref())
             .is_some_and(|one| holds(one.ended) && one.phases.contains(phase))
+}
+
+/// Whether the limit has reset that the last run ended at, and the owner is asked. A time that had passed
+/// when the run ended says nothing.
+fn limit_is_over(task: &store::TaskSummary, phase: &store::PhaseSummary) -> bool {
+    let rests = matches!(phase.status, Status::Stopped | Status::Continue);
+    let reset = phase.run.as_ref().and_then(|run| {
+        let ended = run.ended_at.as_ref()?;
+        resets(run).filter(|at| *ended < moment(at * 1000))
+    });
+    rests
+        && !is_about_to(task, &phase.id)
+        && reset.is_some_and(|at| at * 1000 <= super::runs::now())
 }
 
 fn phase_item(
@@ -2641,17 +2655,23 @@ fn phase_item(
         return Some(InboxItem {
             section: Section::Waiting,
             kind: InboxKind::Waiting,
-            detail: format!("The limit of {name} is reached. It asks you once that resets."),
+            detail: format!("{name} is at its limit. Orchard asks you after the reset."),
             at: run.ended_at.clone().unwrap_or(base.at),
             ..base
         });
     }
+    let what = |after| after_limit(after, task.plan.held, around);
     // What to do about a limit stands in what follows, and not in what the tool said about it.
-    let left = match (after, run) {
-        (Some(after), Some(run)) => format!(
-            "The limit of {} is reached. {}",
+    let left = match run {
+        Some(run) if limit_is_over(task, phase) => format!(
+            "The limit of {} has reset. {}",
             around.account(&run.account),
-            after_limit(after, task.plan.held, around)
+            after.map_or("Continue when you want.".into(), what)
+        ),
+        Some(run) if after.is_some() => format!(
+            "{} is at its limit. {}",
+            around.account(&run.account),
+            after.map(what).unwrap_or_default()
         ),
         _ => left,
     };

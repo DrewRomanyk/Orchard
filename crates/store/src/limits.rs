@@ -1,13 +1,14 @@
 //! What the owner chose for the time when an account reaches its limit, and what follows after a run on
 //! a task that ended there. See [`orchard_core::limit`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     Disposition, Pace, Trigger,
     handoff::{Asker, Blocked},
     limit::{
-        Account, Asks as AsksOwner, Ended, Over, Starts, Step, after, backup, may_choose, starts,
+        Account, Asks as AsksOwner, Ended, Over, RESETS, Starts, Step, after, backup, may_choose,
+        starts,
     },
     phase::Status,
 };
@@ -72,8 +73,11 @@ pub struct AtEnd {
     pub choice: Option<i64>,
     /// The version of its task's plan.
     pub plan: i64,
-    /// In Unix milliseconds.
+    /// In Unix milliseconds, to compare with a reset.
     pub at: i64,
+    /// The last time of the one clock before it. Whatever the owner taps after this has a later one, also
+    /// if the computer's clock is set back.
+    pub order: i64,
 }
 
 /// What the owner agreed to about a run that a choice for a limit started.
@@ -82,6 +86,7 @@ pub struct AgreedAtLimit {
     pub choice: i64,
     /// Who was signed in there, see [`KnownAs::onto`].
     pub known: Option<String>,
+    pub ended: Option<Over>,
 }
 
 /// The newest one of an account, also if it counts no more.
@@ -233,13 +238,12 @@ impl Store {
 
     /// What holds now for a run whose agent ends at this moment.
     pub async fn at_the_end(&self, worker: &Worker) -> Result<AtEnd> {
-        let (choice, plan, at) = sqlx::query_as(
+        let (choice, plan, at, order) = sqlx::query_as(
             "SELECT (SELECT number FROM limit_choices c WHERE c.space=r.space AND c.account=r.account
                     AND c.ended IS NULL),
                 coalesce((SELECT version FROM plans v JOIN phases p USING(space,task)
                     WHERE p.space=r.space AND p.id=r.phase), 0),
-                -- The clock of the taps is never behind this one.
-                max(CAST(unixepoch('subsec')*1000 AS INTEGER), coalesce((SELECT last FROM clock), 0))
+                CAST(unixepoch('subsec')*1000 AS INTEGER), coalesce((SELECT last FROM clock), 0)
             FROM runs r WHERE r.space=? AND r.phase=? AND r.generation=?",
         )
         .bind(&worker.space)
@@ -247,13 +251,18 @@ impl Store {
         .bind(worker.generation)
         .fetch_one(&self.0)
         .await?;
-        Ok(AtEnd { choice, plan, at })
+        Ok(AtEnd {
+            choice,
+            plan,
+            at,
+            order,
+        })
     }
 
     /// If the owner's choice for a limit started this run.
     pub async fn agreed_at_limit(&self, worker: &Worker) -> Result<Option<AgreedAtLimit>> {
-        let row: Option<(i64, Option<String>)> = sqlx::query_as(
-            "SELECT c.number, c.onto_known_as FROM after_limits a
+        let row = sqlx::query(
+            "SELECT c.number, c.onto_known_as, c.ended FROM after_limits a
             JOIN limit_choices c ON c.number=a.choice
             WHERE a.space=? AND a.phase=? AND a.next=?",
         )
@@ -262,7 +271,14 @@ impl Store {
         .bind(worker.generation)
         .fetch_optional(&self.0)
         .await?;
-        Ok(row.map(|(choice, known)| AgreedAtLimit { choice, known }))
+        let read = |row: SqliteRow| {
+            Ok(AgreedAtLimit {
+                choice: row.try_get("number")?,
+                known: row.try_get("onto_known_as")?,
+                ended: over_of(&row)?,
+            })
+        };
+        row.map(read).transpose()
     }
 
     /// Something that the owner agreed to is not so any more, so this choice counts no more.
@@ -291,20 +307,31 @@ impl Store {
         tx.commit().await
     }
 
-    /// The next moment, in Unix seconds, at which a limit resets for work that ended there, or at which
-    /// such work goes on by itself. Nobody else tells the Host of it.
-    pub async fn next_after_a_limit(&self, space: &str) -> Result<Option<i64>> {
+    /// The moments after `since` at which a limit resets for work that ended there, or at which such work
+    /// goes on by itself, each with its task. In Unix seconds, the first one first. Nobody else tells the
+    /// Host of them. A pause changes nothing: an open page says what goes on once it ends.
+    pub async fn moments_after_limits(
+        &self,
+        space: &str,
+        since: i64,
+    ) -> Result<Vec<(i64, String)>> {
         let mut tx = self.0.begin().await?;
-        let resets: Option<i64> = sqlx::query_scalar(
-            "SELECT min(r.limited_until) FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
-            WHERE r.space=? AND r.limited_until>unixepoch() AND p.task IS NOT NULL",
+        let resets: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT r.limited_until, p.task FROM runs r
+            JOIN phases p ON p.space=r.space AND p.id=r.phase
+            WHERE r.space=? AND r.limited_until>? AND p.task IS NOT NULL",
         )
         .bind(space)
-        .fetch_one(&mut *tx)
+        .bind(since)
+        .fetch_all(&mut *tx)
         .await?;
-        let due = due(&mut tx, space, None).await?;
-        let goes_on = due.iter().filter(|one| one.waits).map(|one| one.at);
-        Ok(goes_on.chain(resets).min())
+        let all = read(&mut tx, space, None, None).await?.into_iter();
+        let goes_on = all.filter_map(|one| match one.next() {
+            NextAfterLimit::GoesOn(at) if at > since => Some((at, one.task)),
+            _ => None,
+        });
+        let all: BTreeSet<_> = goes_on.chain(resets).collect();
+        Ok(all.into_iter().collect())
     }
 
     /// After this run the owner is asked, whatever they chose for its account.
@@ -339,25 +366,6 @@ impl Store {
             .await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
-    }
-
-    /// The tasks with a run that ended at a limit which reset after `since` and up to `until`, in Unix
-    /// seconds.
-    pub async fn tasks_with_a_reset(
-        &self,
-        space: &str,
-        since: i64,
-        until: i64,
-    ) -> Result<Vec<String>> {
-        sqlx::query_scalar(
-            "SELECT DISTINCT p.task FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
-            WHERE r.space=? AND r.limited_until>? AND r.limited_until<=? AND p.task IS NOT NULL",
-        )
-        .bind(space)
-        .bind(since)
-        .bind(until)
-        .fetch_all(&self.0)
-        .await
     }
 
     /// The phases that go on by themselves now, because the owner chose that for the limit. The Host
@@ -582,10 +590,15 @@ pub(crate) async fn reached(
         None => (None, None),
     };
     let stepped = came_by.is_some_and(|step| step != Step::Reset);
-    let choice: Option<i64> = if stepped { sent_by } else { limit.end.choice };
+    let fruitless = fruitless(tx, worker).await?;
+    // Then the owner is asked, and what holds now changes nothing about that.
+    let insists = stepped || fruitless >= RESETS;
+    let choice: Option<i64> = if insists { sent_by } else { limit.end.choice };
     // A time that no calendar has is none, as for the limit of the account.
     let row = sqlx::query(
-        "SELECT c.number, c.step, c.onto, c.model, r.asked_model,
+        "SELECT c.number, c.step, c.onto, c.model, r.asked_model IS c.model OR r.asked_model IS NULL
+                AND EXISTS (SELECT 1 FROM run_models m WHERE m.space=r.space AND m.phase=r.phase
+                    AND m.generation=r.generation AND m.model=c.model) AS had_it,
             iif(r.limited_until>0 AND datetime(r.limited_until,'unixepoch') IS NOT NULL,
                 r.limited_until, NULL) AS resets
         FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
@@ -598,7 +611,7 @@ pub(crate) async fn reached(
     .bind(phase)
     .bind(generation)
     .bind(choice)
-    .bind(stepped)
+    .bind(insists)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else { return Ok(()) };
@@ -610,14 +623,13 @@ pub(crate) async fn reached(
         Step::Lighter => busy_model(tx, space, &onto, model.as_deref(), 0).await? > 0,
         Step::Backup => limits(&mut *tx, space, 0).await?.contains_key(&onto),
     };
-    let had: Option<String> = row.try_get("asked_model")?;
     let asks = after(Ended {
         step,
         resets: row.try_get("resets")?,
         at: limit.end.at / 1000,
         came_by,
-        fruitless: fruitless(tx, worker).await?,
-        had_it: step == Step::Lighter && had == model,
+        fruitless,
+        had_it: step == Step::Lighter && row.try_get("had_it")?,
         next_is_limited,
     });
     sqlx::query(
@@ -627,7 +639,7 @@ pub(crate) async fn reached(
     .bind(phase)
     .bind(generation)
     .bind(row.try_get::<i64, _>("number")?)
-    .bind(limit.end.at)
+    .bind(limit.end.order)
     .bind(limit.end.plan)
     .bind(asks.err().map(AsksOwner::name))
     .execute(tx)
@@ -666,7 +678,10 @@ async fn busy_model(
     let until: Option<i64> = sqlx::query_scalar(
         "SELECT max(iif(limited_until>0 AND datetime(limited_until,'unixepoch') IS NOT NULL,
             limited_until, unixepoch(ended_at)+3600))
-        FROM runs WHERE space=? AND account=? AND asked_model IS ? AND limited_until IS NOT NULL",
+        FROM runs r WHERE space=?1 AND account=?2 AND limited_until IS NOT NULL
+        -- What the tool took by itself can be the same model.
+        AND (asked_model IS ?3 OR asked_model IS NULL AND EXISTS (SELECT 1 FROM run_models m
+            WHERE m.space=r.space AND m.phase=r.phase AND m.generation=r.generation AND m.model=?3))",
     )
     .bind(space)
     .bind(account)

@@ -565,7 +565,7 @@ export class Mock {
         } else if (phase.status === "stopped" && phase.afterLimit?.next === "goes_on" && !phase.afterLimit.stuck) {
           add({ ...at, section: "waiting", kind: "waiting", title: name, detail: this.#goesOnAfterLimit(task, phase.afterLimit), at: phase.run?.endedAt ?? task.updatedAt });
         } else if (phase.status === "stopped" && phase.asksAt !== undefined) {
-          add({ ...at, section: "waiting", kind: "waiting", title: name, detail: `The limit of ${this.#account(phase.run!.accountId).name} is reached. It asks you once that resets.`, at: phase.run!.endedAt! });
+          add({ ...at, section: "waiting", kind: "waiting", title: name, detail: `${this.#account(phase.run!.accountId).name} is at its limit. Orchard asks you after the reset.`, at: phase.run!.endedAt! });
         } else if (phase.status === "stopped") {
           add({ ...at, section: "needs_you", kind: "stopped", title: name, detail: this.#atTheLimit(phase) ?? phase.run?.detail ?? "It ended without a result.", at: phase.run?.endedAt ?? task.updatedAt });
         } else if (phase.status === "continue") {
@@ -910,10 +910,13 @@ export class Mock {
   }
 
   /** What the Host says there in place of the words of the tool. */
-  #atTheLimit({ afterLimit, run }: T.Phase): string | undefined {
-    if (!afterLimit || !run || afterLimit.stuck) return afterLimit?.stuck;
-    const says = afterLimit.next === "taps" ? `You chose ${this.#account(afterLimit.accountId).name} as the backup, and it waits for your tap.` : afterLimit.says;
-    return says && `The limit of ${this.#account(run.accountId).name} is reached. ${says}`;
+  #atTheLimit({ afterLimit, limitIsOver, run }: T.Phase): string | undefined {
+    if (!run || afterLimit?.stuck) return afterLimit?.stuck;
+    const says = afterLimit?.next === "taps" ? `${this.#account(afterLimit.accountId).name}, your backup, waits for your tap.` : afterLimit?.says;
+    if (!says && !limitIsOver) return undefined;
+    const { name } = this.#account(run.accountId);
+    if (limitIsOver) return `The limit of ${name} has reset. ${says ?? "Continue when you want."}`;
+    return `${name} is at its limit. ${says}`;
   }
 
   #account(id: string): T.Account {

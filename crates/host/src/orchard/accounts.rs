@@ -1302,6 +1302,7 @@ fn seconds() -> i64 {
 fn in_a_demo(kind: Plan) -> (&'static str, Says) {
     let limit = |of: Option<&str>, name: &str, left, hours: i64| orchard_runner::LeftOf {
         of: of.map(Into::into),
+        group: 0,
         name: name.into(),
         left,
         used_up: left == 0,
@@ -1687,6 +1688,7 @@ mod tests {
     fn weekly(left: u8) -> orchard_runner::WhatIsLeft {
         let weekly = orchard_runner::LeftOf {
             of: None,
+            group: 0,
             name: "Weekly".into(),
             left,
             used_up: left == 0,

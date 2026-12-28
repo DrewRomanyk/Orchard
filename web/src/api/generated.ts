@@ -2884,6 +2884,8 @@ export type Phase = {
    * to go on, but they can.
    */
   asksAt?: string,
+  /** Present if that limit has reset since, and only the owner lets it go on. */
+  limitIsOver?: boolean,
   /** Absent if Orchard never sent it back and does not consider that now. */
   tries?: Tries,
   run?: Run,

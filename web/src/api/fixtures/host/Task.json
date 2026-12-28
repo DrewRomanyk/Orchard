@@ -499,6 +499,7 @@
           "checks_passed",
           "independent_review"
         ],
+        "limitIsOver": true,
         "name": "Build",
         "newerBase": "c9",
         "partOf": "Build",

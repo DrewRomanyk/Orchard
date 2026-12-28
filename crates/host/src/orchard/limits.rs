@@ -94,7 +94,13 @@ pub fn choice(account: &AccountView, all: &[AccountView]) -> LimitChoice {
         number: chosen.map_or(0, |one| one.number),
         holds: chosen.is_some() && ended.is_none(),
         backups: others.collect(),
-        locked: locked.map(|no| no.at_the_account().into()),
+        locked: locked.map(|no| {
+            let then = match no {
+                No::NeverSaysWhen => "Asks you at once.",
+                _ => "Waits until the reset, then asks you.",
+            };
+            format!("{then} {}", no.at_the_account())
+        }),
         step: chosen.map(|one| step_shown(one.step)),
         account_id: chosen.map(|one| one.onto.clone()),
         asks: chosen.and_then(|one| asks::shown(&one.asks)),
@@ -293,10 +299,18 @@ impl Orchard {
     /// Right before the agent of a run that a choice for a limit started. Preparing it can take hours, and
     /// somebody else can have signed in meanwhile.
     pub(super) async fn is_as_agreed_at_limit(&self, worker: &Worker, account: &str) -> Reply<()> {
+        if self.store.agreed_at_limit(worker).await?.is_none() {
+            return Ok(());
+        }
+        let known = self.signed_in_now(&self.account(account).await?).await?;
+        // The answer can take seconds, so this is read after it.
         let Some(agreed) = self.store.agreed_at_limit(worker).await? else {
             return Ok(());
         };
-        let known = self.signed_in_now(&self.account(account).await?).await?;
+        // Getting ready can take hours, and the owner can take it back until now.
+        if let Some(why) = agreed.ended {
+            return Err(Refusal::new(Problem::Blocked, ended_because(why)));
+        }
         if known == agreed.known {
             return Ok(());
         }

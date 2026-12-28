@@ -143,9 +143,10 @@ fn without_a_choice_the_owner_is_asked() {
     // Nobody asks before the reset, but the page says when somebody will.
     let waits = row(&orchard, &task);
     assert_eq!(waits["section"], "waiting", "{waits}");
-    let says = "The limit of Stand-in is reached. It asks you once that resets.";
+    let says = "Stand-in is at its limit. Orchard asks you after the reset.";
     assert_eq!(waits["detail"], says);
     assert!(implement(&orchard, &task)["asksAt"].is_string());
+    assert_eq!(implement(&orchard, &task).get("limitIsOver"), None);
     // What the owner leaves there for the next worker changes nothing about the limit.
     let (path, words) = note(&orchard.task(&task), "Implement", "Mind the bells");
     orchard.tap(&path, &words);
@@ -157,6 +158,10 @@ fn without_a_choice_the_owner_is_asked() {
     stays_with(&orchard, &project, &task, 1);
     assert_eq!(row(&orchard, &task)["section"], "needs_you");
     assert_eq!(implement(&orchard, &task).get("asksAt"), None);
+    assert_eq!(implement(&orchard, &task)["limitIsOver"], true);
+    // A time that had passed before the run ended says nothing about the limit that it reached.
+    place.sql("UPDATE runs SET limited_until=limited_until-86400 WHERE limited_until>0");
+    assert_eq!(implement(&orchard, &task).get("limitIsOver"), None);
     // What they choose now is for the next time.
     choose(&orchard, "reset", STAND_IN, None);
     stays_with(&orchard, &project, &task, 1);
@@ -172,7 +177,10 @@ fn an_open_page_hears_when_it_is_asked() {
     assert_eq!(row(&orchard, &task)["section"], "waiting");
     let events = orchard.events();
     orchard.until(&task, "Implement", |phase| phase.get("asksAt").is_none());
-    assert_eq!(row(&orchard, &task)["section"], "needs_you");
+    let asks = row(&orchard, &task);
+    assert_eq!(asks["section"], "needs_you");
+    let says = "The limit of Stand-in has reset. Continue when you want.";
+    assert_eq!(asks["detail"], says);
     let named = format!("\"{task}\"");
     // Nothing else changes, and otherwise Orchard looks only once a minute.
     let hears = |line: String| line.contains(&named);
@@ -342,15 +350,21 @@ fn it_goes_on_only_for_whoever_was_signed_in() {
     orchard.stop();
 }
 
-/// Copying the project can take minutes, and a run can even wait for hours until the disk has room.
+/// Copying the project can take minutes, and a run can even wait for hours until the disk has room. Another
+/// person can sign in then, and the owner can take it back.
 #[test]
-fn whoever_signs_in_while_it_gets_ready_pays_for_nothing() {
+fn nothing_begins_if_the_yes_ended_while_it_got_ready() {
+    let taken_back = "What you chose for this limit ended, because you took that back.";
     for (who, why) in [
-        ("ben", "Somebody else is signed in to Stand-in now."),
+        (
+            "ben",
+            "What you chose for this limit ended, because another person is signed in.",
+        ),
         (
             "",
             "Stand-in does not say who is signed in there at the moment.",
         ),
+        ("anna", taken_back),
     ] {
         let place = Place::lasting();
         let (orchard, hold) = Orchard::start_and_hold_at(&place, "copied");
@@ -363,6 +377,12 @@ fn whoever_signs_in_while_it_gets_ready_pays_for_nothing() {
         new_task(&orchard, &project, "Wakes it");
         hold.until_there();
         signs_in(&place, who);
+        if why == taken_back {
+            let shown = &account(&orchard, STAND_IN)["atLimit"];
+            let (number, holds) = (&shown["number"], &shown["holds"]);
+            let back = json!({ "requestId": new_id(), "number": number, "holds": holds });
+            orchard.tap(AT_LIMIT, &back);
+        }
         hold.go_on();
         let ended = until_settled(&orchard, &task, 2);
         let run = phase(&ended, "Implement")["run"].clone();
@@ -510,7 +530,10 @@ fn a_claude_plan_never_goes_on_by_itself() {
     let (place, orchard, project) = world();
     let _says = made_up(&place, "claude");
     let plan = account(&orchard, "claude")["atLimit"].clone();
-    assert!(text(&plan["locked"]).starts_with("That is fixed for a Claude plan."));
+    assert!(
+        text(&plan["locked"])
+            .starts_with("Waits until the reset, then asks you. That is fixed for a Claude plan.")
+    );
     assert_eq!(plan["backups"], json!([]));
     let mut wants = choice(&orchard, "reset", "claude", None);
     wants["then"].as_object_mut().unwrap().remove("signedIn");

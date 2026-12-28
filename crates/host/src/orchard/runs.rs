@@ -1992,7 +1992,7 @@ fn explained(failure: &Failure, until: &str, sure: bool, whose: &Whose, said: &s
                 None => String::new(),
             };
             let helps = match resets {
-                Some(_) => "Wait for that, or choose another account.",
+                Some(_) => "You can go on after that, or now with another account.",
                 None => "Look at the account at its provider, or choose another one.",
             };
             (format!("The usage limit is reached{when}"), helps.into())
@@ -2277,16 +2277,16 @@ fn a_failure_says_what_helps_and_keeps_the_words_of_the_tool() {
             true,
             &codex,
             "No more today",
-            "The usage limit is reached until 23:08. Wait for that, or choose another account. It \
-             said: No more today.",
+            "The usage limit is reached until 23:08. You can go on after that, or now with another \
+             account. It said: No more today.",
         ),
         (
             limit(Some(said_when)),
             false,
             &codex,
             "Try again at 11:08 PM.",
-            "It looks like the usage limit is reached, and the tool says it resets at 11:08 PM. Wait \
-             for that, or choose another account. It said: Try again at 11:08 PM.",
+            "It looks like the usage limit is reached, and the tool says it resets at 11:08 PM. You \
+             can go on after that, or now with another account. It said: Try again at 11:08 PM.",
         ),
         (
             limit(None),

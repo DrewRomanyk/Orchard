@@ -177,6 +177,7 @@ pub fn phase() -> Phase {
         goes_on: None,
         after_limit: None,
         asks_at: None,
+        limit_is_over: None,
         tries: None,
         run: None,
         review: None,
@@ -336,6 +337,7 @@ pub fn full_phase() -> Phase {
         }),
         after_limit: Some(after_limit(NextAtLimit::GoesOn)),
         asks_at: Some(s(AT)),
+        limit_is_over: Some(true),
         tries: Some(Tries {
             all: vec![Try {
                 n: 1,

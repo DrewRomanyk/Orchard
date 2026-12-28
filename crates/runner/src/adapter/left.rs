@@ -21,6 +21,8 @@ pub struct WhatIsLeft {
 pub struct LeftOf {
     /// The models that share this limit, in the tool's words. `None` if the tool makes no groups.
     pub of: Option<String>,
+    /// Its place among the groups. Two of them can have the same words.
+    pub group: usize,
     /// Such as "Weekly".
     pub name: String,
     /// In whole percent, rounded down.
@@ -59,7 +61,7 @@ impl WhatIsLeft {
         }
         let used_up: Vec<_> = self.limits.iter().filter(|one| one.used_up).collect();
         let first = used_up.first()?;
-        if used_up.iter().any(|one| one.of != first.of) {
+        if used_up.iter().any(|one| one.group != first.group) {
             return None;
         }
         let resets = used_up.iter().map(|one| one.resets.filter(|at| *at > now));
@@ -77,7 +79,7 @@ pub fn of_antigravity(out: &str) -> Option<WhatIsLeft> {
     let data = said.pointer("/command/data")?.as_object()?;
     let mut more = has_others(data, &["description", "groups"]);
     let mut limits = Vec::new();
-    for group in data.get("groups")?.as_array()? {
+    for (place, group) in data.get("groups")?.as_array()?.iter().enumerate() {
         let group = group.as_object()?;
         more |= has_others(group, &["name", "description", "buckets"]);
         let of = Some(words(group.get("name"))?);
@@ -106,6 +108,7 @@ pub fn of_antigravity(out: &str) -> Option<WhatIsLeft> {
             let share = share.as_f64()? * 100.0;
             limits.push(LeftOf {
                 of: of.clone(),
+                group: place,
                 name,
                 left: percent(share)?,
                 used_up: share <= 0.0,
@@ -145,7 +148,7 @@ pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
     };
     let is_alone = groups.len() == 1;
     let mut limits = Vec::new();
-    for (id, group) in groups {
+    for (place, (id, group)) in groups.into_iter().enumerate() {
         let group = group.as_object()?;
         let known = [
             "limitId",
@@ -185,6 +188,7 @@ pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
             let share = 100.0 - window.get("usedPercent")?.as_f64()?;
             limits.push(LeftOf {
                 of: of.clone(),
+                group: place,
                 name: lasting(lasts),
                 left: percent(share)?,
                 used_up: share <= 0.0,
@@ -490,6 +494,7 @@ mod tests {
     fn a_limit_that_is_used_up_says_when_work_can_go_on() {
         let one = |of: &str, left, resets| LeftOf {
             of: (!of.is_empty()).then(|| of.into()),
+            group: usize::from(of == "B"),
             name: "Weekly".into(),
             left,
             used_up: left == 0,
@@ -558,6 +563,22 @@ mod tests {
         assert_eq!(google(0.0, "description"), Some(1_798_508_542));
         assert_eq!(google(0.004, "description"), None);
         assert_eq!(google(0.0, "later"), None);
+        // Two groups with the same words are still two.
+        let twin = |resets: i64| {
+            let mut group = codex_group(&json!(100.0));
+            group["limitName"] = json!("Same");
+            group["primary"]["resetsAt"] = json!(resets);
+            group
+        };
+        let groups = json!({ "a": twin(1_800_000_000), "b": twin(1_800_009_000) });
+        assert_eq!(
+            of_codex(&codex_answer(&groups)).unwrap().resets_after(100),
+            None
+        );
+        let bucket = weekly(&json!(0.0));
+        let twins =
+            json!([{ "name": "A", "buckets": [bucket] }, { "name": "A", "buckets": [bucket] }]);
+        assert_eq!(agy(&twins).unwrap().resets_after(100), None);
     }
 
     #[test]

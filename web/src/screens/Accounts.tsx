@@ -5,7 +5,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
-import { budgetWord } from "../ui/words.ts";
+import { budgetWord, list } from "../ui/words.ts";
 import { AskAgain, Kept } from "./AskAgain.tsx";
 import { AtLimit } from "./AtLimit.tsx";
 import { terms } from "./facts.ts";
@@ -85,6 +85,9 @@ function StartsItself({ account }: { account: Account }) {
 function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
   // Only another yes of the owner helps then, further down.
   const takenBack = account.plugin !== undefined && account.confirmedAt === undefined;
+  // Those of the owner's choices that start something here. A backup that waits for a tap starts nothing by itself.
+  const backs = accounts.filter(({ atLimit }) => atLimit?.holds && atLimit.step === "backup" && atLimit.accountId === account.id
+    && atLimit.backups.some(({ accountId, taps }) => accountId === account.id && !taps));
   return (
     <li>
       <h2 id={`account-${account.id}`} tabIndex={-1}><Inert text={account.name} /></h2>
@@ -101,7 +104,10 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
           ? "When you tap, or where you approved it beforehand. A project’s Lead does not start by itself on it, unless you allow that below."
           : account.starts === "ask"
           ? "When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it."
-          : "When you tap, or where you approved it beforehand. A project’s Lead may start by itself if you allow it there."],
+          : <>
+              When you tap, or where you approved it beforehand. A project’s Lead may start by itself if you allow it there.
+              {backs.length > 0 && <> It also goes on by itself with work that reached the limit of <Inert text={list(backs.map(({ name }) => name))} />, as you chose there.</>}
+            </>],
         ["Budget", budgetWord[account.budget]],
         // A tool that is not ready is not asked.
         ...((account.available || account.limit) && hasLimits(account) ? [["What is left", <AllLeft account={account} />]] as [string, ReactNode][] : []),

@@ -36,54 +36,43 @@ const SETTLES: Duration = Duration::from_secs(15);
 impl Orchard {
     pub(super) async fn start_what_is_approved(self) {
         let mut closing = self.closing.subscribe();
-        let mut looked = now();
+        let mut since = now();
         loop {
-            looked = self.tell_of_resets(looked).await;
+            // Before the starts, so that a moment that passes while they are made is not lost.
+            let moments = self.store.moments_after_limits(SPACE, since / 1000).await;
             self.start_approved().await;
             let settles = |since: &Instant| since.elapsed() < SETTLES;
             let again = match lock(&self.unconfirmed).values().any(settles) {
                 true => SETTLES,
                 false => AGAIN,
             };
-            let reset = self.until_a_reset().await.unwrap_or(again);
+            let first = moments.as_ref().ok().and_then(|all| all.first());
+            let first = first.map_or(again, |(at, _)| {
+                let wait = at.saturating_mul(1000).saturating_sub(now());
+                Duration::from_millis(wait.max(1).unsigned_abs())
+            });
             tokio::select! {
                 () = self.maybe_free.notified() => {}
-                () = tokio::time::sleep(again.min(reset)) => {}
+                () = tokio::time::sleep(again.min(first)) => {}
                 _ = closing.wait_for(|closing| *closing) => return,
             }
+            match moments {
+                Ok(moments) => {
+                    since = now();
+                    self.tell_of_limits(moments, since / 1000);
+                }
+                Err(error) => eprintln!("When a limit resets is not known: {error}"),
+            }
         }
     }
 
-    /// How long it is until a limit resets, or until something goes on after that. The page names both
-    /// moments.
-    async fn until_a_reset(&self) -> Option<Duration> {
-        let next = self.store.next_after_a_limit(SPACE).await;
-        let next = next.unwrap_or_else(|error| {
-            eprintln!("When a limit resets is not known: {error}");
-            None
-        });
-        let wait = next?.saturating_mul(1000).saturating_sub(now());
-        Some(Duration::from_millis(wait.max(1).unsigned_abs()))
-    }
-
-    /// Work that waits for a reset to ask its owner has to ask then, and nothing else changes at that
-    /// moment. `since` and the result are in Unix milliseconds.
-    async fn tell_of_resets(&self, since: i64) -> i64 {
-        let until = now();
-        match (self
-            .store
-            .tasks_with_a_reset(SPACE, since / 1000, until / 1000))
-        .await
-        {
-            Ok(tasks) => {
-                self.tasks_changed(tasks);
-                until
-            }
-            Err(error) => {
-                eprintln!("Which limits reset is not known: {error}");
-                since
-            }
-        }
+    /// Work that waits for a reset to ask its owner has to ask then, and what a page says about the end of
+    /// a pause changes too. Nothing else happens at these moments.
+    fn tell_of_limits(&self, moments: Vec<(i64, String)>, until: i64) {
+        let over = moments.into_iter().take_while(|(at, _)| *at <= until);
+        let mut tasks: Vec<_> = over.map(|(_, task)| task).collect();
+        tasks.dedup();
+        self.tasks_changed(tasks);
     }
 
     fn tasks_changed(&self, tasks: Vec<String>) {
