@@ -131,7 +131,15 @@ test("while the checks run nothing needs the owner, and they can take the tries 
 test("the task asks for a decision only once the checks of its result have ended", async ({ page, orchard }) => {
   // A check sees only its own copy of the files, so it waits there until the test takes this away.
   await toApprove(page, orchard, ["one", "right"].map(handsIn), `touch held\nwhile [ -e held ]; do sleep 0.2; done\n${CHECK}`);
-  const held = () => readdirSync(orchard.dir, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith("/held"));
+  const held = () => {
+    try {
+      return readdirSync(orchard.dir, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith("/held"));
+    } catch (error) {
+      // Orchard clears a folder while this reads it. The next look sees the rest.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+  };
   await approve(page).click();
   const asked = page.getByRole("region", { name: "What is asked of you" });
   // The first ends with a failure and goes back by itself, the second passes.
@@ -140,8 +148,9 @@ test("the task asks for a decision only once the checks of its result have ended
     await expect(asked).toContainText("Nothing needs you now.");
     await expect(asked).not.toContainText("waits for your decision");
     await expect(dock(page).getByRole("button", { name: "Ask for changes" }), "the owner may still step in").toBeVisible();
-    await expect.poll(() => held().length, PLAYED).toBe(1);
-    rmSync(join(orchard.dir, held()[0]!));
+    let at: string[] = [];
+    await expect.poll(() => (at = held()).length, PLAYED).toBe(1);
+    rmSync(join(orchard.dir, at[0]!));
   }
   await expect(asked).toContainText("The result of Implement waits for your decision", PLAYED);
   await expect(asked).not.toContainText("Nothing needs you now.");
