@@ -41,7 +41,7 @@ import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
 import { AREAS, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
-import { failedTests, ofFailed, saidBy } from "./what-ran.mjs";
+import { failedTests, ofFailed, saidBy, saysNoTest } from "./what-ran.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const ON_A_MAC = "mise exec -- node scripts/check.mjs --mac";
@@ -966,6 +966,8 @@ function end(failures) {
   for (const one of steps) console.log(`${one.is.padEnd(7)} ${one.took ?? " ".repeat(8)}  ${one.name}`);
   sayKept();
   if (flags.quick) sayLate();
+  // Without this line github/checks.mjs takes a check without a single test for one that lost what its tests said.
+  if (testless && steps.length === testless && steps.every(one => one.is === "pass")) console.log(`\n${saysNoTest(testless)}`);
   if (flags.write) write(what, failures);
   if (part) tell(what);
   const wrong = steps.filter(one => one.is === "FAIL" && one.wrong);
@@ -1003,6 +1005,9 @@ function tell(what) {
 function sayLeftOut() {
   if (leftOut.length > 0) console.log(`\nLeft out, so this is not the whole suite:\n${leftOut.map(what => "  " + what).join("\n")}`);
 }
+
+/** How many steps a quick check planned, if none of them has a test, as after a change of documents. What nobody knows, and a change of no file, is no such one. */
+const testless = flags.quick && files.length > 0 && steps.every(one => ["Repository", "Format"].includes(one.name)) && steps.length;
 
 if (flags.plan) {
   const secondsOf = one => one.budget?.wants ? sum(one.budget.wants.map(({ what }) => {
