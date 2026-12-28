@@ -227,7 +227,7 @@ async fn a_run_asks_all_of_its_questions_at_once_and_only_then() -> Result<()> {
 }
 
 #[tokio::test]
-async fn nobody_asks_more_than_five_or_about_no_approval() -> Result<()> {
+async fn nobody_asks_none_or_more_than_five_or_about_no_approval() -> Result<()> {
     let desk = Desk::open().await?;
     let task = desk.ready("Volume").await?;
     let worker = done(desk.start(&task, 0).await?).worker;
@@ -235,6 +235,7 @@ async fn nobody_asks_more_than_five_or_about_no_approval() -> Result<()> {
         let all: Vec<_> = (0..many).map(|n| asking(&n.to_string())).collect();
         desk.store.ask(&worker, SAVING, &all, order().policy).await
     };
+    assert!(ask(0).await.is_err());
     assert!(ask(6).await.is_err());
     // Nothing of it is there, and the run goes on.
     assert_eq!(desk.phases(&task).await?[0].1, Status::Working);
@@ -274,6 +275,13 @@ async fn one_tap_answers_all_and_lets_the_same_phase_go_on_once() -> Result<()> 
     for other in [&choices[..2], &[choices[0], choices[2], choices[1]]] {
         let changed = team.goes_on_as(page, "tap", other).await?;
         assert_eq!(changed, Tapped::Refused(Refusal::Conflict));
+    }
+    // Nor is one that answers another wording, whichever question that is about.
+    for place in 0..3 {
+        let mut other = choices.clone();
+        other[place].wording += 1;
+        let changed = team.goes_on_as(page, "tap", &other).await?;
+        assert_eq!(changed, Tapped::Refused(Refusal::Conflict), "{place}");
     }
     let second = team.goes_on("second screen", &choices).await?;
     assert_eq!(second, no(Refused::Answered));

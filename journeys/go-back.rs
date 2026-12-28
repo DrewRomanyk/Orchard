@@ -1453,9 +1453,28 @@ fn a_question_stays_as_it_was_after_an_upgrade_and_after_going_back() {
     orchard.start_phase(&task, PART);
     let asked = orchard.until_status(&task, PART, "asks")["requests"].clone();
     orchard.stop();
+    let table = "SELECT sql FROM sqlite_master WHERE name='requests'";
+    let new = place.rows(table).remove(0);
+    let old = new
+        .replace(
+            "    place INTEGER NOT NULL DEFAULT 1 CHECK (place BETWEEN 1 AND 5),\n",
+            "",
+        )
+        .replace("generation, place)", "generation)");
+    assert!(!old.contains("place"), "{old}");
+    let columns =
+        "SELECT group_concat(name) FROM pragma_table_info('requests') WHERE name<>'place'";
+    let columns = place.rows(columns).remove(0);
+    place.sql(&format!(
+        "PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON;
+        ALTER TABLE requests RENAME TO newer; {old};
+        INSERT INTO requests(rowid,{columns}) SELECT rowid,{columns} FROM newer;
+        DROP TABLE newer;"
+    ));
     let number = make_older(&place);
 
     let orchard = Orchard::start(&place);
+    assert_eq!(place.rows(table), [&*new]);
     let asks = orchard.task(&task);
     assert_eq!(asks["requests"], asked);
     let (path, body) = answer(&asks, open_question(&asks));
@@ -1469,6 +1488,7 @@ fn a_question_stays_as_it_was_after_an_upgrade_and_after_going_back() {
 
     went_back(&place, &[], &format!("{number}\n"));
     assert_eq!(self::number(&place), number);
+    assert_eq!(place.rows(table), [old]);
     let orchard = Orchard::start(&place);
     assert_eq!(orchard.task(&task)["requests"], asked);
     orchard.stop();

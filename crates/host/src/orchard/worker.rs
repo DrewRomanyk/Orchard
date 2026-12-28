@@ -591,6 +591,10 @@ impl Orchard {
             let Some(id) = handed.question.filter(|_| !handed.done) else {
                 continue;
             };
+            // The owner can take one and give it back, and then two messages are about it.
+            if questions.iter().any(|one| one.request.id == id) {
+                continue;
+            }
             let Some(request) = self.store.request(SPACE, &id).await? else {
                 continue;
             };
@@ -610,7 +614,6 @@ impl Orchard {
                 });
             }
         }
-        questions.dedup_by(|a, b| a.request.id == b.request.id);
         Ok(questions)
     }
 }

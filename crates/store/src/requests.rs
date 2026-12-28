@@ -4,7 +4,7 @@ use orchard_core::{
     phase::Status,
     question::{Answer, Kind, Question, Refused, Response, Speaker, State, may_answer},
 };
-use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
+use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
@@ -185,6 +185,9 @@ impl Store {
             phase,
             generation,
         } = worker;
+        if asking.is_empty() {
+            return Err(Error::InvalidArgument("no question".into()));
+        }
         let contents: Vec<_> = asking.iter().map(content).collect();
         let mut tx = self.write().await?;
         let before: Vec<(String, String)> = sqlx::query_as(
@@ -293,7 +296,8 @@ impl Store {
             (first.publication, first.response, first.note),
             receiver,
         ));
-        let what = more.iter().fold(what, |what, one| what + &says(one));
+        let several = if more.is_empty() { more } else { choices };
+        let what = several.iter().fold(what, |what, one| what + &says(one));
         let what = match goes_on {
             None => what,
             Some(on) => on.told(&what),
