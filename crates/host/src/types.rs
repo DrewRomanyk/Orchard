@@ -1316,6 +1316,8 @@ sent! {
         last_sign: String,
         ended_at: String,
         ending: Ending,
+        /// True for one that failed only because its account was at its usage limit.
+        at_limit: bool,
         /// One line, such as "The usage limit is reached until 23:08."
         detail: String,
         /// Edits it left after its last save, kept apart. Read them with `changes?of=<ref>`.

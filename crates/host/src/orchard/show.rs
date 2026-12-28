@@ -1107,6 +1107,8 @@ pub fn run(run: &store::RunView) -> Run {
             store::Ending::Failed => Ending::Failed,
             store::Ending::Lost => Ending::Lost,
         }),
+        at_limit: (run.ending == Some(store::Ending::Failed) && run.limited_until.is_some())
+            .then_some(true),
         detail: some(&run.detail),
         publication: run.publication,
         revision: run.revision,

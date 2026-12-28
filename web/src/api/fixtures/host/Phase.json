@@ -147,6 +147,7 @@
     "history": [
       {
         "accountId": "codex",
+        "atLimit": true,
         "closing": true,
         "detail": "Usage limit reached until 23:08",
         "endedAt": "2026-12-21T22:20:00Z",

@@ -123,6 +123,11 @@ fn without_a_choice_the_owner_is_asked() {
     );
     let task = limited(&orchard, &project, "Alarms");
     assert_eq!(after(&orchard, &task), Value::Null);
+    assert_eq!(
+        implement(&orchard, &task)["run"]["atLimit"],
+        true,
+        "no failure"
+    );
     assert_eq!(row(&orchard, &task)["section"], "needs_you");
     two_hours_later(&place);
     stays_with(&orchard, &project, &task, 1);
@@ -348,7 +353,10 @@ fn a_claude_plan_never_goes_on_by_itself() {
     let (place, orchard, project) = world();
     let _says = made_up(&place, "claude");
     let plan = account(&orchard, "claude")["atLimit"].clone();
-    assert!(text(&plan["locked"]).starts_with("Work on a Claude plan never starts by itself."));
+    assert!(
+        text(&plan["locked"])
+            .starts_with("That is fixed, because work on a Claude plan never starts by itself.")
+    );
     assert_eq!(plan["backups"], json!([]));
     let mut wants = choice(&orchard, "reset", "claude", None);
     wants["then"].as_object_mut().unwrap().remove("signedIn");

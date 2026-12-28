@@ -32,7 +32,7 @@ test("every account asks at its limit until the owner lets one go on, and that s
 test("a Claude plan is shown as locked with its reason, and has nothing to tap", async ({ page, orchard }) => {
   await orchard.open("accounts");
   const claude = part(page, "Claude Code");
-  await expect(claude).toContainText("Waits until the reset, then asks you. Work on a Claude plan never starts by itself. Anthropic’s terms allow that only in its own tools or with an API key.");
+  await expect(claude).toContainText("Waits until the reset, then asks you. That is fixed, because work on a Claude plan never starts by itself. Anthropic’s terms allow that only in its own tools or with an API key.");
   await expect(claude.getByRole("button")).toHaveCount(0);
   await expect(part(page, "Antigravity")).toContainText("You did not decide yet what it may spend.");
 });
@@ -130,4 +130,15 @@ test("what is in the way is said, and a backup on a Claude plan is ready for the
   await expect(next.getByRole("button", { name: "Agent and model: Claude Code, Opus 9" })).toBeVisible();
   await expect(dock(page).getByRole("button", { name: "Continue with Claude Code" })).toBeVisible();
   await expect(next.getByRole("button", { name: "Ask me instead" })).toHaveCount(0);
+});
+
+test("a plan that is used up is no failure, and everything else that failed says so", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-drafts");
+  const next = page.getByRole("region", { name: "Continue Build" });
+  await expect(next.getByRole("heading").first()).toHaveText("The last worker reached the limit of its account");
+  const [phase] = mock.phase("t-drafts-build");
+  delete phase.run!.atLimit;
+  mock.changed();
+  await expect(next.getByRole("heading").first()).toHaveText("The last worker failed");
 });

@@ -64,8 +64,8 @@ impl No {
     pub fn words(self) -> &'static str {
         match self {
             Self::ClaudePlan => {
-                "Work on a Claude plan never starts by itself. Anthropic's terms allow that only in \
-                 its own tools or with an API key."
+                "That is fixed, because work on a Claude plan never starts by itself. Anthropic's terms \
+                 allow that only in its own tools or with an API key."
             }
             Self::UnknownCompany => {
                 "A plugin starts its agents, so Orchard cannot tell which company is behind it."

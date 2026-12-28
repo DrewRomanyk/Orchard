@@ -3745,6 +3745,8 @@ export type Run = {
   lastSign?: string,
   endedAt?: string,
   ending?: Ending,
+  /** True for one that failed only because its account was at its usage limit. */
+  atLimit?: boolean,
   /** One line, such as "The usage limit is reached until 23:08." */
   detail?: string,
   /** Edits it left after its last save, kept apart. Read them with `changes?of=<ref>`. */
