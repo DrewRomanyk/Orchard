@@ -18,7 +18,12 @@ export interface Settings extends Look {
   folded?: string[];
   /** How work is shown at a place, where that is not a list. */
   views?: Record<string, OtherView>;
+  /** What is open at the right of a task, a project or another page, as the addresses say it. The place that changed last is at the end. */
+  tabs?: Record<string, string[]>;
 }
+
+/** Tabs of so many places are kept. */
+const PLACES = 100;
 
 export type View = "list" | OtherView;
 type OtherView = "graph" | "board";
@@ -27,6 +32,7 @@ type OtherView = "graph" | "board";
 export function known(text: string | null): Settings {
   const all = parse(text);
   const views = Object.entries(all.views ?? {}).filter((one): one is [string, OtherView] => one[1] === "graph" || one[1] === "board");
+  const tabs = Object.entries(all.tabs ?? {}).filter((one): one is [string, string[]] => Array.isArray(one[1]) && one[1].length > 0 && one[1].every((at) => typeof at === "string")).slice(-PLACES);
   return {
     ...knownLook(all),
     ...(all.hours === 12 || all.hours === 24 ? { hours: all.hours } : {}),
@@ -35,6 +41,7 @@ export function known(text: string | null): Settings {
     ...(typeof all.panel === "number" && all.panel > 0 ? { panel: all.panel } : {}),
     ...(Array.isArray(all.folded) && all.folded.length && all.folded.every((one) => typeof one === "string") ? { folded: all.folded } : {}),
     ...(views.length ? { views: Object.fromEntries(views) } : {}),
+    ...(tabs.length ? { tabs: Object.fromEntries(tabs) } : {}),
   };
 }
 
@@ -87,3 +94,17 @@ export function useView(place: string): [View, (view: View) => void] {
   const { [place]: now, ...others } = views;
   return [now ?? "list", (view) => choose({ views: view === "list" ? others : { ...others, [place]: view } })];
 }
+
+/** What is open at the right of this place, and how to keep something else. */
+export function useTabs(place: string): [string[], (tabs: string[]) => void] {
+  useSettings();
+  return [tabsAt(place), (now) => {
+    const was = tabsAt(place);
+    const { [place]: _, ...others } = settings.tabs ?? {};
+    if (was.length !== now.length || was.some((one, i) => one !== now[i])) choose({ tabs: { ...others, [place]: now } });
+  }];
+}
+const NONE: string[] = [];
+
+/** The same outside of a component. The name of a place comes from the address, which can say "constructor". */
+export const tabsAt = (place: string): string[] => (settings.tabs && Object.hasOwn(settings.tabs, place) ? settings.tabs[place]! : NONE);

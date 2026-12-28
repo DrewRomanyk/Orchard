@@ -14,7 +14,7 @@ import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { actionOverride, actionPlaces, alsoOrders, canEdit, editedAction, extraOverrideActions, fieldOverride, fieldTypeWord, hiddenDefaultActions, limitsFrom, overridePlaces, valueSaid, ruleSaid, whoIn, whoLabel, widerAction, withActionOverride, withFieldReset, withoutActionOverrides, type ActionEdit } from "../ui/kinds.ts";
 import { Act, Facts, Field, Missing, More, Title, Wait, When } from "../ui/parts.tsx";
-import { closePanel, href } from "../ui/route.ts";
+import { closeThis, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, list } from "../ui/words.ts";
@@ -488,7 +488,7 @@ export function KindActionPanel({ of }: { of: string }) {
           );
         }
         const action = kind.actions.find((one) => one.name === parsed.actionName);
-        return <ActionEditor kind={kind} actionName={parsed.actionName} action={action} />;
+        return <ActionEditor kind={kind} actionName={parsed.actionName} action={action} close={() => closeThis(`action.${of}`)} />;
       }}
     </Wait>
   );
@@ -497,7 +497,7 @@ export function KindActionPanel({ of }: { of: string }) {
 /** What the owner is changing, kept until it is saved. `about` is what it began from. */
 interface Editing extends ActionEdit { about?: string; place?: string }
 
-function ActionEditor({ kind, actionName, action }: { kind: Kind; actionName: string; action: KindAction | undefined }) {
+function ActionEditor({ kind, actionName, action, close }: { kind: Kind; actionName: string; action: KindAction | undefined; close: () => void }) {
   const places = overridePlaces(kind);
   // One that is only there for a place has nothing to change everywhere.
   const [scope, setScope] = useState(() => (action || actionOverride(kind, actionName) ? "" : actionPlaces(kind, actionName)[0] ?? ""));
@@ -592,7 +592,7 @@ function ActionEditor({ kind, actionName, action }: { kind: Kind; actionName: st
             <p>What is different for you, or the files of this type, changed after you began here.</p>
             <Button variant="outline" size="sm" onClick={() => keep({ ...edit, about })}>Go on with what I changed</Button>
           </div>
-        ) : dirty && <LooksThenYes kind={kind} text={text} sent={key} say={`“${name}” is saved`} done={closePanel}>Save</LooksThenYes>}
+        ) : dirty && <LooksThenYes kind={kind} text={text} sent={key} say={`“${name}” is saved`} done={close}>Save</LooksThenYes>}
         {nowhere && draft !== undefined && <p className="text-sm text-muted-foreground">Say first for which <Inert text={kind.place?.title.toLowerCase() ?? "place"} />.</p>}
         {!dirty && !old && <Button className="justify-self-end" disabled>Save</Button>}
         <div className="flex flex-wrap justify-end gap-2 empty:hidden">

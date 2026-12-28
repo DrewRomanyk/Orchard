@@ -83,13 +83,13 @@ function Choosing({ now, account, accounts }: { now: LimitChoice; account: Accou
             Nothing starts without you. If Orchard cannot tell when the limit resets, it asks at once.
           </Choice>
           <Choice group={group} checked={step === "reset"} onChoose={() => setStep("reset")} title="Go on by itself at the reset">
-            The same agent goes on in its conversation if that is possible. Orchard asks you if it cannot tell when the limit resets, or if the agent saves nothing after two resets in a row.
+            The same agent goes on in its thread if that is possible. Orchard asks you if it cannot tell when the limit resets, or if the agent saves nothing after two resets in a row.
           </Choice>
           <Choice group={group} checked={step === "lighter"} onChoose={() => setStep("lighter")} title="Go on at once with a lighter model" below={picker(lighter, [account], "Lighter model", "Choose a lighter model")}>
-            Only the model that you name here, on the same account. It cannot take over the conversation. A new agent gets the brief and what was saved. Later steps have their usual model again, after the reset.
+            Only the model that you name here, on the same account. It cannot take over the thread. A new agent gets the brief and what was saved. Later steps have their usual model again, after the reset.
           </Choice>
           <Choice group={group} checked={step === "backup"} disabled={can.length === 0} onChoose={() => setStep("backup")} title="Go on with a backup account" below={picker(backup, others, "Backup account", "Choose a backup")}>
-            It starts at once. On a Claude plan it waits for your tap. It cannot take over the conversation. A new agent gets the brief and what was saved.
+            It starts at once. On a Claude plan it waits for your tap. It cannot take over the thread. A new agent gets the brief and what was saved.
             {cannot.map(({ accountId, whyNot }) => (
               <span key={accountId} className="block">Not <Inert text={accountName(accounts, accountId)} />: <Inert text={whyNot} /></span>
             ))}
