@@ -3,6 +3,7 @@ import { Button } from "../components/button.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { isField, onTop } from "../ui/focus.ts";
 import { go, NEEDS_YOU, parse, usePlace } from "../ui/route.ts";
+import { scopeOf } from "../ui/tabs.ts";
 import { beginWalk, nextOf, useLines, useWalk, type Walking } from "./lines.ts";
 import { Glyph } from "./Glyph.tsx";
 import { useWork } from "./Sidebar.tsx";
@@ -12,9 +13,9 @@ import { useWork } from "./Sidebar.tsx";
 /** What the way to the next decision says. `more` is how many need the owner besides this one. */
 export const nextWords = (more: number) => `Next: ${more} more need${more === 1 ? "s" : ""} you`;
 
-/** The same in the button. Where there is little room, or it is `brief`, one word has to do. */
+/** The same in the button. Where the bar on top has little room, also because a panel is open, or it is `brief`, one word has to do. */
 export const NextWords = ({ more, brief = false }: { more: number; brief?: boolean }) => (
-  <><Glyph state="start" />{!brief && <span className="max-lg:hidden">{nextWords(more)}</span>}<span className={brief ? "" : "lg:hidden"}>Next</span>{!brief && <ChevronRight className="max-lg:hidden" />}</>
+  <><Glyph state="start" />{!brief && <span className="@max-[46rem]/bar:hidden">{nextWords(more)}</span>}<span className={brief ? "" : "@min-[46rem]/bar:hidden"}>Next</span>{!brief && <ChevronRight className="@max-[46rem]/bar:hidden" />}</>
 );
 
 /** `brief` in a panel, where the title needs the room. */
@@ -35,7 +36,8 @@ function Steps({ walk: { all: began, at }, brief }: { walk: Walking; brief: bool
     if (next === undefined || to === undefined) return go(NEEDS_YOU);
     beginWalk(all, next, to);
     // From one panel to the next is no step of its own, so that closing it leads back to the list.
-    go(to, { replace: parse(to).query.has("panel") && parse(hash).query.has("panel") });
+    const [there, now] = [parse(to), parse(hash)];
+    go(to, { replace: there.query.has("panel") && now.query.has("panel") && scopeOf(there.path) === scopeOf(now.path) });
   };
   const ends = next === undefined;
   useEffect(() => {

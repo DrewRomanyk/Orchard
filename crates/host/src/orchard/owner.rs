@@ -5,7 +5,6 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -24,7 +23,9 @@ use super::{
     accounts::{Ask, pace_at},
     asks::{self, For},
     beforehand::may_use,
-    blocking, brief, bundles, fault,
+    blocking, brief, bundles,
+    drafts::with_draft,
+    fault,
     first::{StartedBy, told},
     found, lists, lock,
     merges::Attempt,
@@ -1372,16 +1373,18 @@ impl OwnerDesk for Orchard {
                 return Err(Refusal::new(Problem::Invalid, why));
             }
             Some(at) => PathBuf::from(at),
-            None => {
-                let known = self.store.projects(SPACE).await?;
-                // The one that was added last is most likely where the next one is.
-                let beside = known.last().and_then(|one| Path::new(&one.repo).parent());
-                let beside = beside.filter(|folder| folder.is_dir()).map(Path::to_owned);
-                beside.or_else(env::home_dir).unwrap_or_else(|| "/".into())
-            }
+            None => self.beside_projects().await?,
         };
         self.not_in_a_demo(&at)?;
         blocking(move || found::folders(at)).await?
+    }
+
+    async fn new_folder(&self, name: &str) -> Reply<NewFolder> {
+        self.free_folder(name).await
+    }
+
+    async fn begin_with_lead(&self, owner: &str, new: BeginWithLead) -> Reply<Begun> {
+        self.begin_with_lead(owner, new).await
     }
 
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
@@ -1864,9 +1867,10 @@ impl OwnerDesk for Orchard {
         project: &str,
         write: WriteToLead,
     ) -> Reply<Vec<LeadMessage>> {
-        if let Some(text) = &write.text {
-            needs_words("The message", text)?;
-            fits("The message", text.trim(), LONGEST_MESSAGE)?;
+        let says = with_draft(write.text.as_deref(), write.draft);
+        if let Some(says) = says {
+            needs_words("The message", says)?;
+            fits("The message", says.trim(), LONGEST_MESSAGE)?;
         } else if write.thread.is_some() {
             let why = "Say what the Lead should do with the thread.";
             return Err(Refusal::new(Problem::Invalid, why));
@@ -1906,7 +1910,7 @@ impl OwnerDesk for Orchard {
             mark: write.mark.unwrap_or(0),
         };
         let about = write.about.map(show::kept_about);
-        let word = write.text.as_deref().map(|says| Word {
+        let word = says.map(|says| Word {
             about: about.as_ref(),
             says,
             thread: write.thread.as_ref().map(|up_to| store::UpTo {
@@ -1914,6 +1918,7 @@ impl OwnerDesk for Orchard {
                 newest: up_to.newest,
             }),
             initiative: write.initiative.as_deref(),
+            draft: write.draft,
         });
         // What the Lead asks its tool for is its own setting, which the store reads.
         let order = Order {
@@ -1926,6 +1931,10 @@ impl OwnerDesk for Orchard {
             self.launch(handed.worker, account.id, write.signed_in);
         }
         self.changed();
+        if write.draft.is_some() {
+            // It waits no more, and that belongs to no project.
+            self.everything_changed();
+        }
         self.talk_of(project, LogPart::default()).await
     }
 
@@ -2711,6 +2720,10 @@ impl OwnerDesk for Orchard {
 
     async fn drafts(&self) -> Reply<Vec<Draft>> {
         self.show_drafts().await
+    }
+
+    async fn draft(&self, draft: &str) -> Reply<Draft> {
+        self.show_draft(draft).await
     }
 
     async fn let_draft(&self, owner: &str, reader: &str, set: LetDraft) -> Reply<Vec<Reader>> {

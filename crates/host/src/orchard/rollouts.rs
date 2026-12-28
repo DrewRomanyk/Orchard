@@ -10,12 +10,13 @@ use orchard_core::{
     artifact::{Input, Measured, Type, Value, Values},
     effective::Effective,
     rollout::{
-        self as rule, Ask, CleanUp, Crossed, Ended, Hold, Next, Schedule, Why, long, percent,
+        self as rule, Ask, CleanUp, Crossed, Ended, Hold, Live, Next, Now, Off, Schedule, Why,
+        long, percent,
     },
 };
 use orchard_store::{
-    self as store, ArtifactView, AtPlace, FlagMove, Looked, MayMove, MoveView, OfKind, RolloutEnd,
-    RolloutTap, RolloutView, Tap,
+    self as store, ArtifactView, AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, OfKind,
+    RolloutEnd, RolloutTap, RolloutView, Tap,
 };
 
 use super::{
@@ -57,6 +58,16 @@ struct Way {
     shows: BTreeMap<String, String>,
     set: Effective,
     digest: String,
+}
+
+impl Way {
+    fn for_store(&self) -> store::Way<'_> {
+        store::Way {
+            share: &self.share,
+            with: &self.with,
+            shows: &self.shows,
+        }
+    }
 }
 
 fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> Result<Way, String> {
@@ -140,6 +151,7 @@ pub(super) struct Ready {
     numbers: Vec<String>,
     digest: String,
     share: f64,
+    before: Option<String>,
 }
 
 /// Whether a design means this one. It names it as the kind does, or by its address.
@@ -153,7 +165,8 @@ fn plan(
     task: &str,
     is_merged: bool,
     all: &AllKinds,
-    linked: &[ArtifactView],
+    (linked, before): (&[ArtifactView], &[FlagBefore]),
+    now: i64,
 ) -> Planned {
     let mut missing = Vec::new();
     let mut find =
@@ -226,13 +239,21 @@ fn plan(
         .as_ref()
         .zip(flag)
         .and_then(|(way, there)| way.share.now(&there.fields));
-    let says = says(
+    let mut says = says(
         &schedule,
         &flag_title,
         (is_merged, place_title.as_deref()),
         &number_titles,
         share.unwrap_or(0.0),
     );
+    let before = flag.and_then(|flag| before.iter().find(|one| one.flag == flag.id));
+    if let (Some(flag), Some(way), Some(share), Some(before)) = (flag, &flag_way, share, before) {
+        let as_agreed = way.for_store().is_as_agreed(&flag.fields);
+        for one in what_stays(&schedule, before, (share, as_agreed), now) {
+            says.push(' ');
+            says.push_str(&one);
+        }
+    }
     let ready = match (flag, flag_way, share) {
         (Some(flag), Some(way), Some(share)) if missing.is_empty() => Some(Ready {
             flag: flag.id.clone(),
@@ -241,12 +262,14 @@ fn plan(
             numbers: numbers.iter().flatten().map(|one| one.id.clone()).collect(),
             digest: way.digest,
             share,
+            before: before.map(|before| before.shown.clone()),
         }),
         _ => None,
     };
     Planned {
         shown: RolloutPlan {
             shown: ready.as_ref().map(|ready| ready.digest.clone()),
+            before: ready.as_ref().and_then(|ready| ready.before.clone()),
             flag: flag_title,
             steps: steps(&schedule, None),
             says,
@@ -322,6 +345,69 @@ fn says(
         ));
     }
     says.join(" ")
+}
+
+/// What holds the flag or waits for the owner after this approval as well. The rule that moves it says so,
+/// as if everything else were good.
+fn what_stays(
+    schedule: &Schedule,
+    before: &FlagBefore,
+    (share, as_agreed): (f64, bool),
+    now: i64,
+) -> Vec<String> {
+    let at = before.begins(share, now);
+    let given = Now {
+        now,
+        at,
+        share: Some(share),
+        as_agreed,
+        live: &Live::Yes,
+        numbers: &[],
+        hold: None,
+        tried: before.tried,
+        off: Off::Agreed,
+    };
+    let (_, said) = rule::next(schedule, &given);
+    let had_it = before.at.is_some_and(|at| at.share > 0.0);
+    let held = match said {
+        Next::Asks(Ask::MovedByHand(share)) => Some(format!(
+            "Somebody else moved this flag to {}. It stays there until you say how it goes on.",
+            percent(share)
+        )),
+        // A step whose program runs now can still open it.
+        _ if at.off && (share > 0.0 || said == Next::Stands(Why::Moving)) => Some(
+            "This flag has to be off, and Orchard turns it off. After that it stays off until you let it \
+             begin again."
+                .into(),
+        ),
+        _ if at.off => Some("This flag is off and stays off until you let it begin again.".into()),
+        Next::Asks(Ask::ChangedByHand) => Some(
+            "People do not get what this design says. The flag stays as it is until you change that \
+             there."
+                .into(),
+        ),
+        Next::Asks(Ask::Unsure) => Some(
+            "Nobody knows whether the last move of this flag happened. It stays as it is until you \
+             looked."
+                .into(),
+        ),
+        Next::Asks(Ask::CannotMove) => Some(
+            "This flag could not be moved. It stays as it is until you let Orchard try again.".into(),
+        ),
+        Next::Stands(Why::Moving) => before.tried.map(|tried| {
+            format!(
+                "A step to {} from before can still happen.",
+                percent(tried.to)
+            )
+        }),
+        Next::Stands(Why::Watching { .. } | Why::TriesAt(_)) if had_it => {
+            Some("The time of its step begins again.".into())
+        }
+        _ => None,
+    };
+    let paused = "This flag stays paused. You let it go on yourself.";
+    let paused = before.paused.then(|| paused.into());
+    held.into_iter().chain(paused).collect()
 }
 
 /// `at` is the share of now, and `None` before anybody approved it.
@@ -802,11 +888,7 @@ impl Orchard {
                 flag: look,
                 place,
                 measured: measured.as_deref(),
-                way: way.as_ref().map(|way| store::Way {
-                    share: &way.share,
-                    with: &way.with,
-                    shows: &way.shows,
-                }),
+                way: way.as_ref().map(Way::for_store),
                 kind: &of_kind,
                 digest: way.as_ref().map_or("", |way| &way.digest),
                 operation: &operation,
@@ -886,8 +968,10 @@ impl Orchard {
         linked.retain(|one| one.links.iter().any(|link| link.task == task));
         let all = self.all_kinds().await?;
         let is_merged = self.store.is_merged(SPACE, task).await?;
+        let before = self.store.flags_before(SPACE, task).await?;
+        let (there, now) = ((&*linked, &*before), self.clock());
         let plans = schedules.into_iter();
-        let plans = plans.map(|one| plan(one, task, is_merged, &all, &linked));
+        let plans = plans.map(|one| plan(one, task, is_merged, &all, there, now));
         Ok(plans.collect())
     }
 
@@ -949,8 +1033,10 @@ impl Orchard {
             })?;
             all.push((one.schedule, ready, one.shown.says));
         }
-        let read = read.iter().map(|one| (&one.says, &one.shown));
-        if !read.eq(all.iter().map(|(_, ready, says)| (says, &ready.digest))) {
+        let read = read.iter().map(|one| (&one.says, &one.shown, &one.before));
+        let of_now = all.iter();
+        let of_now = of_now.map(|(_, ready, says)| (says, &ready.digest, &ready.before));
+        if !read.eq(of_now) {
             return Err(outdated("What Orchard would do with a flag has changed."));
         }
         Ok(Rights::New(all, self.clock()))
@@ -1036,6 +1122,7 @@ fn read_before(read: &ReadPlan) -> MayMove<'_> {
         says: &read.says,
         digest: &read.shown,
         share: 0.0,
+        before: read.before.as_deref(),
         now: 0,
     }
 }
@@ -1055,6 +1142,7 @@ impl Rights<'_> {
             says,
             digest: &ready.digest,
             share: ready.share,
+            before: ready.before.as_deref(),
             now,
         })
         .collect()
@@ -1070,7 +1158,7 @@ pub(super) fn own_actions(all: &[RolloutView]) -> BTreeSet<&str> {
 
 #[cfg(test)]
 mod tests {
-    use orchard_core::rollout::At;
+    use orchard_core::rollout::{At, Tried};
 
     use super::*;
 
@@ -1295,5 +1383,107 @@ mod tests {
         };
         assert!(says(true).contains("is merged already, so it begins once you said"));
         assert!(says(false).contains("It begins once this change is merged and you said"));
+    }
+
+    /// What the owner reads beside the tap that approves another design.
+    #[test]
+    fn an_approval_says_what_stays_with_the_flag() {
+        let schedule = Schedule::read(LINES).unwrap();
+        let says = |before: &FlagBefore, share: f64, as_agreed: bool| {
+            what_stays(&schedule, before, (share, as_agreed), 1_000).join(" ")
+        };
+        let good = FlagBefore {
+            flag: "a1".into(),
+            shown: String::new(),
+            paused: false,
+            off_by_owner: false,
+            at: Some(At::given(10.0, 0)),
+            tried: None,
+            rollout: "o1".into(),
+        };
+        let again = "The time of its step begins again.";
+        assert_eq!(says(&good, 10.0, true), again);
+        let closed = FlagBefore {
+            at: Some(At::given(0.0, 0)),
+            ..good.clone()
+        };
+        assert_eq!(says(&closed, 0.0, true), "");
+        let failed_once = FlagBefore {
+            tried: Some(Tried {
+                from: 0.0,
+                to: 10.0,
+                ended: Ended::Refused,
+                tries: 1,
+                at: 0,
+            }),
+            ..closed.clone()
+        };
+        assert_eq!(says(&failed_once, 0.0, true), "", "no step has begun");
+        let turns_off = FlagBefore {
+            at: None,
+            tried: Some(Tried {
+                from: 10.0,
+                to: 0.0,
+                ended: Ended::Running,
+                tries: 1,
+                at: 0,
+            }),
+            ..good.clone()
+        };
+        assert!(says(&turns_off, 10.0, true).contains("Orchard turns it off"));
+        let taken_over = FlagBefore {
+            at: None,
+            ..good.clone()
+        };
+        assert_eq!(says(&taken_over, 30.0, true), "");
+        let paused = FlagBefore {
+            paused: true,
+            ..good.clone()
+        };
+        let stays = "This flag stays paused. You let it go on yourself.";
+        assert!(says(&paused, 10.0, true).ends_with(stays));
+
+        let off = |share| FlagBefore {
+            at: Some(At {
+                off: true,
+                ..At::given(share, 0)
+            }),
+            ..paused.clone()
+        };
+        assert!(says(&off(10.0), 10.0, true).contains("Orchard turns it off"));
+        for share in [10.0, 0.0] {
+            let is_off = says(&off(share), 0.0, true);
+            assert!(is_off.starts_with("This flag is off and stays off"));
+            assert!(is_off.ends_with(stays), "and it was paused as well");
+        }
+        assert!(says(&off(0.0), 25.0, true).contains("moved this flag to 25%"));
+        assert!(says(&good, 25.0, true).contains("moved this flag to 25%"));
+        assert!(says(&good, 10.0, false).contains("do not get what this design says"));
+
+        let after = |ended, tries| FlagBefore {
+            tried: Some(Tried {
+                from: 10.0,
+                to: 50.0,
+                ended,
+                tries,
+                at: 0,
+            }),
+            ..good.clone()
+        };
+        assert!(says(&after(Ended::Unsure, 1), 10.0, true).contains("Nobody knows whether"));
+        assert!(says(&after(Ended::Refused, 3), 10.0, true).contains("could not be moved"));
+        assert!(says(&after(Ended::Running, 1), 10.0, true).contains("A step to 50%"));
+        // Nobody has it yet, and the step that runs can still open it.
+        let runs = FlagBefore {
+            tried: after(Ended::Running, 1).tried,
+            ..off(10.0)
+        };
+        assert!(says(&runs, 0.0, true).contains("Orchard turns it off"));
+        assert_eq!(says(&after(Ended::Refused, 1), 10.0, true), again);
+        assert_eq!(
+            says(&after(Ended::Unsure, 1), 50.0, true),
+            again,
+            "it happened"
+        );
     }
 }

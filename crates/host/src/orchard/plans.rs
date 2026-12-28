@@ -48,8 +48,13 @@ pub fn aim<'a>(
     }
     Ok(Aim {
         name: words("The name", name, NAME)?,
-        goal: words("The goal", goal, TEXT)?,
-        reached_when: words("How one sees that the goal is reached", reached_when, TEXT)?,
+        // The owner may leave these two empty. The name has to do then.
+        goal: at_most("The goal", goal.trim(), TEXT)?,
+        reached_when: at_most(
+            "How one sees that the goal is reached",
+            reached_when.trim(),
+            TEXT,
+        )?,
         wanted_by,
     })
 }

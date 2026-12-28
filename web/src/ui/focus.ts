@@ -47,6 +47,9 @@ export const writesElsewhere = (from?: Element | null): boolean => {
   return now !== from && (isField(now) || now instanceof HTMLIFrameElement);
 };
 
+/** Whether the keyboard is on a tab. Whoever goes from one to the next stays there, whatever each of them opens. */
+export const onTab = (): boolean => document.activeElement?.closest("[role=tablist]") != null;
+
 /** Whether a screen reader says nothing of what comes here, because something above the page hides it. Then `say` has to say it. */
 export const isUnheard = (el: Element | null): boolean => el?.closest("[aria-hidden=true]") != null;
 
