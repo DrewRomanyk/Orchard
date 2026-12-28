@@ -1030,6 +1030,7 @@ const STILL: &[(&str, &str)] = &[
     ("looked", "what GitHub says of a tap from before"),
     ("stands", "what GitHub says of a tap from before"),
     ("was_made", "only reads"),
+    ("made_task", "only reads"),
     ("take_up", "ends it"),
     ("say", "a word about what is outside"),
     ("report", "a word about what is outside"),

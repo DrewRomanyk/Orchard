@@ -824,6 +824,7 @@ impl WorkerDesk for Orchard {
                     proposal: view.number,
                     message: view.message.as_ref().map(|(number, _)| *number),
                     state: lists::state(&view),
+                    left_out: view.left_out().into_iter().map(str::to_owned).collect(),
                     why: view.list.why,
                     titles: (view.list.tasks.into_iter())
                         .map(|line| line.title)

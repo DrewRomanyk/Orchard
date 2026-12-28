@@ -136,6 +136,25 @@ test("a tap without an answer keeps its ID when it is repeated, and only then", 
   assert.equal(wire.posts().at(-1)!.body!.requestId, "tap-4", "another change is another tap");
 });
 
+test("what was sent stays as it was until it is known what became of it", async () => {
+  const { wire, host } = await open();
+  const body = { a: 1, b: "as it was" };
+  assert.equal(host.sentTo("/api/act"), undefined);
+  wire.held.add("POST /api/act");
+  const lost = host.change("/api/act", body);
+  assert.equal(host.sentTo("/api/act"), undefined, "nothing is lost yet");
+  wire.posts()[0]!.drop();
+  await lost;
+  await settle();
+  assert.equal(host.sentTo("/api/act"), body);
+  const again = host.change("/api/act", host.sentTo("/api/act")!);
+  assert.equal(host.sentTo("/api/act"), body, "also while it goes out again");
+  assert.deepEqual(wire.posts()[1]!.body, wire.posts()[0]!.body);
+  wire.posts()[1]!.answer(409, { error: "outdated", message: "Something changed." });
+  await again;
+  assert.equal(host.sentTo("/api/act"), undefined, "a refusal says that it did not happen");
+});
+
 test("a refusal gives the Host's words and loads everything again", async () => {
   const { wire, host } = await open();
   host.watch(THING);

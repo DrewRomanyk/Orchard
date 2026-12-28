@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, dock, expect, more, needsYou, standing, startLater, step, test, takes, picker, beside, made } from "./orchard.ts";
+import { audit, beside, dock, doing, expect, made, more, needsYou, picker, standing, startLater, step, takes, test } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -460,7 +460,8 @@ test("each accepted step can be reopened from the ordinary address of its task, 
     await expect(build).toBeFocused({ timeout: 50 });
   }).toPass({ intervals: [0] });
   await page.keyboard.press("Enter");
-  const window = page.getByRole("dialog", { name: "Reopen Build?" });
+  const window = doing(page);
+  await expect(window.getByRole("heading", { name: "Reopen Build?" })).toBeVisible();
   await expect(window.getByText(/^This undoes what you accepted: Review at [0-9a-f]{7}\./)).toBeVisible();
   await window.getByLabel("What should change?").fill("Add the new journey.");
   await window.getByRole("button", { name: "Reopen Build" }).click();

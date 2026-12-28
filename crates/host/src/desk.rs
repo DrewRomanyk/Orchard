@@ -126,6 +126,8 @@ desk! {
         /// `of` is `Phase.newerBase` and `save` the number of the newest save, or 0. An answer about
         /// other ones is refused.
         newer_base(phase: &str, of: &str, save: i64) -> WouldBring;
+        /// What one more wait of this task would be about now.
+        could_wait(task: &str) -> CouldWait;
         /// For the owner to copy. This asks nobody.
         review_text(task: &str) -> ReviewText;
         /// What would be sent. This asks the project's place, and changes nothing there. `accepting`
@@ -1085,6 +1087,9 @@ told! {
         state: ProposalState,
         why: String,
         titles: Vec<String>,
+        /// Those of `titles` that the owner left out when they accepted the list. They are no tasks.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<String>,
     }
 
     struct PlannedTask {
