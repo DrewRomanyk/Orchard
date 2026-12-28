@@ -105,6 +105,10 @@ test("in a project without a Lead the owner chooses its model here, and the same
   await expect(send(page)).toHaveAccessibleDescription(/Choose a model for the Lead first\./);
   await takes(page, /^Codex/);
   await audit(page);
+  const called = await name(page).inputValue();
+  await name(page).fill("");
+  await expect(send(page)).toHaveAccessibleDescription(/Give the initiative a name\./);
+  await name(page).fill(called);
   await send(page).click();
   await there(page, "Anybody can write a pack", "Anybody can write a pack");
   expect(taps(orchard)).toEqual([{ path: TAP, body: expect.objectContaining({ projectId: "prj-pack", text: "Anybody can write a pack", newInitiative: { name: "Anybody can write a pack", goal: "Anybody can write a pack", reachedWhen: "" } }) }]);
@@ -227,31 +231,54 @@ test("a message in the Lead's thread does not end a lost tap for an initiative",
   expect(made(orchard, "Quiet nights")).toHaveLength(1);
 });
 
-for (const arrives of [true, false]) test(`a lost tap that ${arrives ? "arrived is found" : "did not arrive gives the words back"} also if the project has no Lead any more`, async ({ page, orchard }) => {
-  const { mock } = orchard;
-  await orchard.open("projects/prj-pack/new-initiative");
+/** A tap whose answer is lost, and then the project has no Lead any more. */
+const losesItsLead = async (page: Page, { mock, open }: Orchard) => {
+  await open("projects/prj-pack/new-initiative");
   await wish(page).fill("Calm nights");
   mock.loseAnswers = mock.loseNews = true;
-  if (!arrives) await page.route("**/lead/messages", (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
   await send(page).click();
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
   delete mock.project("prj-pack").lead;
   mock.loseAnswers = mock.loseNews = false;
-  if (arrives) {
-    await page.reload();
-    await there(page, "Calm nights", "Calm nights");
-    expect(made(orchard, "Calm nights")).toHaveLength(1);
-    return;
-  }
+};
+
+test("a lost tap that arrived is found also if the project has no Lead any more", async ({ page, orchard }) => {
+  await losesItsLead(page, orchard);
+  await page.reload();
+  await there(page, "Calm nights", "Calm nights");
+  expect(made(orchard, "Calm nights")).toHaveLength(1);
+});
+
+test("without the Lead and with another name of the initiative the very same tap can go out again, and makes nothing twice", async ({ page, orchard }) => {
+  await losesItsLead(page, orchard);
+  const { initiative } = orchard.mock.world.leadTalk.get("prj-pack")!.at(-1)!;
+  initiative!.name = made(orchard, "Calm nights")[0]!.name = "Quiet nights";
+  await page.reload();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  for (const one of [wish(page), name(page), projectChoice(page)]) await expect(one).toBeDisabled();
+  await send(page).click();
+  await there(page, "Calm nights", "Quiet nights");
+  expect(made(orchard, "Calm nights")).toEqual([]);
+  expect(made(orchard, "Quiet nights")).toHaveLength(1);
+});
+
+test("a lost tap that did not arrive gives the words back once a project without its Lead refuses it", async ({ page, orchard }) => {
+  await page.route("**/lead/messages", (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
+  await losesItsLead(page, orchard);
+  await page.unroute("**/lead/messages");
   // It belongs to its project until then, also if the owner looks at another one first.
   await orchard.open("projects/prj-orchard/new-initiative");
   await expect(page).toHaveURL(/#\/projects\/prj-pack\/new-initiative$/);
-  await wish(page).fill("Calm days");
-  await expect(name(page)).toHaveValue("Calm days");
+  await expect(wish(page)).toBeDisabled();
+  await send(page).click();
+  await expect(page.getByText("This project has no Lead.")).toBeVisible();
+  await expect(wish(page)).toBeEnabled();
+  await expect(wish(page)).toHaveValue("Calm nights");
   await takes(page, /^Codex/);
   await send(page).click();
-  await there(page, "Calm days", "Calm days");
-  expect(taps(orchard).map(({ path }) => path)).toEqual([TAP]);
+  await there(page, "Calm nights", "Calm nights");
+  expect(taps(orchard).at(-1)!.path).toBe(TAP);
+  expect(made(orchard, "Calm nights")).toHaveLength(1);
 });
 
 test("whoever lets go of a lost tap can change the words again, also after a reload", async ({ page, orchard }) => {

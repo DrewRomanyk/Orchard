@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
-import type { Agent, BeginWithLead, Begun, LeadMessage, Project } from "../api/types.ts";
+import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
 import { isWaiting } from "../talk/steps.ts";
@@ -195,24 +195,42 @@ function useArrival(key: string, next: Goes["next"]): void {
 }
 
 /**
- * The Lead can be gone since a tap whose answer was lost. Either its words are in the conversation, or they are the owner's
- * again. True until that is known.
+ * The Lead can be gone since a tap to it whose answer was lost. The Host still knows such a tap by its ID, so the page offers the
+ * very same one again. Of one without an ID the conversation says whether it arrived, and if not, the words are the owner's again.
  */
-function useLeftOver(project: Project | undefined, said: LeadMessage[] | undefined, { key, told, tell }: Written, begins: Begins | undefined, next: Goes["next"]): boolean {
+function useLeftOver(project: Project | undefined, { key, told, tell }: Written, begins: Begins | undefined, next: Goes["next"]) {
   const host = useHost();
   const id = project?.id;
-  const sending = useSending(id === undefined ? "" : sentAt({ talk: paths.read.leadTalk(id) }, key, begins));
-  const known = !useRenewing() && !sending && said !== undefined;
-  useEffect(() => {
-    if (!told || !known || id === undefined) return;
-    const arrived = said.findLast((one) => one.from === "owner" && one.n > told.newest && isWhatWasSent(one, told));
+  const to = paths.read.leadTalk(id ?? "");
+  const at = sentAt({ talk: to }, key, begins);
+  const said = useRead(told && project && to).value;
+  const change = useChange(undefined, true);
+  const busy = useSending(at) || change.busy;
+  const known = !useRenewing() && !busy && said !== undefined;
+  const done = () => {
     tell(undefined);
-    if (!arrived) return;
-    putAway(host, key, told.text);
+    putAway(host, key, told?.text);
     host.setDraft(startOf(key), undefined);
-    next(id, madeFor(arrived));
-  }, [host, id, key, told, known, said]);
-  return told !== undefined;
+  };
+  useEffect(() => {
+    if (!told || !known) return;
+    const arrived = said.findLast((one) => one.from === "owner" && one.n > told.newest && isWhatWasSent(one, told));
+    if (arrived) { done(); next(id!, madeFor(arrived)); }
+    else if (told.requestId === undefined) tell(undefined);
+  }, [host, key, told, known, said]);
+  if (!told) return undefined;
+  const { requestId, ...sent } = told;
+  return {
+    change: { ...change, busy },
+    undo: () => { host.forget(at); tell(undefined); },
+    again: requestId === undefined ? undefined : () => {
+      host.recall(at, sent, requestId);
+      void change.send<LeadMessage[], WriteToLead>(to, sent, {
+        say: "Your words are with the project", at, refused: () => tell(undefined), done,
+        next: (now) => next(id!, madeFor(now.findLast((one) => one.from === "owner" && one.n > sent.newest && one.text === sent.text))),
+      });
+    },
+  };
 }
 
 function FirstWords({ where, label, without, written, quiet = false, next, tools, id = WISH, thread, about, draft, initiative, begins, take }: Goes) {
@@ -229,15 +247,16 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const [tapped, tell] = useDraft<Tapped>(tappedOf(key));
   useArrival(key, next);
   const sends = useChange(undefined, true);
-  // It can also be on its way from before the owner left and came back.
-  const change = { ...sends, busy: useSending(at) || sends.busy };
   const tap = useRef<HTMLButtonElement>(null);
   const project = where === NEW ? undefined : where?.project;
   const fresh = where === NEW;
   // One that lost its Lead can have a conversation.
   const said = useRead(project && paths.read.leadTalk(project.id)).value;
-  const leftOver = useLeftOver(project, said, written, begins, next);
-  const locked = tapped !== undefined || leftOver || change.busy;
+  const leftOver = useLeftOver(project, written, begins, next);
+  // It can also be on its way from before the owner left and came back.
+  const sending = useSending(at) || sends.busy;
+  const change = leftOver?.change ?? { ...sends, busy: sending };
+  const locked = tapped !== undefined || leftOver !== undefined || change.busy;
   const words = (tapped ? tapped.body.text ?? "" : written.text);
   const text = words.trim();
   const idle = !text && !draft;
@@ -268,7 +287,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   });
   const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (idle ? without
     : tapped ? undefined
-    : leftOver ? "Off until it is known whether your last tap arrived."
+    : leftOver ? (leftOver.again ? undefined : "Off until it is known whether your last tap arrived.")
     : draft?.gone ? DRAFT_GONE
     : where === undefined ? "Choose a project first."
     : start.takes && fresh ? "First choose your repository, or go back to a new folder."
@@ -311,14 +330,14 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   };
   return (
     <>
-      <Words id={id} label={label} placeholder={label} written={{ text: words, set: written.set, told: tapped }} busy={change.busy || leftOver} tap={tap} draft={draft !== undefined}
-        above={draft && <DraftChip id={`${id}-draft`} draft={draft} sent={locked} />} undo={() => { host.forget(at); letGo(host, key); focusOn(id); }}
+      <Words id={id} label={label} placeholder={label} written={{ text: words, set: written.set, told: tapped ?? written.told }} busy={change.busy} tap={tap} draft={draft !== undefined}
+        above={draft && <DraftChip id={`${id}-draft`} draft={draft} sent={locked} />} undo={() => { host.forget(at); leftOver?.undo(); letGo(host, key); focusOn(id); }}
         tools={<>{tools}{where !== undefined && accounts && accounts.length > 0 && (
           <Tool account={account}>
             <ModelPicker quiet setting called="Model for the Lead" none="Choose a model for the Lead" accounts={accounts} chosen={agent} onPick={(agent) => set({ agent })} whyNot={notReady} disabled={locked} />
           </Tool>
         )}{project?.paused && <Note of="pause">The project is paused.</Note>}</>}>
-        {tapped ? <Act key="send" {...button} shown={nothing} off={off} onAct={() => send(tapped)}>{says ?? SEND}</Act>
+        {tapped || leftOver ? <Act key="send" {...button} shown={nothing} off={off} onAct={() => (tapped ? send(tapped) : leftOver?.again?.())}>{says ?? SEND}</Act>
           : <Act key="send" {...button} shown={shown} off={off} onAct={begin}>{says ?? SEND}</Act>}
       </Words>
       {more && project && <p><ProjectName of={project} /> has no Lead yet. A Lead reads the project and proposes tasks. It also sees the questions of workers before you do.</p>}

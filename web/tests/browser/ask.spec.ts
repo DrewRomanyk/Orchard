@@ -206,6 +206,22 @@ test("a tap whose end nobody knows belongs to its project, also once that has no
   await expect(page.getByText("It is not known whether this arrived.")).toHaveCount(0);
 });
 
+test("a tap that arrived is found from another project too, also once its own has no Lead any more", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring only by day");
+  mock.loseAnswers = mock.loseNews = true;
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  delete mock.project("prj-pack").lead;
+  mock.loseAnswers = mock.loseNews = false;
+  await orchard.open("projects/prj-orchard/new");
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  await expect(talk(page).getByText("Ring only by day")).toHaveCount(1);
+  await orchard.open("projects/prj-pack/new");
+  await expect(wish(page)).toHaveValue("");
+});
+
 test("what costs money for each use, and what is in the way, stands in front of the button", async ({ page, orchard }) => {
   const account = orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!;
   account.pays = "Your own key. About $3 for an hour.";
