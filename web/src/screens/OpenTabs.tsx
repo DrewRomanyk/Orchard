@@ -16,7 +16,7 @@ import { useRead, useReads } from "../ui/use.ts";
 import { checkWord, isRunning } from "../ui/words.ts";
 import { KindIcon } from "./Artifact.tsx";
 import { DOES } from "./OnTask.tsx";
-import { checksFor, CheckSign } from "./Shown.tsx";
+import { checksOn, CheckSign, signOf } from "./Shown.tsx";
 
 // What is open at the right, as tabs with a short name, a sign of what it is and how it stands. To open or to close one decides
 // nothing and starts nothing.
@@ -101,7 +101,7 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
     }
     case "changes": return { name: "Changes", more: phase?.name, whole: `Changes${phase ? ` of ${phase.name}` : ""}${whose}`, icon: plainIcon(Changed) };
     case "checks": {
-      const state = phase && checksAt(phase);
+      const state = phase && checksAt(phase, of[2]);
       return { name: "Checks", more: phase?.name, whole: `Checks${phase ? ` of ${phase.name}` : ""}${whose}`, icon: plainIcon(List), ...(state && { sign: <CheckSign state={state} />, says: checkWord[state].toLowerCase() }) };
     }
     case "design": {
@@ -149,10 +149,10 @@ function standingOf(steps: Phase[], needs: (fits: (item: InboxItem) => boolean) 
   return steps.every(({ status }) => status === "done" || status === "left_out") ? SIGNS.done : SIGNS.waiting;
 }
 
-/** The checks of the newest work in one sign: the worst that somebody has to know. */
-function checksAt(phase: Phase): CheckState | undefined {
-  const commit = phase.save?.commit ?? phase.result?.commit;
-  if (commit === undefined) return undefined;
-  const states = checksFor(commit, phase).map(({ state }) => state);
+/** The checks of this commit, or of the newest work, in one sign: the worst that somebody has to know. */
+function checksAt(phase: Phase, of: string | undefined): CheckState | undefined {
+  const commit = of || (phase.save ?? phase.result)?.commit;
+  const on = commit === undefined ? undefined : checksOn(commit, phase);
+  const states = (on?.all ?? []).map(({ state }) => signOf(state, on?.then));
   return (["fail", "running", "unknown", "cancelled", "waiting", "skipped", "pass"] as const).find((one) => states.includes(one));
 }

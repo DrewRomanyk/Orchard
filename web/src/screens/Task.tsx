@@ -208,8 +208,8 @@ function coversIn(panel: string | undefined, task: Task, bar: Phase | undefined)
   const phase = task.phaseDetails.find(({ id }) => id === phaseId);
   const newest = phase?.save?.commit ?? phase?.result?.commit;
   const shown = rest.join(".") || newest;
-  if (!bar) return what === "checks" || shown?.split("..").at(-1) === newest ? undefined : { back: "Close these older changes", leave: closePanel };
+  if (!bar) return shown?.split("..").at(-1) === newest ? undefined : { back: `Close these older ${what}`, leave: closePanel };
   const { commit } = bar.result!;
-  if (what === "checks" ? phaseId === bar.id : shown === commit) return undefined;
-  return { back: `See the ${what} of this result`, leave: () => go(withPanel(location.hash, what === "checks" ? panelOf(what, bar) : panelOf(what, bar, commit)), { replace: true }) };
+  if (shown === commit && (what === "changes" || phaseId === bar.id)) return undefined;
+  return { back: `See the ${what} of this result`, leave: () => go(withPanel(location.hash, panelOf(what, bar, commit)), { replace: true }) };
 }

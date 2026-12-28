@@ -1,7 +1,7 @@
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { dock, needsYou, step } from "../browser/orchard.ts";
+import { beside, dock, needsYou, step } from "../browser/orchard.ts";
 import { CHECK, expect, test, toApprove } from "./orchard.ts";
 
 // Several runs and their checks follow each other here, and a busy computer takes its time for that.
@@ -77,6 +77,43 @@ test("after the last try the owner has it, with what failed and one more run for
   await expect(page.getByRole("link", { name: "Checks The one that must pass did" })).toBeVisible(PLAYED);
   await expect(why).toHaveCount(0);
   await expect(tries.getByText("Try 1 of 1: Unit tests failed")).toBeVisible();
+});
+
+test("the checks of a result that went back stay those of its commit, also once the next worker saved", async ({ page, orchard }) => {
+  const saves = `
+call take_messages {}
+write notes.md right
+call save_progress {"note": "Said it right"}
+hang
+`;
+  await toApprove(page, orchard, [handsIn("wrong"), saves]);
+  await often(page, "Never");
+  await approve(page).click();
+  const checks = page.getByRole("main").getByRole("link", { name: /^Checks / });
+  await expect(checks).toHaveText(/Unit tests failed$/, PLAYED);
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  await dock(page).getByRole("textbox").fill("Say it right.");
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  // The work went on, and nothing is handed in yet.
+  await expect(checks).toHaveText([/The one that must pass did$/, /When sent back: Unit tests failed$/], PLAYED);
+  await expect(page.getByText("The newest save is “Said it right”")).toBeVisible();
+  const task = page.url();
+
+  const panel = beside(page, "Checks");
+  const again = panel.getByRole("button", { name: "Run the checks again" });
+  const [now, then] = await checks.evaluateAll((all) => all.map((one) => /[0-9a-f]{40}/.exec(one.getAttribute("href")!)?.[0] ?? ""));
+  expect(now).not.toBe(then);
+  await checks.nth(1).click();
+  await expect(panel.getByRole("listitem").filter({ hasText: "Unit tests" })).toHaveText(/Failed$/);
+  await expect(panel).toContainText(`So they stood on ${then!.slice(0, 7)} when you sent it back`);
+  await expect(again, "only the newest save is checked again").toHaveCount(0);
+  await panel.getByRole("link", { name: "See the checks of save 2" }).click();
+  await expect(panel).toContainText(`on a clean copy of ${now!.slice(0, 7)}`);
+  await expect(panel.getByRole("listitem").filter({ hasText: "Unit tests" })).toContainText("Passed");
+  await expect(again).toBeVisible();
+  await page.goto(task);
+  await checks.nth(0).click();
+  await expect(panel).toContainText(`on a clean copy of ${now!.slice(0, 7)}`);
 });
 
 test("while the checks run nothing needs the owner, and they can take the tries back", async ({ page, orchard }) => {
