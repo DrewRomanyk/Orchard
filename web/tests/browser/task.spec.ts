@@ -40,39 +40,6 @@ test("a tap in the menu goes to the row that was pressed, also if another one co
   await expect(doing(page)).toContainText("Paste a link or a path");
   await expect(page.getByRole("menu")).toHaveCount(0);
 
-  // A finger that went down between two rows chooses neither, whatever is there by its end.
-  await page.keyboard.press("Escape");
-  await expect(doing(page)).toHaveCount(0);
-  const menu = page.getByRole("menu");
-  const works = async (now: boolean) => {
-    Object.assign(review!, now ? atWork : { status: "blocked", run: undefined });
-    orchard.mock.changed(["t-pays"], ["prj-orchard"]);
-    await expect(late).toHaveCount(now ? 1 : 0);
-    // The menu finds its place anew after that.
-    return menu.evaluate(async (box) => {
-      const rows = () => [...box.querySelectorAll("[role^=menuitem]")].map((one) => { const { x, y, width, height } = one.getBoundingClientRect(); return { x: x + width / 2, from: y, to: y + height }; });
-      for (let was = "", still = 0; still < 5; was = JSON.stringify(rows())) {
-        await new Promise((done) => requestAnimationFrame(done));
-        still = was === JSON.stringify(rows()) ? still + 1 : 0;
-      }
-      return rows();
-    });
-  };
-  await page.getByRole("button", { name: "More about this task" }).click();
-  await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
-  const [after, before] = [await works(true), await works(false)];
-  const at = before.slice(1).map(({ x, from }, i) => ({ x, y: (before[i]!.to + from) / 2, gap: from - before[i]!.to })).find(({ gap, y }) => gap > 4 && after.some((row) => row.from + 4 < y && y < row.to - 4));
-  expect(at, "a place between two rows gets one").toBeDefined();
-  const isRow = () => page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest("[role^=menuitem]")), at!);
-  expect(await isRow(), "the finger goes down on no row").toBe(false);
-  const lift = await presses(page, at!);
-  await works(true);
-  expect(await isRow(), "a row is there as it goes up").toBe(true);
-  await lift();
-  await page.waitForTimeout(300);
-  await expect(menu).toBeVisible();
-  await expect(doing(page)).toHaveCount(0);
-
   // Whoever slides to another row and lets go there chose neither.
   await page.keyboard.press("Escape");
   await expect(doing(page)).toHaveCount(0);
@@ -85,6 +52,29 @@ test("a tap in the menu goes to the row that was pressed, also if another one co
   await page.mouse.up();
   await expect(page.getByRole("menu")).toBeVisible();
   await expect(doing(page)).toHaveCount(0);
+});
+
+test("a finger that was down before a menu opened chooses no row of it", async ({ page, orchard }) => {
+  test.skip(test.info().project.name !== "phone", "A mouse gives no click to a row that it did not go down on.");
+  await orchard.open("tasks/t-pays");
+  const [button, menu, row] = [page.getByRole("button", { name: "More about this task" }), page.getByRole("menu"), page.getByRole("menuitem", { name: "Add an artifact…" })];
+  const opens = async () => {
+    await button.press("Enter");
+    await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
+    const { x, y, width, height } = (await row.boundingBox())!;
+    return { x: x + width / 2, y: y + height / 2 };
+  };
+  const at = await opens();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  const lift = await presses(page, at);
+  expect(await opens()).toEqual(at);
+  await lift();
+  await page.waitForTimeout(300);
+  await expect(menu).toBeVisible();
+  await expect(doing(page)).toHaveCount(0);
+  await row.tap();
+  await expect(doing(page)).toContainText("Paste a link or a path");
 });
 
 test("the mouse can go down on the button of a menu and be let go on a row", async ({ page, orchard }) => {
