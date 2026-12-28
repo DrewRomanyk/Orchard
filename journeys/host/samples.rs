@@ -1217,6 +1217,13 @@ pub fn model() -> OfferedModel {
     }
 }
 
+pub fn favorite() -> Favorite {
+    Favorite {
+        account_id: s("codex"),
+        model: s("big"),
+    }
+}
+
 pub fn what_is_left() -> WhatIsLeft {
     let limit = |name: &str, left, resets: Option<&str>| LeftOf {
         name: s(name),
@@ -1638,6 +1645,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SetStarts",
             json!({"requestId": "1", "starts": "balanced", "byUse": {"mark": "m2", "number": 3}}),
+        ),
+        (
+            "SetFavorite",
+            json!({"requestId": "1", "model": "big", "isFavorite": true}),
         ),
         (
             "SetBudget",

@@ -1,5 +1,5 @@
 import { noProgram, STOPPED } from "../../mock/server.ts";
-import { audit, beside, dock, expect, startLater, test, toSettings, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, startLater, test, toSettings, type Orchard, takes, beside } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
 const FIELD = "Write to the Lead";
@@ -58,11 +58,11 @@ test("the settings name the agent for new work, and the owner chooses another or
   project(orchard).agent = { accountId: "acc-codex", asks: { effort: "low" } };
   await orchard.open("projects/prj-orchard/settings");
   const area = page.getByRole("region", { name: "Agent for new tasks" });
-  await expect(area).toContainText("Codex, the default model with low effort. Chosen already for all new tasks.");
+  await expect(area).toContainText("Codex chooses the model, with low effort. Chosen already for all new tasks.");
   await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
   await expect(area.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
   await audit(page);
-  await area.getByRole("radio", { name: "Ask me each time" }).check();
+  await takes(area, /^Ask me each time/);
   // It stays in sight until it is saved.
   await expect(area.getByRole("button", { name: "Close the agent for new tasks" })).toHaveCount(0);
   await area.getByRole("button", { name: "Save this agent" }).click();
@@ -657,7 +657,7 @@ test("a message goes to a Lead at work whatever a start would cost, and the line
   await expect(field).toHaveValue("");
   mock.leadReplies("prj-orchard", "Done.");
   await expect(page.getByRole("log").getByText("Done.")).toBeVisible();
-  await page.getByRole("button", { name: /^Codex/ }).click();
+  await page.getByRole("button", { name: /^Who answers: Codex/ }).click();
   await expect(page.getByRole("dialog").getByText("Paid by: Your ChatGPT plan, which has changed.")).toBeVisible();
 });
 

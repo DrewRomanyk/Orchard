@@ -1,15 +1,20 @@
 import { useEffect, useId } from "react";
 import * as paths from "../api/paths.ts";
 import type { Lead, LeadMessage, Project } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { ChevronDown } from "../components/icons.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.tsx";
 import { PanelTitle } from "../frame/SidePanel.tsx";
-import { Composer, Note, Tool, useWritten } from "../talk/Composer.tsx";
-import { nextAs } from "../talk/models.ts";
+import { Composer, Known, Note, Tool, useWritten } from "../talk/Composer.tsx";
+import { Agent } from "../talk/Agent.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
+import { nextAs } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useChange, useRead } from "../ui/use.ts";
+import { NotListed } from "./AgentLine.tsx";
 import { toLead, Starts, theLead } from "./LeadRun.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ListsWait } from "./Proposal.tsx";
@@ -94,9 +99,19 @@ export function LeadTool({ project: { id, paused }, lead }: { project: Project; 
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
   return (
     <>
-      <Tool account={account} of={nextAs(lead.asks)} who="Lead">
-        {account && <Starts account={account} />}
-        <p><a className="text-primary" href={href(["projects", id, "settings"])}>Change the Lead</a></p>
+      <Tool account={account}>
+        <Popover>
+          <PopoverTrigger render={<Button variant="ghost" size="sm" className="min-w-0 font-normal text-muted-foreground" />}>
+            <span className="sr-only">Who answers: </span>
+            <span className="min-w-0 truncate">{account ? <Agent account={account} of={nextAs(lead.asks)} /> : "The Lead"}</span>
+            <ChevronDown />
+          </PopoverTrigger>
+          <PopoverContent aria-label="Who answers" className="grid w-[calc(100vw-1rem)] grid-cols-[minmax(0,1fr)] gap-2 p-3 text-sm sm:w-96">
+            {account && <><Starts account={account} /><Known account={account} who="Lead" /></>}
+            <p><a className="text-primary" href={href(["projects", id, "settings"])}>Change the Lead</a></p>
+          </PopoverContent>
+        </Popover>
+        {account && lead.status !== "working" && <NotListed brief account={account} asks={lead.asks} />}
       </Tool>
       {paused && <Note of="pause">The project is paused.</Note>}
     </>

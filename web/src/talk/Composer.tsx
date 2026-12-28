@@ -2,11 +2,10 @@ import { createContext, useContext, useEffect, useRef, type ReactNode, type RefO
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
 import type { Account, Paused, Run, WriteInThread, WriteToLead } from "../api/types.ts";
-import { Button } from "../components/button.tsx";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "../components/dialog.tsx";
-import { ArrowUp, ChevronDown, Square } from "../components/icons.tsx";
+import { ArrowUp, Square } from "../components/icons.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "../screens/AskAgain.tsx";
+import type { Takes } from "../screens/Asks.tsx";
 import { chosenAccount, notReady, type Terms } from "../screens/facts.ts";
 import { COPYING } from "../screens/Folder.tsx";
 import { Limit } from "../screens/Limit.tsx";
@@ -17,8 +16,6 @@ import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useSending, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
 import { isWaiting } from "./steps.ts";
-import { Agent } from "./Agent.tsx";
-import type { Knows } from "./models.ts";
 import type { Line, Partner } from "./Conversation.tsx";
 
 // Where the owner writes to an agent. The Lead of a project and the agent of a thread go by the same rules, so there is
@@ -78,6 +75,8 @@ export interface Payer {
     last?: string | undefined;
     /** The account of the agent at work, if the owner could have chosen another one. */
     reader?: string | undefined;
+    /** With which model and effort it starts, if the owner can choose them here. */
+    takes?: Takes;
   };
   /** What to call a change of these, for a tap that starts an agent or not. */
   changed: (was: Payer["facts"], now: Payer["facts"], starts: boolean) => string | undefined;
@@ -85,8 +84,8 @@ export interface Payer {
   of: (was: Payer["facts"]) => Terms | undefined;
   /** Why it cannot be this one now. */
   off?: string | undefined;
-  /** What the owner chose for it besides. */
-  more?: Pick<WriteInThread, "asks">;
+  /** What to send besides, of what the owner read. */
+  more?: (was: Payer["facts"]) => Pick<WriteInThread, "asks">;
 }
 
 /** Which run a decision is about. */
@@ -239,7 +238,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       const by = payer.of(was.payer);
       if (!by) return;
       const told = written.told ?? {
-        ...(text && { text }), ...chosenAccount(by), ...(starts && payer.more), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, ...was.pause,
+        ...(text && { text }), ...chosenAccount(by), ...(starts && payer.more?.(was.payer)), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, ...was.pause,
         ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }),
         ...(was.initiative && { initiative: was.initiative.id }),
       };
@@ -252,26 +251,23 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   );
 }
 
-/** Who answers, in one line below the field. A tap shows what there is to know of it, and in `children` what else one can choose. */
-export function Tool({ account, of, who, disabled = false, children }: { account: Account | undefined; of?: Knows | undefined; who: "Lead" | "thread"; disabled?: boolean; children: ReactNode }) {
+/** All there is to know of who answers, behind the button that names them. */
+export const Known = ({ account, who }: { account: Account; who: "Lead" | "thread" }) => (
+  <>
+    <RunsAs account={account} />
+    <Through account={account} who={who} />
+    <Limit account={account} />
+    <Kept account={account} />
+    <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />
+  </>
+);
+
+/** Who answers, in one line below the field: the button that names them, and what the owner has to know before a tap. */
+export function Tool({ account, children }: { account: Account | undefined; children: ReactNode }) {
   const { ready } = useContext(In);
   return (
     <>
-      <Dialog>
-        <DialogTrigger render={<Button variant="ghost" size="sm" className="font-normal text-muted-foreground data-disabled:border-transparent" focusableWhenDisabled disabled={disabled} />}>
-          <span className="min-w-0 truncate">{account ? <Agent account={account} of={of ?? {}} /> : "Choose who answers"}</span>
-          <ChevronDown />
-        </DialogTrigger>
-        <DialogContent className="max-w-lg">
-          <DialogHeader><DialogTitle>Who answers</DialogTitle></DialogHeader>
-          {children}
-          {account && <RunsAs account={account} />}
-          {account && <Through account={account} who={who} />}
-          {account && <Limit account={account} />}
-          {account && <Kept account={account} />}
-          {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
-        </DialogContent>
-      </Dialog>
+      {children}
       {account?.byUse !== undefined && <Note of="cost">Costs money: <Inert text={account.pays} /></Note>}
       {ready && account?.runsAs !== undefined && <span><Inert text={account.runsAs} /></span>}
       {account?.limit && <Note of="limit">Used up, probably until <When at={account.limit.until} />.</Note>}

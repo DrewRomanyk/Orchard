@@ -2,9 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { LONGEST_FOR_LEAD } from "../api/generated.ts";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Account, InitiativeSummary, Lead, LeadMessage, Project, SetLead, Thread, ThreadMessage } from "../api/types.ts";
+import type { Account, Agent, InitiativeSummary, Lead, LeadMessage, Project, SetLead, Thread, ThreadMessage } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { Choice, Choices } from "../components/choice.tsx";
 import { Talk } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { PanelTitle, useRoomForPanel } from "../frame/SidePanel.tsx";
@@ -20,12 +19,15 @@ import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDemo, useDraft, useHost, useRead } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
+import { NotListed, PaidBy } from "./AgentLine.tsx";
+import { sentAsks } from "./Asks.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { NewInitiativeForm } from "./InitiativeForm.tsx";
 import { theLead, toLead } from "./LeadRun.tsx";
 import { LeadTool } from "./LeadTalk.tsx";
 import { useAccounts } from "./Limit.tsx";
+import { ModelPicker } from "./ModelPicker.tsx";
 import { ChooseRepository } from "./NewProject.tsx";
 import { moveWords, TaskOfThread, useTaskSent } from "./NewTask.tsx";
 import { Through } from "./Plugins.tsx";
@@ -246,35 +248,30 @@ function Handed({ thread, upTo, talk, later, others, lead, accounts }: { thread:
 }
 
 export function NoLead({ project, accounts }: { project: Project; accounts: Account[] | undefined }) {
-  const [chosen, choose] = useState<string>();
+  const [chosen, choose] = useState<Agent>();
   const change = useChange();
-  const account = accounts?.find(({ id }) => id === chosen);
-  const shown = useShown(accounts && { accounts: accounts.map(terms) }, { accounts: (was, now) => accountsChanged(was, now, chosen ?? "") });
+  const account = accounts?.find(({ id }) => id === chosen?.accountId);
+  const shown = useShown(accounts && { accounts: accounts.map(terms), chosen }, { accounts: (was, now) => accountsChanged(was, now, chosen?.accountId ?? ""), chosen: () => undefined });
   return (
     <section aria-labelledby="no-lead" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-4">
       <h2 id="no-lead" className="text-lg font-semibold"><Inert text={project.name} /> has no Lead yet</h2>
-      <p>The Lead is an agent that reads the project and proposes tasks. Choose the account for it.</p>
+      <p>The Lead is an agent that reads the project and proposes tasks. Choose who that is.</p>
       {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p>
         : !accounts.length ? <p>No agent tool was found. Look at <a className={LINK} href={href(["accounts"])}>Agents and plans</a>.</p> : (
-          <fieldset disabled={change.busy} className="grid w-full grid-cols-[minmax(0,1fr)] gap-2">
-            <legend className="mb-2 font-semibold">Which account?</legend>
-            <Choices>
-              {accounts.map((one) => (
-                <Choice key={one.id} group="lead" checked={one.id === chosen} disabled={notReady(one) !== undefined} onChoose={() => choose(one.id)} title={<Inert text={one.name} />}>
-                  {one.available && "Who pays: "}<Inert text={one.available ? one.pays : one.why ?? "Not available"} />
-                </Choice>
-              ))}
-            </Choices>
-          </fieldset>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <ModelPicker setting called="Agent for the Lead" accounts={accounts} chosen={chosen} onPick={choose} whyNot={notReady} disabled={change.busy} />
+            {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
+          </div>
         )}
+      {account && <NotListed account={account} asks={chosen?.asks} />}
       {account && <RunsAs account={account} />}
       {account && <Through account={account} who="Lead" />}
       {account && <Kept account={account} />}
       {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       {account && <p className="text-muted-foreground">It also sees the questions of workers in this project before you do.</p>}
-      <Act look="go" change={change} shown={shown} off={account ? notReady(account) : "Choose an account first."} {...askingFirst(account)} onAct={(was) => {
-        const by = was.accounts.find(({ id }) => id === chosen);
-        if (by) void change.send<Project, SetLead>(`${paths.project(project.id)}/lead`, { accountId: by.id, startsItself: false }, { say: "The project has a Lead now.", focus: WISH });
+      <Act look="go" change={change} shown={shown} off={account ? notReady(account) : "Choose an agent first."} {...askingFirst(account)} onAct={(was) => {
+        const by = was.accounts.find(({ id }) => id === was.chosen?.accountId);
+        if (by) void change.send<Project, SetLead>(`${paths.project(project.id)}/lead`, { accountId: by.id, ...sentAsks(was.chosen), startsItself: false }, { say: "The project has a Lead now.", focus: WISH });
       }}>Make it the Lead</Act>
     </section>
   );

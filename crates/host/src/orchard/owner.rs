@@ -11,7 +11,7 @@ use std::{
 };
 
 use orchard_core::{Budget as Spending, RunFor, phase::Blocker, question::Refused};
-use orchard_runner::{Becomes, Commit};
+use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
     LeadSetting, LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Ranks, Receiver,
@@ -1141,6 +1141,15 @@ impl OwnerDesk for Orchard {
         self.ask_tools(Ask::Often);
         let accounts = self.store.accounts(SPACE).await?;
         Ok(accounts.iter().map(|a| self.show_account(a)).collect())
+    }
+
+    async fn favorites(&self) -> Reply<Vec<Favorite>> {
+        let all = self.store.favorites(SPACE).await?;
+        let shown = |one: store::Favorite| Favorite {
+            account_id: one.account,
+            model: one.model,
+        };
+        Ok(all.into_iter().map(shown).collect())
     }
 
     async fn models(&self, account: &str) -> Reply<Models> {
@@ -2383,6 +2392,25 @@ impl OwnerDesk for Orchard {
         did(self.store.set_budget(tap, account, budget, was).await?)?;
         self.changed();
         Ok(self.show_account(&self.account(account).await?))
+    }
+
+    async fn set_favorite(
+        &self,
+        owner: &str,
+        account: &str,
+        set: SetFavorite,
+    ) -> Reply<Vec<Favorite>> {
+        if !is_a_model(&set.model) {
+            let why = format!("{:?} cannot be the name of a model.", set.model);
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
+        let tap = tap(owner, &set.request_id);
+        let done = self
+            .store
+            .set_favorite(tap, account, &set.model, set.is_favorite);
+        did(done.await?)?;
+        self.changed();
+        self.favorites().await
     }
 
     async fn set_starts(&self, owner: &str, account: &str, set: SetStarts) -> Reply<Account> {

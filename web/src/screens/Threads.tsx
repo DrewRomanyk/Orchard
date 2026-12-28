@@ -11,8 +11,7 @@ import { Again, Dots, Outside, Settled, Snoozed, ToTask } from "../components/ic
 import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
 import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
-import { CLEANS_UP, Composer, Field, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
-import { nextAs } from "../talk/models.ts";
+import { CLEANS_UP, Composer, Field, Known, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
@@ -23,12 +22,14 @@ import { useConfirmed, useShown } from "../ui/shown.ts";
 import { chosenTime, laterFrom, typedAs } from "../ui/snooze.ts";
 import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
 import { accountName, tooLong } from "../ui/words.ts";
+import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { chosenAccount, notReady } from "./facts.ts";
 import { COPYING, FOLDER_SAYS, FolderField, folderChanged, Goes, notFound, Reads, useFolder } from "./Folder.tsx";
 import { Became } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
-import { Pays, usePayer } from "./Payer.tsx";
+import { ModelPicker } from "./ModelPicker.tsx";
+import { type Paying, Pays, usePayer } from "./Payer.tsx";
 
 // Where the owner thinks something over with an agent, before it is a task. See docs/decisions/017-threads.md.
 
@@ -36,8 +37,8 @@ const PAGE = "mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter)
 /** As high as the window, so that the field stands at its end. */
 export const TALK = "mx-auto flex w-full grow max-w-[calc(var(--col-reading)+2*var(--gutter))] flex-col bg-background px-(--gutter) pt-4 font-sans text-base sm:pt-7";
 
-/** What the owner began to write, on which account it shall start and what it may read. */
-interface Draft { text: string; account?: string | undefined; folder?: string }
+/** What the owner began to write, and what the agent may read. */
+interface Draft { text: string; folder?: string }
 
 export function NewThreadPage() {
   const threads = useRead(paths.read.threads);
@@ -63,15 +64,14 @@ function Begin({ last }: { last: Thread | undefined }) {
   useEffect(() => { arrive(document.getElementById("new-thread")); }, []);
   const set = (more: Partial<Draft>) => {
     const next = { ...draft, ...more };
-    keep(next.text || next.account !== undefined || next.folder ? next : undefined);
+    keep(next.text || next.folder ? next : undefined);
   };
   const demo = useDemo();
   const folder = useFolder(draft.folder ?? "");
   // Whoever began a thread before goes on with the same account. The first time, the owner has to choose. It is the thread that
   // was the last one when they came here: one that is newer by now changes nothing under them.
   const [first] = useState(() => last && { accountId: last.run.accountId, asks: last.run.asks });
-  const before = told ? { accountId: told.accountId, asks: told.asks } : first;
-  const paying = usePayer({ about: "new-thread", accounts, picked: told?.accountId ?? draft.account, before });
+  const paying = usePayer({ about: "new-thread", accounts, before: first, told });
   const { payer, choosing } = paying;
   const { account } = payer;
   const text = draft.text.trim();
@@ -99,13 +99,13 @@ function Begin({ last }: { last: Thread | undefined }) {
   return (
     <section aria-label="Your first message" className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <Field id="new-thread" label="What do you want to think over?" placeholder="Think something over with an agent…" busy={closed} tap={tap} written={{ text: draft.text, told: undefined, set: (text = "") => set({ text }) }}
-        tools={<ThreadTool group="new-thread" accounts={accounts} payer={paying} disabled={closed} pick={(id) => set({ account: id !== before?.accountId ? id : undefined })} />}>
+        tools={<ThreadTool accounts={accounts} of={paying} sent={told !== undefined} disabled={closed} />}>
         <Act look="go" {...(tries ? { size: "sm" as const } : { className: ROUND })} button={tap} hush={!text} change={change} shown={shown} off={off} {...askingFirst(account)} {...((told ? told.folder : folder.path) && COPYING)} about={[notesOf("new-thread", account), reading && FOLDER_SAYS].filter(Boolean).join(" ")} onAct={(was) => {
           const by = payer.of(was.payer);
           if (!by) return;
           const { path, git, commit } = was.folder ?? {};
           const reads = path !== undefined && git !== undefined && commit !== undefined && { folder: path, git, commit };
-          const now = told ?? { text, ...chosenAccount(by), ...payer.more, ...reads };
+          const now = told ?? { text, ...chosenAccount(by), ...payer.more?.(was.payer), ...reads };
           tell(now);
           void change.send<Thread, StartThread>(paths.threads, now, {
             say: "The agent has started and gets your message", sent: "new-thread", copies: now.folder !== undefined, done: () => { tell(undefined); choosing.drop(); }, refused: () => tell(undefined), next: ({ id }) => go(href(["threads", id])),
@@ -124,9 +124,17 @@ function Begin({ last }: { last: Thread | undefined }) {
 }
 
 /** Who answers in a thread. The owner can choose another account, model or effort for each message. */
-function ThreadTool({ group, accounts, payer, disabled, pick }: { group: string; accounts: Account[] | undefined; payer: ReturnType<typeof usePayer>; disabled: boolean; pick: (account: string) => void }) {
-  if (accounts && !accounts.length) return <span>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>.</span>;
-  return <Tool account={payer.payer.account} of={nextAs(payer.asking.asks)} who="thread" disabled={disabled}><Pays group={group} accounts={accounts} payer={payer} pick={pick} /></Tool>;
+function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, sent, disabled }: { accounts: Account[] | undefined; of: Paying; /** It is out already, or goes out again as it was. So the tap adds no model. */ sent: boolean; disabled: boolean }) {
+  if (!accounts) return <span>The accounts have not loaded.</span>;
+  if (!accounts.length) return <span>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>.</span>;
+  return (
+    <Tool account={account}>
+      <ModelPicker quiet setting={sent} called="Who answers" none="Choose who answers" accounts={accounts} chosen={agent} onPick={choosing.pick} whyNot={notReady} disabled={disabled}>
+        {account && <><Pays account={account} /><Known account={account} who="thread" /></>}
+      </ModelPicker>
+      {account && <NotListed brief account={account} asks={agent?.asks} />}
+    </Tool>
+  );
 }
 
 export const theAgent = ({ id, status, run }: Thread): Answers => ({
@@ -328,18 +336,19 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
   const { id, run, status, isEnding, reads, place, until } = thread;
   const key = `thread ${id}`;
   const written = useWritten(key);
-  const [picked, pick] = useDraft<string>(`${key} account`);
   const change = useChange(undefined, true);
   const works = status === "working";
   const paying = usePayer({
-    about: `${key} ${run.generation}`, accounts, picked: written.told?.accountId ?? picked, before: run, reader: works ? run.accountId : undefined,
+    about: key, accounts, before: run, reader: works ? run.accountId : undefined, told: written.told?.accountId === undefined ? undefined : { accountId: written.told.accountId, ...(written.told.asks && { asks: written.told.asks }) },
   });
+  // An agent at work gets the words without the choice, which stays for the next one.
+  const starts = written.told ? !written.told.working : !works;
   useEffect(() => { arrive(document.getElementById(FIELD)); }, [id]);
   return (
     <Composer to={theAgent(thread)} talk={talk} written={written} id={FIELD} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
-      off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} done={() => { pick(undefined); paying.choosing.drop(); }}
+      off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} {...(starts && { done: paying.choosing.drop })}
       tools={<>
-        <ThreadTool group={key} accounts={accounts} payer={paying} disabled={works || change.busy || written.told !== undefined} pick={(account) => pick(account === run.accountId ? undefined : account)} />
+        <ThreadTool accounts={accounts} of={paying} sent={works || written.told !== undefined} disabled={works || change.busy || written.told !== undefined} />
         {reads && <span id={FOLDER_SAYS} title="The last commit of whichever branch is checked out there">Reads <code className="wrap-anywhere"><Inert text={reads.folder} /></code><span className="sr-only">. <Goes account={paying.payer.account} /></span></span>}
         {!works && paying.payer.account && paying.payer.account.id !== run.accountId && <span>Until now: <Inert text={accountName(accounts, run.accountId)} />.</span>}
         {place === "settled" && <span>Settled. A message brings it back.</span>}

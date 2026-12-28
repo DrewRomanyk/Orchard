@@ -1,13 +1,9 @@
 import { execFileSync } from "node:child_process";
 import type { Page } from "@playwright/test";
-import { about, sidebar, turning, turnIntoTask } from "../browser/orchard.ts";
+import { about, sidebar, takes, turning, turnIntoTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
-const withStandIn = async (page: Page) => {
-  await page.getByRole("button", { name: "Choose who answers" }).click();
-  await page.getByRole("radio", { name: /Stand-in/ }).check();
-  await page.keyboard.press("Escape");
-};
+const withStandIn = (page: Page) => takes(page, /^Stand-in/);
 
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
 
@@ -130,7 +126,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
-  await page.getByRole("radio", { name: /Stand-in/ }).check();
+  await takes(panel, /^Stand-in/);
   await page.getByRole("button", { name: "Make it the Lead" }).click();
   await panel.getByRole("combobox", { name: "Initiative" }).selectOption({ label: "+ New initiative…" });
   await panel.getByRole("textbox", { name: "Name" }).fill("A fast export");

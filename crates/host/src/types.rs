@@ -1938,6 +1938,13 @@ sent! {
         is_default: bool,
     }
 
+    /// A model that the owner marked. It stands first wherever they choose one, and permits nothing.
+    struct Favorite {
+        account_id: Id,
+        /// As the tool lists it, or did. It can be gone by now.
+        model: String,
+    }
+
     /// What an account's tool says about its limits. Orchard keeps it in memory only.
     struct WhatIsLeft {
         /// In the tool's order. Empty if nobody knows. Then `why` says so, or it is being read.
@@ -3627,6 +3634,13 @@ received! {
         starts: Starts,
         /// `Account.by_use` on screen, so a yes never counts for other settings.
         by_use: PaidByUse,
+    }
+
+    struct SetFavorite {
+        request_id: RequestId,
+        /// `OfferedModel.name`.
+        model: String,
+        is_favorite: bool,
     }
 
     struct SetBudget {

@@ -1359,6 +1359,13 @@ export type FailedCheck = {
   output: string,
 };
 
+/** A model that the owner marked. It stands first wherever they choose one, and permits nothing. */
+export type Favorite = {
+  accountId: string,
+  /** As the tool lists it, or did. It can be gone by now. */
+  model: string,
+};
+
 /** What a worker or the Lead reported about its tools, its skills or Orchard itself. */
 export type Feedback = {
   id: string,
@@ -3934,6 +3941,13 @@ export type SetBudget = {
   budget: BudgetChoice,
   /** The setting on screen before the change. */
   was: Budget,
+};
+
+export type SetFavorite = {
+  requestId: string,
+  /** `OfferedModel.name`. */
+  model: string,
+  isFavorite: boolean,
 };
 
 /** Starts nothing. */

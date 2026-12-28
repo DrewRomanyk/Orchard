@@ -6,16 +6,16 @@ import { Choice, Choices } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Agent } from "../talk/Agent.tsx";
-import { nextAs } from "../talk/models.ts";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { arrive, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
+import { nextAs } from "../talk/models.ts";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { askedWord, count, requestWord } from "../ui/words.ts";
-import { AgentWords, BeforeStart, IfNew, NextAgent } from "./AgentLine.tsx";
+import { AgentWords, BeforeStart, IfNew, NextAgent, NotListed } from "./AgentLine.tsx";
 import { AskAgain, askingFirst } from "./AskAgain.tsx";
 import { answering, follows, questionChanged, useAnswering, wentOn, wording } from "./answer.ts";
 import { chosenAccount, instructions, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal } from "./facts.ts";
@@ -294,6 +294,7 @@ export function GoesOnWith({ account, phase, view }: { account: Account; phase: 
     <>
       <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <NextAgent account={account} asks={phase.run?.asks} goesOn={goesOn} />.</p>
       <IfNew account={account} asks={phase.run?.asks} goesOn={goesOn} />
+      <NotListed account={account} asks={phase.run?.asks} alone />
       <DesignWaits view={view} />
       <BeforeStart account={account} who="worker" />
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
@@ -333,6 +334,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           ? <>Asking starts it with {account ? <AgentWords account={account} of={nextAs(lead.asks)} /> : <Inert text={lead.accountId} />}.</>
           : "It is at work now and gets this question too. Nothing else starts."}
       </p>
+      {starts && account && <NotListed account={account} asks={lead.asks} />}
       {lead.waiting.length > 0 && (
         <>
           <p className="text-muted-foreground">It also has {count(lead.waiting.length, "other question")} that {lead.waiting.length === 1 ? "waits" : "wait"}:</p>

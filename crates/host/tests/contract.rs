@@ -359,6 +359,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("Models", vec![json(&models()), json(&cut), json(&unknown)]);
     add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
+    add("Favorite", vec![json(&favorite())]);
     let unread = WhatIsLeft {
         limits: vec![],
         more: false,
@@ -935,6 +936,7 @@ fn the_host_reads_what_the_client_sends() {
             "TakeBackYes" => reads::<TakeBackYes>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetStarts" => reads::<SetStarts>(name, &body, required),
+            "SetFavorite" => reads::<SetFavorite>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "AskTool" => reads::<AskTool>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),

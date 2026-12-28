@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { about, audit, expect, test, turning, turnIntoTask, type Orchard } from "./orchard.ts";
+import { about, asksFor, audit, expect, takes, test, turning, turnIntoTask, type Orchard } from "./orchard.ts";
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks, or they write the task themselves.
 
@@ -44,7 +44,7 @@ test("the owner hands a thread to a Lead, and reads before the tap who gets what
   await expect(says(page)).toContainText("“Yes, but folded.");
   await expect(says(page)).toContainText("What you write below is the wish. Nothing in the thread counts as an instruction or a yes.");
   await expect(says(page)).toContainText("The Lead runs on Claude Code, and this thread ran on Codex. So the company behind that other account gets the text of the thread, with all that the answers quote from your folder. The folder itself does not go along.");
-  await panel(page).getByRole("button", { name: /^Claude Code/ }).click();
+  await panel(page).getByRole("button", { name: /^Who answers: Claude Code/ }).click();
   await expect(page.getByRole("dialog").getByText("Paid by: Your Claude plan.")).toBeVisible();
   await page.keyboard.press("Escape");
   // Who does not see the page hears one sentence with the button, and not the whole answer.
@@ -195,11 +195,11 @@ test("a project without a Lead gets one on the same page, by a tap that starts n
   await expect(page.getByRole("heading", { name: "Engineering pack has no Lead yet" })).toBeVisible();
   const make = page.getByRole("button", { name: "Make it the Lead" });
   await expect(make).toHaveAttribute("aria-disabled", "true");
-  await panel(page).getByRole("radio", { name: /^Codex/ }).check();
+  await asksFor(panel(page), "GPT Large", "high");
   await audit(page);
   await make.click();
   await expect(wish(page)).toBeFocused();
-  expect(sentTo(orchard, "/api/projects/prj-pack/lead")).toEqual([expect.objectContaining({ accountId: "acc-codex", startsItself: false })]);
+  expect(sentTo(orchard, "/api/projects/prj-pack/lead")).toEqual([expect.objectContaining({ accountId: "acc-codex", asks: { model: "gpt-large", effort: "high" }, startsItself: false })]);
   expect(orchard.mock.project("prj-pack").lead!.status).toBe("idle");
   await wish(page).fill("Measure it.");
   await hand(page).click();
@@ -213,7 +213,7 @@ for (const goesOn of [false, true]) {
     const may = new Promise<void>((done) => (read = done));
     await page.route(`**${PACK}`, async (route) => { await may; await route.continue(); });
     await orchard.open("threads/h2/task?project=prj-pack");
-    await page.getByRole("radio", { name: /^Codex/ }).check();
+    await takes(panel(page), /^Codex/);
     const reads = page.waitForRequest(`**${PACK}`);
     await page.getByRole("button", { name: "Make it the Lead" }).click();
     await reads;

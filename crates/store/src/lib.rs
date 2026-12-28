@@ -13,6 +13,7 @@ mod copy;
 mod drafts;
 mod drops;
 mod events;
+mod favorites;
 mod home;
 mod host;
 mod initiatives;
@@ -75,6 +76,7 @@ pub use copy::{
 };
 pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
+pub use favorites::Favorite;
 pub use home::{Ranks, Step};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
@@ -187,7 +189,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 59;
+pub const VERSION: i64 = 61;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
