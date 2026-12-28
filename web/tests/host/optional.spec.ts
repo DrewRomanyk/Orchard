@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { dock } from "../browser/orchard.ts";
+import { startLater } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test.use({ packs: fileURLToPath(new URL("packs", import.meta.url)) });
@@ -25,9 +25,7 @@ test("a phase of the owner’s own workflow is off until they switch it on, and 
   await expect(box("Log check")).toBeDisabled();
   await expect(way).toContainText("Implement");
   await expect(way).not.toContainText("Switch it on");
-  await dock(page).getByRole("button", { name: "Other ways" }).click();
-  await page.getByRole("menuitemradio", { name: "Approve, start later" }).click();
-  await dock(page).getByRole("button", { name: "Approve, start later" }).click();
+  await (await startLater(page)).click();
   await expect(page.getByRole("status").getByText("Approved r1. Nothing has started.")).toBeVisible();
   await expect(way).not.toContainText("Switch it on");
 
@@ -36,9 +34,7 @@ test("a phase of the owner’s own workflow is off until they switch it on, and 
   await expect(left).toContainText("Rollout: left out.");
   await left.getByRole("button", { name: "Change this" }).click();
   await box("Rollout").click();
-  await dock(page).getByRole("button", { name: "Other ways" }).click();
-  await page.getByRole("menuitemradio", { name: "Approve, start later" }).click();
-  await dock(page).getByRole("button", { name: "Approve, start later" }).click();
+  await (await startLater(page)).click();
   await expect(way).toContainText("Switch it on");
   await expect(way).not.toContainText("Log check");
   expect(orchard.sent().filter(({ path }) => path.endsWith("/approve")).map(({ body }) => body)).toMatchObject([

@@ -315,7 +315,7 @@ async fn what_is_off_holds_nothing_up() -> Result<()> {
     desk.set(&task, None, &at_what_is_off).await?.unwrap();
 
     does(&desk, &task, "Build").await?;
-    let report = || async { Ok::<_, sqlx::Error>(desk.phases(&task).await?[1].1.clone()) };
+    let report = || async { Ok::<_, sqlx::Error>(desk.phases(&task).await?[1].1) };
     assert!(matches!(report().await?, Status::Blocked(_)));
     desk.accept_all(&other).await?;
     assert_eq!(report().await?, Status::Ready);

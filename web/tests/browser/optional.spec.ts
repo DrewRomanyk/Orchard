@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { optional } from "../../mock/optional.ts";
-import { audit, dock, expect, part, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, part, test, startLater, type Orchard } from "./orchard.ts";
 
 const approve = (page: Page) => page.getByRole("region", { name: /^Approve r/ });
 const box = (of: Page | Locator, name: string) => of.getByRole("checkbox", { name: new RegExp(`^${name} optional`) });
@@ -81,9 +81,7 @@ test("a later change needs another approval, and what cannot change says why", a
   await expect(left(page)).toBeVisible();
   await left(page).getByRole("button", { name: "Change this" }).click();
   await box(approve(page), "Rollout").click();
-  await dock(page).getByRole("button", { name: "Other ways" }).click();
-  await page.getByRole("menuitemradio", { name: "Approve, start later" }).click();
-  await dock(page).getByRole("button", { name: "Approve, start later" }).click();
+  await (await startLater(page)).click();
   await expect(way(page)).toContainText("Switch it on");
   expect(taps(orchard)).toMatchObject([{ publication: 1, revision: 1, optional: [{ name: "Rollout", on: true }, { name: "Log check", on: false }] }]);
 });
