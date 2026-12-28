@@ -1866,6 +1866,27 @@ async fn news_of_a_later_phase_names_nobody_else() -> Result<()> {
     Ok(())
 }
 
+/// The owner goes on without the phase that rested, and brings it back after the setting ended.
+#[tokio::test]
+async fn news_of_a_phase_that_was_left_out_is_named() -> Result<()> {
+    for of_phase in [true, false] {
+        let post = Post::open().await?;
+        let (desk, store) = (&post.desk, &post.desk.store);
+        let rests = NewsRests::begin(&post, of_phase).await?;
+        let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+        reads.bind(&rests.task).execute(&desk.raw).await?;
+        let task = store.task("home", &rests.task).await?.unwrap();
+        let rest = task.rest.expect("the rest only reads");
+        done(store.leave_out(tap(), &rests.task, &rest).await?);
+        assert_eq!(rests.setting_ends(desk, false).await?.len(), 1);
+        let task = store.task("home", &rests.task).await?.unwrap();
+        let left_out = task.left_out.unwrap().id;
+        done(store.bring_back(tap(), &rests.task, &left_out).await?);
+        assert_eq!(store.to_continue("home").await?, []);
+    }
+    Ok(())
+}
+
 /// An archived project comes back, and nobody would name it then if its turn is away.
 #[tokio::test]
 async fn news_in_an_archived_project_is_named() -> Result<()> {

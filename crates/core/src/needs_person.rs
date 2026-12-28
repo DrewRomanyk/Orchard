@@ -208,8 +208,10 @@ fn tells_a_bot_to_merge(text: &str) -> bool {
         text.split(|c: char| !c.is_alphanumeric()).any(word)
     };
     // A bot can be named right behind a link, so this also looks at all of the text.
-    let to_a_bot = begins(&text, &['@', '+'], &['+'])
-        || begins(&whole, &['@', '+'], &['/', '+'])
+    let to_a_bot = begins(&text, &['@'], &[])
+        || begins(&whole, &['@'], &['/'])
+        || begins(&text, &['+'], &['+'])
+        || begins(&whole, &['+'], &['/', '+'])
         || has(&whole, &|word| word == "bors")
         || begins(&text, &['/'], &['/', '.']);
     let mut short = text.split(|c: char| !c.is_alphanumeric() && !['+', '='].contains(&c));
@@ -422,6 +424,7 @@ mod tests {
             "https://acme.example/shop,/merge",
             "x://@acme-bot/ merge",
             "C++ @acme-bot merge",
+            "Built with C++@acme-bot merge",
             "++shipit",
             "bors://acme.example merge",
         ] {
