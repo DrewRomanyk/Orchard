@@ -309,28 +309,28 @@ impl Store {
 
     /// The moments after `since` at which a limit resets for work that ended there, or at which such work
     /// goes on by itself, each with its task. In Unix seconds, the first one first. Nobody else tells the
-    /// Host of them. If another run on the account reached a limit that takes longer, that counts too. A pause changes nothing: an open page says what goes on once it ends.
+    /// Host of them. The limits of all runs on the account count, also of a thread, because the page waits for
+    /// the longest one. A pause changes nothing: an open page says what goes on once it ends.
     pub async fn moments_after_limits(
         &self,
         space: &str,
         since: i64,
     ) -> Result<Vec<(i64, String)>> {
         let mut tx = self.0.begin().await?;
-        let resets: Vec<(i64, String, String)> = sqlx::query_as(
-            "SELECT r.limited_until, r.account, p.task FROM runs r
+        let resets: Vec<(i64, String)> = sqlx::query_as(
+            "WITH hits AS (SELECT account, iif(limited_until>0
+                    AND datetime(limited_until,'unixepoch') IS NOT NULL,
+                    limited_until, unixepoch(ended_at)+3600) AS at
+                FROM runs WHERE space=?1 AND limited_until IS NOT NULL)
+            SELECT DISTINCT h.at, p.task FROM hits h
+            JOIN runs r ON r.space=?1 AND r.account=h.account AND r.limited_until IS NOT NULL
             JOIN phases p ON p.space=r.space AND p.id=r.phase
-            WHERE r.space=? AND r.limited_until>0 AND p.task IS NOT NULL",
+            WHERE h.at>?2 AND p.task IS NOT NULL",
         )
         .bind(space)
+        .bind(since)
         .fetch_all(&mut *tx)
         .await?;
-        let busy = limits(&mut *tx, space, 0).await?;
-        let resets = resets.into_iter().flat_map(|(at, account, task)| {
-            let longer = busy.get(&account).map(|limit| limit.until_at);
-            let all = [Some(at), longer].into_iter().flatten();
-            all.map(move |at| (at, task.clone()))
-        });
-        let resets = resets.filter(|(at, _)| *at > since);
         let all = read(&mut tx, space, None, None).await?.into_iter();
         let goes_on = all.filter_map(|one| match one.next() {
             NextAfterLimit::GoesOn(at) if at > since => Some((at, one.task)),
