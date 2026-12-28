@@ -104,9 +104,10 @@ test("another choice says again that Orchard moves the flag, or that nobody does
   await dock(page).getByRole("button", { name: "Approve and start with Codex" }).click();
   await expect(way(page)).toContainText("Switch it on");
   orchard.mock.movesNow(task);
-  // It moves already, so nobody has to say yes to that beside it.
-  await expect(part(page, "Rollout").getByRole("button", { name: "Let Orchard move it" })).toHaveCount(0);
   await page.goto(page.url().replace(/#.*/, "#/tasks/t-guide?show=design"));
+  // It moves already, so nobody has to say yes to that beside it.
+  await expect(part(page, "Rollout").getByRole("button", { name: "Pause" })).toBeVisible();
+  await expect(part(page, "Rollout").getByRole("button", { name: "Let Orchard move it" })).toHaveCount(0);
   await left(page).getByRole("button", { name: "Change this" }).click();
   const area = approve(page);
   await box(area, "Log check").click();
@@ -120,6 +121,24 @@ test("another choice says again that Orchard moves the flag, or that nobody does
   await moves.click();
   await dock(page).getByRole("button", { name: /^Approve/ }).first().click();
   await expect.poll(() => taps(orchard).at(-1)).toMatchObject({ optional: [{ on: true }, { on: true }], rollouts: [{ shown: "k1 k2" }] });
+});
+
+test("news of a flag beside another choice leaves the words in the bar readable", async ({ page, orchard }) => {
+  usual(orchard);
+  const task = optional(orchard.mock);
+  await orchard.open("tasks/t-guide?show=design");
+  await dock(page).getByRole("button", { name: "Approve and start with Codex" }).click();
+  await expect(way(page)).toContainText("Switch it on");
+  await page.goto(page.url().replace(/#.*/, "#/tasks/t-guide?show=design"));
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await box(approve(page), "Log check").click();
+  orchard.mock.movesNow(task);
+  await approve(page).getByRole("checkbox", { name: "Let Orchard move this flag by this schedule" }).click();
+  await expect(dock(page)).toContainText("Changed while you were here: what Orchard would do with a flag");
+  const words = dock(page).locator("[data-slot=decide] p:visible").filter({ hasText: /^(Design r|Then )/ });
+  await expect(words.first()).toBeVisible();
+  for (const one of await words.all()) expect((await one.boundingBox())!.width).toBeGreaterThan(100);
+  await audit(page);
 });
 
 test("in a list of the Lead each task has its own switches, and nothing that is off starts", async ({ page, orchard }) => {
