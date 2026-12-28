@@ -1172,6 +1172,7 @@ pub fn message(message: &store::MessageView) -> Message {
         fate: None,
         first: None,
         outdated: None,
+        has_it: None,
     }
 }
 
@@ -1189,6 +1190,7 @@ fn for_owner(message: &store::MessageView) -> Message {
         fate: message.fate.clone().map(fate),
         first: message.first.map(message_id),
         outdated: message.outdated.then_some(true),
+        has_it: message.has_it.then_some(true),
         ..self::message(&store::MessageView {
             outdated: false,
             ..message.clone()
@@ -2626,6 +2628,7 @@ mod tests {
             at: String::new(),
             fate: None,
             first: None,
+            has_it: false,
         };
         let agent = message(&ended);
         assert_eq!(agent.text, "Accessibility: fail, on commit cd7405edda12");
@@ -2654,6 +2657,7 @@ mod tests {
             at: String::new(),
             fate: None,
             first: None,
+            has_it: false,
         };
         let note = |outdated| message(&old(outdated)).text;
         assert_eq!(note(false), "Ring twice.");

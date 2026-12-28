@@ -1468,6 +1468,8 @@ sent! {
         /// A note from before the current approval, or before earlier work was reopened. Where it differs,
         /// the approved design counts. Only on the owner's page. For an agent, `text` says it.
         outdated: bool,
+        /// The agent at work has it, so it is not on its way any more. Only on the owner's page.
+        has_it: bool,
     }
 
     /// `output` is the end of what it printed, and empty once a later run on that commit replaced it.

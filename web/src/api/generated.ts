@@ -2427,6 +2427,8 @@ export type Message = {
    * the approved design counts. Only on the owner's page. For an agent, `text` says it.
    */
   outdated?: boolean,
+  /** The agent at work has it, so it is not on its way any more. Only on the owner's page. */
+  hasIt?: boolean,
 };
 
 /** `artifact` is news of a linked artifact, in the words of its kind and of others. */

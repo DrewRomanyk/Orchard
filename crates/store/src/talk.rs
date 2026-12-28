@@ -643,9 +643,9 @@ impl Store {
         // The newest ones reach back to the first that waits, because only they say how things stand.
         let mut rows: Vec<Row> = sqlx::query_as(&format!(
             "{lines} WHERE m.space=?1 AND {whose} AND m.seq<?3 ORDER BY m.seq DESC
-            LIMIT max(?4, ?5*(SELECT count(*) FROM {table} m WHERE m.space=?1 AND {whose}
+            LIMIT max(?4, CASE WHEN ?5 THEN (SELECT count(*) FROM {table} m WHERE m.space=?1 AND {whose}
                 AND m.seq>=(SELECT min(m.seq) FROM {table} m WHERE m.space=?1 AND {whose}
-                    AND m.speaker='owner' AND m.answer IS NULL)))"
+                    AND m.speaker='owner' AND m.answer IS NULL)) ELSE 0 END)"
         ))
         .bind(space)
         .bind(of)

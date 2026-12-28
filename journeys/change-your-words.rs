@@ -581,8 +581,12 @@ async fn a_note_that_a_lost_worker_got_goes_to_the_next_one_as_it_was() -> Resul
     let store = &on.desk.store;
     let worker = done(on.desk.start(&on.task, 0).await?).worker;
     let id = on.note("Louder", 1, true).await?;
+    let has_it = async || Ok::<_, sqlx::Error>(on.messages().await?.0[0].has_it);
+    assert!(!has_it().await?, "it is on its way");
     on.gets(&worker).await?;
+    assert!(has_it().await?);
     assert!(store.end_run(&worker, Ending::Lost, "", None).await?);
+    assert!(!has_it().await?, "nobody has it, and the next one gets it");
     assert_eq!(on.fate().await?, (FateState::Unsure, false, false));
     assert!(store.confirm_stopped(&worker).await?);
     store.set_aside(&worker, None).await?;

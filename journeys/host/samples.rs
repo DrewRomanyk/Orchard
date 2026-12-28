@@ -299,6 +299,7 @@ pub fn full_phase() -> Phase {
             fate: (kind == MessageKind::Note).then(|| fate(FateState::Waits)),
             first: (kind == MessageKind::Note).then(|| s("m-2")),
             outdated: (kind == MessageKind::Note).then_some(true),
+            has_it: (kind == MessageKind::Note).then_some(true),
         }),
         part_of: Some(s("Build")),
         shares_agent: Some(true),
@@ -316,6 +317,7 @@ pub fn full_phase() -> Phase {
             fate: Some(fate(FateState::Read)),
             first: None,
             outdated: Some(true),
+            has_it: None,
         }],
         blocked_by: Some(s("Its design is not approved.")),
         starts_without: Some(WithoutMerge {
@@ -1124,6 +1126,7 @@ pub fn lead(status: LeadStatus) -> Lead {
             fate: None,
             first: None,
             outdated: None,
+            has_it: None,
         }],
         run: working.then(run),
         detail: working.then(|| s("It is busy.")),

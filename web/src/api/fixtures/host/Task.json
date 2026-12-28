@@ -614,6 +614,7 @@
               "state": "waits"
             },
             "first": "m-2",
+            "hasIt": true,
             "id": "m-1",
             "kind": "note",
             "outdated": true,

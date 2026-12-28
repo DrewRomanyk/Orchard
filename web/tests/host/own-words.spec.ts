@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./orchard.ts";
+import { dock } from "../browser/orchard.ts";
+import { expect, test, toApprove } from "./orchard.ts";
 
-const mine = (page: Page, text: string) => page.getByRole("group", { name: "You" }).filter({ hasText: text });
+const mine = (page: Page, text: string) => page.getByRole("group", { name: "You", exact: true }).filter({ hasText: text });
 const send = async (page: Page, text: string) => {
   await page.getByRole("textbox", { name: "Write back" }).fill(text);
   await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -41,4 +42,19 @@ test("what waits can have other words or be taken back, a stop starts nothing, a
   await expect(mine(page, "Look at the import")).toContainText(/ · Read \d\d:\d\d/);
   await expect(mine(page, "Look at the import").getByRole("button")).toHaveCount(0);
   await expect(talk).not.toContainText("Never mind");
+});
+
+test("a note is not on its way any more once the worker has it, also while that works on for long", async ({ page, orchard }) => {
+  test.setTimeout(180_000);
+  // It looks for messages until there is a note, answers it, and then nothing it does ever ends.
+  await toApprove(page, orchard, ["call get_brief {}\nfrom-here\nwait 1\ncall take_messages {}\nunless note again messages\nsay The first command was pwd.\nhang\n"]);
+  await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
+  await page.getByRole("link", { name: /Conversation/ }).first().click();
+  const main = page.getByRole("main");
+  await page.getByRole("textbox", { name: "Tell the worker something" }).fill("Which command was the first?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(mine(page, "Which command")).toContainText(/The agent got it at/);
+  await expect(page.getByText("The first command was pwd.")).toBeVisible();
+  await expect(main.getByText("On its way to the worker")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Stop", exact: true }), "it still works").toBeVisible();
 });

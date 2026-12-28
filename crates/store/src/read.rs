@@ -599,6 +599,8 @@ pub struct MessageView {
     pub fate: Option<Fate>,
     /// The ID that it had before the owner gave it other words.
     pub first: Option<i64>,
+    /// The agent at work got it.
+    pub has_it: bool,
 }
 
 /// A question as its worker or the Lead put it.
@@ -1487,8 +1489,8 @@ async fn lead(
     .await?;
     let waiting = sqlx::query(
         "SELECT d.id, e.kind, e.artifact AS key, e.value, '' AS consequence,
-        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at, NULL AS fate, d.given, d.first
-        FROM lead_queue q
+        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at, NULL AS fate, d.given, d.first,
+        0 AS has_it FROM lead_queue q
         JOIN events e USING(space,seq) JOIN deliveries d USING(space,seq)
         WHERE q.space=? AND q.lead=? AND d.phase=q.lead ORDER BY q.seq",
     )
@@ -2300,6 +2302,7 @@ impl MessageView {
                 None => None,
             },
             first: row.try_get("first")?,
+            has_it: row.try_get("has_it")?,
         })
     }
 }

@@ -52,10 +52,11 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
   ];
 }
 
-/** The messages that a phase's worker has not dealt with yet. */
+/** The messages that no worker of this phase has now. What one got says so in its conversation. */
 export const Waiting = ({ phase, task, title }: { phase: Phase; task: Task; title: string }) => {
   const rewords = notesOf(phase, task);
-  return <><Told messages={phase.waiting} title={title} of={phase} rewords={rewords} /><LateWording to={rewords} here={phase.waiting.map(({ id, first = id }) => first)} handled={phase.takenUp} /></>;
+  const waits = phase.waiting.filter((one) => !one.hasIt);
+  return <><Told messages={waits} title={title} of={phase} rewords={rewords} /><LateWording to={rewords} here={waits.map(({ id, first = id }) => first)} handled={[...phase.takenUp, ...phase.waiting.filter((one) => one.hasIt)]} /></>;
 };
 
 /** What was said to a phase, whole and in order. */

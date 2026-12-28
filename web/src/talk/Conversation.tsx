@@ -15,7 +15,7 @@ import { useHost, useRead } from "../ui/use.ts";
 import { accountName, count, howItEnded, took } from "../ui/words.ts";
 import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
-import { atBeginning, joinMessages, overlaps, prepend } from "./history.ts";
+import { atBeginning, joinMessages, leftWaiting, overlaps, prepend } from "./history.ts";
 import { Agent } from "./Agent.tsx";
 import { beside, inShort, isWaiting, named, reaches, read, rows, tally, within, type Did as Done, type Row } from "./steps.ts";
 import { Became, LateWording, OUTDATED, Reword, type Rewords } from "./Own.tsx";
@@ -55,9 +55,12 @@ function useHistory(path: Read<Line[]> | undefined, live: Line[]) {
   const [kept, keep] = useState(live);
   const [begins, setBegins] = useState(() => atBeginning(live));
   const all = useMemo(() => (kept === live ? kept : joinMessages(kept, live)), [kept, live]);
+  const newest = useRef(live);
   useEffect(() => {
-    if (!overlaps(kept, live)) setBegins(atBeginning(live));
-    keep((before) => joinMessages(before, live));
+    const anew = leftWaiting(newest.current, live);
+    newest.current = live;
+    if (anew || !overlaps(kept, live)) setBegins(atBeginning(live));
+    keep((before) => (anew ? live : joinMessages(before, live)));
   }, [live]);
   const older = async () => {
     const [first] = all;

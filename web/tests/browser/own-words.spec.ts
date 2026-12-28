@@ -196,7 +196,7 @@ test("a new wording whose answer was lost is not asked for again", async ({ page
   // Nor when an agent got the new words, or dealt with them, before the page heard of it.
   const [note] = phase.waiting;
   for (const [state, waiting, takenUp] of [["got", [note!], []], ["read", [], [note!]]] as const) {
-    note!.fate = { state, at: new Date().toISOString(), mayChange: false, mayTakeBack: false };
+    Object.assign(note!, { hasIt: state === "got", fate: { state, at: new Date().toISOString(), mayChange: false, mayTakeBack: false } });
     Object.assign(phase, { waiting, takenUp });
     orchard.mock.changed(["t-pays"]);
     if (state === "read") await expect(page.getByText(/The agent got it/)).toHaveCount(0);
@@ -264,4 +264,46 @@ for (const elsewhere of [false, true]) test(`other words for a note count under 
   await page.getByRole("button", { name: "Change it" }).click();
   await expect(page.getByRole("textbox", { name: "Your message" })).toHaveCount(0);
   expect(orchard.sent().at(-1)!.body).toMatchObject({ was: "Louder", text: "Softer", publication: number });
+});
+
+test("words that were taken back are gone, also if many newer messages came since", async ({ page, orchard }) => {
+  const one = begun(orchard);
+  const [first] = one.talk;
+  const newer = (i: number) => ({ ...first!, n: first!.n + i, text: `Newer ${i}`, state: "answered" as const, fate: { state: "read" as const, mayChange: false, mayTakeBack: false } });
+  one.talk.push(...Array.from({ length: 99 }, (_, i) => newer(i + 1)));
+  await orchard.open("threads/h3");
+  await expect(mine(page, "Think long")).toHaveCount(1);
+  Object.assign(first!, { text: "", state: "answered", fate: { state: "taken_back", mayChange: false, mayTakeBack: false } });
+  one.talk.push(newer(100));
+  orchard.mock.changed([], [], [one.id]);
+  await expect(mine(page, "Newer 100")).toBeVisible();
+  // At the very beginning too, where it stood.
+  await expect(async () => {
+    await page.mouse.move(600, 300);
+    await page.mouse.wheel(0, -20_000);
+    await expect(page.getByText(/^You took a message back/)).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await expect(mine(page, "Think long")).toHaveCount(0);
+});
+
+test("only what no worker has stands as on its way, whatever it is", async ({ page, orchard }) => {
+  const [phase, task] = orchard.mock.phase("t-pays-review");
+  const at = new Date().toISOString();
+  phase.waiting = [
+    { id: "m7", kind: "note", text: "Louder", at, fate: { state: "waits", mayChange: true, mayTakeBack: true } },
+    { id: "m8", kind: "decision", text: "The clock at home counts", at },
+  ];
+  await orchard.open("tasks/t-pays");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { name: "On its way to the worker" })).toBeVisible();
+  await expect(main.getByText("The clock at home counts")).toBeVisible();
+  Object.assign(phase.waiting[1]!, { hasIt: true });
+  orchard.mock.changed([task.id]);
+  await expect(main.getByText("The clock at home counts")).toHaveCount(0);
+  await expect(main.getByText("Louder")).toBeVisible();
+  Object.assign(phase.waiting[0]!, { hasIt: true, fate: { state: "got", at, mayChange: false, mayTakeBack: false } });
+  orchard.mock.changed([task.id]);
+  await expect(main.getByText("On its way to the worker")).toHaveCount(0);
+  await page.goto(`${orchard.url}#/tasks/t-pays?show=log&phase=t-pays-review`);
+  await expect(mine(page, "Louder")).toContainText(/The agent got it at/);
 });

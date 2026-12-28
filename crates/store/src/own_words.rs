@@ -231,7 +231,7 @@ async fn reword(
 
 /// What became of a note to a phase, as a query says it of the delivery `d` and its event `e`.
 /// Everything else in there is not the owner's to change, and gets `NULL`. Beside it stands when it was
-/// given, and which delivery it took the place of.
+/// given, which delivery it took the place of, and of every message whether the agent at work has it.
 macro_rules! note_fate {
     () => {
         "iif(e.kind='note' AND e.connection IS NULL, CASE
@@ -240,7 +240,9 @@ macro_rules! note_fate {
             WHEN d.state='leased' AND EXISTS (SELECT 1 FROM workers v WHERE v.space=d.space
                 AND v.phase=d.phase AND v.generation=d.generation AND v.state='active') THEN 'got'
             WHEN d.state='leased' OR d.given IS NOT NULL THEN 'unsure'
-            WHEN e.key<>'' THEN 'stays' ELSE 'waits' END, NULL) AS fate, d.given, d.first"
+            WHEN e.key<>'' THEN 'stays' ELSE 'waits' END, NULL) AS fate, d.given, d.first,
+        d.state='leased' AND EXISTS (SELECT 1 FROM workers v WHERE v.space=d.space
+            AND v.phase=d.phase AND v.generation=d.generation AND v.state='active') AS has_it"
     };
 }
 pub(crate) use note_fate;
@@ -251,11 +253,11 @@ async fn in_phase(
     phase: &str,
     message: i64,
 ) -> Result<Option<(String, Fate)>> {
-    let found: Option<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(concat!(
-        "SELECT e.value, ",
+    let found: Option<(String, String, Option<String>)> = sqlx::query_as(concat!(
+        "SELECT value, fate, given FROM (SELECT e.value, ",
         note_fate!(),
         " FROM deliveries d JOIN events e USING(space,seq)
-        WHERE d.space=? AND d.phase=? AND d.id=? AND e.kind=? AND e.connection IS NULL",
+        WHERE d.space=? AND d.phase=? AND d.id=? AND e.kind=? AND e.connection IS NULL)",
     ))
     .bind(space)
     .bind(phase)
@@ -263,7 +265,7 @@ async fn in_phase(
     .bind(NOTE)
     .fetch_optional(tx)
     .await?;
-    Ok(found.map(|(says, fate, given, _)| (says, Fate::named(&fate, given))))
+    Ok(found.map(|(says, fate, given)| (says, Fate::named(&fate, given))))
 }
 
 /// Another wording is another note at the same place, so an agent still reads them in their order. A tap
