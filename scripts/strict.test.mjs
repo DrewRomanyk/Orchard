@@ -66,11 +66,12 @@ test("whoever takes away a test of an area or keeps it from running is strict as
     assert.equal(of(file, { decides: false, testsGone: 1 }), is, file);
     assert.equal(of(file, { decides: false }), "", file);
   }
-  const file = "journeys/who-accepts.rs", page = "web/tests/host/stranger.spec.ts", inner = "crates/store/src/lib.rs", one = "#[test]\nfn a() {\n    assert!(b);\n}\n", tap = "test('a', async () => {\n  expect(1);\n});\n", mine = `const A: u8 = 1;\n#[cfg(test)]\nmod tests {\n    #[tokio::test]\n    async fn a() {}\n}\n`;
-  folder({ [file]: one, [page]: tap, [inner]: mine }, ({ git, write, now }) => {
+  const apart = "crates/host/src/guard/tests.rs", file = "journeys/who-accepts.rs", page = "web/tests/host/stranger.spec.ts", inner = "crates/store/src/lib.rs", one = "#[test]\nfn a() {\n    assert!(b);\n}\n", tap = "test('a', async () => {\n  expect(1);\n});\n", mine = `const A: u8 = 1;\n#[cfg(test)]\nmod tests {\n    #[tokio::test]\n    async fn a() {}\n}\n`;
+  folder({ [file]: one, [page]: tap, [inner]: mine, [apart]: one }, ({ git, write, now }) => {
     for (const [where, text, is] of [
 [file, "fn a() {}\n", "rights"], [file, `#[ignore = "slow"]\n${one}`, "rights"], [file, `#[cfg_attr(not(unix), ignore)]\n${one}`, "rights"], [file, one + one.replace("a()", "c()"), ""], [file, one.replace("assert!(b)", "let _ = b"), ""],
       [page, "", "rights"], [page, tap.replace("test(", "test.skip("), "rights"], [page, tap.replace("test(", "test.fixme("), "rights"], [page, tap.replace("  expect", "  test.skip(isLate);\n  expect"), "rights"], [page, tap + tap, ""],
+      [apart, "", "rights"], [apart, one + one.replace("a()", "c()"), ""],
       [inner, mine.replace("    #[tokio::test]\n", ""), "data"], [inner, mine.replace("{}", "{ more(); }"), ""],
     ]) {
       write(where, text);
@@ -118,6 +119,9 @@ test("something new in core or the store that keeps nothing decides nothing unti
     assert.equal(now(), "");
     write(core, `${old.replace("one()", "d()")}fn d() {\n    e();\n}\n`);
     assert.equal(now(), "rights", "now a rule uses it");
+    write(core, old);
+    write("crates/core/src/may_create.rs", "pub fn may() {\n    yes();\n}\n");
+    assert.equal(now(), "rights", "a file of its own is no addition to one");
   });
 });
 
