@@ -112,8 +112,10 @@ fn another_choice_of_phases_leaves_the_flag_alone() {
     assert_eq!(after["rollouts"][0]["state"], "left");
     let mut yes = json!({ "publication": after["design"]["publication"]["number"], "revision": 1 });
     yes["rollouts"] = read_plans(&after);
-    let moves = host.tap(&format!("/api/tasks/{task}/rollouts"), &yes);
-    assert_eq!(moves["rollouts"][0]["state"], "opens", "{moves:#}");
+    let task = host.tap(&format!("/api/tasks/{task}/rollouts"), &yes);
+    let [old, new] = [&task["rollouts"][0], &task["rollouts"][1]];
+    assert_eq!([&old["id"], &old["state"]], [&first["id"], &json!("left")]);
+    assert_eq!(new["can"][0], "pause", "a right of its own: {new:#}");
     host.stop();
 }
 
