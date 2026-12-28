@@ -114,7 +114,6 @@ function runWith(more, ends, ...args) {
     const real = cp.spawn, plan = JSON.parse(fs.readFileSync(${JSON.stringify(plan)}, "utf8"));
     Object.defineProperty(process, "platform", { value: "linux" });
     os.cpus = () => Array(Number(process.env.PROCESSORS)).fill({});
-    os.availableParallelism = () => Number(process.env.PROCESSORS);
     cp.spawn = (command, args, options) => {
       const line = [command, ...args].join(" ");
       const [, code = 0, report, says = ""] = plan.find(([part]) => line.includes(part)) ?? [];
@@ -221,7 +220,7 @@ test("in the lane the page tests run beside the Rust tests, on processors of the
   for (const line of began.filter(line => !isOfHost(line))) assert(line.startsWith(`taskset -c ${isOfPages(line) ? "0-5" : "6-13"} `), line);
   assert.match(began.find(line => line.includes("rust-tests.mjs --at-once")), / --at-once 8 /);
   assert.deepEqual(began.filter(isOfPages).map(line => / (web\/scripts|test:\w+)/.exec(line)[1]), ["web/scripts", "test:browser", "test:panel"]);
-  for (const line of began.filter(isOfPages).slice(1)) assert.match(line, line.includes("test:browser") ? / --reporter list,json --workers 6 --output \S+ \[built\]$/ : / --reporter list,json --workers 4 --output \S+ \[built\]$/);
+  for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, / --reporter list,json --workers 4 --output \S+ \[built\]$/);
   // While one of them reads the page, no other one may build it.
   assert.match(began[0], / env -u ORCHARD_PAGE_IS_BUILT pnpm --dir web built /);
   const { notRun } = runWith(LANE, [["web built", 1]]);
@@ -230,11 +229,11 @@ test("in the lane the page tests run beside the Rust tests, on processors of the
 
 test("in the lane the side that is free first takes the page tests against a real Host, with its processors", () => {
   // Each time the last step of the other side ends only once they began.
-  for (const [last, processors, workers, isOwn] of [["rust-tests.mjs --at-once", "0-5", 4, isOfPages], ["test:panel", "6-13", 6, line => !isOfPages(line)]]) {
+  for (const [last, processors, isOwn] of [["rust-tests.mjs --at-once", "0-5", isOfPages], ["test:panel", "6-13", line => !isOfPages(line)]]) {
     // Cargo's build and all else of its side end before the pages do, and the pages' last step outlives the scripts' tests, as in a real check.
     const { began } = runWith(LANE, [[last, " test:host"], ["test:browser", "rust-tests.mjs --at-once"], ["test:panel", "scripts/join.test.mjs"]]);
     const at = began.findIndex(isOfHost), before = began.slice(0, at);
-    assert.match(began[at], new RegExp(`^taskset -c ${processors} pnpm .* --workers ${workers} --output \\S+ \\[built\\]$`));
+    assert.match(began[at], new RegExp(`^taskset -c ${processors} pnpm .* --workers 4 --output \\S+ \\[built\\]$`));
     // Its side has nothing left, and what it needs is there.
     assert(!began.slice(at + 1).some(line => !line.startsWith("ended: ") && isOwn(line)), began.join("\n"));
     for (const line of before.filter(line => !line.startsWith("ended: ") && isOwn(line))) assert(before.includes("ended: " + line.replace(/ \[built\]$/, "")), line);
@@ -282,14 +281,7 @@ test("outside of the lane the page tests run alone", () => {
   const { began } = run([]);
   const first = began.findIndex(line => /^pnpm .* test:browser/.test(line));
   assert(first > 0 && began.slice(0, first).filter(line => line.startsWith("ended: ")).length === first / 2, "all that began before them had ended");
-  assert(!began.some(line => /taskset|\[built\]/.test(line)));
-});
-test("outside of the lane three quarters of the processors play page tests, and those with a real Host as many as Playwright says", () => {
-  for (const [processors, workers] of [["16", 12], ["10", 8]]) {
-    const began = runWith({ PROCESSORS: processors }, []).began.filter(line => / test:\w+/.test(line) && !line.startsWith("ended: "));
-    assert(began.length > 2);
-    for (const line of began) assert.equal(/ --workers (\d+)/.exec(line)?.[1], line.includes(" test:browser ") ? String(workers) : undefined, line);
-  }
+  assert(!began.some(line => /taskset|--workers|\[built\]/.test(line)));
 });
 
 const NOT_NAMED = "web/tests/browser/search.spec.ts", HELD = "journeys/answer-once.rs", MAY = "web/tests/browser/settings.spec.ts";

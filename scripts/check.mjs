@@ -423,15 +423,6 @@ function tellFailure(name, test) {
 /** What rust-tests.mjs and Playwright say of a test as soon as it has failed. */
 const FAILED_NOW = /^(?:Failed just now: | +(?:✘|x) +\d+ )(.+?)(?: \([\d.]+m?s\))?$/m;
 
-/**
- * How many page tests run at once. By itself Playwright takes half of all processors, also of those that are not its own. A
- * test with a pretended Host uses about one, see issue 710. One with a real Host starts whole programs, so those get fewer.
- */
-const workersOf = (one) => {
-  const own = isSplit ? countOf(pagesOn) : Math.ceil(availableParallelism() * 3 / 4);
-  return /^Browser: test:browser/.test(one.name) ? ["--workers", String(own)] : isSplit ? ["--workers", String(Math.ceil(countOf(sideOf(one)) * 2 / 3))] : [];
-};
-
 /** On the processors of its side, if the lane gave each its own. */
 const placed = (one, command) => isSplit ? ["taskset", "-c", sideOf(one), ...command] : command;
 
@@ -439,9 +430,10 @@ function run(one) {
   running.add(one);
   one.is = "running";
   const from = performance.now();
-  // Playwright empties its folder when it starts, and with that what the step before says about its failures, so each has one of its own.
+  // Playwright counts all processors, also those that are not its own. It empties its folder when it starts, and with that
+  // what the step before says about its failures, so each has one of its own.
   const [command, ...args] = placed(one, !one.isPlaywright ? one.command
-    : [...one.command, ...workersOf(one), "--output", `test-results/${fileOf(one.name)}`]);
+    : [...one.command, ...(isSplit ? ["--workers", String(Math.ceil(countOf(pagesOn) * 2 / 3))] : []), "--output", `test-results/${fileOf(one.name)}`]);
   // In a group of its own, so that stopping it also reaches what it started.
   const report = reportOf(one.name);
   mkdirSync(reports, { recursive: true });
