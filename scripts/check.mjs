@@ -24,6 +24,7 @@ import { parseArgs } from "node:util";
 import { heldBy, judge as judgeFailures, keyOf, LIMITS, MOST_TRIED, touches, TRIES, verdict } from "./chance.mjs";
 import { brief, firstWrong } from "./first-wrong.mjs";
 import { buildOf, hasTest, markedPrograms, needsAMac, taggedRuns, unmarked } from "./on-a-mac.mjs";
+import { split } from "./lane.mjs";
 import { nearest, touched } from "./nearest.mjs";
 import { GUARDS_OF_PAGE, guardsOf, SLOW, testsOfHost } from "./quick.mjs";
 import { changedPageTests, changedRustTests, repeatsOfJoining, testsOfPages } from "./repeat.mjs";
@@ -127,9 +128,10 @@ function filesSince(given) {
 const leftOut = [];
 const steps = [];
 /**
- * `after` names steps that have to pass first. `alone` waits until nothing else runs. `parts` is what a result names:
- * the step itself, or each file of tests in it. `only` makes the command for some of them. `isBrief` ones take seconds, so
- * they begin first. `last` ones begin only once all others have passed.
+ * `after` names steps that have to pass first. `isBehindRust` ones wait until all of Rust has ended, but for what is `last`.
+ * `alone` waits until nothing else runs. `parts` is what a result names: the step itself, or each file of tests in it.
+ * `only` makes the command for some of them. `isBrief` ones take seconds, so they begin first. `last` ones begin only once
+ * all others have passed.
  */
 const step = (name, command, more = {}) => steps.push({ name, command, after: [], parts: [{ name, reached: need => reaches(need, name) }], ...more });
 /** Tests that run several times. They count until their file changes again, and only for exactly these. */
@@ -144,7 +146,8 @@ const isSplit = Boolean(flags.browser && pagesOn && othersOn);
 const countOf = (range) => range.split("-").reduce((from, to) => to - from + 1);
 const isOfPages = one => one.isPlaywright && !one.name.startsWith("Browser: test:host") || one.name === "Web";
 const reports = join(target_directory, "check");
-const reportOf = name => join(reports, name.replaceAll(/[^\w-]+/g, "-") + ".json");
+const fileOf = name => name.replaceAll(/[^\w-]+/g, "-");
+const reportOf = name => join(reports, fileOf(name) + ".json");
 const python = ["uv", "run", "--python", "3.13.12"];
 
 const isBrief = true;
@@ -254,10 +257,12 @@ for (const name of need.kinds) step(`Kind: ${name}`, [process.execPath, `kinds/$
 const still = EVERY_KIND.filter(name => !need.kinds.includes(name));
 if (still.length > 0) leftOut.push(`The own tests of the kinds ${still.join(", ")}`);
 if (need.runners) {
-  step("T3 Code plugin: answers", [...python, "--with", "jsonschema", "runners/t3-code/trial/answers.py"]);
-  step("T3 Code plugin: log", [process.execPath, "--disable-warning=ExperimentalWarning", "--test", "runners/t3-code/trial/log.test.mjs"], { isBrief });
-  step("Omnigent plugin: accounts", [...python, "--with", "jsonschema", "runners/omnigent/trial/accounts.py"], { isBrief });
-  step("Omnigent plugin: contract", ["env", "ORCHARD_RUNNER_BENCH=runners/omnigent/trial/bench.py", ...python, "--locked", "scripts/check-contracts.py", "RunnerCases"]);
+  // These have limits of a few seconds, which a computer that is too small to be divided missed beside Rust.
+  const isBehindRust = !split();
+  step("T3 Code plugin: answers", [...python, "--with", "jsonschema", "runners/t3-code/trial/answers.py"], { isBehindRust });
+  step("T3 Code plugin: log", [process.execPath, "--disable-warning=ExperimentalWarning", "--test", "runners/t3-code/trial/log.test.mjs"], { isBrief, isBehindRust });
+  step("Omnigent plugin: accounts", [...python, "--with", "jsonschema", "runners/omnigent/trial/accounts.py"], { isBrief, isBehindRust });
+  step("Omnigent plugin: contract", ["env", "ORCHARD_RUNNER_BENCH=runners/omnigent/trial/bench.py", ...python, "--locked", "scripts/check-contracts.py", "RunnerCases"], { isBehindRust });
   leftOut.push("What needs T3 Code itself. If the change can matter there, runners/t3-code/README.md has the commands.");
 } else leftOut.push("The own tests of the plugins for T3 Code and Omnigent");
 if (need.pack) step("Skill pack", [...python, "--no-project", "scripts/pack-engineering.py", "--check"], { isBrief });
@@ -420,9 +425,10 @@ function run(one) {
   running.add(one);
   one.is = "running";
   const from = performance.now();
-  // Playwright counts all processors, also those that are not its own, and empties its folder when it starts.
-  const [command, ...args] = placed(one, !isSplit ? one.command
-    : [...one.command, ...(one.isPlaywright ? ["--workers", String(Math.ceil(countOf(pagesOn) * 2 / 3)), ...(isOfPages(one) ? [] : ["--output", "test-results/host"])] : [])]);
+  // Playwright counts all processors, also those that are not its own. It empties its folder when it starts, and with that
+  // what the step before says about its failures, so each has one of its own.
+  const [command, ...args] = placed(one, !one.isPlaywright ? one.command
+    : [...one.command, ...(isSplit ? ["--workers", String(Math.ceil(countOf(pagesOn) * 2 / 3))] : []), "--output", `test-results/${fileOf(one.name)}`]);
   // In a group of its own, so that stopping it also reaches what it started.
   const report = reportOf(one.name);
   mkdirSync(reports, { recursive: true });
@@ -568,6 +574,7 @@ function next() {
       one.is = "not run";
       continue;
     }
+    if (one.isBehindRust && steps.some(other => other.name.startsWith("Rust: ") && !other.last && (!other.is || running.has(other)))) continue;
     const beside = [...running].filter(other => !isSplit || isOfPages(other) === isOfPages(one));
     if (one.alone ? beside.length > 0 : beside.length >= MOST || beside.some(other => other.alone)) continue;
     if (one.after.some(name => is(name) !== "pass")) continue;

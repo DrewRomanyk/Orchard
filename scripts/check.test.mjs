@@ -109,9 +109,11 @@ function runWith(more, ends, ...args) {
   const preload = `data:text/javascript,${encodeURIComponent(`
     import cp from "node:child_process";
     import fs from "node:fs";
+    import os from "node:os";
     import { syncBuiltinESMExports } from "node:module";
     const real = cp.spawn, plan = JSON.parse(fs.readFileSync(${JSON.stringify(plan)}, "utf8"));
     Object.defineProperty(process, "platform", { value: "linux" });
+    os.cpus = () => Array(Number(process.env.PROCESSORS)).fill({});
     cp.spawn = (command, args, options) => {
       const line = [command, ...args].join(" ");
       const [, code = 0, report, says = ""] = plan.find(([part]) => line.includes(part)) ?? [];
@@ -124,7 +126,7 @@ function runWith(more, ends, ...args) {
       return child;
     };
     syncBuiltinESMExports();`)}`;
-  const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", preload, "scripts/check.mjs", "--browser", ...(isQuick ? [] : ["--write", result]), ...args], { cwd: root, encoding: "utf8", env: { ...own, ...more } });
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", preload, "scripts/check.mjs", "--browser", ...(isQuick ? [] : ["--write", result]), ...args], { cwd: root, encoding: "utf8", env: { ...own, PROCESSORS: "16", ...more } });
   assert(isQuick || existsSync(result), stdout + stderr);
   const began = readFileSync(log, "utf8").trim().split("\n");
   rmSync(log);
@@ -180,6 +182,36 @@ test("a step whose tests cannot be told apart failed with all of them", () => {
   }
 });
 
+test("on a computer that is too small to be divided the plugins' steps wait until Rust has ended, also if that failed", () => {
+  const isOfPlugins = line => /runners\/(t3-code|omnigent)\/trial/.test(line), isRust = line => /cargo (test|clippy)|rust-tests\.mjs --at-once/.test(line);
+  // Lint ends only once a step after theirs began, so without the wait they would begin beside it.
+  for (const [ends, rust] of [[[["clippy", "tidy.test.mjs"]], 4], [[["cargo test --locked --workspace --all-features --no-run", 1]], 1]]) {
+    const { began } = runWith({ PROCESSORS: "15" }, ends);
+    const first = began.findIndex(isOfPlugins);
+    assert.equal(began.filter(line => isOfPlugins(line) && !line.startsWith("ended: ")).length, 4);
+    assert.equal(began.filter(line => isRust(line) && line.startsWith("ended: ")).length, rust);
+    assert(first > began.findLastIndex(isRust), began.join("\n"));
+  }
+  // With 16 the build ends only once one of them began.
+  const { passed } = run([["cargo test --locked --workspace --all-features --no-run", "answers.py"]]);
+  assert(passed[head()].includes("Rust: build the tests"));
+});
+test("on a computer that is too small to be divided every step of a quick check begins, the plugins' after Rust and before the repeats", () => {
+  const first = head(), isOfPlugins = line => /runners\/(t3-code|omnigent)\/trial/.test(line);
+  appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
+  appendFileSync(join(root, "runners/t3-code/trial/answers.py"), "\n");
+  try {
+    const { status, said, began } = runWith({ PROCESSORS: "15" }, [], "--quick", first);
+    const repeats = began.findIndex(line => line.includes(" --times 5 ")), plugins = began.filter(isOfPlugins);
+    assert.equal(status, 0, said);
+    assert.equal(plugins.length, 8, began.join("\n"));
+    assert(began.findIndex(isOfPlugins) > began.findIndex(line => /^ended: .*rust-tests\.mjs --at-once/.test(line)), began.join("\n"));
+    assert(repeats > began.findLastIndex(isOfPlugins), began.join("\n"));
+  } finally {
+    git("checkout", "--quiet", ".");
+  }
+});
+
 const LANE = { ORCHARD_PAGES_ON: "0-5", ORCHARD_OTHERS_ON: "6-13" };
 const isOfPages = line => /test:(browser|panel)|web\/scripts\/check/.test(line);
 test("in the lane the page tests run beside the Rust tests, on processors of their own and one after the other", () => {
@@ -188,16 +220,23 @@ test("in the lane the page tests run beside the Rust tests, on processors of the
   for (const line of began) assert(line.startsWith(`taskset -c ${isOfPages(line) ? "0-5" : "6-13"} `), line);
   assert.match(began.find(line => line.includes("rust-tests.mjs --at-once")), / --at-once 8 /);
   assert.deepEqual(began.filter(isOfPages).map(line => / (web\/scripts|test:\w+)/.exec(line)[1]), ["web/scripts", "test:browser", "test:panel"]);
-  // The last one of its side, in a folder of its own, because Playwright empties that.
+  // The last one of its side.
   const others = began.filter(line => !isOfPages(line));
-  assert.match(others.at(-1), / test:host .* --output test-results\/host \[built\]$/);
-  for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, / --reporter list,json --workers 4( --output \S+)? \[built\]$/);
+  assert.match(others.at(-1), / test:host .* \[built\]$/);
+  for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, / --reporter list,json --workers 4 --output \S+ \[built\]$/);
   // While one of them reads the page, no other one may build it.
   assert.match(began[0], / env -u ORCHARD_PAGE_IS_BUILT pnpm --dir web built /);
   const { notRun } = runWith(LANE, [["web built", 1]]);
   for (const name of ["journeys/one-tap.rs", "Browser: test:host", "Web"]) assert(notRun.includes(name), name);
 });
 
+test("each step with page tests has a folder of its own, or the next one takes away what the last one says about its failures", () => {
+  for (const more of [{}, LANE]) {
+    const steps = runWith(more, []).began.filter(line => / test:(browser|host|panel) /.test(line) && !line.startsWith("ended: "));
+    const folders = steps.map(line => / --output test-results\/([\w-]+)( |$)/.exec(line)?.[1]);
+    assert.deepEqual(folders.toSorted(), ["Browser-test-browser", "Browser-test-host", "Browser-test-panel"], steps.join("\n"));
+  }
+});
 test("outside of the lane the page tests run alone", () => {
   const { began } = run([]);
   const first = began.findIndex(line => /^pnpm .* test:browser/.test(line));
