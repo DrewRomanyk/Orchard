@@ -3,6 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { ChangeProject, CheckCommand, Project, Check, SettingsShown, StopTrial, Trial, TryCheck } from "../api/types.ts";
 import { cn } from "cn";
 import { Button, buttonVariants } from "../components/button.tsx";
+import { Suggest } from "../components/suggest.tsx";
 import { Group, Setting } from "../components/setting.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Field, More, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
@@ -36,6 +37,7 @@ export function ProjectSettingsPage({ id }: { id: string }) {
 const shownOf = ({ name, base, checks }: Project): SettingsShown => ({ name, base, checks });
 
 const SAVE = "save";
+const NONE: string[] = [];
 /** Once there is nothing to save any more. */
 const AFTER_SAVING = [SAVE, "main"] as const;
 
@@ -51,6 +53,8 @@ function Form({ project }: { project: Project }) {
   const shown = useNothingShown();
   const trials = useRead(paths.read.trials(project.id)).value;
   const host = useHost();
+  // Without them the name can be typed all the same.
+  const branches = useRead(paths.read.repository(project.repo)).value?.branches ?? NONE;
   const wanted = wantedOf(now);
   // What was written stays as it is. Only the owner can say whether it still fits.
   const outdated = !agree(now.was, saved);
@@ -127,7 +131,7 @@ function Form({ project }: { project: Project }) {
         </Group>
         <Group id="repository" name="Repository">
           <Setting id="folder" name="Folder" says={<><Inert text={project.repo} />{!isInside(project) && <>, which belongs to the repository <Inert text={project.git} /></>}</>} />
-          <Typed name="Work starts from" label="Branch new work starts from" says="What has not begun by then starts from the new branch." value={now.base} onChange={(base) => edit({ base })} />
+          <Typed name="Work starts from" label="Branch new work starts from" says="What has not begun by then starts from the new branch." value={now.base} onChange={(base) => edit({ base })} all={branches} />
           <UpstreamPart project={project} />
           <HowToTryPart project={project} />
         </Group>
@@ -186,9 +190,12 @@ function SaveBar({ children }: { children: ReactNode }) {
 const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${repo}/`);
 
 /** A setting that is one line of words. */
-function Typed({ name, label, says, value, onChange }: { name: string; label: string; says?: string; value: string; onChange: (next: string) => void }) {
+function Typed({ name, label, says, value, onChange, all }: { name: string; label: string; says?: string; value: string; onChange: (next: string) => void; /** The branches to choose from, where it is one. */ all?: string[] }) {
   const id = useId();
-  return <Setting field id={id} name={name} says={says} end={<input aria-label={label} className="min-h-9! w-full! py-1.5! sm:w-72! touch:min-h-touch!" value={value} spellCheck={false} autoComplete="off" onChange={(e) => onChange(e.target.value)} />} />;
+  const looks = "min-h-9! w-full! py-1.5! sm:w-72! touch:min-h-touch!";
+  return <Setting field id={id} name={name} says={says} end={all
+    ? <Suggest aria-label={label} called="Branches" className={looks} all={all} value={value} onChange={onChange} />
+    : <input aria-label={label} className={looks} value={value} spellCheck={false} autoComplete="off" onChange={(e) => onChange(e.target.value)} />} />;
 }
 
 /** A choice comes once the Host can let them in (issue 4). Until then this says what its runner does, as in crates/runner/README.md. */

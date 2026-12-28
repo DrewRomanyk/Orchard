@@ -6,7 +6,7 @@ use orchard_core::{
     point::{NotTheirs, Point as Reached, Reading},
     wait::{Refused, Step, Wait, sentence},
 };
-use orchard_store::{Aim, Impossible, NewWait as Listed, TaskLine};
+use orchard_store::{self as store, Aim, Impossible, NewWait as Listed, TaskLine};
 
 use crate::{desk::Reply, types::*};
 
@@ -189,6 +189,40 @@ pub fn refused<'a, Id: PartialEq>(
             let each = each.collect::<Vec<_>>().join(" ");
             format!("None of these could ever start. {each}")
         }
+    }
+}
+
+/// What one more wait of `own` would be about, with a reason for each task that cannot be meant.
+pub fn could_wait(could: store::CouldWait, own: &TaskLine, tasks: &[TaskLine]) -> CouldWait {
+    let title = |id: &String| title_of(tasks, id);
+    let phase = |id: &String, place| phase_of(tasks, id, place);
+    let (step, name) = match could.step {
+        Step::Designing => (StepKind::Designing, None),
+        Step::Phase(place) => (StepKind::Phase, Some(phase(&own.id, place).to_owned())),
+        Step::Merging => (StepKind::Merging, None),
+    };
+    let not = could.not.into_iter().map(|(on, why)| CannotWait {
+        why: match &why {
+            // The list in question is not on screen, only the task.
+            Refused::Repeated(_) => "This task waits for it already.".into(),
+            Refused::Circle(circle) => {
+                let between = circle.iter().find(|(_, wait)| wait.on == own.id);
+                match between.filter(|(id, _)| *id != on) {
+                    None => "It waits for this task, so both would wait for ever.".into(),
+                    Some((id, _)) => format!(
+                        "It waits for “{}”, which waits for this task. So all would wait for ever.",
+                        title(id)
+                    ),
+                }
+            }
+            why => refused(why, &own.id, title, phase),
+        },
+        task_id: on,
+    });
+    CouldWait {
+        step,
+        phase: name,
+        not: not.collect(),
     }
 }
 

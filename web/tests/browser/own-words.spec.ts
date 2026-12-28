@@ -303,14 +303,15 @@ for (const elsewhere of [false, true]) test(`other words for a note count under 
 test("words that were taken back are gone, also if many newer messages came since", async ({ page, orchard }) => {
   const one = begun(orchard);
   const [first] = one.talk;
-  const newer = (i: number) => ({ ...first!, n: first!.n + i, text: `Newer ${i}`, state: "answered" as const, fate: { state: "read" as const, mayChange: false, mayTakeBack: false } });
+  // The full stop keeps the time away, which stands right behind: "Newer 10" at 0:34 would be a "Newer 100" too.
+  const newer = (i: number) => ({ ...first!, n: first!.n + i, text: `Newer ${i}.`, state: "answered" as const, fate: { state: "read" as const, mayChange: false, mayTakeBack: false } });
   one.talk.push(...Array.from({ length: 99 }, (_, i) => newer(i + 1)));
   await orchard.open("threads/h3");
   await expect(mine(page, "Think long")).toHaveCount(1);
   Object.assign(first!, { text: "", state: "answered", fate: { state: "taken_back", mayChange: false, mayTakeBack: false } });
   one.talk.push(newer(100));
   orchard.mock.changed([], [], [one.id]);
-  await expect(mine(page, "Newer 100")).toBeVisible();
+  await expect(mine(page, "Newer 100.")).toBeVisible();
   // At the very beginning too, where it stood.
   await expect(async () => {
     await page.mouse.move(600, 300);
@@ -328,14 +329,14 @@ test("newer messages come in one step, also after one was taken back", async ({ 
   }).observe(document, { subtree: true, childList: true }));
   const one = begun(orchard);
   const [first] = one.talk;
-  const newer = (i: number) => ({ ...first!, n: first!.n + i, text: `Newer ${i}`, state: "answered" as const, fate: { state: "read" as const, mayChange: false, mayTakeBack: false } });
+  const newer = (i: number) => ({ ...first!, n: first!.n + i, text: `Newer ${i}.`, state: "answered" as const, fate: { state: "read" as const, mayChange: false, mayTakeBack: false } });
   one.talk.push(...Array.from({ length: 99 }, (_, i) => newer(i + 1)));
   await orchard.open("threads/h3");
   await expect(mine(page, "Think long")).toHaveCount(1);
   Object.assign(first!, { text: "", state: "answered", fate: { state: "taken_back", mayChange: false, mayTakeBack: false } });
   one.talk.push(newer(100));
   orchard.mock.changed([], [], [one.id]);
-  await expect(mine(page, "Newer 100")).toBeVisible();
+  await expect(mine(page, "Newer 100.")).toBeVisible();
   await expect(page.locator("html")).not.toHaveAttribute("data-gap");
 });
 

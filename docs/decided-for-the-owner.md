@@ -249,7 +249,7 @@ So that nobody asks again. What a decision or an issue already records is not re
 
 - **Accounts:** real agents may run on the owner's plans within each provider's rules, never Claude without a tap. API keys count as much as plans.
 - **Packages:** permissive licenses only, and only if well kept and they save code. pnpm, not npm.
-- **A new task is a prompt to the Lead.** The Lead asks, then proposes. The task exists once the owner accepts. One tap accepts exactly the list shown, and there is no standing permission.
+- **A new task is a prompt to the Lead.** The Lead asks, then proposes. The task exists once the owner accepts. One tap accepts exactly the list shown, without the tasks that the owner leaves out (2026-12-27), and there is no standing permission.
 - **Small edits of a design** should go through the Lead, once the comparison is reliable ([10](https://github.com/DrewRomanyk/Orchard/issues/10)).
 - **A new design interrupts a worker and does not stop it** ([5](https://github.com/DrewRomanyk/Orchard/issues/5)), and a question does not end a run while other work is left ([6](https://github.com/DrewRomanyk/Orchard/issues/6)). An interrupted worker keeps its place and asks after 30 minutes. None of it is built.
 - **Verify stays.** The Lead chooses how, never whether.
