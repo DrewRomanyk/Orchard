@@ -41,10 +41,12 @@ export class Limits {
 
 const isClaudePlan = ({ kind, byUse, plugin }: T.Account) => kind === "claude" && byUse === undefined && plugin === undefined;
 const UNKNOWN = "A plugin starts its agents, so Orchard cannot tell which company is behind it.";
+const NEVER_SAYS_WHEN = "That is fixed for Codex paid by use, because it never says for certain when a limit resets.";
 const cannotGoOn = ({ budget, starts }: T.Account, noBudget: string, asksFirst: string) => (budget === "not_set" || budget === "spent" ? noBudget : starts === "ask" ? asksFirst : undefined);
-const mayChoose = (account: T.Account) => (account.plugin !== undefined ? UNKNOWN
+const mayChoose = (account: T.Account) => (account.plugin !== undefined ? "That is fixed for an account of a plugin, because Orchard cannot tell which company is behind it."
   : isClaudePlan(account) ? "That is fixed for a Claude plan. Anthropic's terms let another program go on by itself only with an API key."
+  : account.kind === "codex" && account.byUse !== undefined ? NEVER_SAYS_WHEN
   : cannotGoOn(account, "You can change this once you allow it without a limit.", "You can change this once it may start work by itself."));
 const notABackup = (from: T.Account, to: T.Account) => (to.plugin !== undefined ? UNKNOWN
   : to.byUse === undefined && to.kind === from.kind ? "It is a plan of the same company. A second plan may not be used to get around the limit of the first."
-  : isClaudePlan(to) ? undefined : cannotGoOn(to, "Allow it without a limit first.", "It asks you first before anything starts by itself."));
+  : isClaudePlan(to) ? undefined : cannotGoOn(to, "Allow it without a limit first.", "Let it start work by itself first."));

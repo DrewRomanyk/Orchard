@@ -744,14 +744,14 @@ pub(crate) async fn limits(
             -- A lighter model that works says nothing about the one that reached the limit.
             AND NOT EXISTS (SELECT 1 FROM after_limits a JOIN limit_choices c ON c.number=a.choice
                 WHERE a.space=n.space AND a.phase=n.phase AND a.next=n.generation AND c.step='lighter'))
-        ORDER BY ended_at",
+        -- The last row counts: what a tool said before a guess, and of those the one that takes longest.
+        ORDER BY guessed DESC, until, ended_at",
     )
     .bind(space)
     .bind(NO_RESET)
     .bind(more)
     .fetch_all(from)
     .await?;
-    // The newest one counts.
     Ok(rows
         .into_iter()
         .map(|(account, said, until, until_at, guessed)| {

@@ -45,12 +45,25 @@ impl Orchard {
                 true => SETTLES,
                 false => AGAIN,
             };
+            let reset = self.until_a_reset().await.unwrap_or(again);
             tokio::select! {
                 () = self.maybe_free.notified() => {}
-                () = tokio::time::sleep(again) => {}
+                () = tokio::time::sleep(again.min(reset)) => {}
                 _ = closing.wait_for(|closing| *closing) => return,
             }
         }
+    }
+
+    /// How long it is until a limit resets, or until something goes on after that. The page names both
+    /// moments.
+    async fn until_a_reset(&self) -> Option<Duration> {
+        let next = self.store.next_after_a_limit(SPACE).await;
+        let next = next.unwrap_or_else(|error| {
+            eprintln!("When a limit resets is not known: {error}");
+            None
+        });
+        let wait = next?.saturating_mul(1000).saturating_sub(now());
+        Some(Duration::from_millis(wait.max(1).unsigned_abs()))
     }
 
     /// Work that waits for a reset to ask its owner has to ask then, and nothing else changes at that
@@ -101,6 +114,7 @@ impl Orchard {
             found.iter().any(|one| one.phase == *phase)
                 || limited.iter().any(|one| one.phase == *phase)
         });
+        lock(&self.asked_in_vain).retain(|phase, _| limited.iter().any(|one| one.phase == *phase));
         let stuck = Arc::new(Mutex::new(BTreeMap::new()));
         // Side by side, so that one slow repository holds up no other task.
         let starts = found.into_iter().map(|one| {

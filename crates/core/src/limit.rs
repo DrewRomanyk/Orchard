@@ -58,6 +58,8 @@ pub enum No {
     AsksFirst,
     NoBudget,
     SameCompany,
+    /// Its tool never says when a limit of it resets.
+    NeverSaysWhen,
 }
 
 impl No {
@@ -70,7 +72,15 @@ impl No {
             }
             Self::AsksFirst => "You can change this once it may start work by itself.",
             Self::NoBudget => "You can change this once you allow it without a limit.",
-            Self::UnknownCompany | Self::SameCompany => self.as_a_backup(),
+            Self::UnknownCompany => {
+                "That is fixed for an account of a plugin, because Orchard cannot tell which company is \
+                 behind it."
+            }
+            Self::NeverSaysWhen => {
+                "That is fixed for Codex paid by use, because it never says for certain when a limit \
+                 resets."
+            }
+            Self::SameCompany => self.as_a_backup(),
         }
     }
 
@@ -81,8 +91,9 @@ impl No {
             Self::UnknownCompany => {
                 "A plugin starts its agents, so Orchard cannot tell which company is behind it."
             }
-            Self::AsksFirst => "It asks you first before anything starts by itself.",
-            Self::NoBudget => "Allow it without a limit first.",
+            Self::AsksFirst => "Let it start work by itself first.",
+            // Only [`may_choose`] says the second, about the account at its limit.
+            Self::NoBudget | Self::NeverSaysWhen => "Allow it without a limit first.",
             Self::SameCompany => {
                 "It is a plan of the same company. A second plan may not be used to get around the \
                  limit of the first."
@@ -97,6 +108,8 @@ pub fn may_choose(account: Account) -> Result<(), No> {
         Err(No::UnknownCompany)
     } else if account.is_claude_plan() {
         Err(No::ClaudePlan)
+    } else if account.by_use && account.kind == AccountKind::Codex {
+        Err(No::NeverSaysWhen)
     } else {
         may_go_on(account)
     }
@@ -179,7 +192,7 @@ const ASKS: [(Asks, &str, &str); 5] = [
     (
         Asks::NoTime,
         "no_time",
-        "nobody knows when the limit resets",
+        "it cannot tell for certain when the limit resets",
     ),
     (
         Asks::TwoResets,
@@ -218,7 +231,7 @@ impl Asks {
         row.map(|(why, ..)| *why)
     }
 
-    /// After "It asks you, because".
+    /// After "Orchard asks you, because".
     pub fn words(self) -> &'static str {
         self.row().2
     }
@@ -294,7 +307,7 @@ impl Over {
         row.map(|(why, ..)| *why)
     }
 
-    /// After "It asks you, because".
+    /// After "What you chose for this limit ended, because".
     pub fn words(self) -> &'static str {
         self.row().2
     }
@@ -329,7 +342,9 @@ mod tests {
 
     #[test]
     fn a_claude_plan_and_an_unknown_company_always_ask() {
-        for account in [PLAN, GOOGLE, by_use(PLAN), by_use(CLAUDE)] {
+        // Nobody could keep a promise about a reset that its tool never names.
+        assert_eq!(may_choose(by_use(PLAN)), Err(No::NeverSaysWhen));
+        for account in [PLAN, GOOGLE, by_use(CLAUDE)] {
             assert_eq!(may_choose(account), Ok(()), "{account:?}");
         }
         assert_eq!(may_choose(CLAUDE), Err(No::ClaudePlan));

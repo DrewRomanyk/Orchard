@@ -10,7 +10,7 @@ import { lastOfAgent } from "../ui/phases.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
-import { AgentWords, NextAgent, NotListed } from "./AgentLine.tsx";
+import { AgentWords, NextAgent, NotListed, Paid } from "./AgentLine.tsx";
 import { sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
@@ -58,6 +58,7 @@ function Choosing({ now, account, accounts }: { now: LimitChoice; account: Accou
   const next = byId(accounts, chosen?.accountId);
   // At the reset the agent asks for what it asked for before.
   const known = useTakes(step === "reset" ? undefined : chosen, accounts);
+  const both = next === undefined || next === account ? [account] : [account, next];
   const taps = can.some(({ accountId, taps }) => accountId === chosen?.accountId && taps);
   const shown = useShown({ now: { number: now.number, holds: now.holds }, accounts: accounts.map(terms), backups: now.backups, takes: known }, {
     now: "what follows at the limit", takes: takesChanged, backups: () => undefined,
@@ -78,9 +79,11 @@ function Choosing({ now, account, accounts }: { now: LimitChoice; account: Accou
       <fieldset>
         <legend className="mb-1.5">When a run on a task ends at the limit of <Inert text={account.name} />, Orchard should</legend>
         <Choices>
-          <Choice group={group} checked={step === "ask"} onChoose={() => setStep("ask")} title="Wait until the reset, then ask">Nothing starts without you.</Choice>
+          <Choice group={group} checked={step === "ask"} onChoose={() => setStep("ask")} title="Wait until the reset, then ask">
+            Nothing starts without you. If Orchard cannot tell when the limit resets, it asks at once.
+          </Choice>
           <Choice group={group} checked={step === "reset"} onChoose={() => setStep("reset")} title="Go on by itself at the reset">
-            The same agent goes on in its conversation if that is possible. Orchard asks you if nobody knows when the limit resets, or if it saves nothing after two resets in a row.
+            The same agent goes on in its conversation if that is possible. Orchard asks you if it cannot tell when the limit resets, or if the agent saves nothing after two resets in a row.
           </Choice>
           <Choice group={group} checked={step === "lighter"} onChoose={() => setStep("lighter")} title="Go on at once with a lighter model" below={picker(lighter, [account], "Lighter model", "Choose a lighter model")}>
             Only the model that you name here, on the same account. It cannot take over the conversation. A new agent gets the brief and what was saved. Later steps have their usual model again, after the reset.
@@ -96,11 +99,15 @@ function Choosing({ now, account, accounts }: { now: LimitChoice; account: Accou
       {next && step !== "ask" && (
         <p id={consent} className="note">
           {taps ? <>Orchard starts nothing there by itself. It asks you to go on with <AgentWords account={next} of={nextAs(known?.asks)} />.</>
-            : <>With this you let Orchard start the next run without asking you, {step === "reset" ? "after the reset" : "at once"}, with <AgentWords account={next} of={step === "reset" ? { keeps: true } : nextAs(known?.asks)} />.</>}
-          {" "}It counts for runs on tasks that reach the limit from now on. It ends if you change {next === account ? "the account or turn off its" : "one of the accounts or turn off their"} automatic starts
-          {step !== "reset" && ", if the model is not listed any more"}, or if somebody else signs in.
-          {[account, ...(next === account ? [] : [next])].filter(isSilent).map(({ id, name }) => (
-            <span key={id} className="block"><Inert text={name} /> does not say who is signed in, so Orchard cannot notice somebody else there.</span>
+            : <>With this you let Orchard start the next run without asking you, {step === "reset" ? <>after the reset, with the same model<Paid account={account} /></> : <>at once, with <AgentWords account={next} of={nextAs(known?.asks)} /></>}.</>}
+          {" "}It counts for runs on tasks that reach the limit from now on.
+          {step !== "reset" && " Orchard still asks you if it cannot tell when the limit resets, or if the next agent reaches a limit too."}
+          {" "}It ends if you change {next === account ? "the account" : "one of the accounts"} or turn off {taps ? <>the automatic starts of <Inert text={account.name} /></> : <>{next === account ? "its" : "their"} automatic starts</>}
+          {step !== "reset" && (both.every(isSilent) ? ", or if the model is not listed any more" : ", if the model is not listed any more")}
+          {!both.every(isSilent) && ", or if somebody else signs in"}.
+          {both.map((one) => (isSilent(one)
+            ? <span key={one.id} className="block"><Inert text={one.name} /> does not say who is signed in, so Orchard cannot notice somebody else there.</span>
+            : one.runsAs !== undefined && <span key={one.id} className="block">Orchard asks <Inert text={one.name} /> who is signed in when you tap, and again right before each start.</span>
           ))}
         </p>
       )}
@@ -121,16 +128,22 @@ function Choosing({ now, account, accounts }: { now: LimitChoice; account: Accou
   );
 }
 
-/** Every other tool says it when Orchard asks right before a start. */
+/** Every other tool says it when Orchard asks for it, also one that names nobody by itself. */
 const isSilent = ({ kind, byUse }: Account) => kind === "antigravity" && byUse === undefined;
 
-/** In one line: what happens next with a phase whose run ended at a limit, and when. */
-export function GoesOnAfter({ phase, task, accounts, held }: { phase: Phase; task: Task; accounts: Account[] | undefined; held: boolean }) {
+/** Who goes on after a limit, as the owner chose it. In short, because it stands in a line of its own. */
+export function NextAfterLimit({ phase, task, accounts }: { phase: Phase; task: Task; accounts: Account[] | undefined }) {
   const after = phase.afterLimit!;
   const account = accounts && byId(accounts, after.accountId);
-  const who = account ? <NextAgent account={account} asks={after.asks} goesOn={after.step === "reset" ? lastOfAgent(task, phase) : undefined} /> : <Inert text={after.accountId} />;
+  return account ? <NextAgent brief account={account} asks={after.asks} goesOn={after.step === "reset" ? lastOfAgent(task, phase) : undefined} /> : <Inert text={after.accountId} />;
+}
+
+/** In one line: what happens next with a phase whose run ended at a limit, and when. */
+export function GoesOnAfter({ held, ...of }: { phase: Phase; task: Task; accounts: Account[] | undefined; held: boolean }) {
+  const after = of.phase.afterLimit!;
+  const who = <NextAfterLimit {...of} />;
   const at = after.at !== undefined && <When at={after.at} />;
-  if (held) return <>Goes on with {who}, once the project goes on{at && <>, and not before {at}</>}</>;
+  if (held) return <>Goes on with {who}, once you resume it{at && <>, and not before {at}</>}</>;
   return <>Goes on {at ? <>at {at}</> : "in a moment"} with {who}</>;
 }
 

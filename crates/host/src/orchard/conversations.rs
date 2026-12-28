@@ -79,6 +79,9 @@ impl Orchard {
             true => self.person(who, adapter).await?,
             false => None,
         };
+        if let Some(person) = &person {
+            self.store.runs_known_as(worker, person).await?;
+        }
         let last = self.store.last_conversation(worker).await?;
         let last = last.filter(|last| keeps && last.account == account);
         if last.is_some() {
@@ -251,14 +254,14 @@ impl Orchard {
             Some(adapter) => blocking(move || adapter.person()).await?,
             None => Said::Unknown,
         };
-        if said == Said::Unknown {
+        let has_mark = account.by_use.is_some() || account.kind.says_who();
+        known_as(who.as_ref(), said, has_mark).ok_or_else(|| {
             let why = format!(
                 "{} does not say who is signed in there at the moment. That can pass.",
                 account.name
             );
-            return Err(Refusal::new(Problem::Blocked, why));
-        }
-        Ok(as_hash(who.as_ref(), said))
+            Refusal::new(Problem::Blocked, why)
+        })
     }
 
     /// As a hash. `None` if nobody says it.
@@ -334,6 +337,16 @@ fn as_hash(who: Option<&String>, said: Said) -> Option<String> {
     }
 }
 
+/// `Some(None)` for a tool that never says it, and `None` if nobody can tell now. An account that `has_mark`
+/// has one as soon as its tool answered.
+fn known_as(who: Option<&String>, said: Said, has_mark: bool) -> Option<Option<String>> {
+    match said {
+        Said::Unknown => None,
+        Said::NoMore if has_mark && who.is_none() => None,
+        said => Some(as_hash(who, said)),
+    }
+}
+
 fn remove(home: PathBuf) -> orchard_runner::Result<()> {
     match std::fs::symlink_metadata(&home) {
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -353,6 +366,21 @@ fn began(one: &Kept) -> Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Otherwise a Host that has just started would take that for another person.
+    #[test]
+    fn a_missing_answer_is_not_the_same_as_a_tool_that_never_says_it() {
+        let mark = "mark".to_owned();
+        assert_eq!(known_as(None, Said::NoMore, false), Some(None));
+        assert_eq!(known_as(None, Said::NoMore, true), None);
+        assert!(known_as(Some(&mark), Said::NoMore, true).unwrap().is_some());
+        for has_mark in [true, false] {
+            assert_eq!(known_as(Some(&mark), Said::Unknown, has_mark), None);
+            let said = known_as(None, Said::Is("anna".into()), has_mark).unwrap();
+            assert_eq!(said, as_hash(None, Said::Is("anna".into())));
+            assert_ne!(said, as_hash(None, Said::Is("ben".into())));
+        }
+    }
 
     #[test]
     fn a_new_conversation_gets_an_id_that_tools_take() {

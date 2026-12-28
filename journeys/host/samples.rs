@@ -1229,7 +1229,7 @@ pub fn after_limit(next: NextAtLimit) -> AfterLimit {
         asks: Some(asks()),
         at: goes_on.then(|| s("2026-12-27T14:00:00Z")),
         says: (next == NextAtLimit::Asks).then(|| {
-            s("It asks you, because the agent went on after two resets and saved nothing.")
+            s("Orchard asks you, because the agent went on after two resets and saved nothing.")
         }),
         stuck: goes_on.then(|| s("Codex did not answer.")),
     }
@@ -1261,7 +1261,9 @@ pub fn limit_choice(step: Option<LimitStep>, holds: bool) -> LimitChoice {
         account_id: made.then(|| s("claude")),
         asks: made.then(asks),
         at: made.then(|| s(AT)),
-        ended: (made && !holds).then(|| s("It asks you, because another person is signed in.")),
+        ended: (made && !holds).then(|| {
+            s("What you chose for this limit ended, because another person is signed in.")
+        }),
     }
 }
 

@@ -61,9 +61,27 @@ impl KnownAs<String> {
 pub struct ReachedLimit {
     /// When it resets, in Unix seconds, or [`crate::NO_RESET`].
     pub until: i64,
-    /// The choice that held when the run ended. Nothing that the owner allows later counts for it,
-    /// also if its end could not be written down at once.
+    pub end: AtEnd,
+}
+
+/// What held when the agent of a run ended. Its end can be written down much later, and nothing that the
+/// owner allows or changes until then counts for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AtEnd {
+    /// What they chose for the limit of its account.
     pub choice: Option<i64>,
+    /// The version of its task's plan.
+    pub plan: i64,
+    /// In Unix milliseconds.
+    pub at: i64,
+}
+
+/// What the owner agreed to about a run that a choice for a limit started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgreedAtLimit {
+    pub choice: i64,
+    /// Who was signed in there, see [`KnownAs::onto`].
+    pub known: Option<String>,
 }
 
 /// The newest one of an account, also if it counts no more.
@@ -213,29 +231,80 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// The choice that holds now for the account of this run, for [`ReachedLimit::choice`].
-    pub async fn limit_choice_of(&self, worker: &Worker) -> Result<Option<i64>> {
-        let mut tx = self.0.begin().await?;
-        choice_of(&mut tx, worker).await
-    }
-
-    /// Whether the owner's choice for a limit started this run.
-    pub async fn is_after_limit(&self, worker: &Worker) -> Result<bool> {
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM after_limits WHERE space=? AND phase=? AND next=?)",
+    /// What holds now for a run whose agent ends at this moment.
+    pub async fn at_the_end(&self, worker: &Worker) -> Result<AtEnd> {
+        let (choice, plan, at) = sqlx::query_as(
+            "SELECT (SELECT number FROM limit_choices c WHERE c.space=r.space AND c.account=r.account
+                    AND c.ended IS NULL),
+                coalesce((SELECT version FROM plans v JOIN phases p USING(space,task)
+                    WHERE p.space=r.space AND p.id=r.phase), 0),
+                -- The clock of the taps is never behind this one.
+                max(CAST(unixepoch('subsec')*1000 AS INTEGER), coalesce((SELECT last FROM clock), 0))
+            FROM runs r WHERE r.space=? AND r.phase=? AND r.generation=?",
         )
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)
         .fetch_one(&self.0)
-        .await
+        .await?;
+        Ok(AtEnd { choice, plan, at })
     }
 
-    /// The tool of the account does not list the named model any more, so this choice counts no more.
-    pub async fn limit_model_gone(&self, choice: i64) -> Result<()> {
+    /// If the owner's choice for a limit started this run.
+    pub async fn agreed_at_limit(&self, worker: &Worker) -> Result<Option<AgreedAtLimit>> {
+        let row: Option<(i64, Option<String>)> = sqlx::query_as(
+            "SELECT c.number, c.onto_known_as FROM after_limits a
+            JOIN limit_choices c ON c.number=a.choice
+            WHERE a.space=? AND a.phase=? AND a.next=?",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(row.map(|(choice, known)| AgreedAtLimit { choice, known }))
+    }
+
+    /// Something that the owner agreed to is not so any more, so this choice counts no more.
+    pub async fn limit_choice_is_over(&self, choice: i64, why: Over) -> Result<()> {
         let mut tx = self.write().await?;
-        end(&mut tx, choice, Over::Model).await?;
+        end(&mut tx, choice, why).await?;
         tx.commit().await
+    }
+
+    /// The tool of this run's account said who is signed in when it was asked for it. The same as
+    /// [`Store::runs_for`], for the tools that say it only then.
+    pub async fn runs_known_as(&self, worker: &Worker, known: &str) -> Result<()> {
+        let mut tx = self.write().await?;
+        sqlx::query(
+            "UPDATE limit_choices SET ended='person' WHERE space=?1 AND ended IS NULL AND EXISTS
+                (SELECT 1 FROM runs r WHERE r.space=?1 AND r.phase=?2 AND r.generation=?3
+                AND (r.account=limit_choices.account AND limit_choices.known_as IS NOT ?4
+                    OR r.account=limit_choices.onto AND limit_choices.onto_known_as IS NOT ?4))",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .bind(known)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await
+    }
+
+    /// The next moment, in Unix seconds, at which a limit resets for work that ended there, or at which
+    /// such work goes on by itself. Nobody else tells the Host of it.
+    pub async fn next_after_a_limit(&self, space: &str) -> Result<Option<i64>> {
+        let mut tx = self.0.begin().await?;
+        let resets: Option<i64> = sqlx::query_scalar(
+            "SELECT min(r.limited_until) FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
+            WHERE r.space=? AND r.limited_until>unixepoch() AND p.task IS NOT NULL",
+        )
+        .bind(space)
+        .fetch_one(&mut *tx)
+        .await?;
+        let due = due(&mut tx, space, None).await?;
+        let goes_on = due.iter().filter(|one| one.waits).map(|one| one.at);
+        Ok(goes_on.chain(resets).min())
     }
 
     /// After this run the owner is asked, whatever they chose for its account.
@@ -385,19 +454,6 @@ impl Store {
     }
 }
 
-/// The choice that holds now for the account of this run.
-pub(crate) async fn choice_of(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<i64>> {
-    sqlx::query_scalar(
-        "SELECT c.number FROM runs r JOIN limit_choices c ON c.space=r.space AND c.account=r.account
-        WHERE r.space=? AND r.phase=? AND r.generation=? AND c.ended IS NULL",
-    )
-    .bind(&worker.space)
-    .bind(&worker.phase)
-    .bind(worker.generation)
-    .fetch_optional(tx)
-    .await
-}
-
 async fn seconds(tx: &mut SqliteConnection) -> Result<i64> {
     sqlx::query_scalar("SELECT unixepoch()").fetch_one(tx).await
 }
@@ -496,37 +552,53 @@ fn over_of(row: &SqliteRow) -> Result<Option<Over>> {
     Ok(name.map(|name| Over::named(name).unwrap_or(Over::TakenBack)))
 }
 
-/// A run ended at the limit of its account just now. If a choice holds there, write down which one, and
-/// whether it can follow at all. That never changes again: otherwise a phase that said "it asks you"
-/// could start by itself hours later.
+/// A run ended at the limit of its account. If a choice held there then and still does, write down which
+/// one, and whether it can follow at all. That never changes again: otherwise a phase that said "it asks
+/// you" could start by itself hours later.
+///
+/// A run that went to a lighter model or a backup because of a limit is asked about whatever holds at the
+/// account where it ended, so the choice that sent it there stands beside it.
 pub(crate) async fn reached(
     tx: &mut SqliteConnection,
     worker: &Worker,
-    choice: Option<i64>,
+    limit: ReachedLimit,
 ) -> Result<()> {
     let Worker {
         space,
         phase,
         generation,
     } = worker;
+    let came_by = sqlx::query(
+        "SELECT a.choice, c.step FROM after_limits a JOIN limit_choices c ON c.number=a.choice
+        WHERE a.space=? AND a.phase=? AND a.next=?",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(generation)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (sent_by, came_by) = match came_by {
+        Some(row) => (Some(row.try_get("choice")?), step_of(&row, "step")?),
+        None => (None, None),
+    };
+    let stepped = came_by.is_some_and(|step| step != Step::Reset);
+    let choice: Option<i64> = if stepped { sent_by } else { limit.end.choice };
     // A time that no calendar has is none, as for the limit of the account.
     let row = sqlx::query(
-        "SELECT c.number, c.step, c.onto, c.model, a.kind, r.asked_model, unixepoch(r.ended_at) AS ended_at,
+        "SELECT c.number, c.step, c.onto, c.model, r.asked_model,
             iif(r.limited_until>0 AND datetime(r.limited_until,'unixepoch') IS NOT NULL,
-                r.limited_until, NULL) AS resets,
-            (SELECT m.step FROM after_limits b JOIN limit_choices m ON m.number=b.choice
-                WHERE b.space=r.space AND b.phase=r.phase AND b.next=r.generation) AS came_by,
-            coalesce((SELECT version FROM plans v WHERE v.space=p.space AND v.task=p.task), 0) AS plan
+                r.limited_until, NULL) AS resets
         FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
-        JOIN limit_choices c ON c.space=r.space AND c.account=r.account AND c.ended IS NULL
-        JOIN accounts a ON a.space=c.space AND a.id=c.onto
-        WHERE r.space=? AND r.phase=? AND r.generation=? AND p.task IS NOT NULL
-        AND r.limited_until IS NOT NULL AND r.ending='failed' AND r.signed_in IS c.person AND c.number=?",
+        JOIN limit_choices c ON c.space=r.space AND c.number=?4
+        WHERE r.space=?1 AND r.phase=?2 AND r.generation=?3 AND p.task IS NOT NULL
+        AND r.limited_until IS NOT NULL AND r.ending='failed'
+        AND (?5 OR c.account=r.account AND c.ended IS NULL AND r.signed_in IS c.person)",
     )
     .bind(space)
     .bind(phase)
     .bind(generation)
     .bind(choice)
+    .bind(stepped)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else { return Ok(()) };
@@ -542,13 +614,12 @@ pub(crate) async fn reached(
     let asks = after(Ended {
         step,
         resets: row.try_get("resets")?,
-        at: row.try_get("ended_at")?,
-        came_by: step_of(&row, "came_by")?,
+        at: limit.end.at / 1000,
+        came_by,
         fruitless: fruitless(tx, worker).await?,
         had_it: step == Step::Lighter && had == model,
         next_is_limited,
     });
-    let at = tick(tx).await?;
     sqlx::query(
         "INSERT INTO after_limits(space,phase,generation,choice,at,plan,asks) VALUES (?,?,?,?,?,?,?)",
     )
@@ -556,8 +627,8 @@ pub(crate) async fn reached(
     .bind(phase)
     .bind(generation)
     .bind(row.try_get::<i64, _>("number")?)
-    .bind(at)
-    .bind(row.try_get::<i64, _>("plan")?)
+    .bind(limit.end.at)
+    .bind(limit.end.plan)
     .bind(asks.err().map(AsksOwner::name))
     .execute(tx)
     .await?;

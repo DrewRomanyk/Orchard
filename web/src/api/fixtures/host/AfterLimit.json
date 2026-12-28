@@ -29,7 +29,7 @@
     },
     "generation": 2,
     "next": "asks",
-    "says": "It asks you, because the agent went on after two resets and saved nothing.",
+    "says": "Orchard asks you, because the agent went on after two resets and saved nothing.",
     "step": "reset"
   },
   {

@@ -563,11 +563,11 @@ export class Mock {
         } else if (phase.status === "result") {
           add({ ...at, section: phase.result!.offer?.with === "lead" ? "waiting" : "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
         } else if (phase.status === "stopped" && phase.afterLimit?.next === "goes_on" && !phase.afterLimit.stuck) {
-          add({ ...at, section: "waiting", kind: "waiting", title: name, detail: `It goes on by itself when the limit of ${this.#account(phase.afterLimit.accountId).name} resets.`, at: phase.run?.endedAt ?? task.updatedAt });
+          add({ ...at, section: "waiting", kind: "waiting", title: name, detail: this.#goesOnAfterLimit(task, phase.afterLimit), at: phase.run?.endedAt ?? task.updatedAt });
         } else if (phase.status === "stopped" && phase.asksAt !== undefined) {
           add({ ...at, section: "waiting", kind: "waiting", title: name, detail: `The limit of ${this.#account(phase.run!.accountId).name} is reached. It asks you once that resets.`, at: phase.run!.endedAt! });
         } else if (phase.status === "stopped") {
-          add({ ...at, section: "needs_you", kind: "stopped", title: name, detail: phase.run?.detail ?? "It ended without a result.", at: phase.run?.endedAt ?? task.updatedAt });
+          add({ ...at, section: "needs_you", kind: "stopped", title: name, detail: this.#atTheLimit(phase) ?? phase.run?.detail ?? "It ended without a result.", at: phase.run?.endedAt ?? task.updatedAt });
         } else if (phase.status === "continue") {
           if (!phase.goesOn?.holds || phase.goesOn.stuck) add({ ...at, section: "needs_you", kind: "continue", title: name, detail: phase.goesOn?.stuck ?? phase.waiting.at(-1)?.text ?? "Something waits for the next worker.", at: task.updatedAt });
         } else if (phase.status === "ready" && !edit) {
@@ -902,6 +902,19 @@ export class Mock {
 
   /** One that is gone has nothing to choose. */
   #shown = (one: T.Account): T.Account => (one.pays === "" ? one : { ...one, atLimit: this.limits.choice(one, this.world.accounts) });
+
+  #goesOnAfterLimit(task: T.Task, { accountId, step }: T.AfterLimit): string {
+    const { name } = this.#account(accountId);
+    if (this.#held(task)) return `It goes on by itself with ${name}, once the project goes on.`;
+    return step === "reset" ? `It goes on by itself when the limit of ${name} resets.` : `It goes on by itself with ${name}.`;
+  }
+
+  /** What the Host says there in place of the words of the tool. */
+  #atTheLimit({ afterLimit, run }: T.Phase): string | undefined {
+    if (!afterLimit || !run || afterLimit.stuck) return afterLimit?.stuck;
+    const says = afterLimit.next === "taps" ? `You chose ${this.#account(afterLimit.accountId).name} as the backup, and it waits for your tap.` : afterLimit.says;
+    return says && `The limit of ${this.#account(run.accountId).name} is reached. ${says}`;
+  }
 
   #account(id: string): T.Account {
     return found(this.world.accounts.find((a) => a.id === id));
@@ -1270,7 +1283,7 @@ export class Mock {
       const { budget, was } = body as T.SetBudget;
       if (!repeat && was !== account.budget) throw outdated("The budget was changed after this was shown.");
       if (!repeat) account.budget = budget;
-      if (!repeat && budget === "not_set") this.limits.ends(account.id, "It asks you, because you turned off automatic starts for an account in your choice.");
+      if (!repeat && budget === "not_set") this.limits.ends(account.id, "What you chose for this limit ended, because you turned off automatic starts for an account in your choice.");
       this.changed();
       return account;
     }
@@ -2661,7 +2674,7 @@ export class Mock {
       const after = phase.afterLimit;
       if (!after || after.next === "asks" || after.generation !== (body as T.AskAtLimit).generation) throw outdated("This has changed since the page showed it.");
       const { at: _, stuck: __, ...rests } = after;
-      phase.afterLimit = { ...rests, next: "asks", says: "It asks you, because you wanted that." };
+      phase.afterLimit = { ...rests, next: "asks", says: "Orchard asks you, because you wanted that." };
       return;
     }
     if (what === "start" || what === "continue") {

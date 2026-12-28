@@ -79,7 +79,7 @@
         "whyNot": "It is a plan of the same company."
       }
     ],
-    "ended": "It asks you, because another person is signed in.",
+    "ended": "What you chose for this limit ended, because another person is signed in.",
     "holds": false,
     "number": 2,
     "step": "reset"

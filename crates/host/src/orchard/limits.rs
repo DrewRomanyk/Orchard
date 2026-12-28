@@ -7,7 +7,9 @@ use orchard_core::{
 };
 use orchard_store::{
     self as store, AccountView, KnownAs, NewLimitChoice, NextAfterLimit, Tap, ToGoOn, WhyAsks,
+    Worker,
 };
+use tokio::time::{Duration, Instant};
 
 use super::{
     Orchard, Reply, SPACE,
@@ -35,8 +37,26 @@ fn as_ruled(account: &AccountView) -> limit::Account {
 }
 
 fn asks_because(why: &str) -> String {
-    format!("It asks you, because {why}.")
+    format!("Orchard asks you, because {why}.")
 }
+
+/// What the owner agreed to does not hold any more.
+fn ended_because(why: Over) -> String {
+    format!(
+        "What you chose for this limit ended, because {}.",
+        why.words()
+    )
+}
+
+/// What the tools said against a start, so that they are not asked again after every change.
+pub(super) struct InVain {
+    generation: i64,
+    asked: Instant,
+    why: Refusal,
+}
+
+/// As long as an answer of a tool counts for a start by itself.
+const HOLDS: Duration = Duration::from_secs(60);
 
 fn step(step: LimitStep) -> Step {
     match step {
@@ -82,7 +102,7 @@ pub fn choice(account: &AccountView, all: &[AccountView]) -> LimitChoice {
         // What the owner took back needs no words.
         ended: ended
             .filter(|why| *why != Over::TakenBack)
-            .map(|why| asks_because(why.words())),
+            .map(ended_because),
     }
 }
 
@@ -108,8 +128,8 @@ pub fn after(one: &store::AfterLimitView, stuck: Option<String>) -> AfterLimit {
 
 pub fn why_asks(why: WhyAsks) -> String {
     asks_because(match why {
+        WhyAsks::Over(why) => return ended_because(why),
         WhyAsks::Wanted => "you wanted that",
-        WhyAsks::Over(why) => why.words(),
         WhyAsks::Rule(why) => why.words(),
         WhyAsks::Changed => "the design, the plan of the task or the work before it changed",
     })
@@ -191,6 +211,9 @@ impl Orchard {
         }
         self.may_go_on(&view, &one.account)?;
         let room = self.disk_for_start(&view.summary.project).await?;
+        if let Some(why) = self.was_asked_in_vain(one) {
+            return Err(why);
+        }
         if let Err(why) = self.is_known_to_have(&account, &one.asks).await {
             return self.has_it_no_more(one, why).await;
         }
@@ -200,12 +223,10 @@ impl Orchard {
         let attempt = self.attempt(&view, StartedBy::Itself);
         self.look_before_start(&view, &attempt).await?;
         self.still_has_its_merges(&one.phase).await?;
-        self.ask_right_now(&one.account).await?;
-        if let Err(why) = self.can_ask(&account, &one.asks, For::Start).await {
-            return self.has_it_no_more(one, why).await;
-        }
-        let who = self.mark_of(&one.account);
-        let known = self.who_is_at(&one.own, &one.account).await?;
+        let asked = self.ask_for_this_start(one, &account).await;
+        let Some((who, known)) = asked.inspect_err(|why| self.asked_in_vain(one, why))? else {
+            return Ok(());
+        };
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
             return Ok(());
@@ -238,6 +259,54 @@ impl Orchard {
         Ok(())
     }
 
+    /// Whether the tools let it start, and who is signed in there. `None` if the choice counts no more.
+    async fn ask_for_this_start(
+        &self,
+        one: &ToGoOn,
+        account: &AccountView,
+    ) -> Reply<Option<(Option<String>, Known)>> {
+        self.ask_right_now(&one.account).await?;
+        if let Err(why) = self.can_ask(account, &one.asks, For::Start).await {
+            self.has_it_no_more(one, why).await?;
+            return Ok(None);
+        }
+        let who = self.mark_of(&one.account);
+        Ok(Some((who, self.who_is_at(&one.own, &one.account).await?)))
+    }
+
+    fn asked_in_vain(&self, one: &ToGoOn, why: &Refusal) {
+        let vain = InVain {
+            generation: one.generation,
+            asked: Instant::now(),
+            why: why.clone(),
+        };
+        lock(&self.asked_in_vain).insert(one.phase.clone(), vain);
+    }
+
+    fn was_asked_in_vain(&self, one: &ToGoOn) -> Option<Refusal> {
+        let all = lock(&self.asked_in_vain);
+        let last = all.get(&one.phase)?;
+        let holds = last.generation == one.generation && last.asked.elapsed() < HOLDS;
+        (holds && !fault::answers_age()).then(|| last.why.clone())
+    }
+
+    /// Right before the agent of a run that a choice for a limit started. Preparing it can take hours, and
+    /// somebody else can have signed in meanwhile.
+    pub(super) async fn is_as_agreed_at_limit(&self, worker: &Worker, account: &str) -> Reply<()> {
+        let Some(agreed) = self.store.agreed_at_limit(worker).await? else {
+            return Ok(());
+        };
+        let known = self.signed_in_now(&self.account(account).await?).await?;
+        if known == agreed.known {
+            return Ok(());
+        }
+        (self.store)
+            .limit_choice_is_over(agreed.choice, Over::Person)
+            .await?;
+        self.changed();
+        Err(self.somebody_else(account).await)
+    }
+
     /// What it builds on is still in its base, or the owner has to say that this is fine.
     async fn still_has_its_merges(&self, phase: &str) -> Reply<store::TaskView> {
         let (view, position) = self.phase_in_task(phase).await?;
@@ -253,7 +322,9 @@ impl Orchard {
         if one.step == Step::Reset || why.error != Problem::Blocked {
             return Err(why);
         }
-        self.store.limit_model_gone(one.choice).await?;
+        (self.store)
+            .limit_choice_is_over(one.choice, Over::Model)
+            .await?;
         lock(&self.stuck).remove(&one.phase);
         self.changed();
         Ok(())

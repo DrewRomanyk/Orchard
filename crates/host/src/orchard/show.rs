@@ -930,7 +930,7 @@ fn phase(
         }),
         after_limit: (line.after_limit.as_ref())
             .map(|one| limits::after(one, around.stuck(&line.id))),
-        asks_at: waits_to_ask(line).map(|at| moment(at * 1000)),
+        asks_at: waits_to_ask(&view.summary, line).map(|at| moment(at * 1000)),
         tries: tries(line),
         run: runs.next(),
         history: runs.collect(),
@@ -2530,11 +2530,17 @@ fn resets(run: &store::RunView) -> Option<i64> {
 
 /// By default nothing asks the owner before the reset, because nothing can go on there until then. If
 /// they chose something else that cannot happen, they are asked at once. In Unix seconds.
-fn waits_to_ask(phase: &store::PhaseSummary) -> Option<i64> {
+fn waits_to_ask(task: &store::TaskSummary, phase: &store::PhaseSummary) -> Option<i64> {
     let is_default = |after: &store::AfterLimitView| {
         matches!(after.next, NextAfterLimit::Asks(store::WhyAsks::Over(_)))
     };
-    let asks = phase.status == Status::Stopped && phase.after_limit.as_ref().is_none_or(is_default);
+    let rests = match phase.status {
+        Status::Stopped => true,
+        // Something came for the next worker, and that changes nothing about the limit.
+        Status::Continue => !is_about_to(task, &phase.id),
+        _ => false,
+    };
+    let asks = rests && phase.after_limit.as_ref().is_none_or(is_default);
     let resets = phase.run.as_ref().and_then(resets);
     resets.filter(|at| asks && at * 1000 > super::runs::now())
 }
@@ -2544,7 +2550,9 @@ fn after_limit(one: &store::AfterLimitView, held: bool, around: &Around) -> Stri
     let name = around.account(&one.account);
     match (one.next, one.step) {
         (NextAfterLimit::Asks(why), _) => limits::why_asks(why),
-        (NextAfterLimit::Taps, _) => format!("You chose {name} for this. Continue it there."),
+        (NextAfterLimit::Taps, _) => {
+            format!("You chose {name} as the backup, and it waits for your tap.")
+        }
         (NextAfterLimit::GoesOn(_), _) if held => {
             format!("It goes on by itself with {name}, once the project goes on.")
         }
@@ -2626,7 +2634,7 @@ fn phase_item(
             ..base
         });
     }
-    if waits_to_ask(phase).is_some()
+    if waits_to_ask(task, phase).is_some()
         && let Some(run) = run
     {
         let name = around.account(&run.account);
@@ -2638,10 +2646,14 @@ fn phase_item(
             ..base
         });
     }
-    // Beside what the tool said about the limit.
-    let left = match after {
-        Some(after) => format!("{left} {}", after_limit(after, task.plan.held, around)),
-        None => left,
+    // What to do about a limit stands in what follows, and not in what the tool said about it.
+    let left = match (after, run) {
+        (Some(after), Some(run)) => format!(
+            "The limit of {} is reached. {}",
+            around.account(&run.account),
+            after_limit(after, task.plan.held, around)
+        ),
+        _ => left,
     };
     let asks = next_try(phase).filter(|(is, _)| *is == TryStep::Owner);
     let asks = asks.map(|(_, says)| says);

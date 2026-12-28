@@ -13,10 +13,10 @@ import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
 import { accountName, checkWord, count, hasFailed, howItEnded, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
-import { AgentLine, useAgent } from "./AgentLine.tsx";
+import { AgentLine, isOnPlan, PaidBy, useAgent } from "./AgentLine.tsx";
 import { sentAsks, takesChanged } from "./Asks.tsx";
 import { askingFirst } from "./AskAgain.tsx";
-import { AskMeInstead, GoesOnAfter } from "./AtLimit.tsx";
+import { AskMeInstead, GoesOnAfter, NextAfterLimit } from "./AtLimit.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
 import { CheckSign, ToMade } from "./Shown.tsx";
@@ -213,10 +213,12 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   // What keeps it from starting by itself is said with that, and not twice.
   const tries = goesOn?.stuck ?? itself?.stuck;
   const after = phase.afterLimit;
+  const pays = after && accounts?.find(({ id }) => id === after.accountId);
   if (after?.next === "goes_on" && !after.stuck) {
     return (
       <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={`Continue ${phase.name}`}>
         <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold"><GoesOnAfter phase={phase} task={task} accounts={accounts} held={held} /></h2>
+        {pays && !isOnPlan(pays) && <p className="text-muted-foreground"><PaidBy account={pays} /></p>}
         {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
         <Waiting phase={phase} title="It gets this first" />
         <AskMeInstead phase={phase} task={task} />
@@ -246,7 +248,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {after?.says !== undefined && <p className="note"><Inert text={after.says} /></p>}
       {phase.asksAt !== undefined && <p className="note">Orchard asks you at <When at={phase.asksAt} />, after the reset. If you do not want to wait, continue with another account or model.</p>}
       {after?.next === "taps" && <p className="note">You chose <Inert text={accountName(accounts, after.accountId)} /> as the backup for this limit. It starts only when you tap.</p>}
-      {after?.stuck && <><p className="note"><b>Orchard could not go on yet with <Inert text={accountName(accounts, after.accountId)} />: </b><Inert text={after.stuck} /> It tries again by itself.</p><AskMeInstead phase={phase} task={task} /></>}
+      {after?.stuck && <><p className="note"><b>Orchard could not go on yet with <NextAfterLimit phase={phase} task={task} accounts={accounts} />: </b><Inert text={after.stuck} /> It tries again by itself.</p><AskMeInstead phase={phase} task={task} /></>}
       {last && (
         <>
           {(last.endedAt || last.detail) && <p>{last.detail && <Inert text={last.detail} />} {last.endedAt && <span className="text-muted-foreground"><When at={last.endedAt} /></span>}</p>}

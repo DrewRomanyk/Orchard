@@ -236,7 +236,7 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
             {starts && <> What you approved to start by itself then starts with <Inert text={accountName(accounts, starts.accountId)} /> once it is ready.</>}
             {heard?.map(({ phaseId, name, accountId, afterLimit, detail }) => <Fragment key={phaseId}> {afterLimit ? <><Inert text={name} /> reached a limit, and</> : <>What <Inert text={name} /> waited for has happened, so</>} it then goes on with <Inert text={accountName(accounts, accountId)} />{detail !== undefined && ", once it can"}.</Fragment>)}
             {back.map((name) => <Fragment key={name}> <Inert text={name} /> then goes back by itself for another try.</Fragment>)}
-            {!goes.length && !starts && !back.length && !waited && " That tap starts nothing."}</p>
+            {!goes.length && !starts && !back.length && !waited && heard?.length === 0 && " That tap starts nothing."}</p>
         : <p><ProjectName of={project} /> is paused, but not for this task. You resumed it, or you started something in it.</p>}
       <Act change={change} shown={shown} onAct={({ pause, pace }) =>
         void change.send<Task, InPause>(paths.task(task.id) + (held ? "/go-on" : "/hold"), { pause, pace }, {

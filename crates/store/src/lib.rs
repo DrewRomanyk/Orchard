@@ -93,8 +93,8 @@ pub use lead_marks::{Mark, MarkKind, MarkedLead};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use limits::{
-    AfterLimitView, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit, ReachedLimit, ToGoOn,
-    WhyAsks,
+    AfterLimitView, AgreedAtLimit, AtEnd, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit,
+    ReachedLimit, ToGoOn, WhyAsks,
 };
 pub use overrides::OverrideView;
 pub use pauses::{PauseShown, PauseView, Paused, Running};

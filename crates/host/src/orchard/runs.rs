@@ -22,8 +22,8 @@ use orchard_runner::{
     stop_hidden,
 };
 use orchard_store::{
-    Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, ReachedLimit, Reason as Because,
-    SetAside, Standing, Worker,
+    AtEnd, Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, ReachedLimit,
+    Reason as Because, SetAside, Standing, Worker,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -220,6 +220,8 @@ struct Watched {
     only_news: bool,
     /// Its tool said so. From then on only a whole brief counts.
     is_shortened: bool,
+    /// Its agent ended, and this held then.
+    ended: Option<AtEnd>,
 }
 
 /// Its agent may still be working, but nobody can tell.
@@ -292,6 +294,7 @@ impl Live {
             answers: HashMap::new(),
             only_news: false,
             is_shortened: false,
+            ended: None,
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -574,6 +577,17 @@ impl Live {
         })
     }
 
+    /// The last one counts if another agent took over in the same run.
+    fn has_ended(&self, worker: &Worker, end: AtEnd) {
+        if let Some(run) = lock(&self.0).get_mut(&key(worker)) {
+            run.ended = Some(end);
+        }
+    }
+
+    fn at_the_end(&self, worker: &Worker) -> Option<AtEnd> {
+        lock(&self.0).get(&key(worker))?.ended
+    }
+
     fn was_shortened(&self, worker: &Worker) -> bool {
         let live = lock(&self.0);
         live.get(&key(worker)).is_some_and(|run| run.is_shortened)
@@ -843,9 +857,11 @@ impl Orchard {
                 let standing = self.standing(worker).await;
                 if standing.is_ok_and(|now| now.automatic && now.is_for.task().is_some()) {
                     // Nobody knows if the store does not say it, and then nothing is claimed.
-                    detail += match self.store.is_after_limit(worker).await {
-                        Ok(true) => " It was to go on after a limit. The next try needs your tap.",
-                        Ok(false) => {
+                    detail += match self.store.agreed_at_limit(worker).await {
+                        Ok(Some(_)) => {
+                            " It was to go on after a limit. The next try needs your tap."
+                        }
+                        Ok(None) => {
                             " You approved one start by itself, and this was it. The next one needs \
                              your tap."
                         }
@@ -1047,6 +1063,7 @@ impl Orchard {
                 Person::Unknown => self.store.person_is_unknown(worker).await?,
             }
         }
+        self.is_as_agreed_at_limit(worker, account).await?;
         fault::point("asked again");
         let last = told.clone();
         let go = move || {
@@ -1082,7 +1099,7 @@ impl Orchard {
         Err(self.somebody_else(account).await)
     }
 
-    async fn somebody_else(&self, account: &str) -> Refusal {
+    pub(super) async fn somebody_else(&self, account: &str) -> Refusal {
         match self.usable(account).await {
             Ok(usable) => {
                 let why = format!("Somebody else is signed in to {} now.", usable.name);
@@ -1244,6 +1261,11 @@ impl Orchard {
     }
 
     async fn take_down(&self, worker: &Worker, batch: &mut Vec<Event>) -> Option<Ended> {
+        // Before anything is written down, because the owner can choose something new meanwhile.
+        if batch.iter().any(|event| matches!(event, Event::Ended(_))) {
+            self.live.has_ended(worker, self.at_the_end(worker).await);
+            fault::point("end heard");
+        }
         let mut ended = None;
         let mut lines = Vec::new();
         let mut gave_sign = false;
@@ -1292,6 +1314,15 @@ impl Orchard {
         }
         self.write_steps(worker, lines).await;
         ended
+    }
+
+    /// If nobody can tell what the owner chose, nothing follows by itself.
+    async fn at_the_end(&self, worker: &Worker) -> AtEnd {
+        let end = self.store.at_the_end(worker).await;
+        end.unwrap_or_else(|error| {
+            eprintln!("What held when a run ended is not known: {error}");
+            AtEnd::default()
+        })
     }
 
     async fn brief_may_be_gone(&self, worker: &Worker) {
@@ -1474,11 +1505,10 @@ impl Orchard {
         said: &str,
     ) -> (String, Option<ReachedLimit>) {
         let is_limit = matches!(failure, Failure::UsageLimit { .. });
-        // First, because what the owner chooses while this asks a tool is for the next time. If nobody
-        // can tell what they chose, they are asked.
-        let choice = match is_limit {
-            true => (self.store.limit_choice_of(worker).await).unwrap_or_default(),
-            false => None,
+        // What the owner chooses while this asks a tool is for the next time.
+        let end = match self.live.at_the_end(worker) {
+            Some(end) => end,
+            None => self.at_the_end(worker).await,
         };
         let account = self.standing(worker).await.map(|standing| standing.account);
         let account = account.unwrap_or_default();
@@ -1505,7 +1535,7 @@ impl Orchard {
         let whose = Whose::of(&self.tools, &account);
         (
             explained(&failure, &when, sure, &whose, said),
-            is_limit.then_some(ReachedLimit { until, choice }),
+            is_limit.then_some(ReachedLimit { until, end }),
         )
     }
 

@@ -259,8 +259,8 @@ impl Store {
     ) -> Result<bool> {
         let mut limit = None;
         if let Some(until) = limited_until {
-            let choice = self.limit_choice_of(worker).await?;
-            limit = Some(limits::ReachedLimit { until, choice });
+            let end = self.at_the_end(worker).await?;
+            limit = Some(limits::ReachedLimit { until, end });
         }
         self.end_run_for(worker, ending, None, detail, limit).await
     }
@@ -447,7 +447,9 @@ async fn close_run_for(
     if ended.rows_affected() == 0 {
         return Ok(false);
     }
-    limits::reached(tx, worker, limit.and_then(|limit| limit.choice)).await?;
+    if let Some(limit) = limit {
+        limits::reached(tx, worker, limit).await?;
+    }
     let facts = PhaseFacts::read(tx, &worker.space, &worker.phase).await?;
     // The end of an older run says nothing about questions the next Lead has.
     let newest = facts.filter(|facts| facts.generation == worker.generation);

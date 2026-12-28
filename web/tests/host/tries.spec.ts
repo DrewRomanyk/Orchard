@@ -163,7 +163,7 @@ test("after a limit it goes on by itself only as the owner chose, and they can b
   const next = page.getByRole("region", { name: "Continue Implement" });
   await expect(next.getByRole("heading")).toHaveText(/^Goes on at .*\d.* with .*Stand-in, which costs nothing$/, PLAYED);
   await next.getByRole("button", { name: "Ask me instead" }).click();
-  await expect(next).toContainText("It asks you, because you wanted that.");
+  await expect(next).toContainText("Orchard asks you, because you wanted that.");
   await expect(dock(page).getByRole("button", { name: /with Stand-in$/ })).toBeVisible();
   // The choice is for the next time, and only this run asks.
   await page.goto(`${orchard.url}#/accounts`);

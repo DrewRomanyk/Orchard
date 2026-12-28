@@ -12,7 +12,7 @@ use orchard_core::{
     phase::Status,
 };
 use orchard_store::{
-    Asks, Ending, Handed, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit, Order,
+    Asks, AtEnd, Ending, Handed, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit, Order,
     ReachedLimit, Refusal, Replaced, Running, Saving, StartsShown, Store, Tapped, ToGoOn, WhyAsks,
     Worker,
 };
@@ -258,7 +258,14 @@ async fn it_goes_on_once_after_the_reset() -> Result<()> {
         other.go_on_after_limit("home", one, order(), BOTH),
     )?;
     assert!(a.is_ok() != b.is_ok(), "{a:?} {b:?}");
-    assert_eq!(a.or(b).unwrap().worker.generation, 2);
+    let worker = a.or(b).unwrap().worker;
+    assert_eq!(worker.generation, 2);
+    // Its Host looks once more who is there, right before the agent.
+    let agreed = desk.store.agreed_at_limit(&worker).await?.unwrap();
+    assert_eq!(
+        (agreed.choice, agreed.known.as_deref()),
+        (one.choice, Some("drew"))
+    );
     // The clock goes back, and then on again.
     desk.by_hand("UPDATE runs SET limited_until=limited_until+7200")
         .await?;
@@ -368,8 +375,8 @@ async fn a_reset_has_a_minute_to_settle() -> Result<()> {
 async fn only_what_held_at_the_end_counts() -> Result<()> {
     let desk = desk().await?;
     let until = desk.soon().await?;
-    let ends = async |worker: &Worker, choice| {
-        let limit = Some(ReachedLimit { until, choice });
+    let ends = async |worker: &Worker, end: AtEnd, until| {
+        let limit = Some(ReachedLimit { until, end });
         let end = (desk.store).end_run_for(worker, Ending::Failed, None, "Limit", limit);
         assert!(end.await?);
         assert!(desk.store.confirm_stopped(worker).await?);
@@ -377,19 +384,74 @@ async fn only_what_held_at_the_end_counts() -> Result<()> {
     };
     let task = desk.ready("One").await?;
     let worker = desk.starts_as(&task, "drew").await?;
-    assert_eq!(desk.store.limit_choice_of(&worker).await?, None);
+    let end = desk.store.at_the_end(&worker).await?;
+    assert_eq!(end.choice, None);
     done(desk.choose(Some(lighter())).await?);
-    ends(&worker, None).await?;
+    ends(&worker, end, until).await?;
     assert_eq!(desk.next(&task).await?, None, "they chose it after that");
 
     let task = desk.ready("Two").await?;
     let worker = desk.starts_as(&task, "drew").await?;
-    let first = desk.store.limit_choice_of(&worker).await?;
-    assert_eq!(first, desk.chosen().await?.map(|one| one.number));
+    let end = desk.store.at_the_end(&worker).await?;
+    assert_eq!(end.choice, desk.chosen().await?.map(|one| one.number));
     done(desk.choose(Some(backup("google"))).await?);
-    ends(&worker, first).await?;
+    ends(&worker, end, until).await?;
     assert_eq!(desk.next(&task).await?, None, "and now something else");
     assert_eq!(desk.go_on().await?, []);
+
+    // Meanwhile the reset came, or the plan of the task is another one.
+    for (sql, next) in [
+        ("UPDATE runs SET asked_model=asked_model", goes_on(until)),
+        (
+            "INSERT INTO plans(space,task,version) SELECT space,id,1 FROM tasks WHERE true
+                ON CONFLICT DO UPDATE SET version=version+1",
+            asks(WhyAsks::Changed),
+        ),
+    ] {
+        done(desk.choose(Some(reset())).await?);
+        let task = desk.ready("Three").await?;
+        let worker = desk.starts_as(&task, "drew").await?;
+        let mut end = desk.store.at_the_end(&worker).await?;
+        end.at -= 7_200_000;
+        desk.by_hand(sql).await?;
+        ends(&worker, end, until - 7200).await?;
+        let shown = desk.next(&task).await?;
+        match next {
+            Some(NextAfterLimit::GoesOn(_)) => {
+                assert!(
+                    matches!(shown, Some(NextAfterLimit::GoesOn(_))),
+                    "{shown:?}"
+                );
+            }
+            _ => assert_eq!(shown, next),
+        }
+    }
+    Ok(())
+}
+
+/// The Host sleeps until then, and nobody else wakes it.
+#[tokio::test]
+async fn it_says_when_the_host_has_to_look_again() -> Result<()> {
+    let desk = desk().await?;
+    let next = async || desk.store.next_after_a_limit("home").await;
+    assert_eq!(next().await?, None);
+    done(desk.choose(Some(reset())).await?);
+    let task = desk.ready("One").await?;
+    let worker = desk.starts_as(&task, "drew").await?;
+    let soon = desk.soon().await?;
+    desk.hits(&worker, soon).await?;
+    assert_eq!(next().await?, Some(soon));
+    // The reset was a moment ago, and it goes on a minute after that.
+    desk.by_hand("UPDATE runs SET limited_until=unixepoch()-20")
+        .await?;
+    let (at, now): (i64, i64) =
+        sqlx::query_as("SELECT max(limited_until)+60, unixepoch() FROM runs")
+            .fetch_one(&desk.raw)
+            .await?;
+    assert_eq!(next().await?, Some(at));
+    assert!(at > now);
+    desk.time_goes_by().await?;
+    assert_eq!(next().await?, None, "that moment is over");
     Ok(())
 }
 
@@ -420,17 +482,38 @@ async fn a_later_limit_of_the_account_is_waited_for_too() -> Result<()> {
     let soon = desk.soon().await?;
     let first = desk.starts_as(&one, "drew").await?;
     let second = desk.starts_as(&two, "drew").await?;
+    let last = desk.ready("Three").await?;
+    let third = desk.starts_as(&last, "drew").await?;
     desk.hits(&first, soon).await?;
     desk.hits(&second, soon + 7200).await?;
-    let both = goes_on(soon + 7200);
-    assert_eq!(
-        (desk.next(&one).await?, desk.next(&two).await?),
-        (both, both)
-    );
+    // Also if the shorter one is found last.
+    desk.hits(&third, soon).await?;
+    for task in [&one, &two, &last] {
+        assert_eq!(desk.next(task).await?, goes_on(soon + 7200));
+    }
     desk.time_goes_by().await?;
     assert_eq!(desk.go_on().await?, []);
     desk.time_goes_by().await?;
-    assert_eq!(desk.go_on().await?.len(), 2);
+    assert_eq!(desk.go_on().await?.len(), 3);
+    Ok(())
+}
+
+/// Both accounts are used up then, so nobody waits quietly for a reset.
+#[tokio::test]
+async fn a_backup_at_its_own_limit_asks_whatever_was_chosen_there() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(backup("google"))).await?);
+    let task = desk.ready("One").await?;
+    let first = desk.starts_as(&task, "drew").await?;
+    desk.hits(&first, desk.soon().await?).await?;
+    let one = desk.store.to_go_on("home").await?.remove(0);
+    let there = desk.go_on_as(&one, BOTH).await?.unwrap().worker;
+    // Nothing is chosen at the backup, and the choice of the first account is over by now.
+    done(desk.choose(None).await?);
+    desk.hits(&there, desk.soon().await?).await?;
+    assert_eq!(desk.next(&task).await?, rule(Rule::Stepped));
+    desk.time_goes_by().await?;
+    assert_eq!(desk.go_on().await?, []);
     Ok(())
 }
 
@@ -682,6 +765,24 @@ async fn it_is_for_the_person_who_was_signed_in() -> Result<()> {
         desk.time_goes_by().await?;
     }
 
+    // So does a run whose tool says it only when it is asked.
+    for account in ["codex", "google"] {
+        for (who, holds) in [("drew", true), ("kim", false)] {
+            done(desk.choose(Some(backup("google"))).await?);
+            let task = desk.ready("One").await?;
+            let worker = done(desk.start(&task, 0).await?).worker;
+            let sql = format!("UPDATE runs SET account='{account}' WHERE ending IS NULL");
+            desk.by_hand(&sql).await?;
+            desk.store.runs_known_as(&worker, who).await?;
+            let ended = desk.chosen().await?.unwrap().ended;
+            let expected = (!holds).then_some(Over::Person);
+            assert_eq!(ended, expected, "{account} {who}");
+            desk.store
+                .end_run(&worker, Ending::Stopped, "", None)
+                .await?;
+        }
+    }
+
     // A run for somebody else ends it too, and has no choice of its own.
     done(desk.choose(Some(reset())).await?);
     let two = desk.ready("Two").await?;
@@ -700,7 +801,9 @@ async fn a_model_that_is_gone_ends_the_choice() -> Result<()> {
     let worker = desk.starts_as(&task, "drew").await?;
     desk.hits(&worker, desk.soon().await?).await?;
     let one = desk.store.to_go_on("home").await?.remove(0);
-    desk.store.limit_model_gone(one.choice).await?;
+    (desk.store)
+        .limit_choice_is_over(one.choice, Over::Model)
+        .await?;
     assert_eq!(desk.next(&task).await?, over(Over::Model));
     assert_eq!(desk.go_on_as(&one, BOTH).await?, Err(Refusal::Outdated));
     Ok(())

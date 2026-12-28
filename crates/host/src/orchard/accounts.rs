@@ -1304,6 +1304,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
         of: of.map(Into::into),
         name: name.into(),
         left,
+        used_up: left == 0,
         lasts: Some(if name == "Weekly" {
             7 * 24 * 60
         } else {
@@ -1365,6 +1366,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
     let left = orchard_runner::WhatIsLeft {
         limits,
         more: false,
+        unsure: false,
     };
     (pays, Says { left, models })
 }
@@ -1687,12 +1689,14 @@ mod tests {
             of: None,
             name: "Weekly".into(),
             left,
+            used_up: left == 0,
             lasts: None,
             resets: None,
         };
         orchard_runner::WhatIsLeft {
             limits: vec![weekly],
             more: false,
+            unsure: false,
         }
     }
 
