@@ -155,6 +155,16 @@ test("a test that this computer could not try takes away the word of its area, a
   // Nothing is missing here that the own computers would run: Safari's engine, and programs that only a Mac has tests in.
   const same = ["Browser: test:panel. Not tried: Safari's engine", `${RUST}. Not tried: locks has no test that runs on this computer by itself.`, `${RUST}. Not tried: process hidden::mac::* is no test that runs on this computer by itself.`];
   assert.deepEqual(covers(after(told => told[1].leftOut.push(...same))), strict.guarded);
+  // A slip in how that is written down would look like a test that was tried.
+  assert.deepEqual(covers(after(untried("crates/runner/tests/sandbox.rs a_run_stays_inside"))), []);
+  for (const spoil of [one => delete one.share.untried, one => one.share.untried = "sandbox"]) {
+    const { state, text } = after(told => spoil(stepOf(told, "rust:2/3", RUST)));
+    assert.deepEqual([state, /no part says which tests of ".+" could not be tried/.test(text)], ["error", true]);
+  }
+  // What a script skipped takes no word away and is named.
+  const few = after(told => stepOf(told, "small", "Repository").said += "\nok 60 - light keeps to it # SKIP Too few processors\nskipped test_a (__main__.A.test_a): Here it can work");
+  assert.deepEqual(covers(few), strict.guarded);
+  assert.match(few.text, /Repository, skipped: light keeps to it: Too few processors\n *Repository, skipped: test_a \(__main__\.A\.test_a\): Here it can work/);
   // It has to fit into a status, which takes 140 letters.
   assert(room.title.length <= 139, String(room.title.length));
   assert.doesNotMatch(after(untried("sandbox a"), { ...plan, guarded: [] }).title, /Not all/);
@@ -309,10 +319,13 @@ test("no part runs what was built from another commit", () => {
   }
 });
 
-test("a last job that cannot begin leaves no status behind that says the check runs", () => {
+test("a last job that cannot begin or breaks leaves no status behind that says the check runs", () => {
+  for (const told of [good(), good().slice(1)]) assert.equal(asJob("join", { event: pullOf(OWN), told }).output, "said=yes\n", "it wrote one itself");
+  assert.equal(asJob("join", { event: pullOf(OWN), told: [null] }).output, "", "it broke before that");
+  assert.equal(asJob("join", { event: pullOf(OWN), told: good(), programs: { gh: "exit 1" } }).output, "", "GitHub did not take it");
   const steps = stepsOf("result"), last = steps.at(-1);
   assert.match(steps.at(-2), /parts\.mjs join/);
-  assert.match(last, /if: failure\(\) && steps\.join\.outcome == 'skipped' && env\.IS_FORK == 'false'\n/);
+  assert.match(last, /if: failure\(\) && steps\.join\.outputs\.said != 'yes' && env\.IS_FORK == 'false'\n/);
   assert.match(last, /-f context=Linux -f state=error /);
   assert(/-f description='(.+)'/.exec(last)[1].length <= 139);
 });
@@ -320,7 +333,14 @@ test("a last job that cannot begin leaves no status behind that says the check r
 test("every part compares with the trunk that the plan saw", () => {
   assert.match(jobs.plan, /^ {6}trunk: \$\{\{ steps\.plan\.outputs\.trunk \}\}$/m);
   assert.match(anchored.fetch, /^ {10}AT: \$\{\{ needs\.plan\.outputs\.trunk \}\}$/m);
-  assert.match(anchored.fetch, new RegExp(`\\[ -z "\\$AT" \\] \\|\\| git update-ref refs/remotes/origin/${TRUNK} `));
+  // Without it every job but that one fails, and is no pass.
+  const [line] = /^ {10}if \[ "\$GITHUB_JOB" != plan \].+$/m.exec(anchored.fetch);
+  assert(line.includes(`git update-ref refs/remotes/origin/${TRUNK} "$at"`));
+  for (const [job, at, status, asked] of [["plan", "", 0, ""], ["build", JSON.stringify(OLD), 0, `update-ref refs/remotes/origin/${TRUNK} ${OLD}\n`], ["build", "", 1, ""], ["build", "null", 1, ""]]) {
+    const its = spawnSync("bash", ["-e", "-o", "pipefail", "-c", `git() { echo "$*"; }\n${line}`], { env: { ...process.env, GITHUB_JOB: job, AT: at }, encoding: "utf8" });
+    assert.deepEqual([its.status === 0 ? 0 : 1, its.stdout], [status, asked], `${job} with ${at}: ${its.stderr}`);
+  }
+  assert.match(readFileSync(new URL("parts.mjs", import.meta.url), "utf8"), /Object\.entries\(\{ \.\.\.partsOf\(said\), trunk \}\)/);
   for (const name of Object.keys(jobs)) assert.equal(stepsOf(name).filter(step => step === anchored.fetch).length, 1 - (name === "plan"), name);
 });
 

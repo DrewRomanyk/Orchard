@@ -72,6 +72,7 @@ export function gaps({ plan, told, commit }) {
     if (!ran.every(isGood)) wrong.push(`"${name}" has no result`);
     // One that failed says so by itself, and can have ended before it named its tests.
     if (!isDivided(name) || ran.some(one => ["FAIL", "not run"].includes(one.is))) continue;
+    if (kind === "rust" && !ran.every(one => Array.isArray(one.share?.untried))) wrong.push(`no part says which tests of "${name}" could not be tried`);
     const { all } = ran[0].share ?? {};
     if (!all || !ran.every(one => isSame(one.share?.all, all))) {
       wrong.push(`the parts of "${name}" do not agree on its tests`);
@@ -92,9 +93,12 @@ export function gaps({ plan, told, commit }) {
  */
 export function unsure(told) {
   const steps = told.flatMap(one => one.steps), programs = steps.flatMap(one => one.share?.untried ?? []).map(one => one.split(" ")[0]);
-  if (steps.some(one => /\bNOT TRIED\b/.test(one.said)) || programs.some(one => /^orchard(_|$)/.test(one))) return AREAS;
+  if (steps.some(one => /\bNOT TRIED\b/.test(one.said)) || programs.some(one => /^orchard(_|$)/.test(one) || !/^[\w-]+$/.test(one))) return AREAS;
   return AREAS.filter(area => programs.some(one => guardsOfAreas([area]).includes(one)));
 }
+
+/** What a step of Node or Python skipped, with its reason, because its number alone tells nobody that a computer was too small. */
+const skippedIn = ({ name, said }) => [...said.matchAll(/^ *ok \d+ - (.+) # SKIP (.+)$|^skipped (.+?): (.+)$/gm)].map(([, test, why, other, its]) => `${name}, skipped: ${test ?? other}: ${why ?? its}`);
 
 /** One output in the words of check.mjs, which `judge` reads. A divided step stands in it once for each part. */
 export function joined({ plan, told, seconds, what }) {
@@ -105,7 +109,7 @@ export function joined({ plan, told, seconds, what }) {
     .filter((one, at, all) => one.name !== "Web: build the page" || one.is !== "pass" || all.findIndex(other => other.name === one.name) === at)
     .map(one => ({ ...one, name: one.from.of > 1 && isDivided(one.name) ? `${one.name}, ${one.from.at} of ${one.from.of}` : one.name, took: one.took ?? " ".repeat(8) }));
   const missed = unique(told.flatMap(one => one.repeated.missed)), brought = unique(told.flatMap(one => one.repeated.all));
-  const without = unsure(told), guarded = plan.guarded.filter(one => !without.includes(one)), leftOut = unique(told.flatMap(one => one.leftOut));
+  const without = unsure(told), guarded = plan.guarded.filter(one => !without.includes(one)), leftOut = unique([...told.flatMap(one => one.leftOut), ...told.flatMap(one => one.steps).flatMap(skippedIn)]);
   return [
     ...all.filter(one => one.is !== "not run").map(one => `\n== ${one.name}: ${one.command}\n${one.said}\n${one.is} ${one.took}  ${one.name}`),
     `\nWhat ran: ${what}, ${seconds.toFixed(1)} s:`,
@@ -197,6 +201,7 @@ async function join() {
   }
   execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", `context=Linux`, "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`,
     "-f", `target_url=${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`], { stdio: "inherit", timeout: 60_000 });
+  appendFileSync(process.env.GITHUB_OUTPUT, "said=yes\n");
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

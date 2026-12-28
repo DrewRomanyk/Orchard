@@ -219,6 +219,9 @@ test("the shares of several computers have each test once, and say of all of the
     ran.push(...share.ran);
   }
   assert.deepEqual(ran.sort(), all);
+  // One that passed without being tried is named with its program, as strict.mjs names those, and one that failed is not.
+  run({ one: { a: "echo 'Not tried: no systemd here'", b: "true", c: "echo 'Not tried: x'; false" } }, "--part", "1/1", "--write", report);
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share.untried, ["one a"]);
   // With more computers than tests one has nothing to do, and that is no failure.
   const empty = run({ one: { a: "true" } }, "--part", "2/2", "--write", report);
   assert.deepEqual([empty.status, JSON.parse(readFileSync(report, "utf8")).share], [0, { all: [all[0]], ran: [], late: [], untried: [] }]);

@@ -64,13 +64,14 @@ jobs:
         if: env.KIND == 'check'
         env:
           GH_TOKEN: ${{ github.token }}
-          # What `plan` compared with, so that each part makes the same choice. It is empty in `plan` itself.
+          # What `plan` compared with, so that each part makes the same choice. Only `plan` itself has none.
           AT: ${{ needs.plan.outputs.trunk }}
         run: |
           git init --quiet
           git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
           git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main "$SHA"
-          [ -z "$AT" ] || git update-ref refs/remotes/origin/main "$(jq -r . <<< "$AT")"
+          # In a line of its own, so that the job fails if `plan` did not say it.
+          if [ "$GITHUB_JOB" != plan ]; then at=$(jq -er . <<< "$AT"); git update-ref refs/remotes/origin/main "$at"; fi
           git checkout --quiet --force --detach "$SHA"
       - &tools
         name: Tools
@@ -197,8 +198,8 @@ jobs:
         run: exec mise exec -- node scripts/github/parts.mjs join
       # Else the status says for good that the check runs, for example of a branch from before this workflow.
       - name: Say that nobody could join them
-        if: failure() && steps.join.outcome == 'skipped' && env.IS_FORK == 'false'
+        if: failure() && steps.join.outputs.said != 'yes' && env.IS_FORK == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=error -f description='No result: the last job could not begin. If this branch has no scripts/github/ready.sh, merge main into it.'
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=error -f description='No result: the plan or the last job failed. If this branch has no scripts/github/ready.sh, merge main into it.'
