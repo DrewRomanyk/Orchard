@@ -106,7 +106,7 @@ test("the owner says that a draft belongs to the task only after they accepted i
   mock.sent(task);
   const its = `tasks/t-late?artifact=${task.pullRequest!.artifactId}`;
   await orchard.open(its);
-  const waits = page.getByText("Orchard opened this by itself, and its work is not accepted yet. Your rules do not count for it before that.");
+  const waits = page.getByText("Your rules do not count here yet. Orchard opened this by itself, or can have opened it, and you have not accepted its work.");
   const confirm = page.getByRole("button", { name: "It belongs here" });
   await expect(waits).toBeVisible();
   await expect(confirm).toHaveCount(0);

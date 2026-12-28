@@ -1535,7 +1535,9 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("begin_by_rule", said == over).await?;
     let said = store.prepare_action("home", by_itself, 4).await?;
     check("prepare_action", said.is_none()).await?;
-    let said = store.change_link(tap(), &letter.link, 1, about).await?;
+    let said = store
+        .change_link(tap(), &letter.link, 1, about, None)
+        .await?;
     check("change_link", said == Tapped::Refused(NO)).await?;
     let said = store.unlink(tap(), &letter.link, 1, 4).await?;
     check("unlink", said == Tapped::Refused(NO)).await?;

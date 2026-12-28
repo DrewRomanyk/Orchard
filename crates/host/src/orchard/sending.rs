@@ -1127,7 +1127,8 @@ impl Orchard {
             Some(id) => {
                 let links = self.store.news_of_task(SPACE, &view.summary.id).await?;
                 let mut links = links.iter().map(|news| &news.link);
-                match links.any(|link| link.artifact == *id && link.confirmed) {
+                // Whatever comes to such a draft needs its own yes, with the names of what acts then.
+                match links.any(|link| link.artifact == *id && link.confirmed && !link.of_design) {
                     true => (self.store.artifact(SPACE, id).await?).map(|one| one.artifact.kind),
                     false => None,
                 }

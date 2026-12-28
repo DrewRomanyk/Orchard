@@ -667,18 +667,27 @@ impl Orchard {
         };
         let tap = tap(owner, &new.request_id);
         let here = there.links.iter().find(|one| one.id == link);
+        let mut confirms = None;
         if let Some(here) = here.filter(|one| !one.confirmed)
             && !self.store.was_made(tap).await?
         {
             // What acts there is not named before that, so nobody can have read it.
-            if here.before_yes {
+            if here.before_yes && new.by_itself.is_some() {
                 return Err(refused(store::Refusal::NotAcceptedYet));
             }
+            if !here.before_yes {
+                confirms = Some(new.version.as_deref().unwrap_or_default());
+            }
+        }
+        if let Some(here) = here.filter(|_| confirms.is_some()) {
             let at = store::RulesFor::Task(&here.task, Some(&there.id));
             let then = self.acts_then(known, known.places(&there.place), at);
             read_all(new.by_itself.as_deref(), &then.await?)?;
         }
-        did((self.store.change_link(tap, link, new.number, about)).await?)?;
+        did((self
+            .store
+            .change_link(tap, link, new.number, about, confirms))
+        .await?)?;
         drop(turn);
         self.changed();
         self.rules_soon(&artifact);

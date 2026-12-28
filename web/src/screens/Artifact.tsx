@@ -296,7 +296,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       {/* What waits for the owner right below the overview, with at most one filled button on the screen. */}
       {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} id={artifact.kindId} />}
       {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
-      {here?.beforeYes && <p className="text-sm text-muted-foreground">Orchard opened this by itself, and its work is not accepted yet. Your rules do not count for it before that.</p>}
+      {here?.beforeYes && <p className="text-sm text-muted-foreground">Your rules do not count here yet. Orchard opened this by itself, or can have opened it, and you have not accepted its work.</p>}
       {here && !here.confirmed && !here.beforeYes && <Confirm link={here} artifact={artifact} />}
       {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} open={open} />)}
       {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}
@@ -337,7 +337,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
           </div>
         )}
 
-        {here?.confirmed && kind && kind.events.length > 0 && (
+        {here && (here.confirmed || here.beforeYes) && kind && kind.events.length > 0 && (
           <div className="py-1.5">
             <Wants link={here} kind={kind} artifact={artifact} task={task} />
           </div>
@@ -497,12 +497,12 @@ export const actsChanged = (was: WillAct[], now: WillAct[]) => (actsMore(was, no
 function Confirm({ link, artifact }: { link: ArtifactLink; artifact: Artifact }) {
   const from = link.madeBy;
   const change = useChange();
-  const shown = useShown({ number: link.number, role: link.role, wants: link.wants, phaseId: link.phaseId, byItself: link.byItself ?? [] }, { number: "how it is linked", role: "its role", wants: "what the task hears", phaseId: "the phase", byItself: actsChanged });
+  const shown = useShown({ number: link.number, role: link.role, wants: link.wants, phaseId: link.phaseId, byItself: link.byItself ?? [], version: artifact.version ?? "" }, { number: "how it is linked", role: "its role", wants: "what the task hears", phaseId: "the phase", byItself: actsChanged, version: "what stands there" });
   return (
     <section className={cardVariants()} aria-label="A link that you did not make">
       <p>{from ? <><b className="font-semibold"><Quote text={from.action} /> made this</b> at <a href={href(["tasks", link.taskId], { artifact: from.artifactId })}><Inert text={from.artifact} /></a>, so Orchard linked it.</> : <><b className="font-semibold">{link.by === "owner" ? "Orchard" : link.by === "lead" ? "The Lead" : "A worker"} linked this</b> as <Quote text={link.role} />.</>} Your rules do not count for it before you say that it belongs here.</p>
       <ActsThen of={link.byItself ?? []} />
-      <Act change={change} shown={shown} look="go" onAct={({ number, role, wants, phaseId, byItself }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { number, role, wants, byItself, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
+      <Act change={change} shown={shown} look="go" onAct={({ number, role, wants, phaseId, byItself, version }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { number, role, wants, byItself, version, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
     </section>
   );
 }

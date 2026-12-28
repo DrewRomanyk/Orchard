@@ -586,8 +586,8 @@ sent! {
         by_itself: Vec<ActsThen>,
         /// An action through Orchard made the artifact, and so it was linked.
         made_by: MadeBy,
-        /// A draft that opened by itself, and nobody accepted its work yet. Only after that the owner can
-        /// confirm it.
+        /// A draft that opened by itself, or that can be one because an answer was lost, and nobody
+        /// accepted its work yet. Only after that the owner can confirm it.
         before_yes: bool,
     }
 
@@ -892,6 +892,9 @@ received! {
         phase_id: Option<Id>,
         /// `ArtifactLink.byItself` as on screen, for one that is not confirmed yet.
         by_itself: Option<Vec<ActsThen>>,
+        /// `Artifact.version` as on screen, for the same. A draft that opened by itself is confirmed for
+        /// that one alone.
+        version: Option<String>,
     }
 
     struct Unlink { request_id: RequestId, number: i64, }

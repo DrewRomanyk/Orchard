@@ -4,7 +4,6 @@
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod opening;
-#[allow(dead_code)]
 mod program;
 #[allow(dead_code)]
 mod sending;
@@ -246,10 +245,11 @@ fn a_choice_that_acts_by_itself_waits_until_the_work_is_accepted() {
     // It is nothing that the sentence of the design named, so the draft opens as before.
     merges_by_itself(&orchard, &project);
     let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    let shown = || orchard.get(&format!("/api/artifacts/{}", text(&sent["artifactId"])));
     let confirm = |linked: &Value| {
         let path = format!("/api/links/{}", text(&linked["id"]));
         let body = json!({ "number": linked["number"], "role": linked["role"], "wants": [],
-            "byItself": linked["byItself"] });
+            "byItself": linked["byItself"], "version": shown()["version"] });
         (path, body)
     };
     let look = format!("/api/artifacts/{}/look", text(&sent["artifactId"]));
@@ -258,10 +258,20 @@ fn a_choice_that_acts_by_itself_waits_until_the_work_is_accepted() {
         (&linked["beforeYes"], &linked["byItself"]),
         (&json!(true), &Value::Null)
     );
-    let (path, body) = confirm(&linked);
+    let (path, mut body) = confirm(&linked);
+    body["byItself"] = json!([]);
     let (status, why) = orchard.refused(&path, &body);
     assert_eq!(status, 422, "{why}");
     assert!(why.contains("Accept the work first"), "{why}");
+    // What the task hears of it is no such yes.
+    body["byItself"] = Value::Null;
+    body["role"] = "Mine".into();
+    orchard.tap(&path, &body);
+    let linked = link(&orchard, &sent);
+    assert_eq!(
+        (&linked["role"], &linked["confirmed"], &linked["beforeYes"]),
+        (&json!("Mine"), &json!(false), &json!(true))
+    );
 
     // Another task that it belongs to is no way around that.
     let other = orchard.add_task(&project, "Beside it");
@@ -277,7 +287,7 @@ fn a_choice_that_acts_by_itself_waits_until_the_work_is_accepted() {
     orchard.tap(&look, &json!({}));
     sleep(Duration::from_millis(1500));
     assert_eq!(desk.merges(), 0, "accepting it says nothing about that");
-    let there = orchard.get(&format!("/api/artifacts/{}", text(&sent["artifactId"])));
+    let there = shown();
     let links = there["links"].as_array().unwrap();
     assert!(
         links.len() == 2 && links.iter().all(|one| one["confirmed"] == false),
@@ -289,7 +299,11 @@ fn a_choice_that_acts_by_itself_waits_until_the_work_is_accepted() {
         text(&linked["byItself"][0]["title"]).contains("Merge"),
         "{linked:#}"
     );
-    let (path, body) = confirm(linked);
+    let (path, mut body) = confirm(linked);
+    let version = std::mem::replace(&mut body["version"], "older".into());
+    let (status, why) = orchard.refused(&path, &body);
+    assert_eq!(status, 409, "{why}");
+    body["version"] = version;
     orchard.tap(&path, &body);
     orchard.tap(&look, &json!({}));
     until("the choice acts", || desk.merges() == 1);
@@ -575,7 +589,8 @@ fn what_the_owner_did_not_say_yes_to_opens_nothing() {
 /// Somebody did something with it at GitHub. A repair does not go there, and nothing takes its place.
 #[test]
 fn nothing_goes_onto_one_that_somebody_took_over() {
-    let all: [(&str, fn(&mut Value)); 4] = [
+    type Change = fn(&mut Value);
+    let all: [(&str, Change); 4] = [
         ("closed", |one| one["state"] = "closed".into()),
         ("merged", |one| {
             one["state"] = "closed".into();

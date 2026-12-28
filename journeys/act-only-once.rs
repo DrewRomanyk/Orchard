@@ -433,7 +433,7 @@ async fn what_came_of_an_action_goes_on_with_its_count() -> Result<()> {
         let store = &post.desk.store;
         done(
             store
-                .change_link(tap(), &link.id, link.number, about)
+                .change_link(tap(), &link.id, link.number, about, Some(""))
                 .await?,
         );
     }

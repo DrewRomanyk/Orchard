@@ -657,6 +657,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
         ("sendings", "by_design", "INTEGER"),
+        ("artifact_links", "confirmed_for", "TEXT"),
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),
         (

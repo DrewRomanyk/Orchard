@@ -620,10 +620,10 @@ export class Artifacts {
       } else {
         const { number, ...next } = body as T.ChangeLink;
         if (number !== link.number) throw this.#refuse("outdated", "This has changed since the page showed it.");
-        if (part !== "unlink" && link.beforeYes) throw this.#refuse("blocked", "Accept the work first. This draft opened before that, so your choices do not count for it yet.");
-        if (part !== "unlink" && !link.confirmed) this.read(next.byItself, this.shown(one.id).links.find((each) => each.id === id)?.byItself ?? []);
+        if (part !== "unlink" && link.beforeYes && next.byItself) throw this.#refuse("blocked", "Accept the work first. This draft opened before that, so your choices do not count for it yet.");
+        if (part !== "unlink" && !link.confirmed && !link.beforeYes) this.read(next.byItself, this.shown(one.id).links.find((each) => each.id === id)?.byItself ?? []);
         if (part === "unlink") one.links = one.links.filter((each) => each !== link);
-        else Object.assign(link, { role: next.role, wants: next.wants, confirmed: true, number: number + 1, phaseId: next.phaseId });
+        else Object.assign(link, { role: next.role, wants: next.wants, confirmed: !link.beforeYes, number: number + 1, phaseId: next.phaseId });
       }
       this.changed(one);
       this.#tell({ tasks: [link.taskId], projects: [], artifacts: [one.id] });

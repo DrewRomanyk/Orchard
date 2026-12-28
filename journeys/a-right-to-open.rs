@@ -13,7 +13,7 @@ use orchard_core::{
     may_create::{Bound, Right},
 };
 use orchard_store::{
-    About, ActionWords, Decide, DraftRight, FoundSending, LeadStarted, LinkIds, LinkView,
+    About, ActionWords, Approve, Decide, DraftRight, FoundSending, LeadStarted, LinkIds, LinkView,
     LinkedSending, NewAction, NewRule, NewSending, NewWish, Old, Refusal, RulePlace, Running,
     SendingState, Stood, Stops, Store, Tapped, There, ToCreate, Undoes, UpstreamView, Verdict,
     WishState, WishView, Wished, Worker,
@@ -646,7 +646,43 @@ impl Office {
         Ok((link, confirmed, before))
     }
 
+    /// The owner adds it by hand.
+    async fn adds(&self, task: &str, address: Option<&str>) -> Result<()> {
+        let mut new = outside::letter("7", task);
+        new.link = address;
+        done(self.desk.store.link_artifact(tap(), new, 5000).await?);
+        Ok(())
+    }
+
+    /// A look says that it is there now.
+    async fn is_at(&self, address: &str) -> Result<()> {
+        let read = sqlx::query("UPDATE artifacts SET link=? WHERE theirs='7'").bind(address);
+        read.execute(&self.desk.raw).await?;
+        Ok(())
+    }
+
+    /// The first draft of this task is open and its artifact. Gives its result and its sending.
+    async fn opens_one(&self, task: &str) -> Result<(String, String)> {
+        let first = self.hands_in(task, "one").await?;
+        let of = self.due(task).await?.expect("it is due");
+        let id = self.is_open(&of, "one").await?;
+        self.is_linked(&id).await?;
+        Ok((first, id))
+    }
+
+    /// The owner accepts this and goes on without the other phases.
+    async fn accepts(&self, task: &str, result: &str) -> Result<()> {
+        let store = &self.desk.store;
+        done(self.desk.decide(store, tap(), result).await?);
+        self.leaves_out_the_rest(task).await
+    }
+
     async fn confirms(&self, task: &str) -> Result<Tapped<LinkIds>> {
+        self.confirms_as(task, Some("")).await
+    }
+
+    /// With the version that was on screen. Without one the owner only says how it is linked.
+    async fn confirms_as(&self, task: &str, version: Option<&str>) -> Result<Tapped<LinkIds>> {
         let (link, ..) = self.link_of(task).await?;
         let about = About {
             role: "Mine",
@@ -654,7 +690,9 @@ impl Office {
             phase: None,
         };
         let store = &self.desk.store;
-        store.change_link(tap(), &link.id, link.number, about).await
+        store
+            .change_link(tap(), &link.id, link.number, about, version)
+            .await
     }
 
     /// The tasks for which a rule may act there.
@@ -964,10 +1002,9 @@ async fn data_from_before_keeps_what_was_sent_and_gives_no_right() -> Result<()>
     let task = office.desk.task("Old").await?;
     office.desk.approve(&task).await?;
     let before =
-        "DROP TRIGGER drafts_unconfirmed_once_known; DROP TRIGGER drafts_unconfirmed_by_going_back;
-        DROP TRIGGER drafts_unconfirmed_from_the_start; DROP TRIGGER drafts_accepted;
-        DROP TRIGGER drafts_left_out; DROP TRIGGER drafts_insert;
-        DROP VIEW links_for_rules; DROP VIEW drafts_before_yes; DROP TABLE draft_rights;
+        "DROP TRIGGER drafts_accepted; DROP TRIGGER drafts_left_out; DROP TRIGGER drafts_insert;
+        DROP VIEW links_for_rules; DROP VIEW drafts_there; DROP TABLE draft_rights;
+        ALTER TABLE artifact_links DROP COLUMN confirmed_for;
         ALTER TABLE sendings DROP COLUMN by_design; PRAGMA user_version = 63;";
     sqlx::raw_sql(before).execute(&office.desk.raw).await?;
     office.desk.restart().await?;
@@ -1236,28 +1273,32 @@ async fn a_draft_is_confirmed_only_for_accepted_work() -> Result<()> {
     let first = office.hands_in(&task, "one").await?;
     let of = office.due(&task).await?.expect("it is due");
     let id = office.is_open(&of, "one").await?;
-    let belongs = async |task: &str, link: Option<&str>| -> Result<()> {
-        let mut new = outside::letter("7", task);
-        new.link = link;
-        done(store.link_artifact(tap(), new, 5).await?);
-        Ok(())
-    };
     // The owner was faster than Orchard, and nobody knows yet what it is.
-    belongs(&early, None).await?;
+    office.adds(&early, None).await?;
     assert!(office.link_of(&early).await?.1);
-    let known = "UPDATE artifacts SET link=? WHERE theirs='7'";
-    let known = sqlx::query(known).bind(ADDRESS.to_uppercase());
-    known.execute(&desk.raw).await?;
+    office.is_at(&ADDRESS.to_uppercase()).await?;
     assert!(office.rules_count_for().await?.is_empty(), "it is known");
     office.is_linked(&id).await?;
     assert!(!office.link_of(&early).await?.1);
-    belongs(&other, Some(ADDRESS)).await?;
+    office.adds(&other, Some(ADDRESS)).await?;
     let no = Tapped::Refused(Refusal::NotAcceptedYet);
     for one in [&early, &task, &other] {
         let (_, confirmed, before) = office.link_of(one).await?;
         assert_eq!((confirmed, before), (false, true), "{one}");
         assert_eq!(office.confirms(one).await?, no, "{one}");
+        // What the task hears of it is no such yes, and neither is adding it once more.
+        done(office.confirms_as(one, None).await?);
+        assert_eq!(office.link_of(one).await?.0.role, "Mine");
+        office.adds(one, Some(ADDRESS)).await?;
+        assert!(!office.link_of(one).await?.1, "{one}");
     }
+
+    // Another kind can know the same address.
+    let twice = desk.ready("Twice").await?;
+    let mut copy = outside::letter("seven", &twice);
+    (copy.kind, copy.link) = ("card", Some(ADDRESS));
+    done(store.link_artifact(tap(), copy, 5).await?);
+    assert!(office.link_of(&twice).await?.2);
 
     // Accepting alone lets nothing happen either.
     done(desk.decide(store, tap(), &first).await?);
@@ -1314,5 +1355,173 @@ async fn a_draft_is_confirmed_only_for_accepted_work() -> Result<()> {
     assert!(office.rules_count_for().await?.is_empty());
     done(office.confirms(&task).await?);
     assert_eq!(office.rules_count_for().await?, [task]);
+    Ok(())
+}
+
+/// The yes of the owner is for one commit and its acceptance, whoever puts the next one there.
+#[tokio::test]
+async fn another_commit_or_acceptance_needs_another_yes() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.drafts("A").await?;
+    let (first, id) = office.opens_one(&task).await?;
+    office.accepts(&task, &first).await?;
+    done(office.confirms(&task).await?);
+    assert_eq!(office.rules_count_for().await?, [&*task]);
+
+    // Its first reading says what Orchard sent, and the next one that somebody else was there.
+    let reads = async |version: &str| -> Result<()> {
+        let read = sqlx::query("UPDATE artifacts SET version=? WHERE theirs='7'").bind(version);
+        read.execute(&desk.raw).await?;
+        Ok(())
+    };
+    reads("sent").await?;
+    assert_eq!(office.rules_count_for().await?, [&*task]);
+    reads("theirs").await?;
+    let (_, confirmed, before) = office.link_of(&task).await?;
+    assert_eq!((confirmed, before), (false, false));
+    let old = office.confirms_as(&task, Some("sent")).await?;
+    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    assert!(office.rules_count_for().await?.is_empty());
+    done(office.confirms_as(&task, Some("theirs")).await?);
+    assert_eq!(office.rules_count_for().await?, [&*task]);
+    // The look at the sending can find it first.
+    office.stands(&id, Stood::Open, (false, true)).await?;
+    assert!(office.rules_count_for().await?.is_empty());
+    done(office.confirms_as(&task, Some("theirs")).await?);
+
+    // They approve the design again. The first phase stays accepted, and the others come later.
+    let left_out = store.task("home", &task).await?.unwrap().left_out;
+    let shown = Approve {
+        revision: 1,
+        newest: 1,
+        publication: 1,
+        plan: desk.plan(&task).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: left_out.as_ref().map(|one| &*one.id),
+        starts: None,
+        drafts: None,
+    };
+    done(store.approve(tap(), &task, shown).await?);
+    assert!(office.rules_count_for().await?.is_empty());
+    office.leaves_out_the_rest(&task).await?;
+    assert!(office.rules_count_for().await?.is_empty());
+    assert!(!office.link_of(&task).await?.2, "it is accepted");
+    done(office.confirms_as(&task, Some("theirs")).await?);
+    assert_eq!(office.rules_count_for().await?, [task]);
+    Ok(())
+}
+
+/// The last commit there is one that the owner sent with their own tap. It is still the same draft.
+#[tokio::test]
+async fn a_commit_of_the_owner_needs_its_own_yes_too() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let store = &office.desk.store;
+    let task = office.drafts("A").await?;
+    let (first, id) = office.opens_one(&task).await?;
+    office.accepts(&task, &first).await?;
+    done(office.confirms(&task).await?);
+    office.takes_back(&task, &first).await?;
+    let there = store.draft_right("home", &task).await?.unwrap();
+    done(store.end_drafts(tap(), &task, there.number).await?);
+    let second = office.hands_in(&task, "two").await?;
+    office.accepts(&task, &second).await?;
+    let new = a_draft(&second, "two", Some(7));
+    let sent = store.send(tap(), &task, &new, (Some((&id, 1)), None));
+    let sent = done(sent.await?);
+    office.stands(&sent.id, Stood::Open, (true, true)).await?;
+    assert!(office.rules_count_for().await?.is_empty());
+    done(office.confirms(&task).await?);
+    assert_eq!(office.rules_count_for().await?, [&*task]);
+    office.takes_back(&task, &second).await?;
+    assert!(office.rules_count_for().await?.is_empty());
+    assert!(office.link_of(&task).await?.2);
+    Ok(())
+}
+
+/// Nobody knows whether it opened, and the owner adds a pull request of that repository themselves.
+#[tokio::test]
+async fn what_can_be_the_draft_counts_as_the_draft() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let store = &office.desk.store;
+    let other = office.desk.ready("Other").await?;
+    let before = office.accepted("Before").await?;
+    let mut old = outside::letter("6", &before);
+    old.link = Some("https://github.com/tide/timer/pull/6");
+    done(store.link_artifact(tap(), old, 5).await?);
+    let task = office.drafts("A").await?;
+    let first = office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    let new = a_draft(&first, "one", None);
+    let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+    let sent = sent.await?.expect("it goes");
+    assert_eq!(store.may_push("home", (&sent.id, 1)).await?, Ok(()));
+    assert_eq!(store.may_ask("home", (&sent.id, 1)).await?, Ok(()));
+    office.adds(&other, Some(ADDRESS)).await?;
+    assert!(office.link_of(&other).await?.2, "it is opening");
+    let half = SendingState::Half {
+        why: "No answer".into(),
+        seen: String::new(),
+    };
+    let there = There {
+        branch: Some(true),
+        request: None,
+    };
+    store.sent("home", (&sent.id, 1), &half, there).await?;
+    let (_, confirmed, early) = office.link_of(&other).await?;
+    assert_eq!((confirmed, early), (false, true));
+    // One that another sending opened is not it either.
+    let its = sqlx::query_scalar("SELECT result FROM task_results WHERE task=?").bind(&before);
+    let its: String = its.fetch_one(&office.desk.raw).await?;
+    let mine = done(
+        store
+            .send(tap(), &before, &sending(&its), (None, None))
+            .await?,
+    );
+    office.stands(&mine.id, Stood::Open, (true, false)).await?;
+    assert_eq!(
+        office.rules_count_for().await?.len(),
+        2,
+        "it has its own sending"
+    );
+    let other_number = "UPDATE sendings SET number=6 WHERE number=7";
+    sqlx::query(other_number).execute(&office.desk.raw).await?;
+    // One from before that began cannot be it, and neither can one of another repository.
+    assert_eq!(office.rules_count_for().await?, [&*before]);
+    office.is_at("https://github.com/tide/clock/pull/7").await?;
+    assert_eq!(office.rules_count_for().await?.len(), 2);
+    office.is_at(ADDRESS).await?;
+    // It is found. Then it is this draft, and the yes from before was not about it.
+    office.stands(&sent.id, Stood::Open, (true, true)).await?;
+    office.accepts(&task, &first).await?;
+    assert_eq!(office.rules_count_for().await?, [&*before]);
+    done(office.confirms(&other).await?);
+    assert_eq!(office.rules_count_for().await?, [before, other]);
+    Ok(())
+}
+
+/// Its repository has another name since, and the owner added it before Orchard could.
+#[tokio::test]
+async fn a_draft_of_a_renamed_repository_is_the_draft() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.drafts("A").await?;
+    let first = office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    office.is_open(&of, "one").await?;
+    // The same number elsewhere, and from before it.
+    let old = desk.ready("Old").await?;
+    let mut elsewhere = outside::letter("70", &old);
+    elsewhere.link = Some("https://github.com/tide/tables/pull/7");
+    done(store.link_artifact(tap(), elsewhere, 5).await?);
+    office.adds(&task, None).await?;
+    office.is_at("https://github.com/tide/clock/pull/7").await?;
+    assert!(office.link_of(&task).await?.2);
+    office.accepts(&task, &first).await?;
+    assert_eq!(office.rules_count_for().await?, [&*old]);
+    done(office.confirms(&task).await?);
+    assert_eq!(office.rules_count_for().await?, [old, task]);
     Ok(())
 }
