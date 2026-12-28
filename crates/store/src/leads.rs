@@ -18,6 +18,7 @@ use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
+    interrupts,
     lead_accepts::{self, to_owner},
     pauses::{For, PauseShown, is_same, pace},
     projects::{dispatch, stored_policy},
@@ -115,6 +116,11 @@ impl Store {
         // This one may just have been fenced, and then it still has to stop. What one that goes on
         // may have is checked again when it reads and when it answers.
         if lead.last == LastRun::Working {
+            tx.commit().await?;
+            return Ok(LeadStarted::Busy);
+        }
+        // The owner interrupted it, and the same Lead goes on in a moment.
+        if lead.goes_on {
             tx.commit().await?;
             return Ok(LeadStarted::Busy);
         }
@@ -667,6 +673,8 @@ pub(crate) struct Lead {
     pub settled: bool,
     /// False if that rests on a risk that the owner accepted. Then only they start the next one.
     is_proven: bool,
+    /// The owner interrupted its last run, and the same agent goes on with their words.
+    goes_on: bool,
 }
 
 impl Lead {
@@ -692,7 +700,6 @@ impl Lead {
         let newest = Newest::read(tx, space, &phase, &account).await?;
         Ok(Some(Self {
             space: space.into(),
-            phase,
             account,
             allowed,
             asks: Asks { model, effort },
@@ -701,6 +708,8 @@ impl Lead {
             last: newest.last,
             settled: newest.settled,
             is_proven: newest.is_proven,
+            goes_on: interrupts::waits(tx, space, &phase).await?,
+            phase,
         }))
     }
 
@@ -716,7 +725,11 @@ impl Lead {
         let answer = answer.unwrap_or(Disposition::Block);
         let pace = pace(tx, &self.space, start).await?;
         let at_limit = limits(tx, &self.space).await?.contains_key(&self.account);
-        Ok(may_take(self.allowed, answer, self.last, at_limit, pace))
+        let last = match self.goes_on {
+            true => LastRun::Working,
+            false => self.last,
+        };
+        Ok(may_take(self.allowed, answer, last, at_limit, pace))
     }
 
     /// Whether a new question or result of this worker may go to this Lead. A chain that no

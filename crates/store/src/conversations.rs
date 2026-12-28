@@ -165,6 +165,9 @@ impl Store {
     /// `None` if the run is over already or this was decided before. Also if it `is_to_end`, or closing
     /// Orchard would take the conversation from a step that only waited. That is asked last, because
     /// everything before can take a while, also the place in the line of those who write.
+    ///
+    /// If the owner interrupted this agent and it cannot go on, nothing is written down: a new one would be
+    /// somebody whom they did not mean, so this run has to end.
     pub async fn decide_agent(
         &self,
         worker: &Worker,
@@ -175,7 +178,12 @@ impl Store {
         if is_to_end() {
             return Ok(None);
         }
-        let own = sqlx::query("SELECT * FROM runs WHERE space=? AND phase=? AND generation=?")
+        let own = sqlx::query(
+            "SELECT r.*, p.task IS NULL AS stands_alone, EXISTS (SELECT 1 FROM interrupts i
+                WHERE i.space=r.space AND i.phase=r.phase AND i.started=r.generation) AS interrupts
+            FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
+            WHERE r.space=? AND r.phase=? AND r.generation=?",
+        )
             .bind(&worker.space)
             .bind(&worker.phase)
             .bind(worker.generation)
@@ -188,8 +196,14 @@ impl Store {
         if !is_active(&mut tx, worker).await? {
             return Ok(None);
         }
-        let before = last(&mut tx, worker, LENGTH).await?;
+        let interrupts: bool = own.try_get("interrupts")?;
+        // Each run of a Lead or in a thread begins anew, unless the owner interrupted the one before.
+        let before = match own.try_get("stands_alone")? && !interrupts {
+            true => None,
+            false => last(&mut tx, worker, LENGTH).await?,
+        };
         let agent = match &before {
+            None if own.try_get("stands_alone")? => Agent::First,
             Some(last) => same_agent::next(Some(Facts {
                 begins_anew: last.try_get("begins_anew")?,
                 has_undone: last.try_get("has_undone")?,
@@ -211,6 +225,13 @@ impl Store {
             // From before Orchard kept any. No step before it has an agent either then.
             None => Agent::New(Why::NotKept),
         };
+        if interrupts && agent != Agent::Same {
+            // The owner's tap was for the same agent and for no other one.
+            return Ok(Some(WhoGoesOn {
+                agent,
+                conversation: None,
+            }));
+        }
         let decided = match (agent, &before) {
             (Agent::Same, Some(last)) => {
                 let mut goes_on = conversation(last, "had")?;
@@ -230,7 +251,8 @@ impl Store {
     /// The tool could not go on, and it is certain that its agent did nothing and that nothing of it is
     /// left. So a new one starts in the same run, by the same right. That happens once, because the
     /// run then has a conversation of its own. `None` if anything of this is not so, or if it `is_to_end`.
-    /// That is asked once it is its turn to write, because the line can be long.
+    /// That is asked once it is its turn to write, because the line can be long. Never for one that goes on
+    /// because the owner interrupted it.
     pub async fn begin_anew(
         &self,
         worker: &Worker,
@@ -249,7 +271,9 @@ impl Store {
                 AND NOT EXISTS (SELECT 1 FROM reached e WHERE e.space=?1 AND e.phase=?2
                     AND e.generation=?3)
                 AND NOT EXISTS (SELECT 1 FROM left_running l WHERE l.space=?1 AND l.phase=?2
-                    AND l.generation=?3))",
+                    AND l.generation=?3)
+                AND NOT EXISTS (SELECT 1 FROM interrupts i WHERE i.space=?1 AND i.phase=?2
+                    AND i.started=?3))",
         )
         .bind(&worker.space)
         .bind(&worker.phase)
@@ -428,6 +452,12 @@ impl Store {
                 WHERE r.space=c.space AND r.conversation=c.began
                 AND r.phase IN (SELECT step FROM one_agent WHERE space=c.space AND phase=c.phase)
                 AND coalesce(r.conversation_in,r.phase)=c.phase AND w.stopped=0)
+            AND NOT EXISTS (SELECT 1 FROM interrupts i JOIN runs r USING(space,phase,generation)
+                LEFT JOIN workers n ON n.space=i.space AND n.phase=i.phase AND n.generation=i.started
+                WHERE i.space=c.space AND r.conversation=c.began AND i.ended IS NULL
+                AND r.phase IN (SELECT step FROM one_agent WHERE space=c.space AND phase=c.phase)
+                AND coalesce(r.conversation_in,r.phase)=c.phase
+                AND (i.started IS NULL OR n.stopped=0))
             AND (EXISTS (SELECT 1 FROM runs r JOIN runs b
                         ON b.space=c.space AND b.phase=c.phase AND b.generation=c.began
                     WHERE r.space=c.space AND r.rowid>b.rowid AND r.conversation IS NOT NULL
@@ -520,6 +550,39 @@ pub(crate) async fn could_go_on(
         })),
         _ => Ok(None),
     }
+}
+
+/// Whether the agent of this run, which is at work, could go on in its conversation if somebody ended the
+/// run now. Its tool then still has the last word.
+pub(crate) async fn goes_on_after(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
+    let next = Worker {
+        generation: i64::MAX,
+        ..worker.clone()
+    };
+    let Some(last) = last(tx, &next, LENGTH).await? else {
+        return Ok(false);
+    };
+    let of = (last.try_get("phase")?, last.try_get("generation")?);
+    if of != (worker.phase.as_str(), worker.generation) {
+        // Its own agent has not started yet.
+        return Ok(false);
+    }
+    let person: Option<&str> = last.try_get("person")?;
+    let agent = same_agent::next(Some(Facts {
+        begins_anew: last.try_get("begins_anew")?,
+        has_undone: last.try_get("has_undone")?,
+        same_design: true,
+        same_account: true,
+        people: (person, person),
+        chosen: (None, None),
+        had: Some(""),
+        tool_can: true,
+        is_kept: last.try_get::<Option<bool>, _>("is_kept")? == Some(true),
+        is_over: true,
+        was_stuck: false,
+        length: last.try_get("length")?,
+    }));
+    Ok(agent == Agent::Same)
 }
 
 fn is_same<'r, T>(one: &'r SqliteRow, other: &'r SqliteRow, column: &str) -> Result<bool>

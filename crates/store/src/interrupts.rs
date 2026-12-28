@@ -1,0 +1,564 @@
+//! The owner interrupts an agent at work and gives it their words first. One tap keeps the words, ends
+//! the run and is the right to start the same agent once more in the same conversation. See decision 003.
+
+use orchard_core::{
+    Disposition, RoutePolicy, RunFor, Trigger,
+    handoff::{Asker, Blocked},
+    lead::Skip,
+};
+use sqlx::{Result, SqliteConnection, sqlite::SqliteRow};
+
+use crate::{
+    Store,
+    commands::{Refusal, Tap},
+    conversations::goes_on_after,
+    leads::{Lead, Newest, Which, allow_time, hand_up, next_run},
+    pauses::{For, PauseShown},
+    projects::{dispatch, kind_named},
+    read::limits,
+    runs::stop_by_owner,
+    values::{PhaseFacts, from_json},
+    workers::{
+        Asks, Handed, Next, Order, Progress, Reach, Saving, Worker, hand_over, save_in, startable,
+    },
+};
+
+/// What stands in the log of the saves. The agent made these edits and had not saved them.
+const EDITS: &str = "What it had not saved when you interrupted it";
+
+/// Why nothing started, although the owner interrupted an agent. Their words wait.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// The owner stopped it after all.
+    Stopped,
+    Paused,
+    Dropped,
+    NewDesign,
+    LeadChanged,
+    /// The owner refreshed the project's Lead.
+    Refreshed,
+    /// Something else that the agent works from is another one.
+    Changed,
+    /// Another run began there.
+    Overtaken,
+    /// The owner took the words back.
+    TakenBack,
+    Limit,
+    /// Somebody else is signed in, or nobody knows who.
+    SignedIn,
+    /// Nobody could prove that the run is over.
+    NotConfirmed,
+    /// What the agent had not saved is not all there.
+    Edits,
+    /// The same agent cannot go on.
+    NotSame,
+    /// The account or its tool cannot be used now. A sentence says why.
+    Refused,
+    /// Orchard went back to older data.
+    GoneBack,
+}
+
+const OVERS: [(Over, &str); 16] = [
+    (Over::Stopped, "stopped"),
+    (Over::Paused, "paused"),
+    (Over::Dropped, "dropped"),
+    (Over::NewDesign, "new_design"),
+    (Over::LeadChanged, "lead_changed"),
+    (Over::Refreshed, "refreshed"),
+    (Over::Changed, "changed"),
+    (Over::Overtaken, "overtaken"),
+    (Over::TakenBack, "taken_back"),
+    (Over::Limit, "limit"),
+    (Over::SignedIn, "signed_in"),
+    (Over::NotConfirmed, "not_confirmed"),
+    (Over::Edits, "edits"),
+    (Over::NotSame, "not_same"),
+    (Over::Refused, "refused"),
+    (Over::GoneBack, "gone_back"),
+];
+
+impl Over {
+    fn name(self) -> &'static str {
+        let found = OVERS.iter().find(|(known, _)| *known == self);
+        found.expect("every end is listed").1
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        let found = OVERS.iter().find(|(_, known)| *known == name);
+        found.map(|(over, _)| *over)
+    }
+}
+
+/// What became of the owner's interrupt of a run, as long as no other run began with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InterruptView {
+    /// The same agent goes on as soon as the end of this run is proven.
+    GoesOn,
+    /// It does not, and the words wait. Beside it Orchard's own sentence, or nothing.
+    Over(Over, String),
+}
+
+impl InterruptView {
+    /// From the column that [`interrupt`] makes.
+    pub(crate) fn from(row: &SqliteRow) -> Result<Option<Self>> {
+        use sqlx::Row;
+        let Some(written) = row.try_get::<Option<&str>, _>("interrupt")? else {
+            return Ok(None);
+        };
+        let (ended, says): (Option<String>, String) = from_json(written)?;
+        Ok(Some(match ended {
+            None => Self::GoesOn,
+            Some(ended) => Self::Over(Over::named(&ended).unwrap_or(Over::Changed), says),
+        }))
+    }
+}
+
+/// The interrupt of the run `r` that no other run began with, as JSON.
+macro_rules! interrupt {
+    () => {
+        "(SELECT json_array(i.ended,i.says) FROM interrupts i WHERE i.space=r.space
+            AND i.phase=r.phase AND i.generation=r.generation AND i.started IS NULL) AS interrupt"
+    };
+}
+pub(crate) use interrupt;
+
+/// Under which conditions the owner may interrupt this agent now.
+#[derive(Clone, Copy, Debug)]
+pub struct Interrupting<'a> {
+    /// The Host's policy for the account of the run.
+    pub policy: RoutePolicy,
+    /// Whoever is signed in there now, see [`crate::ByItself::signed_in`].
+    pub signed_in: Option<&'a str>,
+}
+
+/// An interrupt that still waits for the end of its run, or of which something is left to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Interrupt {
+    /// The run that the owner ended.
+    pub worker: Worker,
+    pub is_for: RunFor,
+    pub account: String,
+    pub asks: Asks,
+    /// Nothing started because of it, and nothing will.
+    pub is_over: bool,
+    /// Nothing of the run is left, and Orchard looked for what it had not saved.
+    pub settled: bool,
+    /// How many files it changed after its last save that the next run has to have. Nothing in the folder
+    /// of a thread is kept, and nobody saves what a phase that only reads wrote.
+    pub edits: i64,
+}
+
+/// What the Host found right before the agent goes on.
+#[derive(Clone, Copy, Debug)]
+pub struct Interrupted<'a> {
+    pub policy: RoutePolicy,
+    pub reach: Reach,
+    pub signed_in: Option<&'a str>,
+    /// The commit with what the agent had not saved.
+    pub edits: Option<&'a str>,
+}
+
+impl Store {
+    /// Every interrupt that waits, and each of a Lead whose questions somebody still has to give to the
+    /// owner because nothing started.
+    pub async fn interrupts(&self, space: &str) -> Result<Vec<Interrupt>> {
+        let waiting: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT i.phase, i.generation FROM interrupts i WHERE i.space=? AND i.started IS NULL
+            AND (i.ended IS NULL OR EXISTS (SELECT 1 FROM lead_queue q WHERE q.space=i.space
+                AND q.lead=i.phase AND q.taken=1) AND i.generation=(SELECT max(w.generation)
+                    FROM workers w WHERE w.space=i.space AND w.phase=i.phase))
+            ORDER BY i.at",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
+        let mut found = Vec::new();
+        for (phase, generation) in waiting {
+            let worker = Worker {
+                space: space.into(),
+                phase,
+                generation,
+            };
+            found.extend(self.interrupt(&worker).await?);
+        }
+        Ok(found)
+    }
+
+    /// `None` if the owner never interrupted this run, or if the same agent went on with it.
+    pub async fn interrupt(&self, worker: &Worker) -> Result<Option<Interrupt>> {
+        read(&mut *self.0.acquire().await?, worker).await
+    }
+
+    /// Nothing starts because of it any more. False if it was used or over before. The words wait.
+    pub async fn end_interrupt(&self, worker: &Worker, over: Over, says: &str) -> Result<bool> {
+        let mut tx = self.write().await?;
+        let ended = end(&mut tx, worker, over, says).await?;
+        tx.commit().await?;
+        Ok(ended)
+    }
+
+    /// Whatever its Lead had goes to the owner now, as it does when any other Lead was stopped. Call it once
+    /// nothing starts because of the interrupt.
+    pub async fn interrupt_is_over(&self, worker: &Worker) -> Result<()> {
+        let mut tx = self.write().await?;
+        let facts = PhaseFacts::read(&mut tx, &worker.space, &worker.phase).await?;
+        let newest = facts.filter(|facts| facts.generation == worker.generation);
+        let Some(RunFor::Lead { project }) = newest.map(|facts| facts.is_for) else {
+            return Ok(());
+        };
+        let is_left: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM interrupts JOIN runs r USING(space,phase,generation)
+                WHERE space=? AND phase=? AND generation=? AND ended IS NOT NULL
+                AND r.ending IS NOT NULL)",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&mut *tx)
+        .await?;
+        if is_left {
+            hand_up(
+                &mut tx,
+                &worker.space,
+                &project,
+                Which::All,
+                Skip::NotHandled,
+            )
+            .await?;
+            tx.commit().await?;
+        }
+        Ok(())
+    }
+
+    /// The same agent goes on, by the tap that interrupted it. This uses that right up in the same moment
+    /// in which it makes the worker, so no crash can make two of one tap or lose it. If anything is not as
+    /// it was then, nothing starts, and that is for good: the right ends here.
+    pub async fn start_interrupted(
+        &self,
+        old: &Worker,
+        now: Interrupted<'_>,
+    ) -> Result<std::result::Result<Handed, Over>> {
+        let mut tx = self.write().await?;
+        match begin(&mut tx, old, now).await? {
+            Ok(handed) => {
+                tx.commit().await?;
+                Ok(Ok(handed))
+            }
+            Err(over) => {
+                // Whatever the start had written already must not stay.
+                tx.rollback().await?;
+                self.end_interrupt(old, over, "").await?;
+                Ok(Err(over))
+            }
+        }
+    }
+}
+
+async fn begin(
+    tx: &mut SqliteConnection,
+    old: &Worker,
+    now: Interrupted<'_>,
+) -> Result<std::result::Result<Handed, Over>> {
+    let space = &*old.space;
+    let Some(one) = read(tx, old).await?.filter(|one| !one.is_over) else {
+        // The reason that it ended for stays.
+        return Ok(Err(Over::Overtaken));
+    };
+    let (is_proven, signed_in, publication): (bool, Option<String>, i64) = sqlx::query_as(
+        "SELECT w.stopped=1 AND NOT EXISTS (SELECT 1 FROM unproven_ends u WHERE u.space=w.space
+            AND u.phase=w.phase AND u.generation=w.generation), r.signed_in, r.publication
+        FROM workers w JOIN runs r USING(space,phase,generation)
+        WHERE space=? AND phase=? AND generation=?",
+    )
+    .bind(space)
+    .bind(&old.phase)
+    .bind(old.generation)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !is_proven || !one.settled {
+        return Ok(Err(Over::NotConfirmed));
+    }
+    let is_moved: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM kept WHERE space=? AND phase=? AND generation=?)",
+    )
+    .bind(space)
+    .bind(&old.phase)
+    .bind(old.generation)
+    .fetch_one(&mut *tx)
+    .await?;
+    if is_moved || (one.edits > 0) != now.edits.is_some() {
+        return Ok(Err(Over::Edits));
+    }
+    if !is_same_person(tx, space, &one.account, (signed_in.as_deref(), now.signed_in)).await? {
+        return Ok(Err(Over::SignedIn));
+    }
+    // It can have found the limit with its last words.
+    if limits(&mut *tx, space).await?.contains_key(&one.account) {
+        return Ok(Err(Over::Limit));
+    }
+    let start = match &one.is_for {
+        RunFor::Task { .. } => For::Phase(&old.phase),
+        RunFor::Lead { project } => For::Lead(project),
+        RunFor::Thread => For::Thread,
+    };
+    match dispatch(
+        tx,
+        space,
+        &one.account,
+        now.policy,
+        Trigger::Answered,
+        start,
+    )
+    .await?
+    {
+        Some(Disposition::EligibleForDispatch) => {}
+        Some(Disposition::Inbox) => return Ok(Err(Over::Paused)),
+        Some(Disposition::Block) | None => return Ok(Err(Over::Refused)),
+    }
+    // Before the worker, whose row ends every right that is still open there.
+    let used = sqlx::query(
+        "UPDATE interrupts SET started=generation+1 WHERE space=? AND phase=? AND generation=?
+        AND started IS NULL AND ended IS NULL",
+    )
+    .bind(space)
+    .bind(&old.phase)
+    .bind(old.generation)
+    .execute(&mut *tx)
+    .await?;
+    if used.rows_affected() != 1 {
+        return Ok(Err(Over::Overtaken));
+    }
+    let mut order = Order {
+        account: &one.account,
+        publication,
+        plan: 0,
+        pause: PauseShown::default(),
+        policy: now.policy,
+        reach: now.reach,
+        asks: &one.asks,
+    };
+    let handed = match &one.is_for {
+        RunFor::Task { task, .. } => {
+            order.plan = sqlx::query_scalar("SELECT version FROM plans WHERE space=? AND task=?")
+                .bind(space)
+                .bind(task)
+                .fetch_one(&mut *tx)
+                .await?;
+            let Ok(facts) = startable(tx, space, &old.phase, &order).await? else {
+                return Ok(Err(Over::Changed));
+            };
+            match hand_over(tx, old, Asker::Answer, &order, facts).await? {
+                Next::Handed(handed) => handed,
+                Next::Blocked(Blocked::NotStopped | Blocked::EditsNotKept) => {
+                    return Ok(Err(Over::NotConfirmed));
+                }
+                Next::Blocked(_) | Next::NotFenced | Next::Refused(_) => {
+                    return Ok(Err(Over::Changed));
+                }
+            }
+        }
+        RunFor::Lead { project } => {
+            let lead = Lead::read(tx, space, project).await?;
+            let is_same = |lead: &Lead| {
+                (&lead.account, &lead.asks) == (&one.account, &one.asks)
+                    && lead.worker.as_ref() == Some(old)
+            };
+            if !lead.as_ref().is_some_and(is_same) {
+                return Ok(Err(Over::LeadChanged));
+            }
+            let handed = next_run(tx, space, &old.phase, Some(old), "", &order, false).await?;
+            allow_time(tx, &handed.worker).await?;
+            handed
+        }
+        RunFor::Thread => {
+            let newest = Newest::read(tx, space, &old.phase, &one.account).await?;
+            if newest.worker.as_ref() != Some(old) {
+                return Ok(Err(Over::Overtaken));
+            }
+            let handed = next_run(tx, space, &old.phase, Some(old), "", &order, false).await?;
+            // The commit that it read so far. Another one would contradict its conversation.
+            sqlx::query(
+                "INSERT INTO thread_reads(space,phase,generation,branch,version)
+                SELECT space, phase, ?, branch, version FROM thread_reads
+                WHERE space=? AND phase=? AND generation=?",
+            )
+            .bind(handed.worker.generation)
+            .bind(space)
+            .bind(&old.phase)
+            .bind(old.generation)
+            .execute(&mut *tx)
+            .await?;
+            handed
+        }
+    };
+    let Some(files) = now.edits else {
+        return Ok(Ok(handed));
+    };
+    let saving = Saving {
+        after: handed.after,
+        files,
+        note: EDITS,
+        handled: &[],
+    };
+    let Progress::Saved(after) = save_in(tx, &handed.worker, saving).await? else {
+        return Ok(Err(Over::Edits));
+    };
+    Ok(Ok(Handed {
+        after,
+        files: files.into(),
+        ..handed
+    }))
+}
+
+/// Ends the run of this worker by the owner's tap, and writes down that the same agent goes on once with
+/// their words. A refusal comes before anything is stopped, or the owner would lose an agent for nothing.
+/// The caller gives up its changes then.
+pub(crate) async fn give(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    worker: &Worker,
+    message: i64,
+    start: For<'_>,
+    now: Interrupting<'_>,
+) -> Result<std::result::Result<(), Refusal>> {
+    let space = tap.space;
+    let (account, signed_in): (String, Option<String>) = sqlx::query_as(
+        "SELECT account, signed_in FROM runs WHERE space=? AND phase=? AND generation=?",
+    )
+    .bind(space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .fetch_one(&mut *tx)
+    .await?;
+    match dispatch(tx, space, &account, now.policy, Trigger::Answered, start).await? {
+        Some(Disposition::EligibleForDispatch) => {}
+        Some(Disposition::Inbox) => return Ok(Err(Refusal::Handoff(Blocked::Paused))),
+        Some(Disposition::Block) | None => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
+    }
+    if limits(&mut *tx, space).await?.contains_key(&account) {
+        return Ok(Err(Refusal::AtLimit));
+    }
+    let people = (signed_in.as_deref(), now.signed_in);
+    if !is_same_person(tx, space, &account, people).await? {
+        return Ok(Err(Refusal::SomebodyElse));
+    }
+    if !goes_on_after(tx, worker).await? {
+        return Ok(Err(Refusal::NothingToGoOn));
+    }
+    if !stop_by_owner(tx, worker).await? {
+        return Ok(Err(Refusal::Outdated));
+    }
+    sqlx::query("INSERT INTO interrupts(space,phase,generation,message,by) VALUES (?,?,?,?,?)")
+        .bind(space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .bind(message)
+        .bind(tap.owner)
+        .execute(tx)
+        .await?;
+    Ok(Ok(()))
+}
+
+/// Whether whoever pays now is who paid for the run.
+async fn is_same_person(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+    (then, now): (Option<&str>, Option<&str>),
+) -> Result<bool> {
+    let kind: String = sqlx::query_scalar("SELECT kind FROM accounts WHERE space=? AND id=?")
+        .bind(space)
+        .bind(account)
+        .fetch_one(tx)
+        .await?;
+    Ok(then == now && (then.is_some() || !kind_named(&kind).says_who()))
+}
+
+/// False if there was none that waits.
+pub(crate) async fn end(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    over: Over,
+    says: &str,
+) -> Result<bool> {
+    let ended = sqlx::query(
+        "UPDATE interrupts SET ended=?, says=? WHERE space=? AND phase=? AND generation=?
+        AND started IS NULL AND ended IS NULL",
+    )
+    .bind(over.name())
+    .bind(says)
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .execute(tx)
+    .await?;
+    Ok(ended.rows_affected() == 1)
+}
+
+/// The owner gave these words another wording, which is another message for a phase, or took them back.
+/// Without the words there is nothing to go on for.
+pub(crate) async fn reworded(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    message: i64,
+    now: Option<i64>,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE interrupts SET message=coalesce(?1,message), ended=iif(?1 IS NULL,?2,NULL)
+        WHERE space=?3 AND phase=?4 AND message=?5 AND started IS NULL AND ended IS NULL",
+    )
+    .bind(now)
+    .bind(Over::TakenBack.name())
+    .bind(space)
+    .bind(phase)
+    .bind(message)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// Whether the agent of this phase goes on as soon as the end of its last run is proven.
+pub(crate) async fn waits(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM interrupts WHERE space=? AND phase=? AND started IS NULL
+            AND ended IS NULL)",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_one(tx)
+    .await
+}
+
+async fn read(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Interrupt>> {
+    use sqlx::Row;
+    let row = sqlx::query(concat!(
+        "SELECT i.ended IS NOT NULL AS is_over, r.account, r.asked_model, r.asked_effort, ",
+        crate::read::settled!(),
+        " AS settled, iif(p.task IS NOT NULL AND p.read_only=0 OR p.task IS NULL
+            AND p.project IS NOT NULL, coalesce(r.aside_files,0), 0) AS edits
+        FROM interrupts i JOIN runs r USING(space,phase,generation)
+        JOIN workers w USING(space,phase,generation)
+        JOIN phases p ON p.space=i.space AND p.id=i.phase
+        WHERE i.space=? AND i.phase=? AND i.generation=? AND i.started IS NULL"
+    ))
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let facts = PhaseFacts::read(tx, &worker.space, &worker.phase).await?;
+    let facts = facts.expect("a run always has its phase");
+    Ok(Some(Interrupt {
+        worker: worker.clone(),
+        is_for: facts.is_for,
+        account: row.try_get("account")?,
+        asks: Asks::from(&row)?,
+        is_over: row.try_get("is_over")?,
+        settled: row.try_get("settled")?,
+        edits: row.try_get("edits")?,
+    }))
+}

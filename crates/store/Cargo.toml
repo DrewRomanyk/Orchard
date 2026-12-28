@@ -100,5 +100,9 @@ name = "change-your-words"
 path = "../../journeys/change-your-words.rs"
 
 [[test]]
+name = "interrupt-an-agent"
+path = "../../journeys/interrupt-an-agent.rs"
+
+[[test]]
 name = "a-right-to-open"
 path = "../../journeys/a-right-to-open.rs"

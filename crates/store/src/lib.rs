@@ -19,6 +19,7 @@ mod home;
 mod host;
 mod identities;
 mod initiatives;
+mod interrupts;
 mod kinds;
 mod lead_accepts;
 mod lead_marks;
@@ -89,6 +90,7 @@ pub use host::{
 };
 pub use identities::Identity;
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
+pub use interrupts::{Interrupt, InterruptView, Interrupted, Interrupting, Over};
 pub use kinds::{ChosenPerson, KindYes};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use lead_marks::{Mark, MarkKind, MarkedLead};
@@ -197,7 +199,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 65;
+pub const VERSION: i64 = 66;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;

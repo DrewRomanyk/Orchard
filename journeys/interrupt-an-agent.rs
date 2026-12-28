@@ -1,0 +1,971 @@
+//! The owner interrupts an agent at work and gives it their words first: one tap starts the same agent
+//! once more, and only if nothing else happened in between. Here is what the store keeps of that, over
+//! real connections to one SQLite file. The Host and its agents are stand-ins, and
+//! `interrupt-and-go-on.rs` tries it with both.
+
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod desk;
+
+use desk::*;
+use orchard_core::{
+    AccountKind, Budget,
+    handoff::Blocked,
+    same_agent::{Agent, Why},
+};
+use orchard_store::{
+    Approve, Dropping, Ending, FateState, Finds, Handed, Interrupted, Interrupting, InterruptView,
+    LeadStarted, NewWords, Now, Order, Over, OwnWords, PauseShown, Process, Progress, Reach,
+    Receiver, Refusal, RunView, Running, Saving, SetAside, TalkShown, Tap, Tapped, Undoes, Word,
+    Worker,
+};
+use sqlx::Result;
+
+const WORDS: &str = "Stop, use the cache.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Task,
+    Lead,
+    Thread,
+}
+
+const ALL: [Kind; 3] = [Kind::Task, Kind::Lead, Kind::Thread];
+
+/// An agent at work that has its assignment.
+struct Scene {
+    desk: Desk,
+    kind: Kind,
+    /// The task, the project or the thread.
+    of: String,
+    agent: Worker,
+}
+
+fn now() -> Interrupting<'static> {
+    Interrupting {
+        policy: order().policy,
+        signed_in: Some("drew"),
+    }
+}
+
+fn goes_on() -> Interrupted<'static> {
+    Interrupted {
+        policy: order().policy,
+        reach: Reach::HostOnly,
+        signed_in: Some("drew"),
+        edits: None,
+    }
+}
+
+const KIM: Now<'_> = Now {
+    keeps: true,
+    person: Some("kim"),
+    had: None,
+};
+
+fn save(after: i64) -> Saving<'static> {
+    Saving {
+        after,
+        files: "saved",
+        note: "",
+        handled: &[],
+    }
+}
+
+impl Scene {
+    /// Its agent has a process and nothing else yet.
+    async fn before(kind: Kind) -> Result<Self> {
+        let desk = Desk::open().await?;
+        let (store, project) = (&desk.store, desk.project.clone());
+        let (of, handed) = match kind {
+            Kind::Task => {
+                let task = desk.ready("Bells").await?;
+                let handed = done(desk.start(&task, 0).await?);
+                (task, handed)
+            }
+            Kind::Lead => {
+                let lead = store.set_lead(tap(), &project, Some("codex"), true, None, None);
+                done(lead.await?);
+                let shown = TalkShown::default();
+                let word = Some(Word::from("Plan it"));
+                let wrote = store.write_to_lead(tap(), &project, word, shown, "base", order());
+                (project, done(wrote.await?).unwrap())
+            }
+            Kind::Thread => {
+                let start = store.start_thread(tap(), "Why is it slow?", None, "empty", order());
+                done(start.await?)
+            }
+        };
+        let agent = handed.worker;
+        let process = Process {
+            group: 7,
+            started: "then".into(),
+        };
+        assert!(store.record_process(&agent, &process).await?);
+        store.runs_for(&agent, "drew").await?;
+        Ok(Self {
+            desk,
+            kind,
+            of,
+            agent,
+        })
+    }
+
+    async fn begin(kind: Kind) -> Result<Self> {
+        let scene = Self::before(kind).await?;
+        scene.talks(&scene.agent, Agent::First).await?;
+        Ok(scene)
+    }
+
+    async fn talks(&self, agent: &Worker, expected: Agent) -> Result<()> {
+        let store = &self.desk.store;
+        let decided = store.decide_agent(agent, KIM, || false).await?.unwrap();
+        assert_eq!(decided.agent, expected, "{:?}", self.kind);
+        let name = format!("talk {} {}", agent.phase, agent.generation);
+        store.name_conversation(agent, &name).await?;
+        store.read_its_brief(agent).await
+    }
+
+    async fn run(&self) -> Result<RunView> {
+        let store = &self.desk.store;
+        Ok(match self.kind {
+            Kind::Task => {
+                let view = store.task("home", &self.of).await?.unwrap();
+                view.summary.phases[0].run.clone().unwrap()
+            }
+            Kind::Lead => {
+                let projects = store.projects("home").await?;
+                let project = projects.into_iter().find(|one| one.id == self.of);
+                project.unwrap().lead.unwrap().run.unwrap()
+            }
+            Kind::Thread => store.thread("home", &self.of).await?.unwrap().run,
+        })
+    }
+
+    async fn shown(&self) -> Result<TalkShown> {
+        let run = self.run().await?;
+        let store = &self.desk.store;
+        let lines = match self.kind {
+            Kind::Task => vec![],
+            Kind::Lead => store.talk_before("home", &self.of, None, 50).await?,
+            Kind::Thread => store.thread_before("home", &self.of, None, 50).await?,
+        };
+        Ok(TalkShown {
+            generation: run.generation,
+            working: run.ending.is_none() && run.interrupt.is_none(),
+            newest: lines.last().map_or(0, |line| line.seq),
+            mark: 0,
+        })
+    }
+
+    async fn says(&self, tap: Tap<'_>, shown: TalkShown, how: Interrupting<'_>) -> Tried {
+        self.says_as(tap, shown, how, order()).await
+    }
+
+    async fn says_as(
+        &self,
+        tap: Tap<'_>,
+        shown: TalkShown,
+        how: Interrupting<'_>,
+        order: Order<'_>,
+    ) -> Tried {
+        let store = &self.desk.store;
+        match self.kind {
+            Kind::Task => {
+                let receiver = Receiver {
+                    generation: shown.generation,
+                    working: shown.working,
+                    outdates: None,
+                };
+                let phase = &self.agent.phase;
+                (store.interrupt_with_note(tap, phase, WORDS, 1, receiver, how)).await
+            }
+            Kind::Lead => {
+                let word = Word::from(WORDS);
+                (store.interrupt_lead(tap, &self.of, word, shown, order, how)).await
+            }
+            Kind::Thread => {
+                (store.interrupt_thread(tap, &self.of, WORDS, shown, order, how)).await
+            }
+        }
+    }
+
+    async fn interrupts(&self) -> Result<()> {
+        let stopped = self.says(tap(), self.shown().await?, now()).await?;
+        assert_eq!(done(stopped), self.agent);
+        Ok(())
+    }
+
+    /// Its process is gone, and Orchard looked for what it had not saved.
+    async fn is_over(&self, aside: Option<&SetAside>) -> Result<()> {
+        let store = &self.desk.store;
+        store.end_run(&self.agent, Ending::Stopped, "", None).await?;
+        store.confirm_stopped(&self.agent).await?;
+        store.set_aside(&self.agent, aside).await?;
+        Ok(())
+    }
+
+    async fn goes_on(&self, now: Interrupted<'_>) -> Result<std::result::Result<Handed, Over>> {
+        self.desk.store.start_interrupted(&self.agent, now).await
+    }
+
+    /// What became of the owner's words, and that they are there once.
+    async fn fate(&self) -> Result<FateState> {
+        let store = &self.desk.store;
+        let lines = match self.kind {
+            Kind::Task => {
+                let view = store.task("home", &self.of).await?.unwrap();
+                let phase = &view.phases[0];
+                let mut all = phase.waiting.iter().chain(&phase.taken_up);
+                let note = all.next().unwrap();
+                assert!(all.next().is_none(), "one note");
+                assert_eq!(note.text, WORDS);
+                return Ok(note.fate.as_ref().unwrap().state);
+            }
+            Kind::Lead => store.talk_before("home", &self.of, None, 50).await?,
+            Kind::Thread => store.thread_before("home", &self.of, None, 50).await?,
+        };
+        let mut lines = lines.iter().filter(|line| line.says == WORDS);
+        let line = lines.next().expect("the words are there");
+        assert!(lines.next().is_none(), "only once");
+        Ok(line.fate.as_ref().unwrap().state)
+    }
+
+    async fn message(&self) -> Result<i64> {
+        let message = "SELECT message FROM interrupts";
+        sqlx::query_scalar(message).fetch_one(&self.desk.raw).await
+    }
+
+    async fn runs(&self) -> Result<i64> {
+        let runs = "SELECT count(*) FROM runs WHERE phase=?";
+        let runs = sqlx::query_scalar(runs).bind(&self.agent.phase);
+        runs.fetch_one(&self.desk.raw).await
+    }
+
+    async fn gets(&self, agent: &Worker) -> Result<Vec<String>> {
+        let store = &self.desk.store;
+        if self.kind == Kind::Task {
+            let batch = store.lease(agent, order().policy).await?.unwrap();
+            return Ok(batch.messages.into_iter().map(|one| one.value).collect());
+        }
+        let talk = store.talk_for_lead(agent, 20).await?.unwrap();
+        Ok(talk.lines.into_iter().map(|line| line.says).collect())
+    }
+
+    /// Whatever happened, no other run began, nothing will begin, and the words wait.
+    async fn nothing_started(&self, over: Over, about: &str) -> Result<()> {
+        let about = format!("{:?} {about}", self.kind);
+        let again = self.goes_on(goes_on()).await?;
+        assert_eq!(again, Err(Over::Overtaken), "{about}: not later either");
+        let run = self.run().await?;
+        let says = Some(InterruptView::Over(over, String::new()));
+        assert_eq!((run.generation, run.interrupt), (1, says), "{about}");
+        assert_eq!(self.runs().await?, 1, "{about}");
+        assert_eq!(self.fate().await?, FateState::Waits, "{about}");
+        assert_eq!(self.desk.store.interrupts("home").await?, [], "{about}");
+        Ok(())
+    }
+}
+
+type Tried = Result<Tapped<Worker>>;
+
+#[tokio::test]
+async fn one_tap_lets_the_same_agent_go_on_once_with_the_words() -> Result<()> {
+    for kind in ALL {
+        let mut scene = Scene::begin(kind).await?;
+        let (once, shown) = (named("once"), scene.shown().await?);
+        done(scene.says(once, shown, now()).await?);
+        let again = scene.says(once, shown, now()).await?;
+        assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+        let other = scene.says(tap(), shown, now()).await?;
+        assert_eq!(other, Refusal::Outdated.into(), "from another page");
+        assert_eq!(scene.fate().await?, FateState::Waits);
+        assert_eq!(scene.run().await?.interrupt, Some(InterruptView::GoesOn));
+        assert_eq!(scene.runs().await?, 1, "its end is not proven");
+
+        // Orchard ended in between, and the next one finds it.
+        scene.desk.restart().await?;
+        let store = &scene.desk.store;
+        let [waits] = &store.interrupts("home").await?[..] else {
+            panic!("one waits");
+        };
+        assert_eq!((&waits.worker, waits.settled), (&scene.agent, false));
+        scene.is_over(None).await?;
+        assert!(store.interrupt(&scene.agent).await?.unwrap().settled);
+        let handed = scene.goes_on(goes_on()).await?.expect("it goes on");
+        assert_eq!(handed.worker.generation, 2);
+        let run = scene.run().await?;
+        assert_eq!((run.generation, run.interrupt), (2, None));
+        assert!(!run.automatic, "the owner's tap started it");
+
+        // Neither the next Orchard nor the same tap finds anything to do.
+        assert_eq!(store.interrupts("home").await?, []);
+        assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Overtaken));
+        let again = scene.says(once, shown, now()).await?;
+        assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+        assert_eq!(scene.runs().await?, 2);
+
+        assert!(store.standing(&handed.worker).await?.unwrap().interrupts);
+        scene.talks(&handed.worker, Agent::Same).await?;
+        let gets = scene.gets(&handed.worker).await?;
+        assert_eq!(gets.last().unwrap(), WORDS, "{kind:?}");
+        assert_eq!(scene.fate().await?, FateState::Got);
+    }
+    Ok(())
+}
+
+/// Nobody goes on beside an agent that may still be at work, also not later.
+#[tokio::test]
+async fn without_a_proven_end_nothing_ever_starts() -> Result<()> {
+    for kind in ALL {
+        let scene = Scene::begin(kind).await?;
+        let store = &scene.desk.store;
+        scene.interrupts().await?;
+        assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::NotConfirmed));
+        scene.is_over(None).await?;
+        scene.nothing_started(Over::NotConfirmed, "no end").await?;
+
+        // Somebody only took the risk that it still runs.
+        let scene = Scene::begin(kind).await?;
+        scene.interrupts().await?;
+        let risk = "INSERT INTO unproven_ends(space,phase,generation,accepted_at,why)
+            VALUES ('home',?,1,'then','')";
+        let risk = sqlx::query(risk).bind(&scene.agent.phase);
+        risk.execute(&scene.desk.raw).await?;
+        scene.is_over(None).await?;
+        assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::NotConfirmed));
+        scene.nothing_started(Over::NotConfirmed, "a risk").await?;
+
+        // The process is gone, and nobody knows yet what it had not saved.
+        let scene = Scene::begin(kind).await?;
+        scene.interrupts().await?;
+        let store = (&scene.desk.store, store).0;
+        store.end_run(&scene.agent, Ending::Stopped, "", None).await?;
+        store.confirm_stopped(&scene.agent).await?;
+        assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::NotConfirmed));
+        scene.nothing_started(Over::NotConfirmed, "edits").await?;
+    }
+    Ok(())
+}
+
+/// What happens between the tap and the end that it waits for.
+#[derive(Clone, Copy, Debug)]
+enum Between {
+    Stops,
+    Pauses,
+    HoldsTheTask,
+    Drops,
+    ApprovesAgain,
+    TakesBack,
+    ChangesTheLead,
+    ChangesItBack,
+    Refreshes,
+    Archives,
+}
+
+impl Between {
+    async fn happens(self, scene: &Scene) -> Result<()> {
+        let (store, project) = (&scene.desk.store, &scene.desk.project);
+        let phase = &scene.agent.phase;
+        let pauses = async || -> Result<i64> {
+            done((store.pause(tap(), project, 0, Running::Stop(&[]))).await?);
+            sqlx::query_scalar("SELECT max(number) FROM pauses")
+                .fetch_one(&scene.desk.raw)
+                .await
+        };
+        match self {
+            Self::Stops => {
+                done(store.stop(tap(), phase, 1).await?);
+            }
+            // It goes on at once, and that brings nothing back.
+            Self::Pauses => {
+                let pause = pauses().await?;
+                done(store.go_on(tap(), project, pause, &[]).await?);
+            }
+            Self::HoldsTheTask => {
+                let held = "INSERT INTO pause_words(pause,space,task,goes_on)
+                    SELECT number,space,?,0 FROM pauses";
+                let pause = "INSERT INTO pauses(space,project,at,by,ended_at,ended_by)
+                    VALUES ('home','other',1,'drew',1,'drew')";
+                let mut raw = scene.desk.raw.acquire().await?;
+                sqlx::query("PRAGMA foreign_keys=OFF")
+                    .execute(&mut *raw)
+                    .await?;
+                sqlx::query(pause).execute(&mut *raw).await?;
+                sqlx::query(held).bind(&scene.of).execute(&mut *raw).await?;
+            }
+            Self::Archives => {
+                let pause = pauses().await?;
+                sqlx::query("INSERT INTO archives(pause) VALUES (?)")
+                    .bind(pause)
+                    .execute(&scene.desk.raw)
+                    .await?;
+            }
+            Self::Drops => {
+                let shown = Dropping {
+                    publication: 1,
+                    result: None,
+                    stops: &[],
+                    waited_for_by: &[],
+                    note: "",
+                };
+                done(store.drop_task(tap(), &scene.of, shown).await?);
+            }
+            Self::ApprovesAgain => {
+                let shown = Approve {
+                    revision: 1,
+                    newest: 1,
+                    publication: 1,
+                    plan: scene.desk.plan(&scene.of).await?.version,
+                    closes: &[],
+                    stops: &[],
+                    outdates: &[],
+                    left_out: None,
+                    starts: None,
+                };
+                done(store.approve(tap(), &scene.of, shown).await?);
+            }
+            Self::TakesBack => {
+                let message = scene.message().await?;
+                let (of, was) = (words(scene), WORDS);
+                let change = NewWords {
+                    of,
+                    message,
+                    was,
+                    says: None,
+                };
+                done(store.change_words(tap(), change).await?);
+            }
+            Self::ChangesTheLead | Self::ChangesItBack => {
+                let codex = Some(("codex", true));
+                done((store.set_lead(tap(), project, None, false, codex, None)).await?);
+                if matches!(self, Self::ChangesItBack) {
+                    let back = store.set_lead(tap(), project, Some("codex"), true, None, None);
+                    done(back.await?);
+                }
+            }
+            Self::Refreshes => {
+                done((store.refresh_lead(tap(), project, scene.shown().await?)).await?);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn words(scene: &Scene) -> OwnWords<'_> {
+    match scene.kind {
+        Kind::Task => OwnWords::Note {
+            phase: &scene.agent.phase,
+            publication: 1,
+        },
+        Kind::Lead => OwnWords::Lead(&scene.of),
+        Kind::Thread => OwnWords::Thread(&scene.of),
+    }
+}
+
+#[tokio::test]
+async fn whatever_overtakes_an_interrupt_ends_it_for_good() -> Result<()> {
+    use Between::*;
+    use Kind::*;
+    for (kind, between, over) in [
+        (Task, Stops, Over::Stopped),
+        (Lead, Stops, Over::Stopped),
+        (Thread, Stops, Over::Stopped),
+        (Task, Pauses, Over::Paused),
+        (Lead, Pauses, Over::Paused),
+        (Task, HoldsTheTask, Over::Paused),
+        (Task, Drops, Over::Dropped),
+        (Task, ApprovesAgain, Over::NewDesign),
+        (Lead, ChangesItBack, Over::LeadChanged),
+        (Lead, Refreshes, Over::Refreshed),
+    ] {
+        let scene = Scene::begin(kind).await?;
+        scene.interrupts().await?;
+        between.happens(&scene).await?;
+        scene.is_over(None).await?;
+        let about = format!("{between:?}");
+        assert_eq!(scene.runs().await?, 1, "{about}");
+        scene.nothing_started(over, &about).await?;
+    }
+
+    // What an archived project or one without a Lead shows is another thing.
+    for (kind, between) in [(Task, Archives), (Lead, Archives), (Lead, ChangesTheLead)] {
+        let scene = Scene::begin(kind).await?;
+        scene.interrupts().await?;
+        between.happens(&scene).await?;
+        scene.is_over(None).await?;
+        let tried = scene.goes_on(goes_on()).await?;
+        assert_eq!(tried, Err(Over::Overtaken), "{kind:?} {between:?}");
+        assert_eq!(scene.runs().await?, 1, "{kind:?} {between:?}");
+    }
+
+    // Without the words there is nothing to go on for. No agent got them, so they are gone.
+    for kind in ALL {
+        let scene = Scene::begin(kind).await?;
+        scene.interrupts().await?;
+        TakesBack.happens(&scene).await?;
+        scene.is_over(None).await?;
+        assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Overtaken));
+        let over = Some(InterruptView::Over(Over::TakenBack, String::new()));
+        assert_eq!(scene.run().await?.interrupt, over, "{kind:?}");
+        assert_eq!(scene.runs().await?, 1);
+    }
+    Ok(())
+}
+
+/// Another tap can be there first, and that one started an agent with the words.
+#[tokio::test]
+async fn whoever_starts_first_is_the_only_one() -> Result<()> {
+    for kind in ALL {
+        let scene = Scene::begin(kind).await?;
+        let store = &scene.desk.store;
+        scene.interrupts().await?;
+        scene.is_over(None).await?;
+        let shown = scene.shown().await?;
+        match kind {
+            Kind::Task => {
+                done(scene.desk.start(&scene.of, 0).await?);
+            }
+            Kind::Lead => {
+                let wrote = store.write_to_lead(tap(), &scene.of, None, shown, "base", order());
+                assert!(done(wrote.await?).is_some());
+            }
+            Kind::Thread => {
+                let finds = Finds {
+                    base: "empty",
+                    reads: None,
+                };
+                let wrote = store.write_in_thread(tap(), &scene.of, None, shown, finds, order());
+                assert!(done(wrote.await?).is_some());
+            }
+        }
+        assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Overtaken));
+        assert_eq!(scene.runs().await?, 2, "{kind:?}");
+        assert_eq!(store.interrupts("home").await?, []);
+    }
+
+    // Two that look at the same moment.
+    for kind in ALL {
+        let scene = Scene::begin(kind).await?;
+        scene.interrupts().await?;
+        scene.is_over(None).await?;
+        let (one, other) = tokio::join!(scene.goes_on(goes_on()), scene.goes_on(goes_on()));
+        let started = [one?, other?].iter().filter(|one| one.is_ok()).count();
+        assert_eq!((started, scene.runs().await?), (1, 2), "{kind:?}");
+    }
+    Ok(())
+}
+
+/// The account, whoever is signed in there and what it may spend are looked at again right before.
+#[tokio::test]
+async fn the_tap_covers_this_account_and_this_person_only() -> Result<()> {
+    for kind in ALL {
+        for (now, over) in [
+            (Some("robin"), Over::SignedIn),
+            (None, Over::SignedIn),
+        ] {
+            let scene = Scene::begin(kind).await?;
+            scene.interrupts().await?;
+            scene.is_over(None).await?;
+            let now = Interrupted {
+                signed_in: now,
+                ..goes_on()
+            };
+            assert_eq!(scene.goes_on(now).await?, Err(over));
+            scene.nothing_started(over, "another person").await?;
+        }
+
+        let scene = Scene::begin(kind).await?;
+        scene.interrupts().await?;
+        scene.is_over(None).await?;
+        let store = &scene.desk.store;
+        let spent = store.set_budget(tap(), "codex", Budget::Spent, Budget::NoLimit);
+        done(spent.await?);
+        assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Refused));
+        scene.nothing_started(Over::Refused, "spent").await?;
+
+        // It found the limit with its last words.
+        let scene = Scene::begin(kind).await?;
+        let store = &scene.desk.store;
+        scene.interrupts().await?;
+        let until = Some(4_102_444_800);
+        store.end_run(&scene.agent, Ending::Failed, "", until).await?;
+        scene.is_over(None).await?;
+        assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Limit));
+        scene.nothing_started(Over::Limit, "limit").await?;
+    }
+
+    // Claude always says who is signed in. Without that nobody knows whose plan pays.
+    let scene = Scene::begin(Kind::Thread).await?;
+    let raw = &scene.desk.raw;
+    let claude = "UPDATE accounts SET kind='claude'";
+    sqlx::query(claude).execute(raw).await?;
+    sqlx::query("UPDATE runs SET signed_in=NULL")
+        .execute(raw)
+        .await?;
+    let nobody = Interrupting {
+        signed_in: None,
+        ..now()
+    };
+    let refused = scene.says(tap(), scene.shown().await?, nobody).await?;
+    assert_eq!(refused, Refusal::SomebodyElse.into());
+    Ok(())
+}
+
+/// Whoever could not go on is not stopped, and the words are still the owner's to send another way.
+#[tokio::test]
+async fn an_agent_that_could_not_go_on_is_not_stopped() -> Result<()> {
+    let is_at_work = async |scene: &Scene, tried: Tried, why: Refusal| -> Result<()> {
+        assert_eq!(tried?, why.clone().into(), "{:?}", scene.kind);
+        let run = scene.run().await?;
+        assert_eq!((run.ending, run.interrupt), (None, None), "{why:?}");
+        let active = "SELECT state='active' FROM workers WHERE phase=?";
+        let active = sqlx::query_scalar(active).bind(&scene.agent.phase);
+        assert!(active.fetch_one(&scene.desk.raw).await?, "{why:?}");
+        let kept = "SELECT (SELECT count(*) FROM lead_messages WHERE says=?1)
+            +(SELECT count(*) FROM thread_messages WHERE says=?1)
+            +(SELECT count(*) FROM events WHERE value=?1)";
+        let kept: i64 = sqlx::query_scalar(kept)
+            .bind(WORDS)
+            .fetch_one(&scene.desk.raw)
+            .await?;
+        assert_eq!(kept, 0, "{why:?}");
+        Ok(())
+    };
+    for kind in ALL {
+        // Nothing of its conversation is there yet, or it has not even read what it is for.
+        let scene = Scene::before(kind).await?;
+        let shown = scene.shown().await?;
+        let tried = scene.says(tap(), shown, now()).await;
+        is_at_work(&scene, tried, Refusal::NothingToGoOn).await?;
+        let store = &scene.desk.store;
+        store.decide_agent(&scene.agent, KIM, || false).await?;
+        store.name_conversation(&scene.agent, "a talk").await?;
+        let tried = scene.says(tap(), shown, now()).await;
+        is_at_work(&scene, tried, Refusal::NothingToGoOn).await?;
+        store.read_its_brief(&scene.agent).await?;
+
+        let robin = Interrupting {
+            signed_in: Some("robin"),
+            ..now()
+        };
+        let tried = scene.says(tap(), shown, robin).await;
+        is_at_work(&scene, tried, Refusal::SomebodyElse).await?;
+        let mut closed = now();
+        closed.policy.grant_active = false;
+        let tried = scene.says(tap(), shown, closed).await;
+        is_at_work(&scene, tried, Refusal::Handoff(Blocked::Denied)).await?;
+
+        // Another run on the same account found its limit.
+        let other = store.start_thread(tap(), "Hi", None, "empty", order());
+        let (_, other) = done(other.await?);
+        let until = Some(4_102_444_800);
+        store.end_run(&other.worker, Ending::Failed, "", until).await?;
+        let tried = scene.says(tap(), shown, now()).await;
+        is_at_work(&scene, tried, Refusal::AtLimit).await?;
+    }
+
+    // In a paused project it may finish what it is at, and nothing begins but by a tap for that.
+    for kind in [Kind::Task, Kind::Lead] {
+        let scene = Scene::begin(kind).await?;
+        let paused = (scene.desk.store).pause(tap(), &scene.desk.project, 0, Running::MayFinish);
+        done(paused.await?);
+        let tried = scene.says(tap(), scene.shown().await?, now()).await;
+        is_at_work(&scene, tried, Refusal::Handoff(Blocked::Paused)).await?;
+    }
+    Ok(())
+}
+
+/// It ended by itself a moment before the tap. Then the words mean something else, and the page still
+/// has them.
+#[tokio::test]
+async fn an_agent_that_was_done_already_is_not_started_again() -> Result<()> {
+    for kind in ALL {
+        let scene = Scene::begin(kind).await?;
+        let shown = scene.shown().await?;
+        let store = &scene.desk.store;
+        if kind != Kind::Task {
+            scene.gets(&scene.agent).await?;
+            let reply = store.reply_to_owner(&scene.agent, "a", shown.newest, "Yes");
+            reply.await?;
+            let done = store.finish_lead(&scene.agent, save(0)).await?;
+            assert!(matches!(done, Progress::Saved(_)));
+        } else {
+            store.finish(&scene.agent, save(0), "", &[], None).await?;
+        }
+        let tried = scene.says(tap(), shown, now()).await?;
+        assert_eq!(tried, Refusal::Outdated.into(), "{kind:?}");
+        let tried = scene.says(tap(), scene.shown().await?, now()).await?;
+        assert_eq!(tried, Refusal::Outdated.into(), "{kind:?}: a new page");
+        assert_eq!(scene.runs().await?, 1);
+        assert_eq!(store.interrupts("home").await?, []);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_the_agent_had_not_saved_goes_on_with_it() -> Result<()> {
+    let aside = SetAside {
+        reference: "refs/aside".into(),
+        files: 2,
+    };
+    for kind in ALL {
+        let begin = async || -> Result<Scene> {
+            let scene = Scene::begin(kind).await?;
+            if kind == Kind::Task {
+                scene.desk.store.save(&scene.agent, save(0)).await?;
+            }
+            scene.interrupts().await?;
+            scene.is_over(Some(&aside)).await?;
+            Ok(scene)
+        };
+        let edits = Interrupted {
+            edits: Some("edits"),
+            ..goes_on()
+        };
+        let scene = begin().await?;
+        let store = &scene.desk.store;
+        let waits = store.interrupt(&scene.agent).await?.unwrap();
+        if kind == Kind::Thread {
+            // Nothing in the folder of a thread is ever kept.
+            assert_eq!(waits.edits, 0);
+            assert!(scene.goes_on(goes_on()).await?.is_ok());
+            continue;
+        }
+        assert_eq!(waits.edits, 2, "{kind:?}");
+        let handed = scene.goes_on(edits).await?.unwrap();
+        assert_eq!(handed.files, "edits");
+        let standing = store.standing(&handed.worker).await?.unwrap();
+        assert_eq!((&*standing.files, standing.after), ("edits", handed.after));
+        let next = store.save(&handed.worker, save(handed.after)).await?;
+        assert_eq!(next, Progress::Saved(handed.after + 1));
+
+        // Whoever does not have them would lose them without a word.
+        let scene = begin().await?;
+        assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Edits));
+        scene.nothing_started(Over::Edits, "without them").await?;
+        let scene = begin().await?;
+        scene.desk.store.record_kept(&scene.agent).await?;
+        assert_eq!(scene.goes_on(edits).await?, Err(Over::Edits));
+        scene.nothing_started(Over::Edits, "not all of them").await?;
+    }
+    Ok(())
+}
+
+/// The tap was for the agent that the owner saw at work. A new one in its place would be a surprise.
+#[tokio::test]
+async fn a_new_agent_never_takes_over_in_silence() -> Result<()> {
+    for kind in ALL {
+        let begin = async || -> Result<(Scene, Worker)> {
+            let scene = Scene::begin(kind).await?;
+            scene.interrupts().await?;
+            scene.is_over(None).await?;
+            let next = scene.goes_on(goes_on()).await?.unwrap().worker;
+            Ok((scene, next))
+        };
+        let robin = Now {
+            person: Some("robin"),
+            ..KIM
+        };
+        let (scene, next) = begin().await?;
+        let store = &scene.desk.store;
+        let decided = store.decide_agent(&next, robin, || false).await?.unwrap();
+        assert_eq!(decided.agent, Agent::New(Why::AnotherPerson));
+        assert_eq!(decided.conversation, None);
+        let run = scene.run().await?;
+        assert_eq!(run.agent, None, "no page says that a new one took over");
+
+        let (scene, next) = begin().await?;
+        let store = &scene.desk.store;
+        scene.talks(&next, Agent::Same).await?;
+        let anew = store.begin_anew(&next, Why::Stuck, KIM, || false).await?;
+        assert_eq!(anew, None);
+    }
+    Ok(())
+}
+
+/// A Lead and a thread begin anew each time. Their conversation is there only for an interrupt.
+#[tokio::test]
+async fn the_conversation_of_a_lead_and_a_thread_goes_with_its_run() -> Result<()> {
+    for kind in [Kind::Lead, Kind::Thread] {
+        let scene = Scene::begin(kind).await?;
+        let store = &scene.desk.store;
+        assert_eq!(store.finished_conversations("home").await?, []);
+        scene.is_over(None).await?;
+        assert_eq!(store.finished_conversations("home").await?.len(), 1);
+
+        let scene = Scene::begin(kind).await?;
+        let store = &scene.desk.store;
+        scene.interrupts().await?;
+        scene.is_over(None).await?;
+        assert_eq!(store.finished_conversations("home").await?, []);
+        let next = scene.goes_on(goes_on()).await?.unwrap().worker;
+        assert_eq!(store.finished_conversations("home").await?, []);
+        scene.talks(&next, Agent::Same).await?;
+        let next = Scene {
+            agent: next,
+            ..scene
+        };
+        next.is_over(None).await?;
+        let store = &next.desk.store;
+        assert_eq!(store.finished_conversations("home").await?.len(), 1);
+
+        let scene = Scene::begin(kind).await?;
+        let store = &scene.desk.store;
+        scene.interrupts().await?;
+        scene.is_over(None).await?;
+        done(store.stop(tap(), &scene.agent.phase, 1).await?);
+        assert_eq!(store.finished_conversations("home").await?.len(), 1);
+    }
+    Ok(())
+}
+
+/// The words that wait can still change, and the agent gets only the last ones.
+#[tokio::test]
+async fn the_words_can_change_until_the_agent_goes_on() -> Result<()> {
+    for kind in ALL {
+        let scene = Scene::begin(kind).await?;
+        let store = &scene.desk.store;
+        scene.interrupts().await?;
+        let mut was = WORDS;
+        for says in ["Use the disk.", "Use nothing."] {
+            let change = NewWords {
+                of: words(&scene),
+                message: scene.message().await?,
+                was,
+                says: Some(says),
+            };
+            done(store.change_words(tap(), change).await?);
+            was = says;
+        }
+        scene.is_over(None).await?;
+        let next = scene.goes_on(goes_on()).await?.unwrap().worker;
+        let gets = scene.gets(&next).await?;
+        assert_eq!(gets.last().unwrap(), "Use nothing.", "{kind:?}");
+        assert!(!gets.iter().any(|one| one == WORDS || one == "Use the disk."));
+
+        // The last wording can be taken back too.
+        let scene = Scene::begin(kind).await?;
+        let store = &scene.desk.store;
+        scene.interrupts().await?;
+        for says in [Some("Use the disk."), None] {
+            let was = says.map_or("Use the disk.", |_| WORDS);
+            let change = NewWords {
+                of: words(&scene),
+                message: scene.message().await?,
+                was,
+                says,
+            };
+            done(store.change_words(tap(), change).await?);
+        }
+        scene.is_over(None).await?;
+        assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Overtaken));
+        assert_eq!(scene.runs().await?, 1);
+    }
+    Ok(())
+}
+
+/// The same Lead goes on with the questions that it had. If it does not, the owner has them.
+#[tokio::test]
+async fn an_interrupted_lead_keeps_its_questions() -> Result<()> {
+    for goes in [true, false] {
+        let scene = Scene::begin(Kind::Lead).await?;
+        let (desk, store) = (&scene.desk, &scene.desk.store);
+        let task = desk.ready("Bells").await?;
+        let question = desk.ask(&task).await?;
+        scene.gets(&scene.agent).await?;
+        let batch = store.lease(&scene.agent, order().policy).await?.unwrap();
+        assert_eq!(batch.messages.len(), 1, "its question");
+        let with_lead = async || -> Result<bool> {
+            sqlx::query_scalar("SELECT with_lead FROM requests WHERE id=?")
+                .bind(&question)
+                .fetch_one(&desk.raw)
+                .await
+        };
+        scene.interrupts().await?;
+        // One that comes now waits for it, and starts no other one.
+        let other = desk.ready("Doors").await?;
+        desk.ask(&other).await?;
+        scene.is_over(None).await?;
+        assert!(with_lead().await?);
+        let start = async || {
+            let (policy, reach) = (order().policy, Reach::HostOnly);
+            (store.start_lead("home", &scene.of, "base", policy, reach)).await
+        };
+        assert_eq!(start().await?, LeadStarted::Busy);
+        if goes {
+            let next = scene.goes_on(goes_on()).await?.unwrap().worker;
+            let batch = store.lease(&next, order().policy).await?.unwrap();
+            assert_eq!(batch.messages.len(), 2);
+            continue;
+        }
+        done(store.stop(tap(), &scene.agent.phase, 1).await?);
+        let left = store.interrupts("home").await?;
+        assert_eq!(left.len(), 1, "also after a restart");
+        assert!(left[0].is_over);
+        store.interrupt_is_over(&scene.agent).await?;
+        assert!(!with_lead().await?);
+        scene.nothing_started(Over::Stopped, "questions").await?;
+    }
+    Ok(())
+}
+
+/// The owner opened earlier work again, which ends what its phases were at.
+#[tokio::test]
+async fn work_that_is_undone_does_not_go_on() -> Result<()> {
+    let scene = Scene::begin(Kind::Task).await?;
+    let (desk, store) = (&scene.desk, &scene.desk.store);
+    let result = store.finish(&scene.agent, save(0), "", &[], None).await?;
+    let orchard_store::Finished::Proposed(result) = result else {
+        panic!("{result:?}");
+    };
+    store.confirm_stopped(&scene.agent).await?;
+    store.set_aside(&scene.agent, None).await?;
+    let decide = orchard_store::Decide {
+        result: &result,
+        commit: "saved",
+        publication: 1,
+        checks: &[],
+        verdict: orchard_store::Verdict::Accept {
+            despite_checks: false,
+        },
+        note: "",
+    };
+    done(store.decide(tap(), decide).await?);
+    let phase = desk.phases(&scene.of).await?[1].0.clone();
+    let start = Order {
+        plan: desk.plan(&scene.of).await?.version,
+        pause: PauseShown::default(),
+        ..order()
+    };
+    let earlier = [result.clone()];
+    let next = store.start(tap(), &phase, "saved", &earlier, &[], start);
+    let agent = done(next.await?).worker;
+    store.runs_for(&agent, "drew").await?;
+    scene.talks(&agent, Agent::First).await?;
+    let receiver = Receiver {
+        generation: 1,
+        working: true,
+        outdates: None,
+    };
+    done((store.interrupt_with_note(tap(), &phase, WORDS, 1, receiver, now())).await?);
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    done(store.reopen(tap(), &result, undoes, "Again").await?);
+    store.end_run(&agent, Ending::Stopped, "", None).await?;
+    store.confirm_stopped(&agent).await?;
+    store.set_aside(&agent, None).await?;
+    let tried = store.start_interrupted(&agent, goes_on()).await?;
+    assert_eq!(tried, Err(Over::Overtaken));
+    let ended = "SELECT ended FROM interrupts";
+    let ended: String = sqlx::query_scalar(ended).fetch_one(&desk.raw).await?;
+    assert_eq!(ended, "changed");
+    Ok(())
+}
+
+#[test]
+fn a_stand_in_for_codex_is_what_these_run_on() {
+    assert!(!AccountKind::Codex.says_who());
+    assert!(AccountKind::Claude.says_who());
+}

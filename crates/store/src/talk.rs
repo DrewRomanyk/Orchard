@@ -13,6 +13,7 @@ use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     initiatives::takes_no_more,
+    interrupts::{Interrupting, give},
     lead_marks::{self, Mark},
     leads::{Lead, allow_time, end_overdue, may_act},
     own_words::Fate,
@@ -348,6 +349,37 @@ impl Store {
         base: &str,
         order: Order<'_>,
     ) -> Result<Tapped<Option<Handed>>> {
+        let told = self.tell_lead(tap, project, word, shown, (base, order), None);
+        Ok(told.await?.map(|(handed, _)| handed))
+    }
+
+    /// The same for a Lead at work, which ends here and goes on once with these words, see
+    /// [`Store::start_interrupted`]. The Host still has to end its process, as with [`Store::stop`].
+    pub async fn interrupt_lead(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        word: Word<'_>,
+        shown: TalkShown,
+        order: Order<'_>,
+        interrupts: Interrupting<'_>,
+    ) -> Result<Tapped<Worker>> {
+        let starts = ("", order);
+        let told = self.tell_lead(tap, project, Some(word), shown, starts, Some(interrupts));
+        Ok(told
+            .await?
+            .map(|(_, stopped)| stopped.expect("it was at work")))
+    }
+
+    async fn tell_lead(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        word: Option<Word<'_>>,
+        shown: TalkShown,
+        (base, order): (&str, Order<'_>),
+        interrupts: Option<Interrupting<'_>>,
+    ) -> Result<Tapped<(Option<Handed>, Option<Worker>)>> {
         let says = word
             .map(|word| word.says.trim())
             .filter(|says| !says.is_empty());
@@ -371,6 +403,10 @@ impl Store {
             Some(initiative) => json(&(what, "in", initiative)),
         };
         let what = with_pause(what, order.pause);
+        let what = match interrupts {
+            None => what,
+            Some(_) => json(&(what, "interrupt")),
+        };
         let space = tap.space;
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
@@ -411,7 +447,10 @@ impl Store {
         if now != seen || lead.account != order.account {
             return Ok(Refusal::Outdated.into());
         }
-        if !working && !is_same(&mut tx, space, project, order.pause.number).await? {
+        if !working
+            && (interrupts.is_some()
+                || !is_same(&mut tx, space, project, order.pause.number).await?)
+        {
             return Ok(Refusal::Outdated.into());
         }
         if says.is_none()
@@ -437,6 +476,7 @@ impl Store {
         if working && answer != Disposition::EligibleForDispatch {
             return Ok(Refusal::Handoff(Blocked::Denied).into());
         }
+        let mut kept = None;
         if let Some(says) = says {
             let message: i64 = sqlx::query_scalar(
                 "INSERT INTO lead_messages(space,project,speaker,written_by,says,phase)
@@ -470,6 +510,14 @@ impl Store {
                     .execute(&mut *tx)
                     .await?;
             }
+            kept = Some(message);
+        }
+        let stopped = lead.worker.clone().filter(|_| interrupts.is_some());
+        if let (Some(worker), Some(message), Some(now)) = (&stopped, kept, interrupts) {
+            let start = For::Lead(project);
+            if let Err(why) = give(&mut tx, tap, worker, message, start, now).await? {
+                return Ok(why.into());
+            }
         }
         let mut handed = None;
         if !working {
@@ -481,7 +529,7 @@ impl Store {
         }
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
-        Ok(Tapped::Done(handed))
+        Ok(Tapped::Done((handed, stopped)))
     }
 
     /// The Lead answers the owner. That settles the message with the number `answers` and those

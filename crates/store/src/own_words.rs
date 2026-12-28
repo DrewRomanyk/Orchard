@@ -8,6 +8,7 @@ use sqlx::{Result, SqliteConnection};
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
+    interrupts::reworded,
     talk::Talk,
     values::{PhaseFacts, json},
 };
@@ -136,9 +137,14 @@ impl Store {
                 if facts.is_none_or(|facts| facts.publication != publication) {
                     return Ok(Refusal::Outdated.into());
                 }
-                if let Some(says) = says {
-                    note_again(&mut tx, tap, phase, message, (says, publication)).await?;
-                }
+                let now = match says {
+                    Some(says) => {
+                        let words = (says, publication);
+                        Some(note_again(&mut tx, tap, phase, message, words).await?)
+                    }
+                    None => None,
+                };
+                reworded(&mut tx, tap.space, phase, message, now).await?;
                 sqlx::query("UPDATE deliveries SET state='withdrawn' WHERE space=? AND id=?")
                     .bind(tap.space)
                     .bind(message)
@@ -211,10 +217,15 @@ async fn reword(
                 .await?;
         }
         None => {
-            sqlx::query(&format!("UPDATE {table} SET answer=seq WHERE seq=?"))
-                .bind(message)
-                .execute(&mut *tx)
-                .await?;
+            let (space, phase): (String, Option<String>) = sqlx::query_as(&format!(
+                "UPDATE {table} SET answer=seq WHERE seq=? RETURNING space, phase"
+            ))
+            .bind(message)
+            .fetch_one(&mut *tx)
+            .await?;
+            if let Some(phase) = phase {
+                reworded(tx, &space, &phase, message, None).await?;
+            }
             if talk == Talk::Lead {
                 // What came with it was not handed over then, nor wished for, nor is anything about it.
                 for with in [
@@ -278,7 +289,7 @@ async fn note_again(
     phase: &str,
     delivery: i64,
     (says, publication): (&str, i64),
-) -> Result<()> {
+) -> Result<i64> {
     let seq: i64 = sqlx::query_scalar(
         "INSERT INTO events(space,artifact,kind,revision,key,value,required,author,at)
         SELECT e.space, e.artifact, e.kind, ?, e.key, ?, e.required, ?, e.at
@@ -291,16 +302,15 @@ async fn note_again(
     .bind(delivery)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query(
+    sqlx::query_scalar(
         "INSERT INTO deliveries(space,phase,seq,state,first)
-        SELECT space, ?, ?, 'pending', coalesce(first,id) FROM deliveries WHERE id=?",
+        SELECT space, ?, ?, 'pending', coalesce(first,id) FROM deliveries WHERE id=? RETURNING id",
     )
     .bind(phase)
     .bind(seq)
     .bind(delivery)
-    .execute(tx)
-    .await?;
-    Ok(())
+    .fetch_one(tx)
+    .await
 }
 
 /// The key of a note that says why the owner decided something. It is on record with the decision, so it

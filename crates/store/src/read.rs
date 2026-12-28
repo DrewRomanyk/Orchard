@@ -24,6 +24,7 @@ use crate::{
     home::{self, Priorities, Step},
     identities::{self, Identity},
     initiatives::{asking, members},
+    interrupts::{InterruptView, interrupt},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
     own_words::{Fate, note_fate, place},
@@ -244,6 +245,8 @@ pub struct RunView {
     pub models: Option<Vec<Named>>,
     /// Whether the same agent goes on. `None` if nobody decided that, as for a Lead.
     pub agent: Option<NextAgent>,
+    /// The owner interrupted it, and no other run began with that.
+    pub interrupt: Option<InterruptView>,
 }
 
 /// The name of a phase, and what was chosen for it on an account.
@@ -1493,6 +1496,8 @@ async fn lead(
         settled!(),
         " AS settled, ",
         models!(),
+        ", ",
+        interrupt!(),
         "
         FROM runs r JOIN workers w USING(space,phase,generation)
         WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1"
@@ -1611,6 +1616,7 @@ impl RunView {
             asks: Asks::from(row)?,
             models: named(row.try_get("models")?)?,
             agent: conversations::agent(row)?,
+            interrupt: InterruptView::from(row)?,
         })
     }
 }
@@ -1770,6 +1776,8 @@ async fn phase_summaries(
         settled!(),
         " AS settled, ",
         models!(),
+        ", ",
+        interrupt!(),
         "
         FROM runs r JOIN workers w USING(space,phase,generation)
         JOIN phases p ON p.space=r.space AND p.id=r.phase
@@ -2002,6 +2010,8 @@ const RUNS: &str = concat!(
     settled!(),
     " AS settled, ",
     models!(),
+    ", ",
+    interrupt!(),
     "
     FROM runs r JOIN workers w USING(space,phase,generation)
     JOIN phases p ON p.space=r.space AND p.id=r.phase
