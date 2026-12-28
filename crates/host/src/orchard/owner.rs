@@ -15,8 +15,8 @@ use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
     LeadSetting, LeadShown, NewPhase, Order, OwnWords, PauseShown, Plan, ProjectView, Ranks,
-    Receiver, Refusal as No, Running, Says, SeenArchiving, Settings, Shown, StartsByItself,
-    StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
+    Receiver, Refusal as No, RolloutsOf, Running, Says, SeenArchiving, Settings, Shown,
+    StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
 };
 
 use super::{
@@ -1602,8 +1602,9 @@ impl OwnerDesk for Orchard {
         project: &str,
         archive: ArchiveProject,
     ) -> Reply<Vec<ArchivedProject>> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &archive.request_id);
+        self.look_who_has(tap, RolloutsOf::Project(project)).await?;
+        let _turn = self.owner_turn.lock().await;
         let stops = archive.stops.into_iter();
         let stops: Vec<_> = stops.map(|one| (one.phase_id, one.generation)).collect();
         let requests = archive.pull_requests.into_iter();
@@ -1661,8 +1662,9 @@ impl OwnerDesk for Orchard {
         project: &str,
         delete: DeleteProject,
     ) -> Reply<Vec<ArchivedProject>> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &delete.request_id);
+        self.look_who_has(tap, RolloutsOf::Project(project)).await?;
+        let _turn = self.owner_turn.lock().await;
         // Until the folders are gone nobody looks there, and whoever comes later finds no project.
         let _alone = self.alone_with(project).await?;
         if self.uses_its_folders(project) {
@@ -1679,6 +1681,14 @@ impl OwnerDesk for Orchard {
                     "This is not the name of the project, or something changed since. Nothing was \
                      deleted. Look at it again.",
                 ));
+            }
+            Tapped::Refused(No::FlagIsOpen(title)) => {
+                let words = format!(
+                    "Orchard still watches the flag “{title}”, and somebody can have it. Bring the \
+                     project back, and turn the flag off or move it yourself, on the page of its task. \
+                     Nothing was deleted."
+                );
+                return Err(Refusal::new(Problem::Blocked, words));
             }
             done => did(done)?,
         };
@@ -2152,6 +2162,7 @@ impl OwnerDesk for Orchard {
         if let Some(starts) = starts {
             self.can_ask_later(tap, &starts.account_id, &asks).await?;
         }
+        self.look_who_has(tap, RolloutsOf::Task(task)).await?;
         let _turn = self.owner_turn.lock().await;
         let closes = seen(approval.closes);
         let stops = workers(&approval.stops);
@@ -2871,8 +2882,9 @@ impl OwnerDesk for Orchard {
     }
 
     async fn complete(&self, owner: &str, id: &str, complete: Complete) -> Reply<Initiative> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &complete.request_id);
+        self.look_who_has(tap, RolloutsOf::Initiative(id)).await?;
+        let _turn = self.owner_turn.lock().await;
         let shown = Completing {
             version: complete.version,
             results: &complete.results,
@@ -2969,8 +2981,9 @@ impl OwnerDesk for Orchard {
     }
 
     async fn drop_task(&self, owner: &str, task: &str, drop: DropTask) -> Reply<Task> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &drop.request_id);
+        self.look_who_has(tap, RolloutsOf::Task(task)).await?;
+        let _turn = self.owner_turn.lock().await;
         let stops = drop.stops.into_iter();
         let shown = Dropping {
             publication: drop.publication,

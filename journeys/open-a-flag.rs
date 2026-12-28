@@ -306,3 +306,170 @@ fn a_flag_that_is_off_stays_off_when_its_task_is_taken_up_again() {
     assert!(!shop.flag().0);
     host.stop();
 }
+
+/// Somebody else opens it for 20%, and nobody told Orchard.
+fn opens_by_hand(shop: &Shop) {
+    let file = shop.path("flags.json");
+    let mut all: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let menu = &mut all["flags"]["menu"];
+    menu["state"] = "ENABLED".into();
+    menu["targeting"]["fractional"][1][1] = 20.into();
+    menu["targeting"]["fractional"][2][1] = 80.into();
+    fs::write(file, all.to_string()).unwrap();
+    assert_eq!(shop.flag(), (true, 20));
+}
+
+/// Orchard looks at such a flag only now and then, so right before nobody watches it any more it looks again.
+#[test]
+fn nothing_ends_the_right_for_a_flag_that_was_opened_since_the_last_look() {
+    for way in ["drop", "archive", "complete", "approve"] {
+        let shop = Shop::new();
+        let host = shop.host();
+        let task = shop.task(&host);
+        shop.link_all(&host, &task);
+        let project = text(&host.task(&task)["projectId"]).to_owned();
+        let new = json!({ "name": "Lunch", "goal": "Lunch.", "reachedWhen": "Somebody eats." });
+        let made = host.tap(&format!("/api/projects/{project}/initiatives"), &new);
+        let to = json!({ "initiativeId": made["id"] });
+        host.tap(&format!("/api/tasks/{task}/initiative"), &to);
+        approve(&host, &task);
+        until_state(&host, &task, "waits");
+        if way == "approve" {
+            let text = shop
+                .design()
+                .replace("100% for 24 hours", "100% for 48 hours");
+            let new = json!({ "after": 1, "text": text });
+            host.tap(&format!("/api/tasks/{task}/design"), &new);
+        }
+        let tapped = || {
+            let shown = host.task(&task);
+            let (path, body) = match way {
+                "drop" => (format!("/api/tasks/{task}/drop"), dropping(&shown)),
+                "approve" => (format!("/api/tasks/{task}/approve"), approval(&shown)),
+                "complete" => {
+                    let it = format!("/api/initiatives/{}", text(&made["id"]));
+                    (format!("{it}/complete"), completing(&host.get(&it)))
+                }
+                _ => {
+                    let path = format!("/api/projects/{project}/archive");
+                    let card = host.get(&path);
+                    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
+                        "stops": [], "pullRequests": [], "waitedForBy": [] });
+                    (path, seen)
+                }
+            };
+            host.try_tap(&path, &body).unwrap()
+        };
+        opens_by_hand(&shop);
+        assert_eq!(
+            rollout(&host, &task)["share"],
+            "0%",
+            "{way}: it does not know"
+        );
+        let (status, says) = tapped();
+        assert_eq!(status, 422, "{way}: {says}");
+        assert!(
+            text(&says["message"]).contains("somebody can have it"),
+            "{way}: {says}"
+        );
+        // It says at once why, on the page and in the Inbox, and did not touch the flag.
+        until_state(&host, &task, "asks");
+        assert_eq!(rollout(&host, &task)["share"], "20%");
+        assert_eq!(waits_for_owner(&host).len(), 1, "{way}");
+        assert_eq!(shop.flag(), (true, 20));
+        taps(&host, &rollout(&host, &task), "leave");
+        let (status, says) = tapped();
+        assert_eq!(status, 200, "{way}: {says}");
+        host.stop();
+    }
+}
+
+/// Orchard asked about a flag that somebody else opened, and then its kind must not run any more.
+#[test]
+fn an_open_flag_whose_kind_lost_its_yes_stays_in_the_inbox() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    opens_by_hand(&shop);
+    shop.passes(HOUR, 0.01);
+    until_state(&host, &task, "asks");
+    let kinds = host.get("/api/kinds");
+    let mut kinds = kinds["attached"].as_array().unwrap().iter();
+    let kind = kinds.find(|one| one["id"] == FLAG).unwrap();
+    let to = format!("/api/kinds/{}/take-back", FLAG.replace('/', "%2F"));
+    host.tap(&to, &json!({ "at": kind["yesAt"] }));
+    shop.passes(HOUR, 0.4);
+    until_seen(&host, &task, |one| one.get("share").is_none());
+    let told = waits_for_owner(&host);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("cannot be used any more"), "{told:?}");
+
+    // "Off" is there, and says that only the owner can do it now.
+    let off = taps(&host, &rollout(&host, &task), "off");
+    let now = text(&off["rollouts"][0]["now"]);
+    assert!(now.contains("Turn it off there yourself"), "{now}");
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    assert_eq!(shop.flag(), (true, 20));
+    host.stop();
+}
+
+/// It was off when its project was archived, and somebody opens it after that.
+#[test]
+fn an_open_flag_of_an_archived_project_is_told_and_holds_its_deletion() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    let one = until_state(&host, &task, "waits");
+    let project = text(&host.task(&task)["projectId"]).to_owned();
+    let archives = || {
+        let path = format!("/api/projects/{project}/archive");
+        let card = host.get(&path);
+        let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
+            "stops": [], "pullRequests": [], "waitedForBy": [] });
+        host.tap(&path, &seen)[0].clone()
+    };
+    let delete = |archived: &Value| {
+        let body = json!({ "pause": archived["pause"], "name": archived["name"],
+            "onlyHere": archived["onlyHere"] });
+        let path = format!("/api/projects/{project}/delete");
+        host.try_tap(&path, &body).unwrap()
+    };
+    let archived = archives();
+    assert_eq!(waits_for_owner(&host), [""; 0], "nobody has it");
+    opens_by_hand(&shop);
+    let (status, says) = delete(&archived);
+    assert_eq!(status, 422, "{says}");
+    assert!(
+        text(&says["message"]).contains("Bring the project back"),
+        "{says}"
+    );
+    let end = Instant::now() + Duration::from_secs(60);
+    while waits_for_owner(&host).is_empty() {
+        assert!(Instant::now() < end, "the Inbox says nothing");
+        sleep(Duration::from_millis(50));
+    }
+    let told = waits_for_owner(&host);
+    assert!(told[0].contains("bring that back first"), "{told:?}");
+    let items = host.get("/api/inbox")["items"].clone();
+    assert_eq!(
+        items.as_array().unwrap().len(),
+        1,
+        "and nothing else of it: {items}"
+    );
+
+    let back = json!({ "pause": archived["pause"] });
+    host.tap(&format!("/api/projects/{project}/bring-back"), &back);
+    taps(&host, &one, "off");
+    assert!(!shop.flag().0);
+    assert_eq!(waits_for_owner(&host).len(), 1, "whether it begins again");
+    let archived = archives();
+    assert_eq!(waits_for_owner(&host), [""; 0], "that can wait");
+    let (status, says) = delete(&archived);
+    assert_eq!(status, 200, "{says}");
+    host.stop();
+}

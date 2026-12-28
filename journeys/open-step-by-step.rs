@@ -341,6 +341,25 @@ impl Menu {
         self.keep(&self.flag, &flags(), Seen::Reading(&look)).await
     }
 
+    /// As the Host looks before a tap that would end the right. Says whether that is news.
+    async fn sees_who_has(&self) -> Result<bool> {
+        let look = self.look_at_flag().await?;
+        let look = self.outside.share.map(|_| look);
+        let (id, share) = (self.last_right().await?, by_share());
+        let (with, shows) = (Values::new(), BTreeMap::new());
+        let way = Way {
+            share: &share,
+            with: &with,
+            shows: &shows,
+        };
+        self.desk.store.saw_flag("home", &id, look, Some(way)).await
+    }
+
+    async fn last_right(&self) -> Result<String> {
+        let id = "SELECT id FROM rollouts ORDER BY rowid DESC LIMIT 1";
+        sqlx::query_scalar(id).fetch_one(&self.desk.raw).await
+    }
+
     async fn look_at_place(&self) -> Result<i64> {
         let answer = Contained {
             is: self.runs,
@@ -387,7 +406,7 @@ impl Menu {
 
     async fn decide_after(&self, turn: i64, flag: i64, place: AtPlace) -> Result<FlagMove> {
         let one = self.view().await?;
-        let moved = self.decide_with(turn, flag, place, one.may_be_open()).await;
+        let moved = self.decide_with(turn, flag, place, one.may_be_open).await;
         match moved? {
             FlagMove::LookAtNumbers => self.decide_with(turn, flag, place, true).await,
             moved => Ok(moved),
@@ -783,7 +802,7 @@ async fn a_limit_that_was_crossed_before_the_first_look_turns_it_off() -> Result
         menu.write(&moved);
         menu.ends(&moved, ended).await?;
         let one = menu.view().await?;
-        assert_eq!((one.at.share, one.may_be_open()), (0.0, true));
+        assert_eq!((one.at.share, one.may_be_open), (0.0, true));
         menu.look_at_flag().await?;
         menu.worst = 0.3;
         menu.now += HOUR;
@@ -856,12 +875,12 @@ async fn a_flag_that_somebody_opened_by_hand_is_watched() -> Result<()> {
     menu.outside.share = Some(20.0);
     menu.outside.version += 1;
     let one = menu.view().await?;
-    assert!(!one.may_be_open());
+    assert!(!one.may_be_open);
     let look = menu.look_at_flag().await?;
     let moved = menu.decide_with(one.turn, look, AtPlace::NotYet, false);
     assert_eq!(moved.await?, FlagMove::LookAtNumbers);
     assert_eq!(menu.tick().await?, Next::Asks(Ask::MovedByHand(20.0)));
-    assert!(menu.view().await?.may_be_open());
+    assert!(menu.view().await?.may_be_open);
     menu.worst = 0.3;
     assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::Again(10.0)));
     assert_eq!(menu.wrote, [0.0]);
@@ -1789,7 +1808,7 @@ async fn a_step_that_runs_while_another_design_is_approved_is_not_taken_for_undo
         let store = &menu.desk.store;
         assert!(store.may_still_move("home", id, menu.now).await?);
         menu.approves_other_steps().await?;
-        assert!(menu.view().await?.may_be_open());
+        assert!(menu.view().await?.may_be_open);
         assert_eq!(menu.tick().await?, Next::Stands(Why::Moving));
         assert_eq!(menu.started().await?, 2, "nothing begins beside it");
 
@@ -2192,5 +2211,107 @@ async fn older_data_moves_nothing_until_the_owner_says_so() -> Result<()> {
     menu.look_at_place().await?;
     menu.tick().await?;
     assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+/// Before a right ends, the Host looks once more and keeps who has the flag. That moves nothing.
+#[tokio::test]
+async fn a_look_before_the_end_of_a_right_counts_and_moves_nothing() -> Result<()> {
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.tick().await?;
+    // From here on its first step is due.
+    menu.merge().await?;
+    menu.now += DAY;
+    let before = menu.view().await?;
+    assert!(!before.may_be_open);
+    assert!(!menu.sees_who_has().await?, "nothing is new");
+    menu.by_hand(30.0);
+    assert!(menu.sees_who_has().await?);
+    let one = menu.view().await?;
+    assert_eq!((one.seen, one.may_be_open), (Some(30.0), true));
+    assert_eq!(
+        (one.at, one.stands, one.moves),
+        (before.at, before.stands, before.moves)
+    );
+    assert_ne!(one.shown, before.shown, "an old page shows somebody else");
+    let store = &menu.desk.store;
+    let shown = || Dropping {
+        publication: 1,
+        ..Default::default()
+    };
+    let dropped = store.drop_task(tap(), &menu.task, shown()).await?;
+    assert!(matches!(dropped, Tapped::Refused(Refusal::FlagIsOpen(_))));
+
+    // Nobody can look, so somebody can have it. And once it is seen off, the task ends.
+    menu.outside.share = None;
+    menu.sees_who_has().await?;
+    let one = menu.view().await?;
+    assert_eq!((one.seen, one.may_be_open), (None, true));
+    let store = &menu.desk.store;
+    let dropped = store.drop_task(tap(), &menu.task, shown()).await?;
+    assert!(matches!(dropped, Tapped::Refused(Refusal::FlagIsOpen(_))));
+    menu.by_hand(0.0);
+    menu.sees_who_has().await?;
+    done(
+        menu.desk
+            .store
+            .drop_task(tap(), &menu.task, shown())
+            .await?,
+    );
+    menu.by_hand(30.0);
+    assert!(!menu.sees_who_has().await?, "its right is over");
+    Ok(())
+}
+
+/// Orchard asked about the 30%, and then its kind cannot be used any more.
+#[tokio::test]
+async fn a_flag_that_somebody_opened_stays_open_when_its_kind_is_gone() -> Result<()> {
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.tick().await?;
+    menu.by_hand(30.0);
+    let asks = Next::Asks(Ask::MovedByHand(30.0));
+    assert_eq!(menu.later(HOUR).await?, asks);
+    (menu.is_usable, menu.digest) = (false, "");
+    let held = Next::Stands(Why::Hold(Hold::KindChanged));
+    assert_eq!(menu.later(HOUR).await?, held);
+    assert!(menu.view().await?.may_be_open);
+    // The owner's "off" is not forgotten, although nothing can do it now.
+    done(menu.taps(RolloutTap::Off).await?);
+    let asks = Next::Asks(Ask::CannotTurnOff(None));
+    assert_eq!(menu.later(HOUR).await?, asks);
+    Ok(())
+}
+
+/// It was off when its project was archived, and is open when the project is deleted.
+#[tokio::test]
+async fn a_project_with_an_open_flag_is_not_deleted() -> Result<()> {
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.tick().await?;
+    let (store, project) = (&menu.desk.store, menu.desk.project.clone());
+    let shown = store.archiving("home", &project).await?;
+    let seen = SeenArchiving {
+        newest: shown.newest,
+        stops: &[],
+        open_tasks: shown.open_tasks,
+        pull_requests: &[],
+        waited_for_by: &[],
+    };
+    done(store.archive_project(tap(), &project, seen).await?);
+    for (share, may) in [(30.0, false), (0.0, true)] {
+        menu.by_hand(share);
+        menu.sees_who_has().await?;
+        let store = &menu.desk.store;
+        let one = store.archived_projects("home").await?.remove(0);
+        let deleted = store
+            .delete_project(tap(), &one.id, one.pause, &one.name, one.only_here, &[])
+            .await?;
+        match may {
+            true => done(deleted),
+            false => assert!(matches!(deleted, Tapped::Refused(Refusal::FlagIsOpen(_)))),
+        }
+    }
     Ok(())
 }
