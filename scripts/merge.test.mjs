@@ -168,15 +168,78 @@ test("the quick check has to be green on exactly the last commit", () => {
 test("a review has to be there, by somebody who may write, with nothing open and an answer about what is strict", () => {
   const head = pull(undefined, { isRead: false });
   refuses(/^#1 has no review\./);
-  review(head, { more: { authorAssociation: "NONE" } });
+  for (const authorAssociation of ["NONE", "CONTRIBUTOR"]) review(head, { more: { authorAssociation } });
   refuses(/^#1 has no review\./);
-  review(head, { found: "two things open" });
-  refuses(/^The last review of #1 by Opus does not say "nothing open": two things open$/m);
-  review(head, { by: "Codex" });
-  refuses(/by Opus does not say "nothing open"/, "merge", "1");
   review(head, { strict: "Nothing else" });
   refuses(/^The review of #1 by Opus has no line "Strict: no"/);
   review(head, { found: "Nothing open." });
+  works("merge", "1");
+});
+
+test("whoever found something says themselves that nothing is open, of that commit or a later one, and as strictly", () => {
+  const first = pull(), head = pull({ "a.txt": "more\n" }, { onto: first, isRead: false }), OPEN = /^A review of #1 by Opus does not say "nothing open": two things open\. /;
+  review(head, { kind: "Strict review" });
+  review(head, { kind: "Strict review", found: "two things open" });
+  // Neither somebody else, nor an older commit, nor one of another branch, nor a weaker reading.
+  for (const [commit, how] of [[head, { by: "Codex", kind: "Strict review" }], [first, { kind: "Strict review" }], ["0".repeat(40), { kind: "Strict review" }], [head, {}]]) {
+    review(commit, how);
+    refuses(OPEN);
+  }
+  review(head, { by: "opus", kind: "Strict review" });
+  works("merge", "1");
+  // Of one that somebody pushed away the next reading of the branch says enough.
+  review(pull(undefined, { isRead: false }), { found: "two things open" });
+  const other = pull({ "a.txt": "other\n" }, { isRead: false });
+  review(other, { by: "Codex" });
+  review("0".repeat(40));
+  refuses(OPEN);
+  review(other);
+  works("merge", "1");
+  review(other, { found: "not sure, nothing open?" });
+  edit(one => one.state = "OPEN");
+  refuses(/^A review of #1 by Opus does not say "nothing open": not sure, nothing open\?/);
+});
+
+test("a review that nobody can read stops the merge, because it may say no, and a word printed in bold does not matter", () => {
+  const head = pull(), comments = hub().pulls[0].comments, say = (body, more = {}) => edit(one => one.comments = [...comments, { authorAssociation: "OWNER", createdAt: ago(1), body, ...more }]);
+  for (const body of [`Review at ${head.slice(0, 7)} by Opus: two things open`, `Strict review at ${head} by Opus - two things open`, `## Review\n\nTwo things are open.`, "> **Strict review**: no"]) {
+    say(body);
+    refuses(/^#1 has a review that nobody can read, so it may say no: "/);
+    say(body, { authorAssociation: "NONE" });
+    assert.match(works("merge", "1"), /is merged/);
+    edit(one => one.state = "OPEN");
+  }
+  say(`## **Review** at \`${head}\` by Opus: two things open`);
+  refuses(/two things open/);
+  say("The review was good.\nReview at noon");
+  works("merge", "1");
+});
+
+test("what somebody says with GitHub's own reviews counts as well", () => {
+  const head = pull(undefined, { isRead: false }), text = found => `Review at ${head} by Opus: ${found}\nStrict: no`;
+  const say = (state, body = "", minutes = 1, login = "somebody") => edit(one => one.reviews.push({ authorAssociation: "MEMBER", author: { login }, state, body, submittedAt: ago(minutes) }));
+  say("DISMISSED", text("nothing open"), 60);
+  refuses(/^#1 has no review\./);
+  say("COMMENTED", text("two things open"), 55);
+  refuses(/two things open/);
+  // The later one counts, although GitHub lists the comments apart.
+  review(head, { more: { createdAt: ago(50) } });
+  works("merge", "1");
+  edit(one => one.state = "OPEN");
+  say("CHANGES_REQUESTED", "", 30);
+  say("COMMENTED", "", 20);
+  say("APPROVED", "", 10, "another");
+  refuses(/^somebody asked for changes of #1 at GitHub\./);
+  say("APPROVED", "", 5);
+  works("merge", "1");
+});
+
+test("a pull request that has another open one in it does not take that along", () => {
+  const below = pull(undefined, { isRead: false }), other = { ...hub().pulls[0], number: 2, headRefOid: below };
+  pull({ "b.txt": "b\n" }, { onto: below });
+  change(now => now.pulls.push(other));
+  refuses(/^#1 has all of #2 in it, /);
+  change(now => now.pulls[1].headRefOid = git("rev-parse", "origin/next"));
   works("merge", "1");
 });
 
@@ -223,6 +286,20 @@ test("a strict change needs a check with every guard of its area, and a strict r
   assert.match(works("merge", "1"), /Review by Opus at \w{7}, strict for data\./);
 });
 
+test("a change of only the scripts that decide needs a strict review, and no guard but their own tests", () => {
+  const head = pull({ "scripts/check.mjs": "void 0;\n" });
+  refuses(/^#1 has no strict review, which a change of rights needs\./);
+  review(head, { kind: "Strict review" });
+  works("merge", "1");
+});
+
+test("only what the branch itself changed makes it strict", () => {
+  const head = pull();
+  next(DATA);
+  assert.equal(git("diff", "--name-only", "origin/next", head).includes("schema.sql"), true);
+  works("merge", "1");
+});
+
 test("a word in the text or in any review makes a change strict, and none makes it less", () => {
   const head = pull(undefined, { body: "Why\r\n\r\nStrict: rights\r\n" });
   refuses(/did not run all that guards rights\./);
@@ -246,6 +323,8 @@ test("a change of what starts an agent also needs the Mac's part on the same com
   refuses(/no Mac ran its part/);
   says(head, "failure", "Failed: Rust: the Mac's part", { context: "Mac" });
   refuses(/the Mac's part did not pass at \w{7}: Failed: Rust/);
+  says(head, "success", "Passed the whole: 5 tests", { context: "Mac" });
+  refuses(/the Mac's part did not pass at/);
   says(head, "success", "Passed the Mac's part: 5 tests, 1 skipped, in 22 min", { context: "Mac" });
   says(head, "pending", "The Mac's part runs", { context: "Mac" });
   works("merge", "1");
@@ -323,7 +402,7 @@ test("the Mac's part runs on exactly the last commit, and only a whole pass is o
   assert.match(readFileSync(join(root, "asked"), "utf8"), new RegExp(`^${folder}/target exec -- node scripts/check\\.mjs --mac --verbose$`, "m"));
   assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: folder, encoding: "utf8" }).trim(), head);
   for (const [text, more, says_] of [[MACS("FAIL"), "exit 1", "failure Failed: Rust: the Mac's part"], [MACS("not run"), "", "failure Failed: Rust: the Mac's part"], [MACS(), "exit 3", "failure Failed: it ended with 3, and no step says why"], ["", "", "failure Failed: it ended with 0, and no step says why"],
-    [MACS().replace("What ran: the Mac's part", "What ran: the quick check"), "", "failure Failed: it ended with 0, and no step says why"], [MACS(), "echo x > new.txt", "error No result: somebody changed files in ~/.cache/orchard/mac"]]) {
+    [MACS().replace("What ran: the Mac's part", "What ran: the quick check"), "", "failure Failed: it ended with 0, and no step says why"], [MACS().replace("5 passed", "0 passed"), "", "failure Failed: it ended with 0, and no step says why"], [MACS().replace("0 failed", "1 failed"), "", "failure Failed: it ended with 0, and no step says why"], [MACS(), "echo x > new.txt", "error No result: somebody changed files in ~/.cache/orchard/mac"]]) {
     macSays(text, more);
     assert.equal(run("mac", "1").code, 1);
     assert.equal(ofMac(head)[0], says_);

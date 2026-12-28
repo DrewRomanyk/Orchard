@@ -138,15 +138,18 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
    Strict: no
    ```
 
+   Any other end than "nothing open" stops the merge until the same reader says "nothing open" of that commit or a later one. So does a comment that begins with "Review" or "Strict review" and is not written like this. Answer one with other first words.
+
 3. **The keeper of `next`** merges it. GitHub then checks the whole of `next`.
 
 | It is | Then it also needs |
 |---|---|
-| strict, by its files or because somebody said so | `Strict review at …` in the first line and `Strict: data, rights, start` in the second, with those that it alters. Its quick check runs every test that guards these, without a limit of time. |
+| strict, by its files or because somebody said so | `Strict review at …` in the first line and `Strict: data, rights, start` in the second, with those that it alters. Its quick check runs every test that guards these, without a limit of time. Of the scripts that decide what merges their own tests run anyway. |
 | strict for `start` | The Mac's part of the same commit |
 | a repair, after `next` was red for more than an hour | `--repairs "<how>"`, and the commit where the fault began. Nothing else merges then. |
 
 - [`strict.mjs`](../../scripts/strict.mjs) says which files make a change strict. Who sees that one is and the files do not say so puts the line `Strict: rights` into the text of the pull request, then takes the label `check` off and puts it on again.
+- A pull request that has all of another open one in it waits for that one.
 - A new file in `crates/` counts as all three until it has a place in that table.
 - **If your change made `next` red,** you repair it. If that takes long, take the change out of `next` first and bring it again later, with a new review and quick check.
 - **A failed quick check stops the merge,** whoever made the fault. Nothing passes yet because `next` has it too, and a failed test of the areas above never will.

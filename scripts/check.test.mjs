@@ -722,12 +722,18 @@ test("a strict change has every guard of its area, without a limit of time but f
   const said = compared("linux", ["crates/store/src/home.rs"], "--quick", "HEAD", "--browser", "--strict", "start");
   assert.match(said.said, /all that guards start runs, .*: start because of what somebody said\.$/m);
   for (const name of ["build-on-others", "one-tap", "plugin-runs"]) assert(said.steps[rust].includes(` --only journeys/${name}.rs `), name);
-  assert.match(comparedBy("\nvoid 0;\n", "linux", ["scripts/merge.mjs"], "--quick", "HEAD", "--browser").said, /^This change is strict, so all that guards rights runs: /m, "its own tests always run");
+  assert.match(comparedBy("\nvoid 0;\n", "linux", ["scripts/merge.mjs"], "--quick", "HEAD", "--browser").said, /^This change is strict, so of the scripts that decide what merges their own tests run: rights because of scripts\/merge\.mjs\.$/m);
+  const both = comparedBy("\nvoid 0;\n", "linux", ["scripts/merge.mjs"], "--quick", "HEAD", "--browser", "--strict", "data");
+  assert.match(both.said, /, so all that guards data runs, however long it takes, and of the scripts that decide what merges their own tests run: /);
+  assert.match(data.steps[rust], / --only crates\/store\/src\/lib\.rs copy::\* /, "the tests inside of its files");
+  assert.match(said.steps[rust], / --only crates\/runner\/src\/lib\.rs way_out::proxy::\* /);
   assert.match(compared("linux", ["README.md"], "--changed", "HEAD", "--strict", "data").stderr, /^Usage: /);
 
   const first = head(), times = { "quick.json": { pages: {}, steps: {} }, "rust-tests.json": { "answer-once one_more": 9000, "seven-steps x": 9000 } };
   appendFileSync(join(root, "crates/store/src/schema.sql"), "CREATE TABLE x (y);\n");
   appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
+  // Strict for rights too, but no guard of those runs because of it.
+  appendFileSync(join(root, "scripts/merge.mjs"), "void 0;\n");
   try {
     const { status, said, began } = runWith({ times }, [], "--quick", first), line = name => began.find(one => one.includes(name));
     assert.equal(status, 0, said);
@@ -737,6 +743,9 @@ test("a strict change has every guard of its area, without a limit of time but f
     assert.match(said, /^All that guards data ran\.$/m);
     const failed = runWith({ times }, [["Rust-the-nearest", 1]], "--quick", first);
     assert.equal(failed.status, 1);
+    // The scripts have no guards, so nobody says that those ran.
+    git("checkout", "--quiet", "crates", "journeys");
+    assert.doesNotMatch(runWith({ times }, [], "--quick", first).said, /All that guards/);
   } finally {
     git("checkout", "--quiet", ".");
   }

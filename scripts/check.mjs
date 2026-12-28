@@ -33,7 +33,7 @@ import { EVERY_TIME, GUARDS_OF_PAGE, guardsOf, SLOW, testsOfHost } from "./quick
 import { byHow, changedPageTests, changedRustTests, eachChanged, repeatsOfJoining, testsOfPages, worth } from "./repeat.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
-import { AREAS, changesOf, guardsOfAreas, hostTestsOfAreas, saidStrict, whyStrict } from "./strict.mjs";
+import { AREAS, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 import { failedTests, ofFailed, saidBy } from "./what-ran.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
@@ -80,10 +80,9 @@ const withMac = flags.mac || isMac && flags.changed && need.mac.length > 0;
 if (withMac) Object.assign(need, MACS_PART);
 const macWants = isBranch && need.mac.length > 0 && `Because of ${need.mac.slice(0, 5).join(", ")}${need.mac.length > 5 ? ` and ${need.mac.length - 5} more` : ""}`;
 /** The areas of strict.mjs that this quick check runs all of: by the files, and by what somebody said. */
-const why = flags.quick ? whyStrict(changesOf(cwd, since)) : {}, asked = saidStrict(`Strict: ${flags.strict ?? "no"}`);
-const strict = flags.quick ? AREAS.filter(one => why[one].length > 0 || asked.includes(one)) : [];
-/** Those of them whose tests can notice something. Of the scripts that decide what merges the own tests run anyway. */
-const guarded = strict.filter(one => asked.includes(one) || why[one].some(file => !/^scripts\/|^\.github\//.test(file))), hasNoLimit = guarded.length > 0;
+const why = whyStrict(flags.quick ? changesOf(cwd, since) : []), asked = saidStrict(`Strict: ${flags.strict ?? "no"}`);
+const strict = AREAS.filter(one => why[one].length > 0 || asked.includes(one));
+const guarded = toGuard(why, asked), hasNoLimit = guarded.length > 0;
 const long = !flags.quick && (withMac || need.killed || need.rust.length === packages.length);
 if (isBranch) {
   const { unknown } = need;
@@ -94,7 +93,7 @@ if (isBranch) {
     console.log(`${why}. It is no short job, so it belongs behind the lock for heavy ones, see AGENTS.md.`);
   }
   console.log(compared);
-  if (strict.length > 0) console.log(`This change is strict, so all that guards ${strict.join(", ")} runs${hasNoLimit ? ", however long it takes" : ""}: ${strict.map(one => `${one} because of ${why[one].slice(0, 3).join(", ") || "what somebody said"}${why[one].length > 3 ? ` and ${why[one].length - 3} more` : ""}`).join("; ")}.`);
+  if (strict.length > 0) console.log(`This change is strict, so ${[hasNoLimit && `all that guards ${guarded.join(", ")} runs, however long it takes`, strict.length > guarded.length && `of the scripts that decide what merges their own tests run`].filter(Boolean).join(", and ")}: ${strict.map(one => `${one} because of ${why[one].slice(0, 3).join(", ") || "what somebody said"}${why[one].length > 3 ? ` and ${why[one].length - 3} more` : ""}`).join("; ")}.`);
   if (macWants) console.log(withMac ? `${macWants}, this also runs the Mac's part.` : `${macWants}, this change also needs the Mac's part, which only a Mac can run: ${ON_A_MAC}`);
 }
 
@@ -225,6 +224,7 @@ if (flags.quick) {
   // A program can have several of these ranks, and each of its tests counts by the first.
   const wants = [...changedOfRust().map(({ what }) => ({ what, rank: CHANGED })),
     ...[...near.flatMap(one => one.only ?? []), ...allPrograms.filter(one => need.page && reachesProgram({ rust: [], tests: [], page: true }, one)).map(one => one.source)].map(what => ({ what, rank: NEAREST })),
+    ...nearest(cwd, packages, insideOf(cwd, guarded)).steps.flatMap(one => one.only ?? []).map(what => ({ what, rank: GUARD })),
     ...sourcesOf(EVERY_TIME.filter(name => guards.includes(name))).map(what => ({ what, rank: ALWAYS })),
     ...sourcesOf(shortestFirst(guards.filter(name => !EVERY_TIME.includes(name)))).map(what => ({ what, rank: GUARD }))].filter((one, at, all) => all.findIndex(({ what }) => what === one.what) === at);
   const some = wants.map(one => one.what);
@@ -572,7 +572,7 @@ function sayLate() {
     ...again.filter(one => one.step.repeats !== 3 && !isWhole(one)).map(({ test, file, name }) => test ? `${test.file.slice("web/".length)}:${test.line}` : `${file} ${name}`),
   ]), all = new Set([...placesOf(brought), ...missed]);
   if (all.size > 0) console.log(`\nRepeated: ${all.size - missed.size} of ${all.size} new and changed tests${missed.size > 0 ? `. Not repeated: ${some([...missed])}` : ""}`);
-  if (strict.length > 0 && (!hasNoLimit || once.length === 0)) console.log(`\nAll that guards ${strict.join(", ")} ran.`);
+  if (hasNoLimit) console.log(`\nAll that guards ${guarded.join(", ")} ran.`);
 }
 
 /** On the processors of its side, if the lane gave each its own. */

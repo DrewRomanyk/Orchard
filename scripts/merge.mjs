@@ -13,7 +13,8 @@
 //   Strict: no
 //
 // Of a strict change, see strict.mjs, the first one begins with "Strict review", and the second can add areas and take none away. A review
-// still counts if after its commit only next was merged in, without a conflict.
+// still counts if after its commit only next was merged in, without a conflict. Any other last words than "nothing open" stop the merge,
+// until the same reader says "nothing open" of that commit or a later one.
 //
 // It judges by the scripts of next, so run it in a copy that stands there. docs/decisions/005-join.md has the reasons.
 import { execFileSync, spawn } from "node:child_process";
@@ -22,7 +23,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
-import { areasOf, changesOf, saidStrict } from "./strict.mjs";
+import { AREAS, changesOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 import { coveredBy, HIDDEN, last, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, whyFailed } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard");
@@ -70,7 +71,8 @@ function isBefore(one, other) {
     git("merge-base", "--is-ancestor", one, other);
     return true;
   } catch (error) {
-    if (error.status !== 1) throw error;
+    // 128: nobody here has such a commit, so it is in no branch that was fetched.
+    if (error.status !== 1 && error.status !== 128) throw error;
     return false;
   }
 }
@@ -91,15 +93,19 @@ function redNext() {
 }
 const sayRed = red => `next is red for ${red.minutes} minutes, since ${short(red.at)}: ${red.says}`;
 
-const FIRST = /^[ *_`]*(Strict r|R)eview at ([0-9a-f]{40}) by ([^:]+): *(.+?)[ *_`.]*$/i;
-/** The reviews among what was said at a pull request, the oldest first. Who may not write to the repository is nobody who can say yes. */
-function reviewsIn({ comments, reviews }) {
-  const said = [...comments, ...reviews].filter(one => ["OWNER", "MEMBER", "COLLABORATOR"].includes(one.authorAssociation));
-  return said.toSorted((a, b) => Date.parse(a.createdAt ?? a.submittedAt) - Date.parse(b.createdAt ?? b.submittedAt)).flatMap(({ body }) => {
-    const [line, ...others] = body.replaceAll("\r", "").trim().split("\n"), [, kind, commit, by, found] = FIRST.exec(line) ?? [];
-    return commit ? [{ isStrict: kind.length > 1, commit, by: by.trim(), isGood: found.toLowerCase() === "nothing open", found, body: others.join("\n") }] : [];
-  });
-}
+const FIRST = /^(strict )?review at ([0-9a-f]{40}) by ([^:]+): *(.+?)[ .]*$/i;
+/** All that was said at a pull request by those who may write to the repository, the oldest first. Nobody else can say yes. */
+const saidAt = ({ comments, reviews }) => [...comments, ...reviews].filter(one => ["OWNER", "MEMBER", "COLLABORATOR"].includes(one.authorAssociation))
+  .map(one => ({ ...one, at: Date.parse(one.createdAt ?? one.submittedAt), body: one.body.replaceAll("\r", "").trim() })).toSorted((a, b) => a.at - b.at);
+/** The reviews among them. One that begins like a review and that nobody can read has no `commit`. What somebody dismissed at GitHub is none. */
+const reviewsIn = pull => saidAt(pull).filter(one => one.state !== "DISMISSED").flatMap(({ body }) => {
+  const [first, ...others] = body.split("\n"), line = first.replace(/^[\s>#*_`-]+|[*_`]+/g, "").trim(), [, kind, commit, by, found] = FIRST.exec(line) ?? [];
+  if (!commit) return /^(strict )?review\b/i.test(line) ? [{ line }] : [];
+  return [{ isStrict: Boolean(kind), commit: commit.toLowerCase(), by: by.trim(), isGood: found.toLowerCase() === "nothing open", found, body: others.join("\n") }];
+});
+/** Those with something open that nobody took back: only the same reader does, of the same commit or a later one, and as strictly. */
+const openIn = (reviews, head) => reviews.filter((bad, at) => !bad.isGood && !reviews.slice(at + 1).some(one => one.isGood && one.by.toLowerCase() === bad.by.toLowerCase() && (one.isStrict || !bad.isStrict)
+  && (isBefore(bad.commit, one.commit) || isBefore(one.commit, head) && !isBefore(bad.commit, head))));
 
 /** Whether nothing came after this commit but `next`, merged as Git does it by itself. */
 function isOnlyMerged(commit, head) {
@@ -112,10 +118,10 @@ function isOnlyMerged(commit, head) {
 }
 
 const FIELDS = "number,title,state,isDraft,baseRefName,headRefName,headRefOid,body,comments,reviews";
-/** The areas that make a pull request strict: by its files, its text or what somebody said who read it. */
-function areasOfPull(pull) {
-  const files = areasOf(changesOf(root, git("merge-base", "origin/next", pull.headRefOid), pull.headRefOid));
-  return saidStrict(`Strict: ${files.join(", ") || "no"}`, pull.body, ...reviewsIn(pull).map(one => one.body));
+/** The areas that make a pull request strict, by its files, its text or what somebody said there, and those of them whose guards have to run. */
+function strictnessOf(pull) {
+  const why = whyStrict(changesOf(root, git("merge-base", "origin/next", pull.headRefOid), pull.headRefOid)), asked = saidStrict(pull.body, ...saidAt(pull).map(one => one.body));
+  return { areas: AREAS.filter(one => why[one].length > 0 || asked.includes(one)), guarded: toGuard(why, asked) };
 }
 const and = some => some.length < 2 ? some.join("") : `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`;
 
@@ -127,17 +133,22 @@ function merge(number, flag, how) {
   if (headOf(headRefName) !== head) refuse(`${headRefName} has moved on from ${short(head)}. If somebody just pushed, try again in a minute.`);
   fetch(head);
   if (git("diff", "--name-only", "origin/next", "--", "scripts")) refuse("The scripts of this copy are not those of next. Run this in a copy that stands at origin/next.");
+  const others = JSON.parse(gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefOid")).filter(one => one.number !== Number(number) && isBefore(one.headRefOid, head) && !isBefore(one.headRefOid, "origin/next"));
+  if (others.length > 0) refuse(`#${number} has all of ${and(others.map(one => `#${one.number}`))} in it, which would merge with it unasked. That has to merge first, or be closed.`);
   const { files } = joined("origin/next", head);
   if (files) refuse(`#${number} conflicts with next in ${files.join(", ")}. Only then its branch has to take in next.`);
 
   const statuses = statusesOf(head), check = lastLinux(statuses);
   if (!check) refuse(`Nobody has checked #${number} at ${short(head)}. This asks for it: gh pr edit ${number} --add-label check`);
   if (check.state !== "success" || !check.description.startsWith(`Passed ${QUICK}`) && !check.description.startsWith(PASSED_THE_WHOLE)) refuse(`The quick check of #${number} at ${short(head)} is not green: ${check.description}`);
-  const areas = areasOfPull(pull), missing = areas.filter(one => !coveredBy(check).includes(one));
-  if (missing.length > 0) refuse(`#${number} is strict, and its check did not run all that guards ${and(missing)}. Put the line "Strict: ${areas.join(", ")}" into its text, then take the label "check" off and put it on again.`);
-  const reviews = reviewsIn(pull), open = [...new Map(reviews.map(one => [one.by, one])).values()].find(one => !one.isGood);
-  if (open) refuse(`The last review of #${number} by ${open.by} does not say "nothing open": ${open.found}`);
-  const wanted = areas.length > 0 ? "strict review" : "review", its = reviews.filter(one => one.isStrict || areas.length === 0);
+  const { areas, guarded } = strictnessOf(pull), missing = guarded.filter(one => !coveredBy(check).includes(one));
+  if (missing.length > 0) refuse(`#${number} is strict, and its check did not run all that guards ${and(missing)}. Put the line "Strict: ${guarded.join(", ")}" into its text, then take the label "check" off and put it on again.`);
+  const reviews = reviewsIn(pull), unread = reviews.find(one => !one.commit), known = reviews.filter(one => one.commit), [open] = openIn(known, head);
+  if (unread) refuse(`#${number} has a review that nobody can read, so it may say no: "${unread.line.slice(0, 100)}". Whoever wrote it writes it as the top of merge.mjs says, or deletes it.`);
+  const no = [...new Map(pull.reviews.filter(one => ["APPROVED", "CHANGES_REQUESTED"].includes(one.state)).toSorted((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt)).map(one => [one.author?.login, one])).values()].find(one => one.state === "CHANGES_REQUESTED");
+  if (no) refuse(`${no.author?.login} asked for changes of #${number} at GitHub. Only they take that back, or somebody dismisses it there.`);
+  if (open) refuse(`A review of #${number} by ${open.by} does not say "nothing open": ${open.found}. The same reader has to say that of ${short(open.commit)} or a later commit.`);
+  const wanted = areas.length > 0 ? "strict review" : "review", its = known.filter(one => one.isGood && (one.isStrict || areas.length === 0));
   if (its.length === 0) refuse(`#${number} has no ${wanted}${areas.length > 0 ? `, which a change of ${and(areas)} needs` : ""}. The top of merge.mjs says how one is written.`);
   const review = its.findLast(one => isBefore(one.commit, head) && isOnlyMerged(one.commit, head));
   if (!review) refuse(`The last ${wanted} of #${number} read ${short(its.at(-1).commit)}, and more than next came after that. Somebody has to read ${short(head)}.`);
@@ -167,7 +178,7 @@ function status() {
   console.log(red ? sayRed(red) : "next is not red.");
   console.log(good ? `The newest commit of next that passed everything, also the Mac's part: ${good}` : "None of the last 50 commits of next has passed everything, with the Mac's part.");
   for (const pull of pulls) {
-    const { files } = joined("origin/next", pull.headRefOid), areas = areasOfPull(pull);
+    const { files } = joined("origin/next", pull.headRefOid), { areas } = strictnessOf(pull);
     console.log(`\n#${pull.number} ${pull.title}${pull.isDraft ? " (draft)" : ""}\n  ${short(pull.headRefOid)}: ${lastLinux(statusesOf(pull.headRefOid))?.description ?? "not checked"}`
       + `${areas.length > 0 ? `\n  strict: ${areas.join(", ")}` : ""}${files ? `\n  conflicts with next in ${files.join(", ")}` : ""}`);
   }
