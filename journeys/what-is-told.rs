@@ -1666,6 +1666,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
     let one = match field {
         "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
         "waiting" | "message" => json!("m99"),
+        "retryOf" => json!("x99"),
         "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
@@ -1688,6 +1689,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             json!({ "accountId": STAND_IN, "plan": 99, "newest": 99, "startsFrom": "b99" })
         }
         "instead" => json!({ "id": "s99", "tries": 1 }),
+        "more" => {
+            json!([{ "questionId": "q99", "version": 1, "publication": 1, "note": "Wait." }])
+        }
         // Leaving it out says that nothing starts with the usual agent.
         "usual" => return vec![json!({ "agent": { "accountId": "a99" } })],
         // Only the last result of a task can be sent with its yes, see `accept_and_send_another`.
@@ -4016,6 +4020,46 @@ finish
     assert_eq!(passed["leadNote"], "Both fit.");
     assert!(passed.get("ownerBecause").is_none(), "{passed:#}");
     assert!(passed.get("original").is_none(), "{passed:#}");
+}
+
+/// The owner can take a question and give it back to the same Lead, so two messages are about it.
+#[test]
+fn a_question_that_came_back_is_one_question_for_the_lead() {
+    let place = Place::new();
+    let two = r#"call request_help {"kind": "clarification", "goal": "g", "situation": "s", "ask": "Which clock?", "blocking": true, "safeDefault": "Wait.", "moreQuestions": [{"kind": "clarification", "goal": "g", "situation": "s", "ask": "Which bell?", "blocking": true, "safeDefault": "Wait."}]}"#;
+    place.script("implement", &format!("{two}\nfinish\n"));
+    place.script("lead", "hang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, BUILD);
+    let asks = orchard.until_status(&task, BUILD, "asks");
+    let began = Instant::now();
+    while orchard.get("/api/projects")[0]["lead"]["run"].is_null() {
+        assert!(began.elapsed().as_secs() < 20, "no Lead");
+        sleep(Duration::from_millis(40));
+    }
+    let lead = (place.rows("SELECT id FROM phases WHERE task IS NULL")).remove(0);
+    let lead = json!({ "id": lead, "run": { "generation": 1 } });
+    let read = || {
+        let told = call(&place, &lead, "take_messages", &json!({})).unwrap();
+        let questions = told["questions"].as_array().unwrap().iter();
+        let asked: Vec<_> = questions.map(|one| text(&one["ask"]).to_owned()).collect();
+        asked
+    };
+    assert_eq!(read(), ["Which clock?", "Which bell?"]);
+
+    let path = format!("/api/requests/{}", text(&asks["requests"][0]["id"]));
+    let version = asks["requests"][0]["version"].as_i64().unwrap();
+    orchard.tap(&format!("{path}/take"), &json!({ "version": version }));
+    assert_eq!(read(), ["Which bell?"]);
+    let back = json!({
+        "version": version + 1, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 1, "working": true,
+        "waiting": [],
+    });
+    orchard.tap(&format!("{path}/ask-lead"), &back);
+    assert_eq!(read(), ["Which clock?", "Which bell?"]);
 }
 
 /// The Lead may make a question easier to read. Whoever answers can still answer the worker.

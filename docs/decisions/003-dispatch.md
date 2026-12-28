@@ -128,6 +128,7 @@ The rule is in [`core`](../../crates/core/src/tries.rs), with a [journey](../../
 
 - **The answer is kept in any case.** If something is in the way, the page says what, and the phase goes on when that is gone.
 - **It counts only for what was on screen,** like an approval beforehand, and only for the run that asked. An answer to an older question is a message for whoever comes next.
+- **Of several questions that a run asked at once, the tap that answers the last open one is that right.** An earlier tap only records its answers, and the page says so. The Host refuses one that would let the phase go on while a question is open. If the Lead gives the last answer, nothing starts, and the owner taps Continue.
 - **It ends** like an approval beforehand, and also when another worker takes the phase or the owner reopens earlier work.
 - **It is for whom the asking run worked.** Where that has a mark now, such as a person, the settings of an account that is paid by use or a confirmed account of a plugin, and Orchard did not note it for that run, the owner taps Continue. That is so for every run from before data number 52, also after going back and updating again.
 - **It needs the merge that the phase waited for,** unless the page said that this one is missing. Then the answer was the owner's yes to that, and to no other one.

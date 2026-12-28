@@ -81,7 +81,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/branch` | `resultId` `branch` | |
 | `POST /api/phases/:id/checks` | `commit` `checks` | |
 | `POST /api/phases/:id/checks/stop` | `commit` `name` `attempt` | |
-| `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` `continues` | `wording` `responseId` `note` |
+| `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` `continues` `more` | `wording` `responseId` `note` |
 | `POST /api/requests/:id/take` | `version` | |
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `pause`, which is compared only if the Lead was not at work |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
@@ -105,7 +105,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/artifacts/:id/seen` | | `newest`, which only ever goes up |
 | `POST /api/artifacts/:id/look` | | |
 | `POST /api/artifacts/:id/place` | `place` `byItself` | |
-| `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` | `action` `input` |
+| `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` `retryOf` | `action` `input` |
 | `POST /api/actions/:id/decline` | | |
 | `POST /api/actions/:id/settle` | | `happened` |
 | `POST /api/links/:id` | `number` `byItself` | `role` `wants` `phaseId` |
@@ -225,10 +225,13 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 **A branch gets the tests that are likeliest to fail, and the joint change gets all of them before it merges.** Drew asked for this on 2026-12-27. Until then a branch ran everything that its change could reach, which took 10 to 41 minutes that day, and the joint check ran it all again.
 
 - **A branch always gets the tests that guard what it touches,** however unlikely they are to fail. What nobody knows gets every guard. Six programs of guards take five to eight minutes of work each and wait for the joint check. The quick check says so.
+- **It ends after some ten minutes,** also with a change that touches much. On 2026-12-28 five of eight took 17 to 39, one of them 28 for repeats alone. So what the change itself touched comes first, and the rest only as far as the time goes, by what each test took on that computer. The train still runs all of it.
+- **It never says "passed" of something that did not run.** It names what found no time, with counts, and how many new tests it repeated. If a test that the change itself touched did not even run once, it is red, because then it said too little about the change.
+- **Of the last ten faults** that a check found by that day, this one would surely find seven where they came from, and two more if Cargo builds quickly. One, in `run-in-a-room`, only the joint check finds.
 - **A pass is no permission,** and its status says that. `join.mjs merge` asks for the whole, as before.
 - **The price:** a failure of a test far from the change is found only after the joining, where it holds up the others too. The report then says whether it is real, and which test it was.
 
-**New and altered tests repeat, and no longer the whole file they stand in.** A joint check on 2026-12-27 ran 339 page tests ten times for that, in 21 of its 36 minutes. Joining had altered 26. The branch repeats what it brings. But none of the pull requests joined that day had a good check of its own, so nobody had repeated their tests, and no report said so. A joint check now makes up for that as far as 40 tests go, which is some five minutes, and names the rest. It could repeat all of them, but for that joint change this would have been more than a thousand tests, ten times each.
+**New and altered tests repeat, and no longer the whole file they stand in.** A joint check on 2026-12-27 ran 339 page tests ten times for that, in 21 of its 36 minutes. Joining had altered 26. The branch repeats what it brings. But none of the pull requests joined that day had a good check of its own, so nobody had repeated their tests, and no report said so. A joint check now makes up for that as far as 40 tests go, which is some five minutes, and names the rest. New tests come first and those that only use something changed last, because the first are likeliest to fail now and then. It could repeat all of them, but for that joint change this would have been more than a thousand tests, ten times each.
 
 **Nothing else merges while `next` is really red,** because then nobody can tell whose failure it is. A joint change that contains the red commit and passed the whole gets through if whoever merges says how it repairs that. A pass alone is not enough: a fault that shows only now and then can pass too.
 
@@ -252,7 +255,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **[`before-job.sh`](../../scripts/github/before-job.sh) looks before any code of the repository is fetched or run.** It refuses a public repository, a fork, another repository, another event and a full disk, and also when it cannot tell. If the repository is public, the runner stops for good. Of a workflow that names actions from elsewhere, GitHub's runner has downloaded those by then, and started none. A copy of it stands beside the runner, so no branch changes it by itself.
 - **A refusal ends the process that would run the steps,** because GitHub runs a step with `if: always()` even after the look failed.
 - **[The workflow](../../.github/workflows/check.yml) reads the contents and the issues, and writes statuses and checks,** and nothing else. It has no secret and no action from elsewhere. The name of a branch is only ever one argument of a program. The lane takes the job's token out of the environment of the check.
-- **The status `Linux` at the commit is what counts:** success, failure, or error for no result. GitHub counts a job that was skipped as good, so none is skipped, and a draft that nobody checked gets a status that stays open. A job that was refused, cancelled in the line or cut with the runner cannot write one. Then the job is failed or cancelled, and the status stays open or as an earlier check of the same commit left it.
+- **The status `Linux` at the commit is what counts:** success, failure, or error for no result. GitHub counts a job that was skipped as good, so none is skipped, and a draft that nobody checked gets a status that stays open. Its job ends green even so, because a job can neither end as neutral nor cancel itself without the right to do that to every run. Somebody took that mark for a pass on 2026-12-28. So `join.mjs make` joins only heads whose status names a check that ran, good or not. No status is required at GitHub, whose plan here has no such rule. A job that was refused, cancelled in the line or cut with the runner cannot write one. Then the job is failed or cancelled, and the status stays open or as an earlier check of the same commit left it.
 - **It checks the commit that was pushed,** compared with where that left `next`, and not GitHub's own merge of both.
 - **For a joint pull request it runs `join.mjs check`,** so a merge asks for exactly what it asked for before. Its details are the text of a check, because a job may write a comment only if it may also push.
 - **A second runner is in a virtual machine of its own** on the owner's server (2026-12-27), with a user who is no administrator and no sign-in to anything. [`runner.sh`](../../scripts/github/runner.sh) says how to give it a token. Both have the same label, so whichever is free takes the next check, and one can be stopped while the other goes on. GitHub gives a runner one job at a time, and each computer has its own lane, so there is never more than one check on one. Pushes of the same branch still stop each other, on whatever computer they are.

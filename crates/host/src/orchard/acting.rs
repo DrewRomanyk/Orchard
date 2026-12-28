@@ -38,6 +38,14 @@ pub(super) fn account_of(there: &store::ArtifactView) -> Option<String> {
     data["account"].as_str().map(str::to_owned)
 }
 
+pub(super) fn posting_name(there: &store::ArtifactView) -> Option<String> {
+    let data: serde_json::Value = serde_json::from_str(&there.data).ok()?;
+    match data.get("postingName") {
+        Some(name) => name.as_str().map(str::to_owned),
+        None => there.acts_as.clone(),
+    }
+}
+
 enum Finished {
     /// Nothing was decided, so the next look may begin it again.
     Undecided,
@@ -111,6 +119,7 @@ impl Orchard {
             shown: &new.shown,
             proposal: new.proposal.as_deref(),
             again_of: new.again_of.as_deref(),
+            retry_of: new.retry_of.as_deref(),
         };
         if let Some(before) = self.store.acted_before(tap, sent_yes).await?
             && let Did::Before(id) | Did::Now(id) = did(before)?
@@ -147,6 +156,19 @@ impl Orchard {
             there = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
             action = as_shown(&there)?;
         }
+        let draft = match new.again_of.as_deref().or(new.retry_of.as_deref()) {
+            Some(previous) => {
+                self.store
+                    .retry_of_draft(SPACE, artifact, &new.action, previous)
+                    .await?
+            }
+            None => false,
+        };
+        if new.proposal.is_some() || draft {
+            action
+                .check_credit(&given, posting_name(&there).as_deref())
+                .map_err(|why| Refusal::new(Problem::Invalid, why))?;
+        }
         let words = words(&action, &input, there.acts_as.clone());
         let operation = operation();
         let of_kind = known.of_kind(&there);
@@ -166,6 +188,7 @@ impl Orchard {
                 operation: &operation,
                 proposal: new.proposal.as_deref(),
                 again_of: new.again_of.as_deref(),
+                retry_of: new.retry_of.as_deref(),
             },
             now(),
         );

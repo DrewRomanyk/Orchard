@@ -1,7 +1,8 @@
 // Joins finished pull requests into one commit. Linux tests all of it once, and a Mac what can differ there:
 //
 //   node scripts/join.mjs status                     what is open, what stands on what, what conflicts
-//   node scripts/join.mjs make <name> <number…>      joins them in this order, as the branch train/<name>
+//   node scripts/join.mjs make <name> <number…>      joins them in this order, as the branch train/<name>,
+//                                                    if a check ran on each of their heads, whatever it found
 //   node scripts/join.mjs check <name> [--whole]     tests it on this computer and writes down the result.
 //                                                    GitHub starts this on Linux by itself, with --here for its own copy
 //   node scripts/join.mjs open <name> [more text]    opens its pull request, or writes its text anew
@@ -29,7 +30,7 @@ import { fileURLToPath } from "node:url";
 import { keyOf, passedWith } from "./chance.mjs";
 import { CHANCE, openBefore, openOnes, overdue, putDown, readIssues } from "./chance-issues.mjs";
 import { NO_RESULT, REPLACED } from "./lane.mjs";
-import { hasRepeated, HIDDEN, hidden, last, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, read, whyFailed } from "./what-ran.mjs";
+import { hasRepeated, HIDDEN, hidden, isOfCheck, last, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, read, whyFailed } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cache = join(homedir(), ".cache/orchard");
@@ -134,6 +135,9 @@ async function make(name, ...numbers) {
       refuse(`#${number} goes into ${baseRefName}, not next. If that is a pull request too, name it before this one.`);
     }
   });
+  for (const { number, headRefOid } of pulls) {
+    if (!isOfCheck(lastLinux(statusesOf(headRefOid)))) refuse(`Nobody checked #${number} at ${short(headRefOid)}: its status "Linux" names no check that ran. A green job that says "Not checked" is none. This asks for one: gh pr edit ${number} --add-label check`);
+  }
   fetch(...pulls.map(one => one.headRefOid));
 
   // Nothing exists outside of git's objects until all of them are joined.

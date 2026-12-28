@@ -20,7 +20,8 @@ import { goesOnWithOlder, isHeld } from "./facts.ts";
 import { begins } from "./Next.tsx";
 import { FlagsAsk } from "./MovedFlag.tsx";
 import { leadTo } from "./Part.tsx";
-import { decides, Question } from "./Question.tsx";
+import { askedWith, goesOn } from "./answer.ts";
+import { decides, decidesAny, Question, Questions } from "./Question.tsx";
 import { ReviewTextPart } from "./ReviewText.tsx";
 import type { TaskView } from "./Task.tsx";
 import { useStanding } from "./TaskHead.tsx";
@@ -33,20 +34,23 @@ import { Wishes } from "./Wish.tsx";
 /** Gets the focus once the owner decided something. */
 export const ASKED = "asked";
 
-/** A question that somebody came for, and whether the owner is replacing the Lead's answer to it. */
-export interface Named { request: HelpRequest; phase: Phase; correcting: boolean; correct: (yes: boolean) => void }
+/** A question that somebody came for, and which answers of the Lead the owner is replacing. */
+export interface Named { request: HelpRequest; phase: Phase; correcting: readonly string[]; correct: (id: string, yes: boolean) => void }
+
+const corrects = (all: readonly string[], id: string, yes: boolean) => (yes ? [...all, id] : all.filter((one) => one !== id));
 
 /** Each question starts as its address says. */
 export function useNamed(task: Task, id: string | null | undefined, begins: boolean): Named | undefined {
-  const [{ about, correcting }, set] = useState({ about: id, correcting: begins });
-  if (about !== id) set({ about: id, correcting: begins });
+  const anew = { about: id, correcting: begins && id ? [id] : [] };
+  const [{ about, correcting }, set] = useState<{ about: string | null | undefined; correcting: readonly string[] }>(anew);
+  if (about !== id) set(anew);
   const request = task.requests.find((one) => one.id === id);
   const phase = request && task.phaseDetails.find((one) => one.id === request.phaseId);
-  return phase && { request, phase, correcting, correct: (yes) => set({ about: id, correcting: yes }) };
+  return phase && { request, phase, correcting, correct: (one, yes) => set((was) => ({ about: id, correcting: corrects(was.correcting, one, yes) })) };
 }
 
 /** Whether that question has the bar. What the task is at comes back after it. */
-export const hasBar = (named: Named | undefined, task: Task): boolean => named !== undefined && decides(named.request, named.phase, task, named.correcting);
+export const hasBar = (named: Named | undefined, task: Task): boolean => named !== undefined && decidesAny(named.request, named.phase, task, named.correcting);
 
 const LINK = "text-foreground no-underline hover:underline touch:flex touch:min-h-touch touch:items-center";
 const LINE = "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1.5 py-2 touch:py-0";
@@ -71,7 +75,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
   const mayOpen = rests && at === "pull-request" && !task.pullRequest && view.project?.upstream;
   const alone = at !== "design" && hasBar(named, task);
   // Nobody decides them any more, but what stayed open is said.
-  const left = dropped ? task.requests.filter((one) => one.state === "open" && one !== named?.request) : [];
+  const left = dropped ? task.requests.filter((one) => one.state === "open" && !(named && askedWith(named.request, task).includes(one))) : [];
   if (dropped && !named && left.length === 0) return null;
   return (
     <section aria-labelledby={ASKED} className={`${cardVariants({ tone: needs ? "needs" : "calm" })} relative min-h-13.5 scroll-mt-16 gap-5 ${goesIfEmpty}`}>
@@ -79,10 +83,10 @@ export function Asked({ view, at, phase, named, looking, look }: {
       {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" /><span>{rests ? <Inert text={rests.detail} /> : "Nothing needs you now."}{mayOpen && " You can open its pull request whenever you like."}</span></p>}
       {!dropped && <FlagsAsk task={task} lead={() => leadTo("rollout")} />}
       {asks && <p className="font-semibold"><Inert text={asks.detail} /></p>}
-      {named && at !== "design" && <Question key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
+      {named && at !== "design" && <Questions key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
       {left.map((one) => {
         const its = task.phaseDetails.find(({ id }) => id === one.phaseId);
-        return its && <Question key={one.id} request={one} phase={its} view={view} correcting={false} correct={() => undefined} />;
+        return its && <Question key={one.id} request={one} phase={its} view={view} />;
       })}
       {!alone && !dropped && (at === "design" ? <DesignAsks view={view} phase={phase} />
         : phase && (typeof at !== "string" || at === "ok") ? <PhaseBody key={phase.id} phase={phase} view={view} except={named?.request} result={<ResultAsks phase={phase} view={view} />} />
@@ -138,17 +142,21 @@ export const TalkAboutResult = ({ result, view: { task, project, beside } }: { r
 /** What one phase asks, does or waits for, until its result is accepted. `result` stands there while that one waits, and `except` stands above already. */
 export function PhaseBody({ phase, view, except, result }: { phase: Phase; view: TaskView; except?: HelpRequest | undefined; result: ReactNode }) {
   const { task } = view;
-  const mine = task.requests.filter((one) => one.phaseId === phase.id && one !== except);
+  const [correcting, correct] = useState<readonly string[]>([]);
+  const above = except ? askedWith(except, task) : [];
+  const mine = task.requests.filter((one) => one.phaseId === phase.id && !above.includes(one));
   const open = mine.filter((one) => one.state === "open");
   const decided = phase.status === "result" || phase.status === "done";
-  // One at a time, because one bar at the bottom decides. The others stand below it, each as a line.
-  const first = decided ? undefined : open.find((one) => one.with === "owner") ?? open[0];
-  const asks = first !== undefined && decides(first, phase, task, false);
+  // What one worker asked at once, because one bar at the bottom decides. The others stand below it, each as a line.
+  // It also stays while the owner corrects the Lead there, if the last open one is answered meanwhile.
+  const first = decided ? undefined : open.find((one) => one.with === "owner") ?? open[0] ?? mine.find((one) => correcting.includes(one.id) && decides(one, phase, task, true));
+  const together = first ? askedWith(first, task) : [];
+  const asks = first !== undefined && decidesAny(first, phase, task, correcting);
   const dropped = task.stage === "dropped";
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 empty:hidden">
       <Place id={`phase ${phase.id}`} />
-      {first && <Question key={first.id} request={first} phase={phase} view={view} correcting={false} correct={() => undefined} />}
+      {first && <Questions key={`${first.generation}`} request={first} phase={phase} view={view} correcting={correcting} correct={(id, yes) => correct((was) => corrects(was, id, yes))} />}
       {!dropped && <PhaseWaits phase={phase} />}
       {phase.status === "blocked" && !dropped && <TaskWaits task={task} phase={phase} accounts={view.accounts} />}
       {!decided && phase.status !== "left_out" && <Tried phase={phase} view={view} />}
@@ -156,7 +164,7 @@ export function PhaseBody({ phase, view, except, result }: { phase: Phase; view:
       {!dropped && !asks && begins(phase) && <Begin phase={phase} view={view} />}
       {isRunning(phase) && !dropped && <AtWork phase={phase} view={view} />}
       {!dropped && !begins(phase) && <Notes phase={phase} view={view} />}
-      <Others of={mine.filter((one) => one !== first && (!decided || one.state === "open"))} task={task} />
+      <Others of={mine.filter((one) => !together.includes(one) && (!decided || one.state === "open"))} task={task} />
     </div>
   );
 }
@@ -164,12 +172,15 @@ export function PhaseBody({ phase, view, except, result }: { phase: Phase; view:
 /** What nobody read yet that is for a worker. What failed and stands with the result already is not said again. */
 export function Notes({ phase, view: { task, project, accounts } }: { phase: Phase; view: TaskView }) {
   const { status, tries, result, waiting } = phase;
+  const open = task.requests.filter((one) => one.phaseId === phase.id && one.state === "open");
   const there = new Set(failsOf(phase).map(({ name }) => name));
   const messages = waiting.filter(({ check }) => !(check?.state === "fail" && check.commit === result?.commit && there.has(check.name)));
   const next = lastOfAgent(task, phase);
   const who = next ? <Inert text={accountName(accounts, next.accountId)} /> : "An agent";
   // Only here another one comes for sure, so only here somebody waits for it.
-  const comes: ReactNode = status === "asks" ? <>{who} goes on once the question is answered.</>
+  const all = open.length > 1 ? "all questions are" : "the question is";
+  const itself = phase.run && goesOn(phase.run.generation, phase, accounts?.find(({ id }) => id === phase.run!.accountId), accounts !== undefined) !== "asks";
+  const comes: ReactNode = status === "asks" ? !itself ? <>You continue <Inert text={phase.name} /> once {all} answered.</> : <>{who} goes on once {all} answered.{open.some((one) => one.with === "lead") && " If the last answer is the Lead’s, you continue yourself."}</>
     : status === "waits" ? <>{who} goes on once there is news of what it waits for.</>
     : status === "blocked" ? <>{who} begins <Inert text={phase.name} /> once nothing is in its way any more.</>
     : status === "result" && tries?.next?.is === "again" ? <>{who} goes on by itself{isHeld(task, project) && " once the project goes on"}, because a check failed.</>

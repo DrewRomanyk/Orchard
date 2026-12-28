@@ -205,6 +205,7 @@ export async function look(team, channel, root, room) {
   const last = messages.at(-1);
 
   const data = {
+    postingName: at.name ? short(at.name) : null,
     // In a long thread it is older than the oldest entry that is still here.
     start: first ? entryOf(first) : null,
     reactions: messages.slice(-MOST).flatMap(({ ts, reactions = [] }) => reactions.map(({ name, count }) => ({ message: `message-${ts}`, name, count }))).slice(0, 500),

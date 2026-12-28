@@ -20,7 +20,7 @@ interface Row { hold: () => void; says: (said: string) => void; over: () => void
 /** An answer in a row of Home. It lets the worker go on just as on the page of the question, and is not offered if that says more about the start. */
 export function useAnswerInRow(asks: { request: HelpRequest; phase: Phase; task: Task } | undefined, project: Project | undefined, row: Row) {
   const accounts = useAccounts().value;
-  const of = asks && { ...asks, project, accounts };
+  const of = asks && { asked: [asks.request], answers: [asks.request.id], phase: asks.phase, task: asks.task, project, accounts };
   const { next, account } = of ? follows(of) : {};
   const limited = account !== undefined && hasLimits(account);
   const { known, asking, few } = useLittle(next === "continues" && limited ? account : undefined);
@@ -35,9 +35,10 @@ export function useAnswerInRow(asks: { request: HelpRequest; phase: Phase; task:
   const send = (was: NonNullable<typeof shown.facts>, option: HelpOption) => {
     if (!offered || !next) return;
     const { phase, task } = offered;
+    const { id } = was.questions[0]!;
     const went = (now: Task) => (starts ? ` ${wentOn(now, phase)}` : "");
     row.hold();
-    void change.send<Task, Answer>(`${paths.request(was.question.id)}/answer`, { ...answering(was, next), responseId: option.responseId }, {
+    void change.send<Task, Answer>(`${paths.request(id)}/answer`, answering(was, next, [{ id, responseId: option.responseId }]), {
       say: (now) => `Answered: ${plain(option.label)}.${went(now)}`, shows: paths.read.task(task.id), focus: row.focus, done: (now) => row.says(`“${option.label}”${starts ? `.${went(now)}` : ""}`),
     }).then(row.over);
   };
