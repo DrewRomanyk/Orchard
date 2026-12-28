@@ -109,6 +109,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 - `--list` only says what a check would run and what not.
 - A checkout never shares its Cargo target folder with another. Cargo compares only times, so a check could run the other one's code without a word.
 - Nothing runs again only because `next` moved, and nobody takes in `next` unless Git reports a conflict.
+- **Play no test under load on purpose while the whole suite of `next` runs on the same computer.** Its result then says nothing.
 - If several agents share a computer, only one heavy job runs at a time. The full check is one. `--changed` is not, unless its first line says so. On Linux the full check runs beside them, [in the lane](#the-lane).
 - What touches the runner, a sandbox or a shell command needs its own tests on both a Mac and Linux before it is merged. `--changed` runs only on the system it is on, and Linux names the files that a Mac has to try.
 - The Rust tests run in one queue, each in a process of its own, so no test can count on another one of its file. `mise exec -- node scripts/rust-tests.mjs -- -p orchard-host --test sign-in` runs a part of them the same way.

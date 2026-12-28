@@ -22,6 +22,8 @@ before(() => {
     if (["node_modules", "target"].includes(file)) continue;
     cpSync(join(here, file), join(root, file), { recursive: true, filter: from => !/\/(node_modules|target|dist|\.generated)$/.test(from) });
   }
+  // So that these tests hold whatever the real one is called.
+  writeFileSync(join(root, "scripts/trunk.mjs"), readFileSync(join(root, "scripts/trunk.mjs"), "utf8").replace(/TRUNK = "\w+"/, 'TRUNK = "next"'));
   git("init", "--quiet");
   git("add", ".");
   git("commit", "--quiet", "--message", "Before");

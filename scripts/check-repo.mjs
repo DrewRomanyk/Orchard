@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
 import { markedPrograms, needsAMac, taggedRuns, wrongMarks } from "./on-a-mac.mjs";
 import { testsWith } from "./rust-files.mjs";
+import { ORIGINS, TRUNK } from "./trunk.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
@@ -277,8 +278,8 @@ function checkNumber() {
   const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
   let others = [];
   try {
-    others = [["the commit where this left next", git("merge-base", "origin/next", "HEAD").trim()], ["next", "origin/next"]].map(([at, commit]) => ({ at, ...of(file => git("show", `${commit}:${file}`)) }));
-  } catch { /* A copy inside of Orchard knows no next. */ }
+    others = [[`the commit where this left ${TRUNK}`, git("merge-base", ORIGINS, "HEAD").trim()], [TRUNK, ORIGINS]].map(([at, commit]) => ({ at, ...of(file => git("show", `${commit}:${file}`)) }));
+  } catch { /* A copy inside of Orchard knows no trunk. */ }
   assert.equal(wrongNumber(of(read), ...others), undefined);
 }
 

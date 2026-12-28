@@ -80,7 +80,7 @@ export function putDown(gh, issues, failures, now = new Date()) {
       "A check failed only because of this test, or also because of it. Then the test passed each time that it ran again beside itself. That proves nothing about Orchard: the cause can be the test or the product.",
       often(about),
       until(about),
-      "- The test gets repaired or designed anew. Raising a time limit is no repair without a reason for the time.\n- It is removed only if another test covers the same rule, and the pull request names that one.\n- Until this is closed, each report of next names it.",
+      "- The test gets repaired or designed anew. Raising a time limit is no repair without a reason for the time.\n- It is removed only if another test covers the same rule, and the pull request names that one.\n- Until this is closed, each report of a whole check names it.",
       ...its.map(says),
     ].join("\n\n") + end;
     // A title has room for 256 letters.
