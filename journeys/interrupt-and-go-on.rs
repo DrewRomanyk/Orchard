@@ -313,10 +313,13 @@ fn without_a_proven_end_nothing_starts_and_the_page_says_so() {
     orchard.stop();
 }
 
+/// What the owner does.
+type Does = fn(&Story, &Orchard);
+
 /// Whatever the owner does between their tap and the end counts, and not the tap.
 #[test]
 fn whatever_the_owner_does_meanwhile_holds() {
-    let does: [(&str, fn(&Story, &Orchard)); 3] = [
+    let does: [(&str, Does); 3] = [
         ("You stopped it.", |story, orchard| {
             let part = story.part(orchard);
             let stop = json!({ "generation": part["run"]["generation"] });

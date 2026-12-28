@@ -61,6 +61,10 @@ pub fn ended(ending: Ending) -> Run {
         detail: Some(s("Usage limit reached until 23:08")),
         kept: Some(s("/Users/drew/Orchard/kept/p-1")),
         closing: Some(true),
+        interrupted: Some(Interrupted {
+            goes_on: false,
+            why: Some(s("You stopped it.")),
+        }),
         models: Some(vec![Model {
             name: s("gpt-6.3-astra"),
             answered: false,
@@ -1258,7 +1262,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         starts,
         cannot: Cannot {
             steer: s("It takes no words while it works."),
-            interrupt: Some(s("Orchard cannot let this tool go on yet.")),
+            interrupt: (!available).then(|| s("Orchard cannot let this tool go on yet.")),
         },
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
         limit: (!available).then(|| UsageLimit {
@@ -1711,7 +1715,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteInThread",
             json!({"requestId": "1", "text": "And the import?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
-            "generation": 2, "working": false, "newest": 4}),
+            "generation": 2, "working": false, "newest": 4, "interrupt": true}),
         ),
         ("SeeThread", json!({"requestId": "1", "newest": 4})),
         (
@@ -2004,7 +2008,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Note",
             json!({"requestId": "1", "text": "n", "publication": 1, "generation": 1,
-            "working": true, "outdates": "r"}),
+            "working": true, "outdates": "r", "interrupt": true}),
         ),
         (
             "ChangeWords",
@@ -2035,7 +2039,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
             "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1",
             "about": {"kind": "result", "taskId": "t-1", "id": "r-1", "says": "Result of Build: Alarms"},
-            "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1}),
+            "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1, "interrupt": true}),
         ),
         (
             "RefreshLead",

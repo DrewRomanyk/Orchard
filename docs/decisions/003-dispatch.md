@@ -136,6 +136,19 @@ The rule is in [`core`](../../crates/core/src/tries.rs), with a [journey](../../
 
 Before, every run started fresh. The price of going on is that an agent keeps its own mistakes too. A new review and the checks look at the files and not at the conversation.
 
+### The owner interrupts an agent
+
+**Agreed with the owner on 2026-12-26.** One tap keeps their words, ends the run of the agent at work and is the right to start that same agent once more, with these words first.
+
+- **The right is written down with the tap,** in the same change of the data that ends the run. The start uses it up in the same change that makes the next run. So no crash can lose it or use it twice, and the same tap that comes again starts nothing more. If Orchard dies after that and before the agent works, nobody knows how far it came: nothing starts again, and the words wait.
+- **Nothing starts before the end is proven,** by the rule that holds for every run, and before the edits that the agent had not saved are kept. The agent goes on with them: they become a save of the new run. If that takes longer than a minute, the right is gone, and the page says that the end is not confirmed. It never comes back, also not when the end is proven later.
+- **It covers what the owner saw:** this agent, its account, the person signed in there, the approved design and the folder. All of it is compared again right before the start, together with the pause, the limit and the budget. So it holds on a Claude plan too, and permits no later run there. If anything differs, nothing starts.
+- **Whatever comes first wins.** A stop, a pause, a dropped task, a new design, another Lead or a refresh of it, another start, and words that the owner takes back each end the right for good. The page says which one it was, and the words wait in the queue as any others do.
+- **It is over after an hour.** That only happens if Orchard was closed meanwhile. Nobody who comes back the next day expects an agent to start.
+- **Never a new agent in silence.** If the same one [cannot go on](#the-same-agent-goes-on), the run ends with the reason. An agent that surely could not, such as one that has only begun, is not stopped in the first place: the tap is refused, and it works on.
+- **A Lead and a thread go on too.** Each of their runs begins anew otherwise, so their conversation is kept only until nobody can interrupt that run any more. An interrupted Lead keeps the questions that it had. If it does not go on, the owner gets them.
+- **No room on the disk** holds this start back as it does every other one ([020](020-room-on-the-disk.md)). It then waits as a run that has started, and a stop ends that.
+
 ### News that an agent waited for
 
 **Accepted on 2026-12-25 with [decision 018](018-artifacts.md).** An agent can end its run to wait for news of an artifact. When it comes, that is a reason to go on with the same phase, and never a permission.

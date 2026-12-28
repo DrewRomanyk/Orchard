@@ -15,8 +15,8 @@ use orchard_core::{
 use orchard_store::{
     Approve, Dropping, Ending, FateState, Finds, Handed, InterruptView, Interrupted, Interrupting,
     LeadStarted, NewWords, Now, Order, Over, OwnWords, PauseShown, Process, Progress, Reach,
-    Receiver, Refusal, RunView, Running, Saving, SetAside, TalkShown, Tap, Tapped, Undoes, Word,
-    Worker,
+    Receiver, Refusal, RunView, Running, Saving, SetAside, Store, TalkShown, Tap, Tapped, Undoes,
+    Word, Worker,
 };
 use sqlx::Result;
 
@@ -986,5 +986,35 @@ async fn work_that_is_undone_does_not_go_on() -> Result<()> {
     let ended = "SELECT ended FROM interrupts";
     let ended: String = sqlx::query_scalar(ended).fetch_one(&desk.raw).await?;
     assert_eq!(ended, "changed");
+    Ok(())
+}
+
+/// The data of the Orchard before this one. An agent that it left at work can be interrupted, if its
+/// conversation is there, and nothing goes on by itself because of older words.
+#[tokio::test]
+async fn data_from_before_anybody_could_interrupt_opens() -> Result<()> {
+    for kind in ALL {
+        let scene = Scene::begin(kind).await?;
+        let raw = &scene.desk.raw;
+        let triggers: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'interrupts%'",
+        )
+        .fetch_all(raw)
+        .await?;
+        assert!(triggers.len() > 5, "{triggers:?}");
+        let mut before: String = (triggers.iter())
+            .map(|name| format!("DROP TRIGGER {name};"))
+            .collect();
+        before += "DROP TABLE interrupts; PRAGMA user_version = 65;";
+        sqlx::raw_sql(&before).execute(raw).await?;
+
+        let store = Store::open(&scene.desk.file).await?;
+        assert_eq!(store.interrupts("home").await?, []);
+        assert_eq!(scene.run().await?.interrupt, None);
+        scene.interrupts().await?;
+        scene.is_over(None).await?;
+        assert!(scene.goes_on(goes_on()).await?.is_ok(), "{kind:?}");
+        assert_eq!(scene.runs().await?, 2);
+    }
     Ok(())
 }
