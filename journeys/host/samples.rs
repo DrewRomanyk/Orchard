@@ -2009,7 +2009,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("SeenStart", json!({"phaseId": "p", "approval": 4})),
         ("InPause", json!({"requestId": "1", "pause": 1, "pace": 2})),
-        ("AlwaysNeedsPerson", json!({"requestId": "1", "action": "merge"})),
+        (
+            "AlwaysNeedsPerson",
+            json!({"requestId": "1", "action": "merge"}),
+        ),
         (
             "NeedsNoPerson",
             json!({"requestId": "1", "number": 3, "shown": [{"id": "p", "about": "yes 4"}], "lets": []}),

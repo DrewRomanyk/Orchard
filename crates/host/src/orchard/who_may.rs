@@ -9,7 +9,7 @@ use orchard_core::{
         Value, Values, Who, condition_says, needs, says,
     },
     effective::{Again as OfCoreAgain, Place, Where},
-    needs_person::Action,
+    needs_person::{Action, Does},
     request::in_the_way,
 };
 use orchard_packs::CREATE;
@@ -751,8 +751,14 @@ fn shown(
         }),
         rests: rests.filter(|_| !is_owner).map(Into::into),
         kept: (action.as_ref().filter(|_| !is_owner)).and_then(|action| {
-            kept.get(&Action::of_kind(&rule.kind, &action.runs))
-                .cloned()
+            let later = action.later.as_ref().map(|later| &*later.happened);
+            let does = Does {
+                kind: &rule.kind,
+                name: &action.name,
+                runs: &action.runs,
+                happened: later.unwrap_or_default(),
+            };
+            does.all().iter().find_map(|one| kept.get(one)).cloned()
         }),
         title: action.map_or_else(|| rule.action.clone(), |action| action.title),
         kind_id: rule.kind,

@@ -1,0 +1,19 @@
+[
+  {
+    "action": "merge",
+    "level": "space",
+    "says": "Merging a pull request always needs a person in “Shop”."
+  },
+  {
+    "action": "merge",
+    "id": "pr-1",
+    "level": "project",
+    "says": "Merging a pull request always needs a person in “Shop”."
+  },
+  {
+    "action": "merge",
+    "id": "pr-1",
+    "level": "initiative",
+    "says": "Merging a pull request always needs a person in “Shop”."
+  }
+]

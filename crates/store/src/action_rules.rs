@@ -9,7 +9,7 @@ use orchard_core::{
         Values, Who,
     },
     effective::Again,
-    needs_person::Action,
+    needs_person::{Does, strictest},
     request::Unmet,
 };
 use serde::{Deserialize, Serialize};
@@ -633,10 +633,9 @@ impl Store {
                 Some(0) => requests_outside::due(&mut tx, (space, artifact, action), now).await?,
                 _ => None,
             };
-            let runs = &kind.acts[action].runs;
             let here = (space, artifact, action.as_str());
             all.push(RuleHere {
-                needs: needs(&mut tx, here, task, (&there.kind, runs)).await?,
+                needs: needs(&mut tx, here, task, (&there.kind, kind)).await?,
                 asked_owner: asked_owner(&mut tx, here, &there.reading.version).await?,
                 next_try,
                 rule,
@@ -1341,8 +1340,7 @@ async fn allowed(
         return Ok(Err(NotNow::Held(held).into()));
     }
     // Last, so that only what would really happen now goes to the owner.
-    let runs = &wanted.kind.acts[place.action].runs;
-    if let Some(needs) = needs(tx, here, place.task, (&there.kind, runs)).await? {
+    if let Some(needs) = needs(tx, here, place.task, (&there.kind, wanted.kind)).await? {
         return Ok(Err(Not {
             instead: Some(Instead {
                 why: needs.says(),
@@ -1375,15 +1373,25 @@ impl From<NotNow> for Not {
     }
 }
 
-/// `kind` is its name, with what its program is told for this action.
 async fn needs(
     tx: &mut SqliteConnection,
-    (space, artifact, _): (&str, &str, &str),
+    (space, artifact, action): (&str, &str, &str),
     task: &str,
-    (kind, runs): (&str, &str),
+    (name, kind): (&str, &OfKind),
 ) -> Result<Option<NeedsPerson>> {
+    let later = kind.later(action).map(|one| &*one.later.happened);
+    let does = Does {
+        kind: name,
+        name: action,
+        runs: kind.acts.get(action).map_or(action, |act| &act.runs),
+        happened: later.unwrap_or_default(),
+    };
     let about = About::Artifact { artifact, task };
-    held(tx, space, Action::of_kind(kind, runs), about).await
+    let mut all = Vec::new();
+    for one in does.all() {
+        all.extend(held(tx, space, one, about).await?);
+    }
+    Ok(strictest(all.into_iter().map(|one| (one.level, one))).map(|(_, one)| one))
 }
 
 /// Whether what a rule would do by itself for this version is with the owner, or they said no to it. That

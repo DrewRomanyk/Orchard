@@ -23,9 +23,9 @@ use orchard_core::{
     rollout::{Ask, Crossed, Hold, Next, Why},
 };
 use orchard_store::{
-    About, ActionEnd, ActionState, ActionWords, Allowed, Approve, AtPlace, ByRule, FlagMove, Kept,
-    Looked, MayMove, NeedsAt, NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal, RolloutEnd,
-    RolloutTap, RolloutView, Running, Seen, SeenArchiving, Tapped, ToActFor, Way,
+    About, ActionEnd, ActionState, ActionWords, Aim, Allowed, Approve, AtPlace, ByRule, FlagMove,
+    Kept, Looked, MayMove, NeedsAt, NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal,
+    RolloutEnd, RolloutTap, RolloutView, Running, Seen, SeenArchiving, Tapped, ToActFor, Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -1630,6 +1630,49 @@ async fn a_flag_stops_for_a_setting_in_between_and_goes_on_only_if_chosen() -> R
             menu.tick().await?;
             assert_eq!(menu.wrote, [10.0]);
         }
+    }
+    Ok(())
+}
+
+/// Another task has the flag too, and only its initiative keeps it for a person. The owner moves that task
+/// away, or takes the flag from it. Neither is a yes to the next step.
+#[tokio::test]
+async fn a_flag_that_rests_for_another_task_does_not_go_on_when_that_one_leaves() -> Result<()> {
+    for moves in [true, false] {
+        let mut menu = Menu::open().await?;
+        let store = &menu.desk.store;
+        let aim = Aim {
+            name: "Careful",
+            goal: "",
+            reached_when: "",
+            wanted_by: None,
+        };
+        let initiative = done(
+            store
+                .create_initiative(tap(), &menu.desk.project, aim)
+                .await?,
+        );
+        let other = menu.desk.ready("Print the menu").await?;
+        let ids = link(store, "home", linked("menu", &other)).await?;
+        let moved = store.move_task(tap(), &other, None, Some(&initiative));
+        done(moved.await?);
+        let at = NeedsAt::Initiative(&initiative);
+        done(store.always_needs_person(tap(), at, Action::Flag).await?);
+        assert_eq!(menu.tick().await?, Next::Asks(Ask::NextStep(10.0)));
+
+        let store = &menu.desk.store;
+        if moves {
+            let away = store.move_task(tap(), &other, Some(&initiative), None);
+            done(away.await?);
+        } else {
+            done(store.unlink(tap(), &ids.link, 1, menu.now).await?);
+        }
+        let stands = Next::Stands(Why::Hold(Hold::Owner));
+        assert_eq!(menu.later(DAY).await?, stands, "{moves}");
+        assert_eq!(menu.wrote, [0.0; 0]);
+        done(menu.goes_on().await?);
+        menu.tick().await?;
+        assert_eq!(menu.wrote, [10.0]);
     }
     Ok(())
 }

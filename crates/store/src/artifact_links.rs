@@ -316,7 +316,8 @@ impl Store {
         Ok(Tapped::Done(ids))
     }
 
-    /// Nothing of it goes to this task any more. What an agent has already stays with it.
+    /// Nothing of it goes to this task any more. What an agent has already stays with it. A flag that rested
+    /// only because of this task waits for its own tap from now on.
     pub async fn unlink(
         &self,
         tap: Tap<'_>,
@@ -330,12 +331,14 @@ impl Store {
             Ok(found) => found,
             Err(tapped) => return Ok(tapped),
         };
+        let rests = kept::resting(&mut tx, tap.space, &task).await?;
         sqlx::query("UPDATE artifact_links SET ended=? WHERE space=? AND id=?")
             .bind(now)
             .bind(tap.space)
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        kept::keep_resting(&mut tx, tap.space, &task, rests).await?;
         let project = project_of(&mut tx, tap.space, &task).await?;
         tap.record(&mut tx, &what, id, project.as_deref()).await?;
         tx.commit().await?;

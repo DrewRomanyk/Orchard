@@ -348,6 +348,6 @@ test("what always needs a person is one switch per action, held by the widest pl
   await merge.getByRole("radio", { name: "Off" }).click();
   await expect(merge.getByRole("radio", { name: "On" })).toBeChecked();
   await audit(page);
-  await page.getByRole("button", { name: "Turn it off: Merge a pull request" }).click();
+  await page.getByRole("button", { name: /^Turn it off\b.*Merge a pull request$/ }).click();
   await expect(merge.getByRole("radio", { name: "Off" })).toBeChecked();
 });

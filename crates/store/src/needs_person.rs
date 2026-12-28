@@ -384,53 +384,72 @@ async fn keep(
     pause_these(tx, space, &flags).await
 }
 
-/// What waits in this task only because its initiative keeps it for a person. Whoever moves the task away
-/// reads it before.
-pub(crate) async fn only_by_initiative(
+/// What rests now and could go on by itself once this task is elsewhere, or once something outside is not
+/// its own any more: what waits in it only because of its initiative, and each flag that it has, also one
+/// that another task opens. Whoever changes that reads this before, and calls [`keep_resting`] after.
+pub(crate) async fn resting(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
 ) -> Result<GoesOnThen> {
     let mut all = GoesOnThen::default();
-    for action in [Action::Start, Action::Flag] {
-        let by = holders(tx, space, action, About::Task(task)).await?;
-        let [only] = &by[..] else { continue };
-        if only.level != Level::Initiative {
-            continue;
+    let by = holders(tx, space, Action::Start, About::Task(task)).await?;
+    if let [only] = &by[..]
+        && only.level == Level::Initiative
+    {
+        let then = goes_on_then(tx, space, Action::Start, only.number).await?;
+        let starts = then.starts.into_iter().filter(|one| one.task == task);
+        all.starts = starts.collect();
+        let continues = then.continues.into_iter().filter(|one| one.task == task);
+        all.continues = continues.collect();
+    }
+    for one in waiting(tx, space).await? {
+        let has: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM artifact_links
+            WHERE space=? AND artifact=? AND task=? AND ended IS NULL)",
+        )
+        .bind(space)
+        .bind(&one.flag)
+        .bind(task)
+        .fetch_one(&mut *tx)
+        .await?;
+        if (has || one.task == task) && holds_flag(tx, space, &one).await? {
+            all.flags.push(one);
         }
-        let then = goes_on_then(tx, space, action, only.number).await?;
-        let of = |id: &str| id == task;
-        all.starts
-            .extend(then.starts.into_iter().filter(|one| of(&one.task)));
-        all.continues
-            .extend(then.continues.into_iter().filter(|one| of(&one.task)));
-        all.flags
-            .extend(then.flags.into_iter().filter(|one| of(&one.task)));
     }
     Ok(all)
 }
 
-/// The task went to where this is not kept any more. Nothing starts because of that.
-pub(crate) async fn keep_moved(
+/// Whatever is not kept for a person any more by what just changed waits for its own tap. Nothing starts
+/// because of that.
+pub(crate) async fn keep_resting(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    then: GoesOnThen,
+    rested: GoesOnThen,
 ) -> Result<()> {
     let start = held(tx, space, Action::Start, About::Task(task)).await?;
-    let flag = held(tx, space, Action::Flag, About::Task(task)).await?;
-    let then = GoesOnThen {
-        starts: then
-            .starts
-            .into_iter()
-            .filter(|_| start.is_none())
-            .collect(),
-        continues: (then.continues.into_iter())
-            .filter(|_| start.is_none())
-            .collect(),
-        flags: then.flags.into_iter().filter(|_| flag.is_none()).collect(),
+    let mut then = match start {
+        Some(_) => GoesOnThen::default(),
+        None => GoesOnThen {
+            flags: vec![],
+            ..rested.clone()
+        },
     };
+    for one in rested.flags {
+        if !holds_flag(tx, space, &one).await? {
+            then.flags.push(one);
+        }
+    }
     keep(tx, space, &then, &BTreeSet::new()).await
+}
+
+async fn holds_flag(tx: &mut SqliteConnection, space: &str, one: &WaitingFlag) -> Result<bool> {
+    let about = About::Artifact {
+        artifact: &one.flag,
+        task: &one.task,
+    };
+    Ok(held(tx, space, Action::Flag, about).await?.is_some())
 }
 
 async fn goes_on_then(

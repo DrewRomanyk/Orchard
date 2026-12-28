@@ -16,7 +16,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     drops::cancel,
     home::Priorities,
-    needs_person::{keep_moved, only_by_initiative},
+    needs_person::{keep_resting, resting},
     rollouts::{RolloutsOf, watched},
     tasks::project_of,
     values::{PhaseFacts, json, new_id},
@@ -204,7 +204,7 @@ impl Store {
                 return Ok(not.into());
             }
         }
-        let rests = only_by_initiative(&mut tx, space, task).await?;
+        let rests = resting(&mut tx, space, task).await?;
         sqlx::query("DELETE FROM members WHERE space=? AND task=?")
             .bind(space)
             .bind(task)
@@ -219,7 +219,7 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
         }
-        keep_moved(&mut tx, space, task, rests).await?;
+        keep_resting(&mut tx, space, task, rests).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

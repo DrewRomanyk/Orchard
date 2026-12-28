@@ -14,13 +14,13 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{
     artifact::{Asker, Choice, Condition, IN_A_ROW, Limit, No, Of, Test, Value, Values, Who},
-    effective::{Place, Where},
+    effective::{Later, Place, Where},
     needs_person::{Action, Level},
 };
 use orchard_store::{
-    About, ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, ChosenOver, Completing,
-    Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NeedsAt, NewAction, NewRule, NotNow, OfKind,
-    Refusal, RulePlace, Seen, Tapped, ToActFor, Wanted, WantedAction, Worker,
+    About, ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, ChosenOver, ComesLater,
+    Completing, Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NeedsAt, NewAction, NewRule,
+    NotNow, OfKind, Refusal, RulePlace, Seen, Tapped, ToActFor, Wanted, WantedAction, Worker,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -74,6 +74,8 @@ fn signed(draft: i64) -> Letter {
 struct Post {
     desk: Desk,
     kind: OfKind,
+    /// The action of its rule.
+    does: &'static str,
     task: String,
     ids: LinkIds,
 }
@@ -86,6 +88,7 @@ impl Post {
         let post = Self {
             desk,
             kind: outside::letters("files"),
+            does: SEND,
             task,
             ids,
         };
@@ -108,7 +111,7 @@ impl Post {
         let rules = self.desk.store.rules("home", project).await?;
         let new = NewRule {
             kind: "letter",
-            action: SEND,
+            action: self.does,
             place: RulePlace::Project,
             choice: Some(&if_signed(who)),
             says: "If it is signed",
@@ -203,7 +206,7 @@ impl Post {
             look,
             what: ToActFor {
                 artifact: &self.ids.artifact,
-                action: SEND,
+                action: self.does,
                 task: &self.task,
                 draft,
             },
@@ -406,6 +409,48 @@ async fn an_artifact_of_two_tasks_follows_the_strictest_of_both() -> Result<()> 
         panic!("{no:?}")
     };
     assert_eq!(by.level, Level::Initiative);
+    Ok(())
+}
+
+/// The owner lets something else stand in for the merge, or says that a request is over once it is merged.
+#[tokio::test]
+async fn what_merges_by_another_way_needs_a_person_too() -> Result<()> {
+    for stands_in in [true, false] {
+        let mut post = Post::open().await?;
+        let mut act = post.kind.acts[SEND].clone();
+        if stands_in {
+            post.does = "merge";
+        } else {
+            let merged = Condition {
+                of: Of::Field("state".into()),
+                test: Test::Is(Value::Text("merged".into())),
+            };
+            let later = Later {
+                part: None,
+                also: vec![],
+                happened: vec![merged],
+                instead: vec![],
+                failed: vec![],
+                minutes: 60,
+                flaky: vec![],
+                real: vec![],
+            };
+            act.later = Some(ComesLater {
+                later,
+                holds: false,
+            });
+        }
+        post.kind.acts.insert(post.does.into(), act);
+        post.let_act(Who::ByItself).await?;
+        let store = &post.desk.store;
+        let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Merge);
+        done(kept.await?);
+        let no = post.by_rule(None, 1).await?;
+        let Allowed::No(NotNow::NeedsPerson(by)) = no else {
+            panic!("{no:?}")
+        };
+        assert_eq!(by.action, Action::Merge);
+    }
     Ok(())
 }
 

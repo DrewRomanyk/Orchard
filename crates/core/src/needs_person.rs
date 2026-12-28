@@ -1,6 +1,8 @@
 //! What the owner keeps for a person, whatever a workflow, a rule, a Lead or an approval from before
 //! says. It only ever takes away. See decision 021.
 
+use crate::artifact::{Condition, Of, Test, Value};
+
 /// Something that Orchard could do without a tap. **A new way by itself belongs to one of these.**
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Action {
@@ -53,9 +55,9 @@ impl Action {
         Self::ALL.into_iter().find(|one| one.name() == name)
     }
 
-    /// What an action of a kind is. `runs` is what its program is told and not what the owner calls it.
-    /// One that merges is a merge at every kind, and one that nobody knows is still something outside.
-    pub fn of_kind(kind: &str, runs: &str) -> Self {
+    /// What it is by its name alone. One that merges is a merge at every kind, and one that nobody knows is
+    /// still something outside.
+    fn of_kind(kind: &str, runs: &str) -> Self {
         match (kind, runs) {
             (_, "merge") => Self::Merge,
             (PULL_REQUEST, "answer" | "comment") => Self::Answer,
@@ -89,6 +91,36 @@ impl Action {
             Self::Flag => "Opening a flag for more people",
             Self::Outside => "Changing this",
         }
+    }
+}
+
+/// An action of a kind, as it is here with everything that the owner changed about it.
+#[derive(Clone, Copy, Debug)]
+pub struct Does<'a> {
+    pub kind: &'a str,
+    /// What the owner and agents call it.
+    pub name: &'a str,
+    /// What its program is told.
+    pub runs: &'a str,
+    /// How a request that it makes shows that it happened.
+    pub happened: &'a [Condition],
+}
+
+impl Does<'_> {
+    /// All that it is, and one of them is enough to keep it for a person. The owner can let a comment such
+    /// as `/merge` stand in for the merge, and that both writes and merges.
+    pub fn all(self) -> Vec<Action> {
+        let merged = |one: &Condition| {
+            one.of == Of::Field("state".into())
+                && one.test == Test::Is(Value::Text("merged".into()))
+        };
+        let merges = self.happened.iter().any(merged).then_some(Action::Merge);
+        let named = Action::of_kind(self.kind, self.name);
+        let named = (named != Action::Outside).then_some(named);
+        let mut all: Vec<_> = merges.into_iter().chain(named).collect();
+        all.push(Action::of_kind(self.kind, self.runs));
+        all.dedup();
+        all
     }
 }
 
@@ -153,6 +185,30 @@ mod tests {
         assert_eq!(of(FLAG, "set_share"), Action::Flag);
         assert_eq!(of("orchard/jira-ticket", "comment"), Action::Outside);
         assert_eq!(of("mine/other", "something new"), Action::Outside);
+    }
+
+    #[test]
+    fn what_stands_in_for_a_merge_is_one_too() {
+        let is = |name, runs, state: &str| {
+            let happened = [Condition {
+                of: Of::Field("state".into()),
+                test: Test::Is(Value::Text(state.into())),
+            }];
+            let does = Does {
+                kind: PULL_REQUEST,
+                name,
+                runs,
+                happened: &happened,
+            };
+            does.all()
+        };
+        assert_eq!(is("merge", "merge", "merged"), [Action::Merge]);
+        assert_eq!(is("answer", "answer", "open"), [Action::Answer]);
+        assert_eq!(is("close", "close", "closed"), [Action::Outside]);
+        assert_eq!(is("run_ci", "comment", "open"), [Action::Answer]);
+        let both = [Action::Merge, Action::Answer];
+        assert_eq!(is("merge", "comment", "open"), both);
+        assert_eq!(is("land", "comment", "merged"), both);
     }
 
     #[test]
