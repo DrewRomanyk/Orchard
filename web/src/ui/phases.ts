@@ -1,4 +1,4 @@
-import type { ArtifactSummary, InboxItem, Phase, Project, Task, TaskArtifact } from "../api/types.ts";
+import type { ArtifactSummary, InboxItem, Phase, Project, Task, TaskArtifact, Workflow } from "../api/types.ts";
 import type { LastRun } from "../talk/models.ts";
 import { counts, outside } from "./points.ts";
 import { isLast, wayOf, type WayStep } from "./way.ts";
@@ -50,17 +50,39 @@ export function lastOfAgent(task: Task, { sameAgent }: Phase): LastRun | undefin
   return run && { ...run, model: sameAgent!.model };
 }
 
+/** Steps that follow each other with one name are one phase. A flat list is one phase without a name. */
+function byPhase<Step extends { partOf?: string }>(steps: Step[]): Step[][] {
+  const groups: Step[][] = [];
+  for (const step of steps) {
+    const last = groups.at(-1);
+    if (last && last[0]!.partOf === step.partOf) last.push(step);
+    else groups.push([step]);
+  }
+  return groups;
+}
+
+/** What a phase of a flat list is called. */
+const UNNAMED = "Build";
+
+type FlowStep = Workflow["phases"][number];
+
+/** The phases that a task of this workflow will have, each with its steps, and whether a new agent begins there. */
+export const phasesOfFlow = ({ phases }: Workflow): { word: string; steps: { step: FlowStep; begins: boolean }[] }[] =>
+  byPhase(phases).map((steps) => {
+    const first = steps.find(({ sharesAgent }) => sharesAgent);
+    return { word: steps[0]!.partOf ?? UNNAMED, steps: steps.map((step) => ({ step, begins: !step.sharesAgent || step === first })) };
+  });
+
+/** The same in one line, to compare workflows by. */
+export const phasesInShort = (flow: Workflow): string =>
+  phasesOfFlow(flow).map(({ word, steps }) => `${word} (${steps.map(({ step }) => step.name).join(", ")})`).join(", then ");
+
 /**
  * The phases that this task has, each with its steps. The workflow says which of them belong together, and a flat list is one
  * phase without a name. Working out a design comes before them, and a flag of the task after them.
  */
 export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] {
-  const groups: Phase[][] = [];
-  for (const step of task.phaseDetails) {
-    const last = groups.at(-1);
-    if (last && last[0]!.partOf === step.partOf) last.push(step);
-    else groups.push([step]);
-  }
+  const groups = byPhase(task.phaseDetails);
   const steps = buildSteps(task, project);
   return [
     // Nobody works out a design to review a change of somebody else.
@@ -68,7 +90,7 @@ export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] 
     ...groups.map((group, i): TaskPhase => {
       const talk = talkOf(task, group);
       return {
-        key: `work-${i}`, part: "build", word: group[0]!.partOf ?? (task.review ? "Review" : "Build"), ...(talk && { talk }),
+        key: `work-${i}`, part: "build", word: group[0]!.partOf ?? (task.review ? "Review" : UNNAMED), ...(talk && { talk }),
         // What follows the workflow, such as the owner's OK, is about all of its work, so it ends the last phase.
         steps: steps.filter(({ phase }) => (phase ? group.includes(phase) : i === groups.length - 1)),
       };

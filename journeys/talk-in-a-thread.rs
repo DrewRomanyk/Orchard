@@ -37,6 +37,7 @@ fn shown(thread: &ThreadView) -> TalkShown {
         generation: thread.run.generation,
         working: thread.status == LeadStatus::Working,
         newest: thread.newest,
+        mark: 0,
     }
 }
 
@@ -609,6 +610,7 @@ async fn a_lead_reads_a_thread_as_far_as_the_owner_handed_it_over() -> Result<()
     let hand = |says, thread, newest| Word {
         says,
         thread: Some(UpTo { thread, newest }),
+        about: None,
         initiative: None,
     };
     let write = async |tap, word, shown| {
@@ -663,6 +665,7 @@ async fn a_lead_reads_a_thread_as_far_as_the_owner_handed_it_over() -> Result<()
         generation: lead.generation,
         working: true,
         newest: talk.lines[0].seq,
+        mark: 0,
     };
     done(write(tap(), hand("With this", &id, newest), shown).await?);
     let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
@@ -692,6 +695,7 @@ async fn a_thread_handed_over_again_reaches_as_far_as_it_ever_did() -> Result<()
             thread: &id,
             newest,
         }),
+        about: None,
         initiative: None,
     };
     let shown = TalkShown::default();
@@ -701,6 +705,7 @@ async fn a_thread_handed_over_again_reaches_as_far_as_it_ever_did() -> Result<()
         generation: lead.generation,
         working: true,
         newest: store.talk_for_lead(&lead, 20).await?.unwrap().lines[0].seq,
+        mark: 0,
     };
     let wrote = store.write_to_lead(tap(), project, Some(hand(early)), shown, "base", order());
     done(wrote.await?);
@@ -946,6 +951,7 @@ async fn a_wish_names_the_initiative_that_the_owner_chose_for_it() -> Result<()>
     let wish = |says, initiative| Word {
         says,
         thread: None,
+        about: None,
         initiative: Some(initiative),
     };
     let nothing = TalkShown::default();

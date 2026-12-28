@@ -36,7 +36,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
   const now = {
     revision, newest: latest.number, text: latest.text, publication: approvedOf(task), plan: task.plan.version,
     sections: edit && [edit.protectedSections, edit.otherSections],
-    ...startingFacts(task, project, accounts, itself.usual),
+    ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes),
     // Before the first approval the task has none of its own.
     checks: publication && known?.commands,
     closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
@@ -45,7 +45,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     leftOut: leftOut(task),
     rollouts: plans.map(({ says, shown, missing }) => ({ says, shown, missing })), wrong,
   };
-  const { chosen, agent: { choosing, picked, keeps, receipt } } = itself;
+  const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);
   const { closes, running, results, leftOut: left } = now;
   const starts = itself.phases.length > 0;
@@ -54,7 +54,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
   const shown = useShown(known && (itself.sure || !begins) ? now : undefined, {
     revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
-    checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined }),
+    checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT,
     rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it",
   });
@@ -76,14 +76,14 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
       ...(startsItself && { startsItself }), ...(moves && { rollouts: readPlans(was.rollouts) }),
     }, {
       say: (now) => `Approved r${was.revision}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
-      shows: paths.read.task(task.id), sent: choosing.draft, next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
+      shows: paths.read.task(task.id), sent: draft, next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
     });
   };
   const agent = accounts?.find((a) => a.id === chosen.accountId);
   const button = (
-    <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || begins && whyNotStarting(task, project, chosen, accounts, choosing)} onAct={(was) => {
+    <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || begins && whyNotStarting(task, project, chosen, accounts)} onAct={(was) => {
       if (!begins) return approve(was);
-      const itself = starting(was, chosen, choosing);
+      const itself = starting(was, chosen);
       if (itself) approve(was, { ...itself, ...(keeps && { keep: true }) });
     }}>{begins ? <span>Approve and start{agent && <> with <Inert text={agent.name} /></>}</span> : starts ? "Approve, start later" : `Approve r${revision}`}</Act>
   );
@@ -114,7 +114,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
       )}
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
-      {begins && <Starting id={`approve ${task.id}`} task={task} accounts={accounts} held={isHeld(task, project)} of={itself} />}
+      {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} of={itself} />}
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched)} /></p>}
       <Decide about={<span>Design r{revision}</span>} next={<Follows view={view} />}>
         {write && <Button variant="outline" onClick={write}>Edit the design</Button>}

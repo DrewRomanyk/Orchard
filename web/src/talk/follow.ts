@@ -15,10 +15,10 @@ const FAR = 160;
 const heightOf = (scrolls: Element | Window) => (scrolls instanceof Window ? document.documentElement : scrolls).scrollHeight;
 
 /**
- * Keeps the end in sight while `list` grows, for as long as the owner is there. `away` says that they are not. `begins`
- * is whether the page opens at the end.
+ * Keeps the end in sight while `list` grows, or what stands over its end in `foot`, for as long as the owner is there. `away`
+ * says that they are not. `begins` is whether the page opens at the end.
  */
-export function useFollow(list: RefObject<HTMLElement | null>, end: RefObject<HTMLElement | null>, begins: boolean) {
+export function useFollow(list: RefObject<HTMLElement | null>, foot: RefObject<HTMLElement | null>, end: RefObject<HTMLElement | null>, begins: boolean) {
   const follows = useRef(begins);
   const [away, setAway] = useState(false);
   const tall = useRef(0);
@@ -56,6 +56,7 @@ export function useFollow(list: RefObject<HTMLElement | null>, end: RefObject<HT
     };
     const grows = new ResizeObserver(() => { if (follows.current) down(); else if (timer === undefined) look(); });
     grows.observe(own);
+    grows.observe(foot.current!);
     own.addEventListener("click", opens, true);
     document.addEventListener("scroll", look, { capture: true, passive: true });
     return () => {
@@ -64,6 +65,6 @@ export function useFollow(list: RefObject<HTMLElement | null>, end: RefObject<HT
       own.removeEventListener("click", opens, true);
       document.removeEventListener("scroll", look, true);
     };
-  }, [list, look, down]);
+  }, [list, foot, look, down]);
   return { away, down };
 }

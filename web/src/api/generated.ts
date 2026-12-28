@@ -9,6 +9,22 @@ export const LONGEST_MESSAGE = 4000;
 /** A Lead gets no more characters of all threads together. The oldest messages are missing then. */
 export const LONGEST_FOR_LEAD = 60000;
 
+/** What a message to a Lead is about. */
+export type About = {
+  kind: AboutKind,
+  taskId: string,
+  /** Of the question, the result or the artifact. Absent for the task itself. */
+  id?: string,
+  /**
+   * The words on screen. The Lead gets the same ones. If they are other ones now, the tap is
+   * outdated.
+   */
+  says: string,
+};
+
+/** What the owner had before them when they wrote to a Lead. */
+export type AboutKind = "task" | "question" | "result" | "artifact";
+
 /** Who accepts the result of one phase. */
 export type AcceptBy = {
   phase: string,
@@ -1383,6 +1399,13 @@ export type FailedCheck = {
   output: string,
 };
 
+/** A model that the owner marked. It stands first wherever they choose one, and permits nothing. */
+export type Favorite = {
+  accountId: string,
+  /** As the tool lists it, or did. It can be gone by now. */
+  model: string,
+};
+
 /** What a worker or the Lead reported about its tools, its skills or Orchard itself. */
 export type Feedback = {
   id: string,
@@ -2134,6 +2157,19 @@ export type Lead = {
   detail?: string,
 };
 
+/** Something that the owner did to the Lead between two messages. */
+export type LeadMark = {
+  /** Goes up with every line. A tap for the Lead sends back the last one below the last message. */
+  n: number,
+  at: string,
+  what: MarkKind,
+  /** Only for `changed`. Absent if the project had no Lead before, or has none after it. */
+  was?: Agent,
+  now?: Agent,
+  /** The generation of the run that this stopped. */
+  ended?: number,
+};
+
 /**
  * What the owner and the project's Lead wrote to each other. A Lead's message is a word and
  * decides nothing.
@@ -2145,6 +2181,8 @@ export type LeadMessage = {
   by: string,
   at: string,
   text: string,
+  /** The lines across the conversation right below this message, oldest first. */
+  marks: Array<LeadMark>,
   /**
    * Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
    * `waits` needs a tap.
@@ -2152,6 +2190,8 @@ export type LeadMessage = {
   state?: TalkState,
   /** Only for the owner's: the thread that they handed over with it. */
   thread?: WithThread,
+  /** Only for the owner's. */
+  about?: About,
   /** Only for the owner's: where they want what they ask for. */
   initiative?: WishedIn,
 };
@@ -2338,6 +2378,13 @@ export type MadeBy = {
   /** How the action was called then. */
   action: string,
 };
+
+/**
+ * - `refreshed`: the Lead begins anew. No later run gets what stands above, except what still has
+ * no answer.
+ * - `changed`: the owner chose another Lead, or none.
+ */
+export type MarkKind = "refreshed" | "changed";
 
 /** Who may open a pull request of a project. The start is only the owner. */
 export type MayCreate = {
@@ -3346,6 +3393,19 @@ export type Reader = {
 };
 
 /**
+ * The Lead begins a fresh conversation. The messages stay for the owner. Nothing starts, and
+ * what has no answer waits for the next run.
+ */
+export type RefreshLead = {
+  requestId: string,
+  /** As in `WriteToLead`. If it is at work, this stops it. */
+  generation: number,
+  working: boolean,
+  newest: number,
+  mark?: number,
+};
+
+/**
  * Any refusal. Nothing changed, unless `message` says that something did. Show it, then load the
  * state again.
  */
@@ -4094,6 +4154,13 @@ export type SetBudget = {
   budget: BudgetChoice,
   /** The setting on screen before the change. */
   was: Budget,
+};
+
+export type SetFavorite = {
+  requestId: string,
+  /** `OfferedModel.name`. */
+  model: string,
+  isFavorite: boolean,
 };
 
 /** Starts nothing. */
@@ -5235,6 +5302,8 @@ export type WriteToLead = {
   text?: string,
   /** Hands over a thread with the text, which it then needs. The text is the wish. */
   thread?: UpTo,
+  /** Goes with the text, as it stood on screen. */
+  about?: About,
   /** With a text: the open initiative of the project in which the owner wants it. */
   initiative?: string,
   /** The Lead's account, which this may start. */
@@ -5246,12 +5315,19 @@ export type WriteToLead = {
   working: boolean,
   /** The last message on screen, or 0. */
   newest: number,
+  /**
+   * The last `LeadMark.n` below that message. Absent if there is none. It says what the Lead
+   * still gets.
+   */
+  mark?: number,
   /** As in `AskLead`. */
   pause?: number,
 };
 
 /** The words of each state, and what holds one. For `known.ts`. */
 export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [field: string]: string } } = {
+  About: { kind: "AboutKind" },
+  AboutKind: ["task", "question", "result", "artifact"],
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
   AcceptNeed: ["checks_passed", "independent_review"],
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent" },
@@ -5361,7 +5437,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Kinds: { refused: "Refused", attached: "Kind" },
   LatestStep: { kind: "LogKind" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
-  LeadMessage: { from: "With", state: "TalkState", thread: "WithThread", initiative: "WishedIn" },
+  LeadMark: { what: "MarkKind", was: "Agent", now: "Agent" },
+  LeadMessage: { from: "With", marks: "LeadMark", state: "TalkState", thread: "WithThread", about: "About", initiative: "WishedIn" },
   LeadOffer: { with: "With" },
   LeadShown: { asks: "Asks" },
   LeadStatus: ["idle", "working", "stopped"],
@@ -5374,6 +5451,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind", step: "AgentStep" },
+  MarkKind: ["refreshed", "changed"],
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay" },
   Message: { kind: "MessageKind", check: "CheckNews" },
@@ -5522,5 +5600,5 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   WorkflowPhase: { accept: "SuggestedAccept" },
   WouldAct: { byItself: "ActsThen" },
   WriteInThread: { asks: "Asks" },
-  WriteToLead: { thread: "UpTo" },
+  WriteToLead: { thread: "UpTo", about: "About" },
 };

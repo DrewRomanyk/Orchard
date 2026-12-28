@@ -12,6 +12,7 @@ import {
 } from "../src/components/dropdown-menu.tsx";
 import { ChevronDown, Search } from "../src/components/icons.tsx";
 import { Input } from "../src/components/input.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "../src/components/popover.tsx";
 import { Segmented } from "../src/components/segmented.tsx";
 import { Textarea } from "../src/components/textarea.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../src/components/tooltip.tsx";
@@ -171,6 +172,17 @@ function Dialogs() {
   );
 }
 
+function Popovers() {
+  return (
+    <Part name="Popover">
+      <Popover>
+        <PopoverTrigger render={<Button variant="outline" />}>What is left?</PopoverTrigger>
+        <PopoverContent aria-label="What is left" className="w-64 p-3 text-sm">12% of the week, until Monday at 09:00.</PopoverContent>
+      </Popover>
+    </Part>
+  );
+}
+
 function Tooltips() {
   return (
     <Part name="Tooltip">
@@ -278,6 +290,7 @@ function Page() {
         <Menus scheme={scheme} choose={choose} />
         <Searches />
         <Dialogs />
+        <Popovers />
         <Tooltips />
         <Cards />
         <ChoiceParts />

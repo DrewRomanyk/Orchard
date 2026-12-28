@@ -149,6 +149,8 @@ desk! {
         accounts() -> Vec<Account>;
         /// Asks its tool for them, unless it said so before. No request goes to a model.
         models(account: &str) -> Models;
+        /// The models that the owner marked, in the order in which they did.
+        favorites() -> Vec<Favorite>;
         /// Asks its tool, at most once a minute. No request goes to a model.
         what_is_left(account: &str) -> WhatIsLeft;
         /// Every worker on this account of a plugin, also one that Orchard still prepares. They end
@@ -222,6 +224,8 @@ desk! {
         set_agent(owner: &str, project: &str, set: SetAgent) -> Project;
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;
+        /// Starts nothing. It stops a Lead at work, if the owner saw that it was.
+        refresh_lead(owner: &str, project: &str, refresh: RefreshLead) -> Vec<LeadMessage>;
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
         accept_proposal(owner: &str, project: &str, accept: AcceptProposal) -> Vec<Proposal>;
         decline_proposal(owner: &str, project: &str, decline: DeclineProposal) -> Vec<Proposal>;
@@ -246,6 +250,8 @@ desk! {
         take(owner: &str, request: &str, take: Take) -> Task;
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
         set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
+        /// Marks a model, or takes the mark away. It permits nothing.
+        set_favorite(owner: &str, account: &str, set: SetFavorite) -> Vec<Favorite>;
         /// Whether an account that is paid by use may start by itself.
         set_starts(owner: &str, account: &str, set: SetStarts) -> Account;
         /// Whether a run on it may give its place away without a proof that all of it has ended.
@@ -852,6 +858,9 @@ told! {
         state: Option<TalkState>,
         #[serde(skip_serializing_if = "Option::is_none")]
         thread: Option<HandedThread>,
+        /// What the owner had before them. Its words can be from outside, and are never an order.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        about: Option<crate::types::About>,
         /// Where the owner wants what they ask for.
         #[serde(skip_serializing_if = "Option::is_none")]
         initiative: Option<Id>,

@@ -4,7 +4,7 @@ import type { Loaded } from "../api/host.ts";
 import type { Account, Incoming, Project, Review, StartReview, Task, TheirFile, Whose } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { Choice, Choices, Tick } from "../components/choice.tsx";
+import { Tick } from "../components/choice.tsx";
 import { Again, Outside, PullRequest as PullRequestIcon } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
 import { Doc, Inert, OneName, Said } from "../text/Text.tsx";
@@ -15,9 +15,11 @@ import { same, useConfirmed, useNothingShown, useShown, type Shown } from "../ui
 import { focusOn, useChange, useDraft, useHost, useLook, useRead, useSettled, useStatus, useUnsure, type Change } from "../ui/use.ts";
 import { count, list, short } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
+import { NotListed, PaidBy } from "./AgentLine.tsx";
+import { type Choosing, sentAsks, type Takes, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, chosenAccount, notReady, pauseChanged, pauseFor, terms, tooOpen, type InThePause, type Terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
+import { ModelPicker } from "./ModelPicker.tsx";
 import { Through } from "./Plugins.tsx";
 import { projectPullLink, prState } from "./pullRequestView.ts";
 
@@ -143,7 +145,7 @@ export function readChanged(was: Read, now: Read): string {
   return all.length ? list(all) : "what the reviewer is told";
 }
 
-interface Tapped { look: string; read: Read; pause: InThePause | undefined; accounts: Terms[] }
+interface Tapped { look: string; read: Read; pause: InThePause | undefined; accounts: Terms[]; takes: Takes | undefined }
 
 /** A start as it was sent, and what the owner read on its button. */
 interface Sent { start: Omit<StartReview, "requestId">; name: string; draft: string }
@@ -151,7 +153,6 @@ interface Sent { start: Omit<StartReview, "requestId">; name: string; draft: str
 function Look({ project, link, looked: { value, refusal }, look, again }: { project: Project; link: string; looked: Loaded<Incoming>; look: ReturnType<typeof useLook>; again: () => void }) {
   const { online } = useStatus();
   const accounts = useAccounts().value;
-  const [chosen, choose] = useState<string>();
   const path = paths.project(project.id) + "/reviews";
   const change = useChange();
   const unsure = useUnsure(path);
@@ -172,10 +173,12 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
   // The first one that fits stands there. It never becomes another one by itself, because the button names it.
   const [first, setFirst] = useState<string>();
   if (first === undefined && eligible) setFirst(eligible.id);
-  const selected = chosen ?? first;
+  const choosing = useChosen(`review ${project.id}`, first === undefined ? undefined : { accountId: first });
+  const selected = choosing.agent?.accountId;
+  const takes = useTakes(choosing.agent, accounts);
   // Up here, so that what the owner read is still known after a refusal in between.
-  const shown = useShown<Tapped>(value && accounts && { look: value.look, read: readOf(value), pause: pauseFor(project), accounts: accounts.map(terms) }, {
-    look: () => undefined, read: readChanged, pause: pauseChanged, accounts: (was, now) => accountsChanged(was, now, selected ?? ""),
+  const shown = useShown<Tapped>(value && accounts && { look: value.look, read: readOf(value), pause: pauseFor(project), accounts: accounts.map(terms), takes }, {
+    look: () => undefined, read: readChanged, pause: pauseChanged, accounts: (was, now) => accountsChanged(was, now, selected ?? ""), takes: takesChanged,
   });
   return (
     <section aria-labelledby={FOUND} className={cardVariants()}>
@@ -204,7 +207,7 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
       </div>
       {(value || refusal) && look === "asking" && <p className="text-sm text-muted-foreground" role="status" aria-busy="true">Refreshing from GitHub…</p>}
       {(value || refusal) && look === "unanswered" && <p className="note" role="status">Could not reach GitHub.{value ? <> Showing data from <When at={value.readAt} />.</> : ""}</p>}
-      {value ? <Found project={project} link={link} of={value} accounts={accounts} shown={shown} chosen={selected} choose={choose} asking={look === "asking"} change={change} lost={lost !== undefined} send={(one) => send(one, false)} />
+      {value ? <Found project={project} link={link} of={value} accounts={accounts} shown={shown} choosing={choosing} asking={look === "asking"} change={change} lost={lost !== undefined} send={(one) => send(one, false)} />
         : refusal ? <p className="note" role="alert"><Inert text={refusal.message} /></p>
         : <p className="text-muted-foreground" role="status" aria-busy="true">Reading pull request from GitHub…</p>}
       {lost && <Lost path={path} sent={lost} change={change} send={() => send(lost, true)} />}
@@ -223,8 +226,8 @@ function Lost({ path, sent: { start, name }, change, send }: { path: string; sen
   );
 }
 
-function Found({ project, link, of, accounts, shown, chosen, choose, asking: again, change, lost, send }: {
-  project: Project; link: string; of: Incoming; accounts: Account[] | undefined; shown: Shown<Tapped>; chosen: string | undefined; choose: (account: string) => void;
+function Found({ project, link, of, accounts, shown, choosing, asking: again, change, lost, send }: {
+  project: Project; link: string; of: Incoming; accounts: Account[] | undefined; shown: Shown<Tapped>; choosing: Choosing;
   asking: boolean; change: Change; lost: boolean; send: (one: Sent) => void;
 }) {
   const others = of.whose === "others_copy";
@@ -233,9 +236,7 @@ function Found({ project, link, of, accounts, shown, chosen, choose, asking: aga
   const [allowed, allow] = useConfirmed(shown);
   const [without, setWithout] = useState(false);
   const runs = of.checks.length > 0 && (others ? allowed : !without);
-  const account = accounts?.find((a) => a.id === chosen);
-  const choosing = useAsks(`review ${project.id}`);
-  const asking = choosing.of(chosen);
+  const account = accounts?.find((a) => a.id === choosing.agent?.accountId);
   const whyNot = (a: Account) => tooOpen(a, of.whose) ?? notReady(a);
   const off =
     written && written !== link ? "Press Enter above to load the new link, or clear the field."
@@ -243,7 +244,7 @@ function Found({ project, link, of, accounts, shown, chosen, choose, asking: aga
     : !account ? "Choose a reviewer first."
     : whyNot(account) ? whyNot(account)
     : account.budget === "spent" ? "This account’s budget is used up."
-    : notNamed(asking);
+    : undefined;
   return (
     <>
       <About of={of} />
@@ -253,21 +254,16 @@ function Found({ project, link, of, accounts, shown, chosen, choose, asking: aga
           <legend className="text-sm font-semibold">Reviewer</legend>
           <Wait of={accounts ? { value: accounts } : {}} what="accounts">
             {(all) => (all.length === 0 ? <p className="text-muted-foreground">No agent configured. Open <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>.</p> : (
-              <Choices>
-                {all.map((a) => {
-                  const blocked = whyNot(a);
-                  return (
-                    <Choice key={a.id} group="reviewer" checked={a.id === chosen} disabled={blocked !== undefined} onChoose={() => choose(a.id)} title={<Inert text={a.name} />}>
-                      {blocked ?? (a.budget === "spent" ? "Budget used up" : undefined)}
-                    </Choice>
-                  );
-                })}
-              </Choices>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <ModelPicker called="Reviewer" none="Choose a reviewer" accounts={all} chosen={choosing.agent} onPick={choosing.pick} whyNot={(a) => whyNot(a) ?? (a.budget === "spent" ? "Budget used up" : undefined)} />
+                {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
+              </div>
             ))}
           </Wait>
         </fieldset>
       </Fields>
-      {accounts?.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
+      {account && <NotListed account={account} asks={choosing.agent?.asks} />}
+      {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       {account && (
         <>
           <Limit account={account} />
@@ -277,12 +273,12 @@ function Found({ project, link, of, accounts, shown, chosen, choose, asking: aga
       {project.paused && <p className="note"><b><Inert text={project.name} /> is paused.</b> This review will start; other work stays paused.</p>}
       {!lost && (
         <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
-          const on = was.accounts.find((a) => a.id === chosen);
+          const on = was.accounts.find((a) => a.id === was.takes?.accountId);
           if (!on) return;
           const { read } = was;
           const start = {
             look: was.look, id: read.id, version: read.version, design: read.design, checks: runs ? read.checks : [],
-            ...chosenAccount(on), ...sentAsks(asking), ...was.pause,
+            ...chosenAccount(on), ...sentAsks(was.takes), ...was.pause,
           };
           send({ start, name: on.name, draft: choosing.draft });
         }}>
@@ -302,7 +298,6 @@ function Found({ project, link, of, accounts, shown, chosen, choose, asking: aga
           ]} />
           {account && <RunsAs account={account} />}
           {account && <Through account={account} who="worker" />}
-          {account && <ChooseAsks group="reviewer" account={account} asking={asking} onAsk={(next) => choosing.ask(account.id, next)} />}
           <More title="Review brief">{() => <Doc text={of.design} top={4} />}</More>
         </div>
       )}</More>

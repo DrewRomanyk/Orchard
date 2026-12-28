@@ -1364,7 +1364,7 @@ async fn older_data_moves_nothing_until_the_owner_says_so() -> Result<()> {
     for older in [
         "DROP TABLE rollout_moves",
         "DROP TABLE rollouts",
-        "PRAGMA user_version = 60",
+        "PRAGMA user_version = 64",
     ] {
         sqlx::query(older).execute(&menu.desk.raw).await?;
     }

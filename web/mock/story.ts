@@ -1,11 +1,13 @@
 import type {
-  Account, AgentStep, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
+  Account, AgentStep, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMark, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
   Project, Proposal, Ranked, Reader, Run, Task, Untouched,
 } from "../src/api/types.ts";
 import { everyWay } from "./proof.ts";
 import type { KeptThread } from "./threads.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
+
+export type SaidToLead = Omit<LeadMessage, "marks"> & { marks?: LeadMark[] };
 
 export interface World {
   owner: string;
@@ -31,7 +33,8 @@ export interface World {
   changes: Map<string, FileChange[]>;
   leadNotes: Map<string, FileChange[]>;
   /** What the owner and a Lead wrote to each other, by project. */
-  leadTalk: Map<string, LeadMessage[]>;
+  /** One without `marks` has none below it. */
+  leadTalk: Map<string, SaidToLead[]>;
   threads: KeptThread[];
   /** By project, newest first. */
   feedback: Map<string, Feedback[]>;
