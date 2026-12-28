@@ -452,8 +452,15 @@ async fn codes_and_sessions_run_out() {
         "signed_out"
     );
 
+    // That the owner signed out is known for no longer than the session would have lasted.
+    let gone = host.signed(&host.sign_in().await);
+    host.ask("DELETE", "/api/session", &gone, "").await;
+    let left = host.ask("GET", "/api/session", &gone, "").await;
+    assert_eq!(left.json()["left"], true);
     let code = host.door.new_code();
-    sleep(Duration::from_millis(1100)).await;
+    sleep(Duration::from_millis(1600)).await;
+    let left = host.ask("GET", "/api/session", &gone, "").await;
+    assert_eq!(left.body, over.body);
     assert_eq!(host.try_code(&code).await.status, 401);
 }
 

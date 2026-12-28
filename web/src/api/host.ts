@@ -66,9 +66,12 @@ interface Entry {
 
 /**
  * The owner signed out of this session. It has the page's half of the key, which every tab can read in the browser
- * anyway, so that a word that comes late never ends a newer session.
+ * anyway, so that a word that comes late never ends a newer session or takes its words.
  */
-interface Left { left: string; demo: boolean }
+interface Left { left: string }
+
+/** What the owner is writing, and in which sessions this page had it. Signing out of any of them takes it away. */
+interface Draft { value: unknown; sessions: string[] }
 
 interface Options {
   fetch?: typeof fetch;
@@ -149,7 +152,7 @@ export class Host {
   #key: string | undefined;
   #entries = new Map<string, Entry>();
   #listeners = new Set<() => void>();
-  #drafts = new Map<string, unknown>();
+  #drafts = new Map<string, Draft>();
   /** Whose drafts these are. */
   #whose: Whose | undefined;
   #words: Kept;
@@ -223,12 +226,12 @@ export class Host {
    * task or answers a worker also survives the page, see `kept.ts`. It goes when the owner signs out, or when somebody else signs in.
    */
   draft<T>(key: string): T | undefined {
-    return this.#drafts.get(key) as T | undefined;
+    return this.#drafts.get(key)?.value as T | undefined;
   }
 
   setDraft(key: string, value: unknown): void {
     if (value === undefined) this.#drafts.delete(key);
-    else this.#drafts.set(key, value);
+    else this.#drafts.set(key, { value, sessions: this.#whose?.session === undefined ? [] : [this.#whose.session] });
     if (this.#whose) {
       if (value === undefined) this.#keptAt(key)?.drop(this.#whose, key);
       else this.#keptAt(key)?.write(this.#whose, key, value);
@@ -251,7 +254,7 @@ export class Host {
 
   /** Drops a text that was sent, unless the owner has written more since. */
   dropDraft(key: string, sent: unknown): void {
-    if (this.#drafts.get(key) === sent) this.setDraft(key, undefined);
+    if (this.#drafts.get(key)?.value === sent) this.setDraft(key, undefined);
   }
 
   /** Whether the owner finds anything again that they were writing. */
@@ -262,7 +265,7 @@ export class Host {
   /** Whether loading the page again would lose anything. Closing the tab also takes the begun answers, and a browser does not say which of the two comes. */
   hasDrafts(): boolean {
     // For which project a new task is was chosen, not written, and the address of its page says it too.
-    return [...this.#drafts].some(([key, value]) => key !== WISH_IN && !(this.#whose && this.#keptAt(key)?.holds(this.#whose, key, value)));
+    return [...this.#drafts].some(([key, { value }]) => key !== WISH_IN && !(this.#whose && this.#keptAt(key)?.holds(this.#whose, key, value)));
   }
 
   /** Finds out who is signed in, and signs in with a code if there is one. */
@@ -273,7 +276,7 @@ export class Host {
         const answer = await this.#ask("GET", "/api/session");
         if (answer.ok) {
           const session = (await answer.json()) as Session;
-          if (session.left) this.#left(this.#key, session.demo === true);
+          if (session.left && this.#key !== undefined) this.#left(this.#key, session.demo === true);
           if (session.signedIn) {
             // First, because a page that loads again takes its key and every request with it.
             this.#enter((code && await this.#spend(code)) || session);
@@ -355,47 +358,53 @@ export class Host {
 
   async signOut(): Promise<Outcome<undefined>> {
     if (!this.#status.online) return { kind: "ignored" };
-    const key = this.#key;
+    const [key, demo] = [this.#key, this.#whose?.demo === true];
     try {
       // Its stream ends with the session, maybe before this answer is here. That must not end this question.
       const answer = await this.#ask("DELETE", "/api/session", undefined, AbortSignal.timeout(this.#silence));
-      if (!answer.ok && answer.status !== 401) return { kind: "refused", refusal: await refusalOf(answer) };
+      // A session that is over already is what the owner wanted. Any other refusal can come after it ended, so the page asks.
+      if (!answer.ok && answer.status !== 401) {
+        const refusal = await refusalOf(answer);
+        this.#lost();
+        return { kind: "refused", refusal };
+      }
     } catch {
       this.#lost(); // Coming back finds out whether the session is over, and whether the owner ended it.
       return { kind: "unknown" };
     }
-    // The stream can end first. Then this page knows no session any more, and only here hears why.
-    if (this.#key === undefined || this.#key === key) {
-      this.#left(key, this.#whose?.demo === true);
-      this.#end();
-    }
+    // The stream can end first, and then only this answer says why. The page can even be in the next session by now.
+    if (key !== undefined) this.#left(key, demo);
+    if (this.#key === undefined || this.#key === key) this.#end();
     return { kind: "done", value: undefined };
   }
 
   /**
-   * The Host says that the owner signed out of the session with this key, so nothing that they wrote stays in the browser. Only
-   * that takes it along: a wish that never arrived, or a session that ended by itself, leaves it.
+   * The owner signed out of the session with this key, so nothing that they wrote until then stays in the browser. Only that
+   * takes it along: a wish that never arrived, or a session that ended by itself, leaves it.
    */
-  #left(key: string | undefined, demo: boolean): void {
-    const newest = this.#keep.read();
-    // The words for a new task are there for every page. If somebody signed in since, they may be from then.
-    if (newest === undefined || newest === key) this.#words.clear({ demo });
-    this.#forget(demo);
-    if (key !== undefined) this.#tabs?.postMessage({ left: key, demo } satisfies Left);
+  #left(key: string, demo: boolean): void {
+    // Nobody signed in since, so all that is there is from then or from before.
+    if (this.#keep.read() === key) for (const kept of [this.#words, this.#answers]) kept.clear({ demo });
+    this.#keep.drop(key);
+    this.#forget(key);
+    this.#tabs?.postMessage({ left: key } satisfies Left);
+    // A page from before 2026-12-29 knows only this word, and can stay open for as long as the owner is writing in it.
+    this.#tabs?.postMessage("ended");
   }
 
-  #hears({ left, demo }: Left): void {
-    // One that knows no session can still hold what belongs to this one.
-    if ((this.#key !== undefined && this.#key !== left) || (this.#whose && this.#whose.demo !== demo)) return;
-    this.#forget(demo);
-    if (this.#status.phase.kind === "signed_in") this.#end("elsewhere");
+  #hears({ left }: Left): void {
+    this.#forget(left);
+    if (this.#key === left && this.#status.phase.kind === "signed_in") this.#end("elsewhere");
   }
 
-  /** What this page has, and what is kept of that. */
-  #forget(demo: boolean): void {
-    if (this.#whose) for (const key of this.#drafts.keys()) this.#keptAt(key)?.drop(this.#whose, key);
-    this.#drafts.clear();
-    this.#answers.clear({ demo });
+  /** What was written in this session, or what this page had in it. */
+  #forget(session: string): void {
+    for (const [key, { sessions }] of this.#drafts) if (sessions.includes(session)) {
+      if (this.#whose) this.#keptAt(key)?.drop(this.#whose, key);
+      this.#drafts.delete(key);
+    }
+    for (const kept of [this.#words, this.#answers]) kept.forget(session);
+    this.#tell();
   }
 
   /**
@@ -427,7 +436,7 @@ export class Host {
         const refusal = await refusalOf(answer);
         if (life !== this.#life) return { kind: "ignored" };
         this.#unsure.delete(at);
-        if (refusal.error === "signed_out") this.#over();
+        if (refusal.error === "signed_out") this.#lost(); // Coming back finds out how it ended.
         else void this.#changed();
         return { kind: "refused", refusal };
       }
@@ -584,10 +593,7 @@ export class Host {
         const round = entry.round;
         const next = isLog(path) ? await this.#follow(path, entry, line.signal) : await this.#read(path, line.signal);
         if (life !== this.#life || line !== this.#line) return false;
-        if (next === "signed_out") {
-          this.#over();
-          return false;
-        }
+        if (next === "signed_out") throw new Error("Signed out");
         if (next && round === entry.round) {
           entry.loaded = next;
           this.#tell();
@@ -634,10 +640,7 @@ export class Host {
     try {
       const next = await this.#read(asked, this.#line.signal);
       if (life !== this.#life) return false;
-      if (next === "signed_out") {
-        this.#over();
-        return false;
-      }
+      if (next === "signed_out") throw new Error("Signed out");
       const now = entry.loaded.value as LogLine[] | undefined;
       if (!next.value || now?.[0]?.n !== first) return false;
       entry.loaded = { ...entry.loaded, value: [...(next.value as LogLine[]), ...now] };
@@ -657,10 +660,7 @@ export class Host {
     try {
       const page = await this.#read(`${path}?before=${first}`, this.#line.signal);
       if (life !== this.#life) return;
-      if (page === "signed_out") {
-        this.#over();
-        return;
-      }
+      if (page === "signed_out") return this.#lost();
       return page.value as T[] | undefined;
     } catch {
       return undefined;
@@ -687,7 +687,7 @@ export class Host {
     try {
       const answer = await this.#ask("GET", `/api/evidence/${id}`, undefined, life.signal, { accept: "*/*" });
       if (answer.ok) return await answer.blob();
-      if ((await refusalOf(answer)).error === "signed_out" && life === this.#life) this.#over();
+      if ((await refusalOf(answer)).error === "signed_out" && life === this.#life) this.#lost();
     } catch { /* The event stream notices whether the Host is gone. */ }
     return undefined;
   }
@@ -761,11 +761,12 @@ export class Host {
   #enter(session: Session, key = session.pageKey ?? this.#key): void {
     if (session.pageKey !== undefined) this.#keep.write(session.pageKey);
     const owner = session.owner ?? "You";
-    const whose = { owner, demo: session.demo === true };
+    const whose = { owner, demo: session.demo === true, session: key };
     if (this.#whose?.owner !== owner || this.#whose.demo !== whose.demo) this.#forgetDrafts();
     this.#whose = whose;
     const has = (name: string) => this.#drafts.has(name);
-    for (const [name, value] of [...this.#words.read(whose, has), ...this.#answers.read(whose, has)]) this.#drafts.set(name, value);
+    for (const [name, { value, session }] of [...this.#words.read(whose, has), ...this.#answers.read(whose, has)]) this.#drafts.set(name, { value, sessions: session === undefined ? [] : [session] });
+    if (key !== undefined) for (const [name, { value, sessions }] of this.#drafts) if (!sessions.includes(key)) this.#drafts.set(name, { value, sessions: [...sessions, key] });
     // Loading a page again that cannot keep its key would only sign the owner out.
     const old = (this.#old || this.#status.phase.kind === "signed_in") && this.#keep.read() === key;
     this.#clear();
@@ -799,8 +800,7 @@ export class Host {
         const answer = await this.#ask("GET", "/api/events", undefined, line.signal, headers);
         if (life !== this.#life) return;
         if (!answer.ok || !answer.body) {
-          if ((await refusalOf(answer)).error === "signed_out" && !(await this.#stillOurs(line.signal))) return;
-          cursor = undefined; // The Host may no longer know it. Starting over loads everything.
+          cursor = undefined; // The Host may no longer know it, or the session. The next round asks, and loads everything.
           throw new Error("No event stream");
         }
         opened = true;
@@ -830,11 +830,6 @@ export class Host {
     }
   }
 
-  /** A refusal says only that the session is over. How it ended decides what becomes of the owner's words, so this asks. */
-  #over(): void {
-    void this.#stillOurs(this.#life.signal).catch(() => this.#lost());
-  }
-
   /** Whether the Host still knows this session. If not, the page ends it or enters the new one. */
   async #stillOurs(signal: AbortSignal): Promise<boolean> {
     const life = this.#life;
@@ -845,14 +840,15 @@ export class Host {
     if (life !== this.#life) return false;
     if (session.signedIn && key === this.#key) return true;
     if (session.signedIn) this.#enter(session, key);
-    else if (session.left) {
-      this.#left(this.#key, session.demo === true);
-      this.#end();
-    } else this.#end("itself");
+    else {
+      // Another tab can have begun the newer one that this is about. How this page's own ended, nobody says then.
+      if (session.left && key !== undefined) this.#left(key, session.demo === true);
+      this.#end(session.left && key === this.#key ? undefined : "itself");
+    }
     return false;
   }
 
-  /** A request got no answer. Trust nothing until the stream is back. */
+  /** A request got no answer, or one that says that the session is over. Trust nothing until the stream is back. */
   #lost(): void {
     if (this.#status.phase.kind !== "signed_in") return;
     if (this.#status.online) this.#set({ ...this.#status, online: false });

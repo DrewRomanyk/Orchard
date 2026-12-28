@@ -50,17 +50,33 @@ export interface Written {
 
 export function useWritten(key: string): Written {
   const [text = "", set] = useDraft<string>(key);
-  const [told, tell] = useDraft<Told>(`${key} sent`);
+  const [told, tell] = useDraft<Told>(toldOf(key));
   return { key, text, set, told, tell };
+}
+
+/** What the owner chose for a new task beside their words. */
+export const startOf = (key: string) => `${key} start`;
+const toldOf = (key: string) => `${key} sent`;
+
+/**
+ * What a tap sent is no longer the owner's to send. Another window can have written something else in the same place since, or
+ * before, and that stays. `tap` holds what is known of the tap, with the `start` of then.
+ */
+export function sentAway(host: ReturnType<typeof useHost>, key: string, tap: string, text = ""): void {
+  const start = host.draft<{ start?: unknown }>(tap)?.start;
+  if ((host.draft<string>(key) ?? "").trim() === text) host.setDraft(key, undefined);
+  if (JSON.stringify(host.draft(startOf(key))) === JSON.stringify(start)) host.setDraft(startOf(key), undefined);
+  host.setDraft(tap, undefined);
 }
 
 /** What the owner wants of the Lead of whichever project they pick. `open` is the tap that nobody knows the end of, and to which project it went. */
 export function useWish(key: string) {
+  const host = useHost();
   const [text = "", set] = useDraft<string>(key);
-  const [open, keep] = useDraft<{ project: string; told: Told }>(`${key} sent`);
+  const [open, keep] = useDraft<{ project: string; told: Told; start?: unknown }>(toldOf(key));
   const to = (project: string): Written => {
     const told = open?.project === project ? open.told : undefined;
-    return { key, text: told?.text ?? text, set, told, tell: (told) => keep(told && { project, told }) };
+    return { key, text: told?.text ?? text, set, told, tell: (told) => keep(told && { project, told, start: open ? open.start : host.draft(startOf(key)) }) };
   };
   return { text, set, open, to };
 }
@@ -151,7 +167,7 @@ export const SEND = <><ArrowUp /><span className="sr-only">Send</span></>;
 export function Composer({ to, talk, written, id, label, placeholder, tools, done, back, change, ...send }: {
   to: Answers; /** Absent until it is here. */ talk: Line[] | undefined; written: Written; id: string; label: string; placeholder: string; tools: ReactNode; back?: (about: IsAbout["of"]) => void;
 } & Omit<Sending, "tap" | "focus" | "way">) {
-  const { set, told, tell, text } = written;
+  const { key, told, tell, text } = written;
   const { troubles } = useContext(VoiceContext);
   const host = useHost();
   const unsure = useUnsure(to.talk);
@@ -163,12 +179,11 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const { next } = send;
   useEffect(() => {
     if (!arrived) return;
-    set(undefined);
-    tell(undefined);
+    sentAway(host, key, toldOf(key), told.text);
     troubles.set(undefined);
     done?.(told.about);
     next?.();
-  }, [arrived, told, set, tell, troubles, done, next]);
+  }, [arrived, told, host, key, troubles, done, next]);
   // Another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
   const over = told !== undefined && !change.busy && !arrived && talk !== undefined && !unsure && !sending;
   useEffect(() => { if (over) tell(undefined); }, [over, tell]);
@@ -263,6 +278,7 @@ interface Sending {
  * one, for the messages that wait. Of all that can change meanwhile only another payer or reader stops a tap.
  */
 export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, way, reads, thread, about, draft, initiative, without, done, next }: { to: Answers; talk: Line[]; written: Written } & Sending) {
+  const host = useHost();
   const { account } = payer;
   const { run, atWork } = to;
   // The inbox can be ahead of what is read here, which still says that it is at work: nothing to decide on yet.
@@ -313,10 +329,9 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
         ...(was.draft && { draft: was.draft.number }),
         ...(was.initiative && { initiative: was.initiative.id }),
       };
-      const over = () => written.tell(undefined);
       if (text || draft) written.tell(told);
       void change.send<unknown, Body>(to.talk, told, {
-        say: starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); done?.(told.about); }, refused: over, copies: starts && reads !== undefined, ...(next && { next }), ...(text && { sent: written.key }),
+        say: starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { sentAway(host, written.key, toldOf(written.key), told.text); done?.(told.about); }, refused: () => written.tell(undefined), copies: starts && reads !== undefined, ...(next && { next }), ...(text && { sent: written.key }),
       });
     }}>{says ?? SEND}</Act>
   );

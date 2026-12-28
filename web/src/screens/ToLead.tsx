@@ -3,7 +3,7 @@ import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { DRAFT_GONE, DraftChip, Composer, Field as Words, isWhatWasSent, Known, Note, notesOf, ROUND, SEND, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { DRAFT_GONE, DraftChip, Composer, Field as Words, isWhatWasSent, Known, Note, notesOf, ROUND, SEND, sentAway, startOf, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
 import { isWaiting } from "../talk/steps.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
@@ -49,11 +49,10 @@ interface Start {
 type Changes = { [K in keyof Start]?: Start[K] | undefined };
 /**
  * A tap that nobody knows the end of. Only the very same one is safe to repeat, so its ID is kept with it, also over a reload.
- * `newest` is what the Lead's conversation had by then.
+ * `newest` is what the Lead's conversation had by then, and `start` what the owner had chosen.
  */
-interface Tapped { requestId: string; body: Omit<BeginWithLead, "requestId">; newest: number }
+interface Tapped { requestId: string; body: Omit<BeginWithLead, "requestId">; newest: number; start?: Start | undefined }
 
-const startOf = (key: string) => `${key} start`;
 const tappedOf = (key: string) => `${key} begun`;
 const sentFrom = (key: string) => `${paths.beginnings} ${key}`;
 
@@ -82,19 +81,15 @@ export function addWords(host: ReturnType<typeof useHost>, to: string, words: st
   if (words.trim() && !there.includes(words.trim())) host.setDraft(to, there.trim() ? `${there.trimEnd()}\n\n${words}` : words);
 }
 
-/** What this tap sent is no longer the owner's to send. Another window can have other words for a new task, and those stay. */
-function sentAway(host: ReturnType<typeof useHost>, key: string, text = ""): void {
-  if (host.draft<string>(key)?.trim() === text) host.setDraft(key, undefined);
-  for (const one of [startOf(key), tappedOf(key)]) host.setDraft(one, undefined);
-}
-
 /**
  * Lets go of a tap without knowing its end. The folder of a new project stays the one that was sent: if it was made after all,
  * the next tap is refused, and does not make a second one beside it.
  */
 function letGo(host: ReturnType<typeof useHost>, key: string): void {
-  const project = host.draft<Tapped>(tappedOf(key))?.body.project;
-  if (project) host.setDraft(startOf(key), { ...host.draft<Start>(startOf(key)), name: project.name, folder: project.folder });
+  const tapped = host.draft<Tapped>(tappedOf(key));
+  const project = tapped?.body.project;
+  // What another window chose for something else stays.
+  if (project && JSON.stringify(host.draft(startOf(key))) === JSON.stringify(tapped.start)) host.setDraft(startOf(key), { ...host.draft<Start>(startOf(key)), name: project.name, folder: project.folder });
   host.setDraft(tappedOf(key), undefined);
 }
 
@@ -161,7 +156,7 @@ function HasLead({ project, label, without, written, quiet = false, next, back, 
   return (
     <>
       {talk && !quiet && <Also project={project.id} talk={talk} />}
-      <Composer {...field} to={theLead(project.id, lead)} talk={talk} change={change} without={without} done={() => host.setDraft(startOf(written.key), undefined)} next={() => next(project.id)} {...(back && { back })} {...(thread && { thread })} draft={draft} initiative={initiative}
+      <Composer {...field} to={theLead(project.id, lead)} talk={talk} change={change} without={without} next={() => next(project.id)} {...(back && { back })} {...(thread && { thread })} draft={draft} initiative={initiative}
         {...toLead(project.paused, lead, account)} tools={<>{tools}<LeadTool project={project} lead={lead} /></>} />
       {account && (notReady(account) !== undefined || account.limit) && written.text && <Stays />}
     </>
@@ -186,7 +181,7 @@ function useArrival(key: string, next: (project: string) => void): void {
   useEffect(() => {
     if (to !== undefined) {
       host.forget(at);
-      sentAway(host, key, tapped!.body.text);
+      sentAway(host, key, tappedOf(key), tapped!.body.text);
       next(to);
     }
   }, [host, key, at, to]);
@@ -263,14 +258,14 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
     void change.send<Begun, BeginWithLead>(paths.beginnings, sent.body, {
       say: fresh ? "The project is there, and its Lead has started with your words" : "The Lead has started and gets your words", at,
       // Whatever became of the page, nothing of this is left to send.
-      done: () => sentAway(host, key, sent.body.text),
+      done: () => sentAway(host, key, tappedOf(key), sent.body.text),
       refused: () => tell(undefined),
       next: ({ projectId }) => next(projectId),
     });
   };
   const begin = (was: NonNullable<typeof shown.facts>) => {
     const by = was.accounts.find((one) => one.id === was.agent?.accountId);
-    if (by) send({ requestId: host.newId(), newest: was.newest, body: {
+    if (by) send({ requestId: host.newId(), newest: was.newest, start: host.draft<Start>(startOf(key)), body: {
       ...(was.where.project !== undefined ? { projectId: was.where.project } : { project: { name: was.where.name!, folder: was.where.folder! } }),
       ...(text && { text }), ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }), ...(draft && { draft: draft.number }),
       ...(was.initiative && { initiative: was.initiative.id }), ...(fresh && aim && { newInitiative: sentAim(aim) }),

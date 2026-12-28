@@ -190,7 +190,7 @@ export class Mock {
   #signedOut = new Map<string, string>();
   /** Every change made, with the ID of what it created. */
   #seen = new Map<string, string>();
-  #streams = new Set<ServerResponse>();
+  #streams = new Map<ServerResponse, string>();
   #cursor = 0;
 
   constructor(options: { live?: boolean; world?: World } = {}) {
@@ -244,7 +244,7 @@ export class Mock {
     this.#cursor++;
     if (this.loseNews) return;
     const data: T.Changed = { tasks, projects, threads, artifacts };
-    for (const stream of this.#streams) stream.write(`id: ${this.#cursor}\ndata: ${JSON.stringify(data)}\n\n`);
+    for (const stream of this.#streams.keys()) stream.write(`id: ${this.#cursor}\ndata: ${JSON.stringify(data)}\n\n`);
   }
 
   /** Loses sight of the worker of a phase, so many minutes ago, or sees it again. */
@@ -266,11 +266,12 @@ export class Mock {
 
   endSessions(): void {
     this.#sessions.clear();
+    this.#signedOut.clear();
     this.dropStreams();
   }
 
   dropStreams(): void {
-    for (const stream of this.#streams) stream.destroy();
+    for (const stream of this.#streams.keys()) stream.destroy();
     this.#streams.clear();
   }
 
@@ -1038,7 +1039,7 @@ export class Mock {
           this.#sessions.delete(cookie!);
           this.#signedOut.set(cookie!, given!);
           // As the Host does it, whatever becomes of the answer.
-          this.dropStreams();
+          for (const [stream, whose] of this.#streams) if (whose === cookie) stream.destroy();
           return reply(200, { signedIn: false }, { "set-cookie": "orchard=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" });
         }
         const { code } = (await read(req)) as { code?: string };
@@ -1050,7 +1051,7 @@ export class Mock {
         return reply(200, { ...session, pageKey }, { "set-cookie": `orchard=${token}; Path=/; HttpOnly; SameSite=Strict` });
       }
       if (!signedIn) throw new Refused("signed_out", "Your session ended. Sign in again.");
-      if (url.pathname === "/api/events") return this.#open(req, res);
+      if (url.pathname === "/api/events") return this.#open(req, res, cookie!);
       const path = url.pathname.split("/").slice(2).map(decodeURIComponent);
       if (method === "GET" && path[0] === "accounts" && path[2] === "models" && this.keepsQuiet.has(path[1]!)) return;
       const attached = method === "GET" && path[0] === "evidence" ? evidenceFile(Number(path[1])) : undefined;
@@ -1077,12 +1078,12 @@ export class Mock {
     }
   }
 
-  #open(req: IncomingMessage, res: ServerResponse): void {
+  #open(req: IncomingMessage, res: ServerResponse, session: string): void {
     const cursor = req.headers["last-event-id"];
     this.cursors.push(typeof cursor === "string" ? cursor : undefined);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", date: this.#date() });
     res.write(cursor === undefined ? `id: ${this.#cursor}\ndata: {"tasks":[],"projects":[],"threads":[],"artifacts":[]}\n\n` : ": hello\n\n");
-    this.#streams.add(res);
+    this.#streams.set(res, session);
     const ping = setInterval(() => res.write("event: ping\ndata: {}\n\n"), 15_000).unref();
     res.on("close", () => {
       clearInterval(ping);
