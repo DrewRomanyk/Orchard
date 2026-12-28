@@ -494,7 +494,7 @@ function fit(one) {
   const rivals = steps.filter(other => other.budget && (other === one || !other.is && Boolean(other.last) === Boolean(one.last)
     && (!isSplit || isOfPages(one) && (isOfPages(other) || isOfNone(other)))));
   // What a step needs beside its tests, such as the start of a server.
-  const left = secondsLeft(process.uptime(), built) - rivals.reduce((all, other) => all + (folderOf(other) ? timesOfPages().steps[keptAs(other)] ?? 0 : 0), 0);
+  const left = secondsLeft(process.uptime(), built) - rivals.reduce((all, other) => all + (folderOf(other) ? timesOfPages().steps[keptAs(other)] ?? (keptAs(other) === other.name ? 0 : UNTIMED.build) : 0), 0);
   const fits = fitting(rivals.flatMap(itemsOf), left);
   if (one.budget.wants) {
     // rust-tests.mjs chooses by itself, because it knows at each moment what time is left.

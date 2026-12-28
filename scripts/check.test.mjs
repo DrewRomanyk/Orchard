@@ -656,10 +656,10 @@ test("a quick check leaves out what finds no time, the guards before all else, a
   appendFileSync(join(root, "web/tests/host/thread.spec.ts"), "\n");
   try {
     const kept = () => Object.keys(JSON.parse(readFileSync(root + "-home/.cache/orchard/quick.json", "utf8")).steps);
-    const alone = seconds => quick(Array(7).fill(1), [], { times: { "quick.json": { steps: { "Browser: test:host, with Cargo": seconds } } } });
-    assert.doesNotMatch(alone(200).said, /NO TIME/);
+    const alone = seconds => quick(Array(7).fill(1), [], { times: { "quick.json": { pages: { [key(thread)]: 300 * workers }, steps: { ...(seconds && { "Browser: test:host, with Cargo": seconds }) } } } });
+    assert.doesNotMatch(alone(20).said, /NO TIME/);
     assert(!kept().includes("Browser: test:host"));
-    assert.match(alone(600).said, /^ *NO TIME for 1 tests, .*web\/tests\/host\/thread\.spec\.ts 1$/m);
+    for (const seconds of [600, undefined]) assert.match(alone(seconds).said, /^ *NO TIME for 1 tests, .*web\/tests\/host\/thread\.spec\.ts 1$/m, "also where nobody timed it yet");
   } finally {
     git("checkout", "--quiet", ".");
   }

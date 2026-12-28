@@ -17,8 +17,8 @@ export const secondsLeft = (now, built) => Math.max(GOAL - now, built === undefi
 /** What fits first: a test that the change itself touched, those nearest to it, the few that always run, and the other guards. */
 export const CHANGED = 0, NEAREST = 1, ALWAYS = 2, GUARD = 3;
 
-/** Seconds for a test that nobody has timed here yet. They are the averages of Athena on 2026-12-28. */
-export const UNTIMED = { rust: 3, browser: 1.5, host: 9, step: 45 };
+/** Seconds for a test that nobody has timed here yet, for a whole step, and for the Host that one has to build first. They are what Athena took on 2026-12-28. */
+export const UNTIMED = { rust: 3, browser: 1.5, host: 9, step: 45, build: 190 };
 
 /** Which of these fit into so many seconds: by rank, and in their order within one. A smaller one behind can fit where a larger one did not. */
 export function fitting(some, seconds) {
