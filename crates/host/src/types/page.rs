@@ -185,9 +185,15 @@ fn the_page_has_the_types_of_the_host() {
          export const LONGEST_FOR_LEAD = {};\n",
         orchard_store::LONGEST_FOR_LEAD
     );
+    let refusals = [("NOT_READ", NOT_READ), ("NOT_ANSWERED", NOT_ANSWERED)];
+    let refusals = refusals.map(|(name, says)| format!("export const {name} = {says:?};\n"));
+    let refusals = format!(
+        "/** An agent that wants to end too early gets an answer that begins like this, and goes on. */\n{}",
+        refusals.concat()
+    );
     let (limits, all) = (limits.concat(), all.join("\n"));
     let known = known(&all);
-    let text = format!("{TOP}\n{note}\n{limits}\n{for_lead}\n{all}\n{known}");
+    let text = format!("{TOP}\n{note}\n{limits}\n{for_lead}\n{refusals}\n{all}\n{known}");
     if may_write(env::var("ORCHARD_WRITE_TYPES").ok().as_deref()) {
         fs::write(FILE, &text).unwrap();
     }

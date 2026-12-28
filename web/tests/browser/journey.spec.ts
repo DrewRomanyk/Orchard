@@ -273,8 +273,8 @@ test("start shows who pays first, sends one request, and can be stopped", async 
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ accountId: "acc-codex", publication: 1, generation: 0 });
 
-  await page.getByRole("link", { name: /Conversation$/ }).click();
-  const stop = beside(page, "Conversation").getByRole("button", { name: "Stop", exact: true });
+  await page.getByRole("link", { name: /Thread$/ }).click();
+  const stop = beside(page, "Thread").getByRole("button", { name: "Stop", exact: true });
   await expect(stop).toHaveAttribute("title", /It has not saved anything yet/);
   await stop.click();
   await expect(stop).toHaveCount(0);
@@ -299,7 +299,7 @@ test("continue shows what was left, and the log is there for who wants it", asyn
   await page.goBack();
   await expect(next.getByRole("link", { name: "See what was set aside" })).toBeFocused();
   await expect(next).toContainText("Usage limit reached. It resets at 23:40.");
-  await page.getByRole("link", { name: /Conversation$/ }).click();
+  await page.getByRole("link", { name: /Thread$/ }).click();
   await expect(page.getByRole("log")).toContainText("Usage limit reached. It resets at 23:40.");
   await page.goBack();
   await go.click();
@@ -569,7 +569,7 @@ test("text from a worker stays text", async ({ page, orchard }) => {
   orchard.mock.world.changes.get("t-late-build")![0]!.patch = `@@ ${nasty}\n+${nasty}\n-${nasty}`;
   orchard.mock.addRevision(task, `# ${nasty}\n\n- ${nasty}\n\n${nasty}`, nasty);
 
-  const pages = [["", "Home"], ["projects/prj-orchard", "Orchard"], ...["design", "changes", "checks", "log"].map((s) => [`tasks/t-late?show=${s}`, (test.info().project.name === "phone" ? { changes: "Changes", checks: "Checks", log: "Conversation" }[s] : undefined) ?? "[U+202E]evorppa"])];
+  const pages = [["", "Home"], ["projects/prj-orchard", "Orchard"], ...["design", "changes", "checks", "log"].map((s) => [`tasks/t-late?show=${s}`, (test.info().project.name === "phone" ? { changes: "Changes", checks: "Checks", log: "Thread" }[s] : undefined) ?? "[U+202E]evorppa"])];
   for (const [address, heading] of pages) {
     await orchard.open(address);
     // The sidebar has the text too, also while the page still loads.

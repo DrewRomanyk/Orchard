@@ -9,6 +9,10 @@ export const LONGEST_MESSAGE = 4000;
 /** A Lead gets no more characters of all threads together. The oldest messages are missing then. */
 export const LONGEST_FOR_LEAD = 60000;
 
+/** An agent that wants to end too early gets an answer that begins like this, and goes on. */
+export const NOT_READ = "A message came for you that you have not read.";
+export const NOT_ANSWERED = "The owner wrote to you and waits for an answer.";
+
 /** What a message to a Lead is about. */
 export type About = {
   kind: AboutKind,
@@ -3644,7 +3648,7 @@ export type Reader = {
 };
 
 /**
- * The Lead begins a fresh conversation. The messages stay for the owner. Nothing starts, and
+ * Another Lead begins fresh. The messages stay for the owner. Nothing starts, and
  * what has no answer waits for the next run.
  */
 export type RefreshLead = {

@@ -16,6 +16,13 @@ pub const LONGEST_DESIGN: usize = 100_000;
 /// The same for a message to the Lead.
 pub const LONGEST_MESSAGE: usize = 4_000;
 
+/// How Orchard begins when an agent wants to end before it read what came for it. The page finds
+/// these in the log and says for the owner, in calm words, that the agent goes on.
+pub const NOT_READ: &str = "A message came for you that you have not read.";
+
+/// The same for a Lead or an agent of a thread that did not answer the owner.
+pub const NOT_ANSWERED: &str = "The owner wrote to you and waits for an answer.";
+
 /// What the Host sends. Absent values are left out, because the contract has no `null`.
 macro_rules! sent {
     ($($(#[$note:meta])* struct $name:ident {
@@ -3693,7 +3700,7 @@ received! {
         pause: Option<i64>,
     }
 
-    /// The Lead begins a fresh conversation. The messages stay for the owner. Nothing starts, and
+    /// Another Lead begins fresh. The messages stay for the owner. Nothing starts, and
     /// what has no answer waits for the next run.
     struct RefreshLead {
         request_id: RequestId,

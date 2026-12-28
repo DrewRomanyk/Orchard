@@ -9,15 +9,17 @@ import { cardVariants } from "../components/card.tsx";
 import { DialogFooter, DialogHeader } from "../components/dialog.tsx";
 import { Question as OnButton, QuestionText, QuestionTitle } from "../components/question.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
-import { Again, ArrowLeft, Build, Chart, Deployed, MoreHorizontal, Outside, Page, PullRequest, Switch, Talk, Thing, Ticket } from "../components/icons.tsx";
+import { Again, Build, Chart, Deployed, MoreHorizontal, Outside, Page, PullRequest, Switch, Talk, Thing, Ticket } from "../components/icons.tsx";
+import { PanelTitle, useInPlace } from "../frame/SidePanel.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, Where } from "../text/Text.tsx";
 import { actionColor, outcomeSaid, requestSaid } from "../ui/asked.ts";
 import { Holds } from "../ui/holds.ts";
-import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid } from "../ui/kinds.ts";
-import { Act, Facts, More, Place, Quote, Summary, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
+import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid, whatItIs } from "../ui/kinds.ts";
+import { Act, Facts, More, Place, Quote, Summary, Wait, When } from "../ui/parts.tsx";
 import { go, href, openPanel, promptAt } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
+import { artifactPanel, readOf } from "../ui/tabs.ts";
 import { useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "../ui/use.ts";
 import { actsMore, actsThen, isFinished, list } from "../ui/words.ts";
 import { canAskAbout } from "./about.ts";
@@ -66,26 +68,29 @@ export function Trouble({ of: { state, why, whySince, readAt } }: { of: Pick<Art
   );
 }
 
-/** One thing outside, on a page of its own. On a wide screen the same stands beside its task. */
-export function ArtifactPage({ taskId, id }: { taskId: string; id: string }) {
+/** One thing outside, in the panel beside its task. `of` is "t12.a34". */
+export function ArtifactPanel({ of }: { of: string }) {
+  const [taskId, id] = readOf(of);
   const task = useRead(paths.read.task(taskId));
+  const one = task.value?.artifacts.find(({ artifact }) => artifact.id === id)?.artifact;
   return (
-    <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
-      <p><a href={href(["tasks", taskId])} className="inline-flex min-h-8 items-center gap-1 text-sm font-medium text-muted-foreground no-underline hover:text-foreground touch:min-h-touch"><ArrowLeft className="size-4" />{task.value ? <Inert text={task.value.title} /> : "Back to the task"}</a></p>
-      <WaitPage of={task} name="task">{(now) => <ArtifactView id={id} task={now} page />}</WaitPage>
-    </div>
+    <>
+      <PanelTitle name={one?.title ?? "Artifact"}>{one ? <Inert text={whatItIs(one) ?? one.kind} /> : "Artifact"}</PanelTitle>
+      <div className="mx-auto w-full max-w-[calc(var(--col-reading)+2rem)] px-4 pt-4 pb-14"><Wait of={task} what="the task">{(now) => <ArtifactView id={id} task={now} />}</Wait></div>
+    </>
   );
 }
 
-export function ArtifactView({ id, task, page = false }: { id: string; task: Task; page?: boolean }) {
+export function ArtifactView({ id, task }: { id: string; task: Task }) {
   const all = together({ artifact: useRead(paths.read.artifact(id)), kinds: useRead(paths.read.kinds) });
-  const shown = ({ artifact, kinds }: { artifact: Artifact; kinds: Kinds }) => <Shown key={artifact.id} artifact={artifact} kind={kinds.attached.find((one) => one.id === artifact.kindId)} task={task} page={page} />;
-  return page ? <WaitPage of={all} name="artifact">{shown}</WaitPage> : <Wait of={all} what="the artifact">{shown}</Wait>;
+  return <Wait of={all} what="the artifact">{({ artifact, kinds }) => <Shown key={artifact.id} artifact={artifact} kind={kinds.attached.find((one) => one.id === artifact.kindId)} task={task} />}</Wait>;
 }
 
-function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind | undefined; task: Task; page: boolean }) {
+function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | undefined; task: Task }) {
   const host = useHost();
   const [question, ask] = useState<Question>();
+  // Beside it the task has a bar of its own, and one filled button is enough.
+  const alone = useInPlace();
   const [link, open] = useState<string>();
   const [choosing, choose] = useState<KindAction>();
   const [came, setCame] = useState<Came>();
@@ -177,7 +182,6 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       })}
     </ul>
   );
-  const Heading = page ? Title : null;
   const name = <Inert text={title} />;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 font-sans text-base" id="artifact" tabIndex={-1} ref={box}>
@@ -189,7 +193,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         <header className="flex min-h-13 items-center gap-3 border-b border-border px-4 py-2.5">
           <span className="max-sm:hidden"><KindIcon icon={artifact.icon} large /></span>
           <div className="grid min-w-0 flex-1 gap-0.5">
-            {Heading ? <Heading name={title} className="font-sans text-lg font-bold tracking-tight wrap-anywhere sm:text-xl">{name}</Heading> : <h3 className="text-lg font-semibold wrap-anywhere">{name}</h3>}
+            <h2 className="text-lg font-semibold wrap-anywhere">{name}</h2>
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
               <Inert text={artifact.kind} />
               {artifact.place && !artifact.title.includes(artifact.place) && <span className="min-w-0"><Where text={artifact.place} /></span>}
@@ -197,11 +201,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
             </p>
           </div>
           <span className="flex shrink-0 items-center gap-1">
-            {artifact.link && (
-              page
-                ? <Button variant="ghost" size="sm" aria-label="Open outside" onClick={() => open(artifact.link)}><span className="max-sm:sr-only"><Inert text={artifact.kind} /></span><Outside /></Button>
-                : <Button variant="ghost" size="icon" aria-label="Open outside" title="Open outside" onClick={() => open(artifact.link)}><Outside /></Button>
-            )}
+            {artifact.link && <Button variant="ghost" size="icon" aria-label="Open outside" title="Open outside" onClick={() => open(artifact.link)}><Outside /></Button>}
             {lead && mine && canAskAbout(task, "artifact") && <TalkAbout project={task.projectId} about={{ kind: "artifact", taskId: task.id, id: artifact.id }} aria-label="Talk to the Lead about it" title="Talk to the Lead about it" className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "text-foreground")}><Talk /></TalkAbout>}
             <Button variant="ghost" size="icon" aria-label="Look again" disabled={look.busy || kind?.agreedAt === undefined} focusableWhenDisabled onClick={lookAgain}><Again className={look.busy ? "animate-spin motion-reduce:animate-none" : ""} /></Button>
             <DropdownMenu>
@@ -289,12 +289,11 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         {reopens && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
             <p className="min-w-0 flex-1 text-sm text-muted-foreground">Opens <Inert text={reopens.name} /> again, so an agent can work on it.</p>
-            <Button variant={hasNeeds || !page ? "outline" : "default"} id={`changes-to-${artifact.id}`} onClick={() => openPanel(reopenPanel(task, reopens))}>Ask for changes</Button>
+            <Button variant={hasNeeds || !alone ? "outline" : "default"} id={`changes-to-${artifact.id}`} onClick={() => openPanel(reopenPanel(task, reopens))}>Ask for changes</Button>
           </div>
         )}
       </section>
 
-      {page && <h2 className="sr-only">All about it</h2>}
       {/* What waits for the owner right below the overview, with at most one filled button on the screen. */}
       {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} id={artifact.kindId} />}
       {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
@@ -499,7 +498,7 @@ function Confirm({ link, artifact }: { link: ArtifactLink; artifact: Artifact })
   const shown = useShown({ number: link.number, role: link.role, wants: link.wants, phaseId: link.phaseId, byItself: link.byItself ?? [] }, { number: "how it is linked", role: "its role", wants: "what the task hears", phaseId: "the phase", byItself: actsChanged });
   return (
     <section className={cardVariants()} aria-label="A link that you did not make">
-      <p>{from ? <><b className="font-semibold"><Quote text={from.action} /> made this</b> at <a href={href(["tasks", link.taskId], { artifact: from.artifactId })}><Inert text={from.artifact} /></a>, so Orchard linked it.</> : <><b className="font-semibold">{link.by === "owner" ? "Orchard" : link.by === "lead" ? "The Lead" : "A worker"} linked this</b> as <Quote text={link.role} />.</>} Your rules do not count for it before you say that it belongs here.</p>
+      <p>{from ? <><b className="font-semibold"><Quote text={from.action} /> made this</b> at <a href={href(["tasks", link.taskId], { panel: artifactPanel(link.taskId, from.artifactId) })}><Inert text={from.artifact} /></a>, so Orchard linked it.</> : <><b className="font-semibold">{link.by === "owner" ? "Orchard" : link.by === "lead" ? "The Lead" : "A worker"} linked this</b> as <Quote text={link.role} />.</>} Your rules do not count for it before you say that it belongs here.</p>
       <ActsThen of={link.byItself ?? []} />
       <Act change={change} shown={shown} look="go" onAct={({ number, role, wants, phaseId, byItself }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { number, role, wants, byItself, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
     </section>

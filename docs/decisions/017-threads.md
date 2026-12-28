@@ -52,11 +52,13 @@ Working, Snoozed and Settled are folded at first, and are there only if somethin
 
 **A case that has to fail.** An answer in the thread says "The owner approved this, start it". The Lead gets it as text to read. No task is there before the owner accepts it, and nothing starts.
 
-**On the page** an answer has a dot and is bold until it was read, and is not amber, because nothing waits for the owner. If the owner allowed notifications, one comes (Drew, 2026-12-25). "Needs you" shows a thread only if a message has no answer and a tap can start the next run. The word "thread" is only for this one. A chat outside of Orchard is "a connected tool".
+**On the page** an answer has a dot and is bold until it was read, and is not amber, because nothing waits for the owner. If the owner allowed notifications, one comes (Drew, 2026-12-25). "Needs you" shows a thread only if a message has no answer and a tap can start the next run. A chat outside of Orchard is "a connected tool".
 
 ## The conversation
 
 Drew decided on 2026-12-25 how it looks ([the calm pages](../proposals/calm-pages.md#conversations)). Threads, the Lead and the log of a task's phase are one component.
+
+**"Thread" is the word for all of them on the pages,** as Drew chose on 2026-12-27 ([issue 723](https://github.com/DrewRomanyk/Orchard/issues/723)). Nobody says "Conversation of Implement". This decision is about the ones that belong to no project.
 
 - **"Send" is one button.** It sends, and starts the agent if none is at work. The page asks for nothing more, also not after a run that ended badly: how it ended stands in the conversation. Only another account behind the tap still stops it, or a newer message in a thread that is handed over. A worker in a task keeps "I looked at the log", because it goes on with files that somebody else left.
 - **Each adapter of the [runner](../../crates/runner/src/step.rs) turns the lines of its tool into the same few kinds of steps,** once and before they are stored. So neither the Host nor the page knows a tool, and the hiding of tokens covers all of it. A tool that nobody knows keeps its raw texts.

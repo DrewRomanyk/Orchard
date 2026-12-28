@@ -161,7 +161,7 @@ function Since({ project, said, accounts }: { project: Project; said: LeadMessag
   const since = said.filter(({ n, from }) => n > before && from === "lead");
   return since.length > 0 && (
     <section aria-label="What the Lead wrote meanwhile" className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
-      <p>The Lead wrote meanwhile. The rest stands in <a className={LINK} href={href(["projects", project.id], { panel: leadPanel(project.id) })}>its conversation</a>.</p>
+      <p>The Lead wrote meanwhile. The rest stands in <a className={LINK} href={href(["projects", project.id], { panel: leadPanel(project.id) })}>its thread</a>.</p>
       {since.map((one) => <Said key={one.n} lead="says" by={`The Lead, with ${accountName(accounts, one.by)}`}><Words text={one.text} /></Said>)}
     </section>
   );

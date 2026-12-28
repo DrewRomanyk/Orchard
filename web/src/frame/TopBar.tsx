@@ -13,7 +13,7 @@ import { NeedsNumber } from "./Glyph.tsx";
 import { New } from "./New.tsx";
 import type { Step } from "./where.ts";
 
-/** The way to the page that one is on, above it. Where the bar on top has only room for the page itself, `up` shows the rest of the way. While that still `comes`, its place is kept, or the page would jump under a finger. */
+/** The way to the page that one is on, above it. Of what lies above a page, the first name is the last one to be cut. Where the bar on top has only room for the page itself, `up` shows the rest of the way. While that still `comes`, its place is kept, or the page would jump under a finger. */
 export function Where({ steps, up = false, comes = false }: { steps: Step[]; up?: boolean; comes?: boolean }) {
   const last = steps.at(-1);
   const shown = up ? steps.slice(0, -1) : steps;
@@ -23,7 +23,7 @@ export function Where({ steps, up = false, comes = false }: { steps: Step[]; up?
     <nav aria-label="Where you are" className={cn("@container/bar flex items-center bg-background px-(--gutter) font-sans text-foreground [&_a]:-scroll-mt-20 [&_button]:-scroll-mt-20", up ? "-mb-3 text-sm" : "sticky top-0 z-6 h-(--bar) border-b border-border text-base")}>
       <ol className="flex min-w-0 list-none items-center gap-2">
         {shown.map((step, i) => (
-          <li key={step.to} className={cn("flex min-w-0 items-center gap-2", step === last ? "shrink" : "max-w-56 shrink-[2]")}>
+          <li key={step.to} className={cn("flex min-w-0 items-center gap-2", step === last ? "shrink" : last?.above ? "max-w-[min(14rem,65%)] shrink-0" : "max-w-56 shrink-[2]")}>
             {i > 0 && <span aria-hidden="true" className="text-muted-foreground">/</span>}
             {step === last && !step.above ? <span aria-current="page" title={plain(step.name)} className="min-w-0 font-semibold"><Name of={step} /></span> : <Up step={step} />}
           </li>

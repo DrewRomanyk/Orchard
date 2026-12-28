@@ -3,10 +3,12 @@ import { Shell } from "./app.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { leadPanel, readLeadPanel } from "./screens/about.ts";
+import { ArtifactPanel } from "./screens/Artifact.tsx";
 import { AcceptsPage } from "./screens/Accepts.tsx";
 import { AnswersPage } from "./screens/Answers.tsx";
 import { NewTaskPage, ToPrompt } from "./screens/Ask.tsx";
 import { DraftPage } from "./screens/Drafts.tsx";
+import { DesignPanel } from "./screens/DesignPanel.tsx";
 import { ToTurn, TurnPanel } from "./screens/HandOver.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
@@ -14,6 +16,7 @@ import { KindActionPanel, KindPage } from "./screens/Kinds.tsx";
 import { LeadPanel, ToLeadPanel } from "./screens/LeadTalk.tsx";
 import { HomePage } from "./screens/Home.tsx";
 import { DoPanel } from "./screens/OnTask.tsx";
+import { useOpenTabs } from "./screens/OpenTabs.tsx";
 import { PhasePanel } from "./screens/PhasePanel.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
 import { NewProjectPage } from "./screens/NewProject.tsx";
@@ -94,17 +97,23 @@ const PANELS: Record<string, { name: string; fills?: true; same?: (of: string) =
   do: { name: "Change this task", draw: (of) => <DoPanel key={of} of={of} /> },
   log: { name: "The log of its runs", fills: true, draw: (thread) => <LogPanel key={thread} id={thread} /> },
   phase: { name: "Your decision", draw: (of) => <PhasePanel key={of} of={of} /> },
-  talk: { name: "Conversation", fills: true, draw: (of) => <MadePanel key={of} what="talk" of={of} /> },
+  talk: { name: "Thread", fills: true, draw: (of) => <MadePanel key={of} what="talk" of={of} /> },
   changes: { name: "Changes", fills: true, draw: (of) => <MadePanel key={of} what="changes" of={of} /> },
   checks: { name: "Checks", fills: true, draw: (of) => <MadePanel key={of} what="checks" of={of} /> },
+  artifact: { name: "Artifact", fills: true, draw: (of) => <ArtifactPanel key={of} of={of} /> },
+  design: { name: "Design", fills: true, draw: (of) => <DesignPanel key={of} of={of} /> },
   thread: { name: "Thread", fills: true, draw: (thread) => <ThreadPanel key={thread} id={thread} /> },
 };
 
-function panelIn(place: Place): Panel | undefined {
+const partsOf = (at: string) => { const [, kind = "", of = ""] = /^([a-z-]+)\.(.+)$/.exec(at) ?? []; return { kind, of }; };
+/** Whether this names a panel. One that was kept can be from another version of the page. */
+const isPanel = (at: string): boolean => Object.hasOwn(PANELS, partsOf(at).kind);
+
+function panelIn(place: Place): Omit<Panel, "tabs"> | undefined {
   const { hash, query } = place;
   const at = query.get("panel");
-  const [, kind = "", of = ""] = /^([a-z-]+)\.(.+)$/.exec(at ?? "") ?? [];
-  if (at === null || hash.length > LONGEST || !Object.hasOwn(PANELS, kind)) return undefined;
+  if (at === null || hash.length > LONGEST || !isPanel(at)) return undefined;
+  const { kind, of } = partsOf(at);
   const { name, fills, same, draw } = PANELS[kind]!;
   return { at: same?.(of) ?? at, link: at, name, body: draw(of), ...(fills && { full: isFull(place) }) };
 }
@@ -124,7 +133,9 @@ function draw({ hash, path, query }: Place): ReactNode {
 /** The page that belongs to the address, inside the frame. */
 export function Pages() {
   const place = usePlace();
-  const [panel, room] = [panelIn(place), useRoomForPanel()];
+  const [beside, room] = [panelIn(place), useRoomForPanel()];
+  const tabs = useOpenTabs(place, beside?.link, isPanel);
+  const panel = beside && tabs && { ...beside, tabs };
   const [last, seen] = [useRef<string>(undefined), useRef<string>(undefined)];
   const instead = panel !== undefined && !room;
   // Runs after the new page took the focus, so a row the owner comes back to gets it.
@@ -143,7 +154,7 @@ export function Pages() {
   return (
     <Shell panel={panel}>
       {task !== undefined && <KeepsTask key={task} id={task} />}
-      {instead && <PanelPage key={panel.at} panel={panel} walk={<Walk brief />} />}
+      {instead && <PanelPage panel={panel} walk={<Walk brief />} />}
       {(!instead || task !== undefined && seen.current === task) && <Activity mode={instead ? "hidden" : "visible"}>{draw(place)}</Activity>}
     </Shell>
   );

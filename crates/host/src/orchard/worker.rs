@@ -28,8 +28,8 @@ use crate::{
     by_use::Token,
     desk::*,
     types::{
-        Finding, HelpKind, HelpState, Id, Problem, Refusal, ReviewWord, TaskStage, TaskSummary,
-        Weight, With,
+        Finding, HelpKind, HelpState, Id, NOT_ANSWERED, NOT_READ, Problem, Refusal, ReviewWord,
+        TaskStage, TaskSummary, Weight, With,
     },
 };
 
@@ -169,13 +169,17 @@ pub(super) fn not_saved(progress: &Progress) -> Refusal {
         ),
         Progress::Unread => refuse(
             Problem::Outdated,
-            "A message came for you that you have not read. Nothing was proposed, and your run \
-             goes on. Call take_messages, do what the message needs, and then finish.",
+            &format!(
+                "{NOT_READ} Nothing was proposed, and your run goes on. Call take_messages, do \
+                 what the message needs, and then finish."
+            ),
         ),
         Progress::OwnerWaits => refuse(
             Problem::Blocked,
-            "The owner wrote to you and waits for an answer. Call take_messages if you have not \
-             read it, answer with reply_to_owner, and then finish.",
+            &format!(
+                "{NOT_ANSWERED} Call take_messages if you have not read it, answer with \
+                 reply_to_owner, and then finish."
+            ),
         ),
         Progress::WrongRole => refuse(Problem::Forbidden, "This run cannot do that."),
         Progress::Saved(_) => refuse(Problem::Failed, "Orchard could not tell what it saved."),

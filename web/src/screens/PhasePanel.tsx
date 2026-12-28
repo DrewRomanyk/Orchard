@@ -54,7 +54,7 @@ function Beside({ task, project, projectUnread, named }: { task: Task; project: 
             {question && <Question key={question.request.id} request={question.request} phase={question.phase} view={view} focus correcting={question.correcting} correct={question.correct} />}
             {!hasBar(question, task) && <PhaseBody key={phase.id} phase={phase} view={view} except={question?.request} result={result} />}
             {phase.status === "done" && result}
-            {phase.run && !isReviewer(task, phase) && <p><ToMade what="talk" phase={phase} beside className="font-semibold text-primary">See its conversation</ToMade></p>}
+            {phase.run && !isReviewer(task, phase) && <p><ToMade what="talk" phase={phase} beside className="font-semibold text-primary">See its thread</ToMade></p>}
           </>
         )}
       </div>

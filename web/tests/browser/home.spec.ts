@@ -575,11 +575,11 @@ test("one opens a decision beside the list, takes it, and J leads to the next on
   const panel = phone() ? page.locator("#main") : page.getByRole("complementary", { name: "Your decision" });
   await expect(panel.getByRole("heading", { name: "Refuse late saves from a stopped worker" })).toBeVisible();
   const next = panel.getByRole("button", { name: /^Next: / });
-  // The link beside the title is not under what lies over it.
+  // The link beside the title is not under what stands above it.
   const whole = panel.getByRole("link", { name: "Open task" });
   await whole.click({ trial: true });
   const [link, over] = [(await whole.boundingBox())!, (await next.boundingBox())!];
-  expect(link.x + link.width).toBeLessThanOrEqual(over.x);
+  expect(link.y).toBeGreaterThanOrEqual(over.y + over.height);
   await expect(next).toHaveAccessibleName("Next: 7 more need you");
   // The title needs the room, so one word has to do.
   await expect(next).toHaveText("Next", { useInnerText: true });

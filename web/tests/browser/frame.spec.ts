@@ -215,26 +215,26 @@ test("the page stays where it is while the focus goes through the frame", async 
   expect(new Set(moved)).toEqual(new Set([300]));
 });
 
-test("the Lead takes the place of an artifact beside the task, and gives it back", async ({ page, orchard }) => {
+test("the Lead and an artifact stand beside the task as two tabs, and what is opened again keeps its own", async ({ page, orchard }) => {
   test.skip(phone(), "There is no room beside a page.");
   orchard.mock.artifacts.fill();
-  await orchard.open("tasks/t-pays?artifact=art-flag");
+  await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-flag");
   const beside = page.getByRole("complementary", { name: "Artifact" });
   await expect(beside).toBeVisible();
   await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
   await expect(field(page)).toBeFocused();
   await expect(title(page)).toHaveText("Show who pays before every start");
   await expect(beside).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(panel(page)).toHaveCount(0);
-  await expect(beside).toBeVisible();
-  // One that is opened meanwhile takes the place back.
-  await page.getByRole("button", { name: "Close what is beside the task" }).click();
-  await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
-  await expect(field(page)).toBeFocused();
+  const tabs = page.getByRole("tablist", { name: "Open beside the page" }).getByRole("tab");
+  await expect(tabs).toHaveText(["Flag", "Lead"]);
   await page.getByRole("region", { name: "Rollout" }).getByRole("link", { name: /who-pays/ }).click();
   await expect(panel(page)).toHaveCount(0);
   await expect(beside).toBeVisible();
+  await expect(tabs).toHaveText(["Flag", "Lead"]);
+  // Escape closes the panel with all of them.
+  await page.keyboard.press("Escape");
+  await expect(beside).toHaveCount(0);
+  await expect(tabs).toHaveCount(0);
 });
 
 for (const list of ["projects", "tasks"]) {

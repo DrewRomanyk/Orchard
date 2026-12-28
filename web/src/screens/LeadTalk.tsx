@@ -46,7 +46,7 @@ export function LeadPanel({ id, about }: { id: string; about: Thing | undefined 
         const { lead } = project;
         return (
           <div className="flex grow flex-col">
-            <PanelTitle name={`The Lead of ${project.name}`} end={lead && talk.value && <Refresh project={id} lead={lead} talk={talk.value} />}>The Lead of <ProjectName of={project} /></PanelTitle>
+            <PanelTitle name={`The Lead of ${project.name}`} end={lead && talk.value && <Fresh project={id} lead={lead} talk={talk.value} />}>The Lead of <ProjectName of={project} /></PanelTitle>
             <div className="mx-auto flex w-full max-w-[calc(var(--col-reading)+2rem)] flex-1 flex-col px-4 pt-3">
               <Wait of={talk} what="what was said">
                 {(talk) => (
@@ -104,46 +104,45 @@ function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; t
   );
 }
 
-const REFRESH = <><Again />Refresh</>;
+const FRESH = "Start fresh";
 
-/** The Lead begins a fresh conversation. One that is at work is only stopped after the owner said so. */
-function Refresh({ project, lead, talk }: { project: string; lead: Lead; talk: LeadMessage[] }) {
+/** Another Lead takes over, who remembers nothing of what was said. So a tap says that first, and only the one in its menu does it. */
+function Fresh({ project, lead, talk }: { project: string; lead: Lead; talk: LeadMessage[] }) {
   const [asking, ask] = useState(false);
   const [button, closed] = useFocusBack();
   const last = talk.at(-1);
   const off = !last ? "Nothing was said yet." : last.marks.some(({ what }) => what === "refreshed") && "Nothing was said since the last time.";
-  // Once open it stays, so that whoever reads it sees that the Lead ended meanwhile.
-  if (lead.status !== "working" && !asking) return <Begin {...{ project, lead, talk }} off={off} />;
+  const works = lead.status === "working";
+  // Once open it stays, so that whoever reads it sees what changed meanwhile.
+  const closes = off !== false && !works && !asking;
   return (
     <Popover open={asking} onOpenChange={ask} onOpenChangeComplete={closed}>
-      <PopoverTrigger ref={button} render={<Button variant="outline" size="sm" className="touch:min-h-touch" focusableWhenDisabled disabled={!last} title={last ? TITLE : "Nothing was said yet."} />}>{REFRESH}</PopoverTrigger>
-      <PopoverContent align="end" aria-label={STOPS} className="grid w-[calc(100vw-1rem)] gap-3 p-4 text-sm sm:w-96">
-        <h2 className="text-base font-semibold">{STOPS}</h2>
-        <p>The Lead is at work. Refreshing stops it now. Questions that it was looking at come to you. A message of yours without an answer stays, and goes to the Lead with your next tap on Send.</p>
+      <PopoverTrigger ref={button} render={<Button variant="outline" size="sm" className="shrink-0 touch:min-h-touch" focusableWhenDisabled disabled={closes} title={closes ? off : "Begin with a new Lead. It asks first."} />}><Again />{FRESH}</PopoverTrigger>
+      <PopoverContent align="end" aria-label="Start fresh with a new Lead?" className="grid w-[calc(100vw-1rem)] gap-3 p-4 text-sm sm:w-96">
+        <h2 className="text-base font-semibold">Start fresh with a new Lead?</h2>
+        <p>It reads the project again. What was said here stays for you to read, but the new Lead does not remember it.</p>
+        {works && <p>The Lead is at work, and this stops it now. Questions that it was looking at come to you. A message of yours without an answer goes to the new Lead with your next tap on Send.</p>}
         <div className="flex flex-wrap justify-end gap-2">
-          <Button variant="outline" className="touch:min-h-touch" onClick={() => ask(false)}>Keep it at work</Button>
-          <DoneContext value={(how) => { if (how !== "unknown") ask(false); }}><Begin {...{ project, lead, talk }} off={false} stops /></DoneContext>
+          <Button variant="outline" className="touch:min-h-touch" onClick={() => ask(false)}>Keep this Lead</Button>
+          <DoneContext value={(how) => { if (how !== "unknown") ask(false); }}><Begin {...{ project, lead, talk, off, works }} /></DoneContext>
         </div>
       </PopoverContent>
     </Popover>
   );
 }
 
-const STOPS = "Stop the Lead and begin a fresh conversation?";
-const TITLE = "Begin a fresh conversation. What was said stays here for you.";
-
-function Begin({ project, lead: { status, run }, talk, off, stops = false }: { project: string; lead: Lead; talk: LeadMessage[]; off: string | false; stops?: boolean }) {
+function Begin({ project, lead: { run }, talk, off, works }: { project: string; lead: Lead; talk: LeadMessage[]; off: string | false; works: boolean }) {
   const change = useChange();
   const silent = () => undefined;
-  const shown = useShown({ generation: run?.generation ?? 0, working: status === "working", newest: talk.at(-1)?.n ?? 0, mark: markBelow(talk) }, {
+  const shown = useShown({ generation: run?.generation ?? 0, working: works, newest: talk.at(-1)?.n ?? 0, mark: markBelow(talk) }, {
     // What was said stands beside it, and so does another line.
-    generation: stops ? "which run of the Lead this is" : silent, newest: silent, mark: silent, working: "whether the Lead is at work",
+    generation: works ? "which run of the Lead this is" : silent, newest: silent, mark: silent, working: "whether the Lead is at work",
   });
   return (
-    <Act change={change} shown={shown} off={off} hush size={stops ? undefined : "sm"} look={stops ? "stop" : "plain"} title={off || TITLE} className="touch:min-h-touch" onAct={({ mark, ...was }) =>
+    <Act change={change} shown={shown} off={!works && off} look={works ? "stop" : "go"} className="touch:min-h-touch" onAct={({ mark, ...was }) =>
       void change.send<LeadMessage[], RefreshLead>(`${paths.project(project)}/lead/refresh`, { ...was, ...(mark !== undefined && { mark }) }, {
-        say: "The Lead begins anew with your next message", shows: paths.read.leadTalk(project), focus: TO_LEAD,
-      })}>{stops ? "Stop it and refresh" : REFRESH}</Act>
+        say: "A new Lead begins with your next message", shows: paths.read.leadTalk(project), focus: TO_LEAD,
+      })}>{FRESH}</Act>
   );
 }
 

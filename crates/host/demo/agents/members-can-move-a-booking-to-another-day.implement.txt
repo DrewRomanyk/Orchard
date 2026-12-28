@@ -31,7 +31,13 @@ wait 40
 call attach_evidence {"claim": "Whoever is too late keeps the old place", "method": "node --test", "observed": "The move is refused with “You keep your place”, and the booking did not change"}
 run node scripts/accessibility.js
 wait 25
+# What the owner wrote meanwhile comes first, or the end is refused.
+from-here
+call take_messages {}
+if messages say I read your message. The work was done when it came, so what I hand in is still what the approved design says. If you want it different, send the result back with these words.
+if messages call save_progress {"note": "I read the message that came while I worked.", "handled": "$ids"}
 call finish_phase {"summary": "A member picks another day for the same class, in any gym. The old place is free again only once the new one is theirs.", "gaps": ["Two members who take the last place in the same second were not tried."]}
+again refused
 finish
 
 == run 2

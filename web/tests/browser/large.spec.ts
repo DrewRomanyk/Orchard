@@ -118,9 +118,9 @@ test("what stands beside a task fills the window, also below the message that Or
   orchard.mock.artifacts.fill();
   const log = orchard.mock.world.logs.get("t-pays-review")!;
   for (let n = 0; n < 40; n++) log.push({ n: 100 + n, run: 1, at: new Date().toISOString(), kind: "said", text: `I looked at part ${n}.` });
-  await orchard.open("tasks/t-pays?artifact=art-pull");
+  await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-pull");
   const beside = page.getByRole("complementary");
-  await expect(beside.getByRole("button", { name: "Close what is beside the task" })).toBeVisible();
+  await expect(beside.getByRole("button", { name: "Close the panel" })).toBeVisible();
   const covered = () => beside.evaluate((el) => {
     const { top, bottom } = el.getBoundingClientRect();
     const tab = el.querySelector("button")!.getBoundingClientRect();
@@ -134,6 +134,6 @@ test("what stands beside a task fills the window, also below the message that Or
     }
     // A page that is still opening can go back to its beginning.
     await expect.poll(() => page.evaluate(() => { scrollTo(0, 400); return scrollY; })).toBeGreaterThan(100);
-    await expect.poll(covered).toEqual({ tab: false, over: 0, top: offline ? 116 : 52 });
+    await expect.poll(covered).toEqual({ tab: false, over: 0, top: 0 });
   }
 });

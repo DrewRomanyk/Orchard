@@ -133,7 +133,7 @@ function Hands({ to, children }: { to: string; children: ReactNode }) {
 
 /** What else a start gives to the Lead, where one does not see it. */
 const Also = ({ project, talk }: { project: Project["id"]; talk: LeadMessage[] }) => talk.some(isWaiting) &&
-  <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands in <a className="text-primary" href={href(["projects", project], { panel: leadPanel(project) })}>its conversation</a>.</p>;
+  <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands in <a className="text-primary" href={href(["projects", project], { panel: leadPanel(project) })}>its thread</a>.</p>;
 
 function HasLead({ project, label, without, written, quiet = false, next, back, tools, id = WISH, thread, draft, initiative }: Goes & { project: Project }) {
   const host = useHost();
