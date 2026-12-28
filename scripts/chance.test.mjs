@@ -84,7 +84,7 @@ before(() => {
   root = mkdtempSync(join(tmpdir(), "orchard-chance-"));
   for (const [file, text] of Object.entries({
     [LOOK]: 'import { test } from "./orchard.ts";', "web/tests/browser/orchard.ts": 'import {\n  Mock,\n} from "../../mock/server.ts";\nimport type { A } from "../../src/api/types.ts";',
-    "web/mock/server.ts": 'export * from "./story.ts";\nimport { words } from "../src/ui/words.ts";', "web/src/ui/words.ts": 'import "./deep.ts";\nimport type { A } from "../api/types.ts";', "web/src/ui/deep.ts": "", "web/src/api/types.ts": "", "web/mock/story.ts": "", "web/mock/other.ts": "", "web/tests/host/proof.spec.ts": "", "web/src/screens/HandOver.tsx": "", "web/tests/browser/hand-over.spec.ts": "",
+    "web/mock/server.ts": 'export * from "./story.ts";\nimport { words } from "../src/ui/words.ts";', "web/src/ui/words.ts": 'import "./deep.ts";\nimport type { A } from "../api/types.ts";', "web/src/ui/deep.ts": "", "web/components/main.tsx": 'import { copy } from "../src/ui/copy.ts";', "web/src/ui/copy.ts": "", "web/tests/browser/components.spec.ts": "", "web/src/api/types.ts": "", "web/mock/story.ts": "", "web/mock/other.ts": "", "web/tests/host/proof.spec.ts": "", "web/src/screens/HandOver.tsx": "", "web/tests/browser/hand-over.spec.ts": "",
     "journeys/one.rs": "mod desk;\nmod common { }", "journeys/desk.rs": "", "journeys/two.rs": "",
   })) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -99,7 +99,7 @@ test("a change stands near to a test through its file, its helpers and the page 
     [LOOK, LOOK], [LOOK, "web/tests/browser/orchard.ts"], [LOOK, "web/mock/server.ts"], [LOOK, "web/mock/story.ts"], [LOOK, "web/mock/proof/a.json"], [LOOK, "web/mock/gone.ts"], [LOOK, "kinds/a/kind.json"],
     [LOOK, "web/src/screens/Settings.tsx"], [LOOK, "web/src/ui/settings.ts"], [LOOK, "web/src/screens/Setting.tsx"], ["web/tests/browser/notices.spec.ts", "web/src/ui/notices.ts"], ["web/tests/browser/ask.spec.ts", "web/src/screens/Asks.tsx"],
     [LOOK, "web/src/ui/words.ts"], [LOOK, "web/src/ui/deep.ts"], [LOOK, "web/src/theme.css"], [LOOK, "web/public/sign.svg"],
-    ["web/tests/browser/components.spec.ts", "web/components/main.tsx"], ["web/tests/browser/components.spec.ts", "web/src/components/menu.tsx"], [LOOK, "crates/host/src/panel/policy.txt"], ["web/tests/browser/hand-over.spec.ts", "web/src/screens/HandOver.tsx"], ["web/tests/host/proof.spec.ts", "web/src/screens/Proof.tsx"],
+    ["web/tests/browser/components.spec.ts", "web/components/main.tsx"], ["web/tests/browser/components.spec.ts", "web/src/components/menu.tsx"], ["web/tests/browser/components.spec.ts", "web/src/ui/copy.ts"], [LOOK, "crates/host/src/panel/policy.txt"], ["web/tests/browser/hand-over.spec.ts", "web/src/screens/HandOver.tsx"], ["web/tests/host/proof.spec.ts", "web/src/screens/Proof.tsx"],
     ["web/tests/host/proof.spec.ts", "crates/host/demo/story.json"],
     ["journeys/one.rs", "journeys/one.rs"], ["journeys/one.rs", "journeys/desk.rs"], ["journeys/one.rs", "journeys/from-41.sql"], ["journeys/one.rs", "journeys/gone.rs"],
     [LOOK, "Cargo.lock"], [LOOK, "scripts/chance.mjs"], [LOOK, "scripts/near.mjs"],

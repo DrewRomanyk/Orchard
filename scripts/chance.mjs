@@ -35,7 +35,8 @@ const TESTS = /^web\/(tests|mock)\//;
 const nameOf = file => file.split("/").at(-1).split(".")[0].replaceAll(/\W/g, "").toLowerCase().replace(/s$/, "");
 /** The files that a page test is made of: those of web/tests and web/mock, and what these use of the page itself. */
 function partsOf(root, spec) {
-  const parts = new Set([spec]);
+  // This one opens a page of its own, which no import of the test names.
+  const parts = new Set([spec, ...(spec === "web/tests/browser/components.spec.ts" ? ["web/components/main.tsx"] : [])]);
   // A set also visits what is added on the way.
   for (const file of parts) {
     if (!existsSync(join(root, file))) continue;
@@ -61,7 +62,7 @@ export function touches(root, files, isUnknown, { file }) {
   const near = files.find(one => parts.has(one) || file.startsWith("web/") && /^web\/(src|components)\/.*\.tsx?$/.test(one) && nameOf(one) === nameOf(file)
     // One that is gone is part of nothing any more, and one that is data stands in no import.
     || file.startsWith("journeys/") && one.startsWith("journeys/") && !(one.endsWith(".rs") && existsSync(join(root, one)))
-    // It opens a page of its own, which is built from these.
+    // All of them stand on its page.
     || file === "web/tests/browser/components.spec.ts" && /^web\/(src\/)?components\//.test(one)
     || file.startsWith("web/") && (TESTS.test(one) || /^web\/(src|public)\//.test(one) && !/\.tsx?$/.test(one)) && !(one.endsWith(".ts") && existsSync(join(root, one)))
     || file.startsWith("web/") && /^(kinds|crates\/host\/src\/panel)\//.test(one) // The page's mock reads them.

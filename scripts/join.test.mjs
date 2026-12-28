@@ -722,6 +722,10 @@ test("a joint change under a new name knows what failed by chance under the old 
   change(now => Object.assign(now, { issues: [], pulls }));
   git("push", "--quiet", "origin", `${sha}:refs/keep/one`, ":refs/heads/train/one");
   assert.match(works("make", "three", "1"), /a tap: https/);
+  // And if the new one has the old name.
+  change(now => now.issues = []);
+  git("worktree", "remove", "--force", join(home, ".cache/orchard/join/one"));
+  assert.match(works("make", "one", "1"), /a tap: https/);
   change(now => Object.assign(now, { issues: [], isIssuesGone: true }));
   assert.equal(run("make", "four", "1").code, 1);
   assert(!existsSync(join(home, ".cache/orchard/join/four")), "nobody could put it down, so nothing was made");

@@ -144,7 +144,7 @@ async function make(name, ...numbers) {
     console.log(`#${number}  ${short(headRefOid)}  ${title}`);
   }
   for (const other of alongWith(commit, pulls.map(one => one.number), all)) console.log(`They bring this along: ${other}`);
-  keepOthers(commit, present, branch);
+  keepOthers(commit, present);
 
   mkdirSync(home, { recursive: true });
   git("worktree", "add", "--quiet", "--detach", folder, commit);
@@ -208,12 +208,13 @@ const joinedIn = commit => [...git("log", "--first-parent", "--reverse", "--form
 
 /**
  * Another name for the same pull requests must not forget what failed by chance under this one. So those tests get their
- * issues, and then neither a check nor a merge lets them do it again. `own` is the branch that this is about.
+ * issues, and then neither a check nor a merge lets them do it again. A branch
+ * that had this name before is another one.
  */
-function keepOthers(commit, present, own) {
+function keepOthers(commit, present) {
   const parts = new Set(joinedIn(commit).map(([, number]) => number));
   const pulls = JSON.parse(gh("pr", "list", "--state", "all", "--base", "next", "--limit", "200", "--json", "state,headRefName,headRefOid"));
-  const heads = new Set([...Object.entries(present), ...pulls.filter(one => one.state !== "MERGED").map(one => [one.headRefName, one.headRefOid])].filter(([name]) => name.startsWith("train/") && name !== own).map(([, head]) => head));
+  const heads = new Set([...Object.entries(present), ...pulls.filter(one => one.state !== "MERGED").map(one => [one.headRefName, one.headRefOid])].filter(([name]) => name.startsWith("train/")).map(([, head]) => head).filter(head => head !== commit));
   if (heads.size === 0) return;
   fetch(...heads);
   const failures = [...heads].filter(head => joinedIn(head).some(([, number]) => parts.has(number)))
@@ -451,7 +452,7 @@ function merge(number) {
   }
   const since = git("rev-list", "--count", "--no-merges", `${headRefOid}..origin/next`);
   if (since !== "0") console.log(`next got ${since} commits meanwhile, which nobody tested together with this.`);
-  if (byChance(failures).length > 0) keepOthers(headRefOid, branches(), headRefName);
+  if (byChance(failures).length > 0) keepOthers(headRefOid, branches());
   sayChance(number, byChance(failures));
   gh("pr", "merge", number, "--merge", "--match-head-commit", headRefOid);
   if (look().state !== "MERGED") refuse(`GitHub took the order, but #${number} is not merged yet. Look there.`);
