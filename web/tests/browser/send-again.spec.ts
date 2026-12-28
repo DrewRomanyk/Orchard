@@ -51,6 +51,8 @@ for (const [what, change] of Object.entries(CHANGES)) {
     // The form still shows what was sent, also for whoever left it and came back.
     await page.goto(`${orchard.url}#/settings`);
     await page.goto(`${orchard.url}#/projects/prj-orchard/write`);
+    // It answers again, so what changed is on the page by now.
+    await expect(button(page, "Create task")).toHaveAttribute("aria-disabled", "false", { timeout: 8_000 });
     await expect(design).toHaveValue(wrote);
     await expect(design).toBeDisabled();
     // Steps that are other ones now are not what was sent.
