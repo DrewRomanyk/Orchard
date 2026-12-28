@@ -373,8 +373,14 @@ fn nothing_ends_the_right_for_a_flag_that_was_opened_since_the_last_look() {
             text(&says["message"]).contains("somebody can have it"),
             "{way}: {says}"
         );
-        // It says at once why, on the page and in the Inbox, and did not touch the flag.
+        // It says at once why, on the page and in the Inbox, and did not touch the flag. By itself it would
+        // look again a minute after the last time.
+        let refused = Instant::now();
         until_state(&host, &task, "asks");
+        assert!(
+            refused.elapsed() < Duration::from_secs(30),
+            "{way}: at once"
+        );
         assert_eq!(rollout(&host, &task)["share"], "20%");
         assert_eq!(waits_for_owner(&host).len(), 1, "{way}");
         assert_eq!(shop.flag(), (true, 20));
