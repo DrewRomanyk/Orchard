@@ -42,7 +42,7 @@ function Ask({ where, projects }: { where: Exclude<Where, undefined>; projects: 
   const here = project?.id ?? NEW;
   const wish = useWish(key, { text: intent.goal ?? "", set: (goal) => set({ goal }) });
   // What was sent went to one project. Until its end is known there is no other one.
-  const under = useBegunIn(key) ?? projects.find((one) => one.id === wish.open?.project && one.lead)?.id;
+  const under = useBegunIn(key) ?? projects.find((one) => one.id === wish.open?.project)?.id;
   const elsewhere = under !== undefined && under !== here && (under === NEW || projects.some(({ id }) => id === under));
   const goTo = (to: string) => go(initiativeAt(to), { replace: true });
   useEffect(() => { if (elsewhere) goTo(under!); }, [elsewhere, under]);

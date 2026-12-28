@@ -91,8 +91,8 @@ function Ask({ where, projects, draft: has }: { where: Where; projects: Project[
   const project = where === NEW ? undefined : where?.project;
   const here = where === NEW ? NEW : project?.id;
   const wish = useWish(key);
-  // What was sent went to one project. Until its end is known there is no other one. Without a Lead it cannot be sent again.
-  const under = useBegunIn(key) ?? projects.find((one) => one.id === wish.open?.project && one.lead)?.id;
+  // What was sent went to one project. Until its end is known there is no other one.
+  const under = useBegunIn(key) ?? projects.find((one) => one.id === wish.open?.project)?.id;
   const goTo = (to: string) => go(promptAt(to, number), { replace: true });
   const elsewhere = under !== undefined && under !== here && (under === NEW || projects.some(({ id }) => id === under));
   useEffect(() => { if (elsewhere) goTo(under!); }, [elsewhere, under]);
