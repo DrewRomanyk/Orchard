@@ -597,7 +597,7 @@ fn a_lead_works_in_a_closed_room() {
         all.any(|one| one.unwrap().path().join("notes.md").exists())
     };
     until(written, || "the Lead wrote nothing".into());
-    assert!(shop.works());
+    until(|| shop.works(), || "nothing runs in the room".into());
     // Closing ends the room, and the next Host finishes what is left.
     shop.host.stop();
     shop.host = again(&shop.place, &[]);
@@ -757,7 +757,7 @@ fn a_stop_ends_the_room_of_an_agent_that_orchard_does_not_see() {
     let words = "Before that is settled Orchard does not see this agent. Stop still ends its closed \
                  room, and the agent with it. What it hands in counts.";
     shop.until_said(&task, words);
-    assert!(shop.works());
+    until(|| shop.works(), || "nothing runs in the room".into());
     shop.stop(&task);
     until(|| !shop.works(), || "the room goes on".into());
     shop.until_said(&task, "is left outside its closed room, which has ended.");
@@ -1464,7 +1464,7 @@ hang
     shop.host.tap(&at("/messages"), &more);
     let log = || shop.host.get(&at("/log")).to_string();
     until(|| log().contains("Written."), log);
-    assert!(shop.works(), "its room is there");
+    until(|| shop.works(), || "nothing runs in the room".into());
     shop.host.tap(&at("/stop"), &json!({ "generation": 2 }));
     let stopped = until_it_is("stopped");
     assert_eq!(stopped["run"]["ending"], "stopped", "{stopped:#}");
