@@ -9,7 +9,9 @@ const KINDS = [
   ["host", /^Browser: test:host\b/],
   ["pages", /^Browser: test:(browser|panel)\b/],
   ["lint", /^(Format|Rust: lint\b.*|Rust: in the documentation|Rust: what reads the page)$/],
-  ["small", /^(Repository|Contracts|Skill pack|Web|(Kind|Script|T3 Code plugin|Omnigent plugin): .+)$/],
+  // These have limits of time against a played server, and beside the other small ones two processors were too few for them.
+  ["plugins", /^(Contracts|(T3 Code|Omnigent) plugin: .+)$/],
+  ["small", /^(Repository|Skill pack|Web|(Kind|Script): .+)$/],
 ];
 export const PARTS = KINDS.map(([kind]) => kind);
 
