@@ -15,24 +15,28 @@ import { useHost, useRead } from "../ui/use.ts";
 import { accountName, count, howItEnded, took } from "../ui/words.ts";
 import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
-import { atBeginning, joinMessages, overlaps, prepend } from "./history.ts";
+import { atBeginning, joinMessages, leftWaiting, overlaps, prepend } from "./history.ts";
 import { aboutPlace } from "../screens/about.ts";
 import { Agent } from "./Agent.tsx";
 import { beside, inShort, isWaiting, named, reaches, read, rows, tally, within, type Did as Done, type Row } from "./steps.ts";
+import { Became, LateWording, OUTDATED, Reword, type Rewords } from "./Own.tsx";
 import { Chunks, Message, Opened, titleOf, Work } from "./Steps.tsx";
 import { Time } from "./Time.tsx";
 
 // What an agent and the owner wrote, with what the agent did in between: in a thread, with a project's Lead, and without a
 // field as the log of a task's phase. See docs/decisions/017-threads.md.
 
-export type Line = LeadMessage | ThreadMessage;
+/** A note to the worker of a task has an ID and no number. */
+export type Line = (LeadMessage | ThreadMessage) & { id?: string; first?: string; outdated?: boolean };
 
 /** With whom the owner writes, or whose log this is. */
 export interface Partner {
   is: "Lead" | "agent" | "worker";
   log: Read<LogLine[]>;
-  /** Absent for a worker, who does not talk with the owner. */
+  /** Absent for a worker, who answers with its work. */
   talk?: Read<Line[]>;
+  /** Where the owner changes a message that nobody got yet. */
+  rewords?: Rewords;
   atWork: boolean;
   run: Run | undefined;
   /** The runs before it, if the Host names them. */
@@ -49,27 +53,33 @@ const BY_ITSELF = 5000;
 /** The messages that are here, with a way to older ones. Those stay as they were read. */
 function useHistory(path: Read<Line[]> | undefined, live: Line[]) {
   const host = useHost();
-  const [kept, keep] = useState(live);
-  const [begins, setBegins] = useState(() => atBeginning(live));
+  // Both at once, or an older page that comes too late would still say that nothing stands before it.
+  const [{ kept, begins }, keep] = useState(() => ({ kept: live, begins: atBeginning(live) }));
   const all = useMemo(() => (kept === live ? kept : joinMessages(kept, live)), [kept, live]);
+  const newest = useRef(live);
   useEffect(() => {
-    if (!overlaps(kept, live)) setBegins(atBeginning(live));
-    keep((before) => joinMessages(before, live));
+    const anew = leftWaiting(newest.current, live);
+    newest.current = live;
+    keep((before) => (anew || !overlaps(before.kept, live) ? { kept: live, begins: atBeginning(live) } : { ...before, kept: prepend(before.kept, live) }));
   }, [live]);
   const older = async () => {
     const [first] = all;
     const page = path && first && await host.before(path, first.n);
     if (!page) return false;
-    setBegins(atBeginning(page));
-    keep((before) => (before[0]?.n === first.n ? prepend(before, page) : before));
+    keep((before) => (before.kept[0]?.n === first.n ? { kept: prepend(before.kept, page), begins: atBeginning(page) } : before));
     return true;
   };
-  // Only the newest messages say how they stand now. What an older one said may be over.
+  // Only the newest messages say how they stand now. What an older one said may be over, so the page claims nothing about it.
   const said = useMemo(() => {
     const now = new Set(live);
-    return all.map((one): Line => (now.has(one) || one.state === undefined ? one : { ...one, state: "answered" }));
+    return all.map((one): Line => {
+      if (now.has(one) || one.state === undefined) return one;
+      const { fate, ...rest } = one;
+      return { ...rest, state: "answered", ...(fate && ["read", "taken_back"].includes(fate.state) && { fate }) };
+    });
   }, [all, live]);
-  return { all: said, begins: begins || path === undefined, older };
+  // Notes to a worker have no older ones, and one that is gone was taken back.
+  return { all: path === undefined ? live : said, begins: begins || path === undefined, older };
 }
 
 /** `foot` is where the owner writes. `opened` shows at once what the newest run did. `fromTop` begins there and not at the end. */
@@ -95,7 +105,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
   const waiting = said.all.filter(isWaiting);
   // The very first message is what the agent works on, although it has not said so yet.
   const begun = said.all.length > waiting.length;
-  const inLine = waiting.map((one) => <Owner key={one.n} message={one} waits={atWork ? "Waits in line" : "Not read yet"} />);
+  const inLine = waiting.map((one) => <Owner key={one.id ?? one.n} message={one} to={to} />);
   const last = list.at(-1);
   const firstWho = list.find(({ kind }) => kind === "who");
   const lastWho = list.findLast(({ kind }) => kind === "who");
@@ -129,6 +139,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
               {atWork && <p aria-live="off" className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><span className="text-working"><Glyph state="working" /></span><span className="truncate"><Working run={run} all={last?.kind === "work" && last.live ? last.all : undefined} /></span></p>}
               {!list.length && !atWork && !waiting.length && <p className="text-muted-foreground">Nothing yet.</p>}
               {begun && inLine}
+              {to.rewords && <LateWording to={to.rewords} here={said.all.flatMap((one) => (one.fate && one.fate.state !== "taken_back" ? [one.first ?? one.id ?? `${one.n}`] : []))} />}
             </div>
             {room.length > 0 && (
               <Fold open={run?.ending === "failed" || run?.ending === "lost"} title={`What the program in the closed room printed (${allLines ? "" : "the last "}${count(room.length, "line")})`}>
@@ -216,7 +227,7 @@ function Older({ load, byItself }: { load: () => Promise<boolean>; byItself: boo
 function OneRow({ row, to, accounts, project, opened, newest, before, alone }: { row: Row<Line>; to: Partner; accounts: Account[] | undefined; project: string | undefined; opened: boolean; newest: boolean; before: string | undefined; alone: boolean }) {
   const { run } = to;
   switch (row.kind) {
-    case "owner": return <Owner message={row.message} />;
+    case "owner": return <Owner message={row.message} to={to} />;
     // In a thread the model stands once, at the field. Only where another account goes on, the talk says so.
     case "who":
       if (to.is === "agent" && before === undefined) return <p className="sr-only">The agent</p>;
@@ -276,16 +287,21 @@ function Did({ row, to: { run, atWork, log }, opened }: { row: DidRow; to: Partn
   );
 }
 
-function Owner({ message, waits }: { message: Line; waits?: string }) {
+function Owner({ message, to: { atWork, run, rewords } }: { message: Line; to: Partner }) {
+  const { fate } = message;
+  const waits = isWaiting(message);
+  if (fate?.state === "taken_back") return <p role="group" aria-label="You" className="justify-self-end pt-5 pb-3 text-right text-sm text-muted-foreground">You took a message back · <Time at={message.at} /></p>;
   return (
     <div role="group" aria-label="You" className="grid justify-items-end gap-0.5 pt-5 pb-3">
       <div className={`grid max-w-4/5 gap-1 rounded-lg rounded-br-sm px-4 py-2.5 text-lg leading-relaxed ${waits ? "border border-dashed border-input" : "bg-muted"}`}>
         {"about" in message && message.about && <p className="text-sm text-muted-foreground">About <a className="text-primary" href={href(...aboutPlace(message.about))}><Inert text={message.about.says} /></a></p>}
         <p><Inert text={message.text} /></p>
+        {message.outdated && <p className="text-sm">{OUTDATED}</p>}
         {"thread" in message && message.thread && <p className="text-sm">With the thread <a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a></p>}
         {"initiative" in message && message.initiative && <p className="text-sm">For the initiative <a className="text-primary" href={href(["initiatives", message.initiative.initiativeId])}><Inert text={message.initiative.name} /></a></p>}
       </div>
-      <p className="text-sm text-muted-foreground">{waits !== undefined && `${waits} · `}<Time at={message.at} /></p>
+      <p className="text-sm text-muted-foreground">{waits && <>{fate ? <Became fate={fate} written={message.at} run={run} atWork={atWork} over={rewords?.over} /> : atWork ? "Waits in line" : "Not read yet"} · </>}<Time at={message.at} />{!waits && fate && <> · <Became fate={fate} written={message.at} run={run} atWork={atWork} over={rewords?.over} /></>}</p>
+      {fate && rewords && <Reword message={message.id ?? `${message.n}`} first={message.first} text={message.text} fate={fate} to={rewords} />}
     </div>
   );
 }

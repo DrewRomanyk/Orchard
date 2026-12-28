@@ -1198,7 +1198,8 @@ async fn another_lead_is_one_line_across_the_conversation() -> Result<()> {
     };
     type Line = (Option<String>, Option<String>, Option<i64>);
     let marks = async || -> Result<Vec<Line>> {
-        let last = store.talk_before("home", project, None, 1).await?.remove(0);
+        // One that waits comes along, however few are asked for.
+        let last = (store.talk_before("home", project, None, 1).await?.pop()).unwrap();
         let name = |lead: Option<orchard_store::MarkedLead>| {
             lead.map(|lead| lead.account + &lead.model.map_or(String::new(), |m| format!(" {m}")))
         };

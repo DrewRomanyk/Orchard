@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { LeadMessage } from "../../src/api/types.ts";
-import { atBeginning, joinMessages, prepend } from "../../src/talk/history.ts";
+import type { Fate, LeadMessage } from "../../src/api/types.ts";
+import { atBeginning, joinMessages, leftWaiting, prepend } from "../../src/talk/history.ts";
 
 function message(n: number): LeadMessage {
   return { n, from: "owner", by: "Owner", at: "2026-01-01T00:00:00Z", text: String(n), state: "waits", marks: [] };
@@ -29,4 +29,10 @@ test("a disjoint live window drops unreachable history and offers another page",
 test("only a short page proves the beginning regardless of message numbers", () => {
   assert.equal(atBeginning(Array.from({ length: 100 }, (_, i) => message(1 + i * 4))), false);
   assert.equal(atBeginning([message(80)]), true);
+});
+
+test("only a message that waited among the newest and is gone from them makes the page read the older ones anew", () => {
+  const fated = (n: number, state: Fate["state"]): LeadMessage => ({ ...message(n), fate: { state, mayChange: false, mayTakeBack: false } });
+  assert.equal(leftWaiting([fated(1, "waits"), message(2)], [message(2), message(3)]), true);
+  assert.equal(leftWaiting([fated(1, "read"), fated(2, "waits")], [fated(2, "got"), message(3)]), false);
 });

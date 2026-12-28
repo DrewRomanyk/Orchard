@@ -1,12 +1,13 @@
 import type { Account, LeftOf } from "../../src/api/types.ts";
 import { audit, dock, expect, test, takes } from "./orchard.ts";
+import { CANNOT } from "../../mock/fates.ts";
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
 
 test("the page says how to pay by use, and an account that is gone only says that", async ({ page, orchard }) => {
   const why = "It was not among your accounts when Orchard started.";
   orchard.mock.world.accounts.push({
-    id: "by-use-0123456789ab", name: "Old work", kind: "codex", available: false, why, budget: "not_set", starts: "ask", pays: "", reach: "",
+    id: "by-use-0123456789ab", name: "Old work", kind: "codex", cannot: CANNOT, available: false, why, budget: "not_set", starts: "ask", pays: "", reach: "",
   });
   await orchard.open("accounts");
   await page.getByText("Details", { exact: true }).click();
@@ -22,7 +23,7 @@ test("the page says how to pay by use, and an account that is gone only says tha
 
 test("an account that is paid by use starts by itself only after the owner allowed that, and says what is missing", async ({ page, orchard }) => {
   const account: Account = {
-    id: "by-use-0123456789ab", name: "Work", kind: "claude", available: true, budget: "not_set", starts: "ask", byUse: { mark: "m1", number: 0 },
+    id: "by-use-0123456789ab", name: "Work", kind: "claude", cannot: CANNOT, available: true, budget: "not_set", starts: "ask", byUse: { mark: "m1", number: 0 },
     pays: "By use, whoever gets the bill of https://gateway.example.", reach: "Its own copy of the repository.",
   };
   orchard.mock.world.accounts.push(account);

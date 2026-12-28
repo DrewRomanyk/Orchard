@@ -28,7 +28,7 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * read. `off` is that reason. `about` is the ID of a heading
  * that says what it is about, where several buttons have the same name. `sending` is what it says meanwhile, and `late` what it says instead after a
  * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
- * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told.
+ * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told, and "all" does so also with what holds for every button.
  */
 export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given }: {
   children: ReactNode;
@@ -45,7 +45,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   sending?: string | undefined;
   late?: string | undefined;
   second?: boolean;
-  hush?: boolean;
+  hush?: boolean | "all";
   className?: string;
   button?: RefObject<HTMLButtonElement | null>;
 }) {
@@ -95,7 +95,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       {!second && <Place id={change.place} />}
       {!second && changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
       {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div> : all.map(draw)}
-      {reason ? <span className={hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
+      {reason ? <span className={hush === "all" || hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
         : missed && <span className="hint" role="status">The page had just moved this button, so nothing was sent.</span>}
       {!second && change.busy && <Sending text={sending} late={late} />}
     </div>

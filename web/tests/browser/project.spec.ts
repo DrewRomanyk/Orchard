@@ -487,17 +487,16 @@ test("write to the Lead at work and at rest, always with the same button", async
   const mine = talk.getByRole("group", { name: "You" });
   await expect(talk).toContainText("The question about kept edits.");
   await expect(talk.getByText("The Lead").first()).toBeVisible();
-  // At work and with nothing written there is only Stop.
   await expect(stop!).toBeVisible();
-  await expect(send!).toHaveCount(0);
+  await expect(send!).toHaveAccessibleDescription("Write your message first.");
   await audit(page);
   await field.fill("  Look at the guide too.  ");
-  await expect(stop!).toHaveCount(0);
+  await expect(stop!).toBeVisible();
   await page.keyboard.press("Shift+Enter");
   await expect(field).toHaveValue("  Look at the guide too.  \n");
   if (test.info().project.name === "phone") await send!.click();
   else await page.keyboard.press("Enter");
-  await expect(mine.last()).toHaveText(/^Look at the guide too\.Waits in line · \d\d:\d\d$/);
+  await expect(mine.last()).toHaveText(/^Look at the guide too\.Waits in line · \d\d:\d\dChangeTake back$/);
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/lead/messages", body: { text: "Look at the guide too.", accountId: "acc-codex", generation: 4, working: true, newest: 2 } });
@@ -602,8 +601,8 @@ test("a tap to the Lead that rests on something older is refused after a lost an
   mock.leavesAtTap = true;
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(field).toBeDisabled();
-  // Brought back sooner, the browser would send the tap once more by itself.
-  await expect(page.getByText("Off until Orchard answers again.")).toBeVisible();
+  // Brought back sooner, the browser would send the tap once more by itself. Stop says it too, only for a screen reader.
+  await expect(page.getByText("Off until Orchard answers again.").last()).toBeVisible();
   mock.leadReplies("prj-orchard", "I am done.");
   free = new Promise((done) => (go = done));
   mock.up = true;
