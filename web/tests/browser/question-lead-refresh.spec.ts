@@ -99,7 +99,8 @@ test("the owner can ask the tool again where they write to the Lead, and goes on
   mock.slow = 400;
   mock.toolSays = { available: true, asking: undefined, why: undefined } as object;
   await page.getByRole("button", { name: /^Who answers: Claude Code/ }).click();
-  const who = page.getByRole("dialog");
+  // What stands there about each tool, and not once more about the one that is chosen.
+  const who = page.getByRole("dialog").getByRole("region", { name: "Claude Code", exact: true });
   await who.getByRole("button", retry).click();
   await expect(who.getByText("Asking Claude Code. This can take half a minute.")).toBeVisible();
   await expect(who.getByText(/^Asked at .*: Claude Code is ready\.$/)).toBeFocused();
