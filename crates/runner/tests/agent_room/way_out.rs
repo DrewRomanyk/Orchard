@@ -207,35 +207,35 @@ print(json.dumps({{
 /// Whoever closes only their own side still waits for the answer, however long the server takes.
 ///
 /// The end of the question has to be there while Orchard still holds a part of it that the server does not take. How
-/// much that needs differs with each connection and with what else runs, so no size is given: each one sends until
-/// Orchard stops reading, then up to 640 KB more, and the room's own list of connections says whether it is so. One that
-/// sent too much for that tries again with less, and the server's pause begins only once all of them are there.
+/// much that needs differs with each connection, and on a busy computer Orchard can also stop for a while before the way
+/// is full. So each server reads nothing until its sender says so, and that waits until the room's own list of
+/// connections has shown the case for the whole pause. If it ends before that, the sender tries once more.
 #[test]
 fn a_server_that_pauses_gets_all_of_a_question_that_has_ended() {
-    const PAUSE: Duration = Duration::from_secs(15);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let name = format!("localhost:{}", listener.local_addr().unwrap().port());
     let mut stage = Stage::new();
-    let all_wait = stage.path("private/notes/home/all-wait");
+    let home = stage.path("private/notes/home");
     thread::spawn(move || {
         for mut one in listener.incoming().flatten() {
-            let all_wait = all_wait.clone();
+            let home = home.clone();
             thread::spawn(move || {
-                while !all_wait.exists() {
+                let mut number = [0; 8];
+                one.read_exact(&mut number).unwrap();
+                let may_read = home.join(str::from_utf8(&number).unwrap());
+                while !may_read.exists() && home.exists() {
                     thread::sleep(Duration::from_millis(50));
                 }
-                thread::sleep(PAUSE);
-                // Of one that tried again, the first connection broke off.
                 let got = std::io::copy(&mut one, &mut std::io::sink()).unwrap_or(0);
-                let _ = one.write_all(format!("{got}").as_bytes());
+                let _ = one.write_all(format!("{}", 8 + got).as_bytes());
             });
         }
     });
     stage.servers = [(name.clone(), Reach::ThisComputer)].into();
     let program = format!(
         r#"
-import array, fcntl, threading
-gives_up = time.monotonic() + 90
+import array, fcntl, itertools, threading
+PAUSE, gives_up, numbers = 15, time.monotonic() + 150, itertools.count(1)
 def on_the_way(one):
     left = array.array("i", [0]); fcntl.ioctl(one, 0x5411, left); return left[0]
 def held(one):
@@ -246,7 +246,7 @@ def held(one):
         if to.endswith(here) and by.endswith(there): return int(queues.split(":")[1], 16), state == "08"
     return 0, False
 def rests(one, is_done):
-    "False once it is done, and true if nothing changes for a second before that."
+    "False once it is done, and true if nothing changes for a second before that. That is only a guess."
     before = None
     while not is_done():
         now = on_the_way(one), held(one)
@@ -254,52 +254,53 @@ def rests(one, is_done):
         elif time.monotonic() > since + 1: return True
         time.sleep(nap); nap = .02
     return False
-def fills(one, part, more):
-    sent = 0
-    while True:
-        one.sendall(bytes(part)); sent += part
-        if rests(one, lambda: held(one)[0] == 0): break
+def fills(one, number, more):
+    one.sendall(number.encode()); sent = len(number)
+    while not rests(one, lambda: held(one)[0] == 0) or sent == len(number):
+        one.sendall(bytes(65536)); sent += 65536
     fits = 0
     while not rests(one, lambda: on_the_way(one) == 0) and fits < more:
         one.sendall(bytes(16384)); sent += 16384; fits += 1
     one.shutdown(socket.SHUT_WR)
-    # The end counts as one byte.
-    waits = rests(one, lambda: held(one)[0] < 2) and on_the_way(one) == 0 and held(one)[1]
-    return sent, waits, fits - 1
-back, there = [], []
+    return sent, fits
+def stands(one):
+    "Whether it is the case for the whole pause. The end counts as one byte."
+    if rests(one, lambda: on_the_way(one) == 0 and held(one)[1]): return False
+    end = time.monotonic() + PAUSE
+    while time.monotonic() < end:
+        if held(one)[0] < 2: return False
+        time.sleep(.1)
+    return True
+back = []
 def tries(more):
-    part, waits = 65536, False
-    while not waits and time.monotonic() < gives_up:
+    is_case = False
+    while not is_case and time.monotonic() < gives_up:
+        number, sent = f"{{next(numbers):08}}", 0
         try:
             one = open_to("CONNECT {name} HTTP/1.1")[0]
-            sent, waits, more = fills(one, part, more)
-        except OSError: pass
-        print(f"{{more}} waits: {{waits}}", flush=True)
-        if more < 0: part = 16384
-    there.append(waits)
-    while len(there) < 40: time.sleep(.05)
-    if not all(there): return
-    open(os.environ["HOME"] + "/all-wait", "w").close()
-    time.sleep(12); rest, has_ended = held(one)
-    print("Most of the pause is over", flush=True)
-    one.settimeout(40)
-    try: got = int(one.recv(99) or 0)
-    except OSError as why: got = str(why)
-    back.append([sent, got, rest > 1 and has_ended, rest])
+            sent, fits = fills(one, number, more)
+            is_case = stands(one)
+            open(os.environ["HOME"] + "/" + number, "w").close()
+            one.settimeout(40); got = int(one.recv(99) or 0); one.close()
+            more = max(fits - 1, 0)
+        except OSError as why: got = str(why)
+        back.append([sent, got, is_case])
+        if sent != got: return
 all_of_them = [threading.Thread(target=tries, args=(step,)) for step in range(1, 41)]
 for one in all_of_them: one.start()
-for one in all_of_them: one.join()
-print(json.dumps(sorted(back)), flush=True)
+for one in all_of_them:
+    while one.is_alive(): print("Not over yet", flush=True); one.join(5)
+print(json.dumps(sorted(back, key=str)), flush=True)
 "#
     );
     let (_run, events) = play(&stage, &program);
-    let (said, lines) = told(&events);
+    let said = told(&events).0;
     let said = said.as_array().unwrap();
-    assert_eq!(said.len(), 40, "not all of them got there: {lines:?}");
     for one in said {
         assert_eq!(one[0], one[1], "{one}");
-        assert_eq!(one[2], true, "Orchard did not hold it any more: {one}");
     }
+    let cases = said.iter().filter(|one| one[2] == true).count();
+    assert_eq!(cases, 40, "not all of them got there: {said:?}");
 }
 
 /// The stand-in for a company's proxy alone knows where the one server is. The others are near.
