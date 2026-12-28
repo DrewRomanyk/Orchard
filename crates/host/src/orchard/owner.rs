@@ -21,7 +21,7 @@ use orchard_store::{
 
 use super::{
     Orchard, Reply, SPACE,
-    accounts::Ask,
+    accounts::{Ask, pace_at},
     asks::{self, For},
     beforehand::may_use,
     blocking, brief, bundles, fault,
@@ -1217,15 +1217,23 @@ impl OwnerDesk for Orchard {
             Ok(found) => {
                 shown.more = found.more;
                 for one in found.limits {
-                    let resets = match one.resets {
-                        Some(at) => self.store.moment(at).await?,
-                        None => None,
+                    let pace = pace_at(&one, read.read, super::runs::now() / 1000);
+                    let moment = async |at: Option<i64>| match at {
+                        Some(at) => self.store.moment(at).await,
+                        None => Ok(None),
                     };
+                    let resets = moment(one.resets).await?;
+                    let runs_out = moment(pace.and_then(|pace| pace.runs_out)).await?;
                     shown.limits.push(LeftOf {
                         name: one.name,
                         left: one.left,
                         of: one.of,
                         resets,
+                        pace: pace.map(|pace| Pace {
+                            is: show::pace(pace.is),
+                            even: pace.even,
+                            runs_out,
+                        }),
                     });
                 }
             }

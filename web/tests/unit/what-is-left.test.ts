@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { LeftOf } from "../../src/api/types.ts";
-import { age, looksAgain, lowest, stillLeft } from "../../src/screens/whatIsLeft.ts";
+import { age, looksAgain, lowest, paceNow, stillLeft } from "../../src/screens/whatIsLeft.ts";
 
 const READ = "2026-12-24T21:30:00Z";
 const at = (time: string) => Date.parse(`2026-12-${time}:00Z`);
@@ -38,6 +38,17 @@ test("a page looks once more after the first limit started again or once the rea
   assert.equal(looksAgain(read({ name: "Five hours", left: 3, resets: "2026-12-24T21:30:05Z" })), at("24T21:31") + 1000);
   assert.equal(looksAgain(read(limit("Monthly", 60))), at("24T21:40"), "an old reading is worth a new one");
   assert.equal(looksAgain({ limits: [], more: false, reading: true }), undefined);
+});
+
+test("a pace is gone once its reading is old, and while nobody knows the time", () => {
+  const pace = { is: "over", even: 40 } as const;
+  const one = { ...limit("Weekly", 11, "29T01:42"), pace };
+  for (const now of ["24T21:30", "24T21:39"]) assert.equal(paceNow(one, READ, at(now)), pace);
+  // An answer says its time in whole seconds, and a reading with its thousandths.
+  assert.equal(paceNow(one, READ, at("24T21:30") - 999), pace);
+  for (const now of ["24T21:29", "24T21:40", "30T00:00"]) assert.equal(paceNow(one, READ, at(now)), undefined);
+  assert.equal(paceNow(one, READ, undefined), undefined);
+  assert.equal(paceNow(limit("Weekly", 11), READ, at("24T21:30")), undefined);
 });
 
 test("a reading says how old it is only once it is old", () => {

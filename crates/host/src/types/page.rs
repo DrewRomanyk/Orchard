@@ -213,8 +213,8 @@ const WRITTEN: &str = "line";
 /// `contracts/artifact/answer.schema.json` has it.
 const OUTSIDE: &str = "atLeast atMost is step value was";
 
-/// The runner holds these in one or four bytes, and the store the last one in four.
-const SMALL: &str = "code left minutes";
+/// The runner and the rule of the pace hold these in one or four bytes, and the store the last one in four.
+const SMALL: &str = "code even left minutes";
 
 /// Of a file that a worker attached. `evidence_file.rs` refuses a larger one before it is kept.
 const SHOWN: &str = "height size width";

@@ -380,10 +380,17 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("WhatIsLeft", read.iter().map(json).collect());
     let alone = LeftOf {
         of: None,
+        pace: Some(Pace {
+            is: PaceIs::Under,
+            even: 5,
+            runs_out: None,
+        }),
         ..what_is_left().limits[0].clone()
     };
     let resets = what_is_left().limits[1].clone();
     add("LeftOf", vec![json(&alone), json(&resets)]);
+    let over = what_is_left().limits[0].pace.clone();
+    add("Pace", vec![json(&alone.pace), json(&over)]);
     add("KeptAnswer", vec![json(&kept_answer())]);
     let risk = Risk {
         accepted_at: None,
