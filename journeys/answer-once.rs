@@ -178,7 +178,8 @@ impl FromThePage for Store {
             Some(request) => self.shows(&request.phase).await?,
             None => None,
         };
-        let answered = self.answer(tap, &[choice], receiver(shown, outdates));
+        let choices = [choice];
+        let answered = self.answer(tap, &choices, receiver(shown, outdates));
         Ok(match answered.await? {
             Tapped::Done(mut receipts) => Tapped::Done(receipts.remove(0)),
             Tapped::Repeat(about) => Tapped::Repeat(about),
@@ -387,6 +388,7 @@ impl Team {
             left_out: None,
             starts: None,
             optional: &[],
+            rollouts: &[],
         };
         self.one.approve(tap, task, shown).await
     }
@@ -648,12 +650,12 @@ async fn of_two_answers_one_counts_and_nothing_starts() -> Result<()> {
     assert_eq!(team.statuses().await?[0], Status::Asks);
     let question = team.question(&id).await?;
     let (yes, no_) = (
-        choice(&question, Some(0), ""),
-        choice(&question, Some(1), ""),
+        [choice(&question, Some(0), "")],
+        [choice(&question, Some(1), "")],
     );
     let (a, b) = tokio::try_join!(
-        team.one.answer(tap(), &[yes], ENDED),
-        team.two.answer(tap(), &[no_], ENDED)
+        team.one.answer(tap(), &yes, ENDED),
+        team.two.answer(tap(), &no_, ENDED)
     )?;
     let receipt = match (a, b) {
         (Tapped::Done(mut first), second) | (second, Tapped::Done(mut first)) => {
@@ -863,6 +865,7 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
             left_out: None,
             starts: None,
             optional: &[],
+            rollouts: &[],
         };
         let yes = [choice(&question, Some(0), "")];
         let answer = team.one.answer(tap(), &yes, ENDED);
@@ -1066,6 +1069,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         left_out: None,
         starts: None,
         optional: &[],
+        rollouts: &[],
     };
     let published = team.one.approve(named("p"), &team.task, shown).await?;
     assert_eq!(done(published).fenced, std::slice::from_ref(&reviewer));
@@ -2284,6 +2288,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 left_out: None,
                 starts: None,
                 optional: &[],
+                rollouts: &[],
             };
             let request = format!("approve {task}");
             Ok(once(host.approve(named(&request), task, shown).await?))
@@ -5286,6 +5291,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
             left_out: None,
             starts: None,
             optional: &[],
+            rollouts: &[],
         };
         team.one.approve(tap(), &team.task, shown).await
     };
@@ -5329,6 +5335,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
         left_out: None,
         starts: None,
         optional: &[],
+        rollouts: &[],
     };
     done(team.one.approve(tap(), &team.task, again).await?);
     done(team.one.note_now(tap(), build, "Hm", 3, None).await?);

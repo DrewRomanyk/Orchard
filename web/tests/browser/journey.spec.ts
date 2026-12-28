@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, beside, dock, doing, expect, made, more, needsYou, picker, standing, startLater, step, takes, test } from "./orchard.ts";
+import { audit, beside, dock, doing, expect, made, more, needsYou, newTask, picker, standing, startLater, step, takes, test } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -240,23 +240,8 @@ test("edit a design, and see which work an approval would stop", async ({ page, 
   expect(orchard.sent().at(-1)!.body).toMatchObject({ revision: 2, stops: [{ phaseId: "t-pays-review" }] });
 });
 
-test("a title or a design that is too long says so before the tap", async ({ page, orchard }) => {
+test("a design that is too long says so before the tap", async ({ page, orchard }) => {
   const long = (what: string, has: number, most: number) => `${what} has ${has} characters. At most ${most} are possible.`;
-  await orchard.open("projects/prj-orchard/write");
-  await page.getByRole("radio", { name: /Build and review/ }).check();
-  const title = page.getByLabel("Title");
-  const create = page.getByRole("button", { name: "Create task" });
-  // Spaces around it are not sent, and a browser and the Host count this sign as two.
-  await title.fill(` ${"x".repeat(200)} `);
-  await expect(create).not.toHaveAttribute("aria-disabled", "true");
-  await title.fill(`${"x".repeat(199)}😀`);
-  await expect(create).toHaveAccessibleDescription(long("The title", 201, 200));
-  await expect(create).toHaveAttribute("aria-disabled", "true");
-  await audit(page);
-  await title.fill("Bells");
-  await page.getByLabel("Brief", { exact: true }).fill("x".repeat(100_001));
-  await expect(create).toHaveAccessibleDescription(long("The brief", 100_001, 100_000));
-
   // An older design that is longer can be corrected, but not grow.
   const { latest } = orchard.mock.task("t-pays").design;
   latest.text = "x".repeat(100_002);
@@ -288,8 +273,8 @@ test("start shows who pays first, sends one request, and can be stopped", async 
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ accountId: "acc-codex", publication: 1, generation: 0 });
 
-  await page.getByRole("link", { name: /Conversation$/ }).click();
-  const stop = beside(page, "Conversation").getByRole("button", { name: "Stop", exact: true });
+  await page.getByRole("link", { name: /Thread$/ }).click();
+  const stop = beside(page, "Thread").getByRole("button", { name: "Stop", exact: true });
   await expect(stop).toHaveAttribute("title", /It has not saved anything yet/);
   await stop.click();
   await expect(stop).toHaveCount(0);
@@ -314,7 +299,7 @@ test("continue shows what was left, and the log is there for who wants it", asyn
   await page.goBack();
   await expect(next.getByRole("link", { name: "See what was set aside" })).toBeFocused();
   await expect(next).toContainText("Usage limit reached. It resets at 23:40.");
-  await page.getByRole("link", { name: /Conversation$/ }).click();
+  await page.getByRole("link", { name: /Thread$/ }).click();
   await expect(page.getByRole("log")).toContainText("Usage limit reached. It resets at 23:40.");
   await page.goBack();
   await go.click();
@@ -584,7 +569,7 @@ test("text from a worker stays text", async ({ page, orchard }) => {
   orchard.mock.world.changes.get("t-late-build")![0]!.patch = `@@ ${nasty}\n+${nasty}\n-${nasty}`;
   orchard.mock.addRevision(task, `# ${nasty}\n\n- ${nasty}\n\n${nasty}`, nasty);
 
-  const pages = [["", "Home"], ["projects/prj-orchard", "Orchard"], ...["design", "changes", "checks", "log"].map((s) => [`tasks/t-late?show=${s}`, (test.info().project.name === "phone" ? { changes: "Changes", checks: "Checks", log: "Conversation" }[s] : undefined) ?? "[U+202E]evorppa"])];
+  const pages = [["", "Home"], ["projects/prj-orchard", "Orchard"], ...["design", "changes", "checks", "log"].map((s) => [`tasks/t-late?show=${s}`, (test.info().project.name === "phone" ? { changes: "Changes", checks: "Checks", log: "Thread" }[s] : undefined) ?? "[U+202E]evorppa"])];
   for (const [address, heading] of pages) {
     await orchard.open(address);
     // The sidebar has the text too, also while the page still loads.
@@ -646,7 +631,7 @@ test("a question can be answered with the keyboard alone", async ({ page, orchar
 });
 
 test("choose a Lead, and read what that allows before it is on", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-pack/settings");
+  await orchard.open("projects/prj-pack/settings/lead");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await expect(page.getByText("On this account the Lead never starts by itself.")).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
@@ -660,7 +645,7 @@ test("choose a Lead, and read what that allows before it is on", async ({ page, 
 });
 
 test("the Lead can be watched, read and stopped", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/lead");
   const lead = page.getByRole("region", { name: "Project Lead" });
   await lead.getByText("What it did and what it may do").click();
   await expect(lead).toContainText("At work");
@@ -672,48 +657,9 @@ test("the Lead can be watched, read and stopped", async ({ page, orchard }) => {
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/projects/prj-orchard/lead/stop", body: { generation: 4 } });
 });
 
-test("the outcome stays the same in a design that was edited, until the owner writes there", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/write");
-  const design = page.getByLabel("Brief", { exact: true });
-  const outcome = page.getByLabel("Outcome");
-  const edit = async (from: string, to: string) => design.fill((await design.inputValue()).replace(from, to));
-  // Edited while there is no outcome yet. Then other workflows are looked at: one has another hint, one has no such section.
-  await page.getByRole("radio", { name: /Build and review/ }).check();
-  await expect(design).toHaveAccessibleDescription(/write under Acceptance what only you can try/);
-  const before = await design.inputValue();
-  await edit("## Acceptance", "## Acceptance\n\nMine.");
-  await page.getByRole("radio", { name: /Look back at an incident/ }).check();
-  await outcome.fill("Bells rest.");
-  await expect(design).toHaveValue(/## Outcome\n\nBells rest\.\n\n## [^]*Mine\./);
-  await page.getByRole("radio", { name: /Investigate/ }).check();
-  await outcome.fill("Bells sleep.\n\n# At night");
-  await expect(design).toHaveValue(/## Outcome\n\nBells sleep\.\n\n# At night\n\n## [^]*Mine\./);
-  await outcome.fill("");
-  await expect(design).toHaveValue(before.replace("## Acceptance", "## Acceptance\n\nMine."));
-
-  // The owner's own words stay, also if the field says the same for a moment.
-  await outcome.fill("Bells rest.");
-  await edit("Bells rest.", "Nothing rings.");
-  await outcome.fill("Nothing rings.");
-  await outcome.fill("Nothing rings at night.");
-  await expect(design).toHaveValue(/## Outcome\n\nNothing rings\.\n\n## /);
-  await outcome.fill("");
-  await expect(design).toHaveValue(/## Outcome\n\nNothing rings\.\n\n## /);
-});
-
-test("write a task from a workflow, then approve its first design", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/write");
-  await page.getByRole("button", { name: "Create task" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Choose a workflow." })).toBeVisible();
-  await page.getByLabel("Title").fill("Count what a run costs");
-  await page.getByLabel("Outcome").fill("You see the cost of a run.");
-  await page.getByRole("radio", { name: /Investigate/ }).check();
-  await expect(page.getByLabel("Brief", { exact: true })).toHaveValue(/What do you want to know/);
-  await page.getByRole("radio", { name: /Build and review/ }).check();
-  await expect(page.getByLabel("Brief", { exact: true })).toHaveValue(/## Acceptance/);
-  // The outcome is written once. In the design it can still be put in other words.
-  await expect(page.getByLabel("Brief", { exact: true })).toHaveValue(/## Outcome\n\nYou see the cost of a run\.\n\n## /);
-  await page.getByRole("button", { name: "Create task" }).click();
+test("the owner approves the first brief of a new task", async ({ page, orchard }) => {
+  await orchard.open();
+  await newTask(page, "prj-orchard", { title: "Count what a run costs", outcome: "You see the cost of a run.", workflow: "Build and review" });
   await (await startLater(page)).click();
   await expect(standing(page)).toContainText("Ready to start");
 });
@@ -728,7 +674,7 @@ test("an account runs without a limit only when you say so", async ({ page, orch
 });
 
 const SCREENS = {
-  "lists and forms": ["", "work", "work?state=needs", "projects", "projects/new", "projects/prj-orchard", "projects/prj-orchard/new", "projects/prj-orchard/write", "accounts", "packs", "packs?open=example-tools-incidents/look-back+example-tools-incidents/skills/write-timeline", "nowhere"],
+  "lists and forms": ["", "work", "work?state=needs", "projects", "projects/new", "projects/prj-orchard", "projects/prj-orchard/new", "new", "accounts", "packs", "packs?open=example-tools-incidents/look-back+example-tools-incidents/skills/write-timeline", "nowhere"],
   tasks: ["t-aside", "t-late", "t-drafts", "t-logs", "t-names", "t-pays"].map((t) => `tasks/${t}`),
   "more tasks": ["t-guide", "t-council", "t-index?phase=t-index-build&question=req-sort"].map((t) => `tasks/${t}`),
   "what a task made": [...["design", "changes", "checks", "log"].map((s) => `tasks/t-late?show=${s}`), "tasks/t-replay?show=design", "tasks/t-aside?panel=task.t-aside"],

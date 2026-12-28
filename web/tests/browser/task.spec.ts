@@ -15,8 +15,8 @@ for (const [address, at, by] of [
   test(`the head of ${address} says what it is at, and its phase who worked on it last`, async ({ page, orchard }) => {
     await orchard.open(`tasks/${address}`);
     await expect(standing(page)).toHaveText(at);
-    // Only a phase that somebody worked on has a conversation.
-    await expect(page.getByRole("link", { name: /Conversation$/ })).toHaveText(by ? [`${by} chose the modelConversation`] : []);
+    // Only a phase that somebody worked on has a thread.
+    await expect(page.getByRole("link", { name: /Thread$/ })).toHaveText(by ? [`${by} chose the modelThread`] : []);
   });
 }
 
@@ -428,9 +428,9 @@ test("a review belongs to the version that it looked at, and its findings fold o
   await expect(says.getByText("The index misses one journey.")).toBeVisible();
   await expect(says).not.toContainText(/(is|are|was|were) repaired/);
   // What the reviewer said to itself is not offered, and that of the build is.
-  await page.getByRole("link", { name: /Conversation$/ }).click();
-  await expect(beside(page, "Conversation")).toContainText("of Build");
-  await expect(page.getByRole("navigation", { name: "Steps with a conversation" })).toHaveCount(0);
+  await page.getByRole("link", { name: /Thread$/ }).click();
+  await expect(beside(page, "Thread")).toContainText("of Build");
+  await expect(page.getByRole("navigation", { name: "Steps with a thread" })).toHaveCount(0);
 });
 
 test("where a yes also sends, what goes out and what to know before it stand on the same page", async ({ page, orchard }) => {
@@ -789,7 +789,7 @@ test("a tap on nothing does not keep the focus from where the tap before it want
   const log = page.getByRole("link", { name: "See the log" });
   await log.evaluate((button) => button.addEventListener("click", () => setTimeout(() => document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })), 10)));
   await log.click();
-  await expect(beside(page, "Conversation")).toBeVisible();
+  await expect(beside(page, "Thread")).toBeVisible();
   await expect(page.locator("body")).not.toBeFocused();
 });
 
@@ -1086,7 +1086,7 @@ test("a result says if somebody else wrote to its agent, and blocks nothing", as
   await result.getByRole("link", { name: "See the log" }).click();
   // What it did is folded, and one tap opens it.
   await page.getByRole("log").getByText(/^Worked/).click();
-  await expect(beside(page, "Conversation")).toContainText("Started from save 3 with brief r1.");
+  await expect(beside(page, "Thread")).toContainText("Started from save 3 with brief r1.");
   await page.goBack();
   await accept.click();
   // It stays with the decided result.
@@ -1225,7 +1225,7 @@ test("a start says that the Lead may accept what comes of it", async ({ page, or
   await expect(page.getByRole("region", { name: "Start Build" })).toContainText("You let the Lead accept the result if every check passed and an independent review says that it is clear.");
 });
 
-test("the conversation of a phase stands beside the task, with the field for its worker as the last thing", async ({ page, orchard }) => {
+test("the thread of a phase stands beside the task, with the field for its worker as the last thing", async ({ page, orchard }) => {
   const at = "2026-12-21T09:00:00Z";
   const [phase] = orchard.mock.phase("t-logs-build");
   orchard.mock.artifacts.fill();
@@ -1240,10 +1240,10 @@ test("the conversation of a phase stands beside the task, with the field for its
   await expect(standing(page)).toHaveText("Working");
   await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText("Nothing needs you now.");
   await expect(page.getByRole("log")).toHaveCount(0);
-  const strip = page.getByRole("link", { name: /Conversation$/ });
-  await expect(strip).toHaveText("Claude Code chose the modelConversation");
+  const strip = page.getByRole("link", { name: /Thread$/ });
+  await expect(strip).toHaveText("Claude Code chose the modelThread");
   await strip.click();
-  const talk = beside(page, "Conversation");
+  const talk = beside(page, "Thread");
   const log = talk.getByRole("log", { name: "What the worker did" });
   // One line needs no other one above it, and what is only between the worker and Orchard is one line.
   await expect(log.getByText("Ran git log")).toBeVisible();
@@ -1263,7 +1263,7 @@ test("the conversation of a phase stands beside the task, with the field for its
   // It can have the whole width, and Escape gives it back before it closes.
   if (wide()) {
     await page.getByRole("button", { name: "Use the whole width" }).click();
-    await expect(talk.getByRole("heading", { level: 1 })).toContainText("Conversation");
+    await expect(talk.getByRole("heading", { level: 1 })).toHaveText("Thread of Build");
     await audit(page);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Use the whole width" })).toBeVisible();

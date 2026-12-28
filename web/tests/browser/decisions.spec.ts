@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, beside, chosen, dock, doing, expect, more, NOTHING_SENT, picker, reads, sidebar, standing, startLater, takes, tapRow, test } from "./orchard.ts";
+import { audit, beside, chosen, dock, doing, expect, more, NOTHING_SENT, picker, reads, rested, sidebar, standing, startLater, takes, tapRow, test } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -13,6 +13,7 @@ const press = {
   mouse: async (page: Page, button: Locator, meanwhile: () => Promise<void>) => {
     await button.scrollIntoViewIfNeeded();
     // The bar comes with the page and rests a moment, which would refuse the tap for another reason than the one tried here.
+    await rested(button);
     await expect(button).not.toHaveAttribute("data-moved");
     const box = (await button.boundingBox())!;
     await page.mouse.move(box.x + 20, box.y + box.height / 2);
@@ -297,10 +298,10 @@ const CASES: Record<string, Case> = {
     says: /whether the Lead is at work/, sends: { working: true, generation: 1 },
   },
   "stop the Lead": {
-    at: "projects/prj-orchard/settings", button: "Stop", change: (o) => o.mock.project("prj-orchard").lead!.run!.generation++, says: /run/, sends: { generation: 5 },
+    at: "projects/prj-orchard/settings/lead", button: "Stop", change: (o) => o.mock.project("prj-orchard").lead!.run!.generation++, says: /run/, sends: { generation: 5 },
   },
   "turn a Lead off, when it begins to work": {
-    at: "projects/prj-pack/settings", ready: async (page) => {
+    at: "projects/prj-pack/settings/lead", ready: async (page) => {
       await page.getByRole("button", { name: "Change the Lead" }).click();
       await takes(page, /^Nobody/);
     },
@@ -312,7 +313,7 @@ const CASES: Record<string, Case> = {
     says: /whether the Lead is at work/, sends: { working: 1, was: { accountId: "acc-claude", startsItself: false } },
   },
   "choose a Lead": {
-    at: "projects/prj-pack/settings", ready: async (page) => {
+    at: "projects/prj-pack/settings/lead", ready: async (page) => {
       await page.getByRole("button", { name: "Change the Lead" }).click();
       await takes(page, /^Codex/);
     },
@@ -540,7 +541,7 @@ for (const [name, { at, button, last, next = { available: false, why: "Signed ou
   "a start": { at: "tasks/t-drafts", button: "Continue with Codex", last: true },
   "asking the Lead": { at: "tasks/t-council", ready: askLead, button: "Ask the Lead", last: false },
   "a budget": { at: "accounts", button: "Turn off automatic starts", last: false, next: { pays: "Your own card." } },
-  "the choice of a Lead": { at: "projects/prj-pack/settings", button: "Save without a Lead", last: false },
+  "the choice of a Lead": { at: "projects/prj-pack/settings/lead", button: "Save without a Lead", last: false },
 })) {
   test(`${name}: the first answer of a tool is not a change, and the next one is`, async ({ page, orchard }) => {
     const { mock } = orchard;
@@ -580,7 +581,7 @@ test("while Orchard asks a tool, nothing says that its account is not available"
   await orchard.open("tasks/t-council");
   await askLead(page);
   await expect(page.getByRole("button", { name: "Ask the Lead" })).toHaveAccessibleDescription(why);
-  await page.goto(`${orchard.url}#/projects/prj-pack/settings`);
+  await page.goto(`${orchard.url}#/projects/prj-pack/settings/lead`);
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await expect(page.getByRole("button", { name: /^Save/ })).toHaveAccessibleDescription(why);
   await expect(page.getByText("This account is not available.")).toHaveCount(0);
@@ -786,7 +787,7 @@ test("a Lead at its usage limit can be asked anyway, chosen, and is no missing t
   await expect(page.getByText("The Lead is looking at it").first()).toBeAttached();
   expect(orchard.sent()[0]).toMatchObject({ body: { accountId: "acc-claude" } });
 
-  await page.goto(`${orchard.url}#/projects/prj-pack/settings`);
+  await page.goto(`${orchard.url}#/projects/prj-pack/settings/lead`);
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await takes(page, /^Codex/);
   await expect(page.getByText("Codex is at its usage limit, probably until")).toBeVisible();

@@ -23,11 +23,12 @@ const LITTLE = 240;
 function StaysThere({ keep }: { keep: (stays: Stays) => void }) {
   const at = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    let choosing: number, looking: number;
+    let choosing = 0, looking: number;
     const box = () => at.current?.closest<HTMLElement>("[data-side]");
     const side = () => { const now = box()?.dataset["side"]; return now === "top" || now === "bottom" ? { side: now } : {}; };
+    const hold = () => { cancelAnimationFrame(choosing); choosing = 0; flushSync(() => keep({ ...side(), chosen: true })); };
     // It has a place by then, and nothing was drawn yet.
-    const settle = () => { cancelAnimationFrame(choosing); choosing = requestAnimationFrame(() => flushSync(() => keep({ ...side(), chosen: true }))); };
+    const settle = () => { cancelAnimationFrame(choosing); choosing = requestAnimationFrame(hold); };
     // From the side where it is, which it only leaves if that is too small by now.
     const anew = () => { flushSync(() => keep({ ...side(), chosen: false })); settle(); };
     // The owner can move its button to where it has no room any more.
@@ -36,10 +37,13 @@ function StaysThere({ keep }: { keep: (stays: Stays) => void }) {
       cancelAnimationFrame(looking);
       looking = requestAnimationFrame(() => { const one = box(); if (one && parseFloat(getComputedStyle(one).getPropertyValue("--available-height")) < LITTLE) anew(); });
     };
+    // At once, because whatever moves the page before the next frame makes Base UI look again, from the side that it has just left.
+    const moved = new MutationObserver(() => { if (choosing) hold(); });
+    moved.observe(box()!, { attributeFilter: ["data-side"] });
     settle();
     window.addEventListener("resize", anew);
     window.addEventListener("scroll", scrolled, true);
-    return () => { cancelAnimationFrame(choosing); cancelAnimationFrame(looking); window.removeEventListener("resize", anew); window.removeEventListener("scroll", scrolled, true); keep({ chosen: false }); };
+    return () => { moved.disconnect(); cancelAnimationFrame(choosing); cancelAnimationFrame(looking); window.removeEventListener("resize", anew); window.removeEventListener("scroll", scrolled, true); keep({ chosen: false }); };
   }, [keep]);
   return <span ref={at} hidden />;
 }

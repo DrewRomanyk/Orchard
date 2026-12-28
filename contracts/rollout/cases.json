@@ -1,0 +1,115 @@
+{
+  "read": [
+    {
+      "why": "a design without a flag",
+      "design": ["# Menu", "", "The rollout is a matter of its own."],
+      "ways": []
+    },
+    {
+      "why": "two flags, one that asks the owner for everything, and one that stays",
+      "design": [
+        "# Menu", "",
+        "```rollout",
+        "flag: /home/kim/flags.json#menu",
+        "with: variant = new",
+        "needs: this change",
+        "runs in: https://github.com/cafe/shop/deployments/production",
+        "steps: 10% for 24 hours, 50% for 36 hours, 100% for 1 day",
+        "watch: /home/kim/errors.jsonl, good up to 0.1, off from 0.2, at least 500",
+        "watch: /home/kim/speed, big.jsonl, good from 99.5, off below 99, at least 0",
+        "if a number turns bad: turn it off",
+        "off is enough: no, because orders in the new form have to be read by the old code",
+        "clean up: 14 days after everyone has it",
+        "```", "", "Some text.", "",
+        "```rollout",
+        "flag: /home/kim/flags.json#banner",
+        "needs: this change",
+        "runs in: ask me",
+        "steps: 50% for 1 day",
+        "watch: ask me",
+        "if a number turns bad: turn it off",
+        "off is enough: yes",
+        "clean up: stays, because half of the shops never want it",
+        "```"
+      ],
+      "ways": ["10% for 1 day, 50% for 36 hours, 100% for 1 day", "50% for 1 day"]
+    }
+  ],
+  "refused": [
+    {
+      "why": "a line that is missing",
+      "design": ["```rollout", "flag: menu", "needs: this change", "```"],
+      "says": "The schedule of “menu” does not say “runs in”."
+    },
+    {
+      "why": "a line that nobody knows",
+      "design": ["```rollout", "flag: menu", "speed: fast", "```"],
+      "says": "A schedule has no line “speed”."
+    },
+    {
+      "why": "a line that is there twice, so nobody knows which one counts",
+      "design": ["```rollout", "flag: menu", "steps: 10% for 1 day", "steps: 100% for 1 day", "```"],
+      "says": "“steps” is there twice in one schedule."
+    },
+    {
+      "why": "one that a reader sees as a schedule and Orchard would not",
+      "design": ["- ```rollout", "  flag: menu", "  ```"],
+      "says": "A schedule begins with a line that is only “```rollout”, and this has “- ```rollout”."
+    },
+    {
+      "why": "one with another word beside it",
+      "design": ["```yaml rollout", "flag: menu", "```"],
+      "says": "A schedule begins with a line that is only “```rollout”, and this has “```yaml rollout”."
+    },
+    {
+      "why": "the steps of one that has no such line",
+      "design": ["```", "flag: menu", "steps: 10% for 24 hours, 100% for 1 day", "```"],
+      "says": "A schedule begins with a line that is only “```rollout”, and this has “steps: 10% for 24 hours, 100% for 1 day”."
+    },
+    {
+      "why": "one without an end",
+      "design": ["```rollout", "flag: menu"],
+      "says": "The schedule for a flag does not end."
+    },
+    {
+      "why": "steps that go down",
+      "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 50% for 1 day, 10% for 1 day", "```"],
+      "says": "The schedule of “menu”: each step has to be more than the one before."
+    },
+    {
+      "why": "a share that is nearly none",
+      "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 0.009% for 1 day, 100% for 1 day", "```"],
+      "says": "The schedule of “menu”: 0.009% is too little, a step has 0.01% at least."
+    },
+    {
+      "why": "a step without a time",
+      "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 10%", "```"],
+      "says": "The schedule of “menu”: “10%” is no step. One is such as “10% for 24 hours” or “50% for 2 days”."
+    },
+    {
+      "why": "a limit that is good and too bad at once",
+      "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 100% for 1 day", "watch: errors, good up to 0.3, off from 0.2, at least 1", "```"],
+      "says": "The schedule of “menu”: “errors” would be good and too bad at once with 0.3."
+    },
+    {
+      "why": "another change, before a task can have several",
+      "design": ["```rollout", "flag: menu", "needs: #218", "```"],
+      "says": "The schedule of “menu”: “needs” can only be “this change” so far, because a task has one."
+    },
+    {
+      "why": "a clean-up that would never come",
+      "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 50% for 1 day", "watch: ask me", "if a number turns bad: turn it off", "off is enough: yes", "clean up: 14 days after everyone has it", "```"],
+      "says": "The schedule of “menu”: its last step has to be 100%, or it can never be cleaned up."
+    },
+    {
+      "why": "that turning off is not enough, without what else is",
+      "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 100% for 1 day", "watch: ask me", "if a number turns bad: turn it off", "off is enough: no", "clean up: 1 day after everyone has it", "```"],
+      "says": "The schedule of “menu”: “off is enough” is “yes”, or “no, because …” with what else has to happen."
+    },
+    {
+      "why": "two schedules for one flag",
+      "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 100% for 1 day", "watch: ask me", "if a number turns bad: turn it off", "off is enough: yes", "clean up: 1 day after everyone has it", "```", "And then:", "```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 100% for 1 day", "watch: ask me", "if a number turns bad: turn it off", "off is enough: yes", "clean up: 1 day after everyone has it", "```"],
+      "says": "There are two schedules for “menu”."
+    }
+  ]
+}

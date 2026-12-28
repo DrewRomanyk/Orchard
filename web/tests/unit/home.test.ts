@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { Mock } from "../../mock/server.ts";
 import type { Check, Inbox, Phase, PhaseResult, Project, Task, Weight } from "../../src/api/types.ts";
 import { keepPlaces, linesOf, nextOf } from "../../src/frame/lines.ts";
+import { stillRead, type Facts } from "../../src/screens/answer.ts";
 import { acceptable, against, checksInShort, inRow, ownPriority, plainList, plainStart, reasoned, suggested } from "../../src/screens/quick.ts";
 import { howLong } from "../../src/ui/words.ts";
 
@@ -56,6 +57,15 @@ test("only a question that is short with all that belongs to it is answered in t
   assert.equal(inRow({ ...short, with: "lead" }, task), false);
   assert.equal(inRow({ ...short, publication: request.publication - 1 }, task), false, "the design was approved again");
   assert.equal(inRow(short, { ...task, stage: "dropped" }), false);
+  const beside = { ...short, id: "q9", state: "answered", with: "lead" } as const;
+  assert.equal(inRow(short, { ...task, requests: [beside, short] }), false, "the worker also goes on with an answer that the row does not show");
+  assert.equal(inRow(short, { ...task, requests: [{ ...beside, generation: request.generation - 1 }, short] }), true, "an earlier worker asked that");
+});
+
+test("what the owner did to one question hides no other news", () => {
+  const facts = (outdates: string, ...versions: number[]) => ({ newest: outdates === "r1" ? 1 : 2, outdates: { id: outdates }, questions: versions.map((version, i) => ({ id: `q${i + 1}`, version })) }) as unknown as Facts;
+  const now = facts("r2", 2, 1, 2);
+  assert.deepEqual(stillRead({ facts: facts("r1", 1, 1, 1), own: ["q1"] }, now), { ...facts("r1", 2, 1, 1), outdates: { id: "r2" } });
 });
 
 test("a start is told in one line only if there is nothing else to say about it", () => {

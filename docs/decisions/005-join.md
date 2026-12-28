@@ -56,12 +56,15 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` `asks` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
 | `POST /api/projects/:id/lead/refresh` | `generation` `working` `newest` `mark` | |
-| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `initiative` that the wish is for, which has to be an open one of this project, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `draft` of a connected tool, which still has to wait, `initiative` that the wish is for, which has to be an open one of this project, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/beginnings` | `accountId` `signedIn` `pause`, and that a project named by `projectId` has no Lead | `projectId`, or `project` with the name and the folder of a new one. `text` `thread` `draft` `initiative` as above, `newInitiative` and `asks` |
 | `POST /api/projects/:id/lead/messages/change` | `message` `was` | `text` |
-| `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` | `tries`, and `starts`, which also carries the tool of each account on screen and who was signed in |
+| `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` `optional` | `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
-| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` | `revision` |
+| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `optional` `rollouts` | `revision` |
+| `POST /api/tasks/:id/rollouts` | `publication` `revision` `rollouts` | |
+| `POST /api/rollouts/:id` | `asks` `shown` | `does`. A pause and "off" carry neither and count from an old page as well. |
 | `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `phases` `before` `signedIn` `pause` `pace` `startsFrom` | `accountId` `asks` `tries` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` | |
@@ -78,7 +81,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/branch` | `resultId` `branch` | |
 | `POST /api/phases/:id/checks` | `commit` `checks` | |
 | `POST /api/phases/:id/checks/stop` | `commit` `name` `attempt` | |
-| `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` `continues` | `wording` `responseId` `note` |
+| `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` `continues` `more` | `wording` `responseId` `note` |
 | `POST /api/requests/:id/take` | `version` | |
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `pause`, which is compared only if the Lead was not at work |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
@@ -102,7 +105,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/artifacts/:id/seen` | | `newest`, which only ever goes up |
 | `POST /api/artifacts/:id/look` | | |
 | `POST /api/artifacts/:id/place` | `place` `byItself` | |
-| `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` | `action` `input` |
+| `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` `retryOf` | `action` `input` |
 | `POST /api/actions/:id/decline` | | |
 | `POST /api/actions/:id/settle` | | `happened` |
 | `POST /api/links/:id` | `number` `byItself` | `role` `wants` `phaseId` |
@@ -143,6 +146,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/pull-request/leave` | `shown` `problem` | |
 
 - **The Host compares what the store cannot see:** `signedIn`, `sends`, `problem`, `git`, `fingerprint`, `branch` and the first phase's `baseCommit`.
+- **`optional` is one choice for each phase and step that the workflow leaves to the owner.** One too few, one too many and one that is over by now are refused, so an old page switches nothing on or off, and neither does one that says nothing about them.
+- **`rollouts` is what the owner read of each flag that Orchard shall move:** its sentence, a mark of what its kind does, and `before`, a mark of the last right for this flag in the task with how it ended, what the flag rests on and whether an answer is lost. The store compares `before` in the transaction of the approval. An approval without it gives no right for a flag, whatever the design asks for. One of the version that counts already is refused with it, because [that yes stays](020-rollout.md#the-right). `shown` in a tap on such a flag is a mark of the pause, of the newest step, of who has the flag and of whether it has to be off.
 - **`plan` is the version of a task's flag and waits,** and `open` and `unchecked` carry [everything known about each task](../../contracts/initiative/README.md#completing-with-open-tasks). `earlier` are the IDs of the accepted results that this phase may know, because a review leaves no files and a replaced result can have the same commit.
 - **`signedIn` is a mark of a person and shows nobody.** The Host asks the tool first and then compares, so a tap is for whoever was signed in on that screen. It is absent if the tool does not say. Two people whom a tool names in no way, such as by an address or a team, look the same. On an account of a plugin it is a mark of the owner's confirmation.
 - **`sends` in a decision about a result is the whole tap of a pull request,** compared before anything is accepted. `GET /api/tasks/:id/pull-request?result=` says what it would be while the result still waits. If anything differs, nothing is accepted and nothing is sent.
@@ -167,7 +172,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **A run that never read its brief ends as failed,** with "The agent never reached Orchard."
 - **At a usage limit only the owner starts something anyway.** An account counts as at its limit until the time that the tool named, or for an hour, which is a guess, or until a later run on it finishes. A Lead does not start by itself then, and its questions go to the owner.
 
-**Whoever changes something waits in one line.** SQLite has no line to wait in, so on a busy computer a run could lose its result ([issue 149](https://github.com/DrewRomanyk/Orchard/issues/149)). The [store](../../crates/store/src/lib.rs) has one connection for writing. A request waits up to 45 seconds, then hears that Orchard is too busy, and `orchard mcp` makes the same call again, with the same ID.
+**Whoever changes something waits in one line.** SQLite has no line to wait in, so on a busy computer a run could lose its result (old-149). The [store](../../crates/store/src/lib.rs) has one connection for writing. A request waits up to 45 seconds, then hears that Orchard is too busy, and `orchard mcp` makes the same call again, with the same ID.
 
 ## Checks
 
@@ -180,60 +185,57 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 **Linux runs every test, and a Mac only those that can differ there.** The owner decided this on 2026-12-26, because a second whole run on the Mac took 22 minutes and mostly repeated the first.
 
-- **A joint commit needs both results,** of the whole on Linux and of the Mac's part on a Mac. Each result carries the name of what ran, so a part never counts as the whole.
+- **Of `main` both count,** the whole on Linux and the Mac's part. The owner's own Orchard and each demo come only from a commit that passed both. Before a merge only [a strict change](#one-change-at-a-time) of what starts an agent needs the Mac's part. Each result carries the name of what ran, so a part never counts as the whole.
 - **The mark stands at the test,** because a list elsewhere is forgotten. [`on-a-mac.mjs`](../../scripts/on-a-mac.mjs) reads it. A test that would run nowhere without it fails the repository check.
-- **The price:** a fault that only a Mac shows in a test without the mark is seen by the whole run on a Mac, once a night, and not before the merge.
+- **The price:** a fault that only a Mac shows in a test without the mark is seen by the whole run on a Mac, once a night, and not before the merge. One in a test with the mark is seen when a Mac next runs its part of `main`.
 
-## After a repair
+## One change at a time
 
-**A joint commit that was repaired runs only what failed and what the repair can reach.** The owner decided this on 2026-12-26, because five repairs of one line each had cost an evening of whole runs. [First tasks](../first-tasks/README.md#after-a-repair) says how to use it.
+**Each change goes into `main` by itself, after a review and a green quick check, and the whole suite always runs on the newest `main`.** The owner decided this on 2026-12-28. Before, finished pull requests were joined and checked whole together. One fault, or one test that failed by chance, held up all of them for hours. [First tasks](../first-tasks/README.md#merge-a-change) says how to use it.
 
-- **Each step names the commit where it really ran,** and is compared with that one, never with a result that only took it over. So a chain of results cannot lose a change on its way.
-- **`merge` looks at that commit too.** It takes a step only if the result there says that it ran on that very commit and passed. A step that failed, did not run or stands in no result stops the merge.
-- **A program counts only if its report names it.** A good exit code is not enough, and if nobody can tell which tests failed, all of that step did.
-- **The price:** the table of what a file can reach has to be right, where before a hole in it only made `--changed` weaker. The whole run on a Mac each night finds one that is wrong, after the merge.
+- **`merge.mjs` decides by what is written down, never by a judgment.** It wants a green quick check and a review of exactly the last commit, and no conflict. It asks for nothing anew because `main` moved. So only a pull request that conflicts takes in `main`, and its review still counts if that needed no hand.
+- **After an hour of a red `main` only a repair merges.** Until then the others go on, because most faults are found and repaired sooner. The repair has to contain the commit where the fault began, or its check says nothing about it.
+- **Whoever made the change repairs its fault.** That agent gets the failed tests, their output and the proof. If it is not quick, the change is taken out of `main`, and the same agent brings it again with a new review and quick check. A separate fixer repairs only what no change made.
+- **A change of the data, of who may do what, or of what starts an agent is strict.** It needs a strict review and every test that guards its area, also the slow ones and those inside of its files, however long that takes. If it can alter how an agent starts, a Mac has to run its part of the same commit too. There a fault costs the most: lost data, or a yes that nobody gave.
+- **[`strict.mjs`](../../scripts/strict.mjs) names the files that hold these rules,** and not all that can reach one, because then half of all changes were strict and nobody would read them more closely. Of 44 changes before that day 28 would have been, 14 of them because they changed the data, and three only because of scripts, which have no guards but their own tests. Comments do not count, and of the owner's desk and the page's buttons only the functions that decide do. Something new in `core` or the store that only reads does not count either until a rule uses it, or another changed file names it. What decides a merge or says that a check passed is one of these files, with the table itself.
+- **The table can only be widened.** A line in the text of a pull request or in a review makes a change strict that the files do not, and no other line takes that back. Each reviewer has to answer whether a change alters what may start, who may do what or how data is kept. A file in `crates/` that is new or that nobody gave a place counts as all three. Only a short list there decides nothing, and a test refuses a file in it that has the words of a decision. The scripts, the kinds and the extensions are listed the same way round, because four readings in a row found a file that decided and that nobody had named. Of the page's own files the table still names those that decide, and a test looks for the words of the others.
+- **A "no" is never overlooked.** It holds until the same reader says "nothing open" of that commit or a later one. It counts wherever it stands in a comment, and a yes only in the first line. What somebody quotes counts as neither. Every other comment of somebody who may write stops the merge, because it may say no, and each list of words that say so had a gap. Whoever says nothing against the merge begins with "Answer".
+- **The branch is `main`.** In the repository before this one every change went into `next`, and `main` waited for the owner's review of everything so far. Nothing is deployed from either, and only green checks count, so the owner decided for one branch. This repository begins with the last state of `next` there, which passed everything, and with every single commit until then. Each merge keeps the commits of its change too, and none is a squash. [`trunk.mjs`](../../scripts/trunk.mjs) has the name.
+- **Nobody can prove who read it.** All agents write to GitHub with one account, so a script cannot see that the reader is not the author.
+- **Whoever takes a test of these areas away, or lets it ask for less, is strict too.** The scripts see that a test is gone or no longer runs. Whether one that is still there asks for less only a reviewer sees, who then writes the area into the review.
+- **The number of the data has the name of its change behind it,** on the same line. So two changes that took the same number conflict in Git, and nobody has to remember it. The repository check refuses a changed schema with an old number.
+- **The price:** two changes that are good alone can break `main` together, and it is red until somebody repairs that. A failure far from a change shows after its merge. Nobody uses a commit of `main` that did not pass everything.
 
 ## A test that failed once
 
-**A test that failed in a whole check runs again, beside itself, once everything else has ended.** One of the page also runs once more with its whole file in one process, because the test before it can be the cause. Drew asked for this on 2026-12-27, after six joint checks in a row had failed, mostly from tests that were old or failed by chance. If one try fails, hangs or does not run, the failure is real, and the report says so first. If all pass, a joint check into `next` may pass, and it never says only "passed". It says "passed, with 1 test that failed once", with its first error. `join.mjs merge` opens the issue of the test before it merges, and says the same at the pull request. [First tasks](../first-tasks/README.md#a-test-that-failed-once) says how to use it.
+**A test that failed in a whole check runs again, beside itself, once everything else has ended.** One of the page also runs once more with its whole file in one process, because the test before it can be the cause. Drew asked for this on 2026-12-27, after six joint checks in a row had failed, mostly from tests that were old or failed by chance. If one try fails, hangs or does not run, the failure is real, and the report says so first. If all pass, `main` is red by chance only, which stops no merge. The test gets an issue with its first error. [First tasks](../first-tasks/README.md#a-test-that-failed-once) says how to use it.
 
-**It stays red, although all tries passed,**
+**Why this weakens no test.** Each test asks for what it asked for before, and its failure is never lost: it stands in the report and in an issue with two days to repair it. A test is repaired or designed anew. It is removed only if another one covers the same rule, and the text names that one.
 
-- for a safety test: the closed room, the closed frame, a stranger's text, gateways, rights, signing in, what a tap decides or starts, saved data and going back. [`chance.mjs`](../../scripts/chance.mjs) names the few files that hold none, which are about looks, focus and finding one's way, and its test names them again. So a new file is about safety until somebody says otherwise twice. Every test in Rust and every one against the real Host is;
-- for a test that the change brings, changes or stands near to: through its own file, what it is made of, or a part of the page with its name. A file that the table of `--changed` does not know, and any script, holds every test;
-- if the test failed by chance before: in this joint change, in another one with a pull request of this one, or with an issue that is still open. If nobody can read the issues, none may;
-- if it failed on both screens or on both computers, because that is not once;
-- if more than three tests failed by chance, because then something bigger is wrong;
-- in every check that is not a joint one, such as that of `next`, the nightly one and whatever leads to `main`.
-
-**Why this weakens no test.** Each test asks for what it asked for before, and its failure is never lost: it stands in the report, in an issue with two days to repair it, and at the pull request. Before this, whoever checked the same commit again got a plain pass, and nobody heard of the failure. Now that report names what failed in the check before. A test is repaired or designed anew. It is removed only if another one covers the same rule, and the text names that one.
-
-- **The price:** a real fault that a change brings only now and then can pass once, if it shows only in a page test that the change does not stand near to. Its second failure stops every joint check. By the table of `--changed` instead, each of seven whole checks that day could reach every test, so no failure could ever have been chance.
 - **What the tries cannot see:** a test that fails each time because of another file of tests that ran before it in the same process.
-- **The rules hold for whoever merges with `join.mjs`.** The button at GitHub opens no issue, and whoever takes the label off an issue lifts what it holds. So does whoever deletes the branch of a joint change that never had a pull request. A joint change that changes these scripts is checked by its own version of them, as with every other rule of a check.
 - **The tries are weaker than a busy check.** Many tests fail only under load, and the copies are all the load there is. So the report gives the load of both, and says if the tries had it easier.
-- **A repair and a second check are still the way on from a red one.** A second check of the same commit runs what failed, as before, and can pass. It then says what had failed.
-- **A job of GitHub may read the issues and not write them.** That right would also let it close and change every issue. So `join.mjs` writes them, with the sign-in of whoever merges.
+- **A job of GitHub may read the issues and not write them.** That right would also let it close and change every issue. So `merge.mjs chance` writes them, with the sign-in of whoever calls it.
 
 ## A quick check on a branch
 
-**A branch gets the tests that are likeliest to fail, and the joint change gets all of them before it merges.** Drew asked for this on 2026-12-27. Until then a branch ran everything that its change could reach, which took 10 to 41 minutes that day, and the joint check ran it all again.
+**A branch gets the tests that are likeliest to fail, and `main` gets all of them after the merge.** Drew asked for this on 2026-12-27. Until then a branch ran everything that its change could reach, which took 10 to 41 minutes that day, and the check of the joined changes ran it all again.
 
-- **A branch always gets the tests that guard what it touches,** however unlikely they are to fail. What nobody knows gets every guard. Six programs of guards take five to eight minutes of work each and wait for the joint check. The quick check says so.
-- **A pass is no permission,** and its status says that. `join.mjs merge` asks for the whole, as before.
-- **The price:** a failure of a test far from the change is found only after the joining, where it holds up the others too. The report then says whether it is real, and which test it was.
+- **A branch always gets the tests that guard what it touches,** however unlikely they are to fail. What nobody knows gets every guard. Six programs of guards take five to eight minutes of work each. Only a strict change of their area gets those, and the quick check says so.
+- **It ends after some ten minutes,** also with a change that touches much. On 2026-12-28 five of eight took 17 to 39, one of them 28 for repeats alone. So the rest runs only as far as the time goes, by what each test took on that computer. What the change itself touched runs in any case, also if that takes longer, because a check without it would say too little about the change.
+- **It never says "passed" of something that did not run.** It names what found no time, with counts, and how many new tests it repeated.
+- **Of the last ten faults** that a check found by that day, this one would surely find seven where they came from, and two more if Cargo builds quickly. One, in `run-in-a-room`, only the whole finds.
+- **The price:** a failure of a test far from the change is found only after the merge. The report then says whether it is real, and which test it was.
 
-**New and altered tests repeat, and no longer the whole file they stand in.** A joint check on 2026-12-27 ran 339 page tests ten times for that, in 21 of its 36 minutes. Joining had altered 26. The branch repeats what it brings. But none of the pull requests joined that day had a good check of its own, so nobody had repeated their tests, and no report said so. A joint check now makes up for that as far as 40 tests go, which is some five minutes, and names the rest. It could repeat all of them, but for that joint change this would have been more than a thousand tests, ten times each.
-
-**Nothing else merges while `next` is really red,** because then nobody can tell whose failure it is. A joint change that contains the red commit and passed the whole gets through if whoever merges says how it repairs that. A pass alone is not enough: a fault that shows only now and then can pass too.
+**New and altered tests repeat, and no longer the whole file they stand in.** A joint check on 2026-12-27 ran 339 page tests ten times for that, in 21 of its 36 minutes. The branch repeats what it brings, as far as its time goes, and names the rest. New tests come first and those that only use something changed last, because the first are likeliest to fail now and then.
 
 ## One check at a time
 
-**On Linux one whole check runs at a time, and builders share what it leaves.** A joint check took 22 to 27 minutes there, and agents that built beside it made tests come too late (2026-12-26). [First tasks](../first-tasks/README.md#the-lane) says how to use it.
+**On Linux one whole check runs at a time, and builders share what it leaves.** A whole check took 22 to 27 minutes there, and agents that built beside it made tests come too late (2026-12-26). [First tasks](../first-tasks/README.md#the-lane) says how to use it.
 
 - **A fixed part of the processors stays free.** With only a higher weight for the check, builders had nothing left while it ran.
-- **A newer check of the same branch replaces the older one,** and that is neither a pass nor a failure. `join.mjs` writes nothing down then.
+- **A newer check of the same branch replaces the older one,** and that is neither a pass nor a failure.
 - **The kernel holds the lock and systemd knows what belongs to a check.** So one that is killed leaves neither behind, and the lane never stops anything by its name.
+- **The page tests against a real Host belong to no side.** They came after the Rust tests, because both sides took about as long that way (1474 and 1443 s, 2026-12-28). Each time one side got faster, its processors would have stood idle at the end. Now the side that is free first takes them, once Cargo's build has ended. If that failed, they still run and build their Host themselves, so that one test that does not compile hides no other failure.
 - **The page is built once before both sides start,** because a Host reads the built page while it starts, and a second build empties that folder.
 - **The price:** the page tests and the Rust tests run at the same time, so a check needs a computer with 16 processors to be fast. With 10 processors the whole took 34 minutes and not 21, because there one side waits for the other.
 
@@ -241,15 +243,21 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 **A push starts its check, and an agent wakes only for the result.** Agents that started checks and waited for them cost a lot of usage (2026-12). The owner agreed to a runner of GitHub on Athena, their computer. [First tasks](../first-tasks/README.md#github-starts-the-checks) says how to use it.
 
-- **Only what somebody pushed to this private repository runs there,** as the owner's user. So whoever may push can run anything on that computer, as every agent there already can. Today that is only the owner.
+- **Only what somebody pushed to this repository runs there,** as the owner's user. So whoever may push can run anything on that computer, as every agent there already can. Today that is only the owner.
 - **It is no sandbox.** What runs there can read what the owner can read, also their sign-ins, like a check that an agent starts there. Hiding those needs a user namespace, and then a check no longer sees the computer as Orchard does: a test of what the owner may start at once failed (2026-12-27). A second user or a virtual machine would be a wall, and needs root.
-- **[`before-job.sh`](../../scripts/github/before-job.sh) looks before any code of the repository is fetched or run.** It refuses a public repository, a fork, another repository, another event and a full disk, and also when it cannot tell. If the repository is public, the runner stops for good. Of a workflow that names actions from elsewhere, GitHub's runner has downloaded those by then, and started none. A copy of it stands beside the runner, so no branch changes it by itself.
-- **A refusal ends the process that would run the steps,** because GitHub runs a step with `if: always()` even after the look failed.
+- **[`before-job.sh`](../../scripts/github/before-job.sh) looks before any code of the repository is fetched or run.** Without the list below, it refuses a public repository, a fork, another repository, another event and a full disk, and also when it cannot tell. If the repository is public, the runner stops for good. Of a workflow that names actions from elsewhere, GitHub's runner has downloaded those by then, and started none. A copy of it stands beside the runner, so no branch changes it by itself.
+- **A public repository runs something there only through people on a list, and that list is on the runner itself.** The owner wants to open the repository (2026-12-28). `runner.sh let <login>...` writes the list on each computer. While there is none, a public repository stops the runner as before, so nothing opens by accident. With one, a job runs only for a push of `main` or for a pull request from a branch of this very repository. Whoever caused it has to be on the list, and whoever started it again too. Anything else is refused, also what nobody can read. While the repository is public, a second refusal of who or what started a job stops the runner until a person looked. Each computer counts for itself, and only `runner.sh let` begins the count again.
+  - **Whoever may write to this repository may use the owner's computers.** The list does not change that: GitHub can start a single job again with a debugger, which gives a shell on the computer before `before-job.sh` looks (runner 2.339.1). In a personal repository everybody who works on it may write. Today the owner is alone there (2026-12-28). So somebody else belongs there only if the owner would also let them sit at these computers.
+  - **GitHub advises against an own runner for a public repository,** because a pull request from a fork can bring a workflow of its own. The list refuses that one, but there is no second wall behind it. So the owner also lets only people who work here open pull requests, and sets "Require approval for all external contributors" for workflows from forks.
+  - **The price:** anybody whose changed workflow reaches a runner twice stops the checks on that computer until somebody looked. By GitHub's documentation, such a workflow can also cancel a check without reaching a runner, if it names the same group. Both need an approval first where the setting above is. Somebody who works here and is not on the list does that too, with an ordinary branch.
+  - **It is the lock below another one.** After the opening, GitHub's own computers shall check every pull request, and these only take pushes of `main` (old-778). Until a trial has shown that this works, the list is all that is between a pull request and these computers.
+  - **With the repository, every log of its checks becomes public,** the old ones too. GitHub's runner writes the name of the computer into each.
+  - An unchanged workflow never brings a fork to these computers. It gets one of GitHub's, which only says that nothing is checked.
+- **Whatever ends the look without a yes also ends the process that would run the steps,** because GitHub runs a step with `if: always()` even after the look failed. In its first version a command that failed inside of the look could end it before that. A review found it, and nobody had used it. Only if the look itself is killed, for example because memory ran out, does such a step still run.
 - **[The workflow](../../.github/workflows/check.yml) reads the contents and the issues, and writes statuses and checks,** and nothing else. It has no secret and no action from elsewhere. The name of a branch is only ever one argument of a program. The lane takes the job's token out of the environment of the check.
-- **The status `Linux` at the commit is what counts:** success, failure, or error for no result. GitHub counts a job that was skipped as good, so none is skipped, and a draft that nobody checked gets a status that stays open. A job that was refused, cancelled in the line or cut with the runner cannot write one. Then the job is failed or cancelled, and the status stays open or as an earlier check of the same commit left it.
-- **It checks the commit that was pushed,** compared with where that left `next`, and not GitHub's own merge of both.
-- **For a joint pull request it runs `join.mjs check`,** so a merge asks for exactly what it asked for before. Its details are the text of a check, because a job may write a comment only if it may also push.
-- **A second runner is in a virtual machine of its own** on the owner's server (2026-12-27), with a user who is no administrator and no sign-in to anything. [`runner.sh`](../../scripts/github/runner.sh) says how to give it a token. Both have the same label, so whichever is free takes the next check, and one can be stopped while the other goes on. GitHub gives a runner one job at a time, and each computer has its own lane, so there is never more than one check on one. Pushes of the same branch still stop each other, on whatever computer they are.
+- **The status `Linux` at the commit is what counts:** success, failure, or error for no result. GitHub counts a job that was skipped as good, so none is skipped, and a draft that nobody checked gets a status that stays open. Its job ends green even so, because a job can neither end as neutral nor cancel itself without the right to do that to every run. Somebody took that mark for a pass on 2026-12-28. So `merge.mjs` goes only by a status that names a check that ran. No status is required at GitHub, whose plan here has no such rule. A job that was refused, cancelled in the line or cut with the runner cannot write one. Then the job is failed or cancelled, and the status stays open or as an earlier check of the same commit left it.
+- **It checks the commit that was pushed,** compared with where that left `main`, and not GitHub's own merge of both.
+- **A second runner is in a virtual machine of its own** on the owner's server (2026-12-27), with a user who is no administrator and no sign-in to anything. [`runner.sh`](../../scripts/github/runner.sh) says how to give it a token. Both have the label `orchard-quick`, so whichever is free takes the next pull request, and one can be stopped while the other goes on. One of them also has `orchard-whole`, for `main`, and `runner.sh whole <computer>` moves that. Nothing else depends on which one it is. GitHub gives a runner one job at a time, and each computer has its own lane, so there is never more than one check on one. Pushes of the same branch still stop each other, on whatever computer they are.
 - **The runner renews itself,** because GitHub gives an old one no more work. Only its first version was compared with a sum written down here.
 
 **To stop it:** `systemctl --user disable --now orchard-checks`. That also ends a check that runs. To go on: `systemctl --user enable --now orchard-checks`. If the computer loses power during a check, GitHub gives the runner no work until it takes that job for lost, which took about ten minutes. **To remove it:** `scripts/github/runner.sh remove`, which also signs it off at GitHub. If the computer is gone, remove it in the repository's settings under Actions, Runners.

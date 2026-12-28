@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 // What the owner taps may move the focus. What comes by itself, such as a page or an answer, asks here first.
 
@@ -25,6 +25,15 @@ export async function closed(): Promise<void> {
   }
 }
 
+/** For a menu on its button. A click beside it gives the focus to the box of the page, after the button had it back. A field that got it keeps it. */
+export function useFocusBack(): [RefObject<HTMLButtonElement | null>, (open: boolean) => void] {
+  const button = useRef<HTMLButtonElement>(null);
+  return [button, (open) => {
+    const now = document.activeElement;
+    if (!open && (now?.id === "main" || now?.contains(button.current))) button.current?.focus({ preventScroll: true });
+  }];
+}
+
 /** Whether somebody types into this. */
 export const isField = (one: Element | null): one is HTMLElement =>
   one instanceof HTMLTextAreaElement || one instanceof HTMLSelectElement || (one instanceof HTMLInputElement && !["radio", "checkbox", "button"].includes(one.type)) || (one instanceof HTMLElement && one.isContentEditable);
@@ -37,6 +46,9 @@ export const writesElsewhere = (from?: Element | null): boolean => {
   const now = document.activeElement;
   return now !== from && (isField(now) || now instanceof HTMLIFrameElement);
 };
+
+/** Whether the keyboard is on a tab. Whoever goes from one to the next stays there, whatever each of them opens. */
+export const onTab = (): boolean => document.activeElement?.closest("[role=tablist]") != null;
 
 /** Whether a screen reader says nothing of what comes here, because something above the page hides it. Then `say` has to say it. */
 export const isUnheard = (el: Element | null): boolean => el?.closest("[aria-hidden=true]") != null;

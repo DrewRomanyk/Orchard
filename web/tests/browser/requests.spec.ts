@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { audit, expect, test } from "./orchard.ts";
 
-const PULL = "tasks/t-pays?artifact=art-pull";
+const PULL = "tasks/t-pays?panel=artifact.t-pays.art-pull";
 const question = (page: Page) => page.getByRole("dialog");
 const merge = (page: Page) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Merge with the bot", exact: true }) });
 const happened = (page: Page) => page.locator("details", { has: page.locator("#happened") });

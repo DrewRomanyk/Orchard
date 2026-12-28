@@ -49,13 +49,13 @@ function useLeft(account: Account | undefined) {
 /** The share and when it starts again. */
 const Rest = ({ limit: { left, resets } }: { limit: LeftOf }) => <>{left}% left{resets !== undefined && <>, starts again <When at={resets} /></>}</>;
 
-/** The line is where the bar would end with even use. Every bar has the same color, whatever is left. Only the word for the pace changes its color. */
+/** The line is where the bar would end with even use. Every bar has the same gray, whatever is left. Only the word for the pace changes its color. */
 const Bar = ({ left, pace, names }: { left: number; pace: Pace | undefined; names: string }) => (
   <svg role="meter" aria-labelledby={names} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left}
     aria-valuetext={`${left}% left${pace ? `, ${paceWords[pace.is].toLowerCase()}. With even use ${pace.even}% would be left` : ""}`}
     width="100%" height="14" className="block overflow-visible">
     <rect x="0" y="3" width="100%" height="8" rx="4" className="fill-muted stroke-input" />
-    {left > 0 && <rect x="0" y="3" width={`${left}%`} height="8" rx="4" className="fill-chart-1" />}
+    {left > 0 && <rect x="0" y="3" width={`${left}%`} height="8" rx="4" className="fill-level" />}
     {pace && <line x1={`${pace.even}%`} x2={`${pace.even}%`} y1="0" y2="14" strokeWidth="2" className="stroke-foreground" />}
   </svg>
 );

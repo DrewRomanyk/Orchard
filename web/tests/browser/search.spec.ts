@@ -45,8 +45,8 @@ test("a task is found by its words and its project, and opened by keyboard", asy
 });
 
 test("Escape and the close button give the focus back, and the keys work while one is typing", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/write");
-  const outcome = page.getByLabel("Outcome");
+  await orchard.open("projects/prj-orchard/new");
+  const outcome = page.getByLabel("What should be done?");
   await outcome.fill("Nothing rings");
   await page.keyboard.press("ControlOrMeta+k");
   await expect(search(page)).toBeVisible();

@@ -4,7 +4,8 @@ import type { Phase, Task } from "../api/types.ts";
 import { goesElsewhere, PanelTitle } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
 import { WaitPage } from "../ui/parts.tsx";
-import { closeThis, go, href } from "../ui/route.ts";
+import { closeThis, swapPanel } from "../ui/route.ts";
+import { artifactPanel } from "../ui/tabs.ts";
 import { DoneContext, useRead } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
@@ -42,6 +43,12 @@ type View = Pick<TaskView, "task" | "project" | "projectUnread" | "accounts">;
 export const doPanel = (task: string, key: string) => `do.${task}.${key}`;
 export const reopenPanel = (task: Task, phase: Phase) => doPanel(task.id, `reopen.${phase.id}`);
 
+/** The tab of each has one word, also once it cannot be done any more. */
+export const DOES: Record<string, string> = {
+  stop: "Stop", note: "Note", tested: "Tested", itself: "Starts", waits: "Waits", initiative: "Initiative", artifact: "Add", merged: "Merged",
+  back: "Bring back", without: "Go on", reopen: "Reopen", drop: "Drop",
+};
+
 /** All that can be done now, in the groups of the menu. `phase` is the one that the page is about, or absent for every one. */
 export function thingsFor(view: View, phase?: { is: Phase | undefined }): Thing[][] {
   const { task, project } = view;
@@ -62,7 +69,7 @@ export function thingsFor(view: View, phase?: { is: Phase | undefined }): Thing[
     [
       ...is(goes, () => ({ key: "waits", name: "Change what it waits for…", title: "What it waits for", draw: () => <ChangeWaits task={task} /> })),
       ...is(stays && project, (project) => ({ key: "initiative", name: "New initiative…", title: "New initiative", draw: () => <IntoNew task={task} project={project} /> })),
-      ...is(stays, () => ({ key: "artifact", name: "Add an artifact…", title: "Add an artifact", leads: true, draw: () => <Add task={task} open={(id) => go(href(["tasks", task.id], { artifact: id }), { replace: true, closes: true })} /> })),
+      ...is(stays, () => ({ key: "artifact", name: "Add an artifact…", title: "Add an artifact", leads: true, draw: () => <Add task={task} open={(id) => swapPanel(doPanel(task.id, "artifact"), artifactPanel(task.id, id))} /> })),
     ],
     [
       ...is(saysMerged(task), () => ({ key: "merged", name: "Say whether it is merged…", title: task.plan.flag === undefined ? "Is it merged?" : "Is it merged and on?", draw: () => <Merged task={task} bare /> })),
@@ -86,13 +93,13 @@ export function DoPanel({ of }: { of: string }) {
   const loaded = useRead(paths.read.task(id));
   const { value: projects, refusal } = useRead(paths.read.projects);
   const accounts = useAccounts().value;
-  const close = () => closeThis(doPanel(id, key));
+  const close = (all = false) => closeThis(doPanel(id, key), all);
   // Nobody knows whether the owner's own tap happened. If it cannot be done any more after that, it did, or somebody was faster.
   const [unknown, setUnknown] = useState(false);
   const told = (how: "done" | "goes_on" | "unknown") => {
     if (how === "unknown") return setUnknown(true);
     if (how === "goes_on") goesElsewhere();
-    close();
+    close(how === "goes_on");
   };
   return (
     <WaitPage of={loaded} name="task">
@@ -105,9 +112,9 @@ export function DoPanel({ of }: { of: string }) {
             <PanelTitle name={title}><Inert text={title} /></PanelTitle>
             <div className="@container px-5 pt-4 pb-10">
               <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
-                {thing ? <DoneContext value={thing.leads ? undefined : told}>{thing.draw(close)}</DoneContext>
+                {thing ? <DoneContext value={thing.leads ? undefined : told}>{thing.draw(() => close())}</DoneContext>
                   : key === "initiative" && !projects ? <p className="quiet" aria-busy="true">Loading the project…</p>
-                  : unknown ? <Closes close={close} />
+                  : unknown ? <Closes close={() => close()} />
                   : <p>That cannot be done now. The task went on since.</p>}
               </div>
             </div>

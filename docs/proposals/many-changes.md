@@ -1,6 +1,6 @@
 # One task, many changes
 
-A task is one outcome that a person wants. It can need five pull requests and three flags, and today it can hold one of the first and none of the second. This is the model for version 6, from the owner's walk of version 5 ([issue 594](https://github.com/DrewRomanyk/Orchard/issues/594)). It goes on from [the workflow decides](https://github.com/DrewRomanyk/Orchard/pull/563) and beats it where they differ. Only [the same agent](#which-agent-does-what) is partly built.
+A task is one outcome that a person wants. It can need five pull requests and three flags, and today it can hold one of the first and none of the second. This is the model for version 6, from the owner's walk of version 5 (old-594). It goes on from “The workflow decides”, pull request old-563, and beats it where they differ. [The same agent](#which-agent-does-what) is partly built, and [a flag opens by its schedule](../decisions/020-rollout.md) for the one change that a task has so far.
 
 ## What the owner sees
 
@@ -120,7 +120,7 @@ The owner, on 2026-12-27: a flag does not have to wait for all changes of its ta
 
 - **Today** a phase belongs to a task and leaves one commit, a chain of phases ends in one pull request, and flags are artifacts beside it that no step knows.
 - **Words:** what the data calls a phase today, one run of an agent with its result, is a step in this text.
-- **Change:** a workflow stays a list of phases, and a group of them can repeat, once for each change. Each repetition is a *line* with an ID that stays, what it waits for (a line, or a thing outside) and its links to artifacts. The three headings are worked out from that. Outputs and versions are those of #563, step 4. Design, change and rollout are no kinds in the data, because not everyone works that way.
+- **Change:** a workflow stays a list of phases, and a group of them can repeat, once for each change. Each repetition is a *line* with an ID that stays, what it waits for (a line, or a thing outside) and its links to artifacts. The three headings are worked out from that. Outputs and versions are those of pull request old-563, step 4. Design, change and rollout are no kinds in the data, because not everyone works that way.
 - **A one-line fix** is one line with its checks, without an empty design or rollout.
 - **A task of today** becomes one line with its phases, so nothing old is lost and no old yes counts for more than before.
 - **What waits for a task** still waits for what it says today, "merged" or "done", or names a line.

@@ -1,5 +1,5 @@
-import type { Begun } from "./begun.ts";
 import { eventReader } from "./events.ts";
+import { ANSWER, keptNowhere, NEW_TASK, type Kept, type Whose } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
@@ -81,13 +81,13 @@ interface Options {
   renew?: () => void;
   /** Where the page's half of the sign-in stays while no page is open. */
   keep?: Keep;
-  /** Where answers that the owner has begun stay while this tab loads again. */
-  begun?: Begun;
+  /** Where the words for a new task stay while no page is open. */
+  words?: Kept;
+  /** The same for begun answers to workers. */
+  answers?: Kept;
 }
 
 const NOTHING: Loaded<never> = {};
-/** Several questions take a while to answer, so what the owner began there outlives a reload. Every other draft is asked about first. */
-const isAnswer = (key: string) => key.startsWith("answer ");
 /** So that a day of looking at results does not fill the memory. */
 const MOST_FILES = 40;
 
@@ -135,7 +135,6 @@ export class Host {
   #tabs: Options["tabs"];
   #renew: Options["renew"];
   #keep: Keep;
-  #begun: Begun | undefined;
 
   /** How far the Host's clock is ahead of this device's, in milliseconds. Known from its last answer. */
   #ahead: number | undefined;
@@ -145,10 +144,12 @@ export class Host {
   #entries = new Map<string, Entry>();
   #listeners = new Set<() => void>();
   #drafts = new Map<string, unknown>();
-  /** Whether the next page of this tab finds the answers among them. */
-  #lasts = false;
   /** Whose drafts these are. */
-  #owner: string | undefined;
+  #whose: Whose | undefined;
+  #words: Kept;
+  #answers: Kept;
+  /** Those that the next page finds again. */
+  #lasting = new Set<string>();
   /**
    * Whether the page was here before the next session. Orchard may have been updated meanwhile, because
    * that ends every session. So the page is loaded again instead of going on with its old script.
@@ -180,11 +181,14 @@ export class Host {
     this.#tabs = options.tabs;
     this.#renew = options.renew;
     this.#keep = options.keep ?? inMemory();
-    this.#begun = options.begun;
+    this.#words = options.words ?? keptNowhere;
+    this.#answers = options.answers ?? keptNowhere;
     if (this.#tabs) {
       this.#tabs.onmessage = ({ data }) => {
         const { kind } = this.#status.phase;
         if (data === "ended") {
+          // It can come before this page knows whose answers its tab holds.
+          if (!this.#whose) for (const demo of [false, true]) this.#answers.clear({ demo });
           this.#forgetDrafts();
           if (kind === "signed_in") this.#end("elsewhere");
         }
@@ -216,17 +220,23 @@ export class Host {
   }
 
   /**
-   * Text the owner is still writing. It survives refusals, new answers and a session that ended by itself.
-   * It goes when the owner signs out, or when somebody else signs in. An answer to a worker also survives a reload.
+   * Text the owner is still writing. It survives refusals, new answers and a session that ended by itself. What is for a new
+   * task or answers a worker also survives the page, see `kept.ts`. It goes when the owner signs out, or when somebody else signs in.
    */
   draft<T>(key: string): T | undefined {
     return this.#drafts.get(key) as T | undefined;
   }
 
   setDraft(key: string, value: unknown): void {
+    const was = this.#drafts.get(key);
     if (value === undefined) this.#drafts.delete(key);
     else this.#drafts.set(key, value);
-    if (isAnswer(key)) this.#keepBegun();
+    const kept = key.startsWith(NEW_TASK) ? this.#words : key.startsWith(ANSWER) ? this.#answers : undefined;
+    if (this.#whose && kept) {
+      this.#lasting.delete(key);
+      if (value === undefined) kept.drop(this.#whose, key, was);
+      else if (kept.write(this.#whose, key, value)) this.#lasting.add(key);
+    }
     this.#tell();
   }
 
@@ -243,32 +253,14 @@ export class Host {
     if (this.#drafts.get(key) === sent) this.setDraft(key, undefined);
   }
 
-  hasDrafts(): boolean {
+  /** Whether the owner finds anything again that they were writing. */
+  stillHas(): boolean {
     return this.#drafts.size > 0;
   }
 
-  /** Whether something would be gone if the page were loaded again. */
-  losesDrafts(): boolean {
-    return [...this.#drafts.keys()].some((key) => !isAnswer(key) || !this.#lasts);
-  }
-
-  #keepBegun(): void {
-    const drafts = [...this.#drafts].filter(([key]) => isAnswer(key));
-    this.#lasts = this.#begun?.write(drafts.length ? JSON.stringify({ owner: this.#owner, drafts }) : undefined) ?? false;
-  }
-
-  /** What this tab kept before it was loaded again, if it is still the same owner. */
-  #findBegun(owner: string): void {
-    const kept = begunIn(this.#begun?.read());
-    if (!kept) return;
-    if (kept.owner !== owner) return void this.#begun?.write(undefined);
-    for (const [key, value] of kept.drafts) this.#drafts.set(key, value);
-    this.#lasts = true;
-  }
-
-  #forgetDrafts(): void {
-    this.#drafts.clear();
-    this.#begun?.write(undefined);
+  /** Whether loading the page again would lose anything. Closing the tab also takes the begun answers, and a browser does not say which of the two comes. */
+  hasDrafts(): boolean {
+    return this.#drafts.size > this.#lasting.size;
   }
 
   /** Finds out who is signed in, and signs in with a code if there is one. */
@@ -367,6 +359,7 @@ export class Host {
       this.#lost();
       return { kind: "unknown" };
     }
+    if (this.#whose) this.#words.clear(this.#whose);
     this.#forgetDrafts();
     this.#end();
     this.#tabs?.postMessage("ended");
@@ -432,6 +425,19 @@ export class Host {
   /** True while nobody knows whether the last change at this address, or of this form, happened. */
   isUnsure(at: string): boolean {
     return this.#unsure.has(at);
+  }
+
+  /** For a tap that is written down before it goes out. */
+  newId(): string {
+    return this.#newId();
+  }
+
+  /**
+   * What the page wrote down of a tap whose end it does not know, also from before a reload. The very same goes out with the ID
+   * that it had, so the Host does it once.
+   */
+  recall(at: string, sent: object, requestId: string): void {
+    this.#unsure.set(at, { body: JSON.stringify(sent), requestId, sent });
   }
 
   /** What was sent with that change. Only the very same goes out with the ID that it had, and anything else is another change. */
@@ -723,9 +729,14 @@ export class Host {
   #enter(session: Session, key = session.pageKey ?? this.#key): void {
     if (session.pageKey !== undefined) this.#keep.write(session.pageKey);
     const owner = session.owner ?? "You";
-    if (this.#owner === undefined) this.#findBegun(owner);
-    else if (this.#owner !== owner) this.#forgetDrafts();
-    this.#owner = owner;
+    const whose = { owner, demo: session.demo === true };
+    if (this.#whose?.owner !== owner || this.#whose.demo !== whose.demo) this.#forgetDrafts();
+    this.#whose = whose;
+    for (const [name, value] of [...this.#words.read(whose), ...this.#answers.read(whose)]) {
+      if (this.#drafts.has(name)) continue;
+      this.#drafts.set(name, value);
+      this.#lasting.add(name);
+    }
     // Loading a page again that cannot keep its key would only sign the owner out.
     const old = (this.#old || this.#status.phase.kind === "signed_in") && this.#keep.read() === key;
     this.#clear();
@@ -822,6 +833,12 @@ export class Host {
     this.#set({ phase: { kind: "signed_out", ...(ended && { ended }) }, online: true });
   }
 
+  #forgetDrafts(): void {
+    this.#drafts.clear();
+    this.#lasting.clear();
+    if (this.#whose) this.#answers.clear(this.#whose);
+  }
+
   /** Forgets everything that belongs to a session except the drafts, and stops whatever is on its way. */
   #clear(): void {
     const [life, line] = [this.#life, this.#line];
@@ -846,17 +863,6 @@ export class Host {
   }
 }
 
-/** Anything else than what a page of Orchard wrote counts as nothing. */
-function begunIn(text: string | undefined): { owner: string; drafts: [string, unknown][] } | undefined {
-  try {
-    const { owner, drafts } = JSON.parse(text ?? "") as { owner?: unknown; drafts?: unknown };
-    if (typeof owner !== "string" || !Array.isArray(drafts)) return undefined;
-    const fits = (one: unknown): one is [string, unknown] => Array.isArray(one) && typeof one[0] === "string" && isAnswer(one[0]) && one[1] !== null && ["object", "boolean"].includes(typeof one[1]);
-    return { owner, drafts: drafts.filter(fits) };
-  } catch {
-    return undefined;
-  }
-}
 
 function pause(failures: number): number {
   return Math.min(5000, 500 * 2 ** failures);

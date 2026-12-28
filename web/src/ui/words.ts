@@ -1,4 +1,4 @@
-import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, Message, Pack, Phase, PhaseStatus, Priority, Run, Steered, SuggestedAccept, Thread, Try, Untouched, WaitsThere } from "../api/types.ts";
+import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, Message, Pack, Phase, PhaseStatus, Priority, Run, Steered, SuggestedAccept, Task, Thread, Try, Untouched, WaitsThere } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -56,6 +56,8 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   pull_request: "Pull request not finished",
   wish: "Pull request asked for",
   to_open: "Pull request to open",
+  to_settle: "Merged or not",
+  rollout: "Flag stands still",
   action: "Something to send",
   news: "Updates",
   dropped: "Dropped",

@@ -21,7 +21,7 @@ import { yesFor } from "./facts.ts";
 import { useAccounts } from "./Limit.tsx";
 import { TalkOf } from "./TaskWork.tsx";
 
-// What an agent did and made, at the right beside the task: its conversation, its changes and its checks.
+// What an agent did and made, at the right beside the task: its thread, its changes and its checks.
 
 export type Made = "talk" | "changes" | "checks";
 
@@ -32,7 +32,7 @@ export const panelOf = (what: Made, { taskId, id }: Pick<Phase, "taskId" | "id">
 export const ToMade = ({ what, phase, of, since, beside, ...props }: Omit<ComponentProps<"a">, "href"> & { what: Made; phase: Phase; of?: string | undefined; since?: string | undefined; beside?: true | undefined }) =>
   (beside ? <a {...props} href={href(["tasks", phase.taskId], { panel: panelOf(what, phase, of, since) })} /> : <PanelLink {...props} panel={panelOf(what, phase, of, since)} />);
 
-const NAMES: Record<Made, string> = { talk: "Conversation", changes: "Changes", checks: "Checks" };
+const NAMES: Record<Made, string> = { talk: "Thread", changes: "Changes", checks: "Checks" };
 
 /** `of` is "t12.p34", and for changes "t12.p34.a41f09c2be70". */
 export function MadePanel({ what, of }: { what: Made; of: string }) {
@@ -248,12 +248,20 @@ const notesTo = (phase: Phase): Line[] => [...phase.takenUp, ...phase.waiting]
   .flatMap(({ id, first, text, at, fate, outdated }): Line[] => (fate ? [{ n: 0, id, ...(first !== undefined && { first }), ...(outdated && { outdated }), from: "owner", by: "", at, text, fate, state: fate.state === "read" ? "answered" : fate.state === "got" ? "with_lead" : "waits" }] : []))
   .sort((a, b) => a.at.localeCompare(b.at));
 
+/** What happens once a worker ended without a result. Orchard says it itself if it tries again, or why it does not. */
+function afterwards({ status, tries }: Phase, { stage }: Task): string | undefined {
+  if (stage === "dropped") return "The task was dropped, so nobody goes on.";
+  if (status === "left_out") return "You went on without this step, so nobody takes it up again.";
+  const next = tries?.next;
+  return next ? `${next.says}${next.is === "owner" ? " It is yours to decide." : ""}` : "It goes on once you tap Continue, and the next agent gets what was not read.";
+}
+
 export function PhaseLog({ phase, task, named }: { phase: Phase; task: Task; named: boolean }): ReactNode {
   const notes = useMemo(() => notesTo(phase), [phase]);
   return (
     <>
       {phase.run?.ownLogins && <p className="text-sm text-muted-foreground">{OWN_LOGINS}</p>}
-      <Conversation to={{ is: "worker", log: paths.read.log(phase.id), atWork: isRunning(phase), run: phase.run, before: phase.history, namedElsewhere: named ? phase.run?.generation : undefined, rewords: notesOf(phase, task) }} talk={notes} accounts={useAccounts().value} fromTop />
+      <Conversation to={{ is: "worker", log: paths.read.log(phase.id), atWork: isRunning(phase), run: phase.run, before: phase.history, namedElsewhere: named ? phase.run?.generation : undefined, rewords: notesOf(phase, task), next: afterwards(phase, task) }} talk={notes} accounts={useAccounts().value} fromTop />
     </>
   );
 }

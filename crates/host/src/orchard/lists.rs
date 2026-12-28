@@ -8,16 +8,16 @@ use orchard_core::{
 };
 use orchard_packs::{Pack, Snapshot, visible};
 use orchard_store::{
-    Advice, Line, LineWait, List, Misfit, NotAccepted, On, Part, ProposalView, Suggested, TaskLine,
-    Unfit, Workflow, WorkflowPhase,
+    Advice, GivenDraft, Line, LineWait, List, Misfit, NotAccepted, On, Part, ProposalView,
+    Suggested, TaskLine, Unfit, Workflow, WorkflowPhase,
 };
 
 use super::{brief, optional, owner::refused, plans, show};
 use crate::{
     desk::{ProposeTasks, ProposedOptional, ProposedTask, ProposedWait, Reply},
     types::{
-        self, AwaitedFlag, Problem, Proposal, ProposalDecision, ProposalLine, ProposalStarts,
-        ProposalState, ProposalWait, ProposalWorkflow, Refusal, StepKind,
+        self, AwaitedFlag, Problem, Proposal, ProposalDecision, ProposalDraft, ProposalLine,
+        ProposalStarts, ProposalState, ProposalWait, ProposalWorkflow, Refusal, StepKind,
     },
 };
 
@@ -80,9 +80,15 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
         .waits
         .into_iter()
         .map(|one| wait(one, &title, workflow));
-    let (is_brief, text, accept, optional) = match (task.design, task.brief) {
-        (Some(design), None) => (false, design.text, design.accept, design.optional),
-        (None, Some(brief)) => (true, brief.text, brief.accept, vec![]),
+    let (is_brief, text, draft, accept, optional) = match (task.design, task.brief) {
+        (Some(design), None) => (
+            false,
+            design.text,
+            design.draft,
+            design.accept,
+            design.optional,
+        ),
+        (None, Some(brief)) => (true, brief.text, brief.draft, brief.accept, vec![]),
         _ => {
             let why = format!("“{title}” needs either a `design` or a `brief`.");
             return Err(nothing_kept(&why));
@@ -100,8 +106,10 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
         priority: task
             .priority
             .map(|one| show::by_priority(one).name().into()),
-        design: text,
+        // The store fills in the text of a draft, which the Lead cannot change.
+        design: text.unwrap_or_default(),
         is_brief,
+        draft,
         accept,
         optional: advice(optional),
         starts: task.starts.map(|starts| Suggested {
@@ -200,6 +208,16 @@ pub fn shown(view: ProposalView, tasks: &[TaskLine], packs: &[types::Pack]) -> P
         state: state(&view),
         project_id: view.project,
         message: view.message.map(|(n, text)| types::ListFor { n, text }),
+        drafts: (view.drafts.into_iter())
+            .map(|GivenDraft { draft, earlier }| ProposalDraft {
+                number: draft.number,
+                tool: draft.tool,
+                title: draft.title,
+                outcome: draft.outcome,
+                earlier,
+                design: Some(draft.design).filter(|design| !design.is_empty()),
+            })
+            .collect(),
         account_id: view.account,
         at: view.at,
         why: view.list.why,
@@ -357,6 +375,7 @@ impl<'a> Names<'a> {
                 .and_then(|one| serde_json::from_str::<Snapshot>(&one.snapshot).ok())
                 .and_then(|snapshot| show::untouched(&snapshot.workflow, &line.design, false)),
             design: line.design.clone(),
+            draft: line.draft,
             approves: line.accept,
             is_brief: line.is_brief.then_some(true),
             initiative_id: line.initiative.clone(),
@@ -434,6 +453,13 @@ fn misfit(why: &Misfit, names: &Names) -> String {
         Unfit::NotGiven(thread) => format!(
             "“{its}” names the thread {thread}, and you got none of its messages. Use the \
              `threadId` of one that has `messages` in take_messages, or leave `thread` out."
+        ),
+        Unfit::NoSuchDraft(draft) => format!(
+            "“{its}” names the draft {draft}, which the owner did not give you. take_messages has the \
+             number of each in `drafts`."
+        ),
+        Unfit::DraftWithoutDesign(draft) => format!(
+            "“{its}” wants the text of draft {draft}, and that has none. Write one in `text`."
         ),
         Unfit::Dropped(id) => format!(
             "“{its}” waits for “{}”, which was dropped.",

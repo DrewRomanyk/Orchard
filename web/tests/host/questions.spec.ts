@@ -2,6 +2,11 @@ import type { Page } from "@playwright/test";
 import { audit, dock, needsYou } from "../browser/orchard.ts";
 import { expect, test, toApprove, type Orchard } from "./orchard.ts";
 
+// Two workers one after the other, which takes a full computer more than a minute.
+test.describe.configure({ timeout: 240_000 });
+/** The stand-in has to get its turn on a full computer. */
+const PLAYED = { timeout: 90_000 };
+
 const one = (ask: string, situation: string, more: object = {}) => ({ kind: "clarification", goal: "Know how it rings", situation, ask, blocking: true, safeDefault: "It rings as before.", ...more });
 const CLOCK = one("Which clock counts?", "People travel.", {
   options: [{ label: "The phone's", consequence: "It follows them." }, { label: "The one at home", consequence: "It stays." }], recommendation: "The phone's",
@@ -20,7 +25,7 @@ const answers = (orchard: Orchard) => orchard.sent().filter(({ path }) => path.e
 async function asked(page: Page, orchard: Orchard, ...questions: object[]) {
   await toApprove(page, orchard, [asks(...questions), HEARS]);
   await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
-  await expect(page.getByRole("heading", { name: `The worker asks ${questions.length} questions` })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `The worker asks ${questions.length} questions` })).toBeVisible(PLAYED);
 }
 
 test("the owner answers all questions of a worker with one tap, and it goes on once", async ({ page, orchard }) => {
@@ -55,22 +60,29 @@ test("the owner answers all questions of a worker with one tap, and it goes on o
   await expect(card(page, "Which bell rings").getByRole("textbox")).toHaveValue("The old one.");
   await card(page, "When does the night begin?").getByRole("textbox").fill("At ten.");
   await expect(page.getByText(/^Implement goes on with/)).toBeVisible();
+  await expect(dock(page), "the button stands far from that line").toContainText("3 of 3 ready, then Implement goes on");
   expect(answers(orchard)).toEqual([]);
   await audit(page);
   await send(page, "Send 3 answers").click();
 
-  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible();
+  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   const [tap, ...others] = answers(orchard);
   expect(others).toEqual([]);
   expect(tap!.body).toMatchObject({ continues: { accountId: "stand-in" }, more: [{ note: "At ten." }, { note: "The old one." }] });
   expect(orchard.sent().filter(({ path }) => path.endsWith("/continue")), "nobody taps Continue").toEqual([]);
   await expect(page.getByRole("heading", { name: "The worker asked 3 questions" })).toBeVisible();
   // Nothing is left to come back with the next page.
-  expect(await page.evaluate(() => sessionStorage.getItem("orchard.answers"))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
 });
 
 test("some answers alone start nothing, and the last one does", async ({ page, orchard }) => {
   await asked(page, orchard, CLOCK, NIGHT);
+  // Whoever tapped an answer can still leave the question open.
+  await card(page, "Which clock counts?").getByRole("radio", { name: "Something else" }).check();
+  await expect(send(page, "Send answers")).toHaveAccessibleDescription("Write your answer to question 1 first.");
+  await card(page, "Which clock counts?").getByRole("button", { name: "Leave it open (question 1)" }).click();
+  await expect(card(page, "Which clock counts?").getByRole("heading")).toBeFocused();
+  await expect(send(page, "Send answers")).toHaveAccessibleDescription("Choose an answer first.");
   await card(page, "Which clock counts?").getByRole("radio", { name: /^The one at home/ }).check();
   await expect(page.getByText("1 question stays open. Implement goes on once you give the last answer.")).toBeVisible();
   await send(page, "Send 1 answer").click();
@@ -85,9 +97,10 @@ test("some answers alone start nothing, and the last one does", async ({ page, o
   await expect(row).toContainText("When does the night begin?");
   await expect(row).not.toContainText("questions:");
   await page.goBack();
+  await expect(send(page, "Send answers")).toHaveAccessibleDescription("Write your answer first.");
   await card(page, "When does the night begin?").getByRole("textbox").fill("At ten.");
   await send(page, "Send 1 answer").click();
-  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible();
+  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   expect(answers(orchard).at(-1)!.body).toMatchObject({ continues: { accountId: "stand-in" } });
 });
 
@@ -110,8 +123,31 @@ test("an answer that is lost is no second one, and another window's answer stops
   await send(page, "Send 2 answers").click();
   await expect(page.getByRole("alert")).toContainText("it is not known whether this happened");
   orchard.loseAnswers = false;
-  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible();
-  await expect(card(page, "When does the night begin?")).toContainText("At ten.");
+  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
+  expect(answers(orchard), "one tap in each window").toHaveLength(2);
   await page.getByRole("link", { name: "About this task" }).click();
   await expect(page.getByText(/^2 workers so far$/), "it went on once").toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.length), "nothing stays of what nobody can answer any more").toBe(0);
+});
+
+test("what another window did meanwhile is still news after the owner's own tap", async ({ page, context, orchard }) => {
+  await asked(page, orchard, CLOCK, NIGHT, BELL);
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await card(other, "Which bell rings").getByRole("radio", { name: /^None/ }).check();
+  await card(page, "Which clock counts?").getByRole("radio", { name: /^The phone's/ }).check();
+  orchard.slow = 4000;
+  await send(page, "Send 1 answer").click();
+  await expect.poll(() => answers(orchard).length).toBe(1);
+  orchard.slow = 0;
+  await send(other, "Send 1 answer").click();
+  await expect(card(other, "Which bell rings")).toContainText("Your decision for r1");
+
+  await expect(card(page, "Which clock counts?")).toContainText("Your decision for r1");
+  await card(page, "When does the night begin?").getByRole("textbox").fill("At ten.");
+  await expect(page.getByText("Changed while you were here: question 3.")).toBeVisible();
+  await expect(send(page, "Send 1 answer")).toHaveAccessibleDescription("Off until you have read what changed.");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await send(page, "Send 1 answer").click();
+  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
 });

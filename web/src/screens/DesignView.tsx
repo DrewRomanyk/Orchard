@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { ChevronDown } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Decide } from "../frame/Bar.tsx";
+import { PanelLink } from "../frame/SidePanel.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
 import { nameOf, textAt, type TextAt } from "../ui/design.ts";
@@ -15,6 +16,7 @@ import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
 import { everyStep } from "../ui/optional.ts";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
+import { designPanel } from "../ui/tabs.ts";
 import { useChange, useHost, useRead } from "../ui/use.ts";
 import { accountName, count, isRunning, list, ONLY_YOU, tooLong } from "../ui/words.ts";
 import { AcceptBrief } from "./AcceptBrief.tsx";
@@ -198,6 +200,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
         </section>
       )}
       {again && <Approve key={`again ${shown}`} view={view} shown={shown} off={off} write={undefined} again={{ leave: () => { setSwitched(undefined); view.design({ at: part }); } }} />}
+      {!bar && text !== undefined && <p><PanelLink panel={designPanel(task, part, isLatest ? undefined : shown)} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">Keep it open beside the task</PanelLink></p>}
       {drafts && isLatest && <FromAgent phase={drafts} view={view} />}
       {version && <ReviewPart view={view} revision={shown} ticks={canAsk ? ticks : undefined} />}
       {canAsk && <More title={ticks.numbers.length > 0 ? `Ask for changes, with ${count(ticks.numbers.length, "finding")}` : "Ask for changes"}>{() => <Reopen phase={drafts} task={task} resultId={handedIn.id} ticks={ticks} />}</More>}
