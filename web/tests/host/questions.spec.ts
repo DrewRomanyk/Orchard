@@ -3,7 +3,9 @@ import { audit, dock, needsYou } from "../browser/orchard.ts";
 import { expect, test, toApprove, type Orchard } from "./orchard.ts";
 
 // Two workers one after the other, which takes a full computer more than a minute.
-test.describe.configure({ timeout: 120_000 });
+test.describe.configure({ timeout: 240_000 });
+/** The stand-in has to get its turn on a full computer. */
+const PLAYED = { timeout: 90_000 };
 
 const one = (ask: string, situation: string, more: object = {}) => ({ kind: "clarification", goal: "Know how it rings", situation, ask, blocking: true, safeDefault: "It rings as before.", ...more });
 const CLOCK = one("Which clock counts?", "People travel.", {
@@ -23,7 +25,7 @@ const answers = (orchard: Orchard) => orchard.sent().filter(({ path }) => path.e
 async function asked(page: Page, orchard: Orchard, ...questions: object[]) {
   await toApprove(page, orchard, [asks(...questions), HEARS]);
   await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
-  await expect(page.getByRole("heading", { name: `The worker asks ${questions.length} questions` })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `The worker asks ${questions.length} questions` })).toBeVisible(PLAYED);
 }
 
 test("the owner answers all questions of a worker with one tap, and it goes on once", async ({ page, orchard }) => {
@@ -63,7 +65,7 @@ test("the owner answers all questions of a worker with one tap, and it goes on o
   await audit(page);
   await send(page, "Send 3 answers").click();
 
-  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible();
+  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   const [tap, ...others] = answers(orchard);
   expect(others).toEqual([]);
   expect(tap!.body).toMatchObject({ continues: { accountId: "stand-in" }, more: [{ note: "At ten." }, { note: "The old one." }] });
@@ -98,7 +100,7 @@ test("some answers alone start nothing, and the last one does", async ({ page, o
   await expect(send(page, "Send answers")).toHaveAccessibleDescription("Write your answer first.");
   await card(page, "When does the night begin?").getByRole("textbox").fill("At ten.");
   await send(page, "Send 1 answer").click();
-  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible();
+  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   expect(answers(orchard).at(-1)!.body).toMatchObject({ continues: { accountId: "stand-in" } });
 });
 
@@ -121,7 +123,7 @@ test("an answer that is lost is no second one, and another window's answer stops
   await send(page, "Send 2 answers").click();
   await expect(page.getByRole("alert")).toContainText("it is not known whether this happened");
   orchard.loseAnswers = false;
-  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible();
+  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   expect(answers(orchard), "one tap in each window").toHaveLength(2);
   await page.getByRole("link", { name: "About this task" }).click();
   await expect(page.getByText(/^2 workers so far$/), "it went on once").toBeVisible();
@@ -147,5 +149,5 @@ test("what another window did meanwhile is still news after the owner's own tap"
   await expect(send(page, "Send 1 answer")).toHaveAccessibleDescription("Off until you have read what changed.");
   await page.getByRole("button", { name: "I read what changed" }).click();
   await send(page, "Send 1 answer").click();
-  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible();
+  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
 });

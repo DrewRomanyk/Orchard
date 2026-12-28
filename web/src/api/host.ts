@@ -188,7 +188,7 @@ export class Host {
         const { kind } = this.#status.phase;
         if (data === "ended") {
           // It can come before this page knows whose answers its tab holds.
-          for (const demo of [false, true]) this.#answers.clear({ demo });
+          if (!this.#whose) for (const demo of [false, true]) this.#answers.clear({ demo });
           this.#forgetDrafts();
           if (kind === "signed_in") this.#end("elsewhere");
         }
