@@ -4,7 +4,7 @@ import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
-import { ArrowLeft, ChevronRight } from "../components/icons.tsx";
+import { ChevronRight } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Glyph, NeedsNumber, Sign } from "../frame/Glyph.tsx";
 import { groupColor, isQuiet, type State } from "../frame/state.ts";
@@ -302,7 +302,6 @@ export function SettingsPage({ section, params = NONE }: { section?: Section; pa
         </div>
       </div>
       <div className={cn("grid max-w-(--col-reading) min-w-0 grid-cols-[minmax(0,1fr)] gap-5", !section && "max-[56rem]:hidden")}>
-        {section && <a href={href(["settings"])} className="inline-flex min-h-touch w-fit items-center gap-1 text-sm font-medium text-muted-foreground no-underline hover:text-foreground min-[56rem]:hidden"><ArrowLeft className="size-4" />Settings</a>}
         {/* A new one for each section, so that it takes the focus. */}
         {section ? <Title key={section} name={title} className={HEADING}>{title}</Title> : <h2 className={HEADING}>{title}</h2>}
         <Page params={params} />

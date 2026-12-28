@@ -127,7 +127,7 @@ export function Field({ id, label, placeholder, written: { text, set, told }, bu
           event.preventDefault();
           if (text.trim() && !event.repeat) tap.current?.click();
         }} />
-      {told !== undefined && !busy && <p className="px-2 text-sm">It is not known whether this arrived. If you send it again, it does not arrive twice. <button type="button" className="link" onClick={undo}>Change it</button></p>}
+      {told !== undefined && !busy && <p className="px-2 text-sm touch:pb-2">It is not known whether this arrived. If you send it again, it does not arrive twice. <button type="button" className="link" onClick={undo}>Change it</button></p>}
       {ways}
       <div className="flex flex-wrap items-end gap-2 [&_.act]:ml-auto [&_.act]:justify-items-end">
         <div className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-2 text-sm text-muted-foreground"><In value={{ id, ready: waits || told !== undefined || text.trim() !== "" }}>{tools}</In></div>
@@ -178,11 +178,13 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   }, [told, text, back]);
   // What was sent goes out again as it was, whatever was opened since.
   const about = told ? told.about && { ...told.about, sent: true } : send.about && !send.about.gone && { ...send.about.of, says: send.about.says, sent: false };
+  // The very same tap goes out again, so there is nothing to choose, whatever was chosen since.
+  const again = told !== undefined && !change.busy;
   // Beside the prompt for something else the owner would not see what they stop.
   const below = send.without === undefined && send.thread === undefined;
   return (
     <section aria-label={`Write to the ${to.is}`}>
-      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} above={about && <Chip id={`${id}-about`} says={about.says} {...(!about.sent && !change.busy && { take: send.about!.take })} />} tools={tools} ways={!told && ways} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && !isGoingOn(to.run) && Boolean(talk?.some(isWaiting))}>
+      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} above={about && <Chip id={`${id}-about`} says={about.says} {...(!about.sent && !change.busy && { take: send.about!.take })} />} tools={tools} ways={again ? undefined : ways} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && !isGoingOn(to.run) && Boolean(talk?.some(isWaiting))}>
         {/* What was on screen belongs to one conversation. In the prompt for a new task the owner picks another. */}
         {below && (to.atWork || isGoingOn(to.run)) && <Stop key={`${to.stop.path} ${to.run?.generation}`} to={to} focus={id} />}
         <Send key={to.stop.path} to={to} talk={talk ?? []} written={written} change={change} tap={tap} focus={id} way={told ? undefined : off} interrupts={interrupts} {...send} done={(about) => { clear(); done?.(about); }} />

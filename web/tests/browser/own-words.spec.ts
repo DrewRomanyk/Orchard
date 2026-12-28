@@ -309,14 +309,15 @@ for (const elsewhere of [false, true]) test(`other words for a note count under 
 test("words that were taken back are gone, also if many newer messages came since", async ({ page, orchard }) => {
   const one = begun(orchard);
   const [first] = one.talk;
-  const newer = (i: number) => ({ ...first!, n: first!.n + i, text: `Newer ${i}`, state: "answered" as const, fate: { state: "read" as const, mayChange: false, mayTakeBack: false } });
+  // The full stop keeps the time away, which stands right behind: "Newer 10" at 0:34 would be a "Newer 100" too.
+  const newer = (i: number) => ({ ...first!, n: first!.n + i, text: `Newer ${i}.`, state: "answered" as const, fate: { state: "read" as const, mayChange: false, mayTakeBack: false } });
   one.talk.push(...Array.from({ length: 99 }, (_, i) => newer(i + 1)));
   await orchard.open("threads/h3");
   await expect(mine(page, "Think long")).toHaveCount(1);
   Object.assign(first!, { text: "", state: "answered", fate: { state: "taken_back", mayChange: false, mayTakeBack: false } });
   one.talk.push(newer(100));
   orchard.mock.changed([], [], [one.id]);
-  await expect(mine(page, "Newer 100")).toBeVisible();
+  await expect(mine(page, "Newer 100.")).toBeVisible();
   // At the very beginning too, where it stood.
   await expect(async () => {
     await page.mouse.move(600, 300);
@@ -324,6 +325,62 @@ test("words that were taken back are gone, also if many newer messages came sinc
     await expect(page.getByText(/^You took a message back/)).toBeVisible({ timeout: 500 });
   }).toPass();
   await expect(mine(page, "Think long")).toHaveCount(0);
+});
+
+test("newer messages come in one step, also after one was taken back", async ({ page, orchard }) => {
+  // The place of rows that are not drawn yet is as high as many of them. One that came for a moment would move everything.
+  await page.addInitScript(() => new MutationObserver((all) => {
+    const came = all.flatMap(({ addedNodes }) => [...addedNodes]);
+    if (came.some((one) => one instanceof Element && one.matches("[role=log] div:empty"))) document.documentElement.dataset.gap = "came";
+  }).observe(document, { subtree: true, childList: true }));
+  const one = begun(orchard);
+  const [first] = one.talk;
+  const newer = (i: number) => ({ ...first!, n: first!.n + i, text: `Newer ${i}.`, state: "answered" as const, fate: { state: "read" as const, mayChange: false, mayTakeBack: false } });
+  one.talk.push(...Array.from({ length: 99 }, (_, i) => newer(i + 1)));
+  await orchard.open("threads/h3");
+  await expect(mine(page, "Think long")).toHaveCount(1);
+  Object.assign(first!, { text: "", state: "answered", fate: { state: "taken_back", mayChange: false, mayTakeBack: false } });
+  one.talk.push(newer(100));
+  orchard.mock.changed([], [], [one.id]);
+  await expect(mine(page, "Newer 100.")).toBeVisible();
+  await expect(page.locator("html")).not.toHaveAttribute("data-gap");
+});
+
+test("rows that go while the page waits for them to come near leave no error", async ({ page, orchard }) => {
+  // The browser may say that something came near when the page has just taken it out. Here it always does, and at once.
+  await page.addInitScript(() => {
+    const Real = IntersectionObserver;
+    const looking = new Map<IntersectionObserver, { at: Element; tell: () => void }>();
+    window.IntersectionObserver = class extends Real {
+      readonly #tell: IntersectionObserverCallback;
+      constructor(tell: IntersectionObserverCallback, options?: IntersectionObserverInit) { super(tell, options); this.#tell = tell; }
+      override observe(at: Element) {
+        super.observe(at);
+        looking.set(this, { at, tell: () => this.#tell([{ isIntersecting: true, target: at } as unknown as IntersectionObserverEntry], this) });
+      }
+      override disconnect() { super.disconnect(); looking.delete(this); }
+    };
+    const remove = Node.prototype.removeChild;
+    Node.prototype.removeChild = function <T extends Node>(child: T): T {
+      const gone = remove.call(this, child) as T;
+      for (const [look, { at, tell }] of looking) if (gone.contains(at)) { looking.delete(look); tell(); }
+      return gone;
+    };
+  });
+  const one = begun(orchard);
+  const [first] = one.talk;
+  const read = (n: number) => ({ ...first!, n, text: `Number ${n}!`, state: "answered" as const, fate: { state: "read" as const, mayChange: false, mayTakeBack: false } });
+  one.talk.splice(0, 1, ...Array.from({ length: 400 }, (_, i) => read(i + 1)));
+  await orchard.open("threads/h3");
+  await expect(mine(page, "Number 400!")).toBeInViewport();
+  const undrawn = page.locator("[role=log] div:empty");
+  await expect(async () => {
+    await page.mouse.move(600, 300);
+    await page.mouse.wheel(0, -20_000);
+    expect(await undrawn.count()).toBeGreaterThan(0);
+  }).toPass();
+  await page.evaluate(() => { location.hash = "#/work"; });
+  await expect(page.getByRole("log")).toHaveCount(0);
 });
 
 test("only what no worker has stands as on its way, whatever it is", async ({ page, orchard }) => {

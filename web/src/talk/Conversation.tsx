@@ -15,7 +15,7 @@ import { useHost, useRead } from "../ui/use.ts";
 import { accountName, afterInterrupt, count, howItEnded, took } from "../ui/words.ts";
 import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
-import { atBeginning, joinMessages, leftWaiting, overlaps, prepend } from "./history.ts";
+import { atBeginning, historyOf, prepend, withNewest } from "./history.ts";
 import { aboutPlace } from "../screens/about.ts";
 import { Agent } from "./Agent.tsx";
 import { beside, inShort, isWaiting, named, reaches, read, rows, tally, within, type Did as Done, type Row } from "./steps.ts";
@@ -32,7 +32,8 @@ export type Line = (LeadMessage | ThreadMessage) & { id?: string; first?: string
 /** With whom the owner writes, or whose log this is. */
 export interface Partner {
   is: "Lead" | "agent" | "worker";
-  log: Read<LogLine[]>;
+  /** Absent for a project without a Lead. */
+  log?: Read<LogLine[]> | undefined;
   /** Absent for a worker, who answers with its work. */
   talk?: Read<Line[]>;
   /** Where the owner changes a message that nobody got yet. */
@@ -54,19 +55,14 @@ const BY_ITSELF = 5000;
 function useHistory(path: Read<Line[]> | undefined, live: Line[]) {
   const host = useHost();
   // Both at once, or an older page that comes too late would still say that nothing stands before it.
-  const [{ kept, begins }, keep] = useState(() => ({ kept: live, begins: atBeginning(live) }));
-  const all = useMemo(() => (kept === live ? kept : joinMessages(kept, live)), [kept, live]);
-  const newest = useRef(live);
-  useEffect(() => {
-    const anew = leftWaiting(newest.current, live);
-    newest.current = live;
-    keep((before) => (anew || !overlaps(before.kept, live) ? { kept: live, begins: atBeginning(live) } : { ...before, kept: prepend(before.kept, live) }));
-  }, [live]);
+  const [had, keep] = useState(() => historyOf(live));
+  const { kept: all, begins } = useMemo(() => withNewest(had, live), [had, live]);
+  useEffect(() => keep((before) => withNewest(before, live)), [live]);
   const older = async () => {
     const [first] = all;
     const page = path && first && await host.before(path, first.n);
     if (!page) return false;
-    keep((before) => (before.kept[0]?.n === first.n ? { kept: prepend(before.kept, page), begins: atBeginning(page) } : before));
+    keep((before) => (before.kept[0]?.n === first.n ? { ...before, kept: prepend(before.kept, page), begins: atBeginning(page) } : before));
     return true;
   };
   // Only the newest messages say how they stand now. What an older one said may be over, so the page claims nothing about it.
@@ -117,7 +113,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
   const older = async () => {
     const done = await Promise.all([
       // Only what stops the other one from being shown, or both at once at the very beginning.
-      !allLines && (said.begins || lines[0]!.at >= (said.all[0]?.at ?? "")) && host.older(log),
+      log !== undefined && !allLines && (said.begins || lines[0]!.at >= (said.all[0]?.at ?? "")) && host.older(log),
       !said.begins && (allLines || said.all[0]!.at >= lines[0]!.at) && said.older(),
     ]);
     return done.includes(true);
@@ -125,7 +121,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
   return (
     <>
       <div ref={box} className="flex-1 [overflow-anchor:none]">
-        {loaded.value || loaded.refusal ? (
+        {!log || loaded.value || loaded.refusal ? (
           <>
             {from !== undefined && <Older key={`${lines[0]?.n} ${said.all[0]?.n}`} load={older} byItself={lines.length < BY_ITSELF} />}
             {loaded.refusal && <p className="note"><Inert text={loaded.refusal.message} /></p>}
@@ -232,7 +228,7 @@ function OneRow({ row, to, accounts, project, opened, newest, before, alone }: {
     case "who":
       if (to.is === "agent" && before === undefined) return <p className="sr-only">The agent</p>;
       // Below another worker it stays, or its words would look like theirs.
-      return alone && row.run !== undefined && row.run === to.namedElsewhere ? null : <Who row={row} to={to} accounts={accounts} newest={newest} before={before} />;
+      return alone && row.run !== undefined && row.run === to.namedElsewhere ? run?.generation === row.run && run.agent ? <p className="pt-2 pb-0.5 text-sm text-muted-foreground">{run.agent}</p> : null : <Who row={row} to={to} accounts={accounts} newest={newest} before={before} />;
     case "said": return <Message text={row.text} at={row.at} />;
     case "problem": return <div className="grid gap-0.5 py-1.5"><p className="text-sm text-destructive"><Inert text={row.text} /></p><Time at={row.at} /></div>;
     case "answer": return (
@@ -282,7 +278,7 @@ function Did({ row, to: { run, atWork, log }, opened }: { row: DidRow; to: Partn
   return (
     <Fold bare={bare} open={open} turn={turn} title={<span className="truncate"><Worked row={row} /></span>}>
       {/* A screen reader follows the words of the agent, and not each command. */}
-      {() => <div aria-live="off"><Work all={row.all} log={log} live={atWork && row.run === run?.generation} bare={bare} newest={row.live} hold={() => turn(true)} /></div>}
+      {() => log && <div aria-live="off"><Work all={row.all} log={log} live={atWork && row.run === run?.generation} bare={bare} newest={row.live} hold={() => turn(true)} /></div>}
     </Fold>
   );
 }
@@ -306,8 +302,8 @@ function Owner({ message, to: { atWork, run, rewords } }: { message: Line; to: P
   );
 }
 
-/** `newest` is the last one in the conversation. What an earlier agent was is known only if the Host still has its run. */
-function Who({ row: { run: generation, by }, to, accounts, newest, before }: { row: Extract<Row<Line>, { kind: "who" }>; to: Partner; accounts: Account[] | undefined; newest: boolean; before: string | undefined }) {
+/** `newest` is the last one in the conversation. What an earlier agent was says the Host with its run, or a Lead’s answer. */
+function Who({ row: { run: generation, by, ran }, to, accounts, newest, before }: { row: Extract<Row<Line>, { kind: "who" }>; to: Partner; accounts: Account[] | undefined; newest: boolean; before: string | undefined }) {
   const run = generation === undefined ? newest ? to.run : undefined : [to.run, ...to.before ?? []].find((one) => one?.generation === generation);
   const id = by ?? run?.accountId;
   const account = accounts?.find((one) => one.id === id);
@@ -315,7 +311,7 @@ function Who({ row: { run: generation, by }, to, accounts, newest, before }: { r
     <div className={cn("pt-2 pb-0.5 text-sm wrap-anywhere text-muted-foreground", to.is === "agent" && "mb-2 border-t border-border")}><p className="flex min-w-0 flex-wrap items-center gap-x-1.5">
       {to.is === "agent" && <span>From here on:</span>}
       {to.is === "Lead" && <><LeadFace asks={false} /><b className="font-semibold text-foreground">The Lead</b>{id !== undefined && <span aria-hidden="true">·</span>}</>}
-      {account ? <Agent account={account} of={run?.accountId === id ? run : undefined} /> : id !== undefined ? <Inert text={id} /> : to.is !== "Lead" && "An agent"}
+      {account ? <Agent account={account} of={run?.accountId === id ? run : ran} /> : id !== undefined ? <Inert text={id} /> : to.is !== "Lead" && "An agent"}
       {before !== undefined && to.is === "agent" && <span>· Before that: <Inert text={accountName(accounts, before)} /></span>}
       {to.is === "worker" && generation !== undefined && generation > 1 && <span>· Worker {generation}</span>}
     </p>{run?.agent && <p>{run.agent}</p>}</div>
@@ -359,7 +355,7 @@ function Beside({ all, to: { run, atWork, log } }: { all: Done[]; to: Partner })
   const open = now.find(({ key }) => key === chosen);
   return now.length > 0 && (
     <div role="group" aria-label="At work beside it" className="grid grid-cols-[minmax(0,1fr)] gap-1.5 pb-1">
-      {open && <div id={about} className="grid max-h-[40dvh] grid-cols-[minmax(0,1fr)] gap-2 overflow-y-auto rounded-lg border border-border bg-popover p-3"><Opened key={open.key} did={open} log={log} live of={of} /></div>}
+      {open && log && <div id={about} className="grid max-h-[40dvh] grid-cols-[minmax(0,1fr)] gap-2 overflow-y-auto rounded-lg border border-border bg-popover p-3"><Opened key={open.key} did={open} log={log} live of={of} /></div>}
       <ul className="flex list-none gap-1.5 overflow-x-auto p-0.5 [scrollbar-width:none]">
         {now.map((did) => (
           <li key={did.key} className="max-w-72 min-w-36 shrink">

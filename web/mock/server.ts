@@ -8,7 +8,7 @@ import { seen } from "../src/text/inert.ts";
 import { actsMore, isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { onlyByTap, setAccepts } from "./accepts.ts";
-import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
+import { cannotWait, holding, impossible, invalid, MERGING, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { Artifacts } from "./artifacts.ts";
 import { Home } from "./home.ts";
 import { evidenceFile } from "./proof.ts";
@@ -630,7 +630,7 @@ loseAnswers = false;
         if (phase.status === "asks" && open) {
           add({ ...at, section: open.with === "lead" ? "waiting" : "needs_you", kind: "question", title: open.ask, detail: task.title, requestId: open.id, at: open.askedAt });
         } else if (phase.status === "result" && phase.tries?.next?.is === "later") {
-          add({ ...at, section: "working", kind: "waiting", title: name, detail: "Its checks run. If one fails, the work goes back by itself.", at: phase.result!.at });
+          add({ ...at, section: "working", kind: "waiting", title: name, detail: "Its checks run.", at: phase.result!.at });
         } else if (phase.status === "result") {
           add({ ...at, section: phase.result!.offer?.with === "lead" ? "waiting" : "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
         } else if (phase.run?.interrupted?.goesOn) {
@@ -1146,6 +1146,7 @@ loseAnswers = false;
       const task = this.task(id);
       if (!part) return this.#full(task);
       if (part === "pull-request") return this.#proposed(task, query.get("result") ?? undefined);
+      if (part === "waits") return this.#couldWait(task);
       if (part === "review-text") return this.#reviewText(task);
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
     }
@@ -1887,6 +1888,18 @@ loseAnswers = false;
 
   #listed = (task: T.Task): Waits[] => task.plan.waits.map((wait) => placed(task.phaseDetails.map((p) => p.name), wait));
 
+  /** As `could_wait` in the Host's store. */
+  #couldWait(task: T.Task): T.CouldWait {
+    const { tasks } = this.world;
+    const step = stepOf(this.#known(task.id), task.phaseDetails.findIndex((p) => p.status !== "done")) ?? MERGING;
+    const others = tasks.filter((one) => one.id !== task.id && one.stage !== "dropped");
+    const all = new Map(tasks.map((one) => [one.id, this.#listed(one)]));
+    return {
+      ...(step === 0 ? { step: "designing" } : step === MERGING ? { step: "merging" } : { step: "phase", phase: task.phaseDetails[step - 1]!.name }),
+      not: cannotWait(task, step, others, all, tasks),
+    };
+  }
+
   /** The checks and the limits of the Host, in `plans.rs`. */
   #setPlan(task: T.Task, { version, flag, waits }: T.SetPlan): void {
     const names = task.phaseDetails.map((p) => p.name);
@@ -1997,7 +2010,7 @@ loseAnswers = false;
     if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
     const git = this.elsewhere.get(folder);
     const branch = this.standsOn.has(folder) ? this.standsOn.get(folder) : "main";
-    return { git: git ?? `${folder}/.git`, inside: !git, ...(this.fits.get(folder) ?? { checks: [] }), ...(branch !== undefined && { branch, commit: this.commits.get(folder) ?? "a41f09c2be70a41f09c2be70a41f09c2be70a41f" }) };
+    return { git: git ?? `${folder}/.git`, inside: !git, branches: ["export/faster", "main", "next"], ...(this.fits.get(folder) ?? { checks: [] }), ...(branch !== undefined && { branch, commit: this.commits.get(folder) ?? "a41f09c2be70a41f09c2be70a41f09c2be70a41f" }) };
   }
 
   #folders(at: string): T.Folders {
@@ -2035,12 +2048,13 @@ loseAnswers = false;
   }
 
   /** Everything that the Host refuses, looked at before the first task is made. So a refused tap creates nothing. */
-  #fittingList(projectId: string, { proposal, base, startsFrom, flags, starts, usual, pause }: T.AcceptProposal): T.Proposal {
+  #fittingList(projectId: string, { proposal, leaves = [], base, startsFrom, flags, starts, usual, pause }: T.AcceptProposal): T.Proposal {
     const list = this.#openList(projectId, proposal);
     const no = (why: string) => new Refused("blocked", `Nothing was created. ${why}`);
     for (const { key, accountId, signedIn, asks } of starts) {
       const line = list.tasks.find((one) => one.key === key);
       if (!line) throw new Refused("invalid", "This list has no such task, so nothing of it can start.");
+      if (leaves.includes(key)) throw new Refused("invalid", "A task that you leave out cannot start.");
       const account = this.world.accounts.find(({ id }) => id === accountId);
       if (!account) throw new Refused("not_found", "Orchard has no such account.");
       const cannot = (why: string) => no(`“${line.title}” cannot start by itself. ${why} Or choose “Ask me first” for it.`);
@@ -2061,13 +2075,20 @@ loseAnswers = false;
       throw outdated("This has changed since the page showed it. Look at it again.");
     }
     if (starts.length) this.#samePause(projectId, pause);
+    if (leaves.some((key) => !list.tasks.some((one) => one.key === key))) throw no("This list has no such task, so it cannot be left out.");
+    const kept = list.tasks.filter(({ key }) => !leaves.includes(key));
+    if (!kept.length) throw no("Every task of the list is left out. Take one back, or decline the list.");
+    for (const { title, waits } of kept) {
+      const on = waits.find(({ onNew }) => onNew !== undefined && leaves.includes(onNew))?.onNew;
+      if (on !== undefined) throw no(`“${title}” waits for “${list.tasks.find(({ key }) => key === on)!.title}”, which you leave out. Leave out both, or neither.`);
+    }
     const again = "since the Lead made this list. Ask it for a new one.";
     const flows = this.world.packs.flatMap((pack) => pack.workflows);
-    for (const { workflow } of list.tasks) {
+    for (const { workflow } of kept) {
       if (JSON.stringify(flows.find(({ id }) => id === workflow.id)?.phases) !== JSON.stringify(workflow.phases)) throw no(`The workflow ${workflow.name} has changed ${again}`);
     }
     if (JSON.stringify(list.checks) !== JSON.stringify(this.project(projectId).checks)) throw no(`The checks of this project have changed ${again}`);
-    for (const { title, initiativeId, waits } of list.tasks) {
+    for (const { title, initiativeId, waits } of kept) {
       const into = this.initiatives.find(({ id }) => id === initiativeId);
       if (into?.confirmedAt) throw no(`“${title}” cannot go into “${into.name}”, because that initiative is complete.`);
       const dropped = waits.flatMap(({ on }) => this.world.tasks.filter(({ id, stage }) => id === on && stage === "dropped"))[0];
@@ -2078,11 +2099,13 @@ loseAnswers = false;
     return list;
   }
 
-  /** All of its tasks or none. What waits here says so only, because the story's tasks reach nothing. */
+  /** All of its tasks but those that the owner leaves out, or none. What waits here says so only, because the story's tasks reach nothing. */
   #acceptList(projectId: string, tap: T.AcceptProposal): void {
     const list = this.#fittingList(projectId, tap);
     const flows = this.world.packs.flatMap((pack) => pack.workflows);
-    for (const line of list.tasks) {
+    const kept = list.tasks.filter(({ key }) => !tap.leaves?.includes(key));
+    for (const line of list.tasks) if (!kept.includes(line)) delete line.starts;
+    for (const line of kept) {
       const { id: workflow, fingerprint } = found(flows.find(({ id }) => id === line.workflow.id));
       const task = this.task(this.#newTask(projectId, { requestId: "", title: line.title, outcome: line.outcome, design: line.design, workflow, fingerprint, ...(line.cameFrom && { thread: line.cameFrom.threadId }) }).id);
       line.taskId = task.id;
@@ -2094,7 +2117,7 @@ loseAnswers = false;
       }
     }
     // A line can wait for a later one, so every task is there first.
-    for (const line of list.tasks) {
+    for (const line of kept) {
       const task = this.task(found(line.taskId));
       const holding = line.waits.filter(({ reached }) => !reached);
       task.waits = holding.map(({ on, onNew, says }) => ({ on: on ?? found(list.tasks.find(({ key }) => key === onNew)?.taskId), until: says.includes("merged") ? "merged" as const : "accepted" as const, says }));

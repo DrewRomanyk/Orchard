@@ -561,6 +561,15 @@ print(json.dumps({{"stuck": code, "sent": sent > 100000, "beside": beside, "clos
 /// Then its place is free, and a slow server still gets all of the upload.
 #[test]
 fn the_place_of_a_program_that_left_is_free_again_and_its_upload_goes_on() {
+    // Linux remembers how earlier connections to an address went, and by that gave this one a buffer
+    // that takes all of the upload at once. A new network remembers nothing.
+    let dir = tempfile::tempdir().unwrap();
+    let hosts = dir.path().join("hosts");
+    fs::write(&hosts, "127.0.0.1 localhost\n").unwrap();
+    let test = "way_out::the_place_of_a_program_that_left_is_free_again_and_its_upload_goes_on";
+    if !is_alone_in_a_network(test, "", &hosts) {
+        return;
+    }
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut stage = Stage::new();
     let name = format!("127.1:{}", listener.local_addr().unwrap().port());

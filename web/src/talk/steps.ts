@@ -1,10 +1,10 @@
-import type { AgentEdit, AgentStep, LeadMark, LogLine, Run } from "../api/types.ts";
+import type { AgentEdit, AgentStep, LeadMark, LogLine, Ran, Run } from "../api/types.ts";
 
 // Turns the lines of a log and the messages of a talk into the rows of a conversation. It knows no tool: the Host's
 // runner did that. Only a plugin's lines have no step, so what they are is read from their kind here.
 
 /** The part of a message that a row needs. */
-export interface Spoken { n: number; id?: string; from: string; by: string; at: string; text: string; state?: string }
+export interface Spoken { n: number; id?: string; from: string; by: string; at: string; text: string; state?: string; ran?: Ran }
 
 /** One thing in a run: words, a step, or a line of Orchard's own. */
 export type Did = { key: string; run: number; at: string; until: string } & (
@@ -14,8 +14,8 @@ export type StepDid = Extract<Did, { kind: "step" }>;
 
 export type Row<M extends Spoken> =
   | { kind: "owner"; key: string; message: M }
-  /** An agent begins to speak or to work. `by` is the ID of its account, if anything says that. */
-  | { kind: "who"; key: string; run: number | undefined; by: string | undefined; at: string }
+  /** An agent begins to speak or to work. `by` is the ID of its account, if anything says that, and `ran` what its answer says of its run. */
+  | { kind: "who"; key: string; run: number | undefined; by: string | undefined; at: string; ran?: Ran }
   | { kind: "answer"; key: string; message: M }
   | { kind: "said" | "problem"; key: string; text: string; at: string }
   /** `lasted` is in milliseconds, with the words in between. */
@@ -170,7 +170,7 @@ export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefin
     const works = live && now.run === run?.generation;
     const by = answers[0]?.by ?? (now.run === run?.generation ? run?.accountId : undefined);
     const key = first!.kind === "answer" ? `a${first!.message.n}` : first!.key;
-    out.push({ kind: "who", key: `who ${key}`, run: now.run, by, at: first!.kind === "answer" ? first!.message.at : first!.at });
+    out.push({ kind: "who", key: `who ${key}`, run: now.run, by, at: first!.kind === "answer" ? first!.message.at : first!.at, ...(answers[0]?.ran && { ran: answers[0].ran }) });
     if (works) {
       let work: Extract<Row<M>, { kind: "work" }> | undefined;
       for (const one of now.events) {

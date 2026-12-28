@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, useEffect, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Read } from "../api/host.ts";
 import type { AgentStep, AgentTodo, LogLine } from "../api/types.ts";
@@ -188,7 +188,8 @@ function Near({ tall, drawn, children }: { tall: string; drawn: boolean; childre
   const [near, come] = useState(drawn);
   const box = useRef<HTMLDivElement>(null);
   const was = useRef<{ top: number; height: number }>(undefined);
-  useEffect(() => {
+  // It ends in the step that takes the box away. An effect ends later, and the browser can say in between that the box came near.
+  useLayoutEffect(() => {
     if (near) return undefined;
     const look = new IntersectionObserver((seen) => {
       if (!seen.some((one) => one.isIntersecting)) return;

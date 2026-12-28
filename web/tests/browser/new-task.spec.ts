@@ -29,6 +29,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await bug.check();
     const phases = page.getByRole("list", { name: "Phases of Fix a bug" });
     await expect(phases.getByRole("list")).toHaveCount(2);
+    // The cards take the width of the form. Without it each of them is as wide as one letter.
+    expect((await phases.boundingBox())!.width).toBeGreaterThan(0.9 * (await page.getByRole("group", { name: "Workflow" }).boundingBox())!.width);
     const build = phases.getByRole("list", { name: "Steps of Build" }).getByRole("listitem");
     await expect(build).toHaveText([/^Reproduce\s*New agent$/, "Fix", /^Verify\s*New agent$/, "Tidy"]);
     await expect(phases.getByRole("list", { name: "Steps of Look back" }).getByRole("listitem")).toHaveText([/^Write it down\s*New agent$/]);
