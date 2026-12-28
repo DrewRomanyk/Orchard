@@ -3,7 +3,10 @@
 
 use orchard_core::{
     RunFor,
-    artifact::{Entry, Event, Field, How, Look, Reading, Signed, Type, Value, Values, When},
+    artifact::{
+        Contained, Contains, Entry, Event, Field, How, Look, Reading, Signed, Type, Value, Values,
+        When,
+    },
 };
 use orchard_store::{
     About, CanAct, Kept, LinkIds, NewLink, OfEvent, OfKind, Seen, Store, Tap, Tapped, TaskNews,
@@ -33,6 +36,8 @@ pub struct Letter {
     pub to: Option<&'static str>,
     pub remarks: Vec<Remark>,
     pub more: bool,
+    /// Whether it has a change of somebody in it, if anybody can say that.
+    pub contains: Option<Vec<(&'static str, Contains)>>,
     /// Where it lies, if anybody said so.
     pub place: Option<&'static str>,
 }
@@ -81,6 +86,13 @@ impl Letter {
             signed: self.remarks.iter().map(signed).collect(),
             data: "null".into(),
             parts: None,
+            contains: self.contains.as_ref().map(|all| {
+                let one = |&(version, is): &(&str, Contains)| Contained {
+                    is,
+                    ..Contained::cannot_tell(version, "Kim looked.")
+                };
+                all.iter().map(one).collect()
+            }),
             place: self.place.map(Into::into),
         }
     }

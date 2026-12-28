@@ -1078,6 +1078,8 @@ const STILL: &[(&str, &str)] = &[
     ("agree_to_plugin", "about an account"),
     ("confirm_account", "about an account"),
     ("accept_risk", "about an account"),
+    ("accept_lost", "about a run that ended"),
+    ("add_to_end", "about a run that ended"),
     ("take_back", "about an account"),
     ("allow_reader", "about a connected tool"),
     ("renew_reader", "about a connected tool"),

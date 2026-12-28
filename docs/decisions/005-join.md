@@ -84,6 +84,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/accounts/:id/starts` | `byUse` | `starts` |
 | `POST /api/accounts/:id/favorite` | | `model` `isFavorite` |
 | `POST /api/accounts/:id/risk` | `number` | `accept` |
+| `POST /api/accounts/:id/lost` | `run` | |
 | `POST /api/plugins/:id/agree` | `needs` | |
 | `POST /api/plugins/:id/accounts` | `theirs` `shown` | |
 | `POST /api/plugins/:id/take-back` | `at` | `stops`, which has to name every worker that is at work there |
@@ -198,7 +199,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **A newer check of the same branch replaces the older one,** and that is neither a pass nor a failure. `join.mjs` writes nothing down then.
 - **The kernel holds the lock and systemd knows what belongs to a check.** So one that is killed leaves neither behind, and the lane never stops anything by its name.
 - **The page is built once before both sides start,** because a Host reads the built page while it starts, and a second build empties that folder.
-- **The price:** the page tests and the Rust tests run at the same time, so a check needs a computer with 16 processors to be fast.
+- **The price:** the page tests and the Rust tests run at the same time, so a check needs a computer with 16 processors to be fast. With 10 processors the whole took 34 minutes and not 21, because there one side waits for the other.
 
 ## GitHub starts the checks
 
@@ -212,6 +213,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **The status `Linux` at the commit is what counts:** success, failure, or error for no result. GitHub counts a job that was skipped as good, so none is skipped, and a draft that nobody checked gets a status that stays open. A job that was refused, cancelled in the line or cut with the runner cannot write one. Then the job is failed or cancelled, and the status stays open or as an earlier check of the same commit left it.
 - **It checks the commit that was pushed,** compared with where that left `next`, and not GitHub's own merge of both.
 - **For a joint pull request it runs `join.mjs check`,** so a merge asks for exactly what it asked for before. Its details are the text of a check, because a job may write a comment only if it may also push.
+- **A second runner is in a virtual machine of its own** on the owner's server (2026-12-27), with a user who is no administrator and no sign-in to anything. [`runner.sh`](../../scripts/github/runner.sh) says how to give it a token. Both have the same label, so whichever is free takes the next check, and one can be stopped while the other goes on. GitHub gives a runner one job at a time, and each computer has its own lane, so there is never more than one check on one. Pushes of the same branch still stop each other, on whatever computer they are.
 - **The runner renews itself,** because GitHub gives an old one no more work. Only its first version was compared with a sum written down here.
 
 **To stop it:** `systemctl --user disable --now orchard-checks`. That also ends a check that runs. To go on: `systemctl --user enable --now orchard-checks`. If the computer loses power during a check, GitHub gives the runner no work until it takes that job for lost, which took about ten minutes. **To remove it:** `scripts/github/runner.sh remove`, which also signs it off at GitHub. If the computer is gone, remove it in the repository's settings under Actions, Runners.

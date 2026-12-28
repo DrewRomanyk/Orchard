@@ -168,6 +168,10 @@ name = "draft-from-a-design"
 path = "../../journeys/draft-from-a-design.rs"
 
 [[test]]
+name = "merged-is-live"
+path = "../../journeys/merged-is-live.rs"
+
+[[test]]
 name = "ask-to-open"
 path = "../../journeys/ask-to-open.rs"
 

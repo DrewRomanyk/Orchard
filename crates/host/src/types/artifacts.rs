@@ -101,6 +101,8 @@ words! {
     /// - `unknown`: the last look could not. `why` says why, and the reading is an older one.
     /// - `gone`: its source says that it is no more.
     enum ArtifactState { New, Known, Unknown, Gone, }
+    /// `cannot_tell` is no yes: also if the last look could not read it.
+    enum ContainsIt { Yes, No, CannotTell, }
     /// - `held`: words of others. The owner has to send it, or to choose who wrote it.
     /// - `waiting`: the next agent of the task gets it.
     /// - `given`: an agent got it and did not say yet that it dealt with it.
@@ -181,6 +183,8 @@ sent! {
         /// It can open a new one from an accepted commit.
         creates: bool,
         has_panel: bool,
+        /// It can say whether one contains the change of a task.
+        contains: bool,
         /// What is different from what the owner agreed to before, by its place in the folder.
         changed: Vec<String>,
         /// Those whose entries go to an agent without a tap.
@@ -463,6 +467,9 @@ sent! {
         rules: Vec<RuleHere>,
         /// The fields of its kind with the owner's words for this place.
         kind_fields: Vec<KindField>,
+        /// Whether it contains each change that a linked task merged, those of open tasks first. Empty if
+        /// its kind cannot tell, or if nothing was merged yet.
+        contains: Vec<ChangeThere>,
         /// What the kind's own panel gets besides the rest, as JSON.
         data: String,
         ;
@@ -479,6 +486,18 @@ sent! {
         /// What the owner's rules let happen by itself once they confirm it, for every task that it
         /// belongs to. Absent if that is nothing.
         by_itself: Vec<ActsThen>,
+    }
+
+    /// An answer about one change. It counts for the last look only.
+    struct ChangeThere {
+        task_id: Id,
+        /// The commit that has the work of the task since the merge.
+        version: String,
+        is: ContainsIt,
+        /// What the answer rests on. Words of others.
+        says: String,
+        ;
+        link: String,
     }
 
     /// Its value is absent if nobody knows it now.

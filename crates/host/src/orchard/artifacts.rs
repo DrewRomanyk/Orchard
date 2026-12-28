@@ -12,12 +12,12 @@ use std::{
 };
 
 use orchard_core::{
-    artifact::{GAP, GONE, Of, Type, Value, Values, shown},
+    artifact::{Contained, Contains, FAILED, GAP, GONE, LEFT, Of, Type, Value, Values, shown},
     request::State,
 };
 use orchard_packs::{
-    self as packs, Ask, Find, Follow, Kind as OfPacks, MOST_ASKED, MOST_FOLLOWED, Seen,
-    Tone as ToneOfKind,
+    self as packs, Ask, Find, Follow, Kind as OfPacks, MOST_ASKED, MOST_CHANGES, MOST_FOLLOWED,
+    Seen, Tone as ToneOfKind,
 };
 use orchard_runner::Held;
 use orchard_store::{
@@ -97,6 +97,8 @@ struct Parts {
     asked: Vec<Follow>,
     /// Each at the version that is there, and whether it only reports about a request.
     present: Vec<(String, bool)>,
+    /// Changes that tasks merged, if its kind can tell whether it contains them.
+    contains: Vec<String>,
 }
 
 impl Parts {
@@ -121,6 +123,7 @@ impl Parts {
             id: self.id.clone(),
             settings: self.settings.clone(),
             follow,
+            contains: self.contains.clone(),
         }
     }
 }
@@ -372,7 +375,17 @@ impl Orchard {
             version: there.version.clone(),
             asked: vec![],
             present: vec![],
+            contains: vec![],
         };
+        if known.kind.contains {
+            for change in self.store.changes_for(SPACE, &there.id).await? {
+                if !all.contains.contains(&change.version) {
+                    all.contains.push(change.version);
+                }
+            }
+            // Nobody can tell about the others then.
+            all.contains.truncate(MOST_CHANGES);
+        }
         if known.kind.parts.is_none() {
             return Ok(all);
         }
@@ -767,11 +780,46 @@ impl Orchard {
             kind_fields: known.map_or_else(Vec::new, |known| shown_fields(known.fields_at(there))),
             place: there.place.place.clone(),
             place_before: there.place.before.clone(),
+            contains: self.contained(known, there).await?,
             by_itself,
             data: whole.artifact.data.clone(),
             panel: known.and_then(|known| self.panel_at(known)),
             began_again_at: whole.artifact.began_again.map(moment),
         })
+    }
+
+    /// Whether it contains what the tasks merged that it is linked to.
+    pub(super) async fn contained(
+        &self,
+        known: Option<&Arc<Known>>,
+        there: &ArtifactView,
+    ) -> Reply<Vec<ChangeThere>> {
+        if !known.is_some_and(|known| known.kind.contains) {
+            return Ok(vec![]);
+        }
+        let changes = self.store.changes_for(SPACE, &there.id).await?;
+        let answers = there.contains.as_deref().unwrap_or_default();
+        let all = changes.into_iter().map(|change| {
+            let mut answers = answers.iter();
+            let answer = answers.find(|one| one.version == change.version);
+            let not_asked = || {
+                let why = "Orchard has not asked about it yet.";
+                Contained::cannot_tell(&change.version, why)
+            };
+            let answer = answer.cloned().unwrap_or_else(not_asked);
+            ChangeThere {
+                task_id: change.task,
+                version: answer.version,
+                is: match answer.is {
+                    Contains::Yes => ContainsIt::Yes,
+                    Contains::No => ContainsIt::No,
+                    Contains::CannotTell => ContainsIt::CannotTell,
+                },
+                says: answer.says,
+                link: answer.link,
+            }
+        });
+        Ok(all.collect())
     }
 
     /// What is linked to a task, and what its phases wait for.
@@ -806,11 +854,11 @@ impl Orchard {
                 .all(|phase| matches!(phase.status, PhaseStatus::Done | PhaseStatus::LeftOut));
             let (mut held, mut waiting) = (all_of(&one.held), all_of(&one.waiting));
             if matches!(task.summary.stage, TaskStage::Done | TaskStage::Dropped) {
-                // Only what failed still needs a person. The rest stands with the artifact, and waits
+                // Only what failed or went back still needs a person. The rest stands with the artifact, and waits
                 // for a phase that is opened again.
                 waiting.append(&mut held);
                 held.extend(waiting.extract_if(.., |news| {
-                    news.action_id.is_none() && news.event == orchard_core::artifact::FAILED
+                    news.action_id.is_none() && [FAILED, LEFT].contains(&&*news.event)
                 }));
                 waiting.sort_by_key(|news| news.id);
             } else if nobody {

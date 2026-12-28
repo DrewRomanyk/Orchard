@@ -173,7 +173,9 @@ An older Orchard refuses data that a newer one has changed. So Orchard makes a c
 2. Run `~/orchard/target/release/orchard go-back`, with **the newer program** and before you change anything in its folder. It shows the copies and asks which one. If you start Orchard with `--data`, use the same here. If it breaks off, run it again.
 3. Go back to the older program. `git reflog` in `~/orchard` shows which commit you had. Check that one out, [build it](../README.md#build) and start it.
 
-If it says that runs may still work, start the newer Orchard once, so that it ends them, and stop it again. If one of them went through a plugin that waits for your yes, first agree to that plugin on the Agents and plans page, because only it can end the agent. The older Orchard does not know these runs and would start a second agent beside each. If the newer one cannot start any more, end those agents yourself and add `--runs-may-go-on`.
+If it says that runs may still work, start the newer Orchard once, so that it ends them, and stop it again. If one of them went through a plugin that waits for your yes, first agree to that plugin on the Agents and plans page, because only it can end the agent. The older Orchard does not know these runs and would start a second agent beside each. If that page asks you to look for an agent, do that first. If the newer one cannot start any more, end those agents yourself and add `--runs-may-go-on`.
+
+Until then, start no older program with this data, also not one that still reads it, such as a build from a few days before. One from before 2026-12-28 does not know that [the owner has to look for an agent first](decisions/008-runner-contract.md#when-a-start-or-a-look-goes-wrong). It counts such a run as stopped, and a second agent can start beside the first.
 
 **Nothing that you allowed to happen by itself goes along,** because only the newer data knows what you took back since. The older Orchard asks you again for what it has of these:
 

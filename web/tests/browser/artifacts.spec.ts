@@ -1494,3 +1494,52 @@ test("a place says that somebody else may there, and can be made stricter than e
   await expect.poll(() => orchard.sent().filter(({ path }) => path.endsWith("/override")).length).toBe(1);
   expect(JSON.parse((orchard.sent().findLast(({ path }) => path.endsWith("/override"))!.body as { text: string }).text)).toMatchObject({ defaults: { actions: { comment: { who: { may: "lead" } } } }, places: { [PLACE]: { actions: { comment: { who: { may: "owner" } }, close: { hide: true } } } } });
 });
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`a deployment says whether it contains the change of this task, in ${colorScheme}`, async ({ page, orchard }) => {
+    await page.emulateMedia({ colorScheme });
+    if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+    const place = orchard.mock.artifacts.deploys();
+    const [mine] = place.contains;
+    // The merge of another task is none of this one's business.
+    place.contains.push({ ...mine!, taskId: "t-index", version: "0".repeat(40), is: "no", says: "Of another task." });
+    await orchard.open("tasks/t-pays?artifact=art-place");
+    const said = page.getByRole("region", { name: "Does it contain this change?" });
+    await expect(said.getByRole("listitem")).toHaveCount(1);
+    await expect(said).toContainText("Yes");
+    await expect(said).toContainText("Deployment 9002 with commit 4e2a8c1 is there, and its history has this change.");
+    await expect(page.getByRole("region", { name: "Since you last looked" })).toContainText("It contains the change of this task now");
+    await expect(page.getByText("Deployment (2)", { exact: true })).toBeVisible();
+    await audit(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    // It opens only after a question, like every address of somebody else.
+    await said.getByRole("button", { name: "Open the change 9f31c2e outside" }).click();
+    await expect(question(page)).toContainText("github.example");
+    await page.keyboard.press("Escape");
+
+    Object.assign(mine!, { is: "cannot_tell", says: "The last look could not read it. The last answer was yes." });
+    Object.assign(place, { state: "unknown", why: "GitHub does not show this place any more.", whySince: new Date().toISOString() });
+    orchard.mock.artifacts.changed(place);
+    await expect(said).toContainText("Cannot tell");
+    await expect(said).not.toContainText("Yes");
+    await audit(page);
+
+    Object.assign(mine!, { is: "no", says: `Its history does not have this change: ${"x".repeat(200)} <b>really</b>` });
+    delete mine!.link;
+    orchard.mock.artifacts.changed(place);
+    await expect(said.getByRole("listitem")).toContainText(/^✕No9f31c2e/);
+    await expect(said.getByRole("button")).toHaveCount(0);
+    await expect(said).toContainText("<b>really</b>");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+
+    place.contains.shift();
+    orchard.mock.artifacts.changed(place);
+    await expect(said).toContainText("Nothing of this task is merged yet.");
+  });
+}
+
+test("only a type that can tell it says what it contains", async ({ page, orchard }) => {
+  await orchard.open(FLAG);
+  await expect(page.getByRole("region", { name: "Artifact overview" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Does it contain this change?" })).toHaveCount(0);
+});

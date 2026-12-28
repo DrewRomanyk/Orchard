@@ -621,6 +621,34 @@ fn a_right_that_ended_or_is_about_something_else_goes_on_with_nothing() {
     assert!(why.contains("Its author would be Lee"), "{why}");
 }
 
+/// The page and Home say what the inbox says, so it has one line for as long as nobody else is at it.
+#[test]
+fn accepted_work_needs_the_owner_until_they_open_it_or_say_no() {
+    let (desk, orchard, project) = begun(None);
+    let says = |task: &str| {
+        let inbox = orchard.get("/api/inbox");
+        let items = inbox["items"].as_array().unwrap().iter();
+        let its = items.filter(|one| one["taskId"] == task && one["section"] != "settled");
+        its.map(|one| format!("{} {}", text(&one["section"]), text(&one["kind"])))
+            .collect::<Vec<_>>()
+    };
+    let asked = orchard.add_task(&project, "Alarms");
+    accept_all(&orchard, &asked);
+    assert_eq!(says(&asked), ["needs_you wish"], "one line for one tap");
+    let id = orchard.task(&asked)["wish"]["id"].clone();
+    orchard.tap(&wish_tap(&asked, "decline"), &json!({ "wish": id }));
+    assert_eq!(says(&asked), ["waiting waiting"], "nobody works on it");
+
+    works(&desk, "", None);
+    let task = orchard.add_task(&project, "Louder");
+    accept_all(&orchard, &task);
+    assert_eq!(says(&task), ["needs_you to_open"]);
+    let path = pull_request(&task);
+    orchard.tap(&path, &with_id(&send_all(&orchard.get(&path))));
+    desk.is_there_once(&orchard, &task);
+    assert_eq!(says(&task), [""; 0], "the rest happens at GitHub");
+}
+
 #[test]
 fn a_new_right_opens_nothing_that_was_accepted_before() {
     let (desk, orchard, project) = begun(None);

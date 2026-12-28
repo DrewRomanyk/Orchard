@@ -92,6 +92,7 @@
           "main.mjs"
         ],
         "command": "node ./main.mjs",
+        "contains": true,
         "copiedFrom": "/Users/drew/code/switch-file",
         "creates": false,
         "description": "One switch of a program that stands in a JSON file on this computer.",
@@ -237,6 +238,7 @@
             "main.mjs"
           ],
           "command": "node ./main.mjs",
+          "contains": true,
           "copiedFrom": "/Users/drew/code/switch-file",
           "creates": false,
           "description": "One switch of a program that stands in a JSON file on this computer.",

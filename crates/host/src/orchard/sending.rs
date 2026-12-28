@@ -1,7 +1,14 @@
 //! What a pull request for a finished task would send, everything that speaks against it, and the
 //! two taps that send it. The runner does the sending. See decision 014.
 
-use std::{collections::BTreeSet, env, fmt::Write as _, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env,
+    fmt::Write as _,
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use orchard_core::{
     artifact::{Value, Values, shown as in_words},
@@ -1660,6 +1667,57 @@ impl Orchard {
             let settled = self.can_arrive_for(one).is_zero();
             !one.there.is_unsure() || settled && unsure.get(&one.id) == Some(&one.tries)
         });
+        Ok(all)
+    }
+
+    /// For each task whose work is accepted and not merged: whether somebody is at it, or who has to be.
+    pub(super) async fn after_the_yes(
+        &self,
+        known: &orchard_store::InboxView,
+    ) -> Reply<BTreeMap<String, show::AfterYes>> {
+        let accepted = |task: &&orchard_store::TaskSummary| {
+            show::may_go_on(task) && task.plan.dropped.is_none() && !task.plan.only_reads
+        };
+        let tasks: Vec<_> = known.tasks.iter().filter(accepted).collect();
+        let mut all = BTreeMap::new();
+        if tasks.is_empty() {
+            return Ok(all);
+        }
+        let ids: Vec<_> = tasks.iter().map(|task| &*task.id).collect();
+        let sent = self.store.sendings_of(SPACE, &ids).await?;
+        let due = self.store.to_create(SPACE).await?;
+        let projects = self.store.projects(SPACE).await?;
+        // Reads the files of every kind, so only if it matters.
+        let mut others = Vec::new();
+        if tasks.iter().any(|task| !sent.contains_key(&task.id)) {
+            let kinds = self.all_kinds().await?;
+            others = self.store.artifacts(SPACE).await?;
+            others.retain(|one| {
+                let kind = kinds.named(&one.kind).map(|known| &known.kind);
+                !one.gone && kind.is_some_and(|kind| kind.icon.as_deref() == Some("pull_request"))
+            });
+        }
+        for task in tasks {
+            let Some(result) = show::last_result(task) else {
+                continue;
+            };
+            let linked =
+                |one: &orchard_store::ArtifactView| one.links.iter().any(|l| l.task == task.id);
+            let way = show::Way {
+                has_place: (projects.iter())
+                    .any(|one| one.id == task.project && one.upstream.is_some()),
+                said_no: self.store.no_to_wish(SPACE, &task.id).await?.is_some(),
+                opens_itself: due.iter().any(|one| one.task == task.id)
+                    || lock(&self.accepting).contains(&task.id),
+                has_other: others.iter().any(linked),
+            };
+            let last = sent.get(&task.id).map(|one| show::LastSent {
+                state: &one.state,
+                newest: one.what.result == result,
+                let_be: one.let_be,
+            });
+            all.insert(task.id.clone(), show::after_yes(last, way));
+        }
         Ok(all)
     }
 

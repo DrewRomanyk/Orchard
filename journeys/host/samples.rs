@@ -346,6 +346,7 @@ pub fn full_phase() -> Phase {
                 to: Some(s("c2")),
                 summary: Some(s("Repaired it.")),
             }],
+            now: Some(2),
             next: Some(NextTry {
                 is: TryStep::Owner,
                 says: s("Unit failed, and all 3 tries are used up."),
@@ -1238,6 +1239,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             number: 3,
             accepted_at: Some(s("2026-07-28T09:12:00Z")),
         }),
+        lost: available.then(lost_run),
         kept: available.then(kept_answer),
         needs_restart: None,
         by_use: available.then(|| PaidByUse {
@@ -1246,6 +1248,14 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         }),
         signed_in: available.then(|| s("m1")),
         runs_as: (kind == AccountKind::Codex).then(|| s("It runs as whoever is signed in then.")),
+    }
+}
+
+pub fn lost_run() -> LostRun {
+    LostRun {
+        phase_id: s("p1"),
+        generation: 2,
+        says: s("Nobody can confirm whether that agent has ended."),
     }
 }
 
@@ -1617,7 +1627,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "ChangeLink",
             json!({"requestId": "1", "number": 1, "role": "The switch of the new menu",
             "wants": [{"event": "test_failed", "how": "batch"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
+            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
+            "version": "9c1d"}),
         ),
         (
             "ActOnArtifact",
@@ -1687,6 +1698,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ConfirmAccount",
             json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
+        ),
+        (
+            "AcceptLost",
+            json!({"requestId": "1", "run": {"phaseId": "p1", "generation": 2}}),
         ),
         (
             "AcceptRisk",
@@ -2469,6 +2484,7 @@ pub fn kind() -> Kind {
         moments: vec![s("result_accepted")],
         creates: false,
         has_panel: true,
+        contains: true,
         changed: vec![s("main.mjs")],
         people: vec![ChosenPerson {
             id: s("kim"),
@@ -2777,6 +2793,13 @@ pub fn artifact() -> Artifact {
             rests: Some(s("The project is paused.")),
         }],
         kind_fields: kind().fields,
+        contains: vec![ChangeThere {
+            task_id: s("t-1"),
+            version: s("a1b2c3d4e5f60718293a4b5c6d7e8f9001122334"),
+            is: ContainsIt::Yes,
+            says: s("Deployment 7 has it."),
+            link: Some(s("https://shop.test/deployments/7")),
+        }],
         data: s("{\"history\":[5,10]}"),
         panel: Some(PanelAt {
             address: s("p1"),

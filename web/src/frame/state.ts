@@ -5,7 +5,7 @@ import { list, phaseWord, stateWord, withoutOf } from "../ui/words.ts";
 export type State = Exclude<InboxItem["kind"], "lead_answered"> | "on_its_way" | "dropped";
 
 /** What holds up work comes first, so a task that needs several things shows the most urgent one. */
-const NEEDS: State[] = ["question", "result", "stopped", "unseen", "branch", "pull_request", "action", "wish", "news", "approve_design", "continue", "start"];
+const NEEDS: State[] = ["question", "result", "stopped", "unseen", "branch", "pull_request", "action", "wish", "to_open", "news", "approve_design", "continue", "start"];
 
 /** The most urgent first. */
 export const byUrgency = (a: State, b: State) => NEEDS.indexOf(a) - NEEDS.indexOf(b);
@@ -16,9 +16,10 @@ export type Quiet = (typeof QUIET)[number] | "dropped";
 
 export const isQuiet = (state: State): state is Quiet => state === "dropped" || (QUIET as readonly State[]).includes(state);
 
-/** What the Host says about each task. Only its inbox says that something needs the owner. */
+/** What the Host says about each task, for every page that shows one. Only its inbox says that something needs the owner, or that Orchard itself is at it, such as with the checks of a result. */
 export function statesOf(tasks: TaskSummary[], inbox: InboxItem[]): Map<string, State> {
   const needs = new Map<string, number>();
+  const atWork = new Set(inbox.filter(({ section, kind }) => section === "working" && kind === "waiting").map(({ taskId }) => taskId));
   for (const { section, kind, taskId } of inbox) {
     if (section !== "needs_you") continue;
     const rank = NEEDS.indexOf(kind as State);
@@ -28,7 +29,7 @@ export function statesOf(tasks: TaskSummary[], inbox: InboxItem[]): Map<string, 
     const rank = needs.get(id);
     return [id, stage === "dropped" ? "dropped"
       : rank !== undefined ? NEEDS[rank]!
-      : phases.some((phase) => phase.status === "working") ? "working"
+      : atWork.has(id) || phases.some((phase) => phase.status === "working") ? "working"
       : stage === "on_its_way" || stage === "done" ? stage : "waiting"];
   }));
 }
@@ -70,16 +71,17 @@ export const beforeTry = ({ phases }: Pick<TaskSummary, "phases">, about: InboxI
 
 /** What a task is at, in words, and which phase that is about. `about` is what the inbox says of this task. */
 export function inWords(task: TaskSummary, state: State, about: InboxItem[]): string {
-  if (state === "waiting" && about.some((item) => item.section === "paused")) return "Waits, because its project is paused";
+  if (state === "waiting" && about.some((item) => item.section === "paused")) return "Waiting, because its project is paused";
   // One that needs the owner makes another state, so these are with the Lead.
   if (state === "waiting" && about.some((item) => item.kind === "question")) return "The Lead is looking at a question";
   if (state === "waiting" && about.some((item) => item.kind === "result")) return "The Lead is looking at a result";
-  const goesBack = state === "waiting" ? beforeTry(task, about) : undefined;
+  const inside = phasesAt(task, state, about);
+  const goesBack = state === "waiting" || state === "working" && !inside[0] ? beforeTry(task, about) : undefined;
   if (goesBack !== undefined) return goesBack;
   const without = withoutOf(task.phases);
   if (without && (state === "on_its_way" || state === "done")) return (state === "done" ? stateWord.done : "Accepted") + without;
-  const inside = phasesAt(task, state, about);
-  const word = state === "branch" || !inside[0] ? stateWord[state] : inside.every((phase) => phase.noRoom !== undefined) ? "Waits for room on the disk" : phaseWord[inside[0].status];
+  if (without && state === "to_open") return `Accepted${without}: ${stateWord.to_open.toLowerCase()}`;
+  const word = state === "branch" || !inside[0] ? stateWord[state] : inside.every((phase) => phase.noRoom !== undefined) ? "Waiting for room on the disk" : phaseWord[inside[0].status];
   return inside.length ? `${list(inside.map((phase) => phase.name))}: ${word.toLowerCase()}` : word;
 }
 
@@ -99,15 +101,14 @@ export const phaseDot = ({ id, status }: TaskSummary["phases"][number], needs: S
 export const mergedColor = (merged: boolean): string => (merged ? "border-done bg-done" : LATER);
 
 /** Where a task stands in a list of work, in the order of the list. What a Lead looks at, and what was accepted and is not finished yet, is being worked on too. */
-export const GROUPS = { needs: "Needs you", working: "Working", waiting: "Waits", done: "Done" };
+export const GROUPS = { needs: "Needs you", working: "Working", waiting: "Waiting", done: "Done" };
 export type Group = keyof typeof GROUPS;
 
 export function groupOf(state: State, about: InboxItem[]): Group {
   if (!isQuiet(state)) return "needs";
   if (state === "dropped") return "done";
-  if (state === "on_its_way") return "working";
-  // Orchard looks at what a worker left, before it may send that back.
-  if (state === "waiting" && about.some((item) => item.section === "working")) return "working";
+  // The Host says so if nobody is at accepted work, here or outside.
+  if (state === "on_its_way") return about.some(({ section }) => section === "waiting" || section === "paused") ? "waiting" : "working";
   return state === "waiting" && about.some((item) => item.section === "waiting" && (item.kind === "question" || item.kind === "result")) ? "working" : state;
 }
 

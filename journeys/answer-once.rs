@@ -1259,6 +1259,9 @@ async fn evidence_that_was_taken_back_belongs_to_no_later_result() -> Result<()>
     team.finish(&next.worker, next.after, "r1").await?;
     let evidence = team.phase(review).await?.evidence;
     assert_eq!((evidence.len(), &evidence[0].result), (1, &None));
+    // Nor once that one is taken back too.
+    done(team.reopen(&again, "Steps").await?);
+    assert_eq!(team.phase(review).await?.evidence[0].result, None);
     Ok(())
 }
 

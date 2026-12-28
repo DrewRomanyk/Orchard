@@ -59,6 +59,7 @@ impl Fake {
             folder: fake,
             env: vec![("PATH".into(), path()), ("FAKE_PRODUCT".into(), product)],
             data: place.join("data").canonicalize().unwrap(),
+            mark: None,
         })
     }
 
@@ -177,6 +178,7 @@ impl Shell {
             folder: self.0.path().into(),
             env: vec![("PATH".into(), path()), ("OWN".into(), "word".into())],
             data: self.file("data").canonicalize().unwrap(),
+            mark: None,
         }
     }
 

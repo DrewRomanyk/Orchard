@@ -962,6 +962,7 @@ impl Tools {
             plugin: None,
             confirmed_at: None,
             risk: None,
+            lost: None,
             // Orchard looks for a program and at its own folder only when it starts.
             needs_restart: tool
                 .is_some_and(|tool| matches!(tool.how, How::Missing { .. } | How::Refused(_)))

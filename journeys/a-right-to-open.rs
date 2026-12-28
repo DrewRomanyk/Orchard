@@ -989,7 +989,7 @@ async fn going_back_to_a_copy_ends_the_right_in_it() -> Result<()> {
     Ok(())
 }
 
-/// Number 63 knew only the right of a project. What that began goes on, and an approval from then opens
+/// Number 64 knew only the right of a project. What that began goes on, and an approval from then opens
 /// nothing before the owner accepted the work.
 #[tokio::test]
 async fn data_from_before_keeps_what_was_sent_and_gives_no_right() -> Result<()> {
@@ -1005,7 +1005,7 @@ async fn data_from_before_keeps_what_was_sent_and_gives_no_right() -> Result<()>
         "DROP TRIGGER drafts_accepted; DROP TRIGGER drafts_left_out; DROP TRIGGER drafts_insert;
         DROP VIEW links_for_rules; DROP VIEW drafts_there; DROP TABLE draft_rights;
         ALTER TABLE artifact_links DROP COLUMN confirmed_for;
-        ALTER TABLE sendings DROP COLUMN by_design; PRAGMA user_version = 63;";
+        ALTER TABLE sendings DROP COLUMN by_design; PRAGMA user_version = 64;";
     sqlx::raw_sql(before).execute(&office.desk.raw).await?;
     office.desk.restart().await?;
 

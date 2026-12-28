@@ -588,6 +588,8 @@ export class Mock {
         const { id, problem = "", why, at } = task.wish;
         add({ id, section: "needs_you", kind: "wish", detail: problem, at, ...(why !== undefined && { why }) });
       }
+      const after = task.stage === "on_its_way" && !merged ? this.#afterYes(task) : undefined;
+      if (after) add({ at: task.updatedAt, ...after });
       if (task.phaseDetails.every(isFinished)) {
         add({ section: "settled", kind: "done", detail: task.leftOut ? `It is accepted${withoutOf(task.phaseDetails)}.` : "Every phase is accepted.", at: task.updatedAt });
       }
@@ -601,6 +603,20 @@ export class Mock {
       if (item.section === "needs_you" && item.kind !== "pull_request" && this.#held(this.task(item.taskId))) item.section = "paused";
     }
     return items.sort((a, b) => b.at.localeCompare(a.at));
+  }
+
+  /** As `after_yes` in the Host's `show.rs`. Nothing while somebody is at it, or while something else about it asks. */
+  #afterYes(task: T.Task): Pick<T.InboxItem, "section" | "kind" | "detail"> | undefined {
+    const { pullRequest: sent, wish, saidNo, phaseDetails } = task;
+    const opens = (detail: string) => ({ section: "needs_you", kind: "to_open", detail }) as const;
+    const rests = { section: "waiting", kind: "waiting", detail: "It is accepted and not merged, and nobody works on it." } as const;
+    if (phaseDetails.some(({ delivery }) => delivery?.state === "failed") || wish?.state === "asks") return undefined;
+    if (sent) {
+      if (sent.state === "half" ? sent.letBe : sent.stands === "closed") return rests;
+      return sent.state === "opened" && sent.stands === "open" && sent.resultId !== this.#delivered(task) ? opens("What you accepted last is not in its pull request yet.") : undefined;
+    }
+    if ([...this.artifacts.all.values()].some(({ kindId, links }) => kindId === "orchard/pull-request" && links.some(({ taskId }) => taskId === task.id))) return undefined;
+    return saidNo || !this.project(task.projectId).upstream ? rests : opens(`It is accepted${withoutOf(phaseDetails)}. Its pull request waits for you to open it.`);
   }
 
   /** As `needs` in the Host's `show.rs`: what a paused project would ask is only counted. */
@@ -1204,6 +1220,15 @@ export class Mock {
       const { acceptedAt, ...risk } = found(account.risk);
       if (risk.number !== number || accept === (acceptedAt !== undefined)) throw outdated("This has changed since the page showed it.");
       account.risk = { ...risk, number: number + 1, ...(accept ? { acceptedAt: iso() } : {}) };
+      this.changed();
+      return account;
+    }
+    if (kind === "accounts" && part === "lost") {
+      const account = this.#account(id);
+      if (repeat) return account;
+      const { run } = body as T.AcceptLost;
+      if (account.lost?.phaseId !== run.phaseId || account.lost.generation !== run.generation) throw outdated("This has changed since the page showed it.");
+      delete account.lost;
       this.changed();
       return account;
     }
