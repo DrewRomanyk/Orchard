@@ -181,8 +181,10 @@ for (const [where, address, of, says] of [["a row of Home", "home", "#main td:nt
     mock.offers.set("acc-claude", [{ name: "opus", standsFor: "claude-opus-5-6" }]);
     let free = () => undefined as void;
     const late = new Promise<void>((resolve) => { free = resolve; });
-    // The page reads everything once more when its line to the Host opens, which can take long.
-    const ready = Promise.all([page.waitForRequest("**/api/accounts/acc-claude/models"), page.waitForResponse("**/api/events")]);
+    // When its line to the Host opens, the page reads everything, and once more for the first event on it. Only then does it rest.
+    let [open, rounds] = [false, 0];
+    page.on("response", (one) => void (open ||= one.url().endsWith("/api/events")));
+    page.on("request", (one) => void (rounds += Number(open && one.url().endsWith("/api/inbox"))));
     await page.route("**/api/accounts/acc-claude/models", async (route) => { await late; await route.continue(); });
     await page.addInitScript(({ of, says }) => {
       const shown: string[] = [];
@@ -204,7 +206,7 @@ for (const [where, address, of, says] of [["a row of Home", "home", "#main td:nt
     await page.clock.install({ time: now - 60_000 });
     await page.clock.pauseAt(now);
     await orchard.open(address);
-    await ready;
+    await expect.poll(() => rounds).toBe(2);
     await page.clock.runFor(900);
     expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toEqual([]);
     free();
