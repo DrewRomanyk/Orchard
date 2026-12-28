@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, beforeEach, mock, test, type TestContext } from "node:test";
+import { after, before, beforeEach, test, type TestContext } from "node:test";
 import type { ViteDevServer } from "vite";
 import { pageLoader } from "./page.ts";
 
@@ -18,7 +18,7 @@ const page = {
   own: () => fires("input"),
 };
 const listeners: Record<string, ((event: object) => void)[]> = {};
-const fires = (kind: string, event: object = {}) => listeners[kind]?.forEach((hears) => hears(event));
+const fires = (kind: string, event: object = {}) => listeners[kind]?.forEach((hears) => hears({ isTrusted: true, ...event }));
 const button = { y: 100, scrolled: 0, says: "Accept", inBar: false, dataset: {} as Record<string, string> };
 /** Two buttons are drawn one after the other: this ends the one there is, and another one comes in its place. */
 let replace = () => {};
@@ -90,21 +90,14 @@ before(async () => {
 });
 before(() => { performance.now = () => time; });
 after(() => vite.close());
-/** Lets the second pass after which nothing that went up can click any more. */
-const over = () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
-  fires("pointerup", { pointerId: 9 });
-  mock.timers.tick(1000);
-  mock.timers.reset();
-};
 beforeEach(() => {
   Object.assign(button, { y: 100, scrolled: 0, says: "Accept", inBar: false });
   time += 10_000;
   delete button.dataset.moved;
   // Whatever the owner did in the test before is over.
   for (const pointerId of [1, 2]) fires("pointercancel", { pointerId });
-  // Whatever went up last is over as well.
-  over();
+  // And whatever went up has had its click.
+  for (let i = 0; i < 2; i++) fires("click", { detail: 1 });
   page.news();
   page.drawn();
 });
@@ -297,8 +290,8 @@ test("a screen reader taps without any press, whatever was pressed before", (t) 
   t.mock.timers.tick(0);
   down("finger", "accept", {});
   up("finger");
-  t.mock.timers.tick(1000);
-  assert.equal(clicks("finger"), true, "that tap was over too");
+  assert.equal(clicks("finger"), false);
+  assert.equal(clicks("finger"), true, "that tap has had its click");
   down("finger", "accept", {});
   fires("pointercancel", { pointerId: 1 });
   assert.equal(clicks("finger"), true, "a finger that scrolled is over");
@@ -348,10 +341,29 @@ test("a tap on the button counts, whatever else happens during it", (t) => {
   fires("click", { detail: 0 });
   up("key", { key: "Enter" });
   assert.equal(ends("finger"), true, "a key pressed another button");
-  t.mock.timers.tick(1000);
   up("finger", { pointerId: 7 });
   assert.equal(clicks("finger"), false, "but nobody saw where this one went down");
-  t.mock.timers.tick(1000);
+});
+
+test("the click of a finger can come long after it went up, because the page is busy", (t) => {
+  still(t);
+  down("finger", "accept", {});
+  up("finger");
+  t.mock.timers.tick(60_000);
+  assert.equal(clicks("finger"), false, "it began on something else");
+  down("finger", "accept", {}, { pointerId: 2 });
+  down("finger");
+  up("finger", { pointerId: 2 });
+  up("finger");
+  t.mock.timers.tick(60_000);
+  assert.equal(clicks("finger"), true, "the mouse, which tapped this button");
+  assert.equal(clicks("finger"), false, "the finger, after that click");
+  down("finger", "accept", {});
+  up("finger");
+  fires("click", { detail: 1, isTrusted: false });
+  assert.equal(clicks("finger"), false, "a click that the page made was not the one of the finger");
+  for (let i = 0; i < 5; i++) { down("finger", "accept", {}); up("finger"); }
+  assert.deepEqual([clicks("finger"), clicks("finger"), clicks("finger")], [false, false, true], "a mouse whose right button never clicks refuses a screen reader two taps at most");
 });
 
 test("a button that is no answer by itself takes a tap that began on it, a key and a screen reader", (t) => {
@@ -360,9 +372,8 @@ test("a button that is no answer by itself takes a tap that began on it, a key a
   assert.equal(isOn(), true, "a screen reader");
   down("finger", "accept", {});
   up("finger");
+  fires("click", { detail: 0 });
+  assert.equal(isOn(), true, "a key needs no place, also between a tap and its click");
   fires("click", { detail: 1 });
   assert.equal(isOn(), false, "it began on something else");
-  fires("click", { detail: 0 });
-  assert.equal(isOn(), true, "a key needs no place, also right after a tap");
-  t.mock.timers.tick(1000);
 });

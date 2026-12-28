@@ -39,8 +39,12 @@ const own = () => {
 interface Press { on: EventTarget | null; button?: HTMLElement; stand?: Stand | undefined; means?: string | undefined; early?: boolean }
 /** What is down now, a finger or the mouse. Each by itself, because one can rest somewhere while another one taps. */
 const fingers = new Map<number, Press>();
-/** What went up last. The click that comes next is its own. Safari names another pointer in it than the one that tapped, so nobody can go by that. */
-let lifted: Press | undefined;
+/**
+ * The last two that went up and have not clicked yet. The click that comes next belongs to the newer one. Safari names another
+ * pointer in it than the one that tapped, so nobody can go by that, nor by the time: on a busy page it comes seconds late.
+ * One that never clicks, such as the right button of a mouse, costs a screen reader one tap that is refused.
+ */
+const lifted: Press[] = [];
 /** The keys that press a button, while they are down. */
 const keys = new Map<string, Press>();
 /** What goes down now, so that a button can add to it what it is. */
@@ -49,7 +53,7 @@ let last: Press | undefined;
 let began: Press | undefined;
 /** The same for a click of a key. The browser makes that while it handles the key. */
 let key: Press | undefined;
-/** The click of a finger comes a moment after it went up, on some phones a third of a second. After this time, in milliseconds, none does. */
+/** How long Enter counts, in milliseconds, if the page never hears that it went up. It clicks as it goes down. */
 const ENDS = 1000;
 
 /** Enter clicks as it goes down, and the space bar as it goes up. That it went up, the page may never hear, for example if another window comes. */
@@ -68,9 +72,9 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
   addEventListener("pointercancel", ({ pointerId }) => { fingers.delete(pointerId); }, true);
   addEventListener("pointerup", ({ pointerId }) => {
     // One that went down where the page could not see it, such as in a closed frame, meant nothing here.
-    const press = lifted = fingers.get(pointerId) ?? { on: null };
+    lifted.push(fingers.get(pointerId) ?? { on: null });
+    lifted.splice(0, lifted.length - 2);
     fingers.delete(pointerId);
-    setTimeout(() => { if (lifted === press) lifted = undefined; }, ENDS);
   }, true);
   addEventListener("keydown", ({ target, key: name, repeat }) => {
     last = undefined;
@@ -81,9 +85,11 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
     clicks(name);
     keys.delete(name);
   }, true);
-  addEventListener("click", ({ detail }) => {
+  addEventListener("click", ({ detail, isTrusted }) => {
     // While everything that went down is still down, none of it can click.
-    began = detail === 0 ? undefined : lifted ?? (fingers.size ? { on: null } : undefined);
+    began = detail === 0 ? undefined : lifted.at(-1) ?? (fingers.size ? { on: null } : undefined);
+    // One that the page makes itself leaves the browser's own to come.
+    if (detail && isTrusted) lifted.pop();
   }, true);
   // Before any button hears of it, because this is there first.
   host.subscribe((news) => { if (news) owns = false; });
