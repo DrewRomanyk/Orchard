@@ -265,6 +265,16 @@ class Accounts(Case):
             lines += said["lines"]
         return [(line["kind"], line["text"]) for line in lines], said
 
+    def look_on(self, run, after=None):
+        """As Orchard asks: again, until an answer has a line or a gap. One look reads for three seconds, and a slow
+        computer needs several of them for what is too long."""
+        for _ in range(9):
+            now = self.look(run, after)
+            if now["lines"] or now["missing"] != "nothing":
+                return now
+            after = now["next"]
+        self.fail("Nothing new came.")
+
     def read_to_the_end(self, run, after=None):
         """The same for a run that is over. Orchard waits for the last line, too."""
         lines, said = [], {"next": after, "last": False}
@@ -561,9 +571,12 @@ class Accounts(Case):
 
         def gap_after(place):
             """What comes before the gap is told first, here the command whose output is too long."""
-            before, said = self.read_on(run, place)
-            self.assertIn(before, ([], [("ran", "cat all")]))
-            self.assertEqual((said["state"]["is"], said["missing"]), ("working", "lines"))
+            said = self.look_on(run, place)
+            if said["lines"]:
+                self.assertEqual([(one["kind"], one["text"]) for one in said["lines"]], [("ran", "cat all")])
+                self.assertEqual(said["missing"], "nothing")
+                said = self.look_on(run, said["next"])
+            self.assertEqual((said["state"]["is"], said["lines"], said["missing"]), ("working", [], "lines"))
             return said
 
         # Somebody deleted what Orchard knows, or something is longer than an answer may be.
@@ -579,7 +592,7 @@ class Accounts(Case):
             self.assertEqual((said, now["missing"]), ([("said", "three")], "nothing"))
         # The newest one is too long as well. Until something follows it, there is no place to go on from.
         self.server.calls(self.session, "shell", "x" * 17 * 1024 * 1024, command="cat all")
-        now = self.look(run, now["next"])
+        now = self.look_on(run, now["next"])
         self.assertEqual((len(now["lines"]), now["state"]["is"], now["missing"]), (1, "working", "nothing"))
         gap_after(now["next"])
 
@@ -649,8 +662,9 @@ class Accounts(Case):
         run = self.begin()
         _, now = self.read_on(run)
         self.server.does(self.session, "error", message="x" * 17 * 1024 * 1024)
-        said = []
-        for _ in range(3):
+        now = self.look_on(run, now["next"])
+        said = [now["missing"]]
+        for _ in range(2):
             now = self.look(run, now["next"])
             said.append(now["missing"])
         self.assertEqual((said, now["state"]["is"]), (["lines", "nothing", "nothing"], "working"))
