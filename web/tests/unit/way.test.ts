@@ -36,10 +36,10 @@ test("a task is at one step, from its design to its merge", () => {
 test("the way has the task's own phases and only what follows them", () => {
   const words = (of: Task, project?: Project) => wayOf(of, project).map(({ word, is }) => `${word} ${is}`);
   const half = task([phase("build", "done"), phase("review", "result")]);
-  assert.deepEqual(words(half, github), ["Design past", "Build past", "Review past", "Your OK now", "Pull request later", "Checks and reviewers later", "Merged later"]);
-  assert.deepEqual(words(half), ["Design past", "Build past", "Review past", "Your OK now", "Merged later"]);
-  assert.deepEqual(words(task([phase("read", "done")], { onlyReads: true }), github), ["Design past", "Read past", "Your OK past"]);
-  assert.deepEqual(words(task([phase("build", "done"), phase("review", "left_out")], { stage: "done" })), ["Design past", "Build past", "Review left", "Your OK past", "Merged past"]);
+  assert.deepEqual(words(half, github), ["Brief past", "Build past", "Review past", "Your OK now", "Pull request later", "Checks and reviewers later", "Merged later"]);
+  assert.deepEqual(words(half), ["Brief past", "Build past", "Review past", "Your OK now", "Merged later"]);
+  assert.deepEqual(words(task([phase("read", "done")], { onlyReads: true }), github), ["Brief past", "Read past", "Your OK past"]);
+  assert.deepEqual(words(task([phase("build", "done"), phase("review", "left_out")], { stage: "done" })), ["Brief past", "Build past", "Review left", "Your OK past", "Merged past"]);
   assert.deepEqual(nextIn(wayOf(half, github)).map(({ word }) => word), ["Pull request", "Checks and reviewers", "Merged"]);
 });
 
