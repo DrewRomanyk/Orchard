@@ -96,7 +96,7 @@ pub(crate) fn is_for(project: Option<String>, task: Option<String>) -> RunFor {
     }
 }
 
-/// A row of the `phase_facts` view.
+/// A row of the `phase_facts` view. A step that is off has none.
 pub(crate) struct PhaseFacts {
     pub is_for: RunFor,
     pub publication: i64,
@@ -116,7 +116,8 @@ pub(crate) struct PhaseFacts {
 }
 
 /// The columns of the `phase_facts` view, as `f`, that decide what a phase is doing.
-pub(crate) const FACTS: &str = "f.task, f.position, f.publication, f.base, f.generation,
+pub(crate) const FACTS: &str =
+    "f.task, f.position, f.is_first, f.publication, f.base, f.generation,
     f.redo_after, f.active, f.open_question, f.has_message, f.news_wait, f.accepted, f.left_out,
     f.proposed";
 
@@ -150,7 +151,8 @@ impl PhaseFacts {
         let new_base = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
         Ok(Facts {
             approved: row.try_get::<i64, _>("publication")? > 0,
-            previous_done: position <= 1 || row.try_get::<Option<&str>, _>("base")?.is_some(),
+            previous_done: row.try_get("is_first")?
+                || row.try_get::<Option<&str>, _>("base")?.is_some(),
             held: look.is_some_and(holds),
             // Nothing stores yet which other design one was written against.
             read_again: false,

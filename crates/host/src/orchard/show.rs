@@ -25,7 +25,7 @@ use orchard_packs as packs;
 use orchard_store as store;
 
 use super::{
-    Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer,
+    Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer, optional,
     runs::OutOfSight, upstream::Asked,
 };
 use crate::{
@@ -267,12 +267,14 @@ fn out_of_sight<'a>(
 
 fn task_plan(task: &store::TaskSummary) -> TaskPlan {
     let plan = &task.plan;
+    let steps = task.steps();
     let waits = plan.waits.iter().map(|one| {
         let (step, phase) = match one.wait.step {
             Step::Designing => (StepKind::Designing, None),
-            Step::Phase(position) => {
-                let phase = &task.phases[position as usize - 1];
-                (StepKind::Phase, Some(phase.name.clone()))
+            // Also one that is off, or the next change of the waits would lose it.
+            Step::Phase(number) => {
+                let name = steps[number as usize - 1];
+                (StepKind::Phase, Some(name.into()))
             }
             Step::Merging => (StepKind::Merging, None),
         };
@@ -562,6 +564,8 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             last: rest.last.clone(),
         }),
         review: view.review.as_ref().map(super::reviews::shown),
+        optional: optional::of_task(view, snapshot.as_ref().ok()),
+        off_steps: optional::off(design),
     }
 }
 
@@ -1717,6 +1721,21 @@ fn suggested(accept: &packs::Accept) -> Option<SuggestedAccept> {
     })
 }
 
+pub fn step(step: &packs::Step) -> WorkflowPhase {
+    WorkflowPhase {
+        name: step.name.clone(),
+        purpose: step.purpose.clone(),
+        proof: step.proof.clone(),
+        read_only: step.read_only,
+        skills: step.skills.clone(),
+        part_of: step.phase.clone(),
+        shares_agent: step.shares_agent().then_some(true),
+        review: step.review,
+        optional: (step.optional.is_some() || step.phase_optional.is_some()).then_some(true),
+        accept: step.accept.as_ref().and_then(suggested),
+    }
+}
+
 pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
     let skills = pack.skills.iter().map(|skill| Skill {
         name: skill.name.clone(),
@@ -1731,19 +1750,7 @@ pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
             .expect("the pack has its own workflows")
             .fingerprint,
         design_template: workflow.design_template.clone(),
-        phases: (workflow.steps.iter())
-            .map(|phase| WorkflowPhase {
-                name: phase.name.clone(),
-                purpose: phase.purpose.clone(),
-                proof: phase.proof.clone(),
-                read_only: phase.read_only,
-                skills: phase.skills.clone(),
-                part_of: phase.phase.clone(),
-                shares_agent: phase.shares_agent().then_some(true),
-                review: phase.review,
-                accept: phase.accept.as_ref().and_then(suggested),
-            })
-            .collect(),
+        phases: workflow.steps.iter().map(step).collect(),
     });
     Pack {
         from,
@@ -1793,8 +1800,9 @@ pub fn slug(text: &str, most: usize) -> String {
 
 /// The two parts of a phase's branch. The task's ID comes first, because titles repeat.
 pub fn branch_parts(task: &store::TaskSummary, position: usize) -> (String, String) {
-    let names = task.phases.iter().map(|phase| &*phase.name);
-    let phase = phase_parts(names).swap_remove(position);
+    // Also those that are off, or a branch would have another name once the owner switches one on.
+    let number = task.phases[position].number as usize;
+    let phase = phase_parts(task.steps().into_iter()).swap_remove(number - 1);
     (task_part(&task.id, &task.title), phase)
 }
 

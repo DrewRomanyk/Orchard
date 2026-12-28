@@ -225,22 +225,21 @@ fn compare<'a>(
 /// [`Store::merge_known_since`]: orchard_store::Store::merge_known_since
 fn is_answered(
     taps: &[StartTap],
-    before: &[(&str, Option<&str>)],
+    before: &[(Step, &str, Option<&str>)],
     plan: i64,
     by: Step,
     since: Option<i64>,
 ) -> bool {
     let answers = |tap: &StartTap| {
-        let builds_on = (before.iter().enumerate()).any(|(position, (phase, base))| {
-            tap.phase == *phase && Some(&*tap.base) == *base && by <= step_at(position)
-        });
+        let builds_on = (before.iter())
+            .any(|(at, phase, base)| tap.phase == *phase && Some(&*tap.base) == *base && by <= *at);
         builds_on && tap.plan == plan && since.is_some_and(|since| since < tap.at)
     };
     taps.iter().any(answers)
 }
 
-fn step_at(position: usize) -> Step {
-    Step::Phase(u32::try_from(position + 1).unwrap_or(u32::MAX))
+fn step_at(view: &TaskView, position: usize) -> Step {
+    Step::Phase(view.summary.phases[position].number)
 }
 
 impl Orchard {
@@ -373,7 +372,7 @@ impl Orchard {
         base: &str,
         project: &ProjectView,
     ) -> Reply<Option<StartsWithout>> {
-        let needed = needed(&view.summary.plan.waits, step_at(position));
+        let needed = needed(&view.summary.plan.waits, step_at(view, position));
         if needed.is_empty() {
             return Ok(None);
         }
@@ -400,7 +399,8 @@ impl Orchard {
             let taps = self.store.start_taps(SPACE, &view.summary.id).await?;
             let before: Vec<_> = view.phases[..position]
                 .iter()
-                .map(|one| (&*one.id, one.base.as_deref()))
+                .enumerate()
+                .map(|(at, one)| (step_at(view, at), &*one.id, one.base.as_deref()))
                 .collect();
             let plan = view.summary.plan.version;
             // A task has one accepted result, also if there are more commits of it.
@@ -788,7 +788,10 @@ mod tests {
             plan,
             at,
         };
-        let before = [("implement", Some("a")), ("verify", Some("b"))];
+        let before = [
+            (Step::Phase(1), "implement", Some("a")),
+            (Step::Phase(2), "verify", Some("b")),
+        ];
         let is = |one, by| is_answered(&[one], &before, 4, Step::Phase(by), Some(10));
         assert!(is(tap("implement", "a", 4, 11), 1));
         assert!(is(tap("verify", "b", 4, 11), 1));

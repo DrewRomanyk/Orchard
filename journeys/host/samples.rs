@@ -668,6 +668,38 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         drafted_by: None,
         came_from: None,
         review: None,
+        optional: None,
+        off_steps: None,
+    }
+}
+
+pub fn optional() -> Optional {
+    Optional {
+        part: OptionalPart::Phase,
+        name: s("Rollout"),
+        worth: s("When members get the change behind a feature flag."),
+        may: s("An agent only reads here and changes no files."),
+        on: false,
+        advice: Some(optional_advice()),
+        fixed: Some(s("The task was sent without it. Make a new task for it.")),
+    }
+}
+
+pub fn optional_advice() -> OptionalAdvice {
+    OptionalAdvice {
+        on: true,
+        why: s("Members see it at once."),
+    }
+}
+
+pub fn off_step() -> OffStep {
+    OffStep {
+        id: s("p-3"),
+        name: s("Watch"),
+        after: 2,
+        generation: 0,
+        read_only: true,
+        part_of: Some(s("Rollout")),
     }
 }
 
@@ -1484,6 +1516,7 @@ pub fn pack() -> Pack {
                 part_of: Some(s("Check")),
                 shares_agent: None,
                 review: Some(true),
+                optional: Some(true),
                 accept: Some(SuggestedAccept {
                     by: SuggestedWho::LeadWhenSure,
                     needs: vec![AcceptNeed::ChecksPassed, AcceptNeed::IndependentReview],
@@ -1715,7 +1748,16 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
-            "asks": asks(), "startsFrom": "main", "tries": 3}}),
+            "asks": asks(), "startsFrom": "main", "tries": 3},
+            "optional": [{"part": "phase", "name": "Rollout", "on": true}]}),
+        ),
+        (
+            "ChosenOptional",
+            json!({"part": "step", "name": "Log check", "on": false}),
+        ),
+        (
+            "LineOptional",
+            json!({"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
@@ -1909,7 +1951,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
-            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3}),
+            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3,
+            "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}]}),
         ),
         (
             "UsualAgent",
@@ -1966,6 +2009,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
             begins: s("Why is the export slow?"),
         }),
         untouched: full.then(untouched),
+        optional: full.then(|| vec![optional()]),
     }
 }
 
@@ -2297,6 +2341,8 @@ pub fn full_task() -> Task {
             last: Some(s("l-1")),
         }),
         drafted_by: Some(s("Claude Code")),
+        optional: Some(vec![optional()]),
+        off_steps: Some(vec![off_step()]),
         came_from: Some(CameFrom {
             thread_id: s("h-1"),
             begins: s("Why is the export slow?"),

@@ -102,6 +102,8 @@ impl Desk {
             snapshot: "{}",
             phases: &[phase("build", false), phase("review", true)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         Ok(done(self.one.create_task(tap(), task, None).await?))
     }
@@ -117,6 +119,7 @@ impl Desk {
             outdates: &[],
             left_out: None,
             starts: None,
+            optional: &[],
         };
         done(self.one.approve(tap(), task, shown).await?);
         Ok(())
@@ -507,6 +510,7 @@ async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
     };
     done(desk.one.approve(tap(), &task, again).await?);
     assert_eq!(desk.view().await?.older[0].checks, old);
@@ -847,6 +851,8 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
             snapshot: "{}",
             phases: &[phase(read_only)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let review = NewReview {
             host: "github.com",

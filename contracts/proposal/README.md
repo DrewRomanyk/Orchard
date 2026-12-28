@@ -11,6 +11,7 @@ A running Lead proposes a list with `propose_tasks`. The owner accepts exactly t
 | `message` | The owner's message that the list is for, by its `n` in `take_messages`. A run that read what the owner wrote has to name one, also one that an earlier run answered. |
 | `key`, `onNew` | A name inside this list, so that one new task can wait for another |
 | `design.accept` | `true` for a small task: the tap approves this design too. `false`: it stays a draft and is approved later. |
+| `design.optional` | For each phase or step that the workflow marks as [optional](../../docs/decisions/003-dispatch.md#optional-phases-and-steps): whether the design wants it, and why. It only recommends. |
 | `starts` | What the Lead suggests: these phases start by themselves on this account. Only together with `accept: true`. Without it the owner can still let the task start, see below. |
 | `waits`, `flag` | As in [waits](../waits/README.md). Always include `waits`. Send `"waits": []` if the task is independent. |
 | `priority` | `urgent`, `high`, `normal` or `low`, only if the owner said how important the task is. Without it, the task has that of its initiative or project. The page shows it beside the title, and the tap accepts it with the list. |
@@ -21,7 +22,9 @@ The Host refuses the whole list, and says which line and why, if
 - it does not say which message it is for, or no Lead of the project has read that one,
 - something it names does not exist, was dropped, or is not open to this project or this run,
 - the waits break a rule of [waits](../waits/README.md), for example with a circle,
-- `design.accept` is `true` and designing still waits for something that the same tap does not settle.
+- `design.accept` is `true` and designing still waits for something that the same tap does not settle,
+- `design.optional` names something that the workflow does not have or does not mark as optional, names one twice, or leaves one out,
+- `starts` names a step that `design.optional` leaves off.
 
 A missing budget or a signed-out tool is no reason to refuse it. The owner sees both beside the line and can repair them.
 
@@ -39,7 +42,9 @@ A missing budget or a signed-out tool is no reason to refuse it. The owner sees 
 
 `signedIn` is a mark of who is signed in and shows nobody. `starts` has each line that starts by itself. One that is not in it asks the owner first. The account is the one that the owner chose for the line, or else the Lead's suggestion, or else the usual agent, as on the page of a task. `usual` is there if a line took that last one, with the project's agent on screen. `pause` has the number of the project's pause on screen, if it is paused and something starts. The owner can take another account or “Ask me first” without a new list, because that is no part of the work.
 
-Which phases start is no part of the tap. The Host takes those that the Lead named, or else all of them, and shows them in the list. Phases, texts and waits change only with a new list. A single line cannot be left out, because others may wait for it.
+`optional` has the owner's choice for each line with `accept: true` whose workflow leaves them one: `[{ "key": "format", "chosen": [{ "part": "phase", "name": "Rollout", "on": true }] }]`. Each optional part has to be there once, also one that is off.
+
+Which phases start is no part of the tap. The Host takes those that the Lead named, or else all of them, as far as they are on, and shows them in the list. Texts and waits change only with a new list, and phases also with `optional`. A single line cannot be left out, because others may wait for it.
 
 **The tap also approves which checks will test each line with `accept: true`,** because a task keeps the [checks from its approval](../../docs/decisions/011-changing-checks.md). The page names them with their commands under “Details”.
 
@@ -61,7 +66,7 @@ Nothing is created, not even a line that starts nothing, and the list stays open
 
 | Problem | When | What the owner can do |
 |---|---|---|
-| `outdated` | A newer list, a decision elsewhere, or another base branch, flag, tool, usual agent, pause or person signed in | Look at the page again and tap |
+| `outdated` | A newer list, a decision elsewhere, another base branch, flag, tool, usual agent, pause or person signed in, or `optional` that does not fit the list | Look at the page again and tap |
 | `not_found`, `invalid` | A list, account or line that Orchard does not have, or a line named twice | |
 | `blocked`, about a start | The account cannot be used now, or does not say who is signed in | Repair it, or choose “Ask me first” |
 | `blocked`, about the list | A workflow or the project's checks changed, an initiative was completed, an awaited task was dropped, or the waits no longer fit | Ask the Lead for a new one |

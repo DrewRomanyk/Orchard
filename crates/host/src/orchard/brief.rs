@@ -259,8 +259,8 @@ pub fn kept(pack: &Pack, workflow: &str, own: &Pack) -> Option<Kept> {
 /// The workflow that a task keeps. Nothing may start or go on from a part of it.
 pub fn snapshot(view: &TaskView) -> Reply<Snapshot> {
     let read = serde_json::from_str::<Snapshot>(&view.snapshot).ok();
-    let names = view.summary.phases.iter().map(|phase| &phase.name);
-    let fits = |s: &Snapshot| s.workflow.steps.iter().map(|step| &step.name).eq(names);
+    let names = view.summary.steps();
+    let fits = |s: &Snapshot| s.workflow.steps.iter().map(|step| &*step.name).eq(names);
     read.filter(fits).ok_or_else(|| {
         Refusal::new(
             Problem::Blocked,
@@ -345,7 +345,8 @@ pub fn told_about<'a>(
     position: usize,
     snapshot: &'a Snapshot,
 ) -> impl Iterator<Item = (&'a PhaseSummary, &'a PhaseView, &'a ResultView)> {
-    let named = &snapshot.workflow.steps[position].earlier_results;
+    let number = view.summary.phases[position].number as usize;
+    let named = &snapshot.workflow.steps[number - 1].earlier_results;
     let before = view.summary.phases.iter().zip(&view.phases).take(position);
     let before =
         before.filter(move |(line, _)| named.as_ref().is_none_or(|n| n.contains(&line.name)));

@@ -157,7 +157,11 @@ pub(crate) async fn set(
         until: wait.until,
     });
     let next: Vec<_> = next.collect();
-    if let Err(why) = possible(&board, known, plan.flag, &next) {
+    // Also one that is off, because the owner can switch it on. Until then it holds back what follows.
+    let steps = "SELECT max(position) FROM phases WHERE space=? AND task=?";
+    let steps = sqlx::query_scalar(steps).bind(space).bind(task);
+    let steps: u32 = steps.fetch_one(&mut *tx).await?;
+    if let Err(why) = possible(&board, known, steps, plan.flag, &next) {
         return Ok(Planned::Impossible(why));
     }
     let now = known.waits.iter().map(|(listed, _)| listed.clone());
@@ -228,6 +232,7 @@ pub(crate) async fn set(
 fn possible(
     board: &Board,
     known: &Known,
+    steps: u32,
     flag: Option<&str>,
     next: &[Wait<String>],
 ) -> std::result::Result<(), Impossible> {
@@ -236,13 +241,12 @@ fn possible(
         .iter()
         .map(|known| (known.id.clone(), known.list()));
     let all: BTreeMap<_, _> = all.collect();
-    let phases = u32::try_from(known.phases.len()).expect("a workflow is short");
     let other = |id: &String| {
         board.find(id).map(|other| Other {
             has_flag: other.flag.is_some(),
         })
     };
-    check(&known.id, phases, next, &all, other).map_err(Impossible::Wait)?;
+    check(&known.id, steps, next, &all, other).map_err(Impossible::Wait)?;
     let need: Vec<_> = need_flag(&all, &known.id).into_iter().cloned().collect();
     if flag.is_none() && !need.is_empty() {
         return Err(Impossible::FlagNeeded(need));

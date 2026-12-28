@@ -272,7 +272,7 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
                 <span>
                   <b><Inert text={flow.name} /></b>
                   <small><Inert text={flow.description} /></small>
-                  <small>Phases: <Inert text={flow.phases.map((p) => p.name).join(", then ")} /></small>
+                  <small>Phases: <Inert text={flow.phases.map((p) => (p.optional ? `${p.name} (optional)` : p.name)).join(", then ")} /></small>
                   <small>Pack: <Inert text={pack.name} />{pack.from !== "orchard" && ", not Orchard’s own"}</small>
                 </span>
               </label>

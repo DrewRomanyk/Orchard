@@ -105,6 +105,8 @@ impl Host {
             snapshot: "{}",
             phases: &[only],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let task = done(self.create_task(tap(3), task, None).await?);
         let approve = Approve {
@@ -117,6 +119,7 @@ impl Host {
             outdates: &[],
             left_out: None,
             starts: None,
+            optional: &[],
         };
         done(self.approve(tap(4), &task, approve).await?);
         let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", self.file.display())).await?;

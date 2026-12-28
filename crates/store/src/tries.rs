@@ -130,7 +130,9 @@ async fn next_of(
     let row = sqlx::query(
         "SELECT f.files, n.reason, n.signed_in, p.read_only, f.generation<=f.redo_after AS undone,
         p.read_only=0 AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space
-            AND l.task=p.task AND l.position>p.position AND l.read_only=0) AS last_to_change,
+            AND l.task=p.task AND l.position>p.position AND l.read_only=0
+            AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
+            AS last_to_change,
         (SELECT r.files FROM results r WHERE r.space=f.space AND r.phase=f.phase
             AND r.generation=f.generation AND r.decision IS NULL AND r.superseded=0
             AND r.publication=f.publication) AS proposed

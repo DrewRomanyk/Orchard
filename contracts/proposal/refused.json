@@ -29,5 +29,18 @@
       ]
     }
   },
+  {
+    "why": "An optional phase needs a reason, also if the design does not want it",
+    "change": {
+      "tasks": [{
+        "key": "button", "title": "Export button", "outcome": "Export the month",
+        "workflow": "engineering/build-a-change", "waits": [],
+        "design": {
+          "text": "One button exports the month on screen.", "accept": false,
+          "optional": [{ "part": "phase", "name": "Rollout", "on": false }]
+        }
+      }]
+    }
+  },
   { "why": "Changing tasks that exist comes later", "change": { "drop": ["t1"] } }
 ]

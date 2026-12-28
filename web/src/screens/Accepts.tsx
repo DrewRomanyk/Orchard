@@ -295,6 +295,7 @@ function PhaseChoice({ phase, group, settings, canReview, hasChecks, chosen, cho
       <legend className="pb-1">
         <b className="font-semibold"><Inert text={phase.name} /></b>
         {phase.readOnly && <span className={`${QUIET} font-normal`}> {phase.review ? "independent review, changes no files" : "reads only, changes no files"}</span>}
+        {phase.optional && <span className={`${QUIET} font-normal`}>{phase.readOnly && ","} only if you switched it on for the task</span>}
       </legend>
       <p className={QUIET}><Inert text={phase.purpose} /></p>
       <Choices>

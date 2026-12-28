@@ -76,6 +76,10 @@ name = "accept-a-list"
 path = "../../journeys/accept-a-list.rs"
 
 [[test]]
+name = "optional-phases"
+path = "../../journeys/optional-phases.rs"
+
+[[test]]
 name = "end-an-initiative"
 path = "../../journeys/end-an-initiative.rs"
 

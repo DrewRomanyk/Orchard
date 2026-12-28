@@ -169,6 +169,7 @@ function Phases({ flow }: { flow: Workflow }) {
         <li key={i}>
           <p><b className="font-semibold"><Inert text={phase.name} /></b>{phase.readOnly && <span className={QUIET}> {phase.review ? "independent review, changes no files" : "reads only, changes no files"}</span>}</p>
           <p><Inert text={phase.purpose} /></p>
+          {phase.optional && <p className={QUIET}>Optional: off until you switch it on for a task.</p>}
           <p className={QUIET}>Done when: <Inert text={phase.proof} /></p>
           {phase.skills.length > 0 && <p className={QUIET}>Skills: <Inert text={phase.skills.join(", ")} /></p>}
           {phase.accept && <p className={QUIET}>Suggests: {suggestionWords(phase.accept)}</p>}

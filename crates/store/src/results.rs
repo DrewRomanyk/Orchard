@@ -543,7 +543,17 @@ impl Store {
         if now != (results, closes, saves) {
             return Ok(Refusal::Outdated.into());
         }
-        let phases = later.iter().map(|(phase, ..)| phase);
+        // One that is off counts for nothing now. What it had is as old, should it be on again.
+        let off: Vec<String> = sqlx::query_scalar(
+            "SELECT l.id FROM phases p JOIN steps_off o ON o.space=p.space AND o.task=p.task
+            JOIN phases l ON l.space=o.space AND l.id=o.phase AND l.position>p.position
+            WHERE p.space=? AND p.id=?",
+        )
+        .bind(space)
+        .bind(&found.phase)
+        .fetch_all(&mut *tx)
+        .await?;
+        let phases = later.iter().map(|(phase, ..)| phase).chain(&off);
         for phase in phases.clone().chain([&found.phase]) {
             sqlx::query("UPDATE results SET superseded=1 WHERE space=? AND phase=?")
                 .bind(space)

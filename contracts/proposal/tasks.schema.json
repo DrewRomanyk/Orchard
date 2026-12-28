@@ -50,6 +50,23 @@
               "accept": {
                 "description": "True for a small task: the owner's tap approves this text too. False: it is a draft, and approving it is a tap of its own.",
                 "type": "boolean"
+              },
+              "optional": {
+                "description": "Say yes or no for each entry of the workflow's `optional` in read_plan, with a reason, and for no other. It switches nothing on: the owner does. Leave it out if the workflow has none.",
+                "type": "array",
+                "maxItems": 24,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["part", "name", "on", "why"],
+                  "properties": {
+                    "part": { "enum": ["phase", "step"], "description": "As the workflow says." },
+                    "name": { "type": "string", "pattern": "\\S", "maxLength": 80 },
+                    "on": { "type": "boolean", "description": "Whether this task should have it." },
+                    "why": { "$ref": "#/$defs/reason", "description": "Why, for this task, in one sentence the owner reads beside the switch." }
+                  }
+                }
               }
             }
           },

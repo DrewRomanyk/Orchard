@@ -20,6 +20,7 @@ mod kinds;
 mod lead_accepts;
 mod leads;
 mod left_out;
+mod optional;
 mod overrides;
 mod pauses;
 mod plugins;
@@ -85,6 +86,7 @@ pub use kinds::{ChosenPerson, KindYes};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
+pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
 pub use pauses::{PauseShown, PauseView, Paused, Running};
 pub use plugins::{
@@ -187,7 +189,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 59;
+pub const VERSION: i64 = 60;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -733,6 +735,18 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         AND sql NOT LIKE '%threads%')";
     if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
         tx.execute("DROP VIEW phase_owners").await?;
+    }
+    // These did not know of steps that are off.
+    for view in ["phase_facts", "task_results"] {
+        let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?
+            AND sql NOT LIKE '%steps_off%')";
+        if sqlx::query_scalar(old)
+            .bind(view)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            tx.execute(&*format!("DROP VIEW {view}")).await?;
+        }
     }
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))

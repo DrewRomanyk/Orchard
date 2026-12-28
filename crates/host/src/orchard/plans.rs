@@ -112,7 +112,7 @@ pub fn waits<'a>(task: &TaskLine, waits: &'a [NewWait]) -> Reply<Vec<Listed<'a>>
             (StepKind::Designing, None) => Step::Designing,
             (StepKind::Merging, None) => Step::Merging,
             (StepKind::Phase, Some(name)) => {
-                let place = task.phases.iter().position(|phase| phase.name == *name);
+                let place = task.steps().iter().position(|step| step == name);
                 let place = place.and_then(|place| u32::try_from(place + 1).ok());
                 Step::Phase(place.ok_or_else(|| {
                     invalid(format!("This task has no phase with the name {name}."))
@@ -199,8 +199,8 @@ pub fn title_of<'a>(tasks: &'a [TaskLine], id: &str) -> &'a str {
 
 pub fn phase_of<'a>(tasks: &'a [TaskLine], id: &str, place: u32) -> &'a str {
     let task = tasks.iter().find(|task| task.id == id);
-    let phase = task.and_then(|task| task.phases.get(place as usize - 1));
-    phase.map_or("A phase", |phase| &phase.name)
+    let step = task.and_then(|task| task.steps().get(place as usize - 1).copied());
+    step.unwrap_or("A phase")
 }
 
 /// Why a plan cannot be set. `own` is the task that it is for, and `tasks` are all of them.

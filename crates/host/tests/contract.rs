@@ -124,6 +124,21 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
     add("LeftOut", vec![json(&full.left_out)]);
+    let parts = all(OptionalPart::ALL, |part| {
+        json(&Optional {
+            part,
+            advice: None,
+            fixed: None,
+            ..optional()
+        })
+    });
+    add("Optional", [vec![json(&optional())], parts].concat());
+    add("OptionalAdvice", vec![json(&optional_advice())]);
+    let alone = OffStep {
+        part_of: None,
+        ..off_step()
+    };
+    add("OffStep", vec![json(&off_step()), json(&alone)]);
     let starts = full.starts_itself.unwrap();
     let over = StartsItself {
         holds: false,
@@ -885,6 +900,8 @@ fn the_host_reads_what_the_client_sends() {
             "StartReview" => reads::<StartReview>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
             "Approval" => reads::<Approval>(name, &body, required),
+            "ChosenOptional" => reads::<ChosenOptional>(name, &body, required),
+            "LineOptional" => reads::<LineOptional>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),

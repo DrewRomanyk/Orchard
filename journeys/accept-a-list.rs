@@ -24,10 +24,10 @@ use orchard_core::{
     wait::{Refused, Step},
 };
 use orchard_store::{
-    Accept, Agent, Aim, Asks, Completing, Ending, LeadSaid, Line, LineWait, List, Misfit,
-    NotAccepted, On, OpenList, Order, ProjectView, Proposed, Refusal, Running, Saving, Settings,
-    StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit, UpTo, UpstreamView, Word, Worker,
-    Workflow, WorkflowPhase,
+    Accept, Advice, Agent, Aim, Asks, Chosen, Completing, Ending, LeadSaid, Line, LineWait, List,
+    Misfit, NotAccepted, On, OpenList, Optional, Order, Part, ProjectView, Proposed, Refusal,
+    Running, Saving, Settings, StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit, UpTo,
+    UpstreamView, Word, Worker, Workflow, WorkflowPhase,
 };
 use sqlx::Result;
 
@@ -48,11 +48,13 @@ fn workflows() -> BTreeMap<String, Workflow> {
         name: "Build a change".into(),
         snapshot: r#"{"version":1}"#.into(),
         phases: phases.into(),
+        optional: vec![],
     };
     let unused = Workflow {
         name: "Unused".into(),
         snapshot: "{}".into(),
         phases: vec![],
+        optional: vec![],
     };
     BTreeMap::from([(CHANGE.into(), change), ("unused".into(), unused)])
 }
@@ -77,6 +79,7 @@ fn line(key: &str, title: &str) -> Line {
         design: format!("How {title} works"),
         accept: false,
         starts: None,
+        optional: vec![],
     }
 }
 
@@ -158,6 +161,16 @@ impl Screen {
     }
 
     async fn accept(&self, store: &Store, tap: Tap<'_>, number: i64) -> Result<Accepted> {
+        self.accept_with(store, tap, number, &BTreeMap::new()).await
+    }
+
+    async fn accept_with(
+        &self,
+        store: &Store,
+        tap: Tap<'_>,
+        number: i64,
+        optional: &BTreeMap<&str, Vec<Chosen>>,
+    ) -> Result<Accepted> {
         let on = StartsOn {
             kind: self.kind,
             policy: self.policy,
@@ -175,6 +188,7 @@ impl Screen {
             flags: &self.flags,
             usual: self.usual.as_ref().map(Option::as_ref),
             pause: self.pause,
+            optional,
         };
         store.accept_proposal(tap, accept, &today()).await
     }
@@ -629,6 +643,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
         flags: &screen.flags,
         usual: None,
         pause: None,
+        optional: &BTreeMap::new(),
     };
     for workflows in [later, BTreeMap::new()] {
         let refused = store.accept_proposal(tap(), accept, &workflows);
@@ -912,6 +927,149 @@ async fn only_the_named_phases_start_by_themselves() -> Result<()> {
     desk.finish(&handed).await?;
     assert_eq!(desk.phases(&tasks["format"]).await?[1].1, Status::Ready);
     assert!(desk.store.to_start("home").await?.is_empty());
+    Ok(())
+}
+
+/// The same workflow leaves Verify to the owner, as the step of an optional phase.
+fn with_a_choice() -> BTreeMap<String, Workflow> {
+    let mut all = workflows();
+    let change = all.get_mut(CHANGE).unwrap();
+    change.phases[1].part_of = Some("Rollout".into());
+    change.optional = vec![Optional {
+        part: Part::Phase,
+        name: "Rollout".into(),
+        worth: "When members get it behind a flag.".into(),
+    }];
+    all
+}
+
+fn advises(name: &str, on: bool) -> Advice {
+    Advice {
+        part: Part::Phase,
+        name: name.into(),
+        on,
+        why: "It changes for everybody".into(),
+    }
+}
+
+/// The Lead's design says yes or no to everything that the workflow leaves open, and to nothing else.
+#[tokio::test]
+async fn a_design_has_to_say_what_it_wants_of_the_workflow() -> Result<()> {
+    let desk = Desk::open().await?;
+    let lead = desk.lead().await?;
+    let part = |name: &str| (Part::Phase, name.to_owned());
+    let missing = Unfit::NotAdvised(part("Rollout").0, part("Rollout").1);
+    let wrong = [
+        (vec![], missing),
+        (
+            vec![advises("Rollout", true), advises("Launch", true)],
+            Unfit::NoSuchOptional(Part::Phase, "Launch".into()),
+        ),
+        (
+            vec![advises("Rollout", true), advises("Rollout", false)],
+            Unfit::AdvisedTwice(Part::Phase, "Rollout".into()),
+        ),
+        (
+            vec![advises("Rollout", false)],
+            Unfit::StartsOff("Verify".into()),
+        ),
+    ];
+    let workflows = with_a_choice();
+    for (at, (says, why)) in wrong.into_iter().enumerate() {
+        let mut list = example();
+        list.tasks[1].optional = vec![advises("Rollout", false)];
+        list.tasks[0].optional = says;
+        let call = format!("wrong {at}");
+        let sent = (desk.store).propose(&lead, &call, None, &list, &workflows);
+        let line = "format".into();
+        assert_eq!(sent.await?, Proposed::Misfit(Misfit { line, why }));
+    }
+    assert!(desk.store.open_proposals("home").await?.is_empty());
+    Ok(())
+}
+
+/// The owner's choice for each line counts, whatever its design says.
+#[tokio::test]
+async fn a_tap_on_a_list_holds_for_what_the_owner_switched_on() -> Result<()> {
+    let desk = Desk::open().await?;
+    let lead = desk.lead().await?;
+    let mut list = example();
+    list.tasks[0].starts = None;
+    list.tasks[0].optional = vec![advises("Rollout", true)];
+    list.tasks[1].optional = vec![advises("Rollout", true)];
+    let sent = (desk.store).propose(&lead, "c1", None, &list, &with_a_choice());
+    let Proposed::Open(number) = sent.await? else {
+        panic!("not open")
+    };
+    let choice = |name: &str| Chosen {
+        part: Part::Phase,
+        name: name.into(),
+        on: false,
+    };
+    let screen = Screen::of(&desk.store, number).await?;
+    let wrong = [
+        BTreeMap::new(),
+        BTreeMap::from([("format", vec![choice("Launch")])]),
+        // The tap leaves this design a draft.
+        BTreeMap::from([
+            ("format", vec![choice("Rollout")]),
+            ("button", vec![choice("Rollout")]),
+        ]),
+        BTreeMap::from([
+            ("format", vec![choice("Rollout")]),
+            ("other", vec![choice("Rollout")]),
+        ]),
+    ];
+    for optional in &wrong {
+        let accepted = screen.accept_with(&desk.store, tap(), number, optional);
+        assert_eq!(
+            accepted.await?,
+            Ok(Tapped::Refused(Refusal::Outdated)),
+            "{optional:?}"
+        );
+    }
+    assert_eq!(desk.count().await?, 0);
+    let off = BTreeMap::from([("format", vec![choice("Rollout")])]);
+    let accepted = screen.accept_with(&desk.store, named("yes"), number, &off);
+    let tasks = done(accepted.await?.unwrap());
+    let view = |key: &str| {
+        let task = tasks[key].clone();
+        async { Ok::<_, sqlx::Error>(desk.store.task("home", &task).await?.unwrap()) }
+    };
+    let names = |view: &orchard_store::TaskView| {
+        let phases = view.summary.phases.iter().map(|one| one.name.clone());
+        phases.collect::<Vec<_>>()
+    };
+    let format = view("format").await?;
+    assert_eq!(names(&format), ["Implement", "Review"]);
+    let its = &format.optional[0];
+    assert_eq!(
+        (its.on, its.advice.as_ref().unwrap().on),
+        (Some(false), true)
+    );
+    // The one that is still a draft keeps what its design says, for the tap that approves it.
+    let button = view("button").await?;
+    assert_eq!(names(&button), ["Implement", "Review"]);
+    assert_eq!(button.optional[0].on, None);
+    let list = desk.store.proposal("home", number).await?.unwrap();
+    assert_eq!(list.decision.unwrap().optional["format"], off["format"]);
+
+    // Everything that is on starts, and nothing else.
+    let mut started = desk.start_approved().await?;
+    desk.finish(&started.pop().unwrap().1).await?;
+    let next = desk.store.to_start("home").await?;
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].phase, format.summary.phases[1].id);
+    // The same request is no other choice.
+    let on = BTreeMap::from([(
+        "format",
+        vec![Chosen {
+            on: true,
+            ..choice("Rollout")
+        }],
+    )]);
+    let again = screen.accept_with(&desk.store, named("yes"), number, &on);
+    assert!(matches!(again.await?, Ok(Tapped::Refused(_))));
     Ok(())
 }
 

@@ -6,23 +6,36 @@ import { Decide, Ways } from "../frame/Bar.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
-import { useChange } from "../ui/use.ts";
+import { chosenOf, everyStep, isOn, standsAt, type Switched } from "../ui/optional.ts";
+import { useChange, useDraft } from "../ui/use.ts";
 import { accountName, count, list, stillTemplate } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
-import { Starting, starting, startingFacts, startingNames, useStarting, whyNotStarting } from "./ByItself.tsx";
+import { Starting, starting, startingFacts, startingNames, unfinished, useStarting, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, olderOf, undecided } from "./facts.ts";
+import { OPTIONAL_CHANGED, Switches } from "./Optional.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 
 const CHECKS = "the checks that count for this task";
 
-/** The yes to a revision: what it brings about, who starts, and the button. */
-export function Approve({ view, shown: revision, off, write }: { view: TaskView; shown: number; off: string | false; write: (() => void) | undefined }) {
+/** What the owner switched for the next approval and did not send yet. */
+export const useSwitched = (task: string) => useDraft<Switched>(`optional ${task}`);
+
+/**
+ * The yes to a revision: what it brings about, who starts, and the button. One that is approved already can be approved `again`
+ * with other parts of its workflow.
+ */
+export function Approve({ view, shown: revision, off, write, again }: { view: TaskView; shown: number; off: string | false; write: (() => void) | undefined; again?: { leave: () => void } }) {
   const { task, project, projectUnread, accounts } = view;
   const [later, setLater] = useState(false);
   const change = useChange("task");
-  const itself = useStarting(view);
+  const [switched = {}, setSwitched] = useSwitched(task.id);
+  const steps = everyStep(task);
+  const chosenFor = (optional = task.optional ?? []) => chosenOf(optional, switched, task.design.publication !== undefined, steps);
+  const optional = chosenFor();
+  const on = steps.filter((step) => isOn(optional, step));
+  const itself = useStarting(view, unfinished(task).filter(({ id }) => on.some((step) => step.id === id)));
   const known = commandsOf({ task, project, projectUnread });
   const { publication, edit, latest, untouched } = task.design;
   const asks = new Map(task.requests.map((r) => [r.id, r]));
@@ -35,7 +48,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
-    leftOut: leftOut(task),
+    leftOut: leftOut(task), optional: task.optional,
   };
   const { chosen, agent: { choosing, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);
@@ -47,7 +60,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined }),
-    closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT,
+    closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, optional: OPTIONAL_CHANGED,
   });
   // The owner's own tap just below is no news to them. Whatever else changed still is.
   const [taken, setTaken] = useState<CheckCommand[]>();
@@ -58,16 +71,17 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     read(round);
     setTaken(undefined);
   }, [own, read, round]);
-  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off;
+  const nothingNew = again && (task.optional ?? []).every((one) => standsAt(one, switched, true) === one.on);
+  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off || nothingNew && "Nothing is switched yet.";
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
-      ...(startsItself && { startsItself }),
+      ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }),
     }, {
       say: (now) => `Approved r${was.revision}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
-      shows: paths.read.task(task.id), sent: choosing.draft, next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
+      shows: paths.read.task(task.id), sent: choosing.draft, done: () => setSwitched(undefined), next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
     });
   };
   const agent = accounts?.find((a) => a.id === chosen.accountId);
@@ -76,10 +90,11 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
       if (!begins) return approve(was);
       const itself = starting(was, chosen, choosing);
       if (itself) approve(was, { ...itself, ...(keeps && { keep: true }) });
-    }}>{begins ? <span>Approve and start{agent && <> with <Inert text={agent.name} /></>}</span> : starts ? "Approve, start later" : `Approve r${revision}`}</Act>
+    }}>{begins ? <span>Approve and start{agent && <> with <Inert text={agent.name} /></>}</span> : starts ? "Approve, start later" : `Approve r${revision}${again ? " again" : ""}`}</Act>
   );
   return (
     <section aria-label={`Approve r${revision}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
+      {task.optional && <Switches id={task.id} of={task.optional} steps={steps} switched={switched} approved={publication !== undefined} disabled={change.busy} set={setSwitched} />}
       {closes.length > 0 && (
         <>
           <p>Approving closes {count(closes.length, "open question")} about r{publication?.revision}, without an answer:</p>
@@ -89,7 +104,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
       {running.length > 0 && (
         <>
           <p><b>Approving stops work that is running now:</b></p>
-          <ul className="pl-4.5">{running.map((p) => <li key={p.id}><Inert text={p.name} /> on <Inert text={accountName(accounts, p.accountId)} />. {begins && chosen.phaseIds.includes(p.id) ? "It then goes on by itself, with the agent below." : "It waits until you continue it."}</li>)}</ul>
+          <ul className="pl-4.5">{running.map((p) => <li key={p.id}><Inert text={p.name} /> on <Inert text={accountName(accounts, p.accountId)} />. {!on.some(({ id }) => id === p.id) ? "It is left out from now on." : begins && chosen.phaseIds.includes(p.id) ? "It then goes on by itself, with the agent below." : "It waits until you continue it."}</li>)}</ul>
         </>
       )}
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
@@ -97,10 +112,10 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
       <Plan task={task} />
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
-      {begins && <Starting id={`approve ${task.id}`} task={task} accounts={accounts} held={isHeld(task, project)} of={itself} />}
+      {begins && <Starting id={`approve ${task.id}`} task={task} accounts={accounts} held={isHeld(task, project)} all={on} of={itself} />}
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched)} /></p>}
       <Decide about={<span>Design r{revision}</span>} next={<Follows view={view} />}>
-        {write && <Button variant="outline" onClick={write}>Edit the design</Button>}
+        {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the design</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
       </Decide>
       {refused && <p className="note"><b>The design is not approved yet.</b> Choose another agent, or approve it and start later.</p>}

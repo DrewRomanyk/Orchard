@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { AcceptProposal, Account, Agent, DeclineProposal, Id, InitiativeSummary, ListWaits, Project, Proposal, ProposalLine } from "../api/types.ts";
+import type { AcceptProposal, Account, Agent, ChosenOptional, DeclineProposal, Id, InitiativeSummary, ListWaits, Project, Proposal, ProposalLine } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice } from "../components/choice.tsx";
@@ -9,6 +9,7 @@ import { Ways } from "../frame/Bar.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Missing, More, Quote, Title, WaitPage, When } from "../ui/parts.tsx";
+import { chosenOf, isOn, type Switched } from "../ui/optional.ts";
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useHandsOver, useRead } from "../ui/use.ts";
@@ -19,6 +20,7 @@ import { useUsualIn, whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, BRANCHES_CHANGED, chosenAccount, pauseChanged, pauseFor, terms } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
+import { Switches } from "./Optional.tsx";
 import { Level } from "./Priority.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 import { ownPriority } from "./quick.ts";
@@ -85,6 +87,18 @@ type Starter = Id | null | undefined;
 interface Wanted { line: ProposalLine; accountId: Id | undefined; phases: string[]; why: string | undefined; usual: boolean }
 type Begins = Wanted & { accountId: Id };
 
+const chosenIn = ({ optional = [], workflow }: ProposalLine, switched: Switched) => chosenOf(optional, switched, false, workflow.phases);
+
+/** A line as the tap would make it: only with the phases that are on. Without a Lead that named some, all of those start. */
+function withOnly(line: ProposalLine, switched: Switched): ProposalLine {
+  if (!line.approves || !line.optional) return line;
+  const { starts, ...rest } = line;
+  const chosen = chosenIn(line, switched);
+  const phases = line.workflow.phases.filter((phase) => isOn(chosen, phase));
+  const may = phases.flatMap(({ name }) => (starts?.accountId === undefined || starts.phases.includes(name) ? [name] : []));
+  return { ...rest, workflow: { ...line.workflow, phases }, ...(starts && may.length > 0 && { starts: { ...starts, phases: may } }) };
+}
+
 function List({ list, project, initiatives }: { list: Proposal; project: Project; initiatives: InitiativeSummary[] | undefined }) {
   const accounts = useAccounts().value;
   const open = list.state === "open";
@@ -94,10 +108,13 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
   const [full, setFull] = useState<Record<string, boolean>>({});
   const [late, setLate] = useState<number>();
   const later = late === list.number;
+  const [switched, setSwitched] = useState<Record<string, Switched>>({});
+  const switchedAt = (key: string) => switched[at(key)] ?? {};
+  const lines = open ? list.tasks.map((line) => withOnly(line, switchedAt(line.key))) : list.tasks;
   const { usual, sure } = useUsualIn(project.id, { own: project.agent, project, projectUnread: false, accounts }, whyNotItself);
   // What the owner chose, or else the Lead's suggestion, or else the same agent as on a task's page.
   const starter = (line: ProposalLine): Starter => (!line.starts ? null : Object.hasOwn(chosen, at(line.key)) ? chosen[at(line.key)] : line.starts.accountId ?? usual?.accountId);
-  const wants = list.tasks.flatMap((line): Wanted[] => {
+  const wants = lines.flatMap((line): Wanted[] => {
     const accountId = starter(line);
     if (!open || !line.starts || accountId === null) return [];
     const account = accounts?.find((a) => a.id === accountId);
@@ -123,15 +140,16 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
         <p className="text-sm text-muted-foreground"><When at={list.at} /></p>
       </Said>
       <ol className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
-        {list.tasks.map((line) => (
+        {lines.map((line, i) => (
           <Task key={line.key} line={line} list={list} project={project} initiative={initiatives?.find((one) => one.id === line.initiativeId)}>
             <Design line={line} cut={cut(line)} open={open} showAll={() => setFull({ ...full, [at(line.key)]: true })} />
+            {open && line.approves && line.optional && <Switches id={at(line.key)} of={line.optional} steps={list.tasks[i]!.workflow.phases} switched={switchedAt(line.key)} approved={false} disabled={change.busy} set={(next) => setSwitched({ ...switched, [at(line.key)]: next })} />}
             {list.state === "accepted" && line.starts?.accountId !== undefined && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
             {open && <Starting line={line} group={at(line.key)} accounts={accounts} starter={starter(line)} sure={sure} later={later} why={wants.find((one) => one.line === line)?.why} disabled={change.busy} choose={(next) => setChosen({ ...chosen, [at(line.key)]: next })} />}
           </Task>
         ))}
       </ol>
-      {open && <Decide list={list} project={project} accounts={accounts} usual={usual} known={known} wants={wants} begins={begins} later={later} setLater={(yes) => setLate(yes ? list.number : undefined)} unread={list.tasks.find(cut)} change={change} />}
+      {open && <Decide list={list} chosen={(line) => chosenIn(line, switchedAt(line.key))} project={project} accounts={accounts} usual={usual} known={known} wants={wants} begins={begins} later={later} setLater={(yes) => setLate(yes ? list.number : undefined)} unread={lines.find(cut)} change={change} />}
     </>
   );
 }
@@ -164,7 +182,7 @@ function Task({ line, list, project, initiative, children }: { line: ProposalLin
             ["Workflow", <><Inert text={workflow.name} />. Pack: <Inert text={workflow.pack} /></>],
             ["Phases", (
               <ul className="grid list-none gap-0.5">
-                {workflow.phases.map((phase) => <li key={phase.name}><Inert text={phase.name} />{phase.readOnly ? " reads only, changes no files" : " may change files"}</li>)}
+                {workflow.phases.map((phase) => <li key={phase.name}><Inert text={phase.name} />{phase.readOnly ? " reads only, changes no files" : " may change files"}{phase.optional && (!line.approves ? ". Off until you switch it on" : list.state === "accepted" && !isOn(line.optional ?? [], phase) && ". Left out")}</li>)}
               </ul>
             )],
             ...(initiativeId === undefined ? [] : [["Goes into", <a className="text-primary" href={href(["initiatives", initiativeId])}>{initiative ? <Inert text={initiative.name} /> : "An initiative"}</a>] as [string, ReactNode]]),
@@ -277,15 +295,18 @@ const WAYS = { now: "Accept and start when ready", later: "Accept, start later" 
 function inTheList(was: Proposal["tasks"], now: Proposal["tasks"]): string {
   const parts = now.flatMap((line, i) => {
     const before = was[i];
-    const what = [!same(before?.workflow, line.workflow) && "the workflow", !same(before?.waits, line.waits) && "the waits", !same(before?.flag, line.flag) && "the flag", before?.initiativeId !== line.initiativeId && "the initiative"].filter((one) => one !== false);
+    const what = [!same(before?.workflow, line.workflow) && "the workflow", !same(before?.optional, line.optional) && "what can be left out", !same(before?.waits, line.waits) && "the waits", !same(before?.flag, line.flag) && "the flag", before?.initiativeId !== line.initiativeId && "the initiative"].filter((one) => one !== false);
     return what.length ? [`${both(what)} of “${line.title}”`] : [];
   });
   return both(parts) || "something about a task of this list";
 }
 
+/** Whether the tap has to say what of this line is on. */
+const leaves = ({ approves, optional }: ProposalLine) => approves && optional !== undefined;
+
 /** What one tap does, and the tap. What it rests on besides is one tap away, and is named if it changes. */
-function Decide({ list, project, accounts, usual, known, wants, begins, later, setLater, unread, change }: {
-  list: Proposal; project: Project; accounts: Account[] | undefined; usual: Agent | undefined; known: boolean; wants: Wanted[]; begins: Begins[]; later: boolean; setLater: (yes: boolean) => void; unread: ProposalLine | undefined; change: ReturnType<typeof useChange>;
+function Decide({ list, chosen, project, accounts, usual, known, wants, begins, later, setLater, unread, change }: {
+  list: Proposal; chosen: (line: ProposalLine) => ChosenOptional[]; project: Project; accounts: Account[] | undefined; usual: Agent | undefined; known: boolean; wants: Wanted[]; begins: Begins[]; later: boolean; setLater: (yes: boolean) => void; unread: ProposalLine | undefined; change: ReturnType<typeof useChange>;
 }) {
   const { number, tasks, checks, base, flags } = list;
   const box = useRef<HTMLElement>(null);
@@ -330,6 +351,7 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
         }),
         ...(begins.some((one) => one.usual) && { usual: was.agent ? { agent: was.agent } : {} }),
         ...(begins.length > 0 && { ...was.pause, tries }),
+        ...(was.list.tasks.some(leaves) && { optional: was.list.tasks.filter(leaves).map((line) => ({ key: line.key, chosen: chosen(line) })) }),
       }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: choosing.draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : tasks.length === 1 ? "Accept" : `Accept ${every(tasks.length)}`}</Act>
   );
   return (
