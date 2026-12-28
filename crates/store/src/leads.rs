@@ -515,6 +515,30 @@ impl Store {
         });
         Ok(ended.collect())
     }
+
+    /// This run waited before anything of it was made, so its time counts only from now. False if it
+    /// is over, or if a process of it was started.
+    pub async fn begins_now(&self, worker: &Worker) -> Result<bool> {
+        let mut tx = self.write().await?;
+        let begins = sqlx::query(
+            "UPDATE runs SET started_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE space=?1 AND phase=?2 AND generation=?3 AND ending IS NULL
+            AND (SELECT let_go=0 FROM ran_on o WHERE o.space=?1 AND o.phase=?2 AND o.generation=?3)
+            AND EXISTS (SELECT 1 FROM workers w WHERE w.space=?1 AND w.phase=?2
+                AND w.generation=?3 AND w.state='active')",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .execute(&mut *tx)
+        .await?;
+        let begins = begins.rows_affected() == 1;
+        if begins {
+            allow_time(&mut tx, worker).await?;
+        }
+        tx.commit().await?;
+        Ok(begins)
+    }
 }
 
 /// What [`end_overdue`] did.

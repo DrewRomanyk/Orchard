@@ -577,3 +577,68 @@ fn the_name_and_the_branch_change_and_a_mistake_changes_nothing() {
     let (_, said) = orchard.refused(&path, &settings.change("Chimes", "main", &checks));
     assert!(said.contains("already uses this branch"), "{said}");
 }
+
+/// Orchard has chosen an icon, a color and a key already. A task stays what an old name of it says.
+#[test]
+fn a_project_gets_its_own_look_and_an_old_name_still_finds_the_task() {
+    let settings = Settings::new(&json!([]));
+    let (orchard, place) = (&settings.orchard, &settings.place);
+    let path = format!("{}/identity", settings.path);
+    let first = settings.project()["identity"].clone();
+    assert_eq!(first["key"], "BEL");
+    let task = orchard.add_task(settings.path.rsplit('/').next().unwrap(), "Quiet hours");
+    assert_eq!(orchard.task(&task)["shortName"], "BEL-1");
+    let look = |emoji: &str, color: &str, key: &str| json!({ "icon": "rocket", "emoji": emoji, "color": color, "key": key });
+
+    let tree = place.git(&["branch", "next", "main"]);
+    assert_eq!(tree, "");
+    let other = json!({
+        "name": "Chimes", "repo": place.repo(), "git": place.repo().join(".git"), "base": "next",
+        "checks": [],
+    });
+    let other = orchard.tap("/api/projects", &other);
+    assert_eq!(other["identity"]["key"], "CHI");
+    for (new, status, why) in [
+        (look("🚀🚀", "#4338ca", "RGW"), 400, "exactly one emoji"),
+        (look("up", "#4338ca", "RGW"), 400, "exactly one emoji"),
+        (look("🚀", "red", "RGW"), 400, "such as #4338ca"),
+        (look("🚀", "#4338ca", "1GW"), 400, "a letter from A to Z"),
+        (look("🚀", "#4338ca", "RÉ"), 400, "a letter from A to Z"),
+        (
+            look("🚀", "#4338ca", "chi"),
+            422,
+            "“Chimes” has the key CHI",
+        ),
+    ] {
+        let (got, said) = orchard.refused(&path, &json!({ "identity": new, "was": first }));
+        assert_eq!(got, status, "{said}");
+        assert!(said.contains(why), "{said}");
+    }
+    assert_eq!(settings.project()["identity"], first);
+
+    let new = look("👩‍🚀", "#FFEE00", "rgw");
+    let project = orchard.tap(&path, &json!({ "identity": new, "was": first }));
+    let its = look("👩‍🚀", "#ffee00", "RGW");
+    assert_eq!(project["identity"], its);
+    assert_eq!(project["earlierKeys"], json!(["BEL"]));
+    assert_eq!(orchard.task(&task)["shortName"], "RGW-1");
+    for name in ["RGW-1", "rgw-1", "BEL-1"] {
+        let found = orchard.get(&format!("/api/task-names/{name}"));
+        assert_eq!(found["taskId"], json!(task), "{name}");
+    }
+    for name in ["RGW-2", "CHI-1", "RGW", "RGW-01"] {
+        let (status, said) = orchard.try_get(&format!("/api/task-names/{name}")).unwrap();
+        assert_eq!(status, 404, "{name}: {said}");
+    }
+    // The key it had before belongs to it, and what somebody else had read is no longer so.
+    let theirs = json!({ "identity": look("🔔", "#4338ca", "BEL"), "was": other["identity"] });
+    let (_, said) = orchard.refused(
+        &format!("/api/projects/{}/identity", text(&other["id"])),
+        &theirs,
+    );
+    assert!(said.contains("“Bells” had the key BEL before"), "{said}");
+    let late = json!({ "identity": look("🔔", "#4338ca", "BEL"), "was": first });
+    assert_eq!(orchard.refused(&path, &late).0, 409);
+    let settings = settings.restarted();
+    assert_eq!(settings.project()["identity"], its);
+}

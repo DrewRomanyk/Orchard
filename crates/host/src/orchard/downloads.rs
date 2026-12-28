@@ -5,12 +5,25 @@
 //! The owner's command also notes the ID that git gives the lock file. So a check that fails later
 //! can say that the downloads are for another one. Orchard only reads these notes.
 
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+    sync::{PoisonError, RwLock},
+    time::{Duration, SystemTime},
+};
 
-use orchard_runner::{Commit, Project, small_file};
+use orchard_core::room::{Kept, Limit};
+use orchard_runner::{Commit, Project, Size, move_away, small_file};
 use orchard_store::ProjectView;
 
-use super::{Orchard, Reply, attached::quoted, runner};
+use super::{
+    Orchard, Reply,
+    attached::quoted,
+    disk_room::{ago, is_folder},
+    places::Places,
+    runner,
+};
 use crate::types::{Downloads, Preparing, Problem, Refusal};
 
 /// A project with many packages can have a lock file in each.
@@ -18,6 +31,9 @@ const SHOWN: usize = 6;
 
 /// The notes stand in here, inside of a project's prepared downloads, each at the path of its file.
 const NOTES: &str = "orchard";
+
+/// Beside the notes, and left there when Orchard cleared the downloads.
+const CLEARED: &str = "cleared";
 
 /// Of the lock files that changed, a check names so many, and none with a longer path.
 const NAMED: usize = 3;
@@ -27,6 +43,8 @@ struct Tool {
     name: &'static str,
     /// The end of the file name by which one knows it.
     file: &'static str,
+    /// What `prepare` puts into `{P}`. Orchard clears nothing else there.
+    fills: &'static [&'static str],
     /// `{P}` is the folder for this project, `{F}` the file.
     prepare: &'static str,
     /// A check that finds those downloads.
@@ -39,6 +57,7 @@ const TOOLS: [Tool; 9] = [
     Tool {
         name: "pnpm",
         file: "pnpm-lock.yaml",
+        fills: &["pnpm", "pnpm-store"],
         prepare: "XDG_CACHE_HOME={P} pnpm fetch --store-dir {P}/pnpm-store",
         check: "XDG_RUNTIME_DIR=\"$TMPDIR\" pnpm install --offline --frozen-lockfile \
                 --store-dir \"$XDG_CACHE_HOME/pnpm-store\" && pnpm test",
@@ -46,48 +65,56 @@ const TOOLS: [Tool; 9] = [
     Tool {
         name: "npm",
         file: "package-lock.json",
+        fills: &[],
         prepare: "npm ci",
         check: "npm ci && npm test",
     },
     Tool {
         name: "Bun",
         file: "bun.lock",
+        fills: &["bun"],
         prepare: "BUN_INSTALL_CACHE_DIR={P}/bun bun install --frozen-lockfile",
         check: "bun install --frozen-lockfile && bun test",
     },
     Tool {
         name: "Bun",
         file: "bun.lockb",
+        fills: &["bun"],
         prepare: "BUN_INSTALL_CACHE_DIR={P}/bun bun install --frozen-lockfile",
         check: "bun install --frozen-lockfile && bun test",
     },
     Tool {
         name: "Cargo",
         file: "Cargo.lock",
+        fills: &[],
         prepare: "cargo fetch --locked",
         check: "cargo test --locked",
     },
     Tool {
         name: "uv",
         file: "uv.lock",
+        fills: &["uv"],
         prepare: "UV_CACHE_DIR={P}/uv uv sync --locked",
         check: "uv run --offline --locked pytest",
     },
     Tool {
         name: "Go",
         file: "go.sum",
+        fills: &["go/mod"],
         prepare: "GOMODCACHE={P}/go/mod go mod download",
         check: "go test ./...",
     },
     Tool {
         name: ".NET",
         file: ".sln",
+        fills: &["nuget"],
         prepare: "NUGET_PACKAGES={P}/nuget dotnet restore {F}",
         check: DOTNET,
     },
     Tool {
         name: ".NET",
         file: ".slnx",
+        fills: &["nuget"],
         prepare: "NUGET_PACKAGES={P}/nuget dotnet restore {F}",
         check: DOTNET,
     },
@@ -136,6 +163,13 @@ pub(super) fn changed_since(
     if !notes.is_dir() {
         return Ok(None);
     }
+    if notes.join(CLEARED).is_file() && !has_notes(prepared) {
+        return Ok(Some(
+            "Orchard cleared the downloads of this project, because no check had used them for \
+             long. That can be why. The command is in the project's settings."
+                .into(),
+        ));
+    }
     let known = |name: &str| Tool::of(name).is_some_and(Tool::is_lock);
     let files = copy.files_named(commit, known)?.into_iter();
     let changed = files.filter(|file| {
@@ -145,6 +179,167 @@ pub(super) fn changed_since(
         note.len() == file.id.len() && Commit::parse(note).is_ok() && note != file.id
     });
     Ok(say_changed(changed.map(|file| file.path).collect()))
+}
+
+/// Whether the owner prepared these with a command of Orchard's, so that the settings say how to do
+/// it again. How anything else came here nobody knows.
+fn has_notes(prepared: &Path) -> bool {
+    let notes = prepared.join(NOTES);
+    let entries = fs::read_dir(notes).into_iter().flatten().flatten();
+    entries
+        .map(|entry| entry.file_name())
+        .any(|name| name != CLEARED)
+}
+
+/// Whether nothing is in there but what the noted commands put there. The owner can also have put
+/// something beside it by hand, and nobody can bring that back.
+fn can_come_back(prepared: &Path) -> bool {
+    let Some(files) = noted(&prepared.join(NOTES)) else {
+        return false;
+    };
+    // Among the notes too there can be something that no command wrote.
+    let tools: Option<Vec<_>> = files.iter().map(|name| Tool::of(name)).collect();
+    let fills = tools.unwrap_or_default().into_iter();
+    let fills: Vec<_> = fills.flat_map(|tool| tool.fills).map(Path::new).collect();
+    !fills.is_empty() && holds_only(prepared, Path::new(""), &fills)
+}
+
+/// The names of the lock files that have a note, in whatever folder. `None` if that cannot be read.
+fn noted(notes: &Path) -> Option<Vec<String>> {
+    let mut files = Vec::new();
+    let mut open = vec![notes.to_owned()];
+    while let Some(folder) = open.pop() {
+        for entry in fs::read_dir(&folder).ok()? {
+            let entry = entry.ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            match entry.file_type().ok()?.is_dir() {
+                true => open.push(entry.path()),
+                false if name == CLEARED && folder == notes => {}
+                false => files.push(name),
+            }
+        }
+    }
+    Some(files)
+}
+
+/// `at` is below `prepared`. Nobody looks into what a tool filled.
+fn holds_only(prepared: &Path, at: &Path, fills: &[&Path]) -> bool {
+    let Ok(entries) = fs::read_dir(prepared.join(at)) else {
+        return false;
+    };
+    entries.into_iter().all(|entry| {
+        let Ok(entry) = entry else { return false };
+        let one = at.join(entry.file_name());
+        let leads_on = fills.iter().any(|fill| fill.starts_with(&one));
+        one == Path::new(NOTES)
+            || fills.contains(&&*one)
+            || leads_on && is_folder(&entry.path()) && holds_only(prepared, &one, fills)
+    })
+}
+
+/// A check is about to use them. Losing this only makes them look older.
+pub(super) fn used(prepared: &Path) {
+    let folder = fs::File::open(prepared);
+    _ = folder.and_then(|folder| folder.set_modified(SystemTime::now()));
+}
+
+/// Removes the downloads that went over their limit. `held` is the one that a check holds while it
+/// copies some. Blocks.
+pub(super) fn clear(places: &Places, held: &RwLock<()>, limit: &Limit, now: SystemTime) {
+    let all = places.prepared("any");
+    let root = all.parent().unwrap_or(&all);
+    if !is_folder(root) {
+        return;
+    }
+    bring_back(root, held);
+    let entries = fs::read_dir(root).into_iter().flatten().flatten();
+    let found = entries.filter(|entry| {
+        let is_half = entry.file_name().to_string_lossy().starts_with('.');
+        !is_half && is_folder(&entry.path())
+    });
+    let found: Vec<_> = found
+        .map(|entry| {
+            let size = Size::of(&entry.path()).ok();
+            let kept = Kept {
+                bytes: size.map_or(0, |size| size.bytes),
+                unused: size.map_or(Duration::ZERO, |size| ago(size.touched, now)),
+                stays: size.is_none() || !can_come_back(&entry.path()),
+            };
+            (entry.path(), size, kept)
+        })
+        .collect();
+    let kept: Vec<_> = found.iter().map(|(.., kept)| *kept).collect();
+    for at in limit.over(&kept) {
+        let (folder, size, _) = &found[at];
+        let alone = held.write().unwrap_or_else(PoisonError::into_inner);
+        // A check or the owner can have used it since.
+        if Size::of(folder).ok() != *size {
+            continue;
+        }
+        super::fault::point("downloads looked at");
+        let old = set_aside(folder);
+        super::fault::point("downloads moved away");
+        if matches!(old, Ok(Some(_))) {
+            let notes = own_place(folder).join(NOTES);
+            _ = fs::create_dir_all(&notes).and_then(|()| fs::write(notes.join(CLEARED), ""));
+        }
+        drop(alone);
+        let gone = old.and_then(|old| old.map_or(Ok(()), |old| orchard_runner::remove(&old)));
+        if let Err(error) = gone {
+            eprintln!("Old downloads of a project are still there: {error}");
+        }
+    }
+}
+
+/// The end of a name that no clean-up takes for something to remove.
+const ASIDE: &str = ".aside";
+
+/// Moves them away to be removed. `None` if they stay, because the owner put something beside them
+/// since the last look. Where they stood nobody can do that any more.
+fn set_aside(folder: &Path) -> orchard_runner::Result<Option<PathBuf>> {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let mut aside = own_place(folder).into_os_string();
+    aside.push(format!(".{}{ASIDE}", now.unwrap_or_default().as_nanos()));
+    let aside = PathBuf::from(aside);
+    fs::rename(folder, &aside)?;
+    super::fault::point("downloads set aside");
+    if can_come_back(&aside) {
+        return move_away(&aside);
+    }
+    put_back(&aside, folder);
+    Ok(None)
+}
+
+fn put_back(aside: &Path, folder: &Path) {
+    if let Err(error) = fs::rename(aside, folder) {
+        eprintln!(
+            "Downloads that stood in {} are in {} now, and the owner can have put something beside \
+             them: {error}",
+            folder.display(),
+            aside.display()
+        );
+    }
+}
+
+/// What a crash left set aside. Its project would miss it, and whoever put something beside it too.
+fn bring_back(root: &Path, held: &RwLock<()>) {
+    let _alone = held.write().unwrap_or_else(PoisonError::into_inner);
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        let aside = entry.path();
+        let own = own_place(&aside);
+        if own != aside && is_folder(&aside) {
+            put_back(&aside, &own);
+        }
+    }
+}
+
+/// Where the downloads of the project belong, also if a crash left these set aside.
+fn own_place(folder: &Path) -> PathBuf {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    let own = name
+        .strip_suffix(ASIDE)
+        .and_then(|name| name.split_once('.'));
+    own.map_or(folder.to_owned(), |(own, _)| folder.with_file_name(own))
 }
 
 fn say_changed(mut files: Vec<String>) -> Option<String> {
@@ -236,6 +431,76 @@ mod tests {
         let files = files.iter().map(|&file| file.into()).collect();
         let prepared = Path::new("/Users/tide/Library/Application Support/Orchard/prepared/j1");
         downloads(files, Path::new("/code/bells"), prepared)
+    }
+
+    #[test]
+    fn only_what_a_noted_command_brings_back_may_go() {
+        let of = |files: &[&str]| {
+            let place = tempfile::tempdir().unwrap();
+            for file in files {
+                let file = place.path().join(file);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, "").unwrap();
+            }
+            can_come_back(place.path())
+        };
+        assert!(of(&["orchard/bun.lock", "bun/a", "bun/deep/b"]));
+        assert!(of(&[
+            "orchard/apps/web/pnpm-lock.yaml",
+            "pnpm-store/a",
+            "pnpm/b"
+        ]));
+        assert!(of(&[
+            "orchard/go.sum",
+            "orchard/uv.lock",
+            "go/mod/a",
+            "uv/b"
+        ]));
+        for stays in [
+            &["bun/a"][..],
+            &["orchard/cleared", "bun/a"],
+            &["orchard/bun.lock", "bun/a", "by-hand"],
+            &["orchard/bun.lock", "bun/a", "nuget/b"],
+            &["orchard/go.sum", "go/mod/a", "go/by-hand"],
+            &["orchard/go.sum", "go/mod/a", "go/mod-by-hand/b"],
+            &["orchard/Cargo.lock", "registry/a"],
+            &["orchard/notes.txt", "bun/a"],
+            &["orchard/bun.lock", "orchard/by-hand.txt", "bun/a"],
+            &["orchard/bun.lock", "orchard/deep/cleared", "bun/a"],
+        ] {
+            assert!(!of(stays), "{stays:?}");
+        }
+    }
+
+    #[test]
+    fn what_a_crash_left_set_aside_still_belongs_to_its_project() {
+        for (name, own) in [
+            ("j1", "j1"),
+            ("j1.123.aside", "j1"),
+            ("my.folder", "my.folder"),
+        ] {
+            let place = own_place(&Path::new("/prepared").join(name));
+            assert_eq!(place, Path::new("/prepared").join(own));
+        }
+    }
+
+    #[test]
+    fn what_a_crash_left_set_aside_comes_back_unless_its_place_is_taken() {
+        let root = tempfile::tempdir().unwrap();
+        let write = |file: &str| {
+            let file = root.path().join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        };
+        write("j1.1.aside/by-hand");
+        write("j2.1.aside/by-hand");
+        write("j2/new");
+        std::os::unix::fs::symlink(root.path().join("j2"), root.path().join("j3.1.aside")).unwrap();
+        bring_back(root.path(), &RwLock::new(()));
+        for there in ["j1/by-hand", "j2.1.aside/by-hand", "j2/new", "j3.1.aside"] {
+            assert!(root.path().join(there).exists(), "{there}");
+        }
+        assert!(!root.path().join("j3").exists());
     }
 
     #[test]

@@ -8,6 +8,7 @@ import { ArrowLeft, ChevronRight, Close, Folder } from "../components/icons.tsx"
 import { Group, Setting } from "../components/setting.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
 import { Create, Field, Title, Unsure } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDemo, useDraft, useRead, useSent, useSettled, useUnsure } from "../ui/use.ts";
@@ -78,8 +79,8 @@ export function ChooseRepository({ pick }: { pick?: (project: Project) => void }
             onChange={(e) => set({ ...draft, repo: e.target.value })} />}
         </Field>
         {!value && !sent && <Folders path={repo} found={found} projects={projects} pick={pick} choose={(path) => { set({ ...draft, repo: path }); focusOn("folders"); }} />}
-        {same?.map((one) => <p key={one.id}>Added already: <Known project={one} pick={pick} className="link text-primary">{pick ? "take" : "open"} <Inert text={one.name} /></Known></p>)}
-        {archived.map((one) => <div key={one.id} className="flex flex-wrap items-center gap-3"><p>You archived this as <Inert text={one.name} />.</p><BringBack project={one} quiet /></div>)}
+        {same?.map((one) => <p key={one.id}>Added already: <Known project={one} pick={pick} className="link text-primary">{pick ? "take" : "open"} <ProjectName of={one} /></Known></p>)}
+        {archived.map((one) => <div key={one.id} className="flex flex-wrap items-center gap-3"><p>You archived this as <ProjectName of={one} />.</p><BringBack project={one} quiet /></div>)}
         </fieldset>
       {value && <Found key={repo} value={value} draft={draft} set={set} add={add} taken={[...same ?? [], ...archived]} unsure={unsure} />}
       {!value && sent && <Create<object, NewProject> {...add} shown={nothing} make={() => undefined} />}
@@ -123,7 +124,7 @@ function Folders({ path, found, projects, pick, choose }: { path: string; found:
             return (
               <li key={one.path}>
                 {known
-                  ? <Known project={known} pick={pick} className={ROW}>{line(icon, one.name, <>Added already as <Inert text={known.name} /></>)}</Known>
+                  ? <Known project={known} pick={pick} className={ROW}>{line(icon, one.name, <>Added already as <ProjectName of={known} /></>)}</Known>
                   : <button type="button" className={ROW} onClick={() => choose(one.isRepository ? one.path : `${one.path}/`)}>{line(icon, one.name, one.isRepository && "Git repository")}</button>}
               </li>
             );

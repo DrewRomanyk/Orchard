@@ -52,14 +52,23 @@ const GETS_OUT: Record<string, string[]> = { webkit: ["preconnect", "WebRTC of a
 async function run(page: Page, code: string, open: boolean, least = 1200, most = least) {
   const stranger = await Stranger.open();
   const site = await serve(code.replaceAll("{S}", stranger.address).replaceAll("{P}", stranger.packets).replaceAll("{H}", "sha256-dpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z/0Me0="), open);
+  const from = performance.now();
+  // Only for the message when nothing gets out where it should: https://github.com/DrewRomanyk/Orchard/issues/687
+  const did: string[] = [];
+  const say = (what: string) => did.push(`${Math.round(performance.now() - from)} ms: ${what}`);
+  page.on("request", (request) => say(`asks for ${request.url()}`));
+  page.on("requestfailed", (request) => say(`did not get ${request.url()}, ${request.failure()?.errorText}`));
+  page.on("websocket", (socket) => { say(`socket to ${socket.url()}`); socket.on("socketerror", (error) => say(`socket failed, ${error}`)); });
+  page.on("console", (message) => say(message.text()));
+  page.on("pageerror", (error) => say(String(error)));
   try {
     await page.goto(site.address, { waitUntil: "commit" });
-    const from = performance.now();
-    const past = () => performance.now() - from;
+    const since = performance.now();
+    const past = () => performance.now() - since;
     while (past() < most && !stranger.seen.length) await page.waitForTimeout(50);
     const took = past();
     await page.waitForTimeout(Math.max(0, least - took));
-    return { seen: stranger.seen, took };
+    return { seen: stranger.seen, took, did };
   } finally {
     await page.goto("about:blank");
     stranger.close();
@@ -73,7 +82,7 @@ test.describe("nothing gets out", () => {
     test(name, async ({ page, browserName }) => {
       const visible = !NOTHING_TO_SEE[browserName]?.includes(name);
       const control = await run(page, code, true, 1200, visible ? 10_000 : 1200);
-      if (visible) expect(control.seen, "without walls it gets out").not.toEqual([]);
+      if (visible) expect(control.seen, `without walls it gets out. The page did this:\n${control.did.join("\n")}`).not.toEqual([]);
       // On a slow computer also the wall gets longer to fail.
       const { seen } = await run(page, code, false, Math.max(1200, 2 * control.took));
       if (GETS_OUT[browserName]?.includes(name)) expect(seen, "still gets out").not.toEqual([]);

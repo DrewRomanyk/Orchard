@@ -911,6 +911,7 @@ async fn a_page_from_before_the_pause_starts_no_lead() -> Result<()> {
         generation: 1,
         working: true,
         newest: store.talk_before("home", &desk.project, None, 1).await?[0].seq,
+        mark: 0,
     };
     assert_eq!(done(write("And this", shown, 0).await?), None);
     assert_eq!(done(desk.give(&question, 1, 0).await?), None);

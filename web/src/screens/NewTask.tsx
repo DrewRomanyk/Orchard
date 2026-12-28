@@ -5,15 +5,16 @@ import * as paths from "../api/paths.ts";
 import type { Draft, NewTask, Pack, Project, Task, Workflow } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
-import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { arrive, isUnheard, writesElsewhere } from "../ui/focus.ts";
 import { Create, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
 import { phasesInShort } from "../ui/phases.ts";
+import { ProjectName } from "../ui/project.tsx";
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead, useSending, useSent, useUnsure, VoiceContext } from "../ui/use.ts";
 import { ONLY_YOU, tooLong } from "../ui/words.ts";
+import { ProjectChoice } from "./Choices.tsx";
 import { AboutDraft, AsksFirst, ThrowAway, useLeft } from "./Drafts.tsx";
 import { PhasesOfFlow } from "./PhaseCards.tsx";
 import { hintOf, holdsOutcome, withOutcome } from "./taskDraft.ts";
@@ -112,7 +113,7 @@ function Lost({ at, projectId, project }: { at: string; projectId: string; proje
   }, [say, troubles, at]);
   return (
     <p className="note" role="status" tabIndex={-1} ref={box}>
-      The answer got lost, and the draft is gone. Your task was probably created. Look in <a href={href(["projects", projectId])}>{project ? <Inert text={project.name} /> : "the project"}</a>.
+      The answer got lost, and the draft is gone. Your task was probably created. Look in <a href={href(["projects", projectId])}>{project ? <ProjectName of={project} /> : "the project"}</a>.
     </p>
   );
 }
@@ -249,12 +250,7 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
       <fieldset className="whole" disabled={change.busy || unsure}>
       {(here ? projects.length > 1 : begun) && (
         <Field label="Project">
-          {(ids) => (
-            <select {...ids} value={here ? projectId : ""} onChange={(e) => move(e.target.value)}>
-              {!here && <option value="" disabled>Pick a project</option>}
-              {projects.map((p) => <option key={p.id} value={p.id}>{plain(p.name)}</option>)}
-            </select>
-          )}
+          {(ids) => <ProjectChoice {...ids} projects={projects} value={here ? projects.find((one) => one.id === projectId) : undefined} onChange={move} className="border border-input text-foreground touch:min-h-touch" />}
         </Field>
       )}
       <Field label="Title">

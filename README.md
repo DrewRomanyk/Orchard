@@ -67,7 +67,7 @@ Every tool sends what it reads to its provider, and runs with your own sign-in, 
 ### Not built yet
 
 - Windows, and use from a phone. Another computer reaches Orchard only [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop).
-- An installer, and updates by itself. A newer Orchard brings older data up to date when it starts, but an older one refuses newer data.
+- An installer, and updates by itself. A newer Orchard brings older data up to date when it starts, but an older one refuses newer data. [The way back](docs/start-on-linux.md#go-back-to-the-older-orchard) is the same on a Mac and on Linux.
 - Comments and checks from GitHub, and deploys. Sending an accepted result there as a pull request [works](docs/decisions/014-publishing.md). Orchard opened some of its own that way.
 - More than one person. Counting what an account costs that is paid by use
 - Starting a next worker by itself after a usage limit or a crash

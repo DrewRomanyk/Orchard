@@ -58,6 +58,23 @@ export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
   return loaded;
 }
 
+/** The same for as many as there are at the moment. One that is slow does not hold up the others. */
+export function useReads<T>(paths: Read<T>[]): Loaded<T>[] {
+  const host = useHost();
+  const all = paths.join(" ");
+  const kept = useRef<Loaded<T>[]>([]);
+  const snapshot = () => {
+    const now = paths.map((path) => host.peek(path));
+    if (now.length !== kept.current.length || now.some((one, i) => one !== kept.current[i])) kept.current = now;
+    return kept.current;
+  };
+  useEffect(() => {
+    const ends = all.split(" ").filter(Boolean).map((path) => host.watch(path));
+    return () => ends.forEach((end) => end());
+  }, [host, all]);
+  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+}
+
 export interface File {
   /** For a picture or a video. It is gone with what shows it. */
   url?: string;

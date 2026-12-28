@@ -10,6 +10,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     drafts::{End, end},
     events::HostEvent,
+    identities,
     initiatives::takes_no_more,
     left_out::{ends, is_left_out},
     threads::became,
@@ -348,8 +349,6 @@ impl Store {
     }
 }
 
-/// The task with its phases, the first revision of its design by `author`, and a plan without waits.
-/// Gives its ID and those of the phases in order.
 /// What the client sent, by which a repeat is known. The pack may have changed since, so nothing else of it
 /// counts.
 fn what(new: &NewTask<'_>, began: Option<Began<'_>>) -> String {
@@ -372,6 +371,8 @@ fn what(new: &NewTask<'_>, began: Option<Began<'_>>) -> String {
     }
 }
 
+/// The task with its phases, the first revision of its design by `author`, and a plan without waits.
+/// Gives its ID and those of the phases in order.
 pub(crate) async fn insert(
     tx: &mut SqliteConnection,
     space: &str,
@@ -379,9 +380,10 @@ pub(crate) async fn insert(
     new: NewTask<'_>,
 ) -> Result<(String, Vec<String>)> {
     let id = new_id(tx, "t").await?;
+    let number = identities::next_number(tx, space, new.project).await?;
     sqlx::query(
-        "INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot)
-        VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot,number)
+        VALUES (?,?,?,?,?,?,?,?)",
     )
     .bind(space)
     .bind(&id)
@@ -390,6 +392,7 @@ pub(crate) async fn insert(
     .bind(new.outcome)
     .bind(new.workflow)
     .bind(new.snapshot)
+    .bind(number)
     .execute(&mut *tx)
     .await?;
     sqlx::query("INSERT INTO plans(space,task) VALUES (?,?)")

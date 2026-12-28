@@ -19,6 +19,7 @@
       {
         "id": "p-1",
         "name": "Build",
+        "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
         "status": "working",
         "unseen": {
           "since": "2026-12-21T22:20:00Z",
@@ -66,6 +67,7 @@
       "level": "high"
     },
     "projectId": "pr-1",
+    "shortName": "RGW-14",
     "stage": "open",
     "title": "Quiet hours",
     "updatedAt": "2026-12-21T22:20:00Z",
@@ -103,6 +105,7 @@
       {
         "id": "p-1",
         "name": "Build",
+        "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
         "status": "working",
         "unseen": {
           "since": "2026-12-21T22:20:00Z",
@@ -150,6 +153,7 @@
       "level": "high"
     },
     "projectId": "pr-1",
+    "shortName": "RGW-14",
     "stage": "open",
     "title": "Quiet hours",
     "updatedAt": "2026-12-21T22:20:00Z",
@@ -187,6 +191,7 @@
       {
         "id": "p-1",
         "name": "Build",
+        "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
         "status": "working",
         "unseen": {
           "since": "2026-12-21T22:20:00Z",
@@ -234,6 +239,7 @@
       "level": "high"
     },
     "projectId": "pr-1",
+    "shortName": "RGW-14",
     "stage": "on_its_way",
     "title": "Quiet hours",
     "updatedAt": "2026-12-21T22:20:00Z",
@@ -271,6 +277,7 @@
       {
         "id": "p-1",
         "name": "Build",
+        "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
         "status": "working",
         "unseen": {
           "since": "2026-12-21T22:20:00Z",
@@ -318,6 +325,7 @@
       "level": "high"
     },
     "projectId": "pr-1",
+    "shortName": "RGW-14",
     "stage": "done",
     "title": "Quiet hours",
     "updatedAt": "2026-12-21T22:20:00Z",
@@ -355,6 +363,7 @@
       {
         "id": "p-1",
         "name": "Build",
+        "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
         "status": "working",
         "unseen": {
           "since": "2026-12-21T22:20:00Z",
@@ -402,6 +411,7 @@
       "level": "high"
     },
     "projectId": "pr-1",
+    "shortName": "RGW-14",
     "stage": "dropped",
     "title": "Quiet hours",
     "updatedAt": "2026-12-21T22:20:00Z",

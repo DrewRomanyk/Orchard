@@ -1,0 +1,23 @@
+[
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "n": 3,
+    "what": "refreshed"
+  },
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "ended": 2,
+    "n": 3,
+    "now": {
+      "accountId": "codex",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      }
+    },
+    "was": {
+      "accountId": "codex"
+    },
+    "what": "changed"
+  }
+]

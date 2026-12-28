@@ -33,18 +33,41 @@ export const takesDefault = ({ next, keeps, startedAt, endedAt }: Knows): boolea
 export const modelOf = ({ models, asks }: Knows): string | undefined =>
   models?.findLast(({ answered }) => answered)?.name ?? models?.[0]?.name ?? (asks?.model || undefined);
 
-/** What a short name such as "opus" stands for, if the tool's list says so. */
-export const inFull = (name: string, list: OfferedModel[] | undefined): string =>
-  modelName(list?.find((one) => one.name === name)?.standsFor ?? name);
+/** A name such as "opus", which means another model once there is a newer one. */
+export const isShort = (name: string): boolean => /^[a-z]+(\[1m\])?$/.test(name);
 
-/** What a tool takes if nobody asks for a model, if its list says so. */
-export const defaultOf = (list: OfferedModel[] | undefined): string | undefined => {
-  const usual = list?.find((one) => one.isDefault);
-  return usual && modelName(usual.standsFor ?? usual.name);
+/** The one of a tool's list that this name means. The short name counts first, because it is the one of the list. */
+export const listed = (name: string | undefined, list: OfferedModel[] | undefined): OfferedModel | undefined =>
+  (name === undefined ? undefined : list?.find((one) => one.name === name) ?? list?.find((one) => one.standsFor === name));
+
+const plainly = ({ name, title, standsFor }: OfferedModel): string => {
+  const full = standsFor ?? name, says = modelName(full);
+  return says === full ? title ?? full : says;
 };
 
+/** The real name of a model of a list, such as "Opus 5.6" where the tool lists "opus". Two that are called the same have the tool's own name too. */
+export const realName = (one: OfferedModel, among: OfferedModel[]): string =>
+  (among.some((other) => other !== one && plainly(other) === plainly(one)) ? `${plainly(one)} (${one.name})` : plainly(one));
+
+/** What to ask for, so that this very model starts: a short name can stand for a newer one by then. */
+export const exactName = ({ name, standsFor }: OfferedModel, among: OfferedModel[]): string =>
+  (standsFor === undefined || among.some((other) => other.name !== name && (other.standsFor === standsFor || other.name === standsFor)) ? name : standsFor);
+
+/** What a short name such as "opus" stands for, if the tool's list says so. */
+export function inFull(name: string, list: OfferedModel[] | undefined): string {
+  const one = listed(name, list);
+  return one ? realName(one, list!) : modelName(name);
+}
+
+/** What a tool takes if nobody asks for a model, if its list says so. */
+export const defaultOf = (list: OfferedModel[] | undefined): OfferedModel | undefined => list?.find((one) => one.isDefault);
+
+/** Whether the tool's list does not have it. A list that leaves some out cannot say so, and no list says nothing. */
+export const isGone = (name: string | undefined, offered: Models | undefined): boolean =>
+  name !== undefined && Boolean(offered?.models.length) && offered?.cutBy === undefined && !listed(name, offered?.models);
+
 /** Whether the full name of `model`, or of the default without one, stands only in the tool's list. Asking for that can start the tool. A plugin names no default. */
-export const needsList = ({ kind, plugin }: Account, model: string | undefined): boolean => (model !== undefined ? /^[a-z]+$/.test(model) : kind !== "stand_in" && plugin === undefined);
+export const needsList = ({ kind, plugin }: Account, model: string | undefined): boolean => (model !== undefined ? isShort(model) : kind !== "stand_in" && plugin === undefined);
 
 /** What has to be read before a line can say for good who goes on with these. */
 export const namedBy = (account: Account | undefined, asks: Asks | undefined): Read<Models>[] =>
@@ -53,12 +76,15 @@ export const namedBy = (account: Account | undefined, asks: Asks | undefined): R
 /** The next run of a new agent. A short name such as "opus" can stand for another model than in the last run, so only the choice counts. */
 export const nextAs = (asks: Asks | undefined): Knows => ({ next: true, ...(asks && { asks }) });
 
-/** Whether the agent of `run` goes on if this is chosen. Another account or model gets a new one, another effort does not. */
-export const isSameAgent = (run: Pick<Run, "accountId" | "asks">, accountId: Id | undefined, asks: Asks | undefined): boolean =>
-  run.accountId === accountId && run.asks?.model === asks?.model;
-
 /** The last run of an agent that goes on, and the `model` that it keeps, if the Host knows it. */
 export type LastRun = Run & { model?: string | undefined };
+
+/**
+ * Whether the agent of `run` goes on if this is asked for. Another account or model gets a new one, another effort does not, nor
+ * the full name of the model that it has already. The Host has the same rule.
+ */
+export const isSameAgent = (run: Pick<LastRun, "accountId" | "asks" | "model">, accountId: Id | undefined, asks: Asks | undefined): boolean =>
+  run.accountId === accountId && (run.asks?.model === asks?.model || (asks?.model !== undefined && run.model === asks.model));
 
 /** The same for that agent. A chosen model is asked for again by the same name. Without one it keeps the model that it had, also one that its tool took by itself. */
 export const goesOnAs = (asks: Asks | undefined, { model }: LastRun): Knows =>

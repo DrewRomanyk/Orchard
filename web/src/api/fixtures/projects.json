@@ -2,6 +2,12 @@
   {
     "id": "prj-orchard",
     "name": "Orchard",
+    "identity": {
+      "icon": "leaf",
+      "color": "#0e7490",
+      "key": "ORC"
+    },
+    "earlierKeys": [],
     "repo": "/Users/drew/programming/orchard",
     "git": "/Users/drew/programming/orchard/.git",
     "base": "next",
@@ -53,6 +59,12 @@
   {
     "id": "prj-pack",
     "name": "Engineering pack",
+    "identity": {
+      "icon": "box",
+      "color": "#86198f",
+      "key": "EP"
+    },
+    "earlierKeys": [],
     "repo": "/Users/drew/programming/orchard-pack",
     "git": "/Users/drew/programming/orchard/.git",
     "base": "main",

@@ -21,8 +21,9 @@ export function many(mock: Mock, projects = 30, each = 40, goals = 0): void {
   const samples = Object.entries(kinds).flatMap(([id, n]) => Array<[string, string]>(n).fill([id, like(id)]));
   const [first] = world.projects;
   world.projects = Array.from({ length: projects }, (_, p) => ({ ...structuredClone(first!), id: `p${p}`, name: NAMES[p] ?? `Project ${p + 1}` }));
+  for (const [p, project] of world.projects.entries()) Object.assign(project, mock.names.suggest(project.name, world.projects.slice(0, p)));
   world.tasks = world.projects.flatMap((project, p) => samples.map(([id, text], n): Task => ({
-    ...JSON.parse(text.replaceAll(`"${id}`, `"p${p}-${n}`).replaceAll('"req-', `"p${p}-${n}-req-`)) as Task,
+    ...JSON.parse(text.replaceAll(`"${id}`, `"p${p}-n${n}`).replaceAll('"req-', `"p${p}-n${n}-req-`)) as Task,
     projectId: project.id, title: `${TITLES[(p + n) % TITLES.length]} ${p + 1}.${n + 1}`,
   })));
   world.tasks.forEach((task, n) => {

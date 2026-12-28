@@ -5,6 +5,7 @@ import type { Draft, Project, ThrowAwayDraft } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Button } from "../components/button.tsx";
 import { Act, Quote, When } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useRead, useStatus } from "../ui/use.ts";
@@ -33,7 +34,7 @@ export function Drafts({ projects }: { projects: Project[] | undefined }) {
           return (
             <li key={draft.number} className="grid gap-1 py-2.5">
               <a href={pageOf(draft)} className="py-1 font-semibold text-primary touch:py-3"><Quote text={draft.title} /></a>
-              <p className="text-sm text-muted-foreground">By <Inert text={draft.tool} />{project && <>, for <Inert text={project.name} /></>}{project?.paused && ", which is paused"}. <Goes draft={draft} /></p>
+              <p className="text-sm text-muted-foreground">By <Inert text={draft.tool} />{project && <>, for <ProjectName of={project} /></>}{project?.paused && ", which is paused"}. <Goes draft={draft} /></p>
             </li>
           );
         })}
@@ -77,7 +78,7 @@ export function AboutDraft({ draft, project, others }: { draft: Draft; project: 
       {somewhere.length > 0 && <p>It speaks of <b>{list(somewhere)}</b>, and where is not certain. This is only a hint.</p>}
       {unclear && <p>Some headings of its design cannot be read for certain.</p>}
       {!project ? <p><b>The project that it was for is not here.</b> Pick another one.</p>
-        : project.paused && <p><b><Inert text={project.name} /> is paused.</b> Until it goes on, only your own taps start something there.{pick}</p>}
+        : project.paused && <p><b><ProjectName of={project} /> is paused.</b> Until it goes on, only your own taps start something there.{pick}</p>}
     </div>
   );
 }
