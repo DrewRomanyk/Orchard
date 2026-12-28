@@ -334,11 +334,11 @@ test("only people whom GitHub knows come onto the list of who may start somethin
   const run = (...more) => spawnSync("bash", [join(ROOT, "scripts/github/runner.sh"), ...more], { env, encoding: "utf8" }).status;
   assert.equal(run("let", "owner"), 0);
   assert.equal(read(list), "7 Owner\n");
+  write(`${folder}/refused`, "");
   for (const names of [["owner", "nobody"], ["all"], ["../x"], ["second", ""]]) {
     assert.notEqual(run("let", ...names), 0, names.join());
-    assert.equal(read(list), "7 Owner\n", "The list stays as it was");
+    assert.deepEqual([read(list), existsSync(join(root, folder, "refused"))], ["7 Owner\n", true], "All stays as it was");
   }
-  write(`${folder}/refused`, "");
   assert.equal(run("let", "owner", "second"), 0);
   assert.deepEqual([read(list), existsSync(join(root, folder, "refused"))], ["7 Owner\n8 second\n", false]);
   assert.equal(run("let"), 0);
@@ -429,25 +429,31 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a stranger in a private repository, with a list,", code: 1, http: "404", ...pull, list: LIST, event: asked({ repository: { ...OPEN, private: true }, sender: STRANGER }), more: by(STRANGER) },
     { name: "the owner after one refusal, with a list,", code: 0, http: "000", list: LIST, event: pushed, more: by(OWNER), before: true, counts: true },
     { name: "a full disk, with a list,", code: 1, http: "000", list: LIST, event: pushed, more: { ...by(OWNER), LIGHT_LEAST_FREE: "1000000" } },
+    { name: "a fork where nobody can count it, with a list,", code: 1, http: "000", ...pull, list: LIST, event: asked({}, FORK), more: by(OWNER), isClosed: true, stops: true },
+    { name: "a fork the second time where the runner cannot be stopped, with a list,", code: 1, http: "000", ...pull, list: LIST, event: asked({}, FORK), more: by(OWNER), before: true, counts: true, stops: true, fails: true },
+    { name: "a public repository where the runner cannot be stopped", code: 1, http: "200", stops: true, fails: true },
     { name: "a public repository that a list allows, once that list is gone,", code: 1, http: "200", event: pushed, more: by(OWNER), stops: true },
   );
-  for (const { name, code, http, event = PRIVATE, kind = "push", repository = "DrewRomanyk/Orchard", stops = false, more, df, list, before, counts = false } of cases) {
+  for (const { name, code, http, event = PRIVATE, kind = "push", repository = "DrewRomanyk/Orchard", stops = false, more, df, list, before, counts = false, isClosed, fails } of cases) {
     test(`before a job: ${name} is ${code === 0 ? "allowed" : "refused, and no step runs, also none with always()"}`, () => inside(async ({ root, write, read, env }) => {
       write("event.json", typeof event === "string" ? event : JSON.stringify(event));
-      write("bin/curl", `#!/bin/sh\nprintf ${http}\n`);
-      write("bin/systemctl", `#!/bin/sh\necho "$*" >> "${root}/systemctl"\n`);
+      // Without an answer it fails as well.
+      write("bin/curl", `#!/bin/sh\nprintf ${http}\n${http === "000" ? "exit 7\n" : ""}`);
+      // It can fail too, and that saves no job.
+      write("bin/systemctl", `#!/bin/sh\necho "$*" >> "${root}/systemctl"\nexit ${fails ? 1 : 0}\n`);
       const home = "home/.local/share/orchard-checks";
       // One that nobody can read is a link that leads nowhere.
       if (list === null) { write(`${home}/runner/x`, ""); symlinkSync("nowhere", join(root, home, "may-start")); } else if (list !== undefined) write(`${home}/may-start`, list);
       if (before) write(`${home}/refused`, "");
+      if (isClosed) chmodSync(join(root, home), 0o555);
       if (df !== undefined) write("bin/df", `#!/bin/sh\necho "${df}"\n`);
       // This test can run inside of a check that GitHub started, so it stays away from the real ones.
       write("left/orchard-from-github-old/file", "");
       mkdirSync(join(root, "left/orchard-from-github-old/closed/inside"), { recursive: true });
       chmodSync(join(root, "left/orchard-from-github-old/closed"), 0);
       symlinkSync("/bin/bash", join(root, "bin/Runner.Worker"));
-      // The runner goes on with such a step after the hook failed.
-      const { signal, stdout } = spawnSync(join(root, "bin/Runner.Worker"), ["-c", `bash "$1"; echo "ended with $?"; echo ran > "$2"`, "worker", join(ROOT, "scripts/github/before-job.sh"), join(root, "ran")], {
+      // The runner starts the hook like this, and goes on with such a step after it failed.
+      const { signal, stdout } = spawnSync(join(root, "bin/Runner.Worker"), ["-c", `bash --noprofile --norc -e -o pipefail "$1"; echo "ended with $?"; echo ran > "$2"`, "worker", join(ROOT, "scripts/github/before-job.sh"), join(root, "ran")], {
         env: { ...env, LIGHT_MOST_USED: "100000", LIGHT_LEAST_FREE: "0", ...more, ORCHARD_REFUSE_AFTER: "0", ORCHARD_LEFT_IN: join(root, "left"), GITHUB_REPOSITORY: repository, GITHUB_EVENT_NAME: kind, GITHUB_EVENT_PATH: join(root, "event.json") }, encoding: "utf8",
       });
       assert.equal(read("ran"), code === 0 ? "ran\n" : "", stdout);
@@ -455,6 +461,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
       assert.match(stdout, code === 0 ? /^Allowed: .*\nended with 0\n$/ : /^Refused: /);
       assert.equal(existsSync(join(root, "left/orchard-from-github-old")), code !== 0);
       if (code !== 0) chmodSync(join(root, "left/orchard-from-github-old/closed"), 0o700);
+      if (isClosed) chmodSync(join(root, home), 0o755);
       assert.equal(existsSync(join(root, home, "refused")), counts, "Whether the next refusal stops the runner");
       assert.equal(read("systemctl"), stops ? "--user disable --now --no-block orchard-checks.service\n" : "");
     }));

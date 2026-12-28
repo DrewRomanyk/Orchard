@@ -54,8 +54,7 @@ if [ "${1:-}" = whole ]; then
 fi
 if [ "${1:-}" = let ]; then
   shift
-  rm -f "$home/refused"
-  [ $# -gt 0 ] || { rm -f "$home/may-start"; echo "Nobody is on the list. A public repository stops this runner."; exit 0; }
+  [ $# -gt 0 ] || { rm -f "$home/may-start" "$home/refused"; echo "Nobody is on the list. A public repository stops this runner."; exit 0; }
   mkdir -p "$home"
   people=
   for login; do
@@ -67,6 +66,8 @@ if [ "${1:-}" = let ]; then
   # In one step, so that no job reads half of it.
   printf %s "$people" > "$home/may-start.new"
   mv "$home/may-start.new" "$home/may-start"
+  # A person has looked, so before-job.sh counts from the beginning.
+  rm -f "$home/refused"
   printf 'Only these start something here:\n%s' "$people"
   exit 0
 fi

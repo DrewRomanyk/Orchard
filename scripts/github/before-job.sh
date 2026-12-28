@@ -4,7 +4,20 @@
 #
 # A step with `if: always()` runs also after this failed. So whoever is refused loses the process that would run its
 # steps. A repository that everybody can read also loses the runner: at once, or at the second time where a list says who may start something.
-set -uo pipefail
+#
+# The runner starts this with `bash -e`. Then any command that fails would end it at once, and GitHub would run such a step all the same. So nothing
+# but the last line allows a job, and however else this ends, the job ends too.
+set +e -uo pipefail
+isAllowed=
+end() {
+  [ -z "$isAllowed" ] || return 0
+  local pid=$PPID
+  while [ "${pid:-0}" -gt 1 ]; do
+    if [ "$(cat "/proc/$pid/comm")" = Runner.Worker ]; then kill -KILL "$pid"; break; fi
+    pid=$(sed -n 's/^PPid:\t//p' "/proc/$pid/status")
+  done
+}
+trap end EXIT
 allowed=DrewRomanyk/Orchard
 service=orchard-checks.service
 home=$HOME/.local/share/orchard-checks
@@ -19,11 +32,6 @@ refuse() {
   # So that the line above still reaches GitHub.
   sleep "${ORCHARD_REFUSE_AFTER:-3}"
   [ -z "${2:-}" ] || systemctl --user disable --now --no-block "$service"
-  local pid=$PPID
-  while [ "${pid:-0}" -gt 1 ]; do
-    if [ "$(cat "/proc/$pid/comm")" = Runner.Worker ]; then kill -KILL "$pid"; break; fi
-    pid=$(sed -n 's/^PPid:\t//p' "/proc/$pid/status")
-  done
   exit 1
 }
 
@@ -89,3 +97,5 @@ for left in "${ORCHARD_LEFT_IN:-/tmp}"/orchard-from-github-*; do
 done
 [ ! -d "$home/runner/_diag" ] || find "$home/runner/_diag" -type f -mtime +7 -delete
 echo "Allowed: $is. The disk has $free GB free."
+isAllowed=yes
+exit 0
