@@ -60,6 +60,7 @@ impl Orchard {
             // Before its tool, and before the store counts a start. It is tried again once there is room.
             true => Some(self.disk_for_start(project).await?),
         };
+        let mut took_too_long = false;
         let (lead, ready, held, _turn) = loop {
             let Some(asked) = self.project_view(project).await?.lead else {
                 return Ok(());
@@ -93,8 +94,15 @@ impl Orchard {
             }
             // Only one that may start by itself was asked about the rest.
             let starts = asked.starts_itself && !held && ready == Ok(true);
-            if !starts || self.still_leaves_the_rest(&account, looked) {
+            if !starts {
                 break (lead, ready, held, turn);
+            }
+            match self.still_leaves_the_rest(&account, looked) {
+                Ok(true) => break (lead, ready, held, turn),
+                Ok(false) => {}
+                // What its tool said before is known by now, so once more is quicker. If not, the owner gets it.
+                Err(_) if !took_too_long => took_too_long = true,
+                Err(_) => break (lead, Err(Skip::KeepsRest), held, turn),
             }
         };
         let ready = match ready {

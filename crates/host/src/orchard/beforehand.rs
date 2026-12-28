@@ -185,7 +185,7 @@ impl Orchard {
         // A merge can have come since it was looked at.
         self.has_its_merges(&ready.view, ready.position, &ready.base, None)
             .await?;
-        if !self.still_leaves_the_rest(&ready.account, looked) {
+        if !self.still_leaves_the_rest(&ready.account, looked)? {
             return Ok(());
         }
         let order = Order {
@@ -248,7 +248,7 @@ impl Orchard {
             true => (self.store.to_start(SPACE).await?.iter())
                 .any(|now| (&now.phase, now.approval) == (&one.phase, one.approval)),
             // After git, which can take long.
-            false => self.still_leaves_the_rest(&account, looked),
+            false => self.still_leaves_the_rest(&account, looked)?,
         };
         if !goes_on {
             return Ok(());
@@ -316,7 +316,7 @@ impl Orchard {
         self.can_ask(&account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
         let account = self.account(&one.account).await?;
-        if self.is_closing() || !self.still_leaves_the_rest(&account, looked) {
+        if self.is_closing() || !self.still_leaves_the_rest(&account, looked)? {
             return Ok(());
         }
         let view = self.task_view(&one.task).await?;

@@ -894,14 +894,25 @@ impl Tools {
     }
 
     /// Whether what [`Self::rest`] read for a start still lets it through, for whatever the owner keeps by
-    /// now. The other questions before a start take time, and so can the owner. `since` is when that start
-    /// began to look, because a page can have read it long before. Asks nobody.
-    pub fn rest_still_there(&self, id: &str, keeps: u8, since: Instant) -> bool {
-        let is_new = |tool: &Tool| match &tool.how {
-            How::Script { .. } => true,
-            _ => (lock(&tool.left).last.as_ref()).is_some_and(|read| read.began >= since),
+    /// now. `since` is when that start began to look, because a page can have read it long before. `None` if
+    /// the other questions before the start took so long that the reading is older than a minute. Asks nobody.
+    pub fn rest_still_there(&self, id: &str, keeps: u8, since: Instant) -> Option<bool> {
+        let Some(tool) = self.find(id) else {
+            return Some(false);
         };
-        self.find(id).is_some_and(is_new) && self.rest_known(id, keeps) == Some(Ok(RestNow::Enough))
+        if !matches!(tool.how, How::Script { .. }) {
+            let left = lock(&tool.left);
+            let Some(read) = left.last.as_ref().filter(|read| read.began >= since) else {
+                return Some(false);
+            };
+            if read.counts.passed() {
+                return None;
+            }
+        }
+        if fault::fails("the reading is new") {
+            return None;
+        }
+        Some(self.rest_known(id, keeps) == Some(Ok(RestNow::Enough)))
     }
 
     /// The same from a reading of the last minutes, for the account that is signed in now. `None` if there is
@@ -1973,21 +1984,20 @@ mod tests {
         *lock(&tool.left) = Some(Ok(weekly(20)));
         let start = Instant::now();
         assert_eq!(tools.rest("codex", AT, 20), Ok(RestNow::Enough));
-        assert!(tools.rest_still_there("codex", 20, start));
-        assert!(
-            !tools.rest_still_there("codex", 21, start),
-            "the owner keeps more by now"
-        );
+        let still = |keeps, since| tools.rest_still_there("codex", keeps, since);
+        assert_eq!(still(20, start), Some(true));
+        assert_eq!(still(21, start), Some(false), "the owner keeps more by now");
         let later = Instant::now();
-        assert!(
-            !tools.rest_still_there("codex", 20, later),
+        assert_eq!(
+            still(20, later),
+            Some(false),
             "it was read for something else"
         );
         // Somebody else can have signed in since, and no tool says so.
         *lock(&tool.left) = Some(Ok(weekly(19)));
         let below = RestNow::Below(weekly(19).limits.remove(0));
         assert_eq!(tools.rest("codex", AT, 20), Ok(below), "never an old one");
-        assert!(!tools.rest_still_there("codex", 20, start));
+        assert_eq!(still(20, start), Some(false));
         let known = || tools.rest_known("codex", 20);
         let change =
             |how: &dyn Fn(&mut Read)| how(lock(&tools.known[0].left).last.as_mut().unwrap());
@@ -2019,13 +2029,11 @@ mod tests {
         change(&|read| read.counts = over());
         assert_eq!(known(), None, "that can have passed");
 
-        // The other questions before a start can take longer than a minute, but not without an end.
+        // The other questions before a start can take longer than a minute, or the computer slept.
         *lock(&tool.left) = Some(Ok(weekly(90)));
         assert_eq!(tools.rest("codex", AT, 20), Ok(RestNow::Enough));
         change(&|read| read.counts = over());
-        assert!(tools.rest_still_there("codex", 20, start));
-        change(&|read| read.holds_back = over());
-        assert!(!tools.rest_still_there("codex", 20, start));
+        assert_eq!(still(20, start), None);
 
         // One of them started again after the reading, and it can have been the one with the least left.
         let now = seconds();

@@ -196,10 +196,26 @@ impl Orchard {
     }
 
     /// Under the owner's turn, right before the worker is made. False means that the next look asks again,
-    /// also if the owner keeps something only since the look, and nothing was read for this start.
-    pub(super) fn still_leaves_the_rest(&self, account: &AccountView, looked: LookedAt) -> bool {
-        self::keeps(account).percent.is_none_or(|keeps| {
-            looked.is_some_and(|since| self.tools.rest_still_there(&account.id, keeps, since))
+    /// also if the owner keeps something only since the look, and nothing was read for this start. An error
+    /// says that it took too long until here. That can be so each time, so the owner has to hear of it.
+    pub(super) fn still_leaves_the_rest(
+        &self,
+        account: &AccountView,
+        looked: LookedAt,
+    ) -> Reply<bool> {
+        let Some(keeps) = self::keeps(account).percent else {
+            return Ok(true);
+        };
+        let Some(since) = looked else {
+            return Ok(false);
+        };
+        let still = self.tools.rest_still_there(&account.id, keeps, since);
+        still.ok_or_else(|| {
+            let why = format!(
+                "Getting it ready took longer than a minute, so what {} said about its limit is too old.",
+                account.name
+            );
+            Refusal::new(Problem::Blocked, why)
         })
     }
 
@@ -374,7 +390,7 @@ impl Orchard {
         }
         let account = self.usable(&one.account).await?;
         let view = self.still_has_its_merges(&one.phase).await?;
-        let has_rest = !counts || self.still_leaves_the_rest(&account, looked);
+        let has_rest = !counts || self.still_leaves_the_rest(&account, looked)?;
         if self.mark_of(&one.account) != who || !has_rest {
             // Another answer came meanwhile. The next look asks again.
             return Ok(());

@@ -5,6 +5,7 @@
 mod program;
 
 use std::{
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -988,6 +989,64 @@ fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
     hold.go_on();
     until("a Lead runs", || leads() == Some(1));
     assert_eq!(orchard.task(&fourth)["requests"][0]["with"], "lead");
+    orchard.stop();
+}
+
+/// A slow repository, or a computer that slept in between.
+#[test]
+fn if_getting_ready_takes_too_long_it_says_so_and_looks_again() {
+    let place = Place::lasting();
+    let (orchard, old) = Orchard::start_and_fail_at(&place, "the reading is new");
+    let project = settle_in(&place, &orchard);
+    has_left(&place, 50);
+    orchard.tap(KEEPS, &json!({ "percent": 10 }));
+    place.script("implement", ASKS_THE_LEAD);
+    let slow = || std::fs::write(&old, "").unwrap();
+
+    slow();
+    let first = new_task(&orchard, &project, "Alarms");
+    let (path, body) = by_itself(&orchard, &orchard.task(&first), STAND_IN, &["Implement"]);
+    orchard.tap(&path, &body);
+    let why = stuck(&orchard, &first);
+    assert!(why.starts_with("Getting it ready took longer"), "{why}");
+    assert_eq!(ran(&orchard, &first), 0);
+    new_task(&orchard, &project, "Wakes it");
+    until("it runs", || ran(&orchard, &first) == 1);
+    orchard.until_status(&first, "Implement", "asks");
+
+    // For a Lead each time, so the owner gets the question.
+    let lead = json!({ "accountId": STAND_IN, "startsItself": true });
+    orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
+    let asks = |title| {
+        let task = new_task(&orchard, &project, title);
+        orchard.start_phase(&task, "Implement");
+        orchard.until_status(&task, "Implement", "asks");
+        task
+    };
+    let done = AtomicBool::new(false);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) && Instant::now() < deadline {
+                if !old.exists() {
+                    slow();
+                }
+                thread::yield_now();
+            }
+        });
+        let second = asks("Bells");
+        the_owner_has_it(&orchard, &second);
+        done.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(leads(&place), Some(0));
+
+    // Only once, so it looked again by itself and started.
+    place.script("lead", "call get_brief {}\nhang\n");
+    slow();
+    let third = asks("Chimes");
+    until("a Lead runs", || leads(&place) == Some(1));
+    assert!(!old.exists(), "it was too old once");
+    assert_eq!(orchard.task(&third)["requests"][0]["with"], "lead");
     orchard.stop();
 }
 
