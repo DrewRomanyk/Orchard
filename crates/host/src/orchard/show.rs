@@ -2287,10 +2287,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         if !may_ask(Asks::Task(task, item.kind), &known.paused) {
             item.section = Section::Paused;
             let question = item.kind == InboxKind::Question;
-            waits_in(
-                &task.project,
-                question.then(|| item.questions.unwrap_or(1)),
-            );
+            waits_in(&task.project, question.then(|| item.questions.unwrap_or(1)));
         }
     }
     let weights = Turns::of(known);

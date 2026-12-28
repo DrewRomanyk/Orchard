@@ -13,9 +13,8 @@ use orchard_core::{
     question::{Kind, Refused, State},
 };
 use orchard_store::{
-    Answered, Approve, Asked, Asking, Asks, Choice, GoesOn, LeadStarted, Moved,
-    Progress, Receiver, Refusal, RequestView, Running, Saving, Store, Tapped, Undoes, Wording,
-    Worker,
+    Answered, Approve, Asked, Asking, Asks, Choice, GoesOn, LeadStarted, Moved, Progress, Receiver,
+    Refusal, RequestView, Running, Saving, Store, Tapped, Undoes, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -183,11 +182,13 @@ async fn a_run_asks_all_of_its_questions_at_once_and_only_then() -> Result<()> {
     let questions = team.questions().await?;
     let asks: Vec<_> = questions.iter().map(|q| &*q.worded.wording.ask).collect();
     assert_eq!(asks, ["A?", "B?", "C?"]);
-    assert!(questions.iter().all(|q| q.asked_at == questions[0].asked_at));
+    assert!(
+        questions
+            .iter()
+            .all(|q| q.asked_at == questions[0].asked_at)
+    );
     let places = "SELECT id||place FROM requests ORDER BY place";
-    let places: Vec<String> = sqlx::query_scalar(places)
-        .fetch_all(&team.desk.raw)
-        .await?;
+    let places: Vec<String> = sqlx::query_scalar(places).fetch_all(&team.desk.raw).await?;
     let expected = team.ids.iter().zip(1..).map(|(id, n)| format!("{id}{n}"));
     assert_eq!(places, expected.collect::<Vec<_>>());
 
@@ -228,11 +229,15 @@ async fn nobody_asks_more_than_five_or_about_no_approval() -> Result<()> {
         panic!("not asked")
     };
     assert_eq!(ids.len(), 5);
-    let copy = "INSERT INTO requests(space,id,task,phase,generation,publication,kind,blocking,content,
+    let copy =
+        "INSERT INTO requests(space,id,task,phase,generation,publication,kind,blocking,content,
         with_lead) SELECT space,'other',task,phase,generation+1,2,kind,blocking,content,0
         FROM requests LIMIT 1";
     let refused = sqlx::query(copy).execute(&desk.raw).await.unwrap_err();
-    assert!(refused.to_string().contains("needs an approval"), "{refused}");
+    assert!(
+        refused.to_string().contains("needs an approval"),
+        "{refused}"
+    );
     Ok(())
 }
 
@@ -529,7 +534,8 @@ async fn with_older_requests(
         .foreign_keys(false)
         .pragma("legacy_alter_table", "ON");
     let mut one = options.connect().await?;
-    let columns = "SELECT group_concat(name) FROM pragma_table_info('requests') WHERE name<>'place'";
+    let columns =
+        "SELECT group_concat(name) FROM pragma_table_info('requests') WHERE name<>'place'";
     let columns: String = sqlx::query_scalar(columns).fetch_one(&mut one).await?;
     let (index, call) = (&made["requests_by_task"], &made["calls_question"]);
     sqlx::raw_sql(&format!(
@@ -638,7 +644,11 @@ async fn reopening_earlier_work_closes_all_of_them() -> Result<()> {
     let result = desk.accept(&task, 0).await?;
     let worker = done(desk.start(&task, 1).await?).worker;
     let all = [asking("A?"), asking("B?")];
-    let Asked::New(ids) = desk.store.ask(&worker, SAVING, &all, order().policy).await? else {
+    let Asked::New(ids) = desk
+        .store
+        .ask(&worker, SAVING, &all, order().policy)
+        .await?
+    else {
         panic!("not asked")
     };
     desk.store.confirm_stopped(&worker).await?;

@@ -420,7 +420,9 @@ fn without_a_second_line(question: &mut Value) {
         field.remove("description");
     }
     let design = &mut fields["designRef"]["properties"];
-    design.as_object_mut().map(|fields| fields.remove("revision"));
+    design
+        .as_object_mut()
+        .map(|fields| fields.remove("revision"));
 }
 
 /// For each tool whose words the owner reads. An agent gets these numbers, and the page shows none of them.

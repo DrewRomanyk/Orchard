@@ -197,10 +197,7 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let (ids, before): (Vec<_>, Vec<_>) = before.into_iter().unzip();
-        if !ids.is_empty()
-            && before == contents
-            && ended_with(&mut tx, worker, saving).await?
-        {
+        if !ids.is_empty() && before == contents && ended_with(&mut tx, worker, saving).await? {
             return Ok(Asked::Already(ids));
         }
         let facts = PhaseFacts::read(&mut tx, space, phase).await?;

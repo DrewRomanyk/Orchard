@@ -1131,7 +1131,9 @@ fn the_tap_that_answers_the_last_of_several_questions_lets_the_phase_go_on_once(
         let inbox = orchard.get("/api/inbox");
         let items = inbox["items"].as_array().unwrap().iter();
         let mut its = items.filter(|item| item["taskId"] == *task && item["kind"] == "question");
-        let line = its.next().map(|item| (item["title"].clone(), item["questions"].clone()));
+        let line = its
+            .next()
+            .map(|item| (item["title"].clone(), item["questions"].clone()));
         assert!(its.next().is_none(), "one line for all of them");
         line
     };
@@ -1152,7 +1154,10 @@ fn the_tap_that_answers_the_last_of_several_questions_lets_the_phase_go_on_once(
 
     let (path, some) = answers(&asks, &["Which bell?", "Which clock?"]);
     let left = orchard.tap(&path, &some);
-    assert_eq!((open(&left), &left["phases"][0]["status"]), (1, &json!("asks")));
+    assert_eq!(
+        (open(&left), &left["phases"][0]["status"]),
+        (1, &json!("asks"))
+    );
     assert_eq!(line(&orchard), Some(("Which night?".into(), Value::Null)));
     stays_with(&orchard, &project, &task, 1);
     orchard.stop();
@@ -1169,7 +1174,10 @@ fn the_tap_that_answers_the_last_of_several_questions_lets_the_phase_go_on_once(
     orchard.tap(&path, &last);
     let heard = orchard.log_text(phase(&done, "Implement"));
     for ask in ["Which clock?", "Which bell?", "Which night?"] {
-        assert!(heard.contains(&format!("To “{ask}”: the first.")), "{heard}");
+        assert!(
+            heard.contains(&format!("To “{ask}”: the first.")),
+            "{heard}"
+        );
     }
     stays_with(&orchard, &project, &task, 2);
     orchard.stop();

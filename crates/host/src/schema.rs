@@ -340,7 +340,10 @@ mod tests {
             let mut more = more.clone();
             more.as_object_mut().unwrap().remove(missing);
             let why = refusal(&help, &decision, with(more));
-            assert!(why.contains("moreQuestions[0]") && why.contains(missing), "{why}");
+            assert!(
+                why.contains("moreQuestions[0]") && why.contains(missing),
+                "{why}"
+            );
         }
         let design = &decision["designRef"];
         assert!(refusal(&help, &failure, json!({"designRef": design})).contains("subjectRevision"));
