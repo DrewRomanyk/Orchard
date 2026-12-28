@@ -147,8 +147,8 @@ A whole check runs each test that failed again, in at least five copies at once,
 - After two days without a repair each report lists it as late.
 - The check of `next` stays red. `node scripts/join.mjs chance next` opens the issues of what it says.
 - Only tests of Rust and of the page run again. Another step that fails has no names of tests to try.
-- A test may fail by chance only if `MAY_BE_CHANCE` in [`chance.mjs`](../../scripts/chance.mjs) has its file. Those are 13 files about looks and focus. A test about what a tap decides or starts, or about a stranger's text, goes into another file.
-- `make` under a new name first opens the issues of what failed by chance under the old one.
+- A test may fail by chance only if `MAY_BE_CHANCE` in [`chance.mjs`](../../scripts/chance.mjs) has its file. Those are ten files about looks and focus. A test about what a tap decides or starts, or about a stranger's text, goes into another file.
+- `make` and `merge` first open the issues of what failed by chance in another joint change with the same pull requests.
 - A test of Rust that hangs is stopped after 15 minutes and has failed.
 
 ### The lane

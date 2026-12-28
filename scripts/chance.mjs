@@ -24,8 +24,8 @@ export const LIMITS = { one: 600, all: 1200 };
  * real Host and all of Rust are not here. Who adds a file says in chance.test.mjs too that it holds no such rule, and
  * whoever adds a test with such a rule puts it into another file.
  */
-export const MAY_BE_CHANCE = ["components", "focus", "frame", "large", "model-picker", "new-task", "reads", "search", "settings",
-  "settle", "sidebar", "sign", "unseen"].map(name => `web/tests/browser/${name}.spec.ts`);
+export const MAY_BE_CHANCE = ["components", "focus", "frame", "large", "reads", "search", "settings", "sidebar", "sign", "unseen"]
+  .map(name => `web/tests/browser/${name}.spec.ts`);
 
 /** The name of a test, on whatever screen it ran. Its issue is found by this. */
 export const keyOf = ({ file, name }) => `${file} › ${name}`;
@@ -39,7 +39,6 @@ function partsOf(root, spec) {
   // A set also visits what is added on the way.
   for (const file of parts) {
     if (!existsSync(join(root, file))) continue;
-    if (!TESTS.test(file)) continue;
     for (const [, isType, from] of readFileSync(join(root, file), "utf8").matchAll(/\b(?:import|export)(\s+type\b)?(?:[^"';]*?\bfrom)?\s*\(?\s*["'](\.[^"']+)["']/g)) {
       const part = relative(root, join(root, dirname(file), from));
       if (TESTS.test(part) || !isType) parts.add(part);
@@ -62,7 +61,9 @@ export function touches(root, files, isUnknown, { file }) {
   const near = files.find(one => parts.has(one) || file.startsWith("web/") && /^web\/(src|components)\/.*\.tsx?$/.test(one) && nameOf(one) === nameOf(file)
     // One that is gone is part of nothing any more, and one that is data stands in no import.
     || file.startsWith("journeys/") && one.startsWith("journeys/") && !(one.endsWith(".rs") && existsSync(join(root, one)))
-    || file.startsWith("web/") && TESTS.test(one) && !(one.endsWith(".ts") && existsSync(join(root, one)))
+    // It opens a page of its own, which is built from these.
+    || file === "web/tests/browser/components.spec.ts" && /^web\/(src\/)?components\//.test(one)
+    || file.startsWith("web/") && (TESTS.test(one) || /^web\/(src|public)\//.test(one) && !/\.tsx?$/.test(one)) && !(one.endsWith(".ts") && existsSync(join(root, one)))
     || file.startsWith("web/") && /^(kinds|crates\/host\/src\/panel)\//.test(one) // The page's mock reads them.
     || file.startsWith("web/tests/host/") && /^crates\/host\/(demo|examples)\//.test(one));
   return near && `${near} changed, which belongs to it`;

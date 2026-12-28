@@ -711,11 +711,11 @@ test("a joint change under a new name knows what failed by chance under the old 
   const sha = train();
   passedOn(here, sha, RUNS[here], { again: [ONCE(sha), HELD(sha, { name: "is wrong", is: "real" })] });
   pull(3, "c.txt", "c\n");
-  assert.doesNotMatch(works("make", "other", "3"), /earlier joint change/);
+  assert.doesNotMatch(works("make", "other", "3"), /another joint change/);
   assert.equal(hub().issues.length, 0, "it has none of the same pull requests");
   const { pulls } = hub(), joint = pulls.find(one => one.number === 9);
   change(now => now.pulls = pulls.filter(one => one !== joint && one.number !== 9));
-  assert.match(works("make", "two", "2"), /^Failed by chance in an earlier joint change of these: \S+ › a tap: https:\S+\/100$/m);
+  assert.match(works("make", "two", "2"), /^Failed by chance in another joint change of these: \S+ › a tap: https:\S+\/100$/m);
   works("check", "two");
   assert.deepEqual(knownIn(atOrigin("train/two"), "two").open, [{ key: "web/tests/browser/settings.spec.ts › a tap", number: 100 }]);
   // Also if somebody took the branch away, because its pull request still has the commit.
@@ -725,6 +725,18 @@ test("a joint change under a new name knows what failed by chance under the old 
   change(now => Object.assign(now, { issues: [], isIssuesGone: true }));
   assert.equal(run("make", "four", "1").code, 1);
   assert(!existsSync(join(home, ".cache/orchard/join/four")), "nobody could put it down, so nothing was made");
+});
+
+test("merge takes no test that failed once in each of two joint changes with the same pull request", () => {
+  const sha = train();
+  works("make", "two", "2");
+  const second = atOrigin("train/two");
+  change(now => now.pulls.push({ number: 10, title: "Joint", headRefName: "train/two", headRefOid: second, baseRefName: "next", isDraft: false, state: "OPEN" }));
+  passedOn(here, sha, RUNS[here], { again: [ONCE(sha)] });
+  passedOn(here, second, RUNS[here], { again: [ONCE(second)] });
+  passedOn(other, second);
+  refuses(/a tap failed by chance, and it did before, see #100/, "merge", "10");
+  assert.equal(hub().pulls.find(one => one.number === 10).state, "OPEN");
 });
 
 test("what GitHub's check of next left there gets its issue too", () => {

@@ -28,12 +28,12 @@ const judged = (failures, how = free, earlier = []) => {
  */
 test("only these page tests may ever fail by chance, and everything else is a safety test", () => {
   assert.deepEqual(MAY_BE_CHANCE.map(file => file.replace(/^web\/tests\/browser\/(.+)\.spec\.ts$/, "$1")).sort(),
-    "components focus frame large model-picker new-task reads search settings settle sidebar sign unseen".split(" "));
+    "components focus frame large reads search settings sidebar sign unseen".split(" "));
   for (const file of MAY_BE_CHANCE) assert(existsSync(join(ROOT, file)), `${file} is gone, so scripts/chance.mjs must not name it`);
   const safety = [
     "journeys/closed-room.rs", "journeys/run-in-a-room.rs", "crates/runner/tests/sandbox.rs", "web/tests/panel/closed-frame.spec.ts", "web/tests/browser/artifacts.spec.ts",
     "crates/runner/tests/only_gateway.rs", "journeys/paid-by-use.rs", "journeys/sign-in.rs", "journeys/what-is-told.rs", "web/tests/host/stranger.spec.ts", "web/tests/browser/accepts.spec.ts",
-    "web/tests/browser/proof.spec.ts", "web/tests/browser/decisions.spec.ts", "web/tests/browser/journey.spec.ts", "web/tests/browser/conversation.spec.ts", "web/tests/browser/project.spec.ts", "web/tests/host/proof.spec.ts",
+    "web/tests/browser/proof.spec.ts", "web/tests/browser/decisions.spec.ts", "web/tests/browser/journey.spec.ts", "web/tests/browser/conversation.spec.ts", "web/tests/browser/project.spec.ts", "web/tests/browser/settle.spec.ts", "web/tests/browser/new-task.spec.ts", "web/tests/host/proof.spec.ts",
     "journeys/start-a-thread.rs", "journeys/one-agent-per-phase.rs", "journeys/killed-host.rs", "journeys/go-back.rs", "crates/store/src/lib.rs",
   ];
   for (const file of [...safety, ...readdirSync(join(ROOT, "journeys")).filter(name => name.endsWith(".rs")).map(name => `journeys/${name}`), "web/tests/browser/a-new-one.spec.ts"]) {
@@ -84,7 +84,7 @@ before(() => {
   root = mkdtempSync(join(tmpdir(), "orchard-chance-"));
   for (const [file, text] of Object.entries({
     [LOOK]: 'import { test } from "./orchard.ts";', "web/tests/browser/orchard.ts": 'import {\n  Mock,\n} from "../../mock/server.ts";\nimport type { A } from "../../src/api/types.ts";',
-    "web/mock/server.ts": 'export * from "./story.ts";\nimport { words } from "../src/ui/words.ts";', "web/src/ui/words.ts": 'import "./deep.ts";', "web/src/ui/deep.ts": "", "web/src/api/types.ts": "", "web/mock/story.ts": "", "web/mock/other.ts": "", "web/tests/host/proof.spec.ts": "", "web/src/screens/HandOver.tsx": "", "web/tests/browser/hand-over.spec.ts": "",
+    "web/mock/server.ts": 'export * from "./story.ts";\nimport { words } from "../src/ui/words.ts";', "web/src/ui/words.ts": 'import "./deep.ts";\nimport type { A } from "../api/types.ts";', "web/src/ui/deep.ts": "", "web/src/api/types.ts": "", "web/mock/story.ts": "", "web/mock/other.ts": "", "web/tests/host/proof.spec.ts": "", "web/src/screens/HandOver.tsx": "", "web/tests/browser/hand-over.spec.ts": "",
     "journeys/one.rs": "mod desk;\nmod common { }", "journeys/desk.rs": "", "journeys/two.rs": "",
   })) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -98,7 +98,8 @@ test("a change stands near to a test through its file, its helpers and the page 
   for (const [file, changed] of [
     [LOOK, LOOK], [LOOK, "web/tests/browser/orchard.ts"], [LOOK, "web/mock/server.ts"], [LOOK, "web/mock/story.ts"], [LOOK, "web/mock/proof/a.json"], [LOOK, "web/mock/gone.ts"], [LOOK, "kinds/a/kind.json"],
     [LOOK, "web/src/screens/Settings.tsx"], [LOOK, "web/src/ui/settings.ts"], [LOOK, "web/src/screens/Setting.tsx"], ["web/tests/browser/notices.spec.ts", "web/src/ui/notices.ts"], ["web/tests/browser/ask.spec.ts", "web/src/screens/Asks.tsx"],
-    [LOOK, "web/src/ui/words.ts"], [LOOK, "crates/host/src/panel/policy.txt"], ["web/tests/browser/hand-over.spec.ts", "web/src/screens/HandOver.tsx"], ["web/tests/host/proof.spec.ts", "web/src/screens/Proof.tsx"],
+    [LOOK, "web/src/ui/words.ts"], [LOOK, "web/src/ui/deep.ts"], [LOOK, "web/src/theme.css"], [LOOK, "web/public/sign.svg"],
+    ["web/tests/browser/components.spec.ts", "web/components/main.tsx"], ["web/tests/browser/components.spec.ts", "web/src/components/menu.tsx"], [LOOK, "crates/host/src/panel/policy.txt"], ["web/tests/browser/hand-over.spec.ts", "web/src/screens/HandOver.tsx"], ["web/tests/host/proof.spec.ts", "web/src/screens/Proof.tsx"],
     ["web/tests/host/proof.spec.ts", "crates/host/demo/story.json"],
     ["journeys/one.rs", "journeys/one.rs"], ["journeys/one.rs", "journeys/desk.rs"], ["journeys/one.rs", "journeys/from-41.sql"], ["journeys/one.rs", "journeys/gone.rs"],
     [LOOK, "Cargo.lock"], [LOOK, "scripts/chance.mjs"], [LOOK, "scripts/near.mjs"],
@@ -106,7 +107,7 @@ test("a change stands near to a test through its file, its helpers and the page 
   assert.equal(near(LOOK, "web/mock/server.ts", LOOK), "it is new or changed here");
   assert(near(LOOK), "nobody knows the change");
   for (const [file, changed] of [
-    [LOOK, "web/src/screens/HandOver.tsx"], [LOOK, "web/src/api/types.ts"], [LOOK, "web/src/ui/deep.ts"], [LOOK, "crates/host/src/lib.rs"], [LOOK, "crates/host/demo/story.json"], [LOOK, "web/mock/other.ts"],
+    [LOOK, "web/src/screens/HandOver.tsx"], [LOOK, "web/src/api/types.ts"], [LOOK, "web/src/components/menu.tsx"], [LOOK, "crates/host/src/lib.rs"], [LOOK, "crates/host/demo/story.json"], [LOOK, "web/mock/other.ts"],
     [LOOK, "web/tests/browser/hand-over.spec.ts"], ["journeys/two.rs", "journeys/desk.rs"],
   ]) assert.equal(near(file, "README.md", changed), undefined, `${changed} for ${file}`);
 });

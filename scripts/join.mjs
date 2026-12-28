@@ -144,7 +144,7 @@ async function make(name, ...numbers) {
     console.log(`#${number}  ${short(headRefOid)}  ${title}`);
   }
   for (const other of alongWith(commit, pulls.map(one => one.number), all)) console.log(`They bring this along: ${other}`);
-  keepEarlier(commit, present);
+  keepOthers(commit, present, branch);
 
   mkdirSync(home, { recursive: true });
   git("worktree", "add", "--quiet", "--detach", folder, commit);
@@ -207,18 +207,18 @@ function locked(folder, log, command, lane) {
 const joinedIn = commit => [...git("log", "--first-parent", "--reverse", "--format=%s", `origin/next..${commit}`).matchAll(/^Join #(\d+): (.+)$/gm)];
 
 /**
- * A new name for the same pull requests must not forget what failed by chance under the old one. So those tests get their
- * issues now, and then no check lets them do it again.
+ * Another name for the same pull requests must not forget what failed by chance under this one. So those tests get their
+ * issues, and then neither a check nor a merge lets them do it again. `own` is the branch that this is about.
  */
-function keepEarlier(commit, present) {
+function keepOthers(commit, present, own) {
   const parts = new Set(joinedIn(commit).map(([, number]) => number));
   const pulls = JSON.parse(gh("pr", "list", "--state", "all", "--base", "next", "--limit", "200", "--json", "state,headRefName,headRefOid"));
-  const heads = new Set([...Object.entries(present), ...pulls.filter(one => one.state !== "MERGED").map(one => [one.headRefName, one.headRefOid])].filter(([name]) => name.startsWith("train/")).map(([, head]) => head));
+  const heads = new Set([...Object.entries(present), ...pulls.filter(one => one.state !== "MERGED").map(one => [one.headRefName, one.headRefOid])].filter(([name]) => name.startsWith("train/") && name !== own).map(([, head]) => head));
   if (heads.size === 0) return;
   fetch(...heads);
   const failures = [...heads].filter(head => joinedIn(head).some(([, number]) => parts.has(number)))
     .flatMap(head => Object.values(COMPUTERS).flatMap(one => byChance(failedIn(lastResult(head, one)))));
-  if (failures.length > 0) for (const { key, url } of putDown(gh, readIssues(gh), failures)) console.log(`Failed by chance in an earlier joint change of these: ${key}: ${url}`);
+  if (failures.length > 0) for (const { key, url } of putDown(gh, readIssues(gh), failures)) console.log(`Failed by chance in another joint change of these: ${key}: ${url}`);
 }
 
 /** GitHub takes 65536 letters. If a whole page of tests fails, only the names of the files stay. */
@@ -451,6 +451,7 @@ function merge(number) {
   }
   const since = git("rev-list", "--count", "--no-merges", `${headRefOid}..origin/next`);
   if (since !== "0") console.log(`next got ${since} commits meanwhile, which nobody tested together with this.`);
+  if (byChance(failures).length > 0) keepOthers(headRefOid, branches(), headRefName);
   sayChance(number, byChance(failures));
   gh("pr", "merge", number, "--merge", "--match-head-commit", headRefOid);
   if (look().state !== "MERGED") refuse(`GitHub took the order, but #${number} is not merged yet. Look there.`);

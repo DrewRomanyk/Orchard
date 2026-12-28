@@ -197,7 +197,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 - for a safety test: the closed room, the closed frame, a stranger's text, gateways, rights, signing in, what a tap decides or starts, saved data and going back. [`chance.mjs`](../../scripts/chance.mjs) names the few files that hold none, which are about looks, focus and finding one's way, and its test names them again. So a new file is about safety until somebody says otherwise twice. Every test in Rust and every one against the real Host is;
 - for a test that the change brings, changes or stands near to: through its own file, what it is made of, or a part of the page with its name. A file that the table of `--changed` does not know, and any script, holds every test;
-- if the test failed by chance before: in this joint change, in an earlier one with a pull request of this one, or with an issue that is still open. If nobody can read the issues, none may;
+- if the test failed by chance before: in this joint change, in another one with a pull request of this one, or with an issue that is still open. If nobody can read the issues, none may;
 - if it failed on both screens or on both computers, because that is not once;
 - if more than three tests failed by chance, because then something bigger is wrong;
 - in every check that is not a joint one, such as that of `next`, the nightly one and whatever leads to `main`.
@@ -206,7 +206,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 - **The price:** a real fault that a change brings only now and then can pass once, if it shows only in a page test that the change does not stand near to. Its second failure stops every joint check. By the table of `--changed` instead, each of seven whole checks that day could reach every test, so no failure could ever have been chance.
 - **What the tries cannot see:** a test that fails each time because of another file of tests that ran before it in the same process.
-- **The rules hold for whoever merges with `join.mjs`.** The button at GitHub opens no issue, and whoever takes the label off an issue lifts what it holds. A joint change that changes these scripts is checked by its own version of them, as with every other rule of a check.
+- **The rules hold for whoever merges with `join.mjs`.** The button at GitHub opens no issue, and whoever takes the label off an issue lifts what it holds. So does whoever deletes the branch of a joint change that never had a pull request. A joint change that changes these scripts is checked by its own version of them, as with every other rule of a check.
 - **The tries are weaker than a busy check.** Many tests fail only under load, and the copies are all the load there is. So the report gives the load of both, and says if the tries had it easier.
 - **A repair and a second check are still the way on from a red one.** A second check of the same commit runs what failed, as before, and can pass. It then says what had failed.
 - **A job of GitHub may read the issues and not write them.** That right would also let it close and change every issue. So `join.mjs` writes them, with the sign-in of whoever merges.
