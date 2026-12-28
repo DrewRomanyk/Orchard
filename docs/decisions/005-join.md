@@ -247,7 +247,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 ## GitHub starts the checks
 
-**A push starts its check, and an agent wakes only for the result.** Agents that started checks and waited for them cost a lot of usage (2026-12). The owner agreed to a runner of GitHub on Athena, their computer. [First tasks](../first-tasks/README.md#github-starts-the-checks) says how to use it.
+**A push starts its check, and an agent wakes only for the result.** Agents that started checks and waited for them cost a lot of usage (2026-12). The owner agreed to a runner of GitHub on a computer of theirs. [First tasks](../first-tasks/README.md#github-starts-the-checks) says how to use it.
 
 - **Only what somebody pushed to this private repository runs there,** as the owner's user. So whoever may push can run anything on that computer, as every agent there already can. Today that is only the owner.
 - **It is no sandbox.** What runs there can read what the owner can read, also their sign-ins, like a check that an agent starts there. Hiding those needs a user namespace, and then a check no longer sees the computer as Orchard does: a test of what the owner may start at once failed (2026-12-27). A second user or a virtual machine would be a wall, and needs root.

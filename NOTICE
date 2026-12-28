@@ -1,0 +1,6 @@
+Orchard
+Copyright 2026 Drew Romanyk
+
+The components in web/src/components are changed copies from shadcn/ui,
+Copyright (c) 2023 shadcn, under the MIT License in
+web/src/components/LICENSE-shadcn-ui.
