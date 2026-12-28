@@ -63,6 +63,27 @@ export const rested = (button: Locator): Promise<void> => button.evaluate((el, m
   look();
 }), 4000);
 
+/** Puts a finger down there, on a desktop the mouse, and returns what lifts it again. A tap of Playwright leaves no time between the two. */
+export async function presses(page: Page, { x, y }: { x: number; y: number }): Promise<() => Promise<void>> {
+  if (test.info().project.name !== "phone") {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    return () => page.mouse.up();
+  }
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  return async () => void await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+/** A processor so slow that the page is still busy with the owner's key when news comes. There a timer without a delay comes late. */
+export async function slowly(page: Page): Promise<void> {
+  await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  await page.evaluate(() => {
+    const real = window.setTimeout.bind(window);
+    window.setTimeout = ((then: () => void, ms?: number) => real(then, ms ?? 1000)) as typeof window.setTimeout;
+  });
+}
+
 /**
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
  * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.

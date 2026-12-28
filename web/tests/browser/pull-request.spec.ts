@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { ActsThen, PullRequest } from "../../src/api/types.ts";
-import { audit, dock, doing, expect, more, type Orchard, sidebar, standing, step, tapRow, test } from "./orchard.ts";
+import { audit, dock, doing, expect, more, NOTHING_SENT, type Orchard, presses, sidebar, standing, step, tapRow, test } from "./orchard.ts";
 
 const PATH = "/api/tasks/t-index/pull-request";
 
@@ -717,6 +717,29 @@ test("a rule that begins after the page showed what can happen holds the send ba
   await audit(page);
   await part.getByRole("button", { name: "I read what changed" }).click();
   mock.artifacts.rules = () => ({ rules: [], everywhere: [] });
+  await send.click();
+  await expect(part).toContainText("Opening on tide/timer…");
+});
+
+test("a tap during which the button begins to send something else does not count, also if it says the same", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  accepted(orchard);
+  byItself(mock, "merge");
+  const part = await look(page, orchard);
+  const send = part.getByRole("button", { name: "Open pull request" });
+  await expect(part).toContainText("Merge can then happen by itself");
+  await expect(send).toBeEnabled();
+  await send.scrollIntoViewIfNeeded();
+  const { x, y } = (await send.boundingBox())!;
+  const lift = await presses(page, { x: x + 20, y: y + 20 });
+  // A rule that ended takes nothing from what the owner read, so the button stays on.
+  mock.artifacts.rules = () => ({ rules: [], everywhere: [] });
+  mock.changed(["t-index"], ["prj-orchard"]);
+  await expect(part).not.toContainText("Merge can then happen by itself");
+  await expect(send).toBeEnabled();
+  await lift();
+  await expect(part.getByText(NOTHING_SENT)).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
   await send.click();
   await expect(part).toContainText("Opening on tide/timer…");
 });

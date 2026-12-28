@@ -11,7 +11,7 @@ import { arrive, isUnheard, staysThere } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock, useSettings } from "./settings.ts";
 import { useNothingShown, type Shown } from "./shown.ts";
-import { useMoved } from "./moved.ts";
+import { beganOn, useMoved } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
 import { VoiceContext, useHost, useSent, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
@@ -54,9 +54,8 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   const own = useId();
   const mine = useRef<HTMLButtonElement>(null);
   const button = given ?? mine;
-  const moved = useMoved(button);
-  // The tap that began too soon after the page had moved the button, and whether the owner reads that.
-  const early = useRef(false);
+  const { press, isMeant } = useMoved(button);
+  // Whether the owner reads that a tap was not meant for this.
   const [missed, miss] = useState(false);
   const { facts, changed } = shown;
   const reason = !online ? "Off until Orchard answers again."
@@ -64,6 +63,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
     : !facts ? "Off until everything has loaded."
     : off;
   const disabled = Boolean(reason) || change.busy;
+  const means = () => (disabled ? undefined : JSON.stringify(facts));
   const all = [{ name: children, onAct, look, title }, ...also];
   // The page moves all of them together, so the first one says it for all.
   const draw = ({ name, onAct, look = "plain", title }: (typeof all)[number], i: number) => (
@@ -77,14 +77,17 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       aria-disabled={disabled}
       aria-describedby={[about, reason && id].filter(Boolean).join(" ") || undefined}
       // A key that is still held down was meant for whatever had the focus before.
-      onKeyDown={(event) => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
-      onPointerDown={() => { early.current = moved(); }}
-      // The second tap of a double tap was aimed at whatever was here before, and so was one right after the page moved this. A key was not.
+      onKeyDown={(event) => {
+        if (!event.repeat) press(event.currentTarget, "key", means());
+        else if (event.key === "Enter") event.preventDefault();
+      }}
+      onPointerDown={(event) => press(event.currentTarget, "finger", means())}
+      // The second tap of a double tap was aimed at whatever was here before.
       onClick={(event) => {
         if (disabled || !facts || event.detail > 1) return;
-        const late = event.detail === 0 || !early.current;
-        miss(!late);
-        if (late) onAct(facts);
+        const meant = isMeant(event.currentTarget, event.detail === 0 ? "key" : "finger", means());
+        miss(!meant);
+        if (meant) onAct(facts);
       }}
     >
       {name}
@@ -133,7 +136,7 @@ export function Changed({ shown, then, about, why }: { shown: Shown<object>; the
       <Button variant="outline" disabled={!online} focusableWhenDisabled aria-describedby={online ? undefined : why}
         // The page can come back during a press that began while this was off, and then it counts for what was there at its start.
         onPointerDownCapture={press} onKeyDownCapture={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
-        onClick={() => shown.read(pressed.current ?? shown.round)}>I read what changed</Button>
+        onClick={(event) => { if (event.detail === 0 || beganOn(event.currentTarget)) shown.read(pressed.current ?? shown.round); }}>I read what changed</Button>
     </div>
   );
 }

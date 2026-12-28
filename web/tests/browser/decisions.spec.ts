@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, beside, chosen, dock, doing, expect, more, NOTHING_SENT, picker, reads, rested, sidebar, standing, startLater, takes, tapRow, test } from "./orchard.ts";
+import { audit, beside, chosen, dock, doing, expect, more, NOTHING_SENT, picker, reads, rested, sidebar, standing, startLater, takes, tapRow, test, presses, slowly } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -1924,6 +1924,77 @@ for (const [name, one] of Object.entries(COMES)) {
     await expect(page.getByText(NOTHING_SENT)).toBeHidden();
   });
 }
+
+/** Where "Accept" will be: where the button stands already, or it happens once and is taken back. */
+async function whereItComes(page: Page, o: Orchard, one: (typeof COMES)[string]): Promise<{ x: number; y: number }> {
+  if (one.was !== undefined) {
+    one.before(o);
+    await o.open(one.at);
+    const old = dock(page).getByRole("button", { name: one.was, exact: true });
+    await expect(old).toBeEnabled();
+    await expect(old).not.toHaveAttribute("data-moved");
+    const { x, y, height } = (await old.boundingBox())!;
+    return { x: x + 20, y: y + height / 2 };
+  }
+  let kept: typeof o.mock.world.tasks = [];
+  const place = await comes(page, o, { ...one, before: (o) => { one.before(o); kept = structuredClone(o.mock.world.tasks); } });
+  await expect(accept(page)).not.toHaveAttribute("data-moved");
+  o.mock.world.tasks.forEach((task, i) => Object.assign(task, kept[i]));
+  o.mock.changed(kept.map(({ id }) => id));
+  await expect(dock(page)).toBeEmpty();
+  return place;
+}
+const again = (o: Orchard, one: (typeof COMES)[string]) => { one.change(o); o.mock.changed(); };
+
+for (const [name, one] of Object.entries(COMES)) {
+  test(`a finger that was down before does not accept by going up: ${name}`, async ({ page, orchard }) => {
+    const { x, y } = await whereItComes(page, orchard, one);
+    const lift = await presses(page, { x, y });
+    again(orchard, one);
+    const now = dock(page).getByRole("button", { name: "Accept", exact: true });
+    // However long the finger rests there.
+    await expect(now).toBeVisible();
+    await expect(now).not.toHaveAttribute("data-moved");
+    await lift();
+    // A mouse taps only where it went down as well.
+    if (one.was !== undefined || test.info().project.name === "phone") await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+    await expect(now).toBeEnabled();
+    expect(accepted(orchard)).toEqual([]);
+
+    // Not with the finger again: so soon that would be a double tap.
+    await page.mouse.click(x, y);
+    await expect.poll(() => accepted(orchard).length).toBe(1);
+  });
+}
+
+test("a tap meant for the page does not accept, also if the owner pressed a key as the news came", async ({ page, orchard }) => {
+  const one = COMES["a worker that hands in its result"]!;
+  await whereItComes(page, orchard, one);
+  await slowly(page);
+  await page.keyboard.press("Shift");
+  again(orchard, one);
+  const now = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(now).toBeVisible();
+  const { x, y, height } = (await now.boundingBox())!;
+  await page.mouse.click(x + 20, y + height / 2);
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(accepted(orchard)).toEqual([]);
+});
+
+test("a key that went down on “Accept…” does not accept by going up", async ({ page, orchard }) => {
+  const one = COMES["a check that passes, so that it accepts at once"]!;
+  one.before(orchard);
+  await orchard.open(one.at);
+  await dock(page).getByRole("button", { name: one.was!, exact: true }).focus();
+  await page.keyboard.down("Space");
+  again(orchard, one);
+  await expect(dock(page).getByRole("button", { name: "Accept", exact: true })).toBeFocused();
+  await page.keyboard.up("Space");
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(accepted(orchard)).toEqual([]);
+  await page.keyboard.press("Space");
+  await expect.poll(() => accepted(orchard).length).toBe(1);
+});
 
 // Here nothing went away before it, so the page knows it only by its place in the bar.
 test("a tap meant for the page does not start what comes over it by itself", async ({ page, orchard }) => {

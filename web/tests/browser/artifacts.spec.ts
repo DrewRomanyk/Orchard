@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, doing as besideTask, expect, more, part, test } from "./orchard.ts";
+import { audit, doing as besideTask, expect, more, part, test, NOTHING_SENT, presses, rested } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?artifact=art-pull";
@@ -727,6 +727,31 @@ test("a merge begins with the branch it goes into, in words, and sends the value
   await expect(ask).toBeHidden();
   expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ body: { action: "merge", input: [{ name: "method", value: "merge" }, { name: "base", value: "main" }] } });
 });
+
+for (const [name, no, yes] of [["Merge", { in_queue: true }, { in_queue: false }], ["Make ready for review", { state: "closed" }, { state: "open" }]] as const) {
+  test(`what becomes possible under a finger is not sent by lifting it: ${name}`, async ({ page, orchard }) => {
+    const { artifacts } = orchard.mock;
+    if (name !== "Merge") artifacts.happens("art-pull", "became_draft", { draft: true });
+    await orchard.open(PULL);
+    await openActions(page);
+    await doing(page, name).getByRole("button", { name: `${name}…`, exact: true }).click();
+    const tap = question(page).getByRole("button", { name, exact: true });
+    await expect(tap).toBeEnabled();
+    const { x, y, width, height } = (await tap.boundingBox())!;
+    artifacts.happens("art-pull", "is_off", no);
+    await expect(tap).toBeDisabled();
+    await rested(tap);
+    // It can stand elsewhere while it says why it is off.
+    const lift = await presses(page, { x: x + width / 2, y: y + height / 2 });
+    artifacts.happens("art-pull", "is_on", yes);
+    await expect(tap).toBeEnabled();
+    await rested(tap);
+    await lift();
+    // A mouse taps only where it went down as well.
+    if (test.info().project.name === "phone") await expect(question(page).getByText(NOTHING_SENT)).toBeVisible();
+    expect(orchard.sent().filter(({ path }) => path.endsWith("/act"))).toEqual([]);
+  });
+}
 
 test("what cannot work any more is not offered, and says why to whoever looks for it", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
