@@ -61,7 +61,7 @@ impl Orchard {
             true => Some(self.disk_for_start(project).await?),
         };
         let mut took_too_long = false;
-        let (lead, ready, held, _turn) = loop {
+        let (account, ready, base, _turn) = loop {
             let Some(asked) = self.project_view(project).await?.lead else {
                 return Ok(());
             };
@@ -92,17 +92,23 @@ impl Orchard {
             if ready == Err(Skip::KeepsRest) && account.keeps != before.keeps {
                 continue;
             }
+            // Before the last look at the rest, because git can take long.
+            let base = match ready.is_ok() && !held {
+                true => Some(self.empty_notes(project).await?),
+                false => None,
+            };
+            fault::point("the Lead has its notes");
             // Only one that may start by itself was asked about the rest.
-            let starts = asked.starts_itself && !held && ready == Ok(true);
+            let starts = asked.starts_itself && base.is_some() && ready == Ok(true);
             if !starts {
-                break (lead, ready, held, turn);
+                break (account, ready, base, turn);
             }
             match self.still_leaves_the_rest(&account, looked) {
-                Ok(true) => break (lead, ready, held, turn),
+                Ok(true) => break (account, ready, base, turn),
                 Ok(false) => {}
                 // What its tool said before is known by now, so once more is quicker. If not, the owner gets it.
                 Err(_) if !took_too_long => took_too_long = true,
-                Err(_) => break (lead, Err(Skip::KeepsRest), held, turn),
+                Err(_) => break (account, Err(Skip::TooSlow), base, turn),
             }
         };
         let ready = match ready {
@@ -112,13 +118,11 @@ impl Orchard {
                 return Ok(skipped.await?);
             }
         };
-        if held {
+        let Some(base) = base else {
             fault::point("a pause leaves the Lead nothing");
             self.store.start_no_lead(SPACE, project).await?;
             return Ok(());
-        }
-        let account = self.account(&lead.account).await?;
-        let base = self.empty_notes(project).await?;
+        };
         let (mut policy, reach) = (self.policy(&account), self.reach(&account));
         policy.provider_allowed &= ready && self.why_not_start(&account.id).is_none();
         let who = self.tools.who(&account.id);

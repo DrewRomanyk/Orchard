@@ -974,7 +974,7 @@ fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
     // The end of the run before can wake the Lead too, and then this is what waits here.
     orchard.until_status(&third, "Implement", "asks");
     keeps_while_held();
-    the_owner_has_it(&orchard, &third);
+    the_owner_has_it(&orchard, &third, "Less is left on the Lead's");
     let leads = || leads(&place);
     assert_eq!(leads(), Some(0), "one that started would have handed it on");
 
@@ -1002,14 +1002,33 @@ fn if_getting_ready_takes_too_long_it_says_so_and_looks_again() {
     orchard.tap(KEEPS, &json!({ "percent": 10 }));
     place.script("implement", ASKS_THE_LEAD);
     let slow = || std::fs::write(&old, "").unwrap();
+    // Each time, for as long as this takes.
+    let while_slow = |then: &dyn Fn()| {
+        let done = AtomicBool::new(false);
+        let deadline = Instant::now() + Duration::from_secs(120);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) && Instant::now() < deadline {
+                    if !old.exists() {
+                        slow();
+                    }
+                    thread::yield_now();
+                }
+            });
+            then();
+            done.store(true, Ordering::Relaxed);
+        });
+        let _ = std::fs::remove_file(&old);
+    };
 
-    slow();
     let first = new_task(&orchard, &project, "Alarms");
     let (path, body) = by_itself(&orchard, &orchard.task(&first), STAND_IN, &["Implement"]);
-    orchard.tap(&path, &body);
-    let why = stuck(&orchard, &first);
-    assert!(why.starts_with("Getting it ready took longer"), "{why}");
-    assert_eq!(ran(&orchard, &first), 0);
+    while_slow(&|| {
+        orchard.tap(&path, &body);
+        let why = stuck(&orchard, &first);
+        assert!(why.starts_with("Getting it ready took longer"), "{why}");
+        assert_eq!(ran(&orchard, &first), 0);
+    });
     new_task(&orchard, &project, "Wakes it");
     until("it runs", || ran(&orchard, &first) == 1);
     orchard.until_status(&first, "Implement", "asks");
@@ -1023,20 +1042,9 @@ fn if_getting_ready_takes_too_long_it_says_so_and_looks_again() {
         orchard.until_status(&task, "Implement", "asks");
         task
     };
-    let done = AtomicBool::new(false);
-    let deadline = Instant::now() + Duration::from_secs(120);
-    thread::scope(|scope| {
-        scope.spawn(|| {
-            while !done.load(Ordering::Relaxed) && Instant::now() < deadline {
-                if !old.exists() {
-                    slow();
-                }
-                thread::yield_now();
-            }
-        });
+    while_slow(&|| {
         let second = asks("Bells");
-        the_owner_has_it(&orchard, &second);
-        done.store(true, Ordering::Relaxed);
+        the_owner_has_it(&orchard, &second, "Getting the Lead ready took longer");
     });
     assert_eq!(leads(&place), Some(0));
 
@@ -1050,16 +1058,38 @@ fn if_getting_ready_takes_too_long_it_says_so_and_looks_again() {
     orchard.stop();
 }
 
-/// Because too little is left for the Lead.
-fn the_owner_has_it(orchard: &Orchard, task: &str) {
+/// A question of one task, and why no Lead has it.
+fn the_owner_has_it(orchard: &Orchard, task: &str, why: &str) {
     until("the owner has it", || {
         orchard.task(task)["requests"][0]["with"] == "owner"
     });
     let question = orchard.task(task)["requests"][0].clone();
-    assert!(
-        question.to_string().contains("Less is left on the Lead's"),
-        "{question:#}"
-    );
+    assert!(question.to_string().contains(why), "{question:#}");
+}
+
+/// Somebody can use the account elsewhere while git gets the notes ready.
+#[test]
+fn a_lead_starts_on_what_is_left_after_it_got_ready() {
+    let place = Place::lasting();
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "the Lead has its notes");
+    let project = settle_in(&place, &orchard);
+    has_left(&place, 50);
+    orchard.tap(KEEPS, &json!({ "percent": 10 }));
+    let lead = json!({ "accountId": STAND_IN, "startsItself": true });
+    orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
+    // Whatever woke the Lead before is over by then, and this one has the question.
+    place.script("implement", &format!("wait 3\n{ASKS_THE_LEAD}"));
+    let task = new_task(&orchard, &project, "Alarms");
+    orchard.start_phase(&task, "Implement");
+    hold.on();
+    hold.until_there();
+    let question = orchard.task(&task)["requests"][0].clone();
+    assert_eq!(question["with"], "lead", "{question:#}");
+    has_left(&place, 5);
+    hold.go_on();
+    the_owner_has_it(&orchard, &task, "Less is left on the Lead's");
+    assert_eq!(leads(&place), Some(0));
+    orchard.stop();
 }
 
 /// How many runs a Lead had.

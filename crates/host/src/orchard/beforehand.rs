@@ -316,10 +316,12 @@ impl Orchard {
         self.can_ask(&account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
         let account = self.account(&one.account).await?;
+        let view = self.task_view(&one.task).await?;
+        fault::point("the news has its task");
+        // Last, because all before it can take long.
         if self.is_closing() || !self.still_leaves_the_rest(&account, looked)? {
             return Ok(());
         }
-        let view = self.task_view(&one.task).await?;
         let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         let old = store::Worker {

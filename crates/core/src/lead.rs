@@ -41,6 +41,8 @@ pub enum Skip {
     NotOffered,
     /// Less is left on its account than the owner keeps, see [`crate::limit::Rest`].
     KeepsRest,
+    /// Twice, what its tool said was too old once everything else was ready.
+    TooSlow,
     /// It comes from a review of somebody's own copy. A text in there could speak through it to a
     /// Lead that nothing holds back.
     Strangers,
@@ -73,6 +75,11 @@ impl Skip {
             Self::KeepsRest => {
                 "Less is left on the Lead's account than you keep for yourself, or its tool did not \
                  say how much. So the Lead did not start by itself."
+            }
+            Self::TooSlow => {
+                "Getting the Lead ready took longer than a minute, twice. By then Orchard could not \
+                 be sure any more how much is left on its account. So the Lead did not start by \
+                 itself."
             }
             Self::Strangers => {
                 "It comes from the review of somebody else's copy, so no Lead reads it."
