@@ -1,7 +1,7 @@
 // Merges finished pull requests into next, each by itself:
 //
 //   node scripts/merge.mjs status            how next stands, and each open pull request: what it conflicts with, how its check ended, what makes it strict
-//   node scripts/merge.mjs merge <number>    merges it if its quick check is green on exactly its last commit, a review says that nothing is open,
+//   node scripts/merge.mjs merge <number>    merges it if its quick check is green on exactly its last commit, or on-next.mjs showed that what fails there fails on next too, a review says that nothing is open,
 //                                            and it does not conflict. If next was red for more than an hour, only with --repairs "<how this repairs it>"
 //   node scripts/merge.mjs mac <number>      on a Mac: runs the Mac's part of its last commit and writes that down there. `mac next` does it for next
 //   node scripts/merge.mjs chance <commit>   opens or renews the issue of each test that failed by chance there, `chance next` for next
@@ -21,8 +21,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { keyOf } from "./chance.mjs";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
-import { areasOf, changesOf, saidStrict } from "./strict.mjs";
+import { failedAt, notShown, playedFor } from "./on-next.mjs";
+import { areasOf, changesOf, safetyOf, saidStrict } from "./strict.mjs";
 import { coveredBy, HIDDEN, last, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, whyFailed } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard");
@@ -94,7 +96,7 @@ const sayRed = red => `next is red for ${red.minutes} minutes, since ${short(red
 const FIRST = /^[ *_`]*(Strict r|R)eview at ([0-9a-f]{40}) by ([^:]+): *(.+?)[ *_`.]*$/i;
 /** The reviews among what was said at a pull request, the oldest first. Who may not write to the repository is nobody who can say yes. */
 function reviewsIn({ comments, reviews }) {
-  const said = [...comments, ...reviews].filter(one => ["OWNER", "MEMBER", "COLLABORATOR"].includes(one.authorAssociation));
+  const said = writers([...comments, ...reviews]);
   return said.toSorted((a, b) => Date.parse(a.createdAt ?? a.submittedAt) - Date.parse(b.createdAt ?? b.submittedAt)).flatMap(({ body }) => {
     const [line, ...others] = body.replaceAll("\r", "").trim().split("\n"), [, kind, commit, by, found] = FIRST.exec(line) ?? [];
     return commit ? [{ isStrict: kind.length > 1, commit, by: by.trim(), isGood: found.toLowerCase() === "nothing open", found, body: others.join("\n") }] : [];
@@ -119,6 +121,34 @@ function areasOfPull(pull) {
 }
 const and = some => some.length < 2 ? some.join("") : `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`;
 
+const writers = some => some.filter(one => ["OWNER", "MEMBER", "COLLABORATOR"].includes(one.authorAssociation));
+/** The tests that failed in the quick check, if on-next.mjs showed of each that it fails on next too and none is a safety test. Otherwise it refuses. */
+function wasInNext({ number, headRefOid: head, comments }, check, areas) {
+  const no = why => refuse(`The quick check of #${number} at ${short(head)} is not green: ${check.description}${why ? `\n${why}` : ""}`), failed = check.state === "failure" && failedAt(gh, head);
+  if (!failed) no();
+  if (failed.unnamed.length > 0 || failed.tests.length === 0) no(`More is wrong than the names of tests say: ${failed.unnamed.join(", ")}`);
+  const textAt = (commit, file) => {
+    try {
+      return git("show", `${commit}:${file}`);
+    } catch {
+      return "";
+    }
+  };
+  for (const test of failed.tests) {
+    // Whoever takes its mark away in the same change gets nothing from that.
+    const texts = [head, "origin/next"].map(commit => textAt(commit, test.file)), [guards] = texts.map(text => safetyOf(test.file, text, test.name)).filter(Boolean);
+    if (texts.every(text => text === "")) no(`Nobody can read ${test.file}, where a test failed.`);
+    if (guards) no(`${keyOf(test)} is a safety test for ${and(guards.words)}, which stops every merge, also if it fails on next: ${guards.why}`);
+  }
+  if (areas.length > 0) no(`A change of ${and(areas)} needs a green one, whatever fails on next.`);
+  const played = playedFor(writers(comments), head), open = notShown(failed.tests, played);
+  if (open.length > 0) no(`Nobody showed that this fails on next too:\n${open.map(one => `  ${keyOf(one)}`).join("\n")}\nThis plays it there: node scripts/on-next.mjs ${number}`);
+  if (!isBefore(played.next, "origin/next")) no(`${short(played.next)}, where it was played, is no commit of next.`);
+  const later = git("rev-list", "--first-parent", `${played.next}..origin/next`).split("\n").filter(Boolean), good = [...later, played.next].find(at => lastLinux(statusesOf(at))?.description.startsWith(PASSED_THE_WHOLE));
+  if (good) no(`next passed the whole at ${short(good)}, so what failed on ${short(played.next)} counts no longer. Check again.`);
+  return failed.tests;
+}
+
 function merge(number, flag, how) {
   if (!/^\d+$/.test(number ?? "") || flag !== undefined && !(flag === "--repairs" && how?.trim())) refuse('Name the number of a pull request, and after it at most --repairs "<how this repairs next>".');
   const look = () => JSON.parse(gh("pr", "view", number, "--json", FIELDS)), pull = look(), { state, isDraft, baseRefName, headRefName, headRefOid: head } = pull;
@@ -132,8 +162,8 @@ function merge(number, flag, how) {
 
   const statuses = statusesOf(head), check = lastLinux(statuses);
   if (!check) refuse(`Nobody has checked #${number} at ${short(head)}. This asks for it: gh pr edit ${number} --add-label check`);
-  if (check.state !== "success" || !check.description.startsWith(`Passed ${QUICK}`) && !check.description.startsWith(PASSED_THE_WHOLE)) refuse(`The quick check of #${number} at ${short(head)} is not green: ${check.description}`);
-  const areas = areasOfPull(pull), missing = areas.filter(one => !coveredBy(check).includes(one));
+  const areas = areasOfPull(pull), isGreen = check.state === "success" && (check.description.startsWith(`Passed ${QUICK}`) || check.description.startsWith(PASSED_THE_WHOLE));
+  const ofNext = isGreen ? [] : wasInNext(pull, check, areas), missing = !isGreen ? [] : areas.filter(one => !coveredBy(check).includes(one));
   if (missing.length > 0) refuse(`#${number} is strict, and its check did not run all that guards ${and(missing)}. Put the line "Strict: ${areas.join(", ")}" into its text, then take the label "check" off and put it on again.`);
   const reviews = reviewsIn(pull), open = [...new Map(reviews.map(one => [one.by, one])).values()].find(one => !one.isGood);
   if (open) refuse(`The last review of #${number} by ${open.by} does not say "nothing open": ${open.found}`);
@@ -150,6 +180,7 @@ function merge(number, flag, how) {
   if (red && how && !isBefore(red.at, head)) refuse(`#${number} does not contain ${short(red.at)}, where next became red, so its check says nothing about that. Take in next.`);
 
   const since = git("rev-list", "--count", "--no-merges", `${head}..origin/next`);
+  if (ofNext.length > 0) console.log(`These fail on next too, so they are not of this change:\n${ofNext.map(one => `  ${keyOf(one)}`).join("\n")}`);
   console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${since === "0" ? "" : ` next got ${since} commits meanwhile, which nobody tested together with this.`}${red ? `\n${sayRed(red)}` : ""}`);
   if (red && how) gh("pr", "comment", number, "--body", `${sayRed(red)}. This merges all the same, because it repairs that, says whoever merges: ${how}`);
   gh("pr", "merge", number, "--merge", "--match-head-commit", head);

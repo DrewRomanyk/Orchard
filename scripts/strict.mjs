@@ -33,7 +33,7 @@ const DECIDES = [
     // All buttons that say yes come from the first, and the second holds a tap back while what it is about moves.
     /^web\/src\/ui\/(parts\.tsx|moved\.ts)$/,
     // What decides that a change may merge.
-    /^\.github\/workflows\/|^scripts\/(guards|merge|strict)\.mjs$/],
+    /^\.github\/workflows\/|^scripts\/(guards|merge|on-next|strict)\.mjs$/],
   ["start", core("beforehand|lead|room|run_for|same_agent|tries|wait"),
     store("beforehand|begin|leads|pauses|plugins|runs|tries|waits|workers"),
     host("by_use|worker|orchard/(attached|beforehand|begin|first|held_room|lead|plugins|rooms|runs|through|worker)"),
@@ -81,6 +81,13 @@ function decisive(file, text) {
   }
   const own = file.endsWith(".rs") ? its.replaceAll(/^(pub(\([^)]*\))? )?(use [^;]+|mod \w+);$/gm, "") : its;
   return own.split("\n").map(line => line.trim()).filter(line => line && !(file.endsWith(".sql") ? /^--/ : /^\/\/|^#\[(derive|must_use|allow|expect)\b/).test(line)).join("\n");
+}
+
+/** What a test guards, with the reason, or nothing if it is no safety test. One in the sources of a crate is one if its file decides something by the table. */
+export function safetyOf(file, text, name) {
+  if (!/^crates\/[^/]+\/src\//.test(file)) return text === "" ? undefined : whatGuards(file, text, name);
+  const areas = DECIDES_NOTHING.some(one => one.test(file)) ? [] : areasOfFile(file).length > 0 ? areasOfFile(file) : AREAS;
+  return areas.length > 0 ? { words: areas, why: `${file} holds such a rule` } : undefined;
 }
 
 /** The lines that begin a test, and those that keep one from running. */

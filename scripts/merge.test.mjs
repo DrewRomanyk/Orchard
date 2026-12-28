@@ -82,7 +82,7 @@ function pull(files = { "a.txt": "a\n" }, { onto = "origin/next", check = GREEN,
 }
 const next = (files, onto = "origin/next") => commit(files, { onto, branch: "next" });
 
-const SCRIPTS = ["merge.mjs", "strict.mjs", "guards.mjs", "quick.mjs", "what-ran.mjs", "first-wrong.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs"];
+const SCRIPTS = ["merge.mjs", "strict.mjs", "guards.mjs", "on-next.mjs", "quick.mjs", "what-ran.mjs", "first-wrong.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs"];
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "merge-")));
   [repo, home] = [join(root, "repo"), join(root, "home")];

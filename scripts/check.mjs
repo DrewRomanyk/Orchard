@@ -48,8 +48,8 @@ const { values: flags, positionals } = parseArgs({
 /** One change against its base, and not all that is there. */
 const isBranch = Boolean(flags.changed || flags.quick);
 if (positionals.length > (isBranch ? 1 : 0) || flags.changed && flags.quick || flags.strict !== undefined && !flags.quick || flags.mac && (isBranch || flags.browser)
-  || (flags.after || flags.write || flags.joint || flags.known || flags.repeated) && (isBranch || !flags.mac && !flags.browser)) {
-  console.error("Usage: node scripts/check.mjs [--changed [base] | --quick [base] [--strict <areas>]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]\nWith --mac, or with --browser for all of it, also --after <file>, --write <file>, --joint, --known <file> and --repeated <file>");
+  || flags.write && !flags.quick && (isBranch || !flags.mac && !flags.browser) || (flags.after || flags.joint || flags.known || flags.repeated) && (isBranch || !flags.mac && !flags.browser)) {
+  console.error("Usage: node scripts/check.mjs [--changed [base] | --quick [base] [--strict <areas>] [--write <file>]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]\nWith --mac, or with --browser for all of it, also --after <file>, --write <file>, --joint, --known <file> and --repeated <file>");
   process.exit(2);
 }
 const isMac = process.platform === "darwin";
@@ -650,17 +650,18 @@ function judge(one, isGood, file, said) {
     if (its.some(one => !one) || its.some(one => one.failed.length > 0)) one.failed.set(part.name, its.flatMap(one => one?.failed ?? []));
   }
   const unknown = Object.keys(files ?? {}).filter(name => files[name].ran > 0 && one.parts.every(part => part.file) && !one.parts.some(part => (part.sources ?? [part.file]).includes(name)));
-  if (flags.write && unknown.length > 0) console.log(`${one.name} ran ${unknown.join(", ")}, which check.mjs does not know, so none of it counts.`);
+  if (flags.write && !flags.quick && unknown.length > 0) console.log(`${one.name} ran ${unknown.join(", ")}, which check.mjs does not know, so none of it counts.`);
   if (!isGood && (one.failed.size === 0 || !isWhole) || unknown.length > 0) for (const { name } of one.parts) one.failed.set(name, one.parts.length === 1 ? wrong : one.failed.get(name) ?? []);
-  one.is = isGood && (!flags.write || one.failed.size === 0) ? "pass" : "FAIL";
+  one.is = isGood && (!flags.write || flags.quick || one.failed.size === 0) ? "pass" : "FAIL";
   if (one.is === "pass") return;
   const load = { then: Math.round(loadavg()[0]) };
   one.failures = (tests ?? Object.entries(files ?? {}).flatMap(([file, { failed }]) => failed.map((name) => {
     const its = saidBy(said, `${allPrograms.find(program => program.source === file)?.target} ${name}`);
     return { file, name, first: firstWrong(its).line, said: its };
   }))).map(test => ({ ...test, step: one.name, commit: head, load: { ...load }, part: one.parts.find(part => !part.file || (part.sources ?? [part.file]).includes(test.file))?.name }));
-  one.isNamed = Boolean(isWhole) && !isCut && one.failures.length > 0 && one.failures.every(test => test.part) && unknown.length === 0
-    && [...one.failed].every(([name, tests]) => tests.length > 0 && one.failures.some(test => test.part === name));
+  // A quick check has files of which no test found time, so there it is enough that the report has its end.
+  one.isNamed = Boolean(isWhole) && !isCut && one.failures.length > 0 && one.failures.every(test => test.part) && (flags.quick || unknown.length === 0
+    && [...one.failed].every(([name, tests]) => tests.length > 0 && one.failures.some(test => test.part === name)));
 }
 
 /** Which tests failed, by file, as rust-tests.mjs writes it and as Playwright does. */
@@ -918,6 +919,8 @@ function write(what, failures) {
   writeFileSync(flags.write, JSON.stringify({
     what, commit: head, passed,
     failed: Object.fromEntries(steps.flatMap(one => [...one.failed ?? []])),
+    // For on-next.mjs: what failed without the name of a test, and what never ran. The repeats never do once something failed.
+    unnamed: [...steps.filter(one => one.is === "FAIL" && !one.isNamed), ...steps.filter(one => one.is === "not run" && !one.last)].map(one => one.name),
     notRun: steps.filter(one => one.is === "not run").flatMap(one => one.parts.map(part => part.name)),
     again: [...keptByChance, ...failures.map(({ title, said, first, ...one }) => ({ ...one, first: clean(first, 300), said: clean(said, 1500) }))],
   }));

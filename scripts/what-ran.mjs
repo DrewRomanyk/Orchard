@@ -23,6 +23,22 @@ export const lastLinux = statuses => statuses.find(one => one.context === "Linux
 /** How the status of `next` begins if each test that failed passed in all tries. Any other failure is real. */
 export const ONLY_BY_CHANCE = "Red by chance only";
 
+/** The check in which a job of GitHub leaves which tests failed in a quick check. */
+export const FAILED = "Failed tests";
+/** What git log has to print for `mergesIn`. */
+export const MERGES = "%h%x00%s%x00%b%x01";
+/** The merges into `next` that this names, each with its pull request. */
+export const mergesIn = text => text.split("\u0001").map(one => one.trim()).filter(Boolean).map((one) => {
+  const [sha, subject, body = ""] = one.split("\0"), number = /^Merge pull request #(\d+) /.exec(subject)?.[1];
+  return { sha, number, says: number ? `#${number}, ${body.trim().split("\n")[0] || subject}, merged as ${sha}` : `${sha}, ${subject}` };
+});
+
+/** The commits of `next`, the newest first, down to the last one that passed the whole, which stands at the end. Nothing if none of these did. */
+export function sinceGood(git, statusesOf, at) {
+  const some = git("rev-list", "--first-parent", "-n", "50", at).split("\n"), good = some.findIndex(one => lastLinux(statusesOf(one))?.description.startsWith(PASSED_THE_WHOLE));
+  return good < 0 ? undefined : some.slice(0, good + 1);
+}
+
 /** The end of an output. */
 export const last = (text, lines = 20) => text.trimEnd().split("\n").slice(-lines).join("\n");
 

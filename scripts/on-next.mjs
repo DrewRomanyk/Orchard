@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { keyOf } from "./chance.mjs";
-import { FAILED, hidden, HIDDEN, lastLinux, MERGES, mergesIn, PASSED_THE_WHOLE } from "./what-ran.mjs";
+import { FAILED, hidden, HIDDEN, MERGES, mergesIn, sinceGood } from "./what-ran.mjs";
 
 const cache = join(homedir(), ".cache/orchard"), copy = join(cache, "on-next");
 /** How often each test plays on either commit, and how many of those at once. One that fails now and then has to show it. */
@@ -45,12 +45,6 @@ export const isOfNext = ({ next, here } = {}) => next?.failed > 0 && next.of > 0
 const isSame = (one, other) => keyOf(one) === keyOf(other) && one.project === other.project;
 /** Of these tests the ones that nobody showed to fail on next too. */
 export const notShown = (tests, played) => tests.filter(test => !isOfNext(played?.tests.find(one => isSame(one, test))));
-
-/** The commits of `next`, the newest first, down to the last one that passed the whole, which stands at the end. Nothing if none of these did. */
-export function sinceGood(git, statusesOf, at) {
-  const some = git("rev-list", "--first-parent", "-n", "50", at).split("\n"), good = some.findIndex(one => lastLinux(statusesOf(one))?.description.startsWith(PASSED_THE_WHOLE));
-  return good < 0 ? undefined : some.slice(0, good + 1);
-}
 
 const exactly = text => text.replaceAll(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 /** The command that plays one test of the copy, with the file in which it says what came of it. */
