@@ -90,6 +90,14 @@ pub enum Refusal {
     EditsNotKept,
     /// A task of another project waits for one in this one. This is its title.
     WaitedFor(String),
+    /// Another project has this key or had it.
+    KeyTaken {
+        key: String,
+        /// Its name. `None` once it is deleted.
+        by: Option<String>,
+        /// It has it now.
+        now: bool,
+    },
     /// Half of a pull request is outside already. This is the title of its task.
     HalfSent(String),
 }

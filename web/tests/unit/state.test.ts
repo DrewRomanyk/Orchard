@@ -4,7 +4,7 @@ import type { InboxItem, InitiativeSummary, PhaseStatus, TaskSummary } from "../
 import { groupOf, homeOf, inWords, leadIs, phaseDot, statesOf, unseenIn } from "../../src/frame/state.ts";
 
 const task = (...statuses: PhaseStatus[]): TaskSummary => ({
-  id: "t", projectId: "p", title: "T", workflow: "w", updatedAt: "2026-12-22T10:00:00Z",
+  id: "t", shortName: "TT-1", projectId: "p", title: "T", workflow: "w", updatedAt: "2026-12-22T10:00:00Z",
   phases: statuses.map((status, i) => ({ id: `t-${i}`, name: `Phase ${i}`, status })),
   stage: "open", waits: [], followed: [], waitedForBy: [], onlyReads: false, priority: { level: "normal", from: "nobody" },
 });
@@ -40,6 +40,14 @@ test("a worker that Orchard cannot see is still at work, and needs the owner onl
   assert.equal(unseenIn(lost, "unseen", asks).unseen.length, 1);
   // What else the task asks says nothing about its worker.
   assert.deepEqual(unseenIn(lost, "approve_design", [item("approve_design")]).unseen, []);
+});
+
+test("a worker that waits for room on the disk is at work, and the list says what for", () => {
+  const seen = task("done", "working");
+  const waits = { ...seen, phases: seen.phases.map((phase) => (phase.status === "working" ? { ...phase, noRoom: "The disk has 3.1 GB free." } : phase)) };
+  assert.equal(state(waits, item("working", "working")), "working");
+  assert.equal(inWords(waits, "working", []), "Phase 1: waits for room on the disk");
+  assert.equal(inWords(seen, "working", []), "Phase 1: working");
 });
 
 test("a task stands under its initiative, and under its project if that is complete and the task still needs the owner", () => {

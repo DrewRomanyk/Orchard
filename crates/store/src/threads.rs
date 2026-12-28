@@ -45,6 +45,14 @@ pub struct FolderRead {
     pub at: ReadAt,
 }
 
+/// A folder that threads read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderUsed {
+    pub folder: Folder,
+    /// A run that is not over has it.
+    pub in_use: bool,
+}
+
 /// The folder of a new thread.
 #[derive(Clone, Copy, Debug)]
 pub struct NewFolder<'a> {
@@ -141,6 +149,26 @@ pub struct CameFrom {
 }
 
 impl Store {
+    /// Every folder that a thread ever read, by where its branches are.
+    pub async fn folders_used(&self, space: &str) -> Result<Vec<FolderUsed>> {
+        let found: Vec<(String, String, bool)> = sqlx::query_as(
+            "SELECT max(f.folder), f.git, max(EXISTS (SELECT 1 FROM thread_reads a
+                JOIN workers w USING(space,phase,generation)
+                JOIN runs r USING(space,phase,generation)
+                WHERE a.space=f.space AND a.phase=f.phase
+                AND (w.state='active' OR w.stopped=0 OR r.ending IS NULL)))
+            FROM thread_folders f WHERE f.space=? GROUP BY f.git ORDER BY f.git",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
+        let found = found.into_iter().map(|(path, git, in_use)| FolderUsed {
+            folder: Folder { path, git },
+            in_use,
+        });
+        Ok(found.collect())
+    }
+
     /// The owner begins a thread, which starts its agent with the same tap. This gives the ID of the
     /// thread, and so does the same tap again. `base` is what its own folder holds. The thread reads the
     /// `folder` for good, and this run reads it at that commit.

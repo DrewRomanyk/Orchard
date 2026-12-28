@@ -1,6 +1,6 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
-import { about, audit, beside, dock, expect, more, needsYou, standing, test, type Orchard, takes } from "./orchard.ts";
+import { about, audit, dock, expect, more, needsYou, standing, test, type Orchard, takes, asksFor, chosen, effortOf, picker, beside } from "./orchard.ts";
 import { CANNOT } from "../../mock/fates.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
@@ -77,12 +77,12 @@ test("what an agent without a sandbox can reach stands before each start, also w
   mock.project("prj-orchard").agent = { accountId: account.id };
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
-  await expect(start.getByRole("button", { name: "Change" })).toHaveAttribute("aria-expanded", "false");
+  await expect(chosen(start)).toHaveAttribute("aria-expanded", "false");
   for (const words of [FULL, NOT_YET]) await expect(start).toContainText(words);
 
   await page.goto(`${orchard.url}#/tasks/t-guide?show=design`);
   const approve = page.getByRole("region", { name: /^Approve r/ });
-  await expect(approve.getByRole("button", { name: "Change", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await expect(chosen(approve)).toHaveAttribute("aria-expanded", "false");
   for (const words of [FULL, NOT_YET]) await expect(approve).toContainText(words);
 
   const list = mock.proposes();
@@ -376,27 +376,28 @@ test("a list of a plugin that leaves models out helps, and another name still go
   orchard.mock.cutBy.set(account.id, "T3 Code");
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  await takes(card, /Codex through t3-code/);
-  const chosen = card.getByRole("region", { name: "Model and effort" });
-  await expect(chosen).toContainText("T3 Code does not list all models. You can write another name.");
-  await chosen.getByRole("radio", { name: "<b>Large</b>" }).check();
-  const efforts = chosen.getByRole("radiogroup", { name: "Effort" });
-  await efforts.getByRole("radio", { name: "high" }).check();
+  await asksFor(card, "<b>Large</b>", "high");
+  await expect(chosen(card)).toHaveAccessibleName("Agent and model: Codex through t3-code · <b>Large</b> · high");
+  await expect(card).toContainText("Who pays: The plugin says: your ChatGPT plan, within its limits");
+  const open = await picker(card);
+  await expect(open).toContainText("T3 Code does not list all models. Search for the name of another one.");
+  const efforts = open.getByRole("radiogroup", { name: "Effort" });
   await expect(efforts.getByRole("radio", { name: "medium" })).toHaveCount(0);
-  await expect(card).toContainText("Codex through t3-code · gpt-large · high. Who pays: The plugin says: your ChatGPT plan, within its limits · Change");
   await audit(page);
-  await chosen.getByRole("radio", { name: /Another one/ }).check();
-  await chosen.getByLabel("Its name").fill("gpt-older");
+  await open.getByRole("searchbox").fill("gpt-older");
+  await open.getByRole("button", { name: "Ask Codex through t3-code for “gpt-older”" }).click();
+  await expect(open).toHaveCount(0);
   // Nobody knows what this one has, so the list of the others does not limit it.
-  await efforts.getByRole("radio", { name: "medium" }).check();
-  await expect(chosen).toContainText("Nobody told Orchard which of these this model has.");
+  await picker(card);
+  await expect(open).toContainText("Nobody told Orchard which of these this model has.");
+  await effortOf(card, "medium");
   await dock(page).getByRole("button", { name: "Start with Codex through t3-code" }).click();
   await expect.poll(() => orchard.sent()[0]?.body.asks).toEqual({ model: "gpt-older", effort: "medium" });
 
   await orchard.open("accounts");
   const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex through t3-code", exact: true }) });
   await row.getByText("Models").click();
-  await expect(page.getByRole("main")).toContainText("T3 Code does not list all models. You can write another name there.");
+  await expect(page.getByRole("main")).toContainText("T3 Code does not list all models. You can search for another name there.");
 });
 
 test("a start notices that the owner took a risk back", async ({ page, orchard }) => {
@@ -420,7 +421,7 @@ test("a Lead through a plugin says what it can reach, where it is chosen and whe
   confirmed(orchard);
   await orchard.open("projects/prj-pack/settings");
   await page.getByRole("button", { name: "Change the Lead" }).click();
-  await page.getByRole("radio", { name: /Codex through t3-code/ }).check();
+  await takes(page, /Codex through t3-code/);
   await expect(page.getByRole("main")).toContainText(FULL);
   await expect(page.getByRole("main")).toContainText("The Lead starts this time, but not again until you accept that on Agents and plans.");
   await audit(page);

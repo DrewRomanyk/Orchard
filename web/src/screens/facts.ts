@@ -42,9 +42,10 @@ export const pauseFor = (project: Project | undefined, task?: Task): InThePause 
 /** The branches that work starts from, as a tap that lets something start later sends them. Without the project there is no such tap. */
 export const branchesOf = (project: Project | undefined) => project && { startsFrom: project.startsFrom };
 export const NO_BRANCHES = "Off until the project has loaded.";
-/** Another agent of the project is no news to an owner who took one themselves, unless it changes what theirs is asked for. */
-export const agentChanged = ({ picked, accountId }: { picked: boolean; accountId: Id | undefined }) => (was: Agent | undefined, now: Agent | undefined): string | undefined => {
-  if (!picked) return "the agent that it starts with";
+/** Another agent of the project is no news to an owner who took one themselves. */
+export const agentChanged = ({ picked }: { picked: boolean }) => (picked ? () => undefined : "the agent that it starts with");
+/** The Lead suggested only the account, so it is asked for what the project asks that one for. */
+export const suggestedChanged = (accountId: Id) => (was: Agent | undefined, now: Agent | undefined): string | undefined => {
   const [before, after] = [was, now].map((one) => (one?.accountId === accountId ? one?.asks ?? {} : {}));
   return same(before, after) ? undefined : "the model or the effort that it starts with";
 };

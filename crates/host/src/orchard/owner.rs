@@ -10,8 +10,8 @@ use std::{
     time::Instant,
 };
 
-use orchard_core::{Budget as Spending, RunFor, phase::Blocker, question::Refused};
-use orchard_runner::{Becomes, Commit};
+use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, question::Refused};
+use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
     LeadSetting, LeadShown, NewPhase, Order, OwnWords, PauseShown, Plan, ProjectView, Ranks,
@@ -21,7 +21,7 @@ use orchard_store::{
 
 use super::{
     Orchard, Reply, SPACE,
-    accounts::Ask,
+    accounts::{Ask, pace_at},
     asks::{self, For},
     beforehand::may_use,
     blocking, brief, bundles, fault,
@@ -31,7 +31,8 @@ use super::{
     newer::Together,
     nothing_here, places, plans,
     projects::{
-        check_how_to_try, check_new, is_without_git, real_folder, repository_of, same_repository,
+        check_how_to_try, check_new, checked_identity, is_without_git, real_folder, repository_of,
+        same_repository,
     },
     runner,
     runs::Why,
@@ -226,6 +227,20 @@ pub(super) fn refused(why: No) -> Refusal {
             );
             return Refusal::new(Problem::Blocked, words);
         }
+        No::KeyTaken { key, by, now } => {
+            let words = match (by, now) {
+                (Some(name), true) => format!("“{name}” has the key {key}. Choose another one."),
+                (Some(name), false) => format!(
+                    "“{name}” had the key {key} before, and its old links still use it. Choose \
+                     another one."
+                ),
+                (None, _) => format!(
+                    "A project that you deleted had the key {key}. An old link must not lead to \
+                     another task, so choose another one."
+                ),
+            };
+            return Refusal::new(Problem::Blocked, words);
+        }
         No::HalfSent(title) => {
             let words = format!(
                 "The pull request of “{title}” did not get to its end. Finish it or leave it as it \
@@ -402,6 +417,8 @@ impl Orchard {
             last_signs: self.live.last_signs(),
             products: self.products(),
             unseen: self.live.out_of_sight(),
+            no_room: self.live.waiting(),
+            checks_wait: project.and_then(|project| self.checks_wait(&project.id)),
             stuck,
             news_waits: (waits.into_iter())
                 .map(|wait| (wait.phase.clone(), wait))
@@ -421,9 +438,11 @@ impl Orchard {
     }
 
     fn summaries(&self, tasks: &[store::TaskLine]) -> Vec<TaskSummary> {
-        let unseen = self.live.out_of_sight();
+        let (unseen, no_room) = (self.live.out_of_sight(), self.live.waiting());
         let tasks = tasks.iter().map(show::summary);
-        tasks.map(|task| show::with_sight(task, &unseen)).collect()
+        tasks
+            .map(|task| show::with_sight(task, &unseen, &no_room))
+            .collect()
     }
 
     async fn at_work_on(&self, yes: store::Yes<'_>) -> Reply<Vec<RunsNow>> {
@@ -626,6 +645,17 @@ impl Orchard {
             }
         };
         Ok(talk.into_iter().map(show::talk).collect())
+    }
+
+    /// The Lead gets exactly the words that the owner read above their message.
+    async fn is_still(&self, project: &str, about: &About) -> Reply<()> {
+        let task = self.full_task(&about.task_id).await?;
+        if task.summary.project_id == project
+            && show::says_about(&task, about).as_ref() == Some(&about.says)
+        {
+            return Ok(());
+        }
+        Err(outdated("What your message is about changed."))
     }
 
     async fn lead_phase(&self, project: &str) -> Reply<String> {
@@ -1030,6 +1060,15 @@ impl OwnerDesk for Orchard {
         self.full_task(task).await
     }
 
+    async fn task_named(&self, name: &str) -> Reply<FoundTask> {
+        let found = match identity::task_name(name) {
+            Some((key, number)) => self.store.task_called(SPACE, &key, number).await?,
+            None => None,
+        };
+        let task_id = found.ok_or_else(|| nothing_here("task with this name"))?;
+        Ok(FoundTask { task_id })
+    }
+
     async fn initiatives(&self) -> Reply<Vec<InitiativeSummary>> {
         let all = self.store.initiatives(SPACE).await?;
         Ok(all.iter().map(show::initiative_line).collect())
@@ -1151,6 +1190,15 @@ impl OwnerDesk for Orchard {
         Ok(accounts.iter().map(|a| self.show_account(a)).collect())
     }
 
+    async fn favorites(&self) -> Reply<Vec<Favorite>> {
+        let all = self.store.favorites(SPACE).await?;
+        let shown = |one: store::Favorite| Favorite {
+            account_id: one.account,
+            model: one.model,
+        };
+        Ok(all.into_iter().map(shown).collect())
+    }
+
     async fn models(&self, account: &str) -> Reply<Models> {
         self.account(account).await?;
         if let Some(known) = self.of_plugin(account) {
@@ -1201,15 +1249,23 @@ impl OwnerDesk for Orchard {
             Ok(found) => {
                 shown.more = found.more;
                 for one in found.limits {
-                    let resets = match one.resets {
-                        Some(at) => self.store.moment(at).await?,
-                        None => None,
+                    let pace = pace_at(&one, read.read, super::runs::now() / 1000);
+                    let moment = async |at: Option<i64>| match at {
+                        Some(at) => self.store.moment(at).await,
+                        None => Ok(None),
                     };
+                    let resets = moment(one.resets).await?;
+                    let runs_out = moment(pace.and_then(|pace| pace.runs_out)).await?;
                     shown.limits.push(LeftOf {
                         name: one.name,
                         left: one.left,
                         of: one.of,
                         resets,
+                        pace: pace.map(|pace| Pace {
+                            is: show::pace(pace.is),
+                            even: pace.even,
+                            runs_out,
+                        }),
                     });
                 }
             }
@@ -1372,6 +1428,16 @@ impl OwnerDesk for Orchard {
         };
         did(self.store.change_project(tap, project, new, was).await?)?;
         self.forget_head(project);
+        self.changed();
+        self.full_project(project).await
+    }
+
+    async fn set_identity(&self, owner: &str, project: &str, set: SetIdentity) -> Reply<Project> {
+        let new = checked_identity(&set.identity)?;
+        let was = show::stored_identity(&set.was);
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &set.request_id);
+        did(self.store.set_identity(tap, project, &new, &was).await?)?;
         self.changed();
         self.full_project(project).await
     }
@@ -1730,6 +1796,29 @@ impl OwnerDesk for Orchard {
         self.full_project(project).await
     }
 
+    async fn refresh_lead(
+        &self,
+        owner: &str,
+        project: &str,
+        refresh: RefreshLead,
+    ) -> Reply<Vec<LeadMessage>> {
+        let _turn = self.owner_turn.lock().await;
+        self.lead_phase(project).await?;
+        let tap = tap(owner, &refresh.request_id);
+        let shown = TalkShown {
+            generation: refresh.generation,
+            working: refresh.working,
+            newest: refresh.newest,
+            mark: refresh.mark.unwrap_or(0),
+        };
+        let done = did(self.store.refresh_lead(tap, project, shown).await?)?;
+        let stopped = done.map(|worker| worker.into_iter().collect());
+        self.end_cut_off(stopped, "refresh recorded", Why::Owner)
+            .await?;
+        self.changed();
+        self.talk_of(project, LogPart::default()).await
+    }
+
     async fn write_to_lead(
         &self,
         owner: &str,
@@ -1741,6 +1830,9 @@ impl OwnerDesk for Orchard {
             fits("The message", text.trim(), LONGEST_MESSAGE)?;
         } else if write.thread.is_some() {
             let why = "Say what the Lead should do with the thread.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        } else if write.about.is_some() {
+            let why = "Say what the Lead should know or do about that.";
             return Err(Refusal::new(Problem::Invalid, why));
         } else if write.initiative.is_some() {
             let why = "Say what the Lead should do in the initiative.";
@@ -1762,13 +1854,21 @@ impl OwnerDesk for Orchard {
             fault::point("person compared");
             account
         };
+        if let Some(about) = &write.about
+            && !self.store.was_made(tap).await?
+        {
+            self.is_still(project, about).await?;
+        }
         let base = self.empty_notes(project).await?;
         let shown = TalkShown {
             generation: write.generation,
             working: write.working,
             newest: write.newest,
+            mark: write.mark.unwrap_or(0),
         };
+        let about = write.about.map(show::kept_about);
         let word = write.text.as_deref().map(|says| Word {
+            about: about.as_ref(),
             says,
             thread: write.thread.as_ref().map(|up_to| store::UpTo {
                 thread: &up_to.thread_id,
@@ -2414,6 +2514,25 @@ impl OwnerDesk for Orchard {
         did(self.store.set_budget(tap, account, budget, was).await?)?;
         self.changed();
         Ok(self.show_account(&self.account(account).await?))
+    }
+
+    async fn set_favorite(
+        &self,
+        owner: &str,
+        account: &str,
+        set: SetFavorite,
+    ) -> Reply<Vec<Favorite>> {
+        if !is_a_model(&set.model) {
+            let why = format!("{:?} cannot be the name of a model.", set.model);
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
+        let tap = tap(owner, &set.request_id);
+        let done = self
+            .store
+            .set_favorite(tap, account, &set.model, set.is_favorite);
+        did(done.await?)?;
+        self.changed();
+        self.favorites().await
     }
 
     async fn set_starts(&self, owner: &str, account: &str, set: SetStarts) -> Reply<Account> {

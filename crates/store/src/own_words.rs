@@ -216,8 +216,9 @@ async fn reword(
                 .execute(&mut *tx)
                 .await?;
             if talk == Talk::Lead {
-                // What came with it was not handed over then, nor wished for.
+                // What came with it was not handed over then, nor wished for, nor is anything about it.
                 for with in [
+                    "DELETE FROM lead_abouts WHERE message=?",
                     "DELETE FROM thread_handovers WHERE message=?",
                     "DELETE FROM wished_in WHERE message=?",
                 ] {

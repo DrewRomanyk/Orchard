@@ -164,6 +164,7 @@ impl Orchard {
             generation: write.generation,
             working: write.working,
             newest: write.newest,
+            mark: 0,
         };
         let order = self.order(&account, 0, 0, &asks);
         let text = write.text.as_deref();
@@ -263,6 +264,7 @@ impl Orchard {
             generation: put.generation,
             working: put.working,
             newest: put.newest,
+            mark: 0,
         };
         did(self.store.put_away(tap, thread, shown, away).await?)?;
         self.changed();
@@ -576,6 +578,8 @@ fn an_agent_gets_the_newest_messages_that_fit_and_every_one_that_waits() {
         read: None,
         thread: None,
         fate: None,
+        about: None,
+        marks: vec![],
         initiative: None,
     };
     let (answered, waits) = (

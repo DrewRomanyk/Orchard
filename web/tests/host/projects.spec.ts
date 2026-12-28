@@ -52,3 +52,37 @@ test("a repository is chosen from its folder and brings its checks, comes back f
   const expected = [/^404 .*\/api\/repository\?/, new RegExp(`^422 .*/api/projects/${id}/(archive|pause|lead/messages)$`)];
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !expected.some((one) => one.test(what))));
 });
+
+test("a project gets an emoji and another key, and the old name of its task still opens it", async ({ page, orchard, wrong }) => {
+  await orchard.open("projects/new");
+  await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
+  await page.getByRole("button", { name: "Add project" }).click();
+  await expect(page.locator("h1")).toHaveText("Bells");
+  const id = /projects\/([^/?]+)/.exec(page.url())![1]!;
+  await page.goto(`${orchard.url}#/projects/${id}/write`);
+  await page.getByLabel("Title").fill("Quiet hours");
+  await page.getByLabel("Outcome").fill("Nothing rings at night");
+  await page.getByRole("radio", { name: /^Build a change/ }).check();
+  await page.getByRole("button", { name: "Create task" }).click();
+  await expect(page.locator("h1")).toHaveText("Quiet hours");
+  await expect(page.locator("#main [data-task-name]").first()).toHaveText("BEL-1");
+
+  await page.goto(`${orchard.url}#/projects/${id}/settings`);
+  const area = page.getByRole("region", { name: "Icon, color and key" });
+  await area.getByRole("button", { name: "Change the icon, color and key" }).click();
+  await area.getByLabel("Or any emoji").fill("👩‍🚀");
+  await area.getByRole("textbox", { name: "Key" }).fill("rgw");
+  await area.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(area).toContainText("Tasks are called RGW-1, RGW-2 and so on");
+  await expect(area.locator("[data-mark='👩‍🚀']").first()).toBeVisible();
+  for (const name of ["BEL-1", "rgw-1"]) {
+    await page.goto(`${orchard.url}#/tasks/${name}`);
+    await expect(page.locator("h1")).toHaveText("Quiet hours");
+    await expect(page.locator("#main [data-task-name]").first()).toHaveText("RGW-1");
+    await page.goto(`${orchard.url}#/settings`);
+  }
+  await page.goto(`${orchard.url}#/tasks/CHI-1`);
+  await expect(page.locator("#main")).toContainText("This task does not exist");
+  wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^404 .*\/api\/(task-names\/CHI-1|repository\?)/.test(what)));
+});

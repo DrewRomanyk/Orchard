@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, newThings, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, expect, newThings, sidebar, tapRow, test, type Orchard, asksFor, chosen, takes } from "./orchard.ts";
 
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 /** Threads whose agent is at work are folded, and counted there. */
@@ -10,12 +10,10 @@ const send = (page: Page) => page.getByRole("button", { name: "Send", exact: tru
 /** The button turns into this one while the agent works and nothing is written. */
 const stop = (page: Page) => page.getByRole("button", { name: "Stop", exact: true });
 /** The line below the field that says who answers. */
-const who = (page: Page, account: string) => page.getByRole("button", { name: new RegExp(`^${account}`) });
+const who = (page: Page, account: string) => page.getByRole("button", { name: new RegExp(`^Who answers: ${account}`) });
 const choose = async (page: Page, from: string, to: string) => {
-  await who(page, from).click();
-  await page.getByRole("button", { name: "Choose another account" }).click();
-  await page.getByRole("radio", { name: new RegExp(`^${to}`) }).check();
-  await page.keyboard.press("Escape");
+  await expect(who(page, from)).toBeVisible();
+  await takes(page, new RegExp(`^${to}`));
   await expect(who(page, to)).toBeVisible();
 };
 const works = (page: Page) => expect(page.getByRole("log").getByText(/^Working/)).toBeVisible();
@@ -165,11 +163,11 @@ test("the end of a run on another account is news to a tap that would then start
   startsElsewhere(orchard, "h2", "acc-claude");
   await works(page);
   await field(page).fill("The folder.");
-  await expect(page.getByRole("button", { name: /^Claude Code, / })).toBeVisible();
+  await expect(who(page, "Claude Code")).toBeVisible();
   orchard.mock.agentReplies("h2", "Then make it shorter.");
   await expect(page.getByRole("group", { name: /What changed/ })).toContainText("which account the agent starts on");
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
-  await expect(page.getByRole("button", { name: /^Codex, / })).toBeVisible();
+  await expect(who(page, "Codex")).toBeVisible();
   await page.getByRole("button", { name: "I read what changed" }).click();
   await send(page).click();
   await expect.poll(() => sentTo(orchard, "/h2/messages")).toEqual([expect.objectContaining({ text: "The folder.", accountId: "acc-codex", working: false })]);
@@ -283,6 +281,46 @@ test("another account that the next run would go on with is named, unless the ow
   await expect(who(page, "Claude Code")).toBeVisible();
 });
 
+test("an agent at work is named with its own model, and the choice for the next one stays", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("threads/h2");
+  await asksFor(page, "Haiku 9");
+  const one = mock.thread("h2");
+  expect(mock.threads.write(one, { text: "From my phone.", accountId: "acc-claude", asks: { model: "claude-opus-9" }, generation: one.run.generation, working: false, newest: one.talk.at(-1)!.n })).toBeUndefined();
+  mock.changed([], [], ["h2"]);
+  await works(page);
+  await expect(chosen(page)).toHaveAccessibleName("Who answers: Claude Code, Opus 9");
+  await field(page).fill("Read this too.");
+  await send(page).click();
+  await expect(field(page)).toHaveValue("");
+  expect(sentTo(orchard, "/h2/messages").at(-1)).not.toHaveProperty("asks");
+  mock.agentReplies("h2", "Both are read.");
+  await expect(chosen(page)).toHaveAccessibleName("Who answers: Claude Code, Haiku 9");
+});
+
+test("what went out without a model is not called one that the list names by now", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  Object.assign(mock.thread("h2").run, { accountId: "acc-codex", asks: undefined, models: undefined });
+  mock.offers.set("acc-codex", [{ name: "gpt-large", title: "GPT Large", isDefault: true }]);
+  let come = () => {};
+  const may = new Promise<void>((done) => (come = done));
+  await page.route("**/acc-codex/models", async (route) => { await may; await route.continue(); });
+  await orchard.open("threads/h2");
+  await field(page).fill("The folder.");
+  // It never arrives.
+  await page.route("**/h2/messages", (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  come();
+  const now = "Who answers: Codex chooses the model (now GPT Large)";
+  await expect(chosen(page)).toHaveAccessibleName(now);
+  await page.unroute("**/h2/messages");
+  await send(page).click();
+  await works(page);
+  expect(sentTo(orchard, "/h2/messages")[0]).not.toHaveProperty("asks");
+  await expect(chosen(page)).toHaveAccessibleName(now);
+});
+
 test("each message has its time, and the account stands once, at the field, until another one goes on", async ({ page, orchard }) => {
   await orchard.open("threads/h2");
   const log = page.getByRole("log");
@@ -352,9 +390,7 @@ test("the first thread has no account before it, so the owner chooses one", asyn
   await orchard.open("threads");
   await page.getByLabel("What do you want to think over?").fill("One");
   await expect(page.getByText("Choose who answers first.")).toBeVisible();
-  await page.getByRole("button", { name: "Choose who answers" }).click();
-  await page.getByRole("radio", { name: /^Codex/ }).check();
-  await page.keyboard.press("Escape");
+  await takes(page, /^Codex/);
   await send(page).click();
   await expect(page.locator("h1")).toHaveText("One");
 });
@@ -560,7 +596,7 @@ test("a message to an agent whose last run is still cleaned up waits, and is not
   const run = { generation: 1, accountId: lead.accountId, startedAt: one.run.startedAt, publication: 0, revision: 0 };
   Object.assign(lead, { status: "stopped", isEnding: true, run });
   mock.changed([], ["prj-pack"]);
-  await orchard.open("projects/prj-pack/lead");
+  await orchard.open("projects/prj-pack?panel=lead.prj-pack");
   const words = page.getByRole("textbox", { name: "Write to the Lead" });
   await words.fill("Is the review skill too long?");
   await expect(late).toBeVisible();

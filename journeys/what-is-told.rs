@@ -1681,6 +1681,20 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             }
             wrong
         }
+        // Without what it is about the words stand alone, as the owner can want them.
+        Value::Object(about) if about.contains_key("says") => {
+            let other = ["kind", "taskId", "id", "says"].into_iter().map(|part| {
+                let mut other = right.clone();
+                let new = if part == "kind" {
+                    "artifact"
+                } else {
+                    "another"
+                };
+                other[part] = new.into();
+                other
+            });
+            other.collect()
+        }
         Value::Object(shown) if shown.contains_key("holds") => {
             let (number, holds) = (shown["number"].as_i64().unwrap(), &shown["holds"]);
             vec![
@@ -2599,6 +2613,8 @@ fn delete_it_all(taps: &mut Taps, place: &Place) {
         "initiatives",
         "saves",
         "lead_messages",
+        "lead_abouts",
+        "lead_marks",
         "deletions",
         "artifact_links",
     ] {
@@ -2752,6 +2768,15 @@ finish
         &path,
         &json!({ "was": try_it }),
     );
+    let shown = orchard.get("/api/projects");
+    let shown = shown.as_array().unwrap().last().unwrap()["identity"].clone();
+    let mut identity = shown.clone();
+    identity["key"] = "BLL".into();
+    taps.tap(
+        "POST /api/projects/:id/identity",
+        &format!("{project}/identity"),
+        &json!({ "identity": identity, "was": shown }),
+    );
     let agent = json!({ "accountId": STAND_IN });
     let path = format!("{project}/agent");
     orchard.tap(&path, &json!({ "agent": agent }));
@@ -2762,6 +2787,9 @@ finish
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
     let path = "/api/accounts/stand-in/ask";
     taps.tap("POST /api/accounts/:id/ask", path, &json!({}));
+    let mark = json!({ "model": "opus", "isFavorite": true });
+    let path = "/api/accounts/stand-in/favorite";
+    taps.tap("POST /api/accounts/:id/favorite", path, &mark);
     let lead = json!({ "accountId": STAND_IN, "startsItself": false });
     let set_lead = "POST /api/projects/:id/lead";
     let path = format!("{project}/lead");
@@ -2841,7 +2869,9 @@ finish
     let (path, body) = start(&orchard.task(&id), BUILD);
     taps.tap("POST /api/phases/:id/start", &path, &paused_too(body));
     let task = orchard.until_status(&id, BUILD, "asks");
-    let question = format!("/api/requests/{}", text(&open_question(&task)["id"]));
+    let asked = open_question(&task);
+    let (question_id, ask_words) = (asked["id"].clone(), text(&asked["ask"]).to_owned());
+    let question = format!("/api/requests/{}", text(&question_id));
     let ask = json!({
         "version": 1, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [],
         "pause": number,
@@ -2852,7 +2882,9 @@ finish
     let path = format!("{project}/lead/messages");
     let write = json!({
         "text": "What is left?", "accountId": STAND_IN, "generation": 1, "working": true,
-        "newest": 0,
+        "newest": 0, "about": {
+            "kind": "question", "taskId": id, "id": question_id, "says": format!("Question: {ask_words}"),
+        },
     });
     let wrote = taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
     let change = json!({ "message": wrote[0]["n"].to_string(), "was": "What is left?" });
@@ -2869,6 +2901,9 @@ finish
     let stop = json!({ "generation": 1 });
     let path = format!("{project}/lead/stop");
     taps.tap("POST /api/projects/:id/lead/stop", &path, &stop);
+    let path = format!("{project}/lead/refresh");
+    let refresh = json!({ "generation": 1, "working": false, "newest": 1 });
+    taps.tap("POST /api/projects/:id/lead/refresh", &path, &refresh);
     // Together with a yes that the phase goes on, each part of that is what was on screen too.
     let (path, body) = answer_and_go_on(&orchard, &task);
     let continues = paused_too(body["continues"].clone());

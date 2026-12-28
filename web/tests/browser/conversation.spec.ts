@@ -190,12 +190,18 @@ test("an agent is the sign of its tool, its model and its effort, and its accoun
   mock.world.accounts.push({ ...mock.world.accounts.find(({ id }) => id === "acc-claude")!, id: "acc-work", name: "Claude at work" });
   mock.changed(["t-pays"]);
   await page.reload();
-  await expect(in_(field)).toHaveText("Claude Code · Default model");
+  await expect(in_(field)).toHaveText("Claude Code chose the model");
   await expect(in_(field).locator(".sr-only")).toHaveCount(0);
-  // The tool says which one it takes when nobody chose.
+});
+
+test("an agent whose model nobody chose has the name of the one that its tool says it takes", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-pays-review");
+  Object.assign(phase.run!, { asks: undefined, models: [] });
+  mock.world.accounts.push({ ...mock.world.accounts.find(({ id }) => id === "acc-claude")!, id: "acc-work", name: "Claude at work" });
   mock.offers.get("acc-claude")!.find(({ name }) => name === "opus")!.isDefault = true;
-  await page.reload();
-  await expect(in_(field)).toHaveText("Claude Code · Opus 9");
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
+  await expect(page.locator("[data-slot=decide]").locator('span[title="Claude Code"]').first()).toHaveText("Claude Code · Opus 9");
 });
 
 test("a new run says in one line whether the same agent goes on, or why a new one took over", async ({ page, orchard }) => {
@@ -397,7 +403,7 @@ for (const width of [360, 480, 600]) {
     await audit(page);
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeInViewport({ ratio: 1 });
     // However much there is to say about the account, the button stays at the right end.
-    await orchard.open("projects/prj-orchard/lead");
+    await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
     await page.getByRole("textbox", { name: "Write to the Lead" }).fill("And the list?");
     await expect(page.getByText(/^Orchard cannot tell who is signed in/)).toBeVisible();
     const right = (one: Locator) => one.evaluate((it) => it.getBoundingClientRect().right);
@@ -408,7 +414,7 @@ for (const width of [360, 480, 600]) {
 test("a short conversation fills the window below the bar, which says that it is a demo", async ({ page, orchard }) => {
   orchard.mock.demo = true;
   const { one } = atWork(orchard, [says(1, "I look at it.")]);
-  for (const [address, box] of [[`threads/${one.id}`, field(page)], ["projects/prj-pack/lead", page.getByRole("textbox")], ["projects/prj-pack?panel=lead.prj-pack", page.getByRole("textbox").last()]] as const) {
+  for (const [address, box] of [[`threads/${one.id}`, field(page)], ["projects/prj-pack?panel=lead.prj-pack", page.getByRole("textbox").last()]] as const) {
     await orchard.open(address);
     await expect(box, address).toBeVisible();
     // In place of the page it is there without a tap, as on a page of its own.

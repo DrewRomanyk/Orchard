@@ -163,7 +163,7 @@ export const test = base.extend<{ web: string; prepared: boolean; demo: boolean;
 
 export { expect };
 
-const CHECK = 'echo "The notes say: $(cat notes.md)"\ngrep -q right notes.md\n';
+export const CHECK = 'echo "The notes say: $(cat notes.md)"\ngrep -q right notes.md\n';
 
 /** A new task whose only check passes on the word "right", and the page on which its design waits. */
 export async function toApprove(page: Page, orchard: Orchard, runs: string[], check = CHECK) {

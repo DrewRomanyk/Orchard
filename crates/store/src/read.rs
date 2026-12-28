@@ -22,6 +22,7 @@ use crate::{
     checks::{CheckState, ProjectCheck},
     conversations::{self, SameAgent, could_go_on},
     home::{self, Priorities, Step},
+    identities::{self, Identity},
     initiatives::{asking, members},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
@@ -103,6 +104,9 @@ pub struct AtLimit {
 pub struct ProjectView {
     pub id: String,
     pub name: String,
+    pub identity: Identity,
+    /// The keys that it had before, oldest first.
+    pub earlier_keys: Vec<String>,
     pub repo: String,
     /// The repository the owner connected. Not used if the folder leads to another one now.
     pub git: String,
@@ -322,6 +326,8 @@ pub struct Publication {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskLine {
     pub id: String,
+    /// Its short name, from the project's key of now, such as `RGW-14`.
+    pub short_name: String,
     pub project: String,
     pub title: String,
     pub workflow: String,
@@ -356,6 +362,8 @@ pub struct PhaseLine {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskSummary {
     pub id: String,
+    /// See [`TaskLine::short_name`].
+    pub short_name: String,
     pub project: String,
     pub project_name: String,
     pub title: String,
@@ -923,6 +931,7 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         let priorities = Priorities::read(&mut tx, space).await?;
+        let identities = identities::all(&mut tx, space).await?;
         let mut projects = Vec::new();
         for row in rows {
             let id: String = row.try_get("id")?;
@@ -931,9 +940,12 @@ impl Store {
                 None => None,
             };
             let older = older_checks(&mut tx, space, &id).await?;
+            let (identity, earlier_keys) = identities::of(&identities, &id)?;
             let how_to_try = how_to_try(&mut tx, space, &id).await?;
             projects.push(ProjectView {
                 older,
+                identity,
+                earlier_keys,
                 proposed_to_try: match how_to_try {
                     Some(_) => None,
                     None => proposed_to_try(&mut tx, space, &id).await?,
@@ -1418,8 +1430,9 @@ pub(crate) async fn lines(
         phases.entry(row.try_get("task")?).or_default().push(line);
     }
     let rows = sqlx::query(
-        "SELECT t.id, t.project, t.title, t.workflow, c.at AS updated_at
-            FROM tasks t LEFT JOIN changes c ON c.space=t.space AND c.task=t.id
+        "SELECT t.id, t.project, i.key||'-'||t.number AS short_name, t.title, t.workflow, c.at AS updated_at
+            FROM tasks t JOIN identities i ON i.space=t.space AND i.project=t.project
+            LEFT JOIN changes c ON c.space=t.space AND c.task=t.id
             WHERE t.space=?1 AND (?2 IS NULL OR t.project=?2)
             ORDER BY c.at DESC, t.id DESC",
     )
@@ -1435,6 +1448,7 @@ pub(crate) async fn lines(
         Ok(TaskLine {
             ranked: priorities.of_task(&id, initiative.as_deref(), &project),
             project,
+            short_name: row.try_get("short_name")?,
             title: row.try_get("title")?,
             workflow: row.try_get("workflow")?,
             updated_at: row.try_get("updated_at")?,
@@ -1550,6 +1564,7 @@ impl TaskSummary {
         let followed: BTreeSet<_> = over.cloned().collect();
         TaskLine {
             id: self.id.clone(),
+            short_name: self.short_name.clone(),
             project: self.project.clone(),
             title: self.title.clone(),
             workflow: self.workflow.clone(),
@@ -1683,13 +1698,14 @@ async fn summaries(
     task: Option<&str>,
 ) -> Result<Vec<TaskSummary>> {
     let rows = sqlx::query(
-        "SELECT t.id, t.project, j.name AS project_name, t.title, t.workflow,
+        "SELECT t.id, t.project, i.key||'-'||t.number AS short_name, j.name AS project_name, t.title, t.workflow,
         (SELECT c.at FROM changes c WHERE c.space=t.space AND c.task=t.id) AS updated_at,
         (SELECT max(r.number) FROM revisions r WHERE r.space=t.space AND r.task=t.id) AS latest,
         (SELECT r.at FROM revisions r WHERE r.space=t.space AND r.task=t.id
             ORDER BY r.number DESC LIMIT 1) AS revised_at,
         b.number, b.revision, b.by, b.at
         FROM tasks t JOIN projects j ON j.space=t.space AND j.id=t.project
+        JOIN identities i ON i.space=t.space AND i.project=t.project
         LEFT JOIN publications b ON b.space=t.space AND b.task=t.id AND b.number=
             (SELECT max(n.number) FROM publications n WHERE n.space=t.space AND n.task=t.id)
         WHERE t.space=?1 AND (?2 IS NULL OR t.id=?2) ORDER BY t.rowid",
@@ -1724,6 +1740,7 @@ async fn summaries(
         Ok(TaskSummary {
             ranked: priorities.of_task(&id, initiative.as_deref(), &project),
             project,
+            short_name: row.try_get("short_name")?,
             project_name: row.try_get("project_name")?,
             title: row.try_get("title")?,
             workflow: row.try_get("workflow")?,

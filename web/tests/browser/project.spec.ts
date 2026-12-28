@@ -1,5 +1,5 @@
 import { noProgram, STOPPED } from "../../mock/server.ts";
-import { audit, beside, dock, expect, startLater, test, toSettings, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, startLater, test, toSettings, type Orchard, takes, beside } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
 const FIELD = "Write to the Lead";
@@ -58,11 +58,11 @@ test("the settings name the agent for new work, and the owner chooses another or
   project(orchard).agent = { accountId: "acc-codex", asks: { effort: "low" } };
   await orchard.open("projects/prj-orchard/settings");
   const area = page.getByRole("region", { name: "Agent for new tasks" });
-  await expect(area).toContainText("Codex, the default model with low effort. Chosen already for all new tasks.");
+  await expect(area).toContainText("Codex chooses the model, with low effort. Chosen already for all new tasks.");
   await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
   await expect(area.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
   await audit(page);
-  await area.getByRole("radio", { name: "Ask me each time" }).check();
+  await takes(area, /^Ask me each time/);
   // It stays in sight until it is saved.
   await expect(area.getByRole("button", { name: "Close the agent for new tasks" })).toHaveCount(0);
   await area.getByRole("button", { name: "Save this agent" }).click();
@@ -479,8 +479,8 @@ test("the owner says where the project is on GitHub, and reads why it cannot be 
 
 test("write to the Lead at work and at rest, always with the same button", async ({ page, orchard }) => {
   const { mock } = orchard;
-  await orchard.open("projects/prj-orchard/lead");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("The Lead of Orchard");
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await expect(page.getByRole("heading", { name: "The Lead of Orchard" })).toBeVisible();
   const talk = page.getByRole("log", { name: "What you and the Lead wrote" });
   const field = page.getByRole("textbox", { name: FIELD });
   const [send, stop] = ["Send", "Stop"].map((name) => page.getByRole("button", { name, exact: true }));
@@ -524,7 +524,7 @@ test("a message to the Lead that waits goes out without more words, and the page
   Object.assign(lead, { status: "stopped", run: { generation: 4, accountId: "acc-claude", ownLogins: true, startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 0, revision: 0 } });
   mock.world.logs.set("lead prj-pack", [{ n: 1, run: 4, at, kind: "ran", text: "gh pr list" }]);
   mock.leftForLead("prj-pack", "Is the review skill still too long?");
-  await orchard.open("projects/prj-pack/lead");
+  await orchard.open("projects/prj-pack?panel=lead.prj-pack");
   const talk = page.getByRole("log");
   await expect(talk).toContainText(/It was stopped at .*\. You stopped it\./);
   await expect(talk.getByRole("group", { name: "You" })).toContainText("Not read yet");
@@ -546,7 +546,7 @@ const said = (orchard: Orchard, id = "prj-orchard") => orchard.mock.world.leadTa
 
 test("a message to the Lead whose answer was lost arrives once, whatever happens meanwhile", async ({ page, orchard }) => {
   const { mock } = orchard;
-  await orchard.open("projects/prj-orchard/lead");
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   const field = page.getByRole("textbox", { name: FIELD });
   const send = page.getByRole("button", { name: "Send", exact: true });
   // It arrived, and only the answer was lost.
@@ -595,7 +595,7 @@ test("a tap to the Lead that rests on something older is refused after a lost an
   let free = Promise.resolve();
   let go = () => {};
   await page.route("**/lead/messages", async (route) => { if (route.request().method() === "GET") await free; await route.fallback(); });
-  await orchard.open("projects/prj-orchard/lead");
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   const field = page.getByRole("textbox", { name: FIELD });
   await field.fill("Look again");
   mock.leavesAtTap = true;
@@ -622,7 +622,7 @@ test("a tap to the Lead that rests on something older is refused after a lost an
 test("the field for the Lead is locked while a message is sent, and stays in view while messages come in", async ({ page, orchard }) => {
   const { mock } = orchard;
   for (let i = 0; i < 20; i++) mock.leftForLead("prj-orchard", `Line ${i}`);
-  await orchard.open("projects/prj-orchard/lead");
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   const field = page.getByRole("textbox", { name: FIELD });
   const send = page.getByRole("button", { name: "Send", exact: true });
   // A long conversation opens at its end.
@@ -644,7 +644,7 @@ test("the field for the Lead is locked while a message is sent, and stays in vie
 
 test("a message goes to a Lead at work whatever a start would cost, and the line below the field says who pays", async ({ page, orchard }) => {
   const { mock } = orchard;
-  await orchard.open("projects/prj-orchard/lead");
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   const field = page.getByRole("textbox", { name: FIELD });
   await field.fill("One more thing");
   const codex = mock.world.accounts.find((one) => one.id === "acc-codex")!;
@@ -656,7 +656,7 @@ test("a message goes to a Lead at work whatever a start would cost, and the line
   await expect(field).toHaveValue("");
   mock.leadReplies("prj-orchard", "Done.");
   await expect(page.getByRole("log").getByText("Done.")).toBeVisible();
-  await page.getByRole("button", { name: /^Codex/ }).click();
+  await page.getByRole("button", { name: /^Who answers: Codex/ }).click();
   await expect(page.getByRole("dialog").getByText("Paid by: Your ChatGPT plan, which has changed.")).toBeVisible();
 });
 
@@ -785,13 +785,14 @@ const letters = (from: number, to: number, state: "waits" | "answered") => Array
   n: from + i, from: "owner" as const, by: "Owner", at: "2026-01-01T00:00:00Z", text: `Letter ${from + i}`, state,
 }));
 const letter = (page: Page, n: number) => page.getByRole("log").getByText(`Letter ${n}`, { exact: true });
-const toTop = (page: Page) => page.evaluate(() => scrollTo(0, 0));
+/** Beside a page the panel scrolls, and in its place the window. */
+const toTop = (page: Page) => page.evaluate(() => (document.querySelector("[data-panel] .overflow-y-auto") ?? window).scrollTo(0, 0));
 
 test("older messages with the Lead come in by themselves, in place, and a page that failed is asked for again", async ({ page, orchard }) => {
   orchard.mock.world.leadTalk.set("prj-orchard", letters(1, 201, "answered"));
   orchard.mock.world.logs.delete("lead prj-orchard");
   await page.route("**/lead/messages?before=102", route => route.abort(), { times: 1 });
-  await orchard.open("projects/prj-orchard/lead");
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   await expect(letter(page, 201)).toBeInViewport();
   await expect(letter(page, 101)).toHaveCount(0);
   await toTop(page);
@@ -818,7 +819,7 @@ test("a task of this project that the Lead names is a card below its words, and 
     { n: 2, from: "lead", by: "acc-claude", at: "2026-01-01T00:01:00Z", text: `First ${mock.task("t-logs").title}, then t-index. Not t-names-build and not ${elsewhere.title}. [Here](https://evil.example)` },
   ]);
   mock.world.logs.delete("lead prj-orchard");
-  await orchard.open("projects/prj-orchard/lead");
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   const cards = page.getByRole("log").getByRole("link");
   await expect(cards).toHaveCount(2);
   for (const id of ["t-logs", "t-index"]) await expect(cards.filter({ hasText: mock.task(id).title })).toHaveAttribute("href", `#/tasks/${id}`);
@@ -828,7 +829,7 @@ test("an older message to the Lead never shows a state that may be over", async 
   const { mock } = orchard;
   mock.world.leadTalk.set("prj-orchard", letters(1, 150, "waits"));
   mock.world.logs.delete("lead prj-orchard");
-  await orchard.open("projects/prj-orchard/lead");
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   const waits = page.getByRole("group", { name: "You" }).filter({ hasText: /Waits in line|Not read yet/ });
   await expect(waits).toHaveCount(100);
   // Letter 51 leaves the newest ones while it waits, and then the Lead answers everything.
@@ -849,7 +850,7 @@ test("older messages that arrive after the conversation moved far on are not sho
   let release = () => {};
   const held = new Promise<void>((done) => { release = done; });
   await page.route("**/lead/messages?before=102", async (route) => { await held; await route.continue(); }, { times: 1 });
-  await orchard.open("projects/prj-orchard/lead");
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   await expect(letter(page, 201)).toBeInViewport();
   const asks = page.waitForRequest("**/lead/messages?before=102");
   await toTop(page);

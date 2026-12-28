@@ -191,6 +191,28 @@ pub fn limit(_: &str, real: std::time::Duration) -> std::time::Duration {
     real
 }
 
+/// The disk as `ORCHARD_DISK` plays it: how much is free and how much there is at all, in millions of
+/// bytes, as in `3100 500000`, or a file that says so. The real one if there is neither.
+#[cfg(debug_assertions)]
+pub fn disk(real: orchard_core::room::Disk) -> orchard_core::room::Disk {
+    let Ok(played) = std::env::var("ORCHARD_DISK") else {
+        return real;
+    };
+    let played = std::fs::read_to_string(&played).unwrap_or(played);
+    let number = |text: &str| text.parse::<u64>().ok();
+    let numbers = played.trim().split_once(' ');
+    let numbers = numbers.and_then(|(free, whole)| Some((number(free)?, number(whole)?)));
+    numbers.map_or(real, |(free, whole)| orchard_core::room::Disk {
+        free: free * orchard_core::room::MB,
+        whole: whole * orchard_core::room::MB,
+    })
+}
+
+#[cfg(not(debug_assertions))]
+pub fn disk(real: orchard_core::room::Disk) -> orchard_core::room::Disk {
+    real
+}
+
 /// Whether agents start in closed rooms already, because `ORCHARD_OPENS_ROOMS` is set. Goes once every
 /// owner can start one.
 pub fn opens_rooms() -> bool {

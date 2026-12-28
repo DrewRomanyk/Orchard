@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, expect, test, type Orchard, takes } from "./orchard.ts";
 
 const PATH = "/api/projects/prj-orchard/accepts";
 const flow = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
@@ -86,8 +86,7 @@ async function leadOn(page: Page, orchard: Orchard, name: string, ends: boolean)
   await page.goto(`${orchard.url}#/projects/prj-orchard/settings`);
   const lead = page.getByRole("region", { name: "Project Lead" });
   await lead.getByRole("button", { name: /^(Change the|Choose a) Lead$/ }).click();
-  // The models of an account stand in the same place once they are known, and one can have the name of its tool.
-  await lead.locator("[name=lead]").and(lead.getByRole("radio", { name })).check();
+  await takes(lead, name);
   await expect(lead.getByText("Saving this ends what the Lead may accept.")).toHaveCount(ends ? 1 : 0);
   await lead.getByRole("button", { name: /^Save/ }).click();
   await expect(lead.getByRole("button", { name: "Change the Lead" })).toBeVisible();
@@ -116,6 +115,8 @@ test("a Lead that the owner saved themselves is no news on the next page, howeve
   give(orchard);
   await orchard.open("projects/prj-orchard");
   await leadOn(page, orchard, "Stand-in", true);
+  // What this test holds back below must not be the news of this first save.
+  await expect(page.getByRole("region", { name: "Project Lead" })).toContainText(/^Project LeadStand-in\./);
   let hear = () => {};
   const late = new Promise<void>((done) => (hear = done));
   await page.route("**/api/projects", async (route) => { await late; await route.continue(); });

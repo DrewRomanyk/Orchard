@@ -375,6 +375,7 @@ const STILL: &[(&str, &str)] = &[
     ("sort_home", "about Home"),
     ("look_at_answers", "decides nothing"),
     ("set_budget", "about an account"),
+    ("set_favorite", "about an account"),
     ("set_balanced", "about an account"),
     ("agree_to_kind", "about a kind of artifact"),
     ("take_back_kind", "about a kind of artifact"),

@@ -7,9 +7,9 @@ mod desk;
 
 use desk::*;
 use orchard_store::{
-    Aim, Approve, Change, Decide, Ending, Fate, FateState, Finds, Handed, LeadStatus, MessageView,
-    Order, OwnWords, Progress, Receiver, Refusal, Saving, Store, TalkShown, TalkView, Tapped, UpTo,
-    Verdict, Word, Worker,
+    AboutKind, Aim, Approve, Change, Decide, Ending, Fate, FateState, Finds, Handed, LeadStatus,
+    MessageAbout, MessageView, Order, OwnWords, Progress, Receiver, Refusal, Saving, Store,
+    TalkShown, TalkView, Tapped, UpTo, Verdict, Word, Worker,
 };
 use sqlx::Result;
 
@@ -63,6 +63,7 @@ impl InThread {
             generation: view.run.generation,
             working: view.status == LeadStatus::Working,
             newest: view.newest,
+            mark: 0,
         })
     }
 
@@ -291,11 +292,18 @@ async fn a_message_to_the_lead_goes_back_with_the_thread_it_handed_over() -> Res
         wanted_by: None,
     };
     let initiative = done(store.create_initiative(tap(), project, aim).await?);
+    let about = MessageAbout {
+        kind: AboutKind::Task,
+        task: thread.desk.ready("Bells").await?,
+        thing: None,
+        says: "Task: Bells".into(),
+    };
     let write = async |says, with: Option<UpTo<'_>>, shown| {
-        // Both or none, because only the second message has them.
+        // All or none, because only the second message has them.
         let word = Word {
             says,
             thread: with,
+            about: with.map(|_| &about),
             initiative: with.map(|_| &*initiative),
         };
         let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
@@ -311,6 +319,7 @@ async fn a_message_to_the_lead_goes_back_with_the_thread_it_handed_over() -> Res
         generation: lead.worker.generation,
         working: true,
         newest: one,
+        mark: 0,
     };
     done(write("Do this", Some(up_to), shown).await?);
     let two = store.talk_before("home", project, None, 9).await?[1].seq;
@@ -331,12 +340,14 @@ async fn a_message_to_the_lead_goes_back_with_the_thread_it_handed_over() -> Res
     assert_eq!(handed().await?.unwrap().handed_to.len(), 1);
     let line = &store.talk_before("home", project, None, 9).await?[1];
     assert!(line.initiative.is_some());
+    assert_eq!(line.about.as_ref(), Some(&about));
     let taken = store.change_words(tap(), change(two, "Do this", None));
     done(taken.await?);
     assert!(handed().await?.unwrap().handed_to.is_empty());
     let line = &store.talk_before("home", project, None, 9).await?[1];
     assert_eq!((&*line.says, &line.thread), ("", &None));
     assert_eq!(line.initiative, None, "nobody wants anything there");
+    assert_eq!(line.about, None, "no words are left that are about it");
     let change = store.change_words(tap(), change(one, "Plan it", Some("Plan it well")));
     done(change.await?);
     let talk = store.talk_for_lead(&lead.worker, 20).await?.unwrap();
@@ -363,6 +374,7 @@ async fn words_that_a_lead_read_with_their_thread_stay() -> Result<()> {
     let word = Word {
         says: "Plan it",
         thread: Some(with),
+        about: None,
         initiative: None,
     };
     let shown = TalkShown::default();
@@ -404,6 +416,7 @@ async fn words_that_a_lead_had_no_room_for_can_still_change() -> Result<()> {
             thread: &thread.id,
             newest,
         }),
+        about: None,
         initiative: None,
     };
     let shown = TalkShown::default();
@@ -843,9 +856,11 @@ async fn data_from_before_never_claims_that_nobody_got_a_message() -> Result<()>
     store.set_aside(&worker, None).await?;
     done(on.desk.start(&on.task, 0).await?);
     let new = on.note("Twice", 2, true).await?;
-    let before = "ALTER TABLE deliveries DROP COLUMN given;
+    // The number just below the one that brought this.
+    let before =
+        "ALTER TABLE deliveries DROP COLUMN given; ALTER TABLE deliveries DROP COLUMN first;
         ALTER TABLE lead_messages DROP COLUMN given;
-        ALTER TABLE thread_messages DROP COLUMN given; PRAGMA user_version = 57;";
+        ALTER TABLE thread_messages DROP COLUMN given; PRAGMA user_version = 64;";
     sqlx::raw_sql(before).execute(&on.desk.raw).await?;
 
     let store = Store::open(&on.desk.file).await?;

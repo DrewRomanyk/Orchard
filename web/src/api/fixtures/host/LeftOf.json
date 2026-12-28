@@ -2,6 +2,10 @@
   {
     "left": 11,
     "name": "Weekly",
+    "pace": {
+      "even": 5,
+      "is": "under"
+    },
     "resets": "2026-12-29T01:42:22Z"
   },
   {

@@ -1,6 +1,8 @@
+import { readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { dock, needsYou, step } from "../browser/orchard.ts";
-import { expect, test, toApprove } from "./orchard.ts";
+import { CHECK, expect, test, toApprove } from "./orchard.ts";
 
 // Several runs and their checks follow each other here, and a busy computer takes its time for that.
 test.describe.configure({ timeout: 180_000 });
@@ -92,4 +94,23 @@ test("while the checks run nothing needs the owner, and they can take the tries 
   await page.goto(`${orchard.url}#/needs-you`);
   await needsYou(page, 1);
   await expect(page.getByRole("main")).toContainText("Wrote one");
+});
+
+test("the task asks for a decision only once the checks of its result have ended", async ({ page, orchard }) => {
+  // A check sees only its own copy of the files, so it waits there until the test takes this away.
+  await toApprove(page, orchard, ["one", "right"].map(handsIn), `touch held\nwhile [ -e held ]; do sleep 0.2; done\n${CHECK}`);
+  const held = () => readdirSync(orchard.dir, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith("/held"));
+  await approve(page).click();
+  const asked = page.getByRole("region", { name: "What is asked of you" });
+  // The first ends with a failure and goes back by itself, the second passes.
+  for (const n of [1, 2]) {
+    await expect(asked).toContainText(`Its checks have not all ended. If one fails, Orchard sends the work back by itself. That would be try ${n} of 3.`, PLAYED);
+    await expect(asked).toContainText("Nothing needs you now.");
+    await expect(asked).not.toContainText("waits for your decision");
+    await expect(dock(page).getByRole("button", { name: "Ask for changes" }), "the owner may still step in").toBeVisible();
+    await expect.poll(() => held().length, PLAYED).toBe(1);
+    rmSync(join(orchard.dir, held()[0]!));
+  }
+  await expect(asked).toContainText("The result of Implement waits for your decision", PLAYED);
+  await expect(asked).not.toContainText("Nothing needs you now.");
 });

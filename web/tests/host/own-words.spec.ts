@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { dock } from "../browser/orchard.ts";
+import { dock, takes } from "../browser/orchard.ts";
 import { expect, test, toApprove } from "./orchard.ts";
 
 const mine = (page: Page, text: string) => page.getByRole("group", { name: "You", exact: true }).filter({ hasText: text });
@@ -13,9 +13,7 @@ test("what waits can have other words or be taken back, a stop starts nothing, a
   orchard.script("thread", "hang\n");
   await orchard.open("threads/new");
   await page.getByLabel("What do you want to think over?").fill("Look at the export");
-  await page.getByRole("button", { name: "Choose who answers" }).click();
-  await page.getByRole("radio", { name: /Stand-in/ }).check();
-  await page.keyboard.press("Escape");
+  await takes(page, /^Stand-in/);
   await page.getByRole("button", { name: "Send", exact: true }).click();
   const stop = page.getByRole("button", { name: "Stop", exact: true });
   await expect(stop).toBeVisible();

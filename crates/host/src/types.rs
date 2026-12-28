@@ -127,6 +127,11 @@ words! {
     /// `open` waits for the owner. A newer list of the Lead takes its place.
     enum ProposalState { Open, Accepted, Declined, }
     enum LeadStatus { Idle, Working, Stopped, }
+    /// The pictures that Orchard draws for a project. None of them says anything about a state.
+    enum ProjectIcon {
+        Box, Rocket, Globe, Bolt, Shield, Mountain, Card, Flask, Leaf, Book, Wrench, Chart, Star, Compass,
+        Terminal, Heart, Camera, Music, Home, Folder,
+    }
     /// Whose turn it is in a thread, and its place in a list.
     ///
     /// - `yours`: the agent answered, asks something or failed, and the owner put it away neither for a
@@ -159,6 +164,7 @@ words! {
     enum Weight { Blocks, Matters, Small, }
     /// `lead_when_sure` is the Lead, and the owner if something hints at a doubt.
     enum SuggestedWho { LeadWhenSure, Lead, }
+    enum PaceIs { Under, On, Over, }
     enum AcceptNeed { ChecksPassed, IndependentReview, }
     /// `lead_when_sure` is the Lead, and the owner as soon as something speaks against it.
     enum AcceptWho { Owner, LeadWhenSure, }
@@ -193,6 +199,12 @@ words! {
     /// - `unsure`: an agent got them and ended without a word about them. The next one gets them again.
     /// - `taken_back`: the owner took them back before any agent got them. Their text is empty.
     enum FateState { Waits, Got, Read, Unsure, TakenBack, }
+    /// What the owner had before them when they wrote to a Lead.
+    enum AboutKind { Task, Question, Result, Artifact, }
+    /// - `refreshed`: the Lead begins anew. No later run gets what stands above, except what still has
+    ///   no answer.
+    /// - `changed`: the owner chose another Lead, or none.
+    enum MarkKind { Refreshed, Changed, }
     /// Who wrote in a thread.
     enum Speaker { Owner, Agent, }
     /// `paused` would need the owner, but its project is paused. So it waits there and asks nobody.
@@ -282,6 +294,9 @@ sent! {
     struct Project {
         id: Id,
         name: String,
+        identity: ProjectIdentity,
+        /// The keys that it had before. They still find its tasks.
+        earlier_keys: Vec<String>,
         priority: Ranked,
         /// Absolute path of a local git repository.
         repo: String,
@@ -378,6 +393,9 @@ sent! {
     struct ArchivedProject {
         id: Id,
         name: String,
+        identity: ProjectIdentity,
+        /// See `Project.earlierKeys`.
+        earlier_keys: Vec<String>,
         repo: String,
         base: String,
         open_tasks: i64,
@@ -665,6 +683,9 @@ sent! {
         ;
         /// Present while a worker is at work and Orchard cannot see it.
         unseen: Unseen,
+        /// Why its worker has not begun yet: the disk has too little room. One sentence of Orchard's,
+        /// with the numbers. It begins by itself, and Stop ends the wait.
+        no_room: String,
     }
 
     /// The plugin that runs this worker cannot say how it is. That does not end it, and what it hands
@@ -678,6 +699,9 @@ sent! {
 
     struct TaskSummary {
         id: Id,
+        /// The key of its project and its number there, such as `RGW-14`. The number never changes. An
+        /// earlier key of the project finds the task too.
+        short_name: String,
         project_id: Id,
         title: String,
         workflow: String,
@@ -701,6 +725,9 @@ sent! {
 
     /// The whole sentence is Orchard's. `on` is the other task, for a link.
     struct WaitLine { on: Id, until: Point, says: String, }
+
+    /// Which task a short name is about.
+    struct FoundTask { task_id: Id, }
 
     struct Task {
         #[serde(flatten)]
@@ -1032,6 +1059,8 @@ sent! {
         by: String,
         at: String,
         text: String,
+        /// The lines across the conversation right below this message, oldest first.
+        marks: Vec<LeadMark>,
         ;
         /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
         /// `waits` needs a tap.
@@ -1040,6 +1069,8 @@ sent! {
         fate: Fate,
         /// Only for the owner's: the thread that they handed over with it.
         thread: WithThread,
+        /// Only for the owner's.
+        about: About,
         /// Only for the owner's: where they want what they ask for.
         initiative: WishedIn,
     }
@@ -1054,6 +1085,20 @@ sent! {
         ;
         /// When an agent got them last. Absent if none did, or if that was before Orchard wrote it down.
         at: String,
+    }
+
+    /// Something that the owner did to the Lead between two messages.
+    struct LeadMark {
+        /// Goes up with every line. A tap for the Lead sends back the last one below the last message.
+        n: i64,
+        at: String,
+        what: MarkKind,
+        ;
+        /// Only for `changed`. Absent if the project had no Lead before, or has none after it.
+        was: Agent,
+        now: Agent,
+        /// The generation of the run that this stopped.
+        ended: i64,
     }
 
     struct WishedIn { initiative_id: Id, name: String, }
@@ -1304,7 +1349,8 @@ sent! {
         ;
         /// Since when it runs. Absent for one that waits or has ended.
         started_at: String,
-        /// The end of its output, bounded. Inert text from the worker's own code.
+        /// The end of its output, bounded. Inert text from the worker's own code. While it waits for room
+        /// on the disk, Orchard's own sentence about that.
         output: String,
     }
 
@@ -1980,6 +2026,13 @@ sent! {
         is_default: bool,
     }
 
+    /// A model that the owner marked. It stands first wherever they choose one, and permits nothing.
+    struct Favorite {
+        account_id: Id,
+        /// As the tool lists it, or did. It can be gone by now.
+        model: String,
+    }
+
     /// What an account's tool says about its limits. Orchard keeps it in memory only.
     struct WhatIsLeft {
         /// In the tool's order. Empty if nobody knows. Then `why` says so, or it is being read.
@@ -2006,6 +2059,18 @@ sent! {
         of: String,
         /// When it starts again. Absent if the tool does not say.
         resets: String,
+        /// Absent wherever it would be a guess, such as without a time to start again.
+        pace: Pace,
+    }
+
+    /// How a limit is used, compared with its time, when it was read. It holds up nothing.
+    struct Pace {
+        is: PaceIs,
+        /// What would be left with even use until it starts again. In whole percent, rounded down.
+        even: u8,
+        ;
+        /// When nothing is left at the speed so far, only for `over`. It can have passed since then.
+        runs_out: String,
     }
 
     struct KeptAnswer {
@@ -2641,6 +2706,21 @@ pub struct AcceptBy {
     pub needs: Vec<AcceptNeed>,
 }
 
+/// How a project looks and what its tasks are called. It says nothing about the state of anything.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(deny_unknown_fields)]
+pub struct ProjectIdentity {
+    pub icon: ProjectIcon,
+    /// Exactly one, shown in the place of the icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+    /// `#rrggbb`. It may be hard to see on some theme, so a page adapts it.
+    pub color: String,
+    /// 2 to 4 of A to Z and 0 to 9, starting with a letter. Its tasks are called by it, such as `RGW-14`.
+    pub key: String,
+}
+
 /// How the owner tries a result of the project themselves, in a browser. It is no check and proves
 /// nothing. The program has to listen on the port that `PORT` names, and stay in the foreground.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2681,6 +2761,21 @@ pub struct Asks {
     /// How hard it thinks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+}
+
+/// What a message to a Lead is about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct About {
+    pub kind: AboutKind,
+    pub task_id: Id,
+    /// Of the question, the result or the artifact. Absent for the task itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Id>,
+    /// The words on screen. The Lead gets the same ones. If they are other ones now, the tap is
+    /// outdated.
+    pub says: String,
 }
 
 /// An account, and what the owner asks its tool for.
@@ -2789,6 +2884,14 @@ received! {
         checks: Vec<CheckCommand>,
         /// The settings on screen before the change.
         was: SettingsShown,
+    }
+
+    /// A key that another project has or had is refused. The earlier ones of this one still find its tasks.
+    struct SetIdentity {
+        request_id: RequestId,
+        identity: ProjectIdentity,
+        /// `Project.identity` as it was on screen.
+        was: ProjectIdentity,
     }
 
     /// Reads the branch before anything is changed, so a wrong name is refused.
@@ -3497,6 +3600,17 @@ received! {
         pause: Option<i64>,
     }
 
+    /// The Lead begins a fresh conversation. The messages stay for the owner. Nothing starts, and
+    /// what has no answer waits for the next run.
+    struct RefreshLead {
+        request_id: RequestId,
+        /// As in `WriteToLead`. If it is at work, this stops it.
+        generation: i64,
+        working: bool,
+        newest: i64,
+        mark: Option<i64>,
+    }
+
     /// Starts the Lead with the same tap, unless it is at work. Then the message waits for it.
     struct WriteToLead {
         request_id: RequestId,
@@ -3504,6 +3618,8 @@ received! {
         text: Option<String>,
         /// Hands over a thread with the text, which it then needs. The text is the wish.
         thread: Option<UpTo>,
+        /// Goes with the text, as it stood on screen.
+        about: Option<About>,
         /// With a text: the open initiative of the project in which the owner wants it.
         initiative: Option<Id>,
         /// The Lead's account, which this may start.
@@ -3515,6 +3631,9 @@ received! {
         working: bool,
         /// The last message on screen, or 0.
         newest: i64,
+        /// The last `LeadMark.n` below that message. Absent if there is none. It says what the Lead
+        /// still gets.
+        mark: Option<i64>,
         /// As in `AskLead`.
         pause: Option<i64>,
     }
@@ -3678,6 +3797,13 @@ received! {
         starts: Starts,
         /// `Account.by_use` on screen, so a yes never counts for other settings.
         by_use: PaidByUse,
+    }
+
+    struct SetFavorite {
+        request_id: RequestId,
+        /// `OfferedModel.name`.
+        model: String,
+        is_favorite: bool,
     }
 
     struct SetBudget {

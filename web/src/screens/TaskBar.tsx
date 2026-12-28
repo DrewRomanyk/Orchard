@@ -8,16 +8,19 @@ import { Dots, SidePanel } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
 import { useLines, useWalk } from "../frame/lines.ts";
 import { useWork } from "../frame/Sidebar.tsx";
+import { leadIs } from "../frame/state.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { nextWords, NextWords } from "../frame/Walk.tsx";
 import { Inert } from "../text/Text.tsx";
-import { isField, onTop } from "../ui/focus.ts";
+import { closed, isField, onTop } from "../ui/focus.ts";
 import { placeOf } from "../ui/notices.ts";
-import { go, href, withPanel } from "../ui/route.ts";
+import { go, href, openPanel, opensElsewhere, withPanel } from "../ui/route.ts";
 import { DoneContext, useChange, useDraft } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
+import { leadPanel } from "./about.ts";
 import { Add } from "./Artifacts.tsx";
+import { LeadButton } from "./Ask.tsx";
 import { Move, useBelongs } from "./Belongs.tsx";
 import { StopNow } from "./Begin.tsx";
 import { canStart, Arrange } from "./ByItself.tsx";
@@ -37,10 +40,12 @@ import type { TaskView } from "./Task.tsx";
  * With large text on a small phone there is no room for the second, and it stands in the menu.
  */
 export function TaskBar(of: { task: Task; view: TaskView; phase: Phase | undefined; design: Reads }) {
-  const { task } = of;
+  const { task, view } = of;
+  const work = useWork();
   return (
     <BarEnd>
       <NextDecision id={task.id} />
+      {view.project?.lead && <LeadButton project={task.projectId} is={leadIs(work, task.projectId)} about={{ kind: "task", taskId: task.id }} className="max-sm:hidden" />}
       <PanelLink panel={`task.${task.id}`} aria-label="About this task" title="About this task" className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "text-foreground max-[17rem]:hidden")}><SidePanel /></PanelLink>
       <Menu {...of} />
     </BarEnd>
@@ -94,7 +99,7 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
   const goes = task.stage === "open" || task.stage === "on_its_way";
   const running = goes ? task.phaseDetails.filter(isRunning) : [];
   const noted = task.phaseDetails.find((one) => takesNotes(one, task) && !["done", "left_out"].includes(one.status));
-  const again = phase?.status === "done" && phase.result && task.stage !== "dropped" ? phase : task.phaseDetails.findLast((one) => one.status === "done" && one.result && task.stage !== "dropped");
+  const accepted = task.stage === "dropped" ? [] : task.phaseDetails.filter((one) => one.status === "done" && one.result);
   const without = task.stage === "dropped" ? undefined : restOf(task);
   const left = comesBack(task);
   const merge = useMerge(task);
@@ -120,7 +125,7 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
       saysMerged(task) && { key: "merged", name: "Say whether it is merged…", title: task.plan.flag === undefined ? "Is it merged?" : "Is it merged and on?", wide: true, draw: () => <Merged task={task} bare /> },
       left !== undefined && { key: "bring back", name: `Bring ${left} back…`, title: `Bring ${left} back?`, draw: () => <BringItBack task={task} left={task.leftOut!} /> },
       without !== undefined && { key: "without", name: `Go on without ${without}…`, title: `Go on without ${without}?`, draw: () => <GoOn task={task} rest={task.rest!} /> },
-      again && { key: "reopen", name: `Reopen ${again.name}…`, title: `Reopen ${again.name}?`, draw: () => <Reopen phase={again} task={task} resultId={again.result!.id} /> },
+      ...accepted.map((one): Item => ({ key: `reopen ${one.id}`, name: `Reopen ${one.name}…`, title: `Reopen ${one.name}?`, draw: () => <Reopen phase={one} task={task} resultId={one.result!.id} /> })),
       goes && { key: "drop", name: "Drop this task…", title: "Drop this task?", bad: true, draw: () => <Drop task={task} /> },
     ],
   ];
@@ -139,13 +144,27 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
             </div>
           ))}
           <DropdownMenuSeparator />
-          <DropdownMenuLink className="hidden max-[17rem]:flex" href={withPanel(location.hash, `task.${task.id}`)}>About this task</DropdownMenuLink>
+          {/* A phone has no room for the button. */}
+          {view.project?.lead && <PanelItem className="hidden max-sm:flex" panel={leadPanel(task.projectId, { kind: "task", taskId: task.id })}>Ask the Lead</PanelItem>}
+          <PanelItem className="hidden max-[17rem]:flex" panel={`task.${task.id}`}>About this task</PanelItem>
           <DropdownMenuLink href={href(["projects", task.projectId])}>{view.project?.paused ? "The project is paused" : "Pause its project"}</DropdownMenuLink>
         </DropdownMenuContent>
       </DropdownMenu>
       <Window title={open?.title ?? ""} open={open !== undefined} close={close} wide={open?.wide === true}>{() => open?.draw?.(close)}</Window>
       {merge?.question}
     </>
+  );
+}
+
+/** Leads from the menu to a panel. On a phone that hides the page, and a menu of a hidden page never finishes closing. So the panel comes after it. */
+function PanelItem({ panel, className, children }: { panel: string; className: string; children: string }) {
+  return (
+    <DropdownMenuLink className={className} href={withPanel(location.hash, panel)} onClick={(event) => {
+      if (opensElsewhere(event)) return;
+      event.preventDefault();
+      const at = location.hash;
+      void closed().then(() => { if (location.hash === at) openPanel(panel); });
+    }}>{children}</DropdownMenuLink>
   );
 }
 
