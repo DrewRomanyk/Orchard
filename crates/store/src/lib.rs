@@ -16,6 +16,7 @@ mod events;
 mod favorites;
 mod home;
 mod host;
+mod identities;
 mod initiatives;
 mod kinds;
 mod lead_accepts;
@@ -83,6 +84,7 @@ pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
     Standing, Worked,
 };
+pub use identities::Identity;
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
 pub use kinds::{ChosenPerson, KindYes};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
@@ -191,7 +193,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 62;
+pub const VERSION: i64 = 63;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -673,6 +675,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0
                 CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
         ),
+        ("tasks", "number", "INTEGER"),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
@@ -742,6 +745,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    identities::fill(&mut tx).await?;
     let number = format!("PRAGMA user_version = {VERSION}");
     tx.execute(&*number).await?;
     rebuild::step("upgraded");

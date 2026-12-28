@@ -434,6 +434,7 @@ pub fn full_design() -> Design {
 pub fn summary() -> TaskSummary {
     TaskSummary {
         id: s("t-1"),
+        short_name: s("RGW-14"),
         project_id: s("pr-1"),
         title: s("Quiet hours"),
         workflow: s("Build a change"),
@@ -711,6 +712,8 @@ pub fn project(lead: Option<Lead>) -> Project {
         id: s("pr-1"),
         starts_from: r#"["main",["github.com","tide/timer","main"]]"#.into(),
         name: s("Orchard"),
+        identity: identity(ProjectIcon::Leaf),
+        earlier_keys: vec![s("OLD")],
         priority: ranked(PriorityFrom::Own),
         repo: s("/code/orchard"),
         git: s("/code/orchard/.git"),
@@ -730,6 +733,15 @@ pub fn project(lead: Option<Lead>) -> Project {
             asks: Some(asks()),
         }),
         lead,
+    }
+}
+
+pub fn identity(icon: ProjectIcon) -> ProjectIdentity {
+    ProjectIdentity {
+        icon,
+        emoji: (icon == ProjectIcon::Leaf).then(|| s("🌱")),
+        color: s("#4338ca"),
+        key: s("RGW"),
     }
 }
 
@@ -828,6 +840,8 @@ pub fn archived_project() -> ArchivedProject {
     ArchivedProject {
         id: s("tide"),
         name: s("Tide"),
+        identity: identity(ProjectIcon::Box),
+        earlier_keys: vec![],
         repo: s("/code/tide"),
         base: s("main"),
         open_tasks: 3,
@@ -1700,6 +1714,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "name": "n", "base": "next",
             "checks": [{"name": "test", "command": ["true"], "loopback": true}],
             "was": {"name": "m", "base": "main", "checks": []}}),
+        ),
+        (
+            "SetIdentity",
+            json!({"requestId": "1",
+            "identity": {"icon": "leaf", "emoji": "🌱", "color": "#4338ca", "key": "RGW"},
+            "was": {"icon": "box", "color": "#4338ca", "key": "OLD"}}),
         ),
         (
             "SetUpstream",

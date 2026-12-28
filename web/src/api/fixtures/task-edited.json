@@ -1,6 +1,7 @@
 {
   "artifacts": [],
   "id": "t-replay",
+  "shortName": "ORC-4",
   "projectId": "prj-orchard",
   "title": "Replay an approval after a restart",
   "workflow": "Build and review",

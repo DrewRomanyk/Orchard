@@ -21,11 +21,12 @@ import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { ReviewPage } from "./screens/Review.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
 import { MadePanel } from "./screens/Shown.tsx";
-import { KeepsTask, TaskPage } from "./screens/Task.tsx";
+import { KeepsTask, NamedTask, TaskPage } from "./screens/Task.tsx";
 import { TaskPanel } from "./screens/TaskFacts.tsx";
 import { NewThreadPage, ThreadPage, ThreadPanel } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
 import { Missing } from "./ui/parts.tsx";
+import { taskName } from "./ui/identity.ts";
 import { isFull, returnToSpot, usePlace, withPanel, type Place } from "./ui/route.ts";
 
 type Names<Path extends string> = Path extends `${infer One}/${infer Rest}` ? Names<One> | Names<Rest> : Path extends `:${infer Name}` ? Name : never;
@@ -56,7 +57,7 @@ const ROUTES = [
   route("projects/:project/proposal", ({ project }, query) => <ProposalPage key={`${project} ${query.get("message")}`} id={project} message={Number(query.get("message")) || undefined} />),
   route("projects/:project/settings", ({ project }) => <ProjectSettingsPage key={project} id={project} />),
   route("projects/:project/accepts", ({ project }, query) => <AcceptsPage key={project} id={project} params={query} />),
-  route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),
+  route("tasks/:task", ({ task }, query) => (taskName(task) ? <NamedTask key={task} name={task} params={query} /> : <TaskPage key={task} id={task} params={query} />)),
   route("initiatives/:initiative", ({ initiative }) => <InitiativePage key={initiative} id={initiative} />),
   route("initiatives/:initiative/change", ({ initiative }) => <ChangeInitiativePage key={initiative} id={initiative} />),
   // All threads stand in the sidebar.
@@ -125,7 +126,8 @@ export function Pages() {
     last.current = page;
     return returnToSpot(stayed);
   }, [place]);
-  const task = place.hash.length <= LONGEST && place.path[0] === "tasks" ? place.path[1] : undefined;
+  const at = place.hash.length <= LONGEST && place.path[0] === "tasks" ? place.path[1] : undefined;
+  const task = at !== undefined && taskName(at) ? undefined : at;
   // The window can also get narrow while the page is there.
   useEffect(() => { if (!instead) seen.current = task; });
   // A task that was there stays behind it, unseen. What the owner decides there rests on what they read before they looked something up, and would

@@ -332,7 +332,7 @@ test("the owner says that a result is merged, which frees what waits for it", as
   await say.click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/points", body: { resultId: "res-index-r", newest: 0, point: "merged", reached: true, note: "Squashed as 4711" } });
   await expect(merged).toContainText(/You: merged, .+“Squashed as 4711”/);
-  await expect(page.locator("#main header p").first()).toHaveText(/^Done/);
+  await expect(page.locator("#main header [data-slot=standing]")).toHaveText(/^Done/);
   expect(mock.task("t-logs").plan.waits[0]).toMatchObject({ reads: "reached", notInBase: true });
 
   await page.goto(`${orchard.url}#/tasks/t-logs`);
@@ -372,7 +372,7 @@ test("before the tap the page says what one word sets and which no it overrules"
   await expect(overrules.getByRole("listitem")).toHaveCount(2);
   await merged.getByRole("button", { name: "I read what changed" }).click();
   await merged.getByRole("button", { name: "Say so" }).click();
-  await expect(page.locator("#main header p").first()).toHaveText(/^Done/);
+  await expect(page.locator("#main header [data-slot=standing]")).toHaveText(/^Done/);
   expect(orchard.sent().at(-1)).toMatchObject({ body: { flag: "journey-index", newest: 8, point: "flag_everyone", reached: true } });
 
   // What the owner said themselves is no news to them.
@@ -382,7 +382,7 @@ test("before the tap the page says what one word sets and which no it overrules"
   await merged.getByRole("radio", { name: "It is not on for everyone" }).check();
   await expect(merged).toContainText("It holds until you say yes here, also if the base branch says yes.");
   await merged.getByRole("button", { name: "Say so" }).click();
-  await expect(page.locator("#main header p").first()).not.toHaveText(/^Done/);
+  await expect(page.locator("#main header [data-slot=standing]")).not.toHaveText(/^Done/);
 });
 
 test("if sources contradict each other, the page says first which one counts", async ({ page, orchard }) => {
@@ -501,7 +501,7 @@ test("the search for a task finds words inside a title, tells the projects apart
   await form.getByRole("button", { name: "Choose a task to wait for" }).click();
   const search = page.getByRole("dialog", { name: "Task to wait for" });
   await search.getByRole("combobox").fill("stopped late");
-  await expect(search.getByRole("option")).toHaveText(["Refuse late saves from a stopped workerOrchard", "Refuse late saves from a stopped workerEngineering pack"]);
+  await expect(search.getByRole("option")).toHaveText(["ORC-2 Refuse late saves from a stopped worker Orchard", "EP-1 Refuse late saves from a stopped worker Engineering pack"]);
   await search.getByRole("combobox").fill("unfinished");
   await expect(search).toContainText("No open task fits.");
   await search.getByRole("combobox").fill("late engineering");

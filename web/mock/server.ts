@@ -12,6 +12,7 @@ import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, 
 import { Artifacts } from "./artifacts.ts";
 import { Home } from "./home.ts";
 import { evidenceFile } from "./proof.ts";
+import { Names } from "./names.ts";
 import { Threads, type KeptThread } from "./threads.ts";
 import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, untouchedOf, usual, type SaidToLead, type World } from "./story.ts";
 
@@ -822,9 +823,9 @@ export class Mock {
     };
     const project = take(w.projects, ({ id }) => id === projectId)[0]!;
     const tasks = take(w.tasks, (task) => task.projectId === projectId);
-    const { name, repo, base, openTasks } = project;
+    const { name, repo, base, openTasks, identity, earlierKeys } = project;
     const onlyHere = tasks.filter(({ onlyReads, phases }) => !onlyReads && phases.some(({ status }) => ["working", "asks", "stopped", "continue", "result", "waits"].includes(status))).length;
-    const shown = { id: projectId, name, repo, base, openTasks, tasks: tasks.length, onlyHere, pause: project.paused!.number, at: iso(), by: w.owner };
+    const shown = { id: projectId, name, identity, earlierKeys, repo, base, openTasks, tasks: tasks.length, onlyHere, pause: project.paused!.number, at: iso(), by: w.owner };
     this.archived.set(projectId, { shown, project, tasks, initiatives: take(w.initiatives, (one) => one.projectId === projectId) });
     this.changed(tasks.map(({ id }) => id), [projectId]);
   }
@@ -853,6 +854,7 @@ export class Mock {
     const { shown } = this.#ofArchive(projectId, pause);
     if (shown.name !== name || shown.onlyHere !== onlyHere) throw outdated("This is not the name of the project, or something changed since. Nothing was deleted. Look at it again.");
     this.archived.delete(projectId);
+    this.names.forget(shown);
     this.changed([], [projectId]);
   }
 
@@ -1026,6 +1028,7 @@ export class Mock {
       if (part === "messages") return talk.filter((one) => one.n < Number(query.get("before") ?? Infinity)).slice(-TALK);
       if (!part) return this.threads.shown(id);
     }
+    if (kind === "task-names") return { taskId: found(this.names.find(id ?? "", this.#allTasks(), this.#allProjects())) };
     if (kind === "projects") {
       if (!id) return w.projects.map((one) => this.#withUnseen(one));
       this.project(id);
@@ -1133,6 +1136,14 @@ export class Mock {
     if (kind === "projects" && part === "bring-back") {
       if (!repeat) this.#bringProjectBack(id, body);
       return this.#withUnseen(this.project(id));
+    }
+    if (kind === "projects" && part === "identity") {
+      const project = this.project(id);
+      if (!repeat) {
+        this.names.set(project, body, this.#allProjects());
+        this.changed([], [project.id]);
+      }
+      return project;
     }
     if (kind === "projects" && part === "how-to-try") {
       const project = this.project(id);
@@ -1886,7 +1897,7 @@ export class Mock {
     if (!body.repo.startsWith("/")) throw new Refused("invalid", "Enter the full path of the repository, starting with “/”.");
     if (body.git !== this.#repository(body.repo).git) throw outdated("This folder belongs to another repository than the one the page showed.");
     const id = `prj-${randomUUID()}`;
-    const project: T.Project = { id, priority: usual, prepared: preparedAt(id), name: body.name, repo: body.repo, git: body.git, base: body.base, startsFrom: branches(body), checks: body.checks, openTasks: 0, ...(body.howToTry && { howToTry: body.howToTry }) };
+    const project: T.Project = { id, priority: usual, prepared: preparedAt(id), name: body.name, ...this.names.suggest(body.name, this.#allProjects()), repo: body.repo, git: body.git, base: body.base, startsFrom: branches(body), checks: body.checks, openTasks: 0, ...(body.howToTry && { howToTry: body.howToTry }) };
     this.world.projects.push(project);
     this.changed([], [project.id]);
     return project;
@@ -2800,6 +2811,11 @@ export class Mock {
     this.changed([phase.taskId]);
   }
 
+  /** Archived ones too. */
+  #allProjects = (): T.Project[] => [...this.world.projects, ...[...this.archived.values()].map(({ project }) => project)];
+  #allTasks = (): T.Task[] => [...this.world.tasks, ...[...this.archived.values()].flatMap(({ tasks }) => tasks)];
+  readonly names = new Names((error, message) => new Refused(error, message));
+
   #summary({ id, projectId, title, workflow, updatedAt, stage, waits, followed: known, waitedForBy, onlyReads, initiativeId, phaseDetails, plan }: T.Task): T.TaskSummary {
     const phases = phaseDetails.map(({ id, name, status }): T.PhaseLine => {
       const unseen = status === "working" ? this.unseen.get(id) : undefined;
@@ -2808,7 +2824,8 @@ export class Mock {
     });
     const agent = phaseDetails.findLast(({ run }) => run)?.run!.accountId;
     const followed = plan.waits.length ? [...new Set(plan.waits.map(({ on }) => on))].filter((on) => !waits.some((one) => one.on === on)).sort() : known;
-    return { id, projectId, title, workflow, updatedAt, stage, waits, followed, waitedForBy, onlyReads, ...(agent !== undefined && { agent }), ...(initiativeId !== undefined && { initiativeId }), priority: this.home.ofTask({ id, projectId, ...(initiativeId !== undefined && { initiativeId }) }), phases };
+    const shortName = this.names.shortName({ id, projectId }, this.world.tasks, this.#allProjects().find((one) => one.id === projectId));
+    return { id, shortName, projectId, title, workflow, updatedAt, stage, waits, followed, waitedForBy, onlyReads, ...(agent !== undefined && { agent }), ...(initiativeId !== undefined && { initiativeId }), priority: this.home.ofTask({ id, projectId, ...(initiativeId !== undefined && { initiativeId }) }), phases };
   }
 
   /** The last change first, as the Host gives them. */

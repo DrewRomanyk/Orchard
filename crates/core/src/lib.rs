@@ -8,6 +8,7 @@ pub mod delivery;
 pub mod document;
 pub mod effective;
 pub mod handoff;
+pub mod identity;
 pub mod initiative;
 pub mod lead;
 pub mod loose_words;

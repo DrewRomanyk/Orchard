@@ -408,6 +408,9 @@ export type ArchiveProject = {
 export type ArchivedProject = {
   id: string,
   name: string,
+  identity: ProjectIdentity,
+  /** See `Project.earlierKeys`. */
+  earlierKeys: Array<string>,
   repo: string,
   base: string,
   openTasks: number,
@@ -1499,6 +1502,11 @@ export type FoundAt = {
   file: string,
   /** Of the whole file, from 1. */
   line?: number,
+};
+
+/** Which task a short name is about. */
+export type FoundTask = {
+  taskId: string,
 };
 
 /**
@@ -3042,6 +3050,9 @@ export type Problem = "signed_out" | "forbidden" | "not_found" | "invalid" | "ou
 export type Project = {
   id: string,
   name: string,
+  identity: ProjectIdentity,
+  /** The keys that it had before. They still find its tasks. */
+  earlierKeys: Array<string>,
   priority: Ranked,
   /** Absolute path of a local git repository. */
   repo: string,
@@ -3091,6 +3102,20 @@ export type Project = {
    * if none runs.
    */
   runningCheck?: RunningCheck,
+};
+
+/** The pictures that Orchard draws for a project. None of them says anything about a state. */
+export type ProjectIcon = "box" | "rocket" | "globe" | "bolt" | "shield" | "mountain" | "card" | "flask" | "leaf" | "book" | "wrench" | "chart" | "star" | "compass" | "terminal" | "heart" | "camera" | "music" | "home" | "folder";
+
+/** How a project looks and what its tasks are called. It says nothing about the state of anything. */
+export type ProjectIdentity = {
+  icon: ProjectIcon,
+  /** Exactly one, shown in the place of the icon. */
+  emoji?: string,
+  /** `#rrggbb`. It may be hard to see on some theme, so a page adapts it. */
+  color: string,
+  /** 2 to 4 of A to Z and 0 to 9, starting with a letter. Its tasks are called by it, such as `RGW-14`. */
+  key: string,
 };
 
 /** New tasks that the Lead proposes. The owner accepts all of them with one tap, or none. */
@@ -4020,6 +4045,14 @@ export type SetHowToTry = {
   was?: HowToTry,
 };
 
+/** A key that another project has or had is refused. The earlier ones of this one still find its tasks. */
+export type SetIdentity = {
+  requestId: string,
+  identity: ProjectIdentity,
+  /** `Project.identity` as it was on screen. */
+  was: ProjectIdentity,
+};
+
 export type SetLead = {
   requestId: string,
   /** Absent turns the Lead off. */
@@ -4493,6 +4526,11 @@ export type Task = {
   /** Absent once the owner sent something themselves, or let their right count here again. */
   saidNo?: SaidNo,
   id: string,
+  /**
+   * The key of its project and its number there, such as `RGW-14`. The number never changes. An
+   * earlier key of the project finds the task too.
+   */
+  shortName: string,
   projectId: string,
   title: string,
   workflow: string,
@@ -4563,6 +4601,11 @@ export type TaskStage = "open" | "on_its_way" | "done" | "dropped";
 
 export type TaskSummary = {
   id: string,
+  /**
+   * The key of its project and its number there, such as `RGW-14`. The number never changes. An
+   * earlier key of the project finds the task too.
+   */
+  shortName: string,
   projectId: string,
   title: string,
   workflow: string,
@@ -5191,6 +5234,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Answered: { kind: "AnswerKind" },
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
+  ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
   Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
@@ -5327,7 +5371,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Priority: ["low", "normal", "high", "urgent"],
   PriorityFrom: ["own", "initiative", "project", "nobody"],
   Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
-  Project: { priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", proposedToTry: "ProposedToTry", lead: "Lead", agent: "Agent", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
+  Project: { identity: "ProjectIdentity", priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", proposedToTry: "ProposedToTry", lead: "Lead", agent: "Agent", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
+  ProjectIcon: ["box", "rocket", "globe", "bolt", "shield", "mountain", "card", "flask", "leaf", "book", "wrench", "chart", "star", "compass", "terminal", "heart", "camera", "music", "home", "folder"],
+  ProjectIdentity: { icon: "ProjectIcon" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", message: "ListFor", decision: "ProposalDecision" },
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
@@ -5365,6 +5411,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SetAgent: { agent: "Agent", was: "Agent" },
   SetBudget: { budget: "BudgetChoice", was: "Budget" },
   SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },
+  SetIdentity: { identity: "ProjectIdentity", was: "ProjectIdentity" },
   SetLead: { was: "LeadShown", asks: "Asks" },
   SetMayCreate: { who: "WhoMay" },
   SetPlan: { waits: "NewWait" },

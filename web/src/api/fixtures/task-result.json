@@ -1,6 +1,7 @@
 {
   "artifacts": [],
   "id": "t-late",
+  "shortName": "ORC-2",
   "projectId": "prj-orchard",
   "title": "Refuse late saves from a stopped worker",
   "workflow": "Build and review",

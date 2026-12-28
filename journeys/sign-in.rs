@@ -866,6 +866,7 @@ const DOES: &[(&str, &str)] = &[
     ),
     ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
+    ("GET /api/task-names/:id", "task_named x"),
     ("GET /api/tasks/:id/review-text", "review_text x"),
     ("GET /api/tasks/:id/pull-request", "pull_request x accepted"),
     ("GET /api/tasks/:id/design/:revision", "design_revision x 1"),
@@ -887,6 +888,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/projects/:id/downloads", "downloads x"),
     ("GET /api/projects/:id/pull-request", "incoming x c1"),
     ("POST /api/projects/:id/settings", "Drew change_project x 1"),
+    ("POST /api/projects/:id/identity", "Drew set_identity x 1"),
     ("POST /api/projects/:id/upstream", "Drew set_upstream x 1"),
     (
         "POST /api/projects/:id/how-to-try",
@@ -1081,6 +1083,9 @@ fn sample_of(answer: &str) -> Value {
         "WhoAccepts" => json!(samples::who_accepts(orchard_host::types::OnlyByTap::Plan)),
         "Rules" => json!(samples::rules()),
         "MayCreate" => json!(samples::may_create()),
+        "FoundTask" => json!(orchard_host::types::FoundTask {
+            task_id: "t1".into()
+        }),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
         "Preview" => json!(samples::preview(orchard_host::types::PreviewState::Open)),
         other => panic!("no sample of {other}"),

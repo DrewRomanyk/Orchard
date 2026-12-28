@@ -32,7 +32,7 @@ test("a task is found by its words and its project, and opened by keyboard", asy
   await expect(field).toBeFocused();
   await expect(page.getByRole("group", { name: "Needs you" }).getByRole("option")).toHaveCount(7);
   await page.keyboard.type("orchard index");
-  await expect(page.getByRole("option")).toHaveText([/^Done: List every journey in one index\s*Orchard$/]);
+  await expect(page.getByRole("option")).toHaveText([/^Done: ORC-9 List every journey in one index\s*Orchard$/]);
   await page.keyboard.press("Enter");
   await expect(search(page)).toHaveCount(0);
   await expect(title(page)).toHaveText("List every journey in one index");

@@ -13,6 +13,7 @@ import { arrive } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, openPanel, opensElsewhere, usePlace } from "../ui/route.ts";
 import { useChange, useHandsOver, useHost, useRead, type Change } from "../ui/use.ts";
+import { ProjectChoice } from "./Choices.tsx";
 import { aboutPlace, leadPanel, type Thing } from "./about.ts";
 import { Also, NoLead, WISH } from "./HandOver.tsx";
 import { theLead, toLead } from "./LeadRun.tsx";
@@ -55,9 +56,7 @@ function Ask({ project, projects, pick }: { project: Project; projects: Project[
   useEffect(() => arrive(document.getElementById(WISH)), []);
   const theirs = () => go(href(["projects", id], { panel: leadPanel(id) }));
   const where = (
-    <select aria-label="Project" className="min-h-8.5 w-auto max-w-full rounded-md border-0 bg-transparent px-2 py-1 text-sm font-semibold text-muted-foreground hover:bg-hover touch:min-h-touch" disabled={change.busy || under !== undefined} value={id} onChange={(event) => pick(event.target.value)}>
-      {projects.map((one) => <option key={one.id} value={one.id}>{plain(one.name)}</option>)}
-    </select>
+    <ProjectChoice projects={projects} value={project} disabled={change.busy || under !== undefined} onChange={pick} className="min-h-8.5 px-2 text-sm font-semibold touch:min-h-touch" />
   );
   return (
     <>

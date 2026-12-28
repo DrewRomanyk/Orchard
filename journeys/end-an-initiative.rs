@@ -1051,6 +1051,7 @@ const STILL: &[(&str, &str)] = &[
     ("set_who_accepts", "about a project"),
     ("take_back_who_accepts", "about a project"),
     ("set_how_to_try", "about a project"),
+    ("set_identity", "about a project"),
     ("set_lead", "about a project"),
     ("pause", "about a project"),
     ("archive_project", "about a project"),

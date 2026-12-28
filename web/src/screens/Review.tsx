@@ -10,6 +10,7 @@ import { Input } from "../components/input.tsx";
 import { Doc, Inert, OneName, Said } from "../text/Text.tsx";
 import { Fields } from "../ui/form.tsx";
 import { Act, Facts, Field, Missing, More, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useConfirmed, useNothingShown, useShown, type Shown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useLook, useRead, useSettled, useStatus, useUnsure, type Change } from "../ui/use.ts";
@@ -270,7 +271,7 @@ function Found({ project, link, of, accounts, shown, choosing, asking: again, ch
           <Kept account={account} />
         </>
       )}
-      {project.paused && <p className="note"><b><Inert text={project.name} /> is paused.</b> This review will start; other work stays paused.</p>}
+      {project.paused && <p className="note"><b><ProjectName of={project} /> is paused.</b> This review will start; other work stays paused.</p>}
       {!lost && (
         <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
           const on = was.accounts.find((a) => a.id === was.takes?.accountId);

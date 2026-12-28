@@ -2762,6 +2762,15 @@ finish
         &path,
         &json!({ "was": try_it }),
     );
+    let shown = orchard.get("/api/projects");
+    let shown = shown.as_array().unwrap().last().unwrap()["identity"].clone();
+    let mut identity = shown.clone();
+    identity["key"] = "BLL".into();
+    taps.tap(
+        "POST /api/projects/:id/identity",
+        &format!("{project}/identity"),
+        &json!({ "identity": identity, "was": shown }),
+    );
     let agent = json!({ "accountId": STAND_IN });
     let path = format!("{project}/agent");
     orchard.tap(&path, &json!({ "agent": agent }));

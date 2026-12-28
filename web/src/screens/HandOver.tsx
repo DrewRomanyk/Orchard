@@ -15,6 +15,7 @@ import { Words } from "../talk/Steps.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, OneLine, Said } from "../text/Text.tsx";
 import { Act, More, Quote, Wait, When } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDemo, useDraft, useHost, useRead } from "../ui/use.ts";
@@ -23,6 +24,7 @@ import { NotListed, PaidBy } from "./AgentLine.tsx";
 import { sentAsks } from "./Asks.tsx";
 import { leadPanel } from "./about.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
+import { ProjectChoice } from "./Choices.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { NewInitiativeForm } from "./InitiativeForm.tsx";
 import { theLead, toLead } from "./LeadRun.tsx";
@@ -127,11 +129,8 @@ function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: 
       <fieldset disabled={locked} className="grid grid-cols-[minmax(0,1fr)] gap-3">
         <div className="field">
           <label htmlFor={PROJECT}>Project</label>
-          <select id={PROJECT} value={adds === "project" ? NEW : project?.id ?? ""} aria-describedby={project && !adds ? "turn-lead" : undefined} onChange={(event) => (event.target.value === NEW ? add("project") : pickProject(event.target.value))}>
-            {!project && <option value="" disabled>{projects.length ? "Choose a project" : "You have no project yet"}</option>}
-            {projects.map((one) => <option key={one.id} value={one.id}>{plain(one.name)}</option>)}
-            {!demo && <option value={NEW}>+ New project…</option>}
-          </select>
+          <ProjectChoice id={PROJECT} projects={projects} value={adds === "project" ? undefined : project} disabled={locked} describedBy={project && !adds ? "turn-lead" : undefined} onChange={pickProject}
+            none={adds === "project" ? "New project" : projects.length ? "Choose a project" : "You have no project yet"} onNew={demo ? undefined : () => add("project")} className="border border-input text-foreground touch:min-h-touch" />
           {project && adds !== "project" && <p id="turn-lead" className="text-sm text-muted-foreground">{lead ? <>Its Lead is on <Inert text={accountName(accounts, lead.accountId)} />.</> : "It has no Lead yet."}{project.paused && " It is paused."}</p>}
         </div>
         {project && adds !== "project" && (
@@ -255,7 +254,7 @@ export function NoLead({ project, accounts }: { project: Project; accounts: Acco
   const shown = useShown(accounts && { accounts: accounts.map(terms), chosen }, { accounts: (was, now) => accountsChanged(was, now, chosen?.accountId ?? ""), chosen: () => undefined });
   return (
     <section aria-labelledby="no-lead" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-4">
-      <h2 id="no-lead" className="text-lg font-semibold"><Inert text={project.name} /> has no Lead yet</h2>
+      <h2 id="no-lead" className="text-lg font-semibold"><ProjectName of={project} /> has no Lead yet</h2>
       <p>The Lead is an agent that reads the project and proposes tasks. Choose who that is.</p>
       {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p>
         : !accounts.length ? <p>No agent tool was found. Look at <a className={LINK} href={href(["accounts"])}>Agents and plans</a>.</p> : (
@@ -286,7 +285,7 @@ export function Became({ thread: { became, handedTo, newest } }: { thread: Threa
       {became.length > 0 && <p>Became {became.map(({ taskId, title }, i) => <span key={taskId}>{i > 0 && ", "}<a className={LINK} href={href(["tasks", taskId])}><Inert text={title} /></a></span>)}.</p>}
       {handedTo.map((to) => {
         const project = projects?.find((one) => one.id === to.projectId);
-        return <p key={to.projectId} className="text-muted-foreground">Handed to <PanelLink className={LINK} panel={leadPanel(to.projectId)}>the Lead of {project ? <Inert text={project.name} /> : "a project"}</PanelLink> at <When at={to.at} />{to.newest < newest && ", without what came later"}.</p>;
+        return <p key={to.projectId} className="text-muted-foreground">Handed to <PanelLink className={LINK} panel={leadPanel(to.projectId)}>the Lead of {project ? <ProjectName of={project} /> : "a project"}</PanelLink> at <When at={to.at} />{to.newest < newest && ", without what came later"}.</p>;
       })}
     </>
   );

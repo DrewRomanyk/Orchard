@@ -10,8 +10,8 @@ import { Agent } from "../talk/Agent.tsx";
 import { Composer, Known, markBelow, Note, Tool, useWritten, type IsAbout } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { nextAs } from "../talk/models.ts";
-import { Inert } from "../text/Text.tsx";
 import { Act, Wait } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { go, href, swapPanel } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { DoneContext, focusOn, useChange, useRead } from "../ui/use.ts";
@@ -42,7 +42,7 @@ export function LeadPanel({ id, about }: { id: string; about: Thing | undefined 
         const { lead } = project;
         return (
           <div className="flex grow flex-col">
-            <PanelTitle name={`The Lead of ${project.name}`} end={lead && talk.value && <Refresh project={id} lead={lead} talk={talk.value} />}>The Lead of <Inert text={project.name} /></PanelTitle>
+            <PanelTitle name={`The Lead of ${project.name}`} end={lead && talk.value && <Refresh project={id} lead={lead} talk={talk.value} />}>The Lead of <ProjectName of={project} /></PanelTitle>
             <div className="mx-auto flex w-full max-w-[calc(var(--col-reading)+2rem)] flex-1 flex-col px-4 pt-3">
               <Wait of={talk} what="what was said">
                 {(talk) => (
