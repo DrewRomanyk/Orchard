@@ -7,10 +7,12 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, labeled]
   push:
     branches: [next]
+# The issues only say which tests have failed by chance before. join.mjs writes them, with the sign-in of whoever merges.
 permissions:
   contents: read
   statuses: write
   checks: write
+  issues: read
 # A newer push of a pull request stops the check of the older one. On next one goes on to its end, and only the newest waits.
 # Another label asks for nothing, and a draft with the label "check" had its check before it was ready. Those stop none.
 concurrency:

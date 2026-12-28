@@ -1,21 +1,34 @@
 // Reads the output of check.mjs, for join.mjs and for github/checks.mjs.
+import { brief } from "./first-wrong.mjs";
+
+/** What check.mjs calls the check of a branch. It is no permission to merge. */
+export const QUICK = "the quick check";
+/** Whether the status `Linux` of a pull request says that its own check repeated the tests that it brings. The other words are older than 2026-12-28. */
+export const hasRepeated = (status) => status?.state === "success" && [QUICK, "only what the changes need"].some(runs => status.description.startsWith(`Passed ${runs}:`));
+/** Of `next` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
+export const PASSED_THE_WHOLE = "Passed the whole";
+/** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */
+export const lastLinux = statuses => statuses.find(one => one.context === "Linux" && ["success", "failure"].includes(one.state));
+/** How the status of `next` begins if each test that failed passed in all tries. Any other failure is real. */
+export const ONLY_BY_CHANCE = "Red by chance only";
 
 /** The end of an output. */
 export const last = (text, lines = 20) => text.trimEnd().split("\n").slice(-lines).join("\n");
 
-/** What the output of `check.mjs --verbose` says. */
+/** What the output of `check.mjs --verbose` says. `once` counts the tests that failed and are no failure, see chance.mjs. */
 export function read(log) {
-  const at = log.lastIndexOf("\nWhat ran: ");
+  const at = log.lastIndexOf("\nWhat ran: "), judged = at < 0 ? -1 : log.lastIndexOf("\nThe verdict: ", at);
   const [table, leftOut = ""] = at < 0 ? [""] : log.slice(at).split("\nLeft out, so this is not the whole suite:\n");
-  const steps = [...table.matchAll(/^(pass   |FAIL   |not run) (.{8,9})  (.+)$/gm)].map(([, is, took, name]) => {
+  const steps = [...table.matchAll(/^(pass   |once   |FAIL   |not run) (.{8,9})  (.+)$/gm)].map(([, is, took, name]) => {
     is = is.trim();
     const from = log.indexOf(`\n== ${name}: `);
-    const said = from < 0 ? "" : log.slice(from + 1, log.indexOf(`\n${is} ${took}  ${name}\n`, from));
+    // One that failed once had failed when its output ended.
+    const said = from < 0 ? "" : log.slice(from + 1, log.indexOf(`\n${is === "once" ? "FAIL" : is} ${took}  ${name}\n`, from));
     return { is, name, said, ...count(said) };
   });
-  const sum = (what) => steps.reduce((all, one) => all + one[what], 0);
+  const sum = (what, some = steps) => some.reduce((all, one) => all + one[what], 0);
   const ran = /^\nWhat ran: (.+), [\d.]+ s:$/m.exec(table)?.[1];
-  return { steps, ran, passed: sum("passed"), failed: sum("failed"), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
+  return { steps, ran, passed: sum("passed"), failed: sum("failed", steps.filter(one => one.is !== "once")), once: sum("failed", steps.filter(one => one.is === "once")), verdict: judged < 0 ? "" : log.slice(judged + 1, at).trimEnd(), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
 }
 
 /** The tests in the output of cargo, node, playwright and unittest. */
@@ -37,19 +50,41 @@ function count(said) {
 /** The names at the end of rust-tests.mjs, each with the program that it belongs to. */
 const failedInRust = (said) => /^The longest: .*\n\nfailures:\n((?: {4}\S.*\n)+)/m.exec(said)?.[1].trim().split(/\n +/) ?? [];
 
+/** The same of node, which writes TAP where nobody watches, each with what it said. A group of tests is none itself. */
+const failedInNode = (said) => [...said.matchAll(/^( *)not ok \d+ - (.+)\n\1 {2}---\n((?:\1 {2}.*\n)*?)\1 {2}\.\.\.$/gm)].filter(([, , , its]) => !/^ *type: 'suite'$/m.test(its)).map(([all, , name]) => ({ name: name.replaceAll(/\\([#\\])/g, "$1"), said: all }));
+/** What says nothing about why, and the places inside of node itself. */
+const QUIET_IN_NODE = /^ *(---|\.\.\.|(duration_ms|type|failureType|code|name|operator): .*|stack: \|-|.*\(?node:(internal\/|async_hooks).*|new Promise \(<anonymous>\)|Array\.map \(<anonymous>\))$/;
+
 /** The names of the tests that failed, in the words of rust-tests.mjs, cargo, node, playwright and unittest. */
 export function failedTests(said) {
   const rust = failedInRust(said);
-  return rust.length > 0 ? rust : [...new Set([
+  return rust.length > 0 ? rust : [...failedInNode(said).map(one => one.name), ...new Set([
     /^test (.+) \.\.\. FAILED$/gm, /^\s*✖ (?!failing tests)(.+?) \([\d.]+ms\)$/gm, /^ +\d+\) (\[.+?\] › .+?)[ ─]*$/gm, /^(?:FAIL|ERROR): (.+)$/gm,
   ].flatMap(pattern => [...said.replaceAll(/\x1b\[[\d;]*m/g, "").matchAll(pattern)].map(([, name]) => name)))];
 }
 
+/** What one test of Rust said, by the name of its program and its own. */
+export function saidBy(said, name) {
+  const from = said.indexOf(`---- ${name} stdout ----\n`);
+  return from < 0 ? "" : said.slice(from).split(/\n(?=---- \S+ \S+ stdout ----$| {5}Running |The longest: )/m)[0];
+}
+
 /** Without what passed: with --verbose rust-tests.mjs shows that too, and a test can panic on purpose and pass. */
 export function ofFailed(said) {
-  const parts = failedInRust(said).map((name) => {
-    const from = said.indexOf(`---- ${name} stdout ----\n`);
-    return from < 0 ? "" : said.slice(from).split(/\n(?=---- \S+ \S+ stdout ----$| {5}Running |The longest: )/m)[0];
-  }).filter(Boolean);
-  return parts.length > 0 ? parts.join("\n\n") : said;
+  const parts = failedInRust(said).map(name => saidBy(said, name)).filter(Boolean);
+  if (parts.length > 0) return parts.join("\n\n");
+  const inNode = failedInNode(said).map(one => one.said);
+  // Of a file that ended by itself only its whole output says why.
+  return inNode.length === 0 || inNode.some(one => /^ *exitCode: /m.test(one)) ? said : inNode.map(one => one.split("\n").filter(line => !QUIET_IN_NODE.test(line)).join("\n")).join("\n\n");
 }
+
+/** What somebody reads of a step that failed: `line` first, then the names of its tests and a part of what these said. */
+export function whyFailed(said) {
+  const tests = failedTests(said), { line, text } = brief(ofFailed(said), 30);
+  return { line, tests, text: [...tests.slice(0, 10).map(one => `failed: ${one}`), ...(tests.length > 10 ? [`and ${tests.length - 10} more`] : []), ...(tests.length > 0 ? [""] : []), text.length > 4000 ? `${text.slice(0, 4000)}…` : text].join("\n") };
+}
+
+/** What check.mjs wrote down, hidden at the end of a comment, a check or an issue. No name of a test may end that early. */
+export const hidden = (what, kind = "result") => `<!-- ${kind} ${JSON.stringify(what).replaceAll(">", "\\u003e")} -->`;
+/** Only the last thing there, because what a test says stands above it and could look the same. */
+export const HIDDEN = (kind = "result") => new RegExp(`\\n\\n<!-- ${kind} ([^\\n>]*) -->\\s*$`);
