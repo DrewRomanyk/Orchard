@@ -584,6 +584,7 @@ async fn new_task(desk: &Desk, design: &str) -> Result<String> {
         proof: "",
         read_only: false,
         review: false,
+        designs: false,
         part_of: None,
         shares_agent: false,
         skills: &[],

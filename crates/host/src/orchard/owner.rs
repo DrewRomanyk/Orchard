@@ -334,7 +334,7 @@ pub(super) fn pause_shown(pause: Option<i64>, pace: Option<i64>) -> PauseShown {
     }
 }
 
-fn starts_shown(shown: &StartsShown) -> store::StartsShown {
+pub(super) fn starts_shown(shown: &StartsShown) -> store::StartsShown {
     store::StartsShown {
         number: shown.number,
         holds: shown.holds,

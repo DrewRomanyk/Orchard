@@ -21,7 +21,7 @@ use super::{
     fault,
     first::StartedBy,
     lock,
-    owner::{outdated, refused},
+    owner::{outdated, pause_shown, refused, starts_shown},
     show,
 };
 use crate::types::*;
