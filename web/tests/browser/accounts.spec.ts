@@ -52,7 +52,7 @@ test("an account that is paid by use starts by itself only after the owner allow
   // The project's own yes can be given before, and says what else it needs.
   await orchard.open("projects/prj-pack/settings");
   await page.getByRole("button", { name: "Change the Lead" }).click();
-  await page.getByRole("radio", { name: /Work/ }).check();
+  await takes(page.getByRole("region", { name: "Project Lead" }), /Work/);
   await page.getByRole("checkbox", { name: "A worker’s question may start the Lead" }).check();
   await expect(page.getByText("This account asks you first, so the Lead will not start by itself until you allow that for the account too.")).toBeVisible();
   await audit(page);
@@ -76,10 +76,10 @@ test("an account shows which models its tool offers, and nobody asks before that
   await expect(claude.getByText("Models")).toBeVisible();
   expect(orchard.mock.askedForModels).toBe(0);
   await claude.getByText("Models").click();
-  await expect(claude).toContainText("OpusEffort: low");
+  await expect(claude).toContainText("Opus 9Effort: low");
   await expect(claude).not.toContainText("claude-opus-9");
   await expect(claude).toContainText("Effort: low, medium, high, max");
-  await expect(claude).toContainText("claude-haiku-9No choice of effort");
+  await expect(claude).toContainText("Haiku 9No choice of effort");
   await audit(page);
   // A script asks no model, and a tool that is signed out has nothing to say.
   await expect(row("Stand-in").getByText("Models")).toHaveCount(0);
@@ -260,24 +260,26 @@ test("nothing on the page waits while a tool hangs over what is left, also with 
 
 test("the page asks once more after a limit started again, whatever is drawn meanwhile", async ({ page, orchard }) => {
   const { left } = orchard.mock;
-  left.set("acc-codex", { limits: [{ name: "Weekly", left: 12 }] });
+  left.set("acc-claude", { limits: [{ name: "Weekly", left: 12 }] });
+  // Without an agent of the project there is a box to tick beside the choice.
+  delete orchard.mock.project("prj-orchard").agent;
   await page.clock.install();
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  await takes(card, /Codex/);
-  const line = card.getByText("Little is left on Codex:");
+  await takes(card, /Claude Code/);
+  const line = card.getByText("Little is left on Claude Code:");
   await expect(line).toContainText("Weekly 12% left");
   // While it opens, the page reads everything a second time. After that only an event or its own clock makes it ask.
   await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
-  left.set("acc-codex", { limits: [{ name: "Five hours", left: 3, resets: ago(-8) }, { name: "Weekly", left: 12 }], readAt: ago(41) });
+  left.set("acc-claude", { limits: [{ name: "Five hours", left: 3, resets: ago(-8) }, { name: "Weekly", left: 12 }], readAt: ago(41) });
   orchard.mock.changed();
   await expect(line).toContainText("Five hours 3% left");
   // No event tells the page of this.
-  left.set("acc-codex", { limits: [{ name: "Five hours", left: 100 }, { name: "Weekly", left: 11 }] });
+  left.set("acc-claude", { limits: [{ name: "Five hours", left: 100 }, { name: "Weekly", left: 11 }] });
   // The limit has started again by then, and the Host asks the tool only a minute after it last did.
   await page.clock.fastForward(9000);
   // This asks for nothing. An answer would set the page's clock back.
-  await card.getByRole("button", { name: "Change" }).click();
+  await card.getByRole("checkbox", { name: "Use for all new tasks in this project" }).check();
   await expect(line).toContainText("Weekly 12% left");
   await page.clock.runFor(12_000);
   await expect(line).toContainText("Weekly 11% left");

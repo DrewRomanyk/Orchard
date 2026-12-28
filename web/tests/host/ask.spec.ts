@@ -1,4 +1,4 @@
-import { sidebar, tapRow } from "../browser/orchard.ts";
+import { sidebar, tapRow, takes } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test("a new task is a prompt: the project's first Lead, its list for that message, and the owner's yes", async ({ page, orchard }) => {
@@ -14,7 +14,7 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   const wish = page.getByLabel("What should be done?");
   await wish.fill("Make the export fast again.");
   await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
-  await page.getByRole("radio", { name: /Stand-in/ }).check();
+  await takes(page, /^Stand-in/);
   await page.getByRole("button", { name: "Make it the Lead" }).click();
   await expect(wish).toHaveValue("Make the export fast again.");
 
@@ -34,4 +34,20 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   await page.getByRole("button", { name: /^Accept/ }).click();
   await page.getByRole("main").getByRole("link", { name: "Cache the export" }).first().click();
   await expect(page.locator("h1")).toHaveText("Cache the export");
+
+  // From that task to the Lead, which begins anew first. The Host refuses other words for the task than its own.
+  if (beside) await page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: /^Lead\b/ }).click();
+  else {
+    await page.getByRole("button", { name: "More about this task" }).click();
+    await tapRow(page.getByRole("menuitem", { name: "Ask the Lead" }));
+  }
+  orchard.script("lead", `call take_messages {}\ncall reply_to_owner {"answers": 3, "text": "Yes, it is."}\ncall finish {"note": "Said so"}\nfinish\n`);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(lead.getByRole("group", { name: "The Lead was refreshed" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is it needed?");
+  await expect(lead.getByText("Task: Cache the export")).toBeVisible();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(lead.getByRole("group", { name: "You" }).last()).toContainText("About Task: Cache the export");
+  await expect(lead.getByText("Yes, it is.")).toBeVisible();
+  await expect(lead.getByText("Make the export fast again.").first()).toBeVisible();
 });

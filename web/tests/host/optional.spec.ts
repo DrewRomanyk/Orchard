@@ -14,8 +14,8 @@ test("a phase of the owner’s own workflow is off until they switch it on, and 
   await page.goto(`${orchard.url}#/projects/${project}/write`);
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByLabel("Outcome").fill("At night nothing rings.");
+  await expect(page.getByText("Phases: Build (Implement), then optional Rollout (Switch it on, optional Log check)")).toBeVisible();
   await page.getByRole("radio", { name: /^Ship it/ }).check();
-  await expect(page.getByText("Phases: Implement, then Switch it on (optional), then Log check (optional)")).toBeVisible();
   await page.getByRole("button", { name: "Create task" }).click();
 
   const way = page.getByRole("list", { name: "The way of this task" });

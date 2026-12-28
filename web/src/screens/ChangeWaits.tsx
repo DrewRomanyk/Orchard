@@ -8,6 +8,7 @@ import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Fields, useEdit } from "../ui/form.tsx";
 import { Act, Field, Wait } from "../ui/parts.tsx";
+import { ProjectLine, ProjectName, TaskName } from "../ui/project.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { isFinished, list } from "../ui/words.ts";
@@ -125,7 +126,7 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
         open={choosing} onOpenChange={choose} title="Task to wait for" placeholder="Search the open tasks"
         description="Type, move with the arrow keys and choose with Enter." empty="No open task fits. Try fewer words."
         groups={(query) => findTasks(query, projects, near).map(({ label, tasks }) => ({
-          label, items: tasks.map(({ task: one, beside }) => ({ id: `${one.title} ${one.id}`, label: one.title, to: one.id, ...(beside !== undefined && { detail: beside }) })),
+          label, items: tasks.map(({ task: one, beside }) => ({ id: `${one.title} ${one.id}`, label: one.title, to: one.id, before: <TaskName of={one} />, ...(beside && { detail: <ProjectLine of={beside} /> }) })),
         }))}
         finalFocus={(from) => (row.current === undefined ? from : document.getElementById(row.current))}
         onPick={({ to }) => {
@@ -157,7 +158,7 @@ function One({ id, wait, other, first, project, steps, set, move, remove }: {
     <fieldset id={id} tabIndex={-1} className="grid w-full grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
       <legend className="float-left w-full font-semibold">
         <Inert text={other?.title ?? "A task that is not here any more"} />
-        {project && <span className="font-normal text-muted-foreground"> in <Inert text={project.name} /></span>}
+        {project && <span className="font-normal text-muted-foreground"> in <ProjectName of={project} /></span>}
       </legend>
       {other?.stage === "dropped" && <p className="note"><b>This task was dropped.</b> Whatever waits for it waits in vain.</p>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">

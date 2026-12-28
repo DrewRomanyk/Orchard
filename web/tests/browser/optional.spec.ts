@@ -127,9 +127,10 @@ test("the page of a workflow says what is off, and when it is worth having", asy
   optional(orchard.mock);
   await orchard.open("packs");
   await page.getByRole("button", { name: "Build and review" }).click();
-  await expect(page.getByText("Off until you switch it on for a task:")).toBeVisible();
-  await expect(page.getByRole("listitem").filter({ hasText: /^Rollout/ })).toHaveText("Rollout optional phase “When members get the change behind a feature flag.”");
-  await expect(page.getByText("Switch it on optional", { exact: true })).toBeVisible();
-  await expect(page.getByText("Build optional")).toHaveCount(0);
+  const phases = page.getByRole("list", { name: "Phases of Build and review" }).getByRole("listitem");
+  const off = "Off until you switch it on for a task.";
+  await expect(phases.filter({ hasText: /^Rollout/ })).toContainText(`${off} “When members get the change behind a feature flag.”`);
+  await expect(phases.filter({ hasText: /^Log check/ })).toContainText(`${off} “When a mistake would only show in the logs.”`);
+  await expect(phases.filter({ hasText: /^Build/ }).first()).not.toContainText(off);
   await audit(page);
 });

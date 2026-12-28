@@ -5,6 +5,7 @@ import { groupEdge, GROUPS } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { draw, type Placed, type Tie } from "../ui/graph.ts";
 import { Summary } from "../ui/parts.tsx";
+import { ProjectName, TaskName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { count, list } from "../ui/words.ts";
 import { cn } from "cn";
@@ -79,7 +80,7 @@ function AreaOf({ area: { one, project, shown }, tasks, initiatives, many, alone
     const its = cards.get(at);
     return its ? <Card key={at} one={its} tasks={others} /> : <Elsewhere key={at} task={others.get(at)!} here={project} initiatives={initiatives} />;
   };
-  const inProject = many && <span className="font-normal text-muted-foreground"> <Inert text={project.name} /></span>;
+  const inProject = many && <span className="font-normal text-muted-foreground"> <ProjectName of={project} /></span>;
   const links = (
     <ul className="flex list-none flex-wrap gap-x-5 gap-y-1 pt-1 pl-5.5 text-sm">
       {past.map(({ task, state }) => <li key={task.id}><a href={href(["tasks", task.id])} data-task={task.id} className="text-muted-foreground touch:inline-flex touch:min-h-touch touch:items-center"><Inert text={task.title} /></a>{state === "dropped" && ", dropped"}</li>)}
@@ -143,7 +144,7 @@ function short({ task, needs, group }: Shown): string {
   if (task.waitedForBy.length > 0 && group !== "done") return `Blocks ${count(task.waitedForBy.length, "task")}`;
   if (needs) return saysOf(needs, undefined).kind;
   const lines = group === "waiting" ? linesTo(task) : [];
-  return lines.some(({ until }) => until === "flag") ? "Waits for a flag" : lines.some(({ until }) => until === "merge") ? "Waits for a merge" : "";
+  return lines.some(({ until }) => until === "flag") ? "Waiting for a flag" : lines.some(({ until }) => until === "merge") ? "Waiting for a merge" : "";
 }
 
 function Card({ one, tasks }: { one: Shown; tasks: Map<string, TaskSummary> }) {
@@ -156,8 +157,8 @@ function Card({ one, tasks }: { one: Shown; tasks: Map<string, TaskSummary> }) {
         <a href={href(["tasks", task.id])} data-task={task.id} className={cn(COVERS, TITLE, quiet && "font-medium text-muted-foreground")}><Inert text={task.title} /></a>
         <Glyph state={state} />
       </div>
-      <p className="sr-only">{GROUPS[group]}.{waits.length > 0 && <Inert text={` Waits for ${list(waits.map((title) => `“${title}”`))}.`} />}</p>
-      {!quiet && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span className="truncate">{short(one)}</span><Dots one={one} /></div>}
+      <p className="sr-only">{GROUPS[group]}.{waits.length > 0 && <Inert text={` Waiting for ${list(waits.map((title) => `“${title}”`))}.`} />}</p>
+      {!quiet && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span className="truncate"><TaskName of={task} /> {short(one)}</span><Dots one={one} /></div>}
     </div>
   );
 }

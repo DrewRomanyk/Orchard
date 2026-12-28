@@ -1225,6 +1225,7 @@ async fn a_newer_list_replaces_only_the_one_for_the_same_message() -> Result<()>
             generation: 1,
             working: true,
             newest: newest.last().map_or(0, |line| line.seq),
+            mark: 0,
         };
         let says = Some(says.into());
         let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
@@ -1275,6 +1276,7 @@ async fn a_newer_list_replaces_only_the_one_for_the_same_message() -> Result<()>
         generation: 1,
         working: false,
         newest: own,
+        mark: 0,
     };
     let says = Some("Make the export smaller.".into());
     let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
@@ -1376,6 +1378,7 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
             thread: &slow,
             newest,
         }),
+        about: None,
         initiative: None,
     };
     let shown = TalkShown::default();
@@ -1437,6 +1440,7 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
         generation: lead.generation,
         working: false,
         newest: said[0].seq,
+        mark: 0,
     };
     let says = Some("And now?".into());
     let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
@@ -1470,6 +1474,7 @@ async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other()
         let word = Word {
             says: "Do it",
             thread: Some(UpTo { thread, newest }),
+            about: None,
             initiative: None,
         };
         let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
@@ -1482,6 +1487,7 @@ async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other()
         generation: lead.generation,
         working: true,
         newest: first,
+        mark: 0,
     };
     assert!(hand(&short, shown).await?.is_none(), "it is at work");
 

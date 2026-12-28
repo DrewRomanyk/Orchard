@@ -16,7 +16,7 @@ for (const [address, at, by] of [
     await orchard.open(`tasks/${address}`);
     await expect(standing(page)).toHaveText(at);
     // Only a phase that somebody worked on has a conversation.
-    await expect(page.getByRole("link", { name: /Conversation$/ })).toHaveText(by ? [`${by}, Default modelConversation`] : []);
+    await expect(page.getByRole("link", { name: /Conversation$/ })).toHaveText(by ? [`${by} chose the modelConversation`] : []);
   });
 }
 
@@ -282,7 +282,7 @@ test("a check that failed says that and why, and how the older one stands", asyn
   phase.waiting = [ended("m1", "Accessibility", result.commit, "2 fields without a label"), ended("m2", "Links", "77d0e1b4c9aa", "")];
   await orchard.open("tasks/t-late");
   const main = page.getByRole("main");
-  const told = main.locator("section").filter({ has: page.getByRole("heading", { name: "Waiting for the next worker" }) });
+  const told = main.locator("section").filter({ has: page.getByRole("heading", { name: "Only if this result goes back, the next worker gets this" }) });
   await expect(told.getByRole("listitem")).toHaveText([/^Accessibility: failed\s*Output\s*2 fields without a label$/, /^Links: failed, on an older version$/]);
   await audit(page);
   await expect(main).not.toContainText("77d0e1b");
@@ -648,7 +648,7 @@ test("the button says who starts, with room for the way, on a small phone with l
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await takes(start, /Claude Code/);
-  await expect(start).toContainText("Claude Code, through T3 Code, Default model, on your Claude plan · Change");
+  await expect(start).toContainText(/Claude Code, through T3 Code chooses the model.*On your Claude plan/);
   const go = dock(page).getByRole("button", { name: "Start with Claude Code, through T3 Code" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
   const [inside, around] = [(await go.boundingBox())!, (await dock(page).boundingBox())!];
@@ -1224,7 +1224,7 @@ test("the conversation of a phase stands beside the task, with the field for its
   await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText("Nothing needs you now.");
   await expect(page.getByRole("log")).toHaveCount(0);
   const strip = page.getByRole("link", { name: /Conversation$/ });
-  await expect(strip).toHaveText("Claude Code, Default modelConversation");
+  await expect(strip).toHaveText("Claude Code chose the modelConversation");
   await strip.click();
   const talk = beside(page, "Conversation");
   const log = talk.getByRole("log", { name: "What the worker did" });

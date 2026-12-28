@@ -1,4 +1,4 @@
-import type { ArtifactSummary, InboxItem, Phase, Project, Task, TaskArtifact } from "../api/types.ts";
+import type { ArtifactSummary, InboxItem, Optional, Phase, Project, Task, TaskArtifact, Workflow } from "../api/types.ts";
 import type { LastRun } from "../talk/models.ts";
 import { counts, outside } from "./points.ts";
 import { isLast, wayOf, type WayStep } from "./way.ts";
@@ -50,17 +50,48 @@ export function lastOfAgent(task: Task, { sameAgent }: Phase): LastRun | undefin
   return run && { ...run, model: sameAgent!.model };
 }
 
+/** Steps that follow each other with one name are one phase. A flat list is one phase without a name. */
+function byPhase<Step extends { partOf?: string }>(steps: Step[]): Step[][] {
+  const groups: Step[][] = [];
+  for (const step of steps) {
+    const last = groups.at(-1);
+    if (last && last[0]!.partOf === step.partOf) last.push(step);
+    else groups.push([step]);
+  }
+  return groups;
+}
+
+/** What a phase of a flat list is called. */
+const UNNAMED = "Build";
+
+type FlowStep = Workflow["phases"][number];
+
+/**
+ * The phases that a task of this workflow will have, each with its steps, and whether a new agent begins there. What is `off`
+ * until the owner switches it on says so itself, a phase for all of its steps.
+ */
+export const phasesOfFlow = ({ phases, optional = [] }: Workflow): { word: string; off?: Optional | undefined; steps: { step: FlowStep; begins: boolean; off?: Optional | undefined }[] }[] =>
+  byPhase(phases).map((steps) => {
+    const first = steps.find(({ sharesAgent }) => sharesAgent);
+    const off = (part: Optional["part"], name: string | undefined) => optional.find((one) => one.part === part && one.name === name);
+    return {
+      word: steps[0]!.partOf ?? UNNAMED, off: off("phase", steps[0]!.partOf),
+      steps: steps.map((step) => ({ step, begins: !step.sharesAgent || step === first, off: off("step", step.name) })),
+    };
+  });
+
+/** The same in one line, to compare workflows by. */
+export const phasesInShort = (flow: Workflow): string => {
+  const named = (name: string, off: Optional | undefined) => (off ? `optional ${name}` : name);
+  return phasesOfFlow(flow).map(({ word, off, steps }) => `${named(word, off)} (${steps.map((one) => named(one.step.name, one.off)).join(", ")})`).join(", then ");
+};
+
 /**
  * The phases that this task has, each with its steps. The workflow says which of them belong together, and a flat list is one
  * phase without a name. Working out a design comes before them, and a flag of the task after them.
  */
 export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] {
-  const groups: Phase[][] = [];
-  for (const step of task.phaseDetails) {
-    const last = groups.at(-1);
-    if (last && last[0]!.partOf === step.partOf) last.push(step);
-    else groups.push([step]);
-  }
+  const groups = byPhase(task.phaseDetails);
   const steps = buildSteps(task, project);
   return [
     // Nobody works out a design to review a change of somebody else.
@@ -68,7 +99,7 @@ export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] 
     ...groups.map((group, i): TaskPhase => {
       const talk = talkOf(task, group);
       return {
-        key: `work-${i}`, part: "build", word: group[0]!.partOf ?? (task.review ? "Review" : "Build"), ...(talk && { talk }),
+        key: `work-${i}`, part: "build", word: group[0]!.partOf ?? (task.review ? "Review" : UNNAMED), ...(talk && { talk }),
         // What follows the workflow, such as the owner's OK, is about all of its work, so it ends the last phase.
         steps: steps.filter(({ phase }) => (phase ? group.includes(phase) : i === groups.length - 1)),
       };
@@ -134,7 +165,7 @@ export function asksAt(task: Task, { kind, phaseId, artifactId }: Pick<InboxItem
     const about = task.artifacts.find(({ artifact }) => artifact.id === artifactId)?.artifact;
     return about && (isPull(about) ? "pull-request" : isFlag(about) ? "rollout" : undefined);
   }
-  if (kind === "pull_request" || kind === "wish") return "pull-request";
+  if (kind === "pull_request" || kind === "wish" || kind === "to_open") return "pull-request";
   const phase = task.phaseDetails.find(({ id }) => id === phaseId);
   if ((kind === "result" || kind === "branch") && phase && isLast(task, phase)) return "ok";
   return phase && `phase-${phase.id}`;

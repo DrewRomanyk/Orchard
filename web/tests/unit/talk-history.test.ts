@@ -4,7 +4,7 @@ import type { LeadMessage } from "../../src/api/types.ts";
 import { atBeginning, joinMessages, prepend } from "../../src/talk/history.ts";
 
 function message(n: number): LeadMessage {
-  return { n, from: "owner", by: "Owner", at: "2026-01-01T00:00:00Z", text: String(n), state: "waits" };
+  return { n, from: "owner", by: "Owner", at: "2026-01-01T00:00:00Z", text: String(n), state: "waits", marks: [] };
 }
 
 test("an older page arriving after a live update keeps the displaced message and the latest state", () => {
@@ -16,7 +16,7 @@ test("an older page arriving after a live update keeps the displaced message and
 });
 
 test("repeating a page does not duplicate messages or invent a state", () => {
-  const reply: LeadMessage = { n: 1, from: "lead", by: "Lead", at: "", text: "Hello" };
+  const reply: LeadMessage = { n: 1, from: "lead", by: "Lead", at: "", text: "Hello", marks: [] };
   assert.deepEqual(joinMessages([reply, message(2)], [reply]), [reply, message(2)]);
 });
 

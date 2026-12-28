@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Point, Task, Wait } from "../api/types.ts";
+import { GROUPS } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { More, Quote } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -83,7 +84,7 @@ export function TaskWaits({ task, phase, accounts }: { task: Task; phase: Phase;
   return (
     <>
       <section aria-labelledby="waits" className="grid grid-cols-[minmax(0,1fr)] gap-2">
-        <h2 id="waits" tabIndex={-1} className="text-title font-semibold">{others ? itself ? "Starts by itself after this" : "Waits for this" : "Waits"}</h2>
+        <h2 id="waits" tabIndex={-1} className="text-title font-semibold">{others ? itself ? "Starts by itself after this" : "Waits for this" : GROUPS.waiting}</h2>
         {others ? <WaitList task={task} /> : <p>{phase.blockedBy ? <Inert text={phase.blockedBy} /> : task.design.publication ? "Something before it is not finished." : "It starts once you approved the design."}</p>}
         {task.startsItself && !task.startsItself.holds && <p className="text-muted-foreground"><Inert text={task.startsItself.says} /></p>}
       </section>

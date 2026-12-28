@@ -1,10 +1,9 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { Phase, Task, Try } from "../api/types.ts";
 import { Segmented } from "../components/segmented.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { More, Output, When } from "../ui/parts.tsx";
 import { isRunning, triesSay } from "../ui/words.ts";
-import { Changeable } from "./AgentLine.tsx";
 import { AskMeFirst, StartsItself } from "./ByItself.tsx";
 import { CheckSign, ToMade } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -17,21 +16,30 @@ const OFTEN = { 0: "Never", 1: "Once", 2: "Twice", 3: "3 times" };
 /** Beside a start: how often Orchard may send the work back by itself, and how many runs that can be. */
 export function HowOften({ tries, set, ...what }: { tries: number; set: (tries: number) => void } & Omit<Parameters<typeof triesSay>[0], "tries">) {
   const [open, setOpen] = useState(false);
+  const id = useId();
   return (
-    <Changeable changes="how often it tries again" open={open} setOpen={setOpen} choices={() => (
-      <fieldset>
-        <legend className="mb-1.5 font-semibold">How often may it try again by itself?</legend>
-        <Segmented aria-label="How often may it try again by itself?" options={OFTEN} value={String(tries) as `${keyof typeof OFTEN}`} onValueChange={(next) => set(Number(next))} />
-      </fieldset>
-    )}><Inert text={triesSay({ tries, ...what })} /></Changeable>
+    <>
+      <p className="text-muted-foreground">
+        <Inert text={triesSay({ tries, ...what })} /> · <button type="button" aria-label="Change how often it tries again" className="link touch:min-h-touch" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>Change</button>
+      </p>
+      {open && (
+        <fieldset id={id}>
+          <legend className="mb-1.5 font-semibold">How often may it try again by itself?</legend>
+          <Segmented aria-label="How often may it try again by itself?" options={OFTEN} value={String(tries) as `${keyof typeof OFTEN}`} onValueChange={(next) => set(Number(next))} />
+        </fieldset>
+      )}
+    </>
   );
 }
 
 /** Without a color, because Orchard sent it back by itself and nobody has to do anything about it. */
 const Named = ({ of: { n, of, because } }: { of: Try }) => <>Try {n} of {of}: <Inert text={because} /></>;
 
-/** What Orchard sent back by itself in this phase, and what comes next. Every try stays to be read. */
-export function Tried({ phase, view }: { phase: Phase; view: TaskView }) {
+/** The checks that failed on a result that Orchard does not send back any more. What they printed stands with it. */
+export const failsOf = (phase: Phase) => (phase.status === "result" && phase.tries?.next?.is === "owner" ? phase.checks.filter(({ state }) => state === "fail") : []);
+
+/** What Orchard sent back by itself in this phase, and what comes next. Every try stays to be read. `said`: why the owner has it stands above already. */
+export function Tried({ phase, view, said = false }: { phase: Phase; view: TaskView; said?: boolean }) {
   const { task } = view;
   const all = phase.tries?.all ?? [];
   const working = isRunning(phase) && task.stage !== "dropped";
@@ -42,7 +50,7 @@ export function Tried({ phase, view }: { phase: Phase; view: TaskView }) {
   return (
     <section aria-label="Tries" className="grid grid-cols-[minmax(0,1fr)] gap-3">
       {now && <p className="font-semibold"><Named of={now} /></p>}
-      {task.stage !== "dropped" && <Next phase={phase} task={task} />}
+      {task.stage !== "dropped" && <Next phase={phase} task={task} said={said} />}
       {all.length > 0 && (
         <ol aria-label="Each try" className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
           {all.map((one) => <li key={one.generation}><More title={one === now ? "What failed before this try" : <Named of={one} />}>{() => <One of={one} phase={phase} view={view} ended={one !== now} />}</More></li>)}
@@ -53,15 +61,16 @@ export function Tried({ phase, view }: { phase: Phase; view: TaskView }) {
   );
 }
 
-function Next({ phase, task }: { phase: Phase; task: Task }) {
+function Next({ phase, task, said }: { phase: Phase; task: Task; said: boolean }) {
   const next = phase.tries?.next;
   if (!next) return null;
   const yes = task.startsItself?.holds ? task.startsItself : undefined;
   if (next.is === "owner") {
-    const fails = phase.status === "result" ? phase.checks.filter(({ state }) => state === "fail") : [];
+    const fails = failsOf(phase);
+    if (said && fails.length === 0) return null;
     return (
       <div className="note grid grid-cols-[minmax(0,1fr)] gap-2">
-        <p><b className={fails.length > 0 ? "text-destructive" : ""}><Inert text={next.says} /></b> It is yours to decide.</p>
+        {!said && <p><b className={fails.length > 0 ? "text-destructive" : ""}><Inert text={next.says} /></b> It is yours to decide.</p>}
         {fails.length > 0 && <Failures of={fails} />}
       </div>
     );

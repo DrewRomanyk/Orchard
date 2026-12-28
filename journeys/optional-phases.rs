@@ -704,20 +704,23 @@ async fn a_first_step_that_was_passed_needs_a_new_task() -> Result<()> {
     Ok(())
 }
 
-/// Number 59 knew nothing of this. Its tasks stay as they are, and a page of today opens them.
+/// The number before knew nothing of this. Its tasks stay as they are, and a page of today opens them.
 #[tokio::test]
-async fn data_of_number_59_goes_on_as_it_was() -> Result<()> {
+async fn data_from_before_goes_on_as_it_was() -> Result<()> {
     let mut desk = Desk::open().await?;
     let old = desk.ready("Old").await?;
     desk.accept(&old, 0).await?;
     let made = whole(&desk.file).await?;
     // Only that the old views do not name `steps_off` counts here.
-    let before = "DROP TRIGGER nobody_works_on_what_is_off; DROP VIEW steps_off;
+    let before = format!(
+        "DROP TRIGGER nobody_works_on_what_is_off; DROP VIEW steps_off;
         DROP TABLE optional_choices; DROP TABLE optional_parts;
         DROP VIEW phase_facts; CREATE VIEW phase_facts AS SELECT 1 AS old;
         DROP VIEW task_results; CREATE VIEW task_results AS SELECT 1 AS old;
-        PRAGMA user_version = 59;";
-    sqlx::raw_sql(before).execute(&desk.raw).await?;
+        PRAGMA user_version = {};",
+        orchard_store::VERSION - 1
+    );
+    sqlx::raw_sql(&before).execute(&desk.raw).await?;
     desk.restart().await?;
     let now = whole(&desk.file).await?;
     assert_eq!(now.0, made.0);

@@ -1,15 +1,15 @@
 import { useId, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Bundle, BundlePart, Bundles, Pack, Refused, Skill, Workflow } from "../api/types.ts";
+import type { Bundle, BundlePart, Bundles, Optional, Pack, Refused, Skill, Workflow } from "../api/types.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
+import { plain } from "../text/inert.ts";
 import { Inert, Said } from "../text/Text.tsx";
-import { keyOf } from "../ui/optional.ts";
 import { Quote, Wait } from "../ui/parts.tsx";
+import { phasesOfFlow } from "../ui/phases.ts";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { count, packFrom, suggestionWords } from "../ui/words.ts";
-import { KIND } from "./Optional.tsx";
+import { count, NEW_AGENT, packFrom, suggestionWords } from "../ui/words.ts";
 
 /** What is unfolded stands in the address, so that Back and a bookmark find it again. */
 export function PacksSection({ params }: { params: URLSearchParams }) {
@@ -164,24 +164,32 @@ function Row({ id, name, about, fold, children }: { id: string; name: string; ab
   );
 }
 
+const Off = ({ of }: { of: Optional }) => <p className={QUIET}>Off until you switch it on for a task. <Quote text={of.worth} /></p>;
+
 function Phases({ flow }: { flow: Workflow }) {
-  return (<>
-    {flow.optional && (
-      <div className="mb-3 text-sm">
-        <p className="text-muted-foreground">Off until you switch it on for a task:</p>
-        <ul className="list-disc pl-5">
-          {flow.optional.map((one) => <li key={keyOf(one)}><b className="font-semibold"><Inert text={one.name} /></b> <span className="text-muted-foreground">{KIND[one.part]}</span> <Quote text={one.worth} /></li>)}
-        </ul>
-      </div>
-    )}
-    <ol className="grid list-decimal gap-2.5 pl-5">
-      {flow.phases.map((phase, i) => (
-        <li key={i}>
-          <p><b className="font-semibold"><Inert text={phase.name} /></b>{phase.optional && <span className={QUIET}> optional{phase.readOnly && ","}</span>}{phase.readOnly && <span className={QUIET}> {phase.review ? "independent review, changes no files" : "reads only, changes no files"}</span>}</p>
-          <p><Inert text={phase.purpose} /></p>
-          <p className={QUIET}>Done when: <Inert text={phase.proof} /></p>
-          {phase.skills.length > 0 && <p className={QUIET}>Skills: <Inert text={phase.skills.join(", ")} /></p>}
-          {phase.accept && <p className={QUIET}>Suggests: {suggestionWords(phase.accept)}</p>}
+  return (
+    <ol aria-label={`Phases of ${plain(flow.name)}`} className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
+      {phasesOfFlow(flow).map(({ word, off, steps }, i) => (
+        <li key={i} className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+          <div>
+            <h4 className="font-sans text-base font-semibold"><Inert text={word} /></h4>
+            {off && <Off of={off} />}
+          </div>
+          <ol aria-label={`Steps of ${plain(word)}`} className="grid list-decimal gap-2.5 pl-5">
+            {steps.map(({ step, begins, off }) => {
+              const also = [begins && NEW_AGENT, step.review && "independent review", step.readOnly && (step.review ? "changes no files" : "reads only, changes no files")].filter(Boolean).join(", ");
+              return (
+                <li key={step.name}>
+                  <p><b className="font-semibold"><Inert text={step.name} /></b>{also && <span className={QUIET}> {also}</span>}</p>
+                  {off && <Off of={off} />}
+                  <p><Inert text={step.purpose} /></p>
+                  <p className={QUIET}>Done when: <Inert text={step.proof} /></p>
+                  {step.skills.length > 0 && <p className={QUIET}>Skills: <Inert text={step.skills.join(", ")} /></p>}
+                  {step.accept && <p className={QUIET}>Suggests: {suggestionWords(step.accept)}</p>}
+                </li>
+              );
+            })}
+          </ol>
         </li>
       ))}
     </ol>

@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import type { Draft } from "../../src/api/types.ts";
 import { connected, drafted } from "../../mock/story.ts";
 import type { Mock } from "../../mock/server.ts";
-import { about as aboutTask, audit, expect, tapRow, test } from "./orchard.ts";
+import { about as aboutTask, audit, expect, pickProject, tapRow, test } from "./orchard.ts";
 
 const CLAUDE = { ...connected("e1", "Claude Code"), mayDraft: true, choice: 1 };
 
@@ -130,7 +130,7 @@ test("a draft whose project is paused or gone can go to another one", async ({ p
   const about = page.locator(".note").first();
   await expect(about).toContainText("is paused. Until it goes on, only your own taps start something there. You can also pick another project.");
   await form(page).title.fill("For another one");
-  await page.getByLabel("Project", { exact: true }).selectOption({ value: other!.id });
+  await pickProject(page, other!.name);
   await expect(about).not.toContainText("paused");
   await expect(form(page).title).toHaveValue("For another one");
 
@@ -138,7 +138,7 @@ test("a draft whose project is paused or gone can go to another one", async ({ p
   await expect(about).toContainText("The project that it was for is not here. Pick another one.");
   await form(page).create.click();
   await expect(page.getByRole("alert")).toHaveText("Pick a project.");
-  await page.getByLabel("Project", { exact: true }).selectOption({ value: other!.id });
+  await pickProject(page, other!.name);
   await page.getByRole("radio").first().check();
   await form(page).create.click();
   await expect(await aboutTask(page)).toContainText("First written byClaude Code, a connected tool");

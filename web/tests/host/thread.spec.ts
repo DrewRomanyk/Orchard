@@ -1,13 +1,9 @@
 import { execFileSync } from "node:child_process";
 import type { Page } from "@playwright/test";
-import { about, sidebar, turning, turnIntoTask } from "../browser/orchard.ts";
+import { about, addInitiative, addProject, initiativeChoice, sidebar, takes, turning, turnIntoTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
-const withStandIn = async (page: Page) => {
-  await page.getByRole("button", { name: "Choose who answers" }).click();
-  await page.getByRole("radio", { name: /Stand-in/ }).check();
-  await page.keyboard.press("Escape");
-};
+const withStandIn = (page: Page) => takes(page, /^Stand-in/);
 
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
 
@@ -124,20 +120,20 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await turnIntoTask(page);
   // Nothing is there yet, so all of it is made right beside the thread.
   const panel = turning(page);
-  await panel.getByRole("combobox", { name: "Project" }).selectOption({ label: "+ New project…" });
+  await addProject(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
-  await page.getByRole("radio", { name: /Stand-in/ }).check();
+  await takes(panel, /^Stand-in/);
   await page.getByRole("button", { name: "Make it the Lead" }).click();
-  await panel.getByRole("combobox", { name: "Initiative" }).selectOption({ label: "+ New initiative…" });
+  await addInitiative(page);
   await panel.getByRole("textbox", { name: "Name" }).fill("A fast export");
   await panel.getByRole("textbox", { name: "Goal" }).fill("Nobody waits for it.");
   await panel.getByRole("textbox", { name: "Reached when" }).fill("It takes a second.");
   await panel.getByRole("button", { name: "Create initiative" }).click();
-  await expect(panel.locator("#turn-initiative option:checked")).toHaveText("A fast export");
+  await expect(initiativeChoice(page)).toHaveAccessibleName("Initiative: A fast export");
 
   const list = { message: 1, why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/build-a-change", waits: [], thread, design: { text: "# Cache it", accept: false } }] };
   orchard.script("lead", `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);
@@ -145,11 +141,11 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await expect(page.getByText(/up to the answer of Stand-in at/)).toBeVisible();
   await expect(page.getByText("“The cache is missing.”")).toBeVisible();
   await panel.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.locator("h1")).toHaveText("The Lead of Bells");
+  await expect(page.getByRole("heading", { name: "The Lead of Bells" })).toBeVisible();
   await expect(page.getByText("One task waits for you.")).toBeVisible();
   await expect(page.getByRole("group", { name: "You" })).toContainText("For the initiative A fast export");
 
-  const project = new URL(page.url().replace("#/", "")).pathname.replace(/\/lead$/, "");
+  const project = new URL(page.url().replace("#/", "")).pathname;
   await page.goto(`${orchard.url}#${project}/proposal`);
   const line = page.getByRole("region", { name: "Cache the export" });
   await line.getByText("Details", { exact: true }).click();

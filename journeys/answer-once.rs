@@ -4016,9 +4016,11 @@ impl Team {
             Whose::Lead => {
                 let lead = self.lead_view(&self.project).await?.unwrap();
                 let talk = self.two.talk_before("home", &self.project, None, 50);
+                let last = talk.await?.pop().unwrap();
                 let shown = TalkShown {
                     generation: lead.run.unwrap().generation,
-                    newest: talk.await?.last().unwrap().seq,
+                    newest: last.seq,
+                    mark: last.marks.last().map_or(0, |mark| mark.number),
                     ..TalkShown::default()
                 };
                 let (says, order) = (Some("Two".into()), on(account, 0));

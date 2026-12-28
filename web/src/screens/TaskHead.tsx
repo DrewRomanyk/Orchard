@@ -5,6 +5,7 @@ import { inWords, isQuiet, statesOf, unseenIn, type State } from "../frame/state
 import { Agent } from "../talk/Agent.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
+import { TaskName } from "../ui/project.tsx";
 import { useRead } from "../ui/use.ts";
 import { count, stateWord } from "../ui/words.ts";
 import { type At, nextIn, wayOf } from "../ui/way.ts";
@@ -24,7 +25,7 @@ const aboutOf = (task: Task, items: InboxItem[] | undefined) => items?.filter((i
 
 /** The step below says which phase that is about, unless there is more than one. */
 const wordOf = (task: Task, state: State, about: Parameters<typeof inWords>[2]) =>
-  (state === "working" || !isQuiet(state) && task.phaseDetails.length > 0 ? stateWord[state] : inWords(task, state, about));
+  (state === "working" && task.phases.some(({ status }) => status === "working") || !isQuiet(state) && state !== "to_open" && task.phaseDetails.length > 0 ? stateWord[state] : inWords(task, state, about));
 
 /** The worker that the top of the page names: the last one, unless what stands below names it, as the field does while it works, or whoever goes on. */
 function namedOnTop(task: Task): Run | undefined {
@@ -48,10 +49,14 @@ export function Head({ task, accounts, beside = false }: { task: Task; accounts:
     <header className="grid grid-cols-[minmax(0,1fr)] justify-items-start text-base">
       {/* The line keeps its place while the inbox loads, so that nothing jumps. */}
       <p className="mb-1.5 flex min-h-5 w-full flex-wrap items-start gap-x-2 text-sm leading-5">
-        {now && <span className={now.state === "working" ? "text-working" : isQuiet(now.state) && now.state !== "waiting" && now.state !== "dropped" ? "text-done" : ""}><Sign state={now.state}><Inert text={wordOf(task, now.state, now.about)} />{unseen !== undefined && <CannotSee since={unseen} />}</Sign></span>}
-        {held > 0 && <span className="text-muted-foreground">Blocks {count(held, "task")}</span>}
-        {/* On its own page the timeline says it. */}
-        {beside && by && accounts && <span className="ml-auto text-muted-foreground">{account ? <Agent account={account} of={by} /> : <Inert text={by.accountId} />}</span>}
+        <TaskName of={task} className="text-sm leading-5" />
+        {" "}
+        <span data-slot="standing" className="contents">
+          {now && <span className={now.state === "working" ? "text-working" : isQuiet(now.state) && now.state !== "waiting" && now.state !== "dropped" ? "text-done" : ""}><Sign state={now.state}><Inert text={wordOf(task, now.state, now.about)} />{unseen !== undefined && <CannotSee since={unseen} />}</Sign></span>}
+          {held > 0 && <span className="text-muted-foreground">Blocks {count(held, "task")}</span>}
+          {/* On its own page the timeline says it. */}
+          {beside && by && accounts && <span className="ml-auto text-muted-foreground">{account ? <Agent account={account} of={by} /> : <Inert text={by.accountId} />}</span>}
+        </span>
       </p>
       {beside ? <h2 id="title-beside" tabIndex={-1} className="text-xl font-semibold text-balance outline-none"><Inert text={task.title} /></h2>
         : <Title name={task.title} className="font-sans text-2xl font-semibold tracking-normal text-balance"><Inert text={task.title} /></Title>}

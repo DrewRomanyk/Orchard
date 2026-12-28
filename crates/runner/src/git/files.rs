@@ -15,7 +15,7 @@ use rustix::{
 use super::{Commit, Git, Project};
 use crate::{
     claude_names::{is_another_spelling, is_forbidden},
-    error::{Result, failed, refused},
+    error::{Error, Result, failed, refused},
 };
 
 /// Larger files are left out of a save, and named.
@@ -27,8 +27,11 @@ const MORE_FILES: usize = 20_000;
 /// Counting lines reads the file into the memory. As much as the page shows of all changes
 /// together.
 const COUNTED: u64 = 2 * 1024 * 1024;
-/// What must stay free on the disk.
-const FREE: u64 = 2 * 1024 * 1024 * 1024;
+/// What a save leaves free on the disk.
+pub const SAVES_LEAVE: u64 = 2 * 1024 * 1024 * 1024;
+/// What is left free when the edits of a run that ended are kept. That needs little, and after it the
+/// whole folder goes. If it waited for as much as a save, a full disk would stay full.
+pub(super) const EDITS_LEAVE: u64 = 200 * 1024 * 1024;
 
 /// The folder for what a worker makes only to show it, such as a screenshot. No save holds it: else a
 /// picture of the result would change the commit that it is a picture of.
@@ -84,20 +87,27 @@ pub(super) struct Entry {
 impl Project {
     /// Without running git inside the folder. Git only lists names here. The bytes are read by us,
     /// never through a link, so a worker that swaps a folder for a link while this runs cannot make
-    /// the Host read a file outside.
-    pub(super) fn snapshot(&self, folder: &Path, last: &Commit) -> Result<Snapshot> {
+    /// the Host read a file outside. So much stays free on the disk: `leaves`.
+    pub(super) fn snapshot(&self, folder: &Path, last: &Commit, leaves: u64) -> Result<Snapshot> {
         let index = self.scratch("index");
         let stage = self.scratch("stage");
         let made = fs::create_dir(&stage)
             .map_err(Into::into)
-            .and_then(|()| self.build(folder, last, &index, &stage));
+            .and_then(|()| self.build(folder, last, &index, &stage, leaves));
         // Leftovers of a crash only take space. They are never read again.
         let _ = fs::remove_file(&index);
         let _ = fs::remove_dir_all(&stage);
         made
     }
 
-    fn build(&self, folder: &Path, last: &Commit, index: &Path, stage: &Path) -> Result<Snapshot> {
+    fn build(
+        &self,
+        folder: &Path,
+        last: &Commit,
+        index: &Path,
+        stage: &Path,
+        leaves: u64,
+    ) -> Result<Snapshot> {
         let mut root = Root::open(folder)?;
         let before = self.entries(last)?;
         self.indexed(index)
@@ -111,9 +121,10 @@ impl Project {
         }
         let disk = rustix::fs::statvfs(stage).map_err(io::Error::from)?;
         let held = before.values().map(|e| e.size).sum::<u64>();
+        let mut allowed = held + MORE_BYTES;
+        let free = disk.f_bavail * disk.f_frsize;
         // The files are written twice, once here and once by git.
-        let mut room =
-            (held + MORE_BYTES).min((disk.f_bavail * disk.f_frsize).saturating_sub(FREE) / 2);
+        let mut room = free.saturating_sub(leaves) / 2;
         let mut left_out = self.ignored(folder, last)?;
         let mut lines = Vec::new();
         let mut staged: Vec<(&[u8], &str)> = Vec::new();
@@ -148,12 +159,18 @@ impl Project {
             let name = staged.len().to_string();
             match root.copy(path, &stage.join(&name), old)? {
                 Found::File { mode, size } => {
-                    let Some(rest) = room.checked_sub(size) else {
+                    let Some(rest) = allowed.checked_sub(size) else {
                         return refused(format!(
-                            "The files are more than {} MB larger than the last save, or the disk \
-                             is nearly full",
+                            "The files are more than {} MB larger than the last save",
                             MORE_BYTES / 1024 / 1024
                         ));
+                    };
+                    allowed = rest;
+                    let Some(rest) = room.checked_sub(size) else {
+                        return Err(Error::NoRoom(format!(
+                            "The disk of this computer is nearly full. It has {} MB free",
+                            free / 1024 / 1024
+                        )));
                     };
                     room = rest;
                     names.extend_from_slice(stage.join(&name).as_os_str().as_bytes());
@@ -228,7 +245,8 @@ impl Project {
         let closed = said
             .lines()
             .filter_map(|l| l.strip_prefix("warning: could not open directory '"))
-            .filter_map(|l| l.split_once("': ").map(|(path, _)| path.to_owned()))
+            // The rest of a name with a line break stands in the next line.
+            .map(|l| l.rsplit_once("': ").map_or(l, |(path, _)| path).to_owned())
             .collect();
         Ok((output.stdout, closed))
     }
@@ -507,7 +525,7 @@ fn is_still_named(_: &File) -> bool {
 /// Whether the disk of this folder has so much room and enough besides.
 pub fn has_room(folder: &Path, bytes: u64) -> io::Result<bool> {
     let disk = rustix::fs::statvfs(folder)?;
-    Ok(disk.f_bavail * disk.f_frsize >= FREE + bytes)
+    Ok(disk.f_bavail * disk.f_frsize >= SAVES_LEAVE + bytes)
 }
 
 /// Read one step at a time so that no link is ever followed.
@@ -664,6 +682,8 @@ impl Root {
         let mut copy = File::create_new(to)?;
         let copied = io::copy(&mut from.take(LARGEST + 1), &mut copy)?;
         if copied > LARGEST {
+            // The next file gets this name.
+            fs::remove_file(to)?;
             return Ok(Found::LeftOut(Reason::TooLarge));
         }
         let runs = std::os::unix::fs::PermissionsExt::mode(&facts.permissions()) & 0o100 != 0;

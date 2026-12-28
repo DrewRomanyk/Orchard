@@ -3,10 +3,14 @@
 //! [`super::reviews`].
 
 use orchard_core::loose_words::seen;
+use orchard_core::room::A_LOOK;
 use orchard_runner::incoming::{self, FileKind, How, Source};
 use orchard_store::ProjectView;
 
-use super::{Orchard, Reply, reviews::link, runner, runs::now, sending, show::moment};
+use super::{
+    Orchard, Reply, disk_room::refused as no_room, reviews::link, runner, runs::now, sending,
+    show::moment,
+};
 use crate::{
     secret,
     types::{FileHolds, FileWas, Incoming, Problem, Refusal, TheirFile, VersionOf, Whose},
@@ -30,6 +34,7 @@ impl Orchard {
         // Each can take a minute and 200 MB, so somebody who taps twice gets one after the other.
         let reading = self.reading(&format!("{} incoming", project.id));
         let _reading = reading.lock().await;
+        let _room = self.take_room(A_LOOK).map_err(no_room)?;
         let read_at = now();
         let read = runner(move || copy.read_pull_request(&place, &sign_in, number));
         let (read, held) = read.await?;

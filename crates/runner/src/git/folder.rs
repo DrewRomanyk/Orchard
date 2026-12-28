@@ -4,7 +4,7 @@ use std::{
 };
 
 use super::{
-    Commit, FETCH, Git, Name, Project, SCRATCH, aside_reference, unique,
+    Commit, EDITS_LEAVE, FETCH, Git, Name, Project, SCRATCH, aside_reference, unique,
     unlock::{Lock, unlock, unlock_top},
 };
 use crate::error::{Result, failed, refused};
@@ -59,7 +59,7 @@ impl Project {
         keep: &Path,
     ) -> Result<bool> {
         if fs::symlink_metadata(folder).is_ok() {
-            let now = self.snapshot(folder, last)?;
+            let now = self.snapshot(folder, last, EDITS_LEAVE)?;
             let aside = self.at(&aside_reference(phase, run))?;
             let safe = now.tree == self.tree(last)?
                 || aside.is_some_and(|a| self.tree(&a).is_ok_and(|t| t == now.tree));
@@ -80,7 +80,7 @@ impl Project {
         if fs::symlink_metadata(folder).is_err() {
             return Ok(());
         }
-        let now = self.snapshot(folder, last)?;
+        let now = self.snapshot(folder, last, EDITS_LEAVE)?;
         if now.tree != self.tree(last)? || !now.left_out.other.is_empty() {
             return refused("The folder holds edits that are not saved");
         }

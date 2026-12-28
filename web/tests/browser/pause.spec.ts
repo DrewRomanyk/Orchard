@@ -210,7 +210,7 @@ test("a start in a paused project lets that task go on, until the owner holds it
   const start = page.getByRole("region", { name: "Start Build" });
   await expect(start).toContainText("Orchard is paused. With this tap this task goes on, and the others stay paused.");
   await expect(card(page)).toContainText("Nothing of this task starts by itself.");
-  await expect(standing(page)).toContainText("Waits");
+  await expect(standing(page)).toContainText("Waiting");
   await audit(page);
   await takes(start, /Codex/);
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
@@ -328,10 +328,10 @@ test("a page from before a pause starts nothing until its owner read about the p
 
 test("the owner still writes to the Lead of a paused project, and the tap says that it knew of the pause", async ({ page, orchard }) => {
   const { mock } = orchard;
-  await orchard.open("projects/prj-pack/lead");
+  await orchard.open("projects/prj-pack?panel=lead.prj-pack");
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is the review skill too long?");
   mock.pause("prj-pack");
-  await expect(page.getByText(/project is paused/i)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Write to the Lead" }).getByText(/project is paused/i)).toBeVisible();
   await audit(page);
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { pause: 1, working: false } });

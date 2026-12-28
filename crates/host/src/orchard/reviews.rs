@@ -4,6 +4,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use orchard_core::room::{Kept, LOOKS};
 use orchard_packs::Pack;
 use orchard_runner::incoming::Held;
 use orchard_store::{
@@ -15,9 +16,10 @@ use serde_json::json;
 use super::{
     Orchard, Reply, SPACE,
     asks::{self, For},
-    brief, lock, nothing_here,
+    blocking, brief, lock, nothing_here,
     owner::{Did, did, new_phase, outdated, pause_shown, tap},
     runner,
+    runs::now,
     show::moment,
 };
 use crate::types::{
@@ -26,9 +28,6 @@ use crate::types::{
 
 /// In Orchard's own pack, so that nobody can start it without a pull request.
 const WORKFLOW: &str = "orchard/review-a-pull-request";
-/// A look can hold 200 MB on the disk, and nobody has to start anything from it.
-const KEPT: Duration = Duration::from_secs(60 * 60);
-
 /// What the owner looked at, until they look at another one.
 pub(super) struct Offered {
     shown: Incoming,
@@ -37,6 +36,20 @@ pub(super) struct Offered {
     /// Those behind the names in `shown.checks`.
     checks: Vec<store::ProjectCheck>,
     held: Held,
+    /// What that takes of the disk.
+    bytes: u64,
+}
+
+/// The projects whose looks go so that all of them together stay within their limit. A look has its
+/// size and its time. The newest one stays, because the owner is about to read it.
+fn over<'a>(looks: &[(&'a String, u64, i64)], newest: &str, now: i64) -> Vec<&'a String> {
+    let kept = looks.iter().map(|(project, bytes, read_at)| Kept {
+        bytes: *bytes,
+        unused: Duration::from_millis(u64::try_from(now - read_at).unwrap_or(0)),
+        stays: *project == newest,
+    });
+    let over = LOOKS.over(&kept.collect::<Vec<_>>()).into_iter();
+    over.map(|at| looks[at].0).collect()
 }
 
 impl Orchard {
@@ -65,7 +78,10 @@ impl Orchard {
         let usual = workflow.ok_or_else(|| nothing_here("workflow for a review"))?;
         shown.design = design(&usual.design_template, &shown);
 
+        let (bytes, held) =
+            blocking(move || (held.size().map_or(0, |size| size.bytes), held)).await?;
         let one = Arc::new(Offered {
+            bytes,
             shown: shown.clone(),
             read_at,
             checks: runs,
@@ -73,12 +89,22 @@ impl Orchard {
         });
         // Its folder goes as soon as nobody needs it, and not only when this has waited.
         let held = Arc::downgrade(&one);
-        lock(&self.offered).insert(project.id.clone(), one);
+        {
+            let mut offered = lock(&self.offered);
+            offered.insert(project.id.clone(), one);
+            let looks: Vec<_> = (offered.iter())
+                .map(|(project, one)| (project, one.bytes, one.read_at))
+                .collect();
+            let gone = over(&looks, &project.id, now()).into_iter().cloned();
+            for gone in gone.collect::<Vec<_>>() {
+                offered.remove(&gone);
+            }
+        }
         let project = project.id.clone();
         self.spawn(|orchard| async move {
             let mut closing = orchard.closing.subscribe();
             tokio::select! {
-                () = tokio::time::sleep(KEPT) => {}
+                () = tokio::time::sleep(LOOKS.age) => {}
                 _ = closing.wait_for(|closing| *closing) => {}
             }
             if let Some(one) = held.upgrade() {
@@ -373,6 +399,22 @@ fn design(usual: &str, shown: &Incoming) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn looks_make_room_for_the_newest_one_the_oldest_first() {
+        let [a, b, c] = ["a", "b", "c"].map(String::from);
+        let mb = orchard_core::room::MB;
+        let looks = |large: u64| {
+            [
+                (&a, 500 * mb, 3000),
+                (&b, 500 * mb, 1000),
+                (&c, large, 9000),
+            ]
+        };
+        assert_eq!(over(&looks(0), "c", 9000), Vec::<&String>::new());
+        assert_eq!(over(&looks(200 * mb), "c", 9000), [&b]);
+        assert_eq!(over(&looks(2000 * mb), "c", 9000), [&b, &a]);
+    }
 
     #[test]
     fn an_agent_that_nothing_holds_back_reads_nothing_from_a_strangers_copy() {

@@ -53,6 +53,7 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   branch: "Not in your repository",
   pull_request: "Pull request not finished",
   wish: "Pull request asked for",
+  to_open: "Pull request to open",
   action: "Something to send",
   news: "Updates",
   dropped: "Dropped",
@@ -355,6 +356,9 @@ export function took(ms: number): string {
 
 export const tooLong = (what: string, text: string, most: number): string | undefined =>
   text.length > most ? `${what} has ${text.length} characters. At most ${most} are possible.` : undefined;
+
+/** Beside a step of a workflow. A step without it is for the agent that its phase has already. */
+export const NEW_AGENT = "New agent";
 
 /** For whoever writes a design. A check that passes says nothing about these, so somebody has to try them. */
 export const ONLY_YOU = "Checks run in a closed room. They reach neither the internet nor programs that run outside it. So write under Acceptance what only you can try, for example what needs a browser and a server, a device or an account.";

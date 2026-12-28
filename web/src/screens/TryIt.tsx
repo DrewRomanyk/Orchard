@@ -3,6 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { HowToTry, Phase, PhaseResult, Preview, StartPreview, StopPreview, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Output } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHandsOver, useRead, useStatus } from "../ui/use.ts";
@@ -129,12 +130,13 @@ function Own({ one, earlier, current, phase }: { one: Preview; earlier: boolean;
 
 function Elsewhere({ one, phase, task }: { one: Preview; phase: Phase; task: Task }) {
   const change = useChange(`phase ${phase.id}`);
+  const project = useRead(paths.read.projects).value?.find(({ id }) => id === one.projectId);
   const other = one.taskId === task.id ? task.phaseDetails.find((p) => p.id === one.phaseId)?.name : undefined;
   return (
     <>
       <p role="status">
         {one.state === "stopping" ? "Orchard is stopping a result of" : "Only one result can be open at a time, and now it is one of"}
-        {" "}<a className="text-primary" href={href(["tasks", one.taskId], { phase: one.phaseId })}><Inert text={other ?? one.title} /></a> in {other === undefined ? <Inert text={one.project} /> : "this task"}.
+        {" "}<a className="text-primary" href={href(["tasks", one.taskId], { phase: one.phaseId })}><Inert text={other ?? one.title} /></a> in {other === undefined ? project ? <ProjectName of={project} /> : <Inert text={one.project} /> : "this task"}.
       </p>
       {one.state !== "stopping" && <ForNow phase={phase}><Stop key={one.id} one={one} phase={phase} change={change}>Stop the other one</Stop></ForNow>}
     </>
