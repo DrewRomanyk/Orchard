@@ -32,7 +32,7 @@ import { nearest, touched } from "./nearest.mjs";
 import { EVERY_TIME, GUARDS_OF_PAGE, guardsOf, SLOW, testsOfHost } from "./quick.mjs";
 import { byHow, changedPageTests, changedRustTests, eachChanged, repeatsOfJoining, testsOfPages, worth } from "./repeat.mjs";
 import { testsWith } from "./rust-files.mjs";
-import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
+import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, needsNoTest, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
 import { AREAS, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
 import { failedTests, ofFailed, saidBy, saysNoTest } from "./what-ran.mjs";
@@ -930,8 +930,8 @@ function sayLeftOut() {
   if (leftOut.length > 0) console.log(`\nLeft out, so this is not the whole suite:\n${leftOut.map(what => "  " + what).join("\n")}`);
 }
 
-/** How many steps a quick check planned, if none of them has a test, as after a change of documents. What nobody knows, and a change of no file, is no such one. */
-const testless = flags.quick && files.length > 0 && steps.every(one => ["Repository", "Format"].includes(one.name)) && steps.length;
+/** How many steps a quick check planned, if nothing with tests reads what changed, as with most documents, and none of the steps has a test. A change of no file was refused above. */
+const testless = flags.quick && needsNoTest(need) && steps.every(one => ["Repository", "Format"].includes(one.name)) && steps.length;
 
 if (flags.list) {
   for (const { name, command } of steps) console.log(`would run  ${name}: ${command.join(" ")}`);

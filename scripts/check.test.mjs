@@ -606,25 +606,43 @@ test("what takes seconds begins first, and in a quick check the repeats begin la
 
 test("a quick check says that a change needs no test only if nothing that has tests reads its files, and all of its steps passed", () => {
   const first = head(), SAYS = /^No test is needed for this change, and each of its 2 steps passed\.$/m;
-  const of = (files, ends = []) => {
+  const runIn = (files, since, ends = []) => {
     for (const file of files) appendFileSync(join(root, file), "\n");
     try {
-      return runWith({}, ends, "--quick", first);
+      return runWith({}, ends, "--quick", since);
     } finally {
       git("checkout", "--quiet", ".");
     }
   };
+  const of = (files, ends) => runIn(files, first, ends);
   const words = of(["docs/handoff.md", "README.md"]);
   assert.equal(words.status, 0, words.said);
   assert.match(words.said, SAYS);
   for (const [name, files, ends] of [
     ["a step failed", ["docs/handoff.md"], [["check-repo", 1]]],
     ["the other step failed", ["docs/handoff.md"], [["cargo fmt", 1]]],
-    ["nothing changed", []],
     ["the page reads this one", ["docs/first-tasks/README.md"]],
     ["one more file has tests", ["docs/handoff.md", "web/src/screens/Home.tsx"]],
     ["nobody knows this one", ["docs/handoff.md", "mise.toml"]],
-  ]) assert.doesNotMatch(of(files, ends).said, SAYS, name);
+    ["Rust reads this one", ["docs/decisions/005-join.md"]],
+    ["and this one", ["docs/orchard.service"]],
+    ["the scripts have tests", ["docs/handoff.md", "scripts/measure.py"]],
+  ]) assert.doesNotMatch(of(files, ends).said, /No test is needed/, name);
+  const none = of([]);
+  assert.notEqual(none.status, 0, "nothing changed");
+  assert.match(none.said, /^Nothing differs from /m);
+  assert.doesNotMatch(none.said, /No test is needed/);
+  // Tests of the Host read this one, also if nobody told the quick check which.
+  const quick = join(root, "scripts/quick.mjs"), before = readFileSync(quick, "utf8"), without = before.replace(/^const READERS = .*$/m, "const READERS = {};");
+  assert.notEqual(without, before);
+  writeFileSync(quick, without);
+  git("commit", "--quiet", "--all", "--message", "Without readers");
+  try {
+    const cut = runIn(["docs/orchard.service"], head());
+    assert.deepEqual([cut.status, cut.began.filter(line => line.includes("rust-tests")), /No test is needed/.test(cut.said)], [0, [], false], cut.said);
+  } finally {
+    git("reset", "--quiet", "--hard", first);
+  }
 });
 
 test("a quick check leaves out what finds no time, the guards before all else, and names it with its count", () => {
