@@ -673,6 +673,11 @@ pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
             initiative_id: s("i-1"),
             name: s("Quiet nights"),
         }),
+        draft: state.is_some().then(|| WithDraft {
+            number: 7,
+            title: s("Quiet hours"),
+            tool: s("Claude Code"),
+        }),
         state,
     }
 }
@@ -1502,7 +1507,8 @@ pub fn draft() -> Draft {
         title: s("Quiet hours"),
         outcome: s("Nothing rings at night."),
         at: s("2026-07-28T10:00:00.000Z"),
-        goes_at: s("2026-08-27T10:00:00.000Z"),
+        goes_at: Some(s("2026-08-27T10:00:00.000Z")),
+        given_to: None,
         mentions: Mentions {
             under: vec![s("Money")],
             somewhere: vec![s("Release")],
@@ -1843,6 +1849,21 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeenSetting", json!({"number": 2, "ended": true})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
         (
+            "BeginWithLead",
+            json!({"requestId": "1", "projectId": "p1", "project": {"name": "Bells", "folder": "/code/bells"},
+            "text": "Ring only by day", "thread": {"threadId": "h1", "newest": 2}, "draft": 7, "initiative": "i-1",
+            "newInitiative": {"name": "n", "goal": "g", "reachedWhen": "r", "wantedBy": "2027-01-30"},
+            "accountId": "codex", "signedIn": "m1", "asks": asks(), "pause": 1}),
+        ),
+        (
+            "FreshProject",
+            json!({"name": "Bells", "folder": "/code/bells"}),
+        ),
+        (
+            "NewAim",
+            json!({"name": "n", "goal": "g", "reachedWhen": "r", "wantedBy": "2027-01-30"}),
+        ),
+        (
             "NewInitiative",
             json!({"requestId": "1", "name": "n", "goal": "g", "reachedWhen": "r",
             "wantedBy": "2027-01-30"}),
@@ -2032,7 +2053,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
-            "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1",
+            "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1", "draft": 7,
             "about": {"kind": "result", "taskId": "t-1", "id": "r-1", "says": "Result of Build: Alarms"},
             "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1}),
         ),
@@ -2101,6 +2122,17 @@ pub fn proposal_line(full: bool) -> ProposalLine {
             begins: s("Why is the export slow?"),
         }),
         untouched: full.then(untouched),
+        draft: full.then_some(7),
+    }
+}
+
+pub fn proposal_draft() -> ProposalDraft {
+    ProposalDraft {
+        number: 7,
+        tool: s("Claude Code"),
+        title: s("Quiet hours"),
+        outcome: s("Nothing rings at night."),
+        design: Some(s("## Outcome")),
     }
 }
 
@@ -2124,6 +2156,7 @@ pub fn proposal(state: ProposalState) -> Proposal {
             n: 7,
             text: s("I want to export a month."),
         }),
+        draft: (!decided).then(proposal_draft),
         decision: decided.then(|| ProposalDecision {
             by: s("Drew"),
             role: s("owner"),

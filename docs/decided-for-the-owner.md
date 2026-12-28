@@ -197,7 +197,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 | 134 | The text before the owner copies it | One field to edit. Only invisible signs and hidden comments are named. | A form, with many warnings |
 | 91 | What may a thread outside Orchard see? | All projects, only reading, until the owner ends it | One project, or also acting |
 | 99 | How does a connected tool get in? | A way of its own that only reads, a new credential at each start, at most 50 projects | The page's way |
-| 108 | What may it leave behind? | A draft that the owner turns into a task. Off at first, five at once, 30 days. | Tasks |
+| 108 | What may it leave behind? | A draft that the owner gives to a Lead. Off at first, five at once, 30 days. | Tasks |
 | 109 | How long is it known that a tool wrote the first text? | For good. Workers and the Lead read it too. | Until the task exists |
 | 92 | What is a thread without a project in the data? | Each run says what it is for | A table of its own |
 | 136 | Which folder may a thread read? | The top of a Git folder that the owner picks, as a copy of its newest commit | Any, or one of a project |
@@ -249,7 +249,7 @@ So that nobody asks again. What a decision or an issue already records is not re
 
 - **Accounts:** real agents may run on the owner's plans within each provider's rules, never Claude without a tap. API keys count as much as plans.
 - **Packages:** permissive licenses only, and only if well kept and they save code. pnpm, not npm.
-- **A new task is a prompt to the Lead.** The Lead asks, then proposes. The task exists once the owner accepts. One tap accepts exactly the list shown, and there is no standing permission.
+- **A new task is a prompt to the Lead and nothing else**, also in a project that the same tap makes ([723](https://github.com/DrewRomanyk/Orchard/issues/723)). The Lead asks, then proposes. The task exists once the owner accepts. One tap accepts exactly the list shown, and there is no standing permission.
 - **Small edits of a design** should go through the Lead, once the comparison is reliable ([10](https://github.com/DrewRomanyk/Orchard/issues/10)).
 - **A new design interrupts a worker and does not stop it** ([5](https://github.com/DrewRomanyk/Orchard/issues/5)), and a question does not end a run while other work is left ([6](https://github.com/DrewRomanyk/Orchard/issues/6)). An interrupted worker keeps its place and asks after 30 minutes. None of it is built.
 - **Verify stays.** The Lead chooses how, never whether.
