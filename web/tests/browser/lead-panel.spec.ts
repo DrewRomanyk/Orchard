@@ -400,23 +400,27 @@ for (const [what, asked] of [["model", { model: "gpt-old" }], ["effort", { model
   });
 }
 
-test("while a model is saved the page says so and takes no other one", async ({ page, orchard }) => {
-  rests(orchard);
-  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
-  let go = () => {};
-  const may = new Promise<void>((done) => (go = done));
-  await page.route(`**${LEAD}`, async (route) => { await may; await route.continue(); });
-  await asksFor(page, "GPT Large");
-  await expect(page.getByText("Saving…").filter({ visible: true })).toBeVisible();
-  await expect(chosen(page)).toHaveAttribute("aria-disabled", "true");
-  // Until the answer is here, the button says who it is.
-  await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex chooses the model");
-  go();
-  await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Large");
-  await expect(page.getByText("Saving…")).toHaveCount(0);
-  await takes(page, "Codex");
-  await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex chooses the model");
-  expect(orchard.sent()).toHaveLength(2);
+test.describe("while an answer is held back", () => {
+  // While the service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
+  test.use({ serviceWorkers: "block" });
+  test("while a model is saved the page says so and takes no other one", async ({ page, orchard }) => {
+    rests(orchard);
+    await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+    let go = () => {};
+    const may = new Promise<void>((done) => (go = done));
+    await page.route(`**${LEAD}`, async (route) => { await may; await route.continue(); });
+    await asksFor(page, "GPT Large");
+    await expect(page.getByText("Saving…").filter({ visible: true })).toBeVisible();
+    await expect(chosen(page)).toHaveAttribute("aria-disabled", "true");
+    // Until the answer is here, the button says who it is.
+    await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex chooses the model");
+    go();
+    await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Large");
+    await expect(page.getByText("Saving…")).toHaveCount(0);
+    await takes(page, "Codex");
+    await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex chooses the model");
+    expect(orchard.sent()).toHaveLength(2);
+  });
 });
 
 test("with the arrow keys the owner goes through the efforts, and only the one that they take is saved", async ({ page, orchard }) => {

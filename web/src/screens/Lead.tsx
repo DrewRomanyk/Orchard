@@ -194,8 +194,8 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
             ...(next ? { accountId: next.id } : {}), startsItself, ...(next && sentAsks(was.chose)), ...(was.lead ? { was: was.lead } : {}),
             ...(was.working === undefined ? {} : { working: was.working }),
           }, { say: next ? "Lead saved" : "Lead turned off", ...(asked === undefined && { sent: draft }), done: (answer) => {
-            // Until then the page would still take the one before for the one that is there.
-            host.renew(paths.read.projects, (all) => all.map((one) => (one.id === answer.id ? answer : one)));
+            // The list beside it is there again at once, and would still take the one before for the one that is there.
+            if (asked !== undefined) host.renew(paths.read.projects, (all) => all.map((one) => (one.id === answer.id ? answer : one)));
             close();
           } });
         }}>
