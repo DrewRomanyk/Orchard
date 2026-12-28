@@ -2,7 +2,7 @@ import { many } from "../../mock/many.ts";
 import { newTasks } from "../../mock/story.ts";
 import { related } from "../../mock/related.ts";
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, more, needsYou, pick, sidebar, tapRow, test } from "./orchard.ts";
+import { audit, choices, expect, more, needsYou, pick, sidebar, tapRow, test } from "./orchard.ts";
 
 /** Chooses one row of the list of initiatives. */
 async function narrow(page: Page, to: string | RegExp): Promise<void> {
@@ -581,70 +581,66 @@ test("the owner creates an initiative and changes its goal, and what they write 
   await expect(page.getByLabel("Goal")).toHaveCount(0);
 });
 
-test("the owner moves a task between initiatives, but never out of a completed one", async ({ page, orchard }) => {
+test("the owner moves a task between initiatives with one tap, but never out of a completed one", async ({ page, orchard }) => {
   const { mock } = orchard;
   const first = mock.initiatives.find((one) => one.id === "i-handoff")!;
   const made = (id: string, name: string) => ({ ...structuredClone(first), id, name, goal: `The goal of ${name}`, tasks: [], running: [], state: "empty" as const });
   mock.initiatives.push(made("i-packs", "Packs anyone can write"), { ...made("i-old", "An old one"), state: "completed", confirmedAt: "2026-12-01T10:00:00Z", confirmedBy: "Drew" });
   const id = first.tasks[0]!;
   const task = mock.task(id);
+  const where = page.getByRole("navigation", { name: "Where you are" });
   await orchard.open(`tasks/${id}`);
-  let main = await more(page, "Move it to another initiative…");
-  const place = page.getByRole("dialog").getByRole("group", { name: "Where does this task belong?" });
+  let menu = await choices(page, "Move it to another initiative…");
   // One that is complete takes nothing, so it is no choice.
-  await expect(place.getByRole("radio")).toHaveCount(3);
-  await expect(place.getByRole("radio", { name: first.name })).toBeChecked();
-  const move = page.getByRole("dialog").getByRole("button", { name: "Move it there" });
-  await expect(move).toHaveAccessibleDescription("It is there already.");
-  await place.getByRole("radio", { name: "Packs anyone can write" }).check();
+  await expect(menu.getByRole("option")).toHaveText([first.name, "Packs anyone can write", "No initiative", "New initiative…"]);
+  await expect(menu.locator("[aria-current]")).toHaveText(first.name);
   await audit(page);
 
-  // Its new name or goal is something to read before the tap.
+  // Its new name is something to read before the tap.
   const packs = mock.initiatives.find((one) => one.id === "i-packs")!;
-  packs.goal = "Another goal";
-  mock.changed([], ["prj-orchard"]);
-  await expect(main.getByText("Changed while you were here: the initiative you chose")).toBeVisible();
-  await main.getByRole("button", { name: "I read what changed" }).click();
   packs.name = "Packs for our team";
   mock.changed([], ["prj-orchard"]);
-  await expect(main.getByText("Changed while you were here: the initiative you chose")).toBeVisible();
-  await expect(move).toHaveAttribute("aria-disabled", "true");
-  await main.getByRole("button", { name: "I read what changed" }).click();
+  await expect(menu.getByText("Changed while you were here: the name of an initiative")).toBeVisible();
+  await expect(menu.getByRole("option", { name: "Packs" })).toHaveAttribute("aria-disabled", "true");
+  await menu.getByRole("button", { name: "I read what changed" }).click();
   mock.slow = 400;
-  await move.click();
-  // Another choice meanwhile would be about a button that is still sending.
-  await expect(place.getByRole("radio", { name: "No initiative" })).toBeDisabled();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  if (!phone()) await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Packs for our team" })).toBeVisible();
+  await menu.getByRole("option", { name: "Packs for our team" }).click();
+  // Another choice meanwhile would be about a list that is still sending.
+  await expect(menu.getByRole("option", { name: "No initiative" })).toHaveAttribute("aria-disabled", "true");
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "More about this task" })).toBeFocused();
+  if (!phone()) await expect(where.getByRole("link", { name: "Packs for our team" })).toBeVisible();
   mock.slow = 0;
-  main = await more(page, "Move it to another initiative…");
-  await expect(place.getByRole("radio", { name: "Packs for our team" })).toBeChecked();
-  await expect(main.getByText(/^Changed while you were here/)).toHaveCount(0);
-  await expect(move).toHaveAccessibleDescription("It is there already.");
   expect(orchard.sent().at(-1)).toMatchObject({ path: `/api/tasks/${id}/initiative`, body: { was: "i-handoff", initiativeId: "i-packs" } });
   expect(first.tasks).not.toContain(id);
 
-  await place.getByRole("radio", { name: "No initiative" }).check();
-  await main.getByRole("button", { name: "Take it out" }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  main = await more(page, "Put it into an initiative…");
-  await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Packs for our team" })).toHaveCount(0);
-  await expect(move).toHaveAccessibleDescription("It is in no initiative.");
-  // One that is completed while it is chosen is no choice any more.
-  await place.getByRole("radio", { name: "Packs for our team" }).check();
-  Object.assign(packs, { state: "completed", confirmedAt: "2026-12-22T10:00:00Z", confirmedBy: "Drew" });
-  mock.changed([], ["prj-orchard"]);
-  await expect(move).toHaveAccessibleDescription("Choose where it belongs.");
-  await expect(place.getByRole("radio", { checked: true })).toHaveCount(0);
+  menu = await choices(page, "Move it to another initiative…");
+  await expect(menu.locator("[aria-current]")).toHaveText("Packs for our team");
+  await menu.getByRole("option", { name: "No initiative" }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(where.getByRole("link", { name: "Packs for our team" })).toHaveCount(0);
   const { body } = orchard.sent().at(-1)!;
   expect(body).toMatchObject({ was: "i-packs" });
   expect(body).not.toHaveProperty("initiativeId");
 
+  menu = await choices(page, "Put it into an initiative…");
+  await expect(menu.locator("[aria-current]")).toHaveText("No initiative");
+  // One that is completed while the list is open takes nothing any more. It stays there, so no other row comes under the finger.
+  Object.assign(packs, { state: "completed", confirmedAt: "2026-12-22T10:00:00Z", confirmedBy: "Drew" });
+  mock.changed([], ["prj-orchard"]);
+  const gone = menu.getByRole("option", { name: "Packs for our team" });
+  await expect(gone).toContainText("It is complete now.");
+  const many = orchard.sent().length;
+  await gone.click({ force: true });
+  await expect(menu).toBeVisible();
+  expect(orchard.sent()).toHaveLength(many);
+
   task.initiativeId = "i-old";
   mock.initiatives.find((one) => one.id === "i-old")!.tasks.push(id);
   mock.changed([id], ["prj-orchard"]);
-  await expect(main.getByText("is complete. Open that again first, then this task can be moved.")).toBeVisible();
-  await expect(place).toHaveCount(0);
+  await expect(menu.getByText("is complete. Open that again first, then this task can be moved.")).toBeVisible();
+  await expect(menu.getByRole("option")).toHaveCount(0);
+  await page.keyboard.press("Escape");
 
   // The Host moves no dropped task, so the page does not offer it.
   mock.task("t-late").stage = "dropped";

@@ -1152,6 +1152,15 @@ impl OwnerDesk for Orchard {
         self.would_bring(phase, of, save).await
     }
 
+    async fn could_wait(&self, task: &str) -> Reply<CouldWait> {
+        let could = self.store.could_wait(SPACE, task).await?;
+        let could = could.ok_or_else(|| nothing_here("task"))?;
+        let tasks = self.store.task_lines(SPACE, None).await?;
+        let own = tasks.iter().find(|one| one.id == task);
+        let own = own.ok_or_else(|| nothing_here("task"))?;
+        Ok(plans::could_wait(could, own, &tasks))
+    }
+
     async fn review_text(&self, task: &str) -> Reply<ReviewText> {
         self.text_of_review(task).await
     }

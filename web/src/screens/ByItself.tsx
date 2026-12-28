@@ -189,7 +189,7 @@ export function AskMeFirst({ task, number, focus }: { task: Task; number: number
   );
 }
 
-export function Arrange({ view }: { view: TaskView }) {
+export function Arrange({ view }: { view: Pick<TaskView, "task" | "project" | "projectUnread" | "accounts"> }) {
   const { task, project, projectUnread, accounts } = view;
   const change = useChange();
   const phases = unstarted(task);
@@ -209,7 +209,7 @@ export function Arrange({ view }: { view: TaskView }) {
         </fieldset>
       )}
       <Starting task={task} accounts={accounts} held={isHeld(task, project)} goesOn of={itself} />
-      <Plan task={task} />
+      <Plan task={task} as="h2" />
       {projectUnread && <Unread />}
       <Act look="go" change={change} shown={shown} off={whyNotStarting(task, project, chosen, accounts)} onAct={(was) => {
         const starts = starting(was, chosen);

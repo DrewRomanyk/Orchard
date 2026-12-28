@@ -932,6 +932,12 @@ export type Cannot = {
   interrupt: string,
 };
 
+/** `why` is Orchard's sentence, such as that both would wait for ever. */
+export type CannotWait = {
+  taskId: string,
+  why: string,
+};
+
 /** All of it replaces what was there. */
 export type ChangeInitiative = {
   requestId: string,
@@ -1232,6 +1238,19 @@ export type Corrected = {
   label: string,
   at: string,
   note?: string,
+};
+
+/** What one more wait of the task would be about now. */
+export type CouldWait = {
+  /** The step that the task is at. It and every step after it would wait. */
+  step: StepKind,
+  /**
+   * The tasks that it cannot wait for from there until they are merged, or accepted if they
+   * only read.
+   */
+  not: Array<CannotWait>,
+  /** The name of the phase, if `step` is one. */
+  phase?: string,
 };
 
 export type CreateChoice = {
@@ -5421,6 +5440,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ContainsIt: ["yes", "no", "cannot_tell"],
   Continue: { asks: "Asks" },
   Continues: { asks: "Asks" },
+  CouldWait: { step: "StepKind", not: "CannotWait" },
   CreateChoice: { who: "WhoMay" },
   Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },

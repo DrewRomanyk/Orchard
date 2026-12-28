@@ -112,7 +112,7 @@ function Sending({ text, late }: { text: string; late: string | undefined }) {
 }
 
 /** Named after the button that it is about, because there can be several. While the page is offline, that button says so, and `why` is where. */
-function Changed({ shown, then, about, why }: { shown: Shown<object>; then: RefObject<HTMLButtonElement | null>; about: string; why: string }) {
+export function Changed({ shown, then, about, why }: { shown: Shown<object>; then: RefObject<HTMLElement | null>; about: string; why: string }) {
   const id = useId();
   const { online } = useStatus();
   const box = useRef<HTMLDivElement>(null);

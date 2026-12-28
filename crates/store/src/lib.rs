@@ -132,7 +132,7 @@ pub use threads::{
     HandedTo, NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
 };
 pub use tries::{TriesView, TryView};
-pub use waits::{Impossible, NewWait, Plan, Planned};
+pub use waits::{CouldWait, Impossible, NewWait, Plan, Planned};
 pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
 };
