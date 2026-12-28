@@ -211,7 +211,7 @@ function Delete({ project }: { project: ArchivedProject }) {
         <DialogHeader>
           <DialogTitle>Delete <ProjectName of={project} />?</DialogTitle>
           <DialogDescription>
-            {tasks > 0 ? `${count(tasks, "task")} and all conversations go` : "All conversations go"}, with everything else that Orchard has of it. Only a copy from before an upgrade still has them. Your repository stays as it is.
+            {tasks > 0 ? `${count(tasks, "task")} and all threads go` : "All threads go"}, with everything else that Orchard has of it. Only a copy from before an upgrade still has them. Your repository stays as it is.
           </DialogDescription>
           {onlyHere > 0 && <p className="font-semibold">{count(onlyHere, "task")} {onlyHere === 1 ? "has" : "have"} work that is not in your repository. That work is lost.</p>}
         </DialogHeader>

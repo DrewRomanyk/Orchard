@@ -91,7 +91,7 @@ function Step({ step: { word, says, is: own }, at: { is, state } }: { step: Phas
 
 const STRIP = "mt-auto flex min-h-8.5 flex-wrap items-center justify-between gap-x-2 rounded-md border border-border bg-background px-2.5 py-1 text-sm text-foreground no-underline hover:bg-hover aria-[current=true]:border-primary aria-[current=true]:bg-accent touch:min-h-touch";
 
-/** Leads to the one conversation of a phase, with the agent that it is with. */
+/** Leads to the one thread of a phase, with the agent that it is with. */
 function ToTalk({ phase, accounts }: { phase: Phase; accounts: Account[] | undefined }) {
   const run = phase.run!;
   const account = accounts?.find(({ id }) => id === run.accountId);
@@ -101,7 +101,7 @@ function ToTalk({ phase, accounts }: { phase: Phase; accounts: Account[] | undef
         <span className="min-w-0 truncate font-semibold [&_*]:whitespace-nowrap">{account ? <Agent account={account} of={run} /> : <Inert text={accountName(accounts, run.accountId)} />}</span>
         {isRunning(phase) && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-working" />}
       </span>
-      <End>Conversation</End>
+      <End>Thread</End>
     </PanelLink>
   );
 }

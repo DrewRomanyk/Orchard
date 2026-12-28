@@ -25,15 +25,17 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 ## The page of a task
 
 - It keeps one shape from the first question to the end: the timeline, what is asked, the design, the changes, the rollout. Nothing has to be opened to understand where the task stands. Only what has a bar of its own opens in the panel beside it.
+- What is open in that panel are tabs. The address has the one that is seen, and the settings of this browser keep the others for each task or project ([`tabs.ts`](src/ui/tabs.ts)). A tab has one or two words, and all of its name in the title ([`OpenTabs.tsx`](src/screens/OpenTabs.tsx)). Escape and Back close the panel or go back a tab, and never lose one.
 - Which steps make up a phase is said once, in `phasesOf` ([`phases.ts`](src/ui/phases.ts)). The workflow says it (`partOf`), and a flat list is one phase. Whose agent goes on with a step only the Host knows (`sameAgent`). Never work that out from `sharesAgent` or the last run.
 - The steps of an artifact's bar come from its kind (`steps` in `kind.json`) and the Host says which are reached. The page knows none by name.
-- The conversation of a reviewer is not offered, because what counts is what it found. An address that names it still opens it.
+- The thread of a reviewer is not offered, because what counts is what it found. An address that names it still opens it.
 - Without room for both, a panel has the place of the page and the task stays behind it, unseen ([`routes.tsx`](src/routes.tsx)). What the owner read there still counts, so a newer result has to be read. Its effects are off, and tests see its elements unless they ask for visible ones.
 
 ## A conversation
 
 [`talk`](src/talk/Conversation.tsx) is one component for a thread, the Lead and the log of a phase, on a page and in a panel.
 
+- The pages call each of them a "thread", and never a conversation.
 - It knows no tool. What a tool's lines mean is decided in the [runner](../crates/runner/src/step.rs), once and before they are stored.
 - Its rows keep their keys while more comes in at both ends. A row with another key closes what the owner opened in it.
 - What a message to the Lead is about stands in the panel's address. [`about.ts`](src/screens/about.ts) and the Host's `says_about` make the same words, so change both.

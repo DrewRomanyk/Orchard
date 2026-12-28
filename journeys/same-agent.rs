@@ -270,7 +270,7 @@ fn a_conversation_that_is_lost_costs_one_new_agent_and_no_tap() {
     let (agent, log) = story.after(&orchard, "result");
     assert_eq!(
         agent,
-        a_new_one("the last one never got to work in its conversation")
+        a_new_one("the last one never got to work in its thread")
     );
     assert!(log.contains("I remember: run 2\n"), "{log}");
     assert_eq!(log.matches("I remember").count(), 1);
@@ -488,7 +488,7 @@ fn a_dead_host_between_the_two_agents_starts_no_third_one() {
     let (agent, log) = story.after(&orchard, "result");
     assert_eq!(
         agent,
-        a_new_one("the conversation of the last one is not there")
+        a_new_one("the thread of the last one is not there")
     );
     assert!(log.contains("I remember: run 3\n"), "{log}");
     story.until_kept(1);

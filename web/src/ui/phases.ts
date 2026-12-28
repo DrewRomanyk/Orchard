@@ -1,6 +1,7 @@
 import type { ArtifactSummary, InboxItem, Phase, Project, Task, TaskArtifact, Workflow } from "../api/types.ts";
 import type { LastRun } from "../talk/models.ts";
 import { counts, outside } from "./points.ts";
+import { tabOf } from "./tabs.ts";
 import { isLast, wayOf, type WayStep } from "./way.ts";
 import { currentTry, isRunning } from "./words.ts";
 
@@ -63,6 +64,28 @@ function byPhase<Step extends { partOf?: string }>(steps: Step[]): Step[][] {
 
 /** What a phase of a flat list is called. */
 const UNNAMED = "Build";
+const nameOf = (task: Task, group: Phase[]): string => group[0]!.partOf ?? (task.review ? "Review" : UNNAMED);
+
+/** The steps of its phase that this step shares an agent with, and so a thread. Alone, if it has an agent of its own. */
+export function sharing(task: Task, phase: Phase): Phase[] {
+  const group = byPhase(task.phaseDetails).find((steps) => steps.includes(phase))!;
+  return phase.sharesAgent ? group.filter(({ sharesAgent }) => sharesAgent) : [phase];
+}
+
+/** Which tab a panel is, with the task at hand: steps that share an agent have one thread, so they are one tab. */
+export function tabWith(at: string, taskOf: (id: string) => Task | undefined): string {
+  const [kind, taskId = "", phaseId] = at.split(".");
+  const task = kind === "talk" ? taskOf(taskId) : undefined;
+  const phase = task?.phaseDetails.find(({ id }) => id === phaseId);
+  return task && phase ? tabOf(["talk", taskId, sharing(task, phase)[0]!.id].join(".")) : tabOf(at);
+}
+
+/** What the thread of this step is called: as its phase, unless that has others. */
+export function threadName(task: Task, phase: Phase): string {
+  const group = byPhase(task.phaseDetails).find((steps) => steps.includes(phase))!;
+  const others = group.filter((step) => step !== phase && !isReviewer(task, step));
+  return phase.sharesAgent || !others.length && !isReviewer(task, phase) ? nameOf(task, group) : phase.name;
+}
 
 type FlowStep = Workflow["phases"][number];
 
@@ -90,7 +113,7 @@ export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] 
     ...groups.map((group, i): TaskPhase => {
       const talk = talkOf(task, group);
       return {
-        key: `work-${i}`, part: "build", word: group[0]!.partOf ?? (task.review ? "Review" : UNNAMED), ...(talk && { talk }),
+        key: `work-${i}`, part: "build", word: nameOf(task, group), ...(talk && { talk }),
         // What follows the workflow, such as the owner's OK, is about all of its work, so it ends the last phase.
         steps: steps.filter(({ phase }) => (phase ? group.includes(phase) : i === groups.length - 1)),
       };

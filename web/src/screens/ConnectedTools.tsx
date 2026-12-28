@@ -166,7 +166,7 @@ function Command({ command, first }: { command: string[]; first: ToolKind }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 pt-2">
       <Segmented aria-label="Command format" className="w-fit" options={TOOLS} value={kind} onValueChange={pick} />
-      <p className="text-sm text-muted-foreground">Run once in a terminal, then start a new conversation.{kind === "claude" && <> If it says that <code>orchard</code> already exists, run <code>claude mcp remove --scope user orchard</code> first.</>}</p>
+      <p className="text-sm text-muted-foreground">Run once in a terminal, then open the tool again.{kind === "claude" && <> If it says that <code>orchard</code> already exists, run <code>claude mcp remove --scope user orchard</code> first.</>}</p>
       <ToCopy text={PREFIX[kind] + inShell(command)} what="command" />
     </div>
   );

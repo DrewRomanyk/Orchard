@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { audit, chosen, expect, sidebar, takes, tapRow, test, type Orchard } from "./orchard.ts";
 
-// The Lead answers in the panel that every page shares: what a message is about, and how it begins a fresh conversation.
+// The Lead answers in the panel that every page shares: what a message is about, and how one starts fresh with a new one.
 
 const phone = () => test.info().project.name === "phone";
 const TALK = "/api/projects/prj-orchard/lead/messages";
@@ -10,11 +10,14 @@ const field = (page: Page) => page.getByRole("textbox", { name: "Write to the Le
 const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
 const panel = (page: Page) => page.getByRole("complementary", { name: "The Lead" });
 const talk = (page: Page) => page.getByRole("log", { name: "What you and the Lead wrote" });
-const refresh = (page: Page) => page.getByRole("button", { name: "Refresh", exact: true });
+const fresh = (page: Page) => page.getByRole("button", { name: "Start fresh", exact: true }).and(page.locator("[aria-haspopup=dialog]"));
+/** What it asks first. */
+const asks = (page: Page) => page.getByRole("dialog", { name: "Start fresh with a new Lead?" });
+const begin = (page: Page) => asks(page).getByRole("button", { name: "Start fresh", exact: true });
 /** What stands above the field of what the message is about. */
 const chip = (page: Page) => page.locator("#to-lead-about");
 const drop = (page: Page) => page.getByRole("button", { name: "Do not send what it is about" });
-const line = (page: Page, name = "The Lead was refreshed") => talk(page).getByRole("group", { name });
+const line = (page: Page, name = "A new Lead began") => talk(page).getByRole("group", { name });
 const last = (orchard: Orchard) => orchard.sent().at(-1)!;
 /** The Lead rests, and its last run is over. */
 const rests = ({ mock }: Orchard) => {
@@ -34,7 +37,7 @@ test("the Lead opens from a task with what it is about, and gets the very same w
   await orchard.open("tasks/t-late");
   await fromTask(page);
   await expect(page).toHaveURL(/#\/tasks\/t-late\?panel=lead\.prj-orchard\.task\.t-late$/);
-  // On a phone the keys would hide the conversation.
+  // On a phone the keys would hide what was said.
   await expect(phone() ? page.locator("h1").filter({ visible: true }) : field(page)).toBeFocused();
   await expect(chip(page)).toHaveText(`About ${LATE}`);
   await audit(page);
@@ -213,13 +216,23 @@ test("nobody asks the Lead about what a review of somebody else's work says", as
   await expect(chip(page)).toHaveCount(0);
 });
 
-test("one tap refreshes a Lead at rest, a line says so, and nothing starts", async ({ page, orchard }) => {
+test("starting fresh asks first and says what the new Lead forgets, then a line says so, and nothing starts", async ({ page, orchard }) => {
   const { mock } = orchard;
   rests(orchard);
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   await field(page).fill("Begin with the logs.");
-  await refresh(page).click();
-  await expect(line(page)).toHaveText(/^You refreshed the Lead at .*\. It begins anew, without what stands above\.$/);
+  await fresh(page).click();
+  await expect(asks(page)).toContainText("It reads the project again. What was said here stays for you to read, but the new Lead does not remember it.");
+  await expect(asks(page)).not.toContainText("at work");
+  await audit(page);
+  await asks(page).getByRole("button", { name: "Keep this Lead" }).click();
+  await expect(asks(page)).toHaveCount(0);
+  await expect(fresh(page)).toBeFocused();
+  expect(orchard.sent()).toEqual([]);
+  await fresh(page).click();
+  await begin(page).click();
+  await expect(asks(page)).toHaveCount(0);
+  await expect(line(page)).toHaveText(/^You started fresh at .*\. The new Lead does not remember what stands above\.$/);
   await expect(talk(page)).toContainText("The question about kept edits.");
   await expect(field(page)).toBeFocused();
   await expect(field(page)).toHaveValue("Begin with the logs.");
@@ -227,8 +240,8 @@ test("one tap refreshes a Lead at rest, a line says so, and nothing starts", asy
   expect(orchard.sent()).toEqual([expect.objectContaining({ path: "/api/projects/prj-orchard/lead/refresh", body: expect.objectContaining({ generation: 4, working: false, newest: 2 }) })]);
   expect(mock.project("prj-orchard").lead!.status).toBe("idle");
   // Once more says nothing new.
-  await expect(refresh(page)).toHaveAttribute("aria-disabled", "true");
-  await expect(refresh(page)).toHaveAccessibleDescription("Nothing was said since the last time.");
+  await expect(fresh(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(fresh(page)).toHaveAccessibleDescription("Nothing was said since the last time.");
   await send(page).click();
   await expect(talk(page).getByRole("group", { name: "You" }).last()).toContainText("Begin with the logs.");
   expect(last(orchard).body).toMatchObject({ working: false, newest: 2, mark: 1 });
@@ -236,40 +249,40 @@ test("one tap refreshes a Lead at rest, a line says so, and nothing starts", asy
   await expect(line(page)).toHaveCount(1);
 });
 
-test("a Lead at work is only refreshed after the owner said yes to stopping it", async ({ page, orchard }) => {
+test("the menu says that a Lead at work is stopped, and every way out of it keeps the Lead", async ({ page, orchard }) => {
   const { mock } = orchard;
   const lead = () => mock.project("prj-orchard").lead!;
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
-  await refresh(page).click();
-  const ask = page.getByRole("dialog", { name: "Stop the Lead and begin a fresh conversation?" });
-  await expect(ask).toContainText("The Lead is at work.");
+  await fresh(page).click();
+  const ask = asks(page);
+  await expect(ask).toContainText("The Lead is at work, and this stops it now.");
   await audit(page);
   // It hangs on its button, and nothing in the middle of the page takes the rest away.
-  const [button, menu] = [await refresh(page).boundingBox(), await ask.boundingBox()];
+  const [button, menu] = [await fresh(page).boundingBox(), await ask.boundingBox()];
   expect(menu!.y - (button!.y + button!.height)).toBeLessThan(10);
   const ways = [
-    () => ask.getByRole("button", { name: "Keep it at work" }).click(),
+    () => ask.getByRole("button", { name: "Keep this Lead" }).click(),
     () => page.keyboard.press("Escape"),
     () => page.mouse.click(menu!.x + 20, menu!.y + menu!.height + 20),
   ];
   for (const [n, keep] of ways.entries()) {
-    if (n) await refresh(page).click();
+    if (n) await fresh(page).click();
     await expect(ask).toBeVisible();
     await keep();
     await expect(ask).toHaveCount(0);
-    await expect(refresh(page)).toBeFocused();
+    await expect(fresh(page)).toBeFocused();
     await expect(talk(page)).toBeVisible();
   }
   // Whoever goes on writing beside it stays in their field.
-  await refresh(page).click();
+  await fresh(page).click();
   await expect(ask).toBeVisible();
   await field(page).click();
   await expect(ask).toHaveCount(0);
   await expect(field(page)).toBeFocused();
   expect(orchard.sent()).toEqual([]);
   expect(lead().status).toBe("working");
-  await refresh(page).click();
-  await ask.getByRole("button", { name: "Stop it and refresh" }).click();
+  await fresh(page).click();
+  await begin(page).click();
   await expect(ask).toHaveCount(0);
   await expect(line(page)).toBeVisible();
   await expect(field(page)).toBeFocused();
@@ -280,8 +293,8 @@ test("a Lead at work is only refreshed after the owner said yes to stopping it",
 test("the Lead that ends while the owner reads the question is no Lead to stop any more", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
-  await refresh(page).click();
-  const stop = page.getByRole("dialog").getByRole("button", { name: "Stop it and refresh" });
+  await fresh(page).click();
+  const stop = begin(page);
   await expect(stop).toBeEnabled();
   rests(orchard);
   mock.changed([], ["prj-orchard"]);
@@ -293,8 +306,8 @@ test("the Lead that ends while the owner reads the question is no Lead to stop a
 test("another run of the Lead is not stopped by a yes that was meant for the last one", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
-  await refresh(page).click();
-  const stop = page.getByRole("dialog").getByRole("button", { name: "Stop it and refresh" });
+  await fresh(page).click();
+  const stop = begin(page);
   await expect(stop).toBeEnabled();
   mock.project("prj-orchard").lead!.run!.generation += 1;
   mock.changed([], ["prj-orchard"]);
@@ -305,8 +318,8 @@ test("another run of the Lead is not stopped by a yes that was meant for the las
 
 test("a Lead to whom nobody wrote has nothing to forget", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack?panel=lead.prj-pack");
-  await expect(refresh(page)).toHaveAttribute("aria-disabled", "true");
-  await expect(refresh(page)).toHaveAccessibleDescription("Nothing was said yet.");
+  await expect(fresh(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(fresh(page)).toHaveAccessibleDescription("Nothing was said yet.");
 });
 
 test("the owner chooses another Lead where they write to it, and a line says from whom to whom", async ({ page, orchard }) => {

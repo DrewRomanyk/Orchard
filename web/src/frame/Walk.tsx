@@ -35,7 +35,8 @@ function Steps({ walk: { all: began, at }, brief }: { walk: Walking; brief: bool
     if (next === undefined || to === undefined) return go(NEEDS_YOU);
     beginWalk(all, next, to);
     // From one panel to the next is no step of its own, so that closing it leads back to the list.
-    go(to, { replace: parse(to).query.has("panel") && parse(hash).query.has("panel") });
+    const [next, now] = [parse(to), parse(hash)];
+    go(to, { replace: next.query.has("panel") && now.query.has("panel") && next.path.join("/") === now.path.join("/") });
   };
   const ends = next === undefined;
   useEffect(() => {

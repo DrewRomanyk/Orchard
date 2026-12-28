@@ -288,8 +288,8 @@ test("start shows who pays first, sends one request, and can be stopped", async 
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ accountId: "acc-codex", publication: 1, generation: 0 });
 
-  await page.getByRole("link", { name: /Conversation$/ }).click();
-  const stop = beside(page, "Conversation").getByRole("button", { name: "Stop", exact: true });
+  await page.getByRole("link", { name: /Thread$/ }).click();
+  const stop = beside(page, "Thread").getByRole("button", { name: "Stop", exact: true });
   await expect(stop).toHaveAttribute("title", /It has not saved anything yet/);
   await stop.click();
   await expect(stop).toHaveCount(0);
@@ -314,7 +314,7 @@ test("continue shows what was left, and the log is there for who wants it", asyn
   await page.goBack();
   await expect(next.getByRole("link", { name: "See what was set aside" })).toBeFocused();
   await expect(next).toContainText("Usage limit reached. It resets at 23:40.");
-  await page.getByRole("link", { name: /Conversation$/ }).click();
+  await page.getByRole("link", { name: /Thread$/ }).click();
   await expect(page.getByRole("log")).toContainText("Usage limit reached. It resets at 23:40.");
   await page.goBack();
   await go.click();

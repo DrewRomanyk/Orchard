@@ -42,8 +42,9 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
     await tapRow(page.getByRole("menuitem", { name: "Ask the Lead" }));
   }
   orchard.script("lead", `call take_messages {}\ncall reply_to_owner {"answers": 3, "text": "Yes, it is."}\ncall finish {"note": "Said so"}\nfinish\n`);
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  await expect(lead.getByRole("group", { name: "The Lead was refreshed" })).toBeVisible();
+  await page.getByRole("button", { name: "Start fresh", exact: true }).click();
+  await page.getByRole("dialog", { name: "Start fresh with a new Lead?" }).getByRole("button", { name: "Start fresh", exact: true }).click();
+  await expect(lead.getByRole("group", { name: "A new Lead began" })).toBeVisible();
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is it needed?");
   await expect(lead.getByText("Task: Cache the export")).toBeVisible();
   await page.getByRole("button", { name: "Send", exact: true }).click();

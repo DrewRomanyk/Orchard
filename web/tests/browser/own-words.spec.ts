@@ -152,7 +152,7 @@ test("a new wording stays with the owner when its message is taken back elsewher
   await page.getByRole("button", { name: "Throw these away" }).click();
   await expect(wording).toHaveCount(0);
 
-  // On the page of the task, without its conversation.
+  // On the page of the task, without its thread.
   const [phase] = orchard.mock.phase("t-pays-review");
   phase.waiting = [{ id: "m7", kind: "note", text: "Louder", at: new Date().toISOString(), fate: { state: "waits", mayChange: true, mayTakeBack: true } }];
   await page.goto(`${orchard.url}#/tasks/t-pays`);

@@ -558,7 +558,7 @@ test("the filled button is what helps now: more work while something is wrong th
   await expect(again).toHaveClass(filled);
 
   // The pull request itself says the same.
-  await orchard.open(`tasks/t-index?artifact=${one.id}`);
+  await orchard.open(`tasks/t-index?panel=artifact.t-index.${one.id}`);
   const overview = page.getByRole("region", { name: "Artifact overview" });
   const more = overview.getByRole("button", { name: "Ask for changes" });
   // On a wide screen the task stands beside it with its own bar, and one filled button is enough.
@@ -847,7 +847,7 @@ test("whoever comes from the sidebar finds what waits to be sent there, and the 
   await orchard.open("needs-you");
   await (await sidebar(page)).getByRole("link", { name: new RegExp(task.title) }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(task.title);
-  expect(page.url(), "the sidebar opens no artifact by itself").not.toContain("artifact=");
+  expect(page.url(), "the sidebar opens no artifact by itself").not.toContain("artifact");
   const waits = page.getByRole("main").getByRole("region", { name: `${draft.title}: One index` });
   await expect(waits).toContainText("Something to send");
   await expect(waits).toContainText(draft.why!);

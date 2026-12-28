@@ -207,7 +207,7 @@ function Wish({ thread, talk, project, lead, said, accounts, initiative, off }: 
       <p className="text-muted-foreground">You say what you want, and the Lead of the project proposes tasks. None is there before you accept them. The thread stays.</p>
       {since.length > 0 && (
         <section aria-label="What the Lead wrote meanwhile" className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
-          <p>The Lead wrote meanwhile. The rest stands in <a className={LINK} href={href(["projects", project.id], { panel: leadPanel(project.id) })}>its conversation</a>.</p>
+          <p>The Lead wrote meanwhile. The rest stands in <a className={LINK} href={href(["projects", project.id], { panel: leadPanel(project.id) })}>its thread</a>.</p>
           {since.map((one) => <Said key={one.n} lead="says" by={`The Lead, with ${accountName(accounts, one.by)}`}><Words text={one.text} /></Said>)}
         </section>
       )}
@@ -221,7 +221,7 @@ function Wish({ thread, talk, project, lead, said, accounts, initiative, off }: 
 
 /** What else a start gives to the Lead, where one does not see it. */
 export const Also = ({ project, talk }: { project: Project["id"]; talk: LeadMessage[] }) => talk.some(isWaiting) &&
-  <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands in <a className={LINK} href={href(["projects", project], { panel: leadPanel(project) })}>its conversation</a>.</p>;
+  <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands in <a className={LINK} href={href(["projects", project], { panel: leadPanel(project) })}>its thread</a>.</p>;
 
 /** What the Lead gets, and what it does not. After a lost answer that is what was sent, and not what came since. */
 function Handed({ thread, upTo, talk, later, others, lead, accounts }: { thread: Thread; upTo: ThreadMessage | undefined; talk: ThreadMessage[]; later: boolean; others: boolean; lead: Lead; accounts: Account[] | undefined }) {

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { arrive as focusUnlessBelow } from "./focus.ts";
+import { tabOf } from "./tabs.ts";
 
 // Addresses live after the "#", so the Host only has to serve one page. routes.tsx says what each one opens.
 
@@ -30,9 +31,9 @@ const FULL = "full";
 export const isFull = ({ query }: Place): boolean => query.has(FULL);
 
 /** An address with this in the panel at the right, or with none. */
-export function withPanel(hash: string, panel?: string): string {
+export function withPanel(hash: string, panel?: string, full = false): string {
   const { path, query } = parse(hash);
-  return href(path, { ...Object.fromEntries(query), [PANEL]: panel, [FULL]: undefined });
+  return href(path, { ...Object.fromEntries(query), [PANEL]: panel, [FULL]: full ? 1 : undefined });
 }
 
 /** Home is also at the addresses it had before. */
@@ -60,6 +61,8 @@ interface Entry {
   from?: string;
   /** A step that Back should undo, such as opening a tab of a task. */
   opened?: boolean;
+  /** The step before the first panel beside this page was opened. Closing the panel goes back there, over all of its tabs. */
+  under?: { at: number; hash: string };
   /** Where the owner was when they opened what Back takes away again. */
   spot?: Spot;
 }
@@ -195,7 +198,8 @@ export function go(to: string, { replace = false, opened, closes = false }: { re
   } else {
     leave();
     if (opened) history.replaceState({ ...entry, spot: spots.get(entry.key) }, "");
-    entry = { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash, ...(opened ? { opened } : {}) };
+    const under = !opened || !next.query.has(PANEL) ? undefined : beside === null ? { at: entry.at, hash: place.hash } : entry.under;
+    entry = { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash, ...(opened ? { opened } : {}), ...(under && { under }) };
     last = entry.at;
     history.pushState(entry, "", to);
     if (!opened) scrollTo(0, 0);
@@ -220,14 +224,24 @@ export function back(to: string, closes = false): void {
 /** Whether this tap on a link is for another tab or window. That is the browser's to open, and this page stays as it is. */
 export const opensElsewhere = (event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): boolean => event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
-/** Opens something in the panel, or puts it in the place of what is open there. */
-export const openPanel = (panel: string): void => go(withPanel(place.hash, panel), place.query.has(PANEL) ? { replace: true } : { opened: true });
+/** Opens something in the panel at the right. Another tab is a step of its own, so that Back leads to the one before. The same tab only shows something else. */
+export function openPanel(panel: string, full = false): void {
+  const beside = place.query.get(PANEL);
+  go(withPanel(place.hash, panel, full), beside !== null && tabOf(beside) === tabOf(panel) ? { replace: true } : { opened: true });
+}
+/** Goes to a tab that is open. One that has the place of the page too gives it to the next one. */
+export const toTab = (panel: string): void => openPanel(panel, isFull(place));
 /** The same panel goes by another address, as after a tap in it. Nothing happens once it is another one, or gone. */
 export function swapPanel(from: string, to: string): void {
-  if (from !== to && place.query.get(PANEL) === from) go(href(place.path, { ...Object.fromEntries(place.query), [PANEL]: to }), { replace: true });
+  if (from !== to && place.query.get(PANEL) === from) go(withPanel(place.hash, to, isFull(place)), { replace: true });
 }
 /** Gives the panel the place of the page, or takes it back. It is the same step, so Back closes the panel either way. */
-export function fillWithPanel(full: boolean): void {
-  go(href(place.path, { ...Object.fromEntries(place.query), [FULL]: full ? 1 : undefined }), { replace: true });
+export const fillWithPanel = (full: boolean): void => go(withPanel(place.hash, place.query.get(PANEL) ?? undefined, full), { replace: true });
+/** Its tabs are kept. The steps from one to another are undone together, so that Back does not open them again. */
+export function closePanel(): void {
+  const [to, { under }] = [withPanel(place.hash), entry];
+  if (under && under.at < entry.at && same(under.hash) === same(to)) history.go(under.at - entry.at);
+  else back(to, true);
 }
-export const closePanel = (): void => back(withPanel(place.hash), true);
+/** After the tab that was seen is closed, this one is. If the owner came from there, that step is undone. */
+export const closeInto = (panel: string): void => back(withPanel(place.hash, panel, isFull(place)));

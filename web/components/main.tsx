@@ -10,10 +10,11 @@ import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../src/components/dropdown-menu.tsx";
-import { ChevronDown, Search } from "../src/components/icons.tsx";
+import { ChevronDown, List, Page as PageIcon, PullRequest, Search } from "../src/components/icons.tsx";
 import { Input } from "../src/components/input.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../src/components/popover.tsx";
 import { Segmented } from "../src/components/segmented.tsx";
+import { Tabs, TabsContent, TabsList, TabsTab } from "../src/components/tabs.tsx";
 import { Textarea } from "../src/components/textarea.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../src/components/tooltip.tsx";
 import "./page.css";
@@ -253,6 +254,30 @@ function Folds() {
   );
 }
 
+const OPEN = { build: { name: "Build", Icon: List }, pull: { name: "#219", Icon: PullRequest }, design: { name: "Design", Icon: PageIcon } };
+
+function TabParts() {
+  const [open, keep] = useState(Object.keys(OPEN) as (keyof typeof OPEN)[]);
+  const [at, show] = useState<keyof typeof OPEN>("build");
+  const close = (one: keyof typeof OPEN) => {
+    const rest = open.filter((other) => other !== one);
+    keep(rest);
+    if (one === at && rest[0]) show(rest[0]);
+  };
+  return (
+    <Part name="Tabs">
+      {open.length ? (
+        <Tabs value={at} onValueChange={show} className="grid w-full max-w-md gap-2">
+          <TabsList aria-label="What is open">
+            {open.map((one) => { const { name, Icon } = OPEN[one]; return <TabsTab key={one} value={one} label={name} closes={`Close ${name}`} onClose={() => close(one)}><Icon className="size-4" />{name}</TabsTab>; })}
+          </TabsList>
+          <TabsContent value={at}>Here is {OPEN[at].name}.</TabsContent>
+        </Tabs>
+      ) : <Button variant="outline" onClick={() => keep(["build", "pull", "design"])}>Open them again</Button>}
+    </Part>
+  );
+}
+
 function Textareas() {
   return (
     <Part name="Textarea">
@@ -296,6 +321,7 @@ function Page() {
         <ChoiceParts />
         <Segments />
         <Folds />
+        <TabParts />
         <Textareas />
         <Inputs />
       </main>

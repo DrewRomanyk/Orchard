@@ -124,7 +124,7 @@ test("the way to the latest words stands above the bar, whatever the bar holds, 
   await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
   await page.getByLabel("Tell the worker something").fill("One.\nTwo.\nThree.\nFour.\nFive.");
   await page.getByRole("log").getByText("Line 1.", { exact: true }).scrollIntoViewIfNeeded();
-  const [latest, bar] = [page.getByRole("button", { name: "Latest" }), beside(page, "Conversation").locator("[data-slot=decide]")];
+  const [latest, bar] = [page.getByRole("button", { name: "Latest" }), beside(page, "Thread").locator("[data-slot=decide]")];
   await expect(async () => {
     const [on, under] = [(await latest.boundingBox())!, (await bar.boundingBox())!];
     expect(on.y + on.height).toBeLessThanOrEqual(under.y);

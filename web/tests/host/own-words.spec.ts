@@ -47,7 +47,7 @@ test("a note is not on its way any more once the worker has it, also while that 
   // It looks for messages until there is a note, answers it, and then nothing it does ever ends.
   await toApprove(page, orchard, ["call get_brief {}\nfrom-here\nwait 1\ncall take_messages {}\nunless note again messages\nsay The first command was pwd.\nhang\n"]);
   await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
-  await page.getByRole("link", { name: /Conversation/ }).first().click();
+  await page.getByRole("link", { name: /Thread$/ }).first().click();
   const main = page.getByRole("main");
   await page.getByRole("textbox", { name: "Tell the worker something" }).fill("Which command was the first?");
   await page.getByRole("button", { name: "Send", exact: true }).click();

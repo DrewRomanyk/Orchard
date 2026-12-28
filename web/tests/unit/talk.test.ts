@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { NOT_ANSWERED, NOT_READ } from "../../src/api/generated.ts";
 import type { AgentStep, LeadMark, LogLine, Run } from "../../src/api/types.ts";
 import { chunked, type Chunk } from "../../src/talk/chunks.ts";
 import { patchOf, valueIn } from "../../src/talk/data.ts";
@@ -83,6 +84,23 @@ test("while it works its words come one by one, and what is at its end is at wor
   const lines = [line(1, "said", "I look."), line(2, "ran", "ls", {}), line(2, "ran", "cat", {}), line(3, "said", "There it is."), line(4, "ran", "npm test", { state: "running" })];
   assert.deepEqual(shape([owner(1, 0)], read(lines).all, run(1), true), ["Asks 1", "who", "said I look.", "work 2", "said There it is.", "work 1 live"]);
   assert.deepEqual(shape([owner(1, 0)], read(lines.slice(0, 4)).all, run(1), true).at(-1), "said There it is.");
+});
+
+test("an agent that wanted to end before it read a message goes on, and nothing of that is in red", () => {
+  const refused = `${NOT_READ} Nothing was proposed, and your run goes on. Call take_messages, do what the message needs, and then finish.`;
+  const { all } = read([
+    // Of a real tool, and below that of a played one or a plugin.
+    line(1, "orchard", "orchard finish_phase", { id: "end", does: "call", state: "running", given: "{}" }), line(1, "orchard", "orchard finish_phase", { id: "end", does: "call", state: "failed", got: refused }),
+    line(2, "problem", `orchard finish_phase: ${refused}`), line(3, "problem", `orchard finish: ${NOT_ANSWERED} Call take_messages`),
+    // Another no stays what it is, also a command that only prints these words.
+    line(4, "orchard", "orchard finish_phase", { does: "call", state: "failed", got: "`review` is missing." }), line(5, "ran", "grep", { state: "failed", got: refused }),
+  ]);
+  assert.deepEqual(all.map(({ kind }) => kind), ["held", "held", "held", "step", "step"]);
+  assert.deepEqual(all.slice(0, 3).map(({ text }) => text), ["It had not read a message yet, so it goes on.", "It had not read a message yet, so it goes on.", "It had not answered you yet, so it goes on."]);
+  assert.equal(tally(all).failed, 2);
+  // It never folds, as a problem.
+  assert.deepEqual(shape([], all, run(1), true), ["who", "held", "held", "held", "work 2 live"]);
+  assert.deepEqual(shape([], all, run(1, { endedAt: at(9), ending: "failed" })), ["who", "work 2", "held", "held", "held", "ended"]);
 });
 
 test("a problem never folds, at work and afterwards", () => {

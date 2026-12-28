@@ -263,7 +263,7 @@ test("a refusal leaves the panel its focus in which the owner writes by now", as
   </script>`);
   const [review, task] = orchard.mock.phase("t-pays-review");
   orchard.mock.finish(review, task);
-  await orchard.open("tasks/t-pays?artifact=art-flag");
+  await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-flag");
   const reason = page.frameLocator("iframe[data-shown]").getByLabel("Reason");
   await expect(reason).toBeVisible();
   const back = dock(page).getByRole("button", { name: "Ask for changes" });
@@ -385,7 +385,7 @@ test("a draft that is gone says so behind the search", async ({ page, orchard })
 test("a question whose button is gone gives its focus to the title", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   artifacts.fill();
-  await orchard.open("tasks/t-pays?artifact=art-pull");
+  await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-pull");
   const button = page.getByRole("button", { name: "Open outside" });
   await button.click();
   await expect(page.getByRole("dialog")).toBeVisible();

@@ -15,6 +15,7 @@ import { Inert } from "../text/Text.tsx";
 import { closed, isField, onTop } from "../ui/focus.ts";
 import { placeOf } from "../ui/notices.ts";
 import { go, href, openPanel, opensElsewhere, withPanel } from "../ui/route.ts";
+import { artifactPanel } from "../ui/tabs.ts";
 import { DoneContext, useChange, useDraft } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
@@ -117,7 +118,7 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
     [
       goes && { key: "waits", name: task.plan.waits.length ? "Change what it waits for…" : "Let it wait for another task…", title: "What it waits for", wide: true, draw: () => <ChangeWaits task={task} /> },
       task.stage !== "dropped" && initiatives && { key: "belongs", name: task.initiativeId === undefined ? "Put it into an initiative…" : "Move it to another initiative…", title: "Where does this task belong?", draw: () => <Move task={task} all={initiatives} /> },
-      task.stage !== "dropped" && { key: "artifact", name: "Add an artifact…", title: "Add an artifact", draw: (close) => <Add task={task} open={(id) => { close(); go(href(["tasks", task.id], { artifact: id })); }} /> },
+      task.stage !== "dropped" && { key: "artifact", name: "Add an artifact…", title: "Add an artifact", draw: (close) => <Add task={task} open={(id) => { close(); openPanel(artifactPanel(task.id, id)); }} /> },
     ],
     [
       // Once nothing stands in its way, it stands in the bar at the bottom.
