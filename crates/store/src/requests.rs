@@ -48,9 +48,10 @@ pub struct Asking {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Asked {
-    New(String),
+    /// The questions, in the order in which they were asked.
+    New(Vec<String>),
     /// This worker asked exactly this before, and its run has ended.
-    Already(String),
+    Already(Vec<String>),
     /// Nothing was saved or asked.
     NotSaved(Progress),
 }
@@ -168,15 +169,15 @@ pub enum Answered {
 }
 
 impl Store {
-    /// A worker saves its work and asks. Its run ends with that, so it asks at most once. The
-    /// question goes to the project's Lead if that may start now, and otherwise to the owner.
+    /// A worker saves its work and asks up to five questions. Its run ends with that, so it asks at
+    /// most once. They go to the project's Lead if that may start now, and otherwise to the owner.
     ///
     /// `lead_policy` is the Host's policy for the Lead's account. It does not matter without one.
     pub async fn ask(
         &self,
         worker: &Worker,
         saving: Saving<'_>,
-        asking: &Asking,
+        asking: &[Asking],
         lead_policy: RoutePolicy,
     ) -> Result<Asked> {
         let Worker {
@@ -184,21 +185,20 @@ impl Store {
             phase,
             generation,
         } = worker;
-        let content = content(asking);
+        let contents: Vec<_> = asking.iter().map(content).collect();
         let mut tx = self.write().await?;
-        let before: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM requests WHERE space=? AND phase=? AND generation=? AND content=?",
+        let before: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id, content FROM requests WHERE space=? AND phase=? AND generation=?
+            ORDER BY place",
         )
         .bind(space)
         .bind(phase)
         .bind(generation)
-        .bind(&content)
-        .fetch_optional(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
-        if let Some(id) = before
-            && ended_with(&mut tx, worker, saving).await?
-        {
-            return Ok(Asked::Already(id));
+        let (ids, before): (Vec<_>, Vec<_>) = before.into_iter().unzip();
+        if !ids.is_empty() && before == contents && ended_with(&mut tx, worker, saving).await? {
+            return Ok(Asked::Already(ids));
         }
         let facts = PhaseFacts::read(&mut tx, space, phase).await?;
         let Some((RunFor::Task { project, task }, publication)) =
@@ -211,120 +211,170 @@ impl Store {
             return Ok(Asked::NotSaved(progress));
         }
         // An approval fences the workers before it, so an active one has the newest design.
-        let id = new_id(&mut tx, "q").await?;
-        sqlx::query(
-            "INSERT INTO requests(space,id,task,phase,generation,publication,kind,blocking,
-            requested_scope,section,content,with_lead) VALUES (?,?,?,?,?,?,?,?,?,?,?,0)",
-        )
-        .bind(space)
-        .bind(&id)
-        .bind(&task)
-        .bind(phase)
-        .bind(generation)
-        .bind(publication)
-        .bind(asking.kind.name())
-        .bind(asking.blocking)
-        .bind(&asking.requested_scope)
-        .bind(&asking.section)
-        .bind(&content)
-        .execute(&mut *tx)
-        .await?;
-        word(&mut tx, space, &id, (1, 1), false, &asking.wording).await?;
-        route_question(&mut tx, worker, &project, &id, lead_policy).await?;
+        let at: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+            .fetch_one(&mut *tx)
+            .await?;
+        let mut ids = Vec::new();
+        for ((place, one), content) in (1_i64..).zip(asking).zip(&contents) {
+            let id = new_id(&mut tx, "q").await?;
+            sqlx::query(
+                "INSERT INTO requests(space,id,task,phase,generation,asked_at,place,publication,
+                kind,blocking,requested_scope,section,content,with_lead)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
+            )
+            .bind(space)
+            .bind(&id)
+            .bind(&task)
+            .bind(phase)
+            .bind(generation)
+            .bind(&at)
+            .bind(place)
+            .bind(publication)
+            .bind(one.kind.name())
+            .bind(one.blocking)
+            .bind(&one.requested_scope)
+            .bind(&one.section)
+            .bind(content)
+            .execute(&mut *tx)
+            .await?;
+            word(&mut tx, space, &id, (1, 1), false, &one.wording).await?;
+            route_question(&mut tx, worker, &project, &id, lead_policy).await?;
+            ids.push(id);
+        }
         close_run(&mut tx, worker, Ending::Asked, "", None).await?;
         tx.commit().await?;
-        Ok(Asked::New(id))
+        Ok(Asked::New(ids))
     }
 
-    /// The owner answers, or replaces what the Lead answered. The phase gets the decision in the
+    /// The owner answers, or replaces what the Lead answered. The phase gets each decision in the
     /// same step, for its next worker. This starts nothing and permits nothing else.
+    ///
+    /// All `choices` answer questions of one run, and either all of them are recorded or none.
     pub async fn answer(
         &self,
         tap: Tap<'_>,
-        choice: Choice<'_>,
+        choices: &[Choice<'_>],
         receiver: Receiver<'_>,
-    ) -> Result<Tapped<Receipt>> {
-        self.answered(tap, choice, receiver, None).await
+    ) -> Result<Tapped<Vec<Receipt>>> {
+        self.answered(tap, choices, receiver, None).await
     }
 
     /// The same, and the phase goes on once, as soon as it can. The Host does that with
-    /// [`Store::start_approved`].
+    /// [`Store::start_approved`]. Refused if a question of the phase would still be open after it.
     pub async fn answer_and_go_on(
         &self,
         tap: Tap<'_>,
-        choice: Choice<'_>,
+        choices: &[Choice<'_>],
         receiver: Receiver<'_>,
         goes_on: GoesOn<'_>,
-    ) -> Result<Tapped<Receipt>> {
-        self.answered(tap, choice, receiver, Some(goes_on)).await
+    ) -> Result<Tapped<Vec<Receipt>>> {
+        self.answered(tap, choices, receiver, Some(goes_on)).await
     }
 
     async fn answered(
         &self,
         tap: Tap<'_>,
-        choice: Choice<'_>,
+        choices: &[Choice<'_>],
         receiver: Receiver<'_>,
         goes_on: Option<GoesOn<'_>>,
-    ) -> Result<Tapped<Receipt>> {
+    ) -> Result<Tapped<Vec<Receipt>>> {
+        let Some((first, more)) = choices.split_first() else {
+            return Ok(Refusal::Missing.into());
+        };
+        let says = |choice: &Choice<'_>| {
+            json(&(
+                (choice.request, choice.version, choice.wording),
+                (choice.publication, choice.response, choice.note),
+            ))
+        };
+        // The words for one answer are as old as the table, so a tap from before an update is known.
         let what = json(&(
-            ("answer", choice.request, choice.version),
-            (choice.publication, choice.response, choice.note),
+            ("answer", first.request, first.version),
+            (first.publication, first.response, first.note),
             receiver,
         ));
+        let what = more.iter().fold(what, |what, one| what + &says(one));
         let what = match goes_on {
             None => what,
             Some(on) => on.told(&what),
         };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
-            .earlier(&mut tx, &what, Touches::Request(choice.request))
+            .earlier(&mut tx, &what, Touches::Request(first.request))
             .await?
         {
             return Ok(earlier.into());
         }
-        let Some(found) = Found::read(&mut tx, tap.space, choice.request).await? else {
-            return Ok(Refusal::Missing.into());
-        };
-        let said = Said {
-            speaker: Speaker::Owner,
-            by: tap.owner,
-            basis: "",
-            choice,
-        };
-        let is_there = (receiver.is_there(&mut tx, tap.space, &found.phase)).await?
+        let mut all = Vec::new();
+        for choice in choices {
+            let Some(found) = Found::read(&mut tx, tap.space, choice.request).await? else {
+                return Ok(Refusal::Missing.into());
+            };
+            all.push((*choice, found));
+        }
+        let asker = &all[0].1;
+        let of_one_run =
+            |(_, one): &(_, Found)| one.phase == asker.phase && one.generation == asker.generation;
+        if !all.iter().all(of_one_run) {
+            return Ok(Refusal::Outdated.into());
+        }
+        let is_there = (receiver.is_there(&mut tx, tap.space, &asker.phase)).await?
             && match goes_on {
                 None => true,
                 // An older answer is only a message for whoever comes next. Another worker went on since.
                 Some(on) => {
-                    let of = (&*found.task, &*found.phase);
+                    let of = (&*asker.task, &*asker.phase);
                     let last = receiver.generation;
                     !receiver.working
-                        && last == found.generation
+                        && last == asker.generation
                         && on
-                            .is_as_shown(&mut tx, tap.space, of, choice.publication, last)
+                            .is_as_shown(&mut tx, tap.space, of, first.publication, last)
                             .await?
                 }
             };
-        let receipt = match said.record(&mut tx, tap.space, &found).await? {
-            Answered::Recorded(receipt) => receipt,
-            Answered::Refused(why) => return Ok(Refusal::Answer(why).into()),
-            Answered::PhaseDone => return Ok(Refusal::PhaseDone.into()),
-            // The same answer from another tap, such as a second screen.
-            Answered::Already(_) => return Ok(Refusal::Answer(Refused::Answered).into()),
-            Answered::Missing | Answered::Fenced => return Ok(Refusal::Missing.into()),
-        };
+        let mut receipts = Vec::new();
+        for (choice, found) in &all {
+            let said = Said {
+                speaker: Speaker::Owner,
+                by: tap.owner,
+                basis: "",
+                choice: *choice,
+            };
+            match said.record(&mut tx, tap.space, found).await? {
+                Answered::Recorded(receipt) => receipts.push(receipt),
+                Answered::Refused(why) => return Ok(Refusal::Answer(why).into()),
+                Answered::PhaseDone => return Ok(Refusal::PhaseDone.into()),
+                // The same answer from another tap, such as a second screen.
+                Answered::Already(_) => return Ok(Refusal::Answer(Refused::Answered).into()),
+                Answered::Missing | Answered::Fenced => return Ok(Refusal::Missing.into()),
+            }
+        }
         if !is_there {
             return Ok(Refusal::Outdated.into());
         }
         if let Some(on) = goes_on {
-            let (request, last) = (choice.request, receiver.generation);
-            add_answer(&mut tx, tap, request, &found.phase, last, on.without).await?;
+            if any_open(&mut tx, tap.space, &asker.phase).await? {
+                return Ok(Refusal::Outdated.into());
+            }
+            let (request, last) = (first.request, receiver.generation);
+            add_answer(&mut tx, tap, request, &asker.phase, last, on.without).await?;
         }
-        tap.record(&mut tx, &what, choice.request, Some(&found.project))
+        tap.record(&mut tx, &what, first.request, Some(&asker.project))
             .await?;
         tx.commit().await?;
-        Ok(Tapped::Done(receipt))
+        Ok(Tapped::Done(receipts))
     }
+}
+
+/// Whether somebody still has to answer something that this phase asked.
+async fn any_open(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM requests WHERE space=? AND phase=? AND state='open')",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_one(tx)
+    .await
 }
 
 /// A question as it is now.
