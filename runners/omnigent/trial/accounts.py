@@ -587,6 +587,9 @@ class Accounts(Case):
             change()
             self.server.says(self.session, "assistant", "two")
             gap = gap_after(now["next"])
+            # The time of that look can end before anybody knows where it goes on. What is said until then is part of the gap.
+            gap = self.look(run, gap["next"])
+            self.assertEqual((gap["lines"], gap["missing"]), ([], "nothing"))
             self.server.says(self.session, "assistant", "three")
             said, now = self.read_on(run, gap["next"])
             self.assertEqual((said, now["missing"]), ([("said", "three")], "nothing"))
