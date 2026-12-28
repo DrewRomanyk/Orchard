@@ -4,6 +4,7 @@ import type { Lead, LeadMessage, Project, RefreshLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/dialog.tsx";
 import { Again, ChevronDown } from "../components/icons.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.tsx";
 import { PanelTitle } from "../frame/SidePanel.tsx";
 import { Agent } from "../talk/Agent.tsx";
 import { Composer, Known, markBelow, Note, Tool, useWritten, type IsAbout } from "../talk/Composer.tsx";
@@ -133,7 +134,7 @@ function Begin({ project, lead: { status, run }, talk, off, stops = false }: { p
   );
 }
 
-const CHANGE = "Change the Lead";
+const CHANGE = "Change the Lead", CHANGING = "changing-the-lead";
 
 /** Who answers, and how to choose another one for the project. */
 export function LeadTool({ project, lead }: { project: Project; lead: Lead }) {
@@ -144,22 +145,23 @@ export function LeadTool({ project, lead }: { project: Project; lead: Lead }) {
   return (
     <>
       <Tool account={account}>
-        <Dialog onOpenChange={() => change(false)}>
-          <DialogTrigger render={<Button variant="ghost" size="sm" className="min-w-0 font-normal text-muted-foreground" />}>
+        <Popover onOpenChange={() => change(false)}>
+          <PopoverTrigger render={<Button variant="ghost" size="sm" className="min-w-0 font-normal text-muted-foreground" />}>
             <span className="sr-only">Who answers: </span>
             <span className="min-w-0 truncate">{account ? <Agent account={account} of={nextAs(lead.asks)} /> : "The Lead"}</span>
             <ChevronDown />
-          </DialogTrigger>
-          <DialogContent className="max-w-lg">
-            <DialogHeader><DialogTitle>{changing ? CHANGE : "Who answers"}</DialogTitle></DialogHeader>
-            {changing && accounts ? <Settings heading="h3" project={project} accounts={accounts} close={back} /> : (
+          </PopoverTrigger>
+          <PopoverContent aria-label={changing ? CHANGE : "Who answers"} className="grid w-[calc(100vw-1rem)] grid-cols-[minmax(0,1fr)] gap-2 p-3 text-sm sm:w-96">
+            {changing && accounts ? (
+              <div id={CHANGING} tabIndex={-1} className="outline-none [&>.panel]:border-0 [&>.panel]:p-1"><Settings heading="h3" project={project} accounts={accounts} close={back} /></div>
+            ) : (
               <>
                 {account && <><Starts account={account} /><Known account={account} who="Lead" /></>}
-                {accounts && <Button id={CHANGE} variant="outline" className="justify-self-start touch:min-h-touch" onClick={() => change(true)}>{CHANGE}</Button>}
+                {accounts && <Button id={CHANGE} variant="outline" size="sm" className="justify-self-start touch:min-h-touch" onClick={() => { change(true); focusOn(CHANGING); }}>{CHANGE}</Button>}
               </>
             )}
-          </DialogContent>
-        </Dialog>
+          </PopoverContent>
+        </Popover>
         {account && lead.status !== "working" && <NotListed brief account={account} asks={lead.asks} />}
       </Tool>
       {project.paused && <Note of="pause">The project is paused.</Note>}

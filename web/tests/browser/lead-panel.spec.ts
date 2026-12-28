@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, sidebar, takes, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, chosen, expect, sidebar, takes, tapRow, test, type Orchard } from "./orchard.ts";
 
 // The Lead answers in the panel that every page shares: what a message is about, and how it begins a fresh conversation.
 
@@ -296,6 +296,12 @@ test("the owner chooses another Lead where they write to it, and a line says fro
   await page.getByRole("button", { name: /^Who answers: Codex/ }).click();
   const window = page.getByRole("dialog", { name: /^(Who answers|Change the Lead)$/ });
   await window.getByRole("button", { name: "Change the Lead" }).click();
+  // What opens inside it closes alone.
+  await chosen(window).click();
+  await expect(page.getByRole("dialog", { name: "Agent for the Lead" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Agent for the Lead" })).toHaveCount(0);
+  await expect(window).toBeVisible();
   await takes(window, "Claude Code");
   await audit(page);
   await window.getByRole("button", { name: /^Save/ }).click();
