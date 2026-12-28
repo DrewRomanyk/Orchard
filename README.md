@@ -63,7 +63,7 @@ All five commands ran on a Mac on December 28, 2026, with the tools and packages
 | Antigravity | Your Google plan | Did real tasks on a Mac |
 | Claude Code | Your Claude plan | **Never run through Orchard so far.** Built from its documentation. |
 | Claude Code or Codex | By use, at their maker or [a gateway](docs/pay-by-use.md) | The real tools worked against a stand-in on Linux. No real gateway was tried. |
-| An agent in [T3 Code](runners/t3-code/README.md) | What you set up there | A plugin. Codex did real tasks through it. |
+| An agent in [T3 Code](runners/t3-code/README.md) | What you set up there | A plugin. Codex did real tasks through it. **It has no sandbox.** |
 
 Orchard starts the tool that you installed, with your own sign-in, and never copies the sign-in. **Whether your plan or your company allows that is for you to find out.** [What we read in the makers' terms](docs/decisions/003-dispatch.md#what-the-providers-say) has links and a date. It is no legal advice.
 
@@ -81,20 +81,21 @@ On Linux the tests pass, and a script went from a new Ubuntu to an accepted resu
 
 ## What it reads, sends and starts
 
-- **Reads:** the files and history of the projects that you add, never their git settings or hooks. It asks your agent tools whether you are signed in, which model they offer and what is left of your limits.
+- **Reads:** the files and history of the projects that you add, and never runs their hooks. It asks git for your name and mail address, which then stand in the commit of a pull request. It asks your agent tools whether you are signed in, which model they offer and what is left of your limits.
 - **Writes:** its own data in `~/Library/Application Support/Orchard`, on Linux in `~/.local/share/orchard`, and a branch in your repository for each result that you accept. Agent tools also write into their own folders, such as `~/.codex`.
-- **Sends:** Orchard has no telemetry and looks for no updates. **But each agent sends what it reads, such as your code, to its maker.** If you connect a project to GitHub, `gh` asks there once a minute. A pull request, a comment or a merge leaves only after your tap, or by a rule that you made for it.
+- **Sends:** Orchard has no telemetry and looks for no updates. **But each agent sends what it reads, such as your code, to its maker.** If you connect a project to GitHub, Orchard asks there about once a minute with the sign-in of `gh`. Each artifact type that you allow also asks its own service while you follow something there, and the one for pull requests gets your GitHub token. A pull request, a comment or a merge leaves only after your tap, or by a rule that you made for it.
 - **Starts:** the agent tools, `git`, `gh`, your project's checks, and programs of artifact types and plugins that you agreed to. While it runs, its page answers only on your own computer, and only after you signed in with a link from the terminal.
 
 ## What the rooms protect against
 
-Agents and checks run programs, so each gets a closed room. **None of this makes code safe that you do not trust.**
+Agents and checks run programs, so most of them get a closed room. The table says which do not. **None of this makes code safe that you do not trust.**
 
 | | Kept out | Not kept out |
 |---|---|---|
-| **A check** of your project, in Orchard's own sandbox (`sandbox-exec` on a Mac, bubblewrap on Linux). Without a sandbox no check runs. | Your home folder and sign-ins, the network, other programs, and what an earlier check left | The package caches that your projects share. On a Mac, a program that hides from Orchard can outlive its check. |
-| **The commands of an agent**, in the sandbox of its own tool | With Codex and Antigravity we tried this on a Mac: writing outside the worker's folder, reading your home folder and sign-ins, and the network | Antigravity's commands can use `/tmp`. For Claude Code we only read what its sandbox does. |
-| **The agent tool itself** | Nothing. It runs as you, with your sign-in. | It can reach what you can reach. On an account that is paid by use, Linux holds its network to the one gateway. A Mac does not. |
+| **A check** of your project, in Orchard's own sandbox (`sandbox-exec` on a Mac, bubblewrap on Linux). Without a sandbox no check runs. | Your home folder and sign-ins, the network, other programs, and what an earlier check left | The package caches that your projects share. On a Mac also most files outside of home folders, such as in `/opt`, and a program that hides from Orchard can outlive its check. If you allow a check this computer's own network, on a Mac it reaches every program that listens there, and other computers may reach the check. |
+| **The commands of an agent**, in the sandbox of its own tool | With Codex and Antigravity we tried this on a Mac: writing outside the worker's folder, reading your home folder and sign-ins, and the network | The package caches that your projects share, so code of your private packages in there can go to the agent's maker. Antigravity's commands can use `/tmp`. For Claude Code we only read what its sandbox does, and Anthropic itself says that it "isn't a security boundary". |
+| **An agent in T3 Code**, and its commands | Nothing. It has no sandbox and asks for nothing. | It can use your files, your sign-ins and the network. |
+| **The agent tool itself** | Nothing. It runs as you, with your sign-in. | It can reach what you can reach. On an account that is paid by use, Linux holds its network to the one gateway, but it can still send through programs such as Docker. A Mac does not hold it. |
 | **Plugins and artifact types** | Nothing. You agree to their files before they run. | They run as you. |
 
 The [runner's notes](crates/runner/README.md#what-each-tools-sandbox-stops) say what was tested, with which version, and what stays open. Found a hole? [Report it privately](SECURITY.md).
@@ -104,4 +105,4 @@ The [runner's notes](crates/runner/README.md#what-each-tools-sandbox-stops) say 
 - You are welcome to read, use and fork Orchard. Issues and pull requests are [closed for now](CONTRIBUTING.md).
 - [Working on the code](CONTRIBUTING.md): the checks and how the code is laid out
 - [Glossary](docs/glossary.md), [decisions with their reasons](docs/decisions), and [where the work stands](docs/handoff.md)
-- Licence: [Apache-2.0](LICENSE). [NOTICE](NOTICE) names what was copied from others. The signs of Claude and OpenAI are their trademarks.
+- Licence: [Apache-2.0](LICENSE). [NOTICE](NOTICE) names the code and the signs that were copied from others. The signs of Claude and OpenAI are their trademarks.

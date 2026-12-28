@@ -14,12 +14,15 @@ The details behind the [five steps in the README](../README.md#use-it-on-a-proje
 
 - The branch that work starts from needs at least one commit.
 - If the folder belongs to a repository somewhere else, as with `git worktree`, Orchard names that one and asks again.
-- **Try each check in the project's settings** before you rely on it. It runs in a fresh copy of the exact commit, without a network and without your files. Everything that it needs has to be installed or [prepared](prepare-downloads.md) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
+- **Try each check in the project's settings** before you rely on it. It runs in a fresh copy of the exact commit, without your files, and without a network unless you allow it this computer's own. [What that opens on a Mac](../README.md#what-the-rooms-protect-against). Everything that it needs has to be installed or [prepared](prepare-downloads.md) before. Each check builds from nothing, so nothing that one leaves behind can reach the next.
 
 ## A task
 
 - **The agents work by the design,** so read it before you approve it. A new one can be a form with hints such as "What may change". Put your own words in their place. Beside the approval the page names the parts that still have the hints.
-- **Nothing starts before you tap,** unless you approved beforehand that a phase starts by itself, or allow that to a project's Lead for a question.
+- **Nothing starts before you tap,** unless you allowed it before, as below. Each run uses up your plan or costs money.
+  - You approved beforehand that a phase starts by itself. That also covers new tries after a failed check or an agent that ended without a result. The page offers 3, and you can choose fewer.
+  - You let a project's Lead start for a question.
+  - You let an account start work by itself. An agent on it that waited for news then goes on when the news comes. If you also chose people whose comments may go along, the agent gets their words without a tap.
 - Accepting adds the branch `orchard/<task>-<phase>` and changes nothing else in your repository. Sending it to GitHub as a pull request is [a tap or a right of its own](decisions/014-publishing.md).
 
 ## Like an app
@@ -34,7 +37,7 @@ It works the same if you reach Orchard [through SSH](start-on-linux.md#4-open-it
 
 Stop Orchard, then `git pull` and [build](../README.md#build) again. A newer one brings older data up to date when it starts, after a copy, but an older one refuses newer data. [The way back](start-on-linux.md#go-back-to-the-older-orchard) is the same on a Mac and on Linux.
 
-A crash or a usage limit starts no next worker by itself. The task says what happened and waits for you.
+A crash or a usage limit starts no next worker by itself, also not as one of [the tries](#a-task) that you approved. The task says what happened and waits for you.
 
 ## Add your own
 
