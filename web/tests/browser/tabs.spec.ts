@@ -187,21 +187,24 @@ test("steps that share an agent have one tab, and its sign says how they stand",
   await audit(page);
 });
 
-test("a tab that arrives late leaves the keyboard with whoever writes", async ({ page, orchard }) => {
-  test.skip(phone(), "There the panel has the place of the field.");
-  let come = () => {};
-  const late = new Promise<void>((done) => (come = done));
-  await page.route("**/api/artifacts/art-flag", async (route) => { await late; await route.fallback(); });
-  await orchard.open(`${PAYS}?panel=${FLAG}`);
-  await page.getByText("Leave a note for the worker of Review").click();
-  const note = page.getByLabel("Note", { exact: true }).last();
-  await note.click();
-  await page.keyboard.type("Look at ");
-  come();
-  await expect(page.getByRole("region", { name: "Artifact overview" })).toBeVisible();
-  await page.keyboard.type("the flag");
-  await expect(note).toHaveValue("Look at the flag");
-});
+for (const [what, panel, path, there] of [
+  ["an artifact", FLAG, "**/api/artifacts/art-flag", "Panel by orchard/flag-file"], ["a thread with a field of its own", "thread.h2", "**/api/threads/h2", "What you and the agent wrote"],
+] as const) {
+  test(`${what} that arrives late leaves the keyboard with whoever writes on the page`, async ({ page, orchard }) => {
+    test.skip(phone(), "There the panel has the place of the field.");
+    let come = () => {};
+    const late = new Promise<void>((done) => (come = done));
+    await page.route(path, async (route) => { await late; await route.fallback(); });
+    await orchard.open(`projects/prj-orchard?panel=${panel}`);
+    const words = page.getByRole("textbox", { name: "Ask the Lead of Orchard" });
+    await words.click();
+    await page.keyboard.type("Look at ");
+    come();
+    await expect(page.getByLabel(there)).toBeVisible();
+    await page.keyboard.type("the flag");
+    await expect(words).toHaveValue("Look at the flag");
+  });
+}
 
 test("what a design says can stay open while the owner reads something else", async ({ page, orchard }) => {
   await orchard.open(`${PAYS}?show=design`);
@@ -257,7 +260,7 @@ test("beside an open panel the buttons at the foot keep one line, and the projec
     const tops = [...range.getClientRects()].map(({ top, height }) => top + height / 2).sort((a, b) => a - b);
     return { says: one.textContent, lines: tops.filter((y, i) => i === 0 || y - tops[i - 1]! > 8).length, cut: one.scrollWidth > one.clientWidth };
   }));
-  for (const task of ["t-guide", "t-replay", "t-late", "t-index"]) {
+  for (const task of ["t-index", "t-guide", "t-replay", "t-late"]) {
     await orchard.open(`tasks/${task}?panel=${LEAD}`);
     await expect(seen(page)).toHaveText("Lead");
     await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
@@ -269,4 +272,16 @@ test("beside an open panel the buttons at the foot keep one line, and the projec
   await expect(way.getByRole("link", { name: /^Next: \d+ more need/ })).toHaveText("Next", { useInnerText: true });
   const project = way.getByRole("link", { name: "ridgeline-web-and-doors" });
   expect(await project.evaluate((one) => [one, ...one.querySelectorAll("*")].every((part) => part.scrollWidth <= part.clientWidth + 1 || getComputedStyle(part).display === "inline"))).toBe(true);
+});
+
+test("what another version of the page had open is left out", async ({ page, orchard }) => {
+  await orchard.open(PAYS);
+  await opens(page, orchard, PAYS, FLAG, LEAD);
+  await page.evaluate(() => {
+    for (const [key, text] of Object.entries(localStorage)) if (String(text).includes("lead.prj-orchard")) localStorage.setItem(key, String(text).replace("lead.prj-orchard", "hologram.t-pays"));
+  });
+  await page.goto(`${orchard.url}#/${PAYS}`);
+  await page.reload();
+  await opens(page, orchard, PAYS, FLAG);
+  await expect(tabs(page)).toHaveText(["Flag"]);
 });

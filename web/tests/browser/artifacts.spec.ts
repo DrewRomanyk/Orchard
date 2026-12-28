@@ -74,6 +74,8 @@ test("where nobody works, one more thing is linked right at the list, and opens 
   await page.getByRole("button", { name: "Add it to this task" }).click();
   await expect(besideTask(page)).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Artifact overview" }).getByRole("heading", { name: "menu" })).toBeVisible();
+  // It took the place of what added it, so nothing is left to add there.
+  await expect(page.getByRole("tablist", { name: "Open beside the page" }).getByRole("tab", { name: /^Add/ })).toHaveCount(0);
 });
 
 test("the owner changes what an agent prepared, and sends exactly that", async ({ page, orchard }) => {

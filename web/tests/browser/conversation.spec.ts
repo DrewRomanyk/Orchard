@@ -345,7 +345,7 @@ test("a note to a worker waits below all that it said, and has its own time once
   const words = page.getByRole("textbox", { name: "Tell the worker something" });
   await words.fill("Read the fourth place too");
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  const note = page.getByRole("group", { name: "You" }).filter({ hasText: "Read the fourth place too" });
+  const note = page.getByRole("group", { name: "You", exact: true }).filter({ hasText: "Read the fourth place too" });
   await expect(note).toContainText("Waits in line");
   const log = page.getByRole("log", { name: "What the worker did" });
   const order = async () => (await log.innerText()).split("\n").filter((line) => /^(Three places|Read the fourth|Then the last)/.test(line)).map((line) => line.split(" ")[0]);

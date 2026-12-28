@@ -486,10 +486,7 @@ fn a_dead_host_between_the_two_agents_starts_no_third_one() {
     assert_eq!(story.part(&orchard)["run"]["generation"], 2);
     go_on(&orchard, &story.task, |_| {});
     let (agent, log) = story.after(&orchard, "result");
-    assert_eq!(
-        agent,
-        a_new_one("the thread of the last one is not there")
-    );
+    assert_eq!(agent, a_new_one("the thread of the last one is not there"));
     assert!(log.contains("I remember: run 3\n"), "{log}");
     story.until_kept(1);
     orchard.stop();
