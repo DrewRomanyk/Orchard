@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Phase, Task } from "../api/types.ts";
-import { PanelTitle } from "../frame/SidePanel.tsx";
+import { goesElsewhere, PanelTitle } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
 import { WaitPage } from "../ui/parts.tsx";
 import { closeThis, go, href } from "../ui/route.ts";
@@ -81,6 +81,7 @@ export function DoPanel({ of }: { of: string }) {
   const { value: projects, refusal } = useRead(paths.read.projects);
   const accounts = useAccounts().value;
   const close = () => closeThis(doPanel(id, key));
+  const done = (goesOn: boolean) => { if (goesOn) goesElsewhere(); close(); };
   return (
     <WaitPage of={loaded} name="task">
       {(task) => {
@@ -92,7 +93,7 @@ export function DoPanel({ of }: { of: string }) {
             <PanelTitle name={title}><Inert text={title} /></PanelTitle>
             <div className="@container px-5 pt-4 pb-10">
               <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
-                {thing ? <DoneContext value={thing.leads ? undefined : close}>{thing.draw(close)}</DoneContext>
+                {thing ? <DoneContext value={thing.leads ? undefined : done}>{thing.draw(close)}</DoneContext>
                   : key === "initiative" && !projects ? <p className="quiet" aria-busy="true">Loading the project…</p>
                   : <p>That cannot be done now. The task went on since.</p>}
               </div>

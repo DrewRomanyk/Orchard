@@ -2199,7 +2199,7 @@ pub fn would_bring() -> WouldBring {
 pub fn could_wait() -> CouldWait {
     let circle = CannotWait {
         task_id: s("T2"),
-        why: s("None of these could ever start."),
+        why: s("It waits for this task, so both would wait for ever."),
     };
     CouldWait {
         step: StepKind::Phase,

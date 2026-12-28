@@ -1,7 +1,7 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { cn } from "cn";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { closed, giveBack } from "../ui/focus.ts";
+import { closed, giveBack, instead as title } from "../ui/focus.ts";
 import { Button } from "./button.tsx";
 import { Close } from "./icons.tsx";
 import { Popover, PopoverClose, PopoverContent } from "./popover.tsx";
@@ -22,7 +22,7 @@ function placeOf(one: Element | null): DOMRect {
 export function Question({ open, close, instead, className, children }: { open: boolean; close: () => void; instead?: () => HTMLElement | null; className?: string; children: ReactNode }) {
   const from = useRef<Element | null>(null);
   const [place, stand] = useState<DOMRect>();
-  const button = () => (from.current?.isConnected && from.current !== document.body ? from.current : instead?.() ?? null) as HTMLElement | null;
+  const button = () => (from.current?.isConnected && from.current !== document.body ? from.current : (instead ?? title)()) as HTMLElement | null;
   useEffect(() => {
     if (!open) return undefined;
     let gone = false;

@@ -21,19 +21,20 @@ for (const [address, at, by] of [
 }
 
 test("a tap in the menu goes to the row that was pressed, also if another one comes under the finger", async ({ page, orchard }) => {
-  let go = () => {};
-  const free = new Promise<void>((done) => (go = done));
-  await page.route("**/api/initiatives", async (route) => { await free; await route.continue(); });
+  const [, review] = orchard.mock.task("t-pays").phaseDetails;
+  const atWork = { ...review! };
+  Object.assign(review!, { status: "blocked", run: undefined });
   await orchard.open("tasks/t-pays");
   await page.getByRole("button", { name: "More about this task" }).click();
-  const [pressed, late] = [page.getByRole("menuitem", { name: "Add an artifact…" }), page.getByRole("menuitem", { name: /initiative…$/ })];
+  const [pressed, late] = [page.getByRole("menuitem", { name: "Add an artifact…" }), page.getByRole("menuitem", { name: "Stop Review…" })];
   await pressed.hover();
   await page.getByRole("menu").evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
   await expect(late).toHaveCount(0);
   const { x, y, width, height } = (await pressed.boundingBox())!;
   await page.mouse.move(x + width / 2, y + height / 2);
   await page.mouse.down();
-  go();
+  Object.assign(review!, atWork);
+  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
   await expect(late).toBeVisible();
   await page.mouse.up();
   await expect(doing(page)).toContainText("Paste a link or a path");

@@ -159,7 +159,7 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
             {group.label !== undefined ? <Autocomplete.GroupLabel className={heading}>{group.label}</Autocomplete.GroupLabel> : found.length > 0 && <div className={line} />}
             <Autocomplete.Collection>
               {(item: Found) => (
-                <Autocomplete.Item key={item.id} value={item} aria-disabled={off && !item.opens || item.off !== undefined || undefined} aria-current={item.on || undefined} className={cn(row, (off && !item.opens || item.off !== undefined) && "text-muted-foreground")} onClick={(event) => pick(item, event.detail)}>
+                <Autocomplete.Item key={item.id} value={item} aria-disabled={off && !item.opens || item.off !== undefined || undefined} aria-current={item.on || undefined} className={cn(row, (off && !item.opens || item.off !== undefined) && "text-muted-foreground", item.off !== undefined && "items-start")} onClick={(event) => pick(item, event.detail)}>
                   {item.icon}
                   {item.before}{item.before && " "}
                   <span className="grid min-w-0 grid-cols-[minmax(0,1fr)]"><OneLine text={item.label} />{item.off && <> <span className="text-sm wrap-anywhere"><Inert text={item.off} /></span></>}</span>{" "}

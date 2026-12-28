@@ -15,7 +15,7 @@ export interface Voice {
 export const VoiceContext = createContext<Voice>({ say: () => {}, troubles: new Troubles() });
 
 /** Told of each change from inside that has happened, as a window is that closes then. */
-export const DoneContext = createContext<(() => void) | undefined>(undefined);
+export const DoneContext = createContext<((goesOn: boolean) => void) | undefined>(undefined);
 
 export function useHost(): Host {
   const host = useContext(HostContext);
@@ -225,7 +225,7 @@ export function useChange(near = FRAME, keep = false): Change {
       say(typeof then.say === "string" ? then.say : then.say(outcome.value));
       if (then.sent !== undefined) host.dropDraft(then.sent, draft);
       then.done?.(outcome.value);
-      told?.();
+      told?.(then.focus !== undefined);
       if (stayed) then.next?.(outcome.value);
       if (stayed && then.focus && !writesElsewhere(had)) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
     }

@@ -30,6 +30,6 @@ test("one tap lets a task wait, and the Host says of the other one why it cannot
   await open(OTHER);
   menu = await choices(page, WAIT);
   const circle = menu.getByRole("option", { name: ONE });
-  await expect(circle).toContainText("None of these could ever start.");
+  await expect(circle).toContainText("It waits for this task, so both would wait for ever.");
   await expect(circle).toHaveAttribute("aria-disabled", "true");
 });

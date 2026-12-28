@@ -205,6 +205,16 @@ pub fn could_wait(could: store::CouldWait, own: &TaskLine, tasks: &[TaskLine]) -
         why: match &why {
             // The list in question is not on screen, only the task.
             Refused::Repeated(_) => "This task waits for it already.".into(),
+            Refused::Circle(circle) => {
+                let between = circle.iter().find(|(_, wait)| wait.on == own.id);
+                match between.filter(|(id, _)| *id != on) {
+                    None => "It waits for this task, so both would wait for ever.".into(),
+                    Some((id, _)) => format!(
+                        "It waits for “{}”, which waits for this task. So all would wait for ever.",
+                        title(id)
+                    ),
+                }
+            }
             why => refused(why, &own.id, title, phase),
         },
         task_id: on,

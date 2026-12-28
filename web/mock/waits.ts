@@ -136,6 +136,10 @@ export const cannotWait = (task: Task, step: Step, others: Task[], all: Map<stri
   const wait: Waits = { on: id, step, until: onlyReads ? "accepted" : "merged" };
   const now = all.get(task.id) ?? [];
   if (now.some((one) => covers(one, wait) || covers(wait, one))) return [{ taskId: id, why: "This task waits for it already." }];
+  // As the Host says it: short, because only the task to choose is on screen.
+  const between = circle(new Map(all).set(task.id, [...now, wait]), task.id)?.find(([, one]) => one.on === task.id)?.[0];
+  if (between === id) return [{ taskId: id, why: "It waits for this task, so both would wait for ever." }];
+  if (between !== undefined) return [{ taskId: id, why: `It waits for “${tasks.find((one) => one.id === between)!.title}”, which waits for this task. So all would wait for ever.` }];
   const why = impossible(task, [...now, wait], task.plan.flag, all, tasks);
   return why === undefined ? [] : [{ taskId: id, why }];
 });

@@ -3,7 +3,7 @@
     "not": [
       {
         "taskId": "T2",
-        "why": "None of these could ever start."
+        "why": "It waits for this task, so both would wait for ever."
       }
     ],
     "phase": "Build",

@@ -110,7 +110,7 @@ test("what would close a circle says why it cannot be chosen", async ({ page, or
   await orchard.open("tasks/t-logs");
   const menu = await choices(page, WAIT);
   const circle = row(menu, new RegExp(LATE));
-  await expect(circle).toContainText("None of these could ever start.");
+  await expect(circle).toContainText("It waits for this task, so both would wait for ever.");
   await expect(circle).toHaveAttribute("aria-disabled", "true");
   await circle.click({ force: true });
   await menu.getByRole("combobox").fill("late saves");
@@ -126,7 +126,12 @@ test("a list that comes late says so, and takes no tap that was on its way befor
   await orchard.open("tasks/t-logs");
   let come = () => {};
   const held = new Promise<void>((done) => (come = done));
-  await page.route("**/api/tasks/t-logs/waits", async (route) => { await held; await route.continue(); });
+  const { mock } = orchard;
+  const { handle } = mock;
+  mock.handle = async (req, res) => {
+    if (req.url === "/api/tasks/t-logs/waits") await held;
+    return handle.call(mock, req, res);
+  };
   const menu = await choices(page, WAIT);
   await expect(menu).toContainText("Loading the other tasks…");
   await expect(menu.getByRole("option")).toHaveCount(0);

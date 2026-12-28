@@ -1,11 +1,11 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Button } from "../components/button.tsx";
 import { Close, Narrow, Widen } from "../components/icons.tsx";
-import { closed, giveBack, instead, isField, onTop, title } from "../ui/focus.ts";
+import { arrive, closed, giveBack, instead, isField, onTop, title } from "../ui/focus.ts";
 import { Title } from "../ui/parts.tsx";
 import { closePanel, fillWithPanel, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
-import { focusOn, useWide } from "../ui/use.ts";
+import { useWide } from "../ui/use.ts";
 import { useWalk } from "./lines.ts";
 
 // What stands at the right beside any page. The address has it as `panel=lead.prj-1`, so it can be kept, and Back closes it.
@@ -129,6 +129,10 @@ function useEscape(box?: RefObject<HTMLElement | null>, full = false): void {
   }, [box, full]);
 }
 
+let elsewhere = false;
+/** Right before a panel closes: what it did says itself where the focus goes, and that is not its button. */
+export const goesElsewhere = (): void => { elsewhere = true; };
+
 /** The focus goes into a panel that the owner opens on a page, and back to where it was. A page that brings one along keeps it. */
 export function usePanelFocus(open: Panel | undefined, page: string, room: boolean): void {
   const { at: panel, link: address } = open ?? {};
@@ -139,10 +143,16 @@ export function usePanelFocus(open: Panel | undefined, page: string, room: boole
     const was = last.current;
     last.current = { panel, address, page, room };
     if (was.panel === panel || was.page !== page) return;
+    const leads = elsewhere;
+    elsewhere = false;
     if (!was.room || !room) {
       // The page was away meanwhile, and its title takes the focus as it comes back. What has a name of its own gets it again after that.
       if (panel !== undefined && was.panel === undefined) opener.current = { was: document.activeElement, at: hash };
-      else if (panel === undefined && !room && opener.current?.was?.id) focusOn(opener.current.was.id);
+      else if (panel === undefined && !room && !leads && opener.current?.was?.id) {
+        // A page that comes back can take it for its own field, and on a phone that brings the keyboard.
+        const { id } = opener.current.was;
+        void closed().then(() => arrive(document.getElementById(id), {}));
+      }
       return;
     }
     if (panel !== undefined) {

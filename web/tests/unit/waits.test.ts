@@ -104,7 +104,10 @@ test("the mock says of each task that cannot be waited for what the Host would a
   const said = new Map(cannotWait(tasks[0]!, 1, tasks.slice(1), all, tasks).map(({ taskId, why }) => [taskId, why]));
   assert.deepEqual([...said.keys()], ["there", "circle"]);
   assert.equal(said.get("there"), "This task waits for it already.");
-  assert.match(said.get("circle")!, /^None of these could ever start\. /);
+  assert.equal(said.get("circle"), "It waits for this task, so both would wait for ever.");
+  // A chain names who is between.
+  const chain = new Map(all).set("circle", [until("there", "merged")]).set("there", [until("own", "merged")]).set("own", []);
+  assert.deepEqual(cannotWait(tasks[0]!, 1, [tasks[2]!], chain, tasks), [{ taskId: "circle", why: "It waits for “THERE”, which waits for this task. So all would wait for ever." }]);
   // Only what is accepted counts of a task that only reads.
   all.set("own", [until("reads", "accepted")]);
   assert.deepEqual(cannotWait(tasks[0]!, 1, [tasks[3]!], all, tasks).map(({ taskId }) => taskId), ["reads"]);

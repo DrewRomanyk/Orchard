@@ -165,7 +165,7 @@ function SearchMenus() {
         {() => (
           <SearchRows
             title="Task to wait for" placeholder="Wait for which task?" empty="No task fits." waits={late ? "Loading…" : undefined}
-            groups={(query) => fitting(query).map(({ label, items }) => ({ label, items: items.map((item) => ({ ...item, on: item.id === "logs", off: item.id === "council" ? "None of these could ever start." : undefined })) }))}
+            groups={(query) => fitting(query).map(({ label, items }) => ({ label, items: items.map((item) => ({ ...item, on: item.id === "logs", off: item.id === "council" ? "It waits for this task, so both would wait for ever." : undefined })) }))}
             last={[{ id: "new", label: "Set it yourself…" }]} foot={<p className="text-muted-foreground">Build waits until the task you tap is merged.</p>}
             onPick={(item) => { setOpen(false); setPicked(item.label); }}
           />

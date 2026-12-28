@@ -469,7 +469,7 @@ function KindRests({ kind, name, id }: { kind: Kind | undefined; name: string; i
 /** Every address outside is a stranger's. The owner reads the whole of it and opens it themselves. */
 function OpenLink({ url, close }: { url: string | undefined; close: () => void }) {
   return (
-    <OnButton open={url !== undefined} close={close} instead={() => document.getElementById("artifact")} className="w-112">
+    <OnButton open={url !== undefined} close={close} className="w-112">
       <DialogHeader>
         <QuestionTitle>Open this outside of Orchard?</QuestionTitle>
         <QuestionText render={<p />}>It opens in a new tab.</QuestionText>
