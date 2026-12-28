@@ -117,6 +117,10 @@ test("it can be for a new project, and the words go along when the owner picks a
   await expect(page).toHaveURL(/#\/new-initiative$/);
   await expect(wish(page)).toBeFocused();
   await expect(wish(page)).toHaveValue("Cook more at home");
+  // What one wants to reach is often a whole sentence.
+  await wish(page).fill("Nobody is woken up at night by something that can wait");
+  await expect(page.getByLabel("Name of the project")).toHaveValue(/^Nobody is woken up/);
+  await wish(page).fill("Cook more at home");
   await page.getByLabel("Name of the project").fill("Kitchen");
   await expect(page.getByText("Name an initiative, if you like")).toHaveCount(0);
   await takes(page, /^Codex/);
@@ -234,6 +238,27 @@ test("a tap that arrived leaves alone what another window began meanwhile", asyn
   await page.reload();
   await expect(wish(page)).toHaveValue("Fewer bells");
   await expect(name(page)).toHaveValue("Fewer bells");
+});
+
+for (const lead of ["the Lead", "a new Lead"]) test(`a tap to ${lead} that arrived leaves alone what another window wrote, also after a reload`, async ({ page, orchard }) => {
+  const { mock } = orchard;
+  if (lead === "a new Lead") delete mock.project("prj-pack").lead;
+  await orchard.open("projects/prj-pack/new-initiative");
+  await wish(page).fill("Calm nights");
+  if (lead === "a new Lead") await takes(page, /^Codex/);
+  mock.loseAnswers = mock.loseNews = true;
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  await page.evaluate(() => {
+    const place = Object.keys(localStorage).find((key) => key.endsWith(" new initiative"))!;
+    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" } }));
+  });
+  mock.loseAnswers = mock.loseNews = false;
+  await page.reload();
+  await there(page, "Calm nights", "Calm nights");
+  expect(made(orchard, "Calm nights")).toHaveLength(1);
+  await page.goto(`${orchard.url}#/projects/prj-pack/new-initiative`);
+  await expect(wish(page)).toHaveValue("Fewer bells");
 });
 
 test("without a Lead a lost tap is found also after a reload, and nothing is made twice", async ({ page, orchard }) => {

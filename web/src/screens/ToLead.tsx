@@ -3,7 +3,7 @@ import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, ROUND, SEND, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
 import { isWaiting } from "../talk/steps.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
@@ -92,6 +92,12 @@ function letGo(host: ReturnType<typeof useHost>, key: string): void {
   host.setDraft(tappedOf(key), undefined);
 }
 
+/** Nothing of a tap that arrived is left to send. */
+function gone(host: ReturnType<typeof useHost>, key: string, { body }: Tapped): void {
+  putAway(host, key, body.text);
+  for (const one of [startOf(key), tappedOf(key)]) host.setDraft(one, undefined);
+}
+
 interface Goes {
   where: Where;
   label: string;
@@ -156,7 +162,7 @@ function HasLead({ project, label, without, written, quiet = false, next, back, 
   return (
     <>
       {talk && !quiet && <Also project={project.id} talk={talk} />}
-      <Composer {...field} to={theLead(project.id, lead)} talk={talk} change={change} without={without} done={() => { for (const one of [startOf(written.key), ...(begins ? [written.key] : [])]) host.setDraft(one, undefined); }} next={(arrived) => next(project.id, madeFor(arrived))} {...(back && { back })} {...(thread && { thread })} draft={draft} initiative={initiative} begins={begins}
+      <Composer {...field} to={theLead(project.id, lead)} talk={talk} change={change} without={without} done={() => host.setDraft(startOf(written.key), undefined)} next={(arrived) => next(project.id, madeFor(arrived))} {...(back && { back })} {...(thread && { thread })} draft={draft} initiative={initiative} begins={begins}
         {...toLead(project.paused, lead, account)} tools={<>{tools}<LeadTool project={project} lead={lead} /></>} />
       {account && (notReady(account) !== undefined || account.limit) && written.text && <Stays />}
     </>
@@ -182,7 +188,7 @@ function useArrival(key: string, next: Goes["next"]): void {
   useEffect(() => {
     if (to !== undefined) {
       host.forget(at);
-      for (const one of [key, startOf(key), tappedOf(key)]) host.setDraft(one, undefined);
+      gone(host, key, tapped!);
       next(to, made);
     }
   }, [host, key, at, to]);
@@ -215,7 +221,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const text = words.trim();
   const idle = !text && !draft;
 
-  const name = tapped?.body.project?.name ?? start.name ?? ([text, draft?.title, about].map((from) => guess(from ?? "")).find(Boolean) ?? (idle ? "" : UNNAMED));
+  const name = tapped?.body.project?.name ?? start.name ?? ([text, draft?.title, about].map((from) => guess(from ?? "", begins !== undefined)).find(Boolean) ?? (idle ? "" : UNNAMED));
   const settled = useSettled(name.trim() || UNNAMED);
   // It goes on being read while a tap is on its way: if something was there by then, a free one stands here right away.
   const own = start.folder !== undefined;
@@ -260,7 +266,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
     void change.send<Begun, BeginWithLead>(paths.beginnings, sent.body, {
       say: fresh ? "The project is there, and its Lead has started with your words" : begins ? "The initiative is there. The Lead has started with your words" : "The Lead has started and gets your words", at,
       // Whatever became of the page, nothing of this is left to send.
-      done: () => { for (const one of [key, startOf(key), tappedOf(key)]) host.setDraft(one, undefined); },
+      done: () => gone(host, key, sent),
       refused: () => tell(undefined),
       next: ({ projectId, initiativeId }) => next(projectId, initiativeId),
     });

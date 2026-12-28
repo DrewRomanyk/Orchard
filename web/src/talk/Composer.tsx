@@ -66,6 +66,15 @@ export function useWish(key: string, of?: Pick<Written, "text" | "set">) {
   return { text, set, open, to };
 }
 
+/**
+ * Puts away words that arrived, with all that is kept beside them. After a reload the page can hold what another window wrote
+ * since, and that stays.
+ */
+export function putAway(host: ReturnType<typeof useHost>, key: string, sent: string | undefined): void {
+  const kept = host.draft<string | { goal?: string }>(key);
+  if (((typeof kept === "object" ? kept.goal : kept) ?? "").trim() === (sent ?? "").trim()) host.setDraft(key, undefined);
+}
+
 /** What a message to the Lead is about, above the field. `says` is absent until its words are here, and while it is `gone`. `take` takes it away. */
 export interface IsAbout { of: Omit<About, "says">; says: string | undefined; gone: boolean; take: () => void }
 
@@ -155,7 +164,7 @@ export const SEND = <><ArrowUp /><span className="sr-only">Send</span></>;
 export function Composer({ to, talk, written, id, label, placeholder, tools, done, back, change, ...send }: {
   to: Answers; /** Absent until it is here. */ talk: Line[] | undefined; written: Written; id: string; label: string; placeholder: string; tools: ReactNode; back?: (about: IsAbout["of"]) => void;
 } & Omit<Sending, "tap" | "focus" | "way">) {
-  const { set, told, tell, text } = written;
+  const { key, told, tell, text } = written;
   const { troubles } = useContext(VoiceContext);
   const host = useHost();
   const unsure = useUnsure(to.talk);
@@ -165,16 +174,14 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   // The answer to a tap can be lost. What it wrote is then in the conversation, and nothing is left to send.
   const arrived = told !== undefined && !change.busy && talk?.findLast((one) => one.from === "owner" && one.n > told.newest && isWhatWasSent(one, told));
   const { next } = send;
-  const begins = send.begins !== undefined;
   useEffect(() => {
     if (!arrived) return;
-    // Words that are part of something else go with all of it.
-    if (!begins) set(undefined);
+    putAway(host, key, told.text);
     tell(undefined);
     troubles.set(undefined);
     done?.(told.about);
     next?.(arrived);
-  }, [arrived, told, begins, set, tell, troubles, done, next]);
+  }, [host, key, arrived, told, tell, troubles, done, next]);
   // After a reload the page only has what it wrote down. Whoever lets go of it wrote that down too.
   useEffect(() => {
     const { requestId, ...sent } = told ?? {};
@@ -338,7 +345,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       const over = () => written.tell(undefined);
       if (text || draft) written.tell(tapped);
       void change.send<unknown, Body>(to.talk, told, {
-        say: begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); done?.(told.about); }, refused: over, copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }), ...(text && { sent: written.key }),
+        say: begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); putAway(host, written.key, told.text); done?.(told.about); }, refused: over, copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }),
       });
     }}>{says ?? SEND}</Act>
   );
