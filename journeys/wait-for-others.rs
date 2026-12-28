@@ -2375,21 +2375,20 @@ const ADDED: [&str; 21] = [
 impl Desk {
     /// The database as the version before had it. Nothing that was there before has changed.
     async fn as_before(&self) -> Result<()> {
+        let mut setup = self.raw.begin().await?;
         for one in ADDED {
             let drop = format!("DROP {one}");
-            sqlx::query(&drop).execute(&self.raw).await?;
+            sqlx::query(&drop).execute(&mut *setup).await?;
         }
         // This one was there before and said less. What it says does not matter here.
-        for old in [
-            "DROP VIEW IF EXISTS lead_queue",
-            "CREATE VIEW lead_queue AS SELECT 'old' AS space",
-        ] {
-            sqlx::query(old).execute(&self.raw).await?;
-        }
-        sqlx::query("PRAGMA user_version = 0")
-            .execute(&self.raw)
-            .await?;
-        Ok(())
+        sqlx::raw_sql(
+            "DROP VIEW IF EXISTS lead_queue;
+             CREATE VIEW lead_queue AS SELECT 'old' AS space;
+             PRAGMA user_version = 0;",
+        )
+        .execute(&mut *setup)
+        .await?;
+        setup.commit().await
     }
 
     /// The statements that this version added, in the order in which they ran.
