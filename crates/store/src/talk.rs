@@ -646,7 +646,8 @@ impl Store {
     }
 
     /// What a Lead or the agent of a thread reads: the last `limit` messages and every one without an
-    /// answer. If too many wait, it gets the oldest first and nothing after them. Of what stands above
+    /// answer. If too many wait, it gets the oldest first and nothing after them but the words that the owner
+    /// interrupted its last run with. Of what stands above
     /// the line where the owner let a Lead begin anew, it gets only what has no answer. The page shows
     /// from now on that this run read them. `None` means it was fenced.
     pub async fn talk_for_lead(&self, lead: &Worker, limit: i64) -> Result<Option<TalkForLead>> {
@@ -670,15 +671,26 @@ impl Store {
         .bind(AT_ONCE)
         .fetch_one(&mut *tx)
         .await?;
+        let first: Option<i64> = sqlx::query_scalar(&format!(
+            "SELECT m.seq FROM interrupts i JOIN {table} m ON m.space=i.space AND m.seq=i.message
+            WHERE i.space=? AND i.phase=? AND i.started=? AND m.answer IS NULL AND m.seq>?",
+        ))
+        .bind(&lead.space)
+        .bind(&lead.phase)
+        .bind(lead.generation)
+        .bind(last)
+        .fetch_optional(&mut *tx)
+        .await?;
         sqlx::query(&format!(
             "UPDATE {table} SET generation=?1, given=strftime('%Y-%m-%dT%H:%M:%fZ','now')
             WHERE space=?2 AND phase=?3
-            AND speaker='owner' AND answer IS NULL AND seq<=?4 AND generation IS NOT ?1",
+            AND speaker='owner' AND answer IS NULL AND (seq<=?4 OR seq=?5) AND generation IS NOT ?1",
         ))
         .bind(lead.generation)
         .bind(&lead.space)
         .bind(&lead.phase)
         .bind(last)
+        .bind(first)
         .execute(&mut *tx)
         .await?;
         allow_time(&mut tx, lead).await?;
@@ -696,10 +708,10 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         let rows: Vec<Row> = sqlx::query_as(&format!(
-            "{lines} WHERE m.space=?1 AND m.phase=?2 AND m.seq<=?4
+            "{lines} WHERE m.space=?1 AND m.phase=?2 AND (m.seq=?6 OR m.seq<=?4
             AND ((m.speaker='owner' AND m.answer IS NULL)
                 OR m.seq IN (SELECT seq FROM {table} WHERE space=?1 AND phase=?2
-                    AND seq<=?4 AND seq>?5 AND answer IS NOT seq ORDER BY seq DESC LIMIT ?3))
+                    AND seq<=?4 AND seq>?5 AND answer IS NOT seq ORDER BY seq DESC LIMIT ?3)))
             ORDER BY m.seq"
         ))
         .bind(&lead.space)
@@ -707,9 +719,11 @@ impl Store {
         .bind(limit.max(0))
         .bind(last)
         .bind(began)
+        .bind(first)
         .fetch_all(&mut *tx)
         .await?;
-        let left_out = all - rows.len() as i64;
+        let besides = i64::from(first.is_some());
+        let left_out = all + besides - rows.len() as i64;
         let lines: Vec<_> = rows.into_iter().map(view).collect();
         let threads = read_for_lead(&mut tx, lead, &lines).await?;
         tx.commit().await?;
@@ -717,12 +731,12 @@ impl Store {
             threads,
             left_out,
             lines,
-            more: (waits - AT_ONCE).max(0),
+            more: (waits - AT_ONCE - besides).max(0),
         }))
     }
 
     /// The projects in which a message of the owner has no answer, and only their tap starts the
-    /// Lead. It leaves out one whose Lead is at work, still stops, or has questions that wait:
+    /// Lead. It leaves out one whose Lead is at work, still stops, goes on, or has questions that wait:
     /// those start it soon or go to the owner. See [`Store::start_lead`].
     pub async fn leads_to_start(&self, space: &str) -> Result<Vec<(String, String)>> {
         let mut tx = self.0.begin().await?;
@@ -741,7 +755,9 @@ impl Store {
         let mut idle = vec![];
         for (project, since) in projects {
             let lead = Lead::read(&mut tx, space, &project).await?;
-            if lead.is_some_and(|lead| lead.settled && lead.last != LastRun::Working) {
+            let is_idle =
+                |lead: Lead| lead.settled && !lead.goes_on && lead.last != LastRun::Working;
+            if lead.is_some_and(is_idle) {
                 idle.push((project, since));
             }
         }

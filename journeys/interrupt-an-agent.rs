@@ -13,10 +13,10 @@ use orchard_core::{
     same_agent::{Agent, Why},
 };
 use orchard_store::{
-    Approve, Dropping, Ending, FateState, Finds, Handed, InterruptView, Interrupted, Interrupting,
-    LeadStarted, NewWords, Now, Order, Over, OwnWords, PauseShown, Process, Progress, Reach,
-    Receiver, Refusal, RunView, Running, Saving, SetAside, Store, TalkShown, Tap, Tapped, Undoes,
-    Word, Worker,
+    Approve, Away, Dropping, Ending, FateState, Finds, Handed, InterruptView, Interrupted,
+    Interrupting, LeadStarted, NewWords, Now, Order, Over, OwnWords, PauseShown, Process, Progress,
+    Reach, Receiver, Refusal, RunView, Running, Saving, SetAside, Store, TalkShown, Tap, Tapped,
+    Undoes, Word, Worker,
 };
 use sqlx::Result;
 
@@ -1038,5 +1038,86 @@ async fn data_from_before_anybody_could_interrupt_opens() -> Result<()> {
         assert!(scene.goes_on(goes_on()).await?.is_ok(), "{kind:?}");
         assert_eq!(scene.runs().await?, 2);
     }
+    Ok(())
+}
+
+/// A Lead and a thread read twenty messages at once, the oldest first. The words that the owner interrupted
+/// with are the reason for this run, so it gets them besides.
+#[tokio::test]
+async fn the_words_come_first_also_behind_many_others() -> Result<()> {
+    for kind in [Kind::Lead, Kind::Thread] {
+        let scene = Scene::begin(kind).await?;
+        let store = &scene.desk.store;
+        let queue = async |says: &str| -> Result<()> {
+            let shown = scene.shown().await?;
+            if kind == Kind::Lead {
+                let word = Some(Word::from(says));
+                let wrote = store.write_to_lead(tap(), &scene.of, word, shown, "base", order());
+                assert!(done(wrote.await?).is_none(), "it waits");
+            } else {
+                let finds = Finds {
+                    base: "empty",
+                    reads: None,
+                };
+                let wrote =
+                    store.write_in_thread(tap(), &scene.of, Some(says), shown, finds, order());
+                assert!(done(wrote.await?).is_none(), "it waits");
+            }
+            Ok(())
+        };
+        // With the first message of all, which nobody has answered either.
+        for n in 0..22 {
+            queue(&format!("Number {n}")).await?;
+        }
+        scene.interrupts().await?;
+        scene.is_over(None).await?;
+        let next = scene.goes_on(goes_on()).await?.unwrap().worker;
+        let talk = store.talk_for_lead(&next, 20).await?.unwrap();
+        let says: Vec<_> = talk.lines.iter().map(|line| &*line.says).collect();
+        assert_eq!(says.len(), 21, "{kind:?}");
+        assert_eq!(says[19..], ["Number 18", WORDS], "{kind:?}");
+        // Numbers 19 to 21 wait for the next look.
+        assert_eq!((talk.more, talk.left_out), (3, 0), "{kind:?}");
+        assert_eq!(scene.fate().await?, FateState::Got);
+    }
+    Ok(())
+}
+
+/// Its answer would bring the thread back, as while it works.
+#[tokio::test]
+async fn a_thread_that_is_about_to_go_on_is_not_put_away() -> Result<()> {
+    let scene = Scene::begin(Kind::Thread).await?;
+    let store = &scene.desk.store;
+    let settle = async || {
+        let shown = scene.shown().await?;
+        let away = Some(Away::Settled);
+        store.put_away(tap(), &scene.of, shown, away).await
+    };
+    scene.interrupts().await?;
+    assert_eq!(settle().await?, Refusal::Outdated.into());
+    scene.is_over(None).await?;
+    assert_eq!(settle().await?, Refusal::Outdated.into(), "nor then");
+    store
+        .end_interrupt(&scene.agent, Over::NotConfirmed, "")
+        .await?;
+    done(settle().await?);
+    Ok(())
+}
+
+/// Nobody is asked to start a Lead that goes on by itself.
+#[tokio::test]
+async fn an_interrupted_lead_waits_for_no_tap() -> Result<()> {
+    let scene = Scene::begin(Kind::Lead).await?;
+    let store = &scene.desk.store;
+    scene.interrupts().await?;
+    scene.is_over(None).await?;
+    assert!(store.leads_to_start("home").await?.is_empty());
+    store
+        .end_interrupt(&scene.agent, Over::NotConfirmed, "")
+        .await?;
+    store.interrupt_is_over(&scene.agent).await?;
+    let waits = store.leads_to_start("home").await?;
+    assert_eq!(waits.len(), 1, "now only the owner starts it");
+    assert_eq!(waits[0].0, scene.of);
     Ok(())
 }

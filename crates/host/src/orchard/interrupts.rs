@@ -99,17 +99,20 @@ impl Orchard {
     async fn go_on_after(&self, worker: &Worker) {
         let until = Instant::now() + fault::limit("interrupt", PATIENCE);
         let mut closing = self.closing.subscribe();
+        let mut is_told = false;
         loop {
             if self.is_closing() {
                 return;
             }
-            let looked = self.look_at_interrupt(worker, Instant::now() >= until);
-            match looked.await {
+            fault::point("interrupt is looked at");
+            let is_late = Instant::now() >= until;
+            match self.look_at_interrupt(worker, is_late).await {
                 Ok(true) => return,
                 Ok(false) => {}
-                // The next look around takes it up again.
-                Err(refusal) if Instant::now() >= until => {
-                    return eprintln!("An interrupt waits still: {}", refusal.message);
+                // Whoever gave up here would leave the right open. So this looks until it can end it.
+                Err(refusal) if is_late && !is_told => {
+                    is_told = true;
+                    eprintln!("An interrupt waits still: {}", refusal.message);
                 }
                 Err(_) => {}
             }
@@ -134,12 +137,16 @@ impl Orchard {
             }
             return Ok(true);
         }
-        if one.settled && !self.live.has(worker) {
-            self.go_on(&one).await?;
-        } else if is_late {
+        if is_late {
+            // Also if its end is proven by now. The page promised no start after that.
+            if fault::fails("late interrupt") {
+                return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
+            }
             self.store
                 .end_interrupt(worker, Over::NotConfirmed, "")
                 .await?;
+        } else if one.settled && !self.live.has(worker) {
+            self.go_on(&one).await?;
         }
         self.changed();
         Ok(false)

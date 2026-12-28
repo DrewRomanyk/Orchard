@@ -895,6 +895,7 @@ impl Orchard {
         told: &mut watch::Receiver<Option<Why>>,
     ) -> (End, Option<Remains>) {
         let ended = self.run(worker, account, who, told).await;
+        fault::point("agent ended");
         let why = *told.borrow();
         match ended {
             Ok(None) => (why.map_or_else(End::stopped, End::told), None),
@@ -1478,7 +1479,19 @@ impl Orchard {
                 let end = End::new(Ending::Failed, Why::NoTools.words());
                 return end.because(Because::NotReached);
             }
-            Some(why) => return End::told(why),
+            Some(why) => {
+                let mut end = End::told(why);
+                // It can have ended by itself right before. Whoever starts next has to know of the limit.
+                if let Exit::Failed {
+                    failure,
+                    sure,
+                    detail,
+                } = exit
+                {
+                    end.limited_until = self.failure(worker, failure, sure, &detail).await.1;
+                }
+                return end;
+            }
             None => {}
         }
         let reached = match self.live.has_called(worker) {

@@ -95,7 +95,7 @@ export class Threads {
     if (until !== undefined && !away) return ["invalid", "A thread that comes back now needs no time for that."];
     if (until !== undefined && until <= Date.now()) return ["invalid", "This time is over already. Choose a later one."];
     const { generation = one.run.generation, working = one.status === "working" } = ran;
-    if (one.talk.at(-1)!.n !== newest || generation !== one.run.generation || working !== (one.status === "working") || away && working) return ["outdated", "The thread has changed."];
+    if (one.talk.at(-1)!.n !== newest || generation !== one.run.generation || working !== (one.status === "working") || away && (working || one.run.interrupted?.goesOn)) return ["outdated", "The thread has changed."];
     one.back = undefined;
     one.away = away ? { newest, until } : undefined;
     return undefined;

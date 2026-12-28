@@ -674,7 +674,7 @@ pub(crate) struct Lead {
     /// False if that rests on a risk that the owner accepted. Then only they start the next one.
     is_proven: bool,
     /// The owner interrupted its last run, and the same agent goes on with their words.
-    goes_on: bool,
+    pub goes_on: bool,
 }
 
 impl Lead {

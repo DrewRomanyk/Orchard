@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useEffectEvent, useRef, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
 import type { About, Account, Paused, Run, WriteInThread, WriteToLead } from "../api/types.ts";
@@ -169,7 +169,10 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   }, [arrived, told, set, tell, troubles, next]);
   // Another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
   const over = told !== undefined && !change.busy && !arrived && talk !== undefined && !unsure && !sending;
-  useEffect(() => { if (over) tell(undefined); }, [over, tell]);
+  // Nobody chose to interrupt with these words there, and an agent can be at work that the owner did not mean.
+  const [isOld] = useState(told !== undefined && !unsure && !sending);
+  const anew = useEffectEvent(() => { if (isOld && told?.interrupt) clear(); tell(undefined); });
+  useEffect(() => { if (over) anew(); }, [over]);
   const before = useRef(told);
   useEffect(() => {
     const was = before.current;

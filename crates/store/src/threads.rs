@@ -432,7 +432,9 @@ impl Store {
         let view = ThreadView::from(&row)?;
         let working = view.status == LeadStatus::Working;
         let now = (view.run.generation, working, view.newest);
-        if now != (shown.generation, shown.working, shown.newest) || away.is_some() && working {
+        // Also not while an interrupted agent is about to go on.
+        let rests = !working && view.run.interrupt != Some(InterruptView::GoesOn);
+        if now != (shown.generation, shown.working, shown.newest) || away.is_some() && !rests {
             return Ok(Refusal::Outdated.into());
         }
         if away != view.away {

@@ -604,3 +604,66 @@ fn no_new_agent_comes_instead() {
     assert!(!log.contains("I remember"), "{log}");
     orchard.stop();
 }
+
+/// The proof comes only after the minute, when the page has said that nothing starts. What the store refuses then
+/// is no new minute either.
+#[test]
+fn a_proof_that_comes_too_late_starts_nothing() {
+    let kept = std::cell::RefCell::new(None);
+    let limits = format!("{LIMITS}|interrupt=3000");
+    let (story, orchard) = Story::at_work(|place| {
+        let (at, hold) = Hold::at(place, "interrupt is looked at");
+        let fails = place.path("fail");
+        let fail = format!("late interrupt={}", fails.display());
+        kept.replace(Some((hold, fails)));
+        let set = [
+            ("ORCHARD_HOLD_AT", &*at),
+            ("ORCHARD_FAIL_AT", &*fail),
+            ("ORCHARD_LIMITS", &*limits),
+        ];
+        Orchard::start_with(&own(env!("CARGO_BIN_EXE_orchard")), place, &set)
+    });
+    let (hold, fails) = kept.take().unwrap();
+    hold.on();
+    let (path, body) = story.tap(&orchard);
+    orchard.tap(&path, &body);
+    hold.until_there();
+    let ended = "SELECT count(*) FROM workers WHERE stopped=1";
+    until("its end is proven", || story.place.number(ended) == Some(1));
+    sleep(Duration::from_secs(4));
+    fs::write(&fails, "").unwrap();
+    hold.go_on();
+    until("the store refused once", || !fails.exists());
+    assert_eq!(
+        story.until_over(&orchard),
+        "It is not confirmed that it ended."
+    );
+    story.nothing_starts(&orchard, 1);
+    orchard.stop();
+}
+
+/// Its account ran out right before the tap. Whoever goes on would run into the same limit, on a plan of the owner.
+#[test]
+fn a_limit_that_it_ran_into_at_the_same_moment_counts() {
+    let hold = std::cell::RefCell::new(None);
+    let (story, orchard) = Story::new(|place| {
+        let (orchard, one) = Orchard::start_and_hold_at(place, "agent ended");
+        hold.replace(Some(one));
+        orchard
+    });
+    let hold = hold.take().unwrap();
+    let works = WORKS.replacen("hang", "limit 3600", 1);
+    story.place.script("implement", &works);
+    hold.on();
+    orchard.start_phase(&story.task, PART);
+    hold.until_there();
+    let (path, body) = story.tap(&orchard);
+    orchard.tap(&path, &body);
+    hold.go_on();
+    assert_eq!(
+        story.until_over(&orchard),
+        "Its account has reached its limit."
+    );
+    story.nothing_starts(&orchard, 1);
+    orchard.stop();
+}
