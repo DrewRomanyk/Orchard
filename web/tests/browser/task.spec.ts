@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { LogLine, Phase } from "../../src/api/types.ts";
-import { audit, beside, dock, expect, made, more, part, standing, step, tapRow, test, styled, type Orchard, takes } from "./orchard.ts";
+import { audit, beside, dock, doing, expect, made, more, type Orchard, part, standing, step, styled, takes, tapRow, test } from "./orchard.ts";
 
 // While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
 test.use({ serviceWorkers: "block" });
@@ -21,27 +21,28 @@ for (const [address, at, by] of [
 }
 
 test("a tap in the menu goes to the row that was pressed, also if another one comes under the finger", async ({ page, orchard }) => {
-  let go = () => {};
-  const free = new Promise<void>((done) => (go = done));
-  await page.route("**/api/initiatives", async (route) => { await free; await route.continue(); });
+  const [, review] = orchard.mock.task("t-pays").phaseDetails;
+  const atWork = { ...review! };
+  Object.assign(review!, { status: "blocked", run: undefined });
   await orchard.open("tasks/t-pays");
   await page.getByRole("button", { name: "More about this task" }).click();
-  const [pressed, late] = [page.getByRole("menuitem", { name: "Add an artifact…" }), page.getByRole("menuitem", { name: /initiative…$/ })];
+  const [pressed, late] = [page.getByRole("menuitem", { name: "Add an artifact…" }), page.getByRole("menuitem", { name: "Stop Review…" })];
   await pressed.hover();
   await page.getByRole("menu").evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
   await expect(late).toHaveCount(0);
   const { x, y, width, height } = (await pressed.boundingBox())!;
   await page.mouse.move(x + width / 2, y + height / 2);
   await page.mouse.down();
-  go();
+  Object.assign(review!, atWork);
+  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
   await expect(late).toBeVisible();
   await page.mouse.up();
-  await expect(page.getByRole("dialog")).toContainText("Paste a link or a path");
+  await expect(doing(page)).toContainText("Paste a link or a path");
   await expect(page.getByRole("menu")).toHaveCount(0);
 
   // Whoever slides to another row and lets go there chose neither.
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(doing(page)).toHaveCount(0);
   await page.getByRole("button", { name: "More about this task" }).click();
   await pressed.hover();
   await page.getByRole("menu").evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
@@ -50,7 +51,7 @@ test("a tap in the menu goes to the row that was pressed, also if another one co
   await late.hover();
   await page.mouse.up();
   await expect(page.getByRole("menu")).toBeVisible();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(doing(page)).toHaveCount(0);
 });
 
 test("the head names no agent for a phase that nobody has started", async ({ page, orchard }) => {

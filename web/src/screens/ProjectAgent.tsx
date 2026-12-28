@@ -1,13 +1,14 @@
 import * as paths from "../api/paths.ts";
 import type { Agent, Project, SetAgent } from "../api/types.ts";
 import { Fold } from "../components/setting.tsx";
+import { Agent as Shown } from "../talk/Agent.tsx";
+import { nextAs } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useHost } from "../ui/use.ts";
-import { accountName } from "../ui/words.ts";
 import { NotListed, PaidBy } from "./AgentLine.tsx";
-import { InWords, useChosen } from "./Asks.tsx";
+import { useChosen } from "./Asks.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 
@@ -22,10 +23,10 @@ export function ProjectAgentPart({ project }: { project: Project }) {
   const next = chosen ?? undefined;
   const account = accounts?.find((a) => a.id === next?.accountId);
   const shown = useShown(accounts && { agent }, { agent: "the agent of this project" });
-  const name = agent && accountName(accounts, agent.accountId);
+  const now = accounts?.find((a) => a.id === agent?.accountId);
   return (
     <Fold id="agent" name="Agent for new tasks" called="the agent for new tasks" written={accounts !== undefined && !same(next, agent)}
-      says={agent && name !== undefined ? <>{agent.asks?.model !== undefined || !agent.asks ? <Inert text={name} /> : null}{agent.asks?.model !== undefined && ", "}{agent.asks && <InWords asks={agent.asks} name={name} />}. Chosen already for all new tasks.</> : "You choose at each start"}>{() => (
+      says={agent ? <>{now ? <Shown account={now} of={nextAs(agent.asks)} /> : <Inert text={agent.accountId} />}. Chosen already for all new tasks.</> : "You choose at each start"}>{() => (
       <>
         {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p> : (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
