@@ -16,7 +16,7 @@ A number such as `old-593` in a document or a commit message is an issue or a pu
 | When | Command |
 |---|---|
 | While you work: types and the nearest tests | `mise exec -- node scripts/near.mjs` |
-| What your change needs, compared with the branch `next` | `mise exec -- node scripts/check.mjs --changed` |
+| What your change needs, compared with `main` at GitHub | `mise exec -- node scripts/check.mjs --changed` |
 | Everything but the browser tests | `mise exec -- ./scripts/check` |
 | One journey, such as `seven-steps` | `mise exec -- cargo test --locked --test seven-steps` |
 | Documents and their links | `mise exec -- node scripts/check-repo.mjs` |
