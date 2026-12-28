@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, more, NOTHING_SENT, reads, sidebar, standing, startLater, tapRow, test, takes, chosen, picker, beside } from "./orchard.ts";
+import { audit, dock, expect, more, NOTHING_SENT, reads, sidebar, standing, startLater, tapRow, test, takes, rested, chosen, picker, beside } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -13,6 +13,7 @@ const press = {
   mouse: async (page: Page, button: Locator, meanwhile: () => Promise<void>) => {
     await button.scrollIntoViewIfNeeded();
     // The bar comes with the page and rests a moment, which would refuse the tap for another reason than the one tried here.
+    await rested(button);
     await expect(button).not.toHaveAttribute("data-moved");
     const box = (await button.boundingBox())!;
     await page.mouse.move(box.x + 20, box.y + box.height / 2);

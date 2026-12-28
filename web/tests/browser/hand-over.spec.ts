@@ -351,6 +351,8 @@ test("only open initiatives of the chosen project are offered, and each project 
   await expect(page.getByRole("menuitemradio", { name: "No initiative" })).toBeVisible();
   await expect(page.getByRole("menuitemradio", { name: one!.name })).toHaveCount(0);
   if (done && done.confirmedAt === undefined) await expect(page.getByRole("menuitemradio", { name: done.name })).toHaveCount(1);
+  // Before the menu has the keyboard, the key would close the panel behind it.
+  await expect(page.locator("[role=menu]:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(hand(page)).not.toHaveAttribute("aria-disabled", "true");
 });

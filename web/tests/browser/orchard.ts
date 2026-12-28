@@ -49,6 +49,12 @@ export const testComponents = base.extend<{ url: string }>({
 /** What a button says that took no tap because the page had just moved it. */
 export const NOTHING_SENT = "The page had just moved this button, so nothing was sent.";
 
+/** Waits until the page lets a button take a tap again. Playwright by itself looks after 270 ms and then not before 770, and it takes 500. */
+export const rested = (button: Locator): Promise<void> => button.evaluate((el) => new Promise<void>((done) => {
+  const look = () => el.isConnected && "moved" in (el as HTMLElement).dataset ? void requestAnimationFrame(look) : done();
+  look();
+}));
+
 /**
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
  * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
@@ -63,7 +69,10 @@ export function tapsLikeAPerson(page: Page): void {
       const told = () => this.page().getByText(NOTHING_SENT).count();
       const before = await told();
       await tap.call(this, options);
-      while (await told() > before) await tap.call(this.and(this.page().locator(":not([data-moved])")), options);
+      while (await told() > before) {
+        await rested(this);
+        await tap.call(this.and(this.page().locator(":not([data-moved])")), options);
+      }
     };
   }
 }
