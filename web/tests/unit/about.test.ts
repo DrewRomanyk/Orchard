@@ -27,5 +27,5 @@ test("of a review of somebody else's copy only the task itself can go to the Lea
 });
 
 test("the link in the conversation leads to the thing", () => {
-  assert.deepEqual(all.map((about) => aboutPlace(about)[1]), [{}, { question: "q1" }, {}, { artifact: "a1.b" }]);
+  assert.deepEqual(all.map((about) => aboutPlace(about)[1]), [{}, { question: "q1" }, {}, { panel: "artifact.t1.a1.b" }]);
 });

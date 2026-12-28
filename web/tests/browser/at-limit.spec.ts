@@ -47,7 +47,7 @@ test("a lighter model has to be named first", async ({ page, orchard }) => {
   const go = codex.getByRole("button", { name: "Let it go on by itself" });
   await expect(go).toHaveAttribute("aria-disabled", "true");
   await expect(codex).toContainText("Choose the model first.");
-  await expect(codex).toContainText("It cannot take over the conversation. A new agent gets the brief and what was saved. Later steps");
+  await expect(codex).toContainText("It cannot take over the thread. A new agent gets the brief and what was saved. Later steps");
   await codex.getByRole("button", { name: /^Lighter model: / }).click();
   const open = page.getByRole("dialog", { name: "Lighter model" });
   await expect(open.getByRole("button", { name: /Opus/ })).toHaveCount(0);
@@ -66,7 +66,7 @@ test("a backup is another company’s, starts anew there, and a Claude plan wait
   await orchard.open("accounts");
   const codex = part(page, "Codex");
   await change(page, "Codex").click();
-  await expect(codex).toContainText("It cannot take over the conversation. A new agent gets the brief and what was saved.");
+  await expect(codex).toContainText("It cannot take over the thread. A new agent gets the brief and what was saved.");
   await expect(codex).toContainText("Not Second Codex: It is a plan of the same company.");
   await codex.getByRole("radio", { name: /^Go on with a backup account/ }).check();
   await expect(codex).toContainText("Choose the backup first.");

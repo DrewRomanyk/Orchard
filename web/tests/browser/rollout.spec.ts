@@ -51,6 +51,56 @@ test("a design whose flag is not there yet can be approved, and the flag gets it
   await expect(flag(page)).toContainText("It waits until this change is merged.");
 });
 
+test("an approval says what stays with the flag, and counts only for the flag that was on screen", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-guide");
+  mock.plans(task);
+  const plan = task.rolloutPlans!.plans[0]!;
+  Object.assign(plan, { before: "m1" });
+  await orchard.open("tasks/t-guide");
+  const asks = page.getByRole("region", { name: "Approve r1" });
+  const yes = await startLater(page);
+  await expect(yes).toBeEnabled();
+  // The owner pauses it in another tab.
+  Object.assign(plan, { before: "m2", says: `${plan.says} This flag stays paused. You let it go on yourself.` });
+  mock.changed([task.id], [task.projectId]);
+  await expect(yes).toBeDisabled();
+  await expect(asks).toContainText("This flag stays paused. You let it go on yourself.");
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
+  await expect(yes).toBeEnabled();
+  // A second pause reads the same and is another one.
+  Object.assign(plan, { before: "m3" });
+  mock.changed([task.id], [task.projectId]);
+  await expect(yes).toBeDisabled();
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
+  await yes.click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ shown: "k1 k2", before: "m3" }] });
+  await expect(flag(page)).toContainText("It waits until this change is merged.");
+});
+
+test("a yes after the approval counts only for the flag that was on screen as well", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-guide");
+  mock.plans(task, ["Link the flag to this task. The design calls it flags.json#who-pays."]);
+  await orchard.open("tasks/t-guide");
+  await (await startLater(page)).click();
+  mock.plans(task);
+  const plan = task.rolloutPlans!.plans[0]!;
+  Object.assign(plan, { before: "m1" });
+  mock.changed([task.id], [task.projectId]);
+  const rollout = part(page, "Rollout");
+  const yes = rollout.getByRole("button", { name: "Let Orchard move it" });
+  await expect(yes).toBeEnabled();
+  Object.assign(plan, { before: "m2" });
+  mock.changed([task.id], [task.projectId]);
+  await expect(yes).toBeDisabled();
+  await expect(rollout).toContainText("what Orchard would do with the flag");
+  await rollout.getByRole("button", { name: "I read what changed" }).click();
+  await yes.click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ shown: "k1 k2", before: "m2" }] });
+  await expect(flag(page)).toContainText("It waits until this change is merged.");
+});
+
 test("a schedule that Orchard cannot read holds the approval", async ({ page, orchard }) => {
   const task = orchard.mock.task("t-guide");
   task.rolloutPlans = { plans: [], wrong: "The schedule of “who-pays” does not say “steps”." };

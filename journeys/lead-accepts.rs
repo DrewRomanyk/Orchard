@@ -451,6 +451,7 @@ impl Trial {
                 ..Wording::default()
             },
         };
+        let asking = [asking];
         let asked = store.ask(worker, saving(0, "start"), &asking, order().policy);
         let Asked::New(request) = asked.await? else {
             panic!("no question")
@@ -461,7 +462,7 @@ impl Trial {
         };
         self.read(&lead.worker).await?;
         let choice = Choice {
-            request: &request,
+            request: &request[0],
             version: 1,
             publication: 1,
             wording: 1,

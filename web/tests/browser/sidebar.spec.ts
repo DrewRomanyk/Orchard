@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { many } from "../../mock/many.ts";
-import { audit, expect, needsYou, newThings, pickProject, projectChoice, sidebar, test } from "./orchard.ts";
+import { audit, expect, needsYou, newThings, sidebar, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -160,40 +160,6 @@ test("back and forward go through Orchard and never out of it, and stand only wh
   expect(page.url()).toBe(orchard.url);
 });
 
-test("what is written in the form for a task can go to another project", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-pack/write");
-  await expect(title(page)).toHaveText("Write a task");
-  const project = projectChoice(page);
-  await expect(project).toHaveAccessibleName("Project: Engineering pack");
-  await page.getByLabel("Title").fill("Quiet hours");
-  await page.getByLabel("Title").press("Alt+KeyN");
-  await expect(project).toHaveAccessibleName("Project: Engineering pack");
-  await pickProject(page, "Orchard");
-  await expect(page).toHaveURL(/#\/projects\/prj-orchard\/write$/);
-  await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
-  await expect(project).toBeFocused();
-
-  // Words that are already there are not lost.
-  await page.goto(`${orchard.url}#/projects/prj-pack/write`);
-  await expect(page.getByLabel("Title")).toHaveValue("");
-  await page.getByLabel("Title").fill("Another one");
-  await pickProject(page, "Orchard");
-  await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
-  await pickProject(page, "Engineering pack");
-  await expect(page.getByLabel("Title")).toHaveValue("Another one");
-  // Words that were deleted again are none.
-  await page.getByLabel("Title").fill("");
-  await pickProject(page, "Orchard");
-  await pickProject(page, "Engineering pack");
-  await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
-  // A link leads to a new page, also to the project that was picked before.
-  await page.goto(`${orchard.url}#/projects/prj-orchard/write`);
-  await expect(title(page)).toBeFocused();
-  await page.goto(`${orchard.url}#/projects/prj-pack/write`);
-  await expect(title(page)).toBeFocused();
-  expect(orchard.sent()).toEqual([]);
-});
-
 test("the key for a new task does nothing behind something that covers the page", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late?show=design");
   // Until the projects are here the key does nothing anywhere. The title can be there before.
@@ -233,15 +199,32 @@ test.describe("while a page loads", () => {
   });
 });
 
-test("without a project there is no way to a task yet", async ({ page, orchard }) => {
+test("without a project a task begins a new one", async ({ page, orchard }) => {
   Object.assign(orchard.mock.world, { projects: [], tasks: [] });
   orchard.mock.world.threads.length = 0;
   await orchard.open();
   const nav = await sidebar(page);
-  await expect(nav.getByRole("link", { name: "Add a project" })).toBeVisible();
-  await expect(nav.getByRole("link")).toHaveText(["Orchard", "Home", "All work", "New thread", "Add a project", "Settings"]);
+  await expect(nav.getByRole("link", { name: "New project" })).toHaveAttribute("href", "#/new");
+  await expect(nav.getByRole("link")).toHaveText(["Orchard", "Home", "All work", "New thread", "New project", "Settings"]);
   if (phone()) await page.keyboard.press("Escape");
-  await expect((await newThings(page)).getByRole("menuitem")).toHaveText(["Thread", "Project"]);
+  const menu = await newThings(page);
+  await expect(menu.getByRole("menuitem")).toHaveText([/^Task/, "Thread", "Project"]);
+  await expect(menu.getByRole("menuitem", { name: "Task" })).toHaveAttribute("href", "#/new");
+});
+
+test("the way to a new task leads back to the project for which the owner began to write one", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new");
+  await page.getByLabel("What should be done?").fill("Ring only by day");
+  await page.goto(`${orchard.url}#/work`);
+  await expect(title(page)).toHaveText("All work");
+  await page.keyboard.press("Alt+KeyN");
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\/new$/);
+  // Where one is, still comes first.
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(title(page)).toHaveText("Orchard");
+  await page.keyboard.press("Alt+KeyN");
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\/new$/);
+  await expect(page.getByLabel("What should be done?")).toHaveValue("Ring only by day");
 });
 
 test("a new task from Home goes to a project whose Lead can begin", async ({ page, orchard }) => {

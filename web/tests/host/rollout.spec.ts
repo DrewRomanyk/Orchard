@@ -15,7 +15,7 @@ test("a flag of the demo goes up with the clock, and off when bookings fail", as
   const { url, dir, link } = await start();
   const demo = join(dir, readdirSync(dir).find((name) => name.startsWith("orchard-demo-"))!);
   const flags = () => {
-    const { state, targeting } = JSON.parse(readFileSync(join(demo, "flags/members.json"), "utf8")).flags["held-places"];
+    const { state, targeting } = JSON.parse(readFileSync(join(demo, "flags/flags.json"), "utf8")).flags["held-places"];
     return state === "ENABLED" ? targeting.fractional[1][1] : 0;
   };
   let turned = 0;

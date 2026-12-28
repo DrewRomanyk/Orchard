@@ -650,7 +650,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS rollouts_of_a_flag ON rollouts (space, artifac
 CREATE INDEX IF NOT EXISTS rollouts_by_task ON rollouts (space, task);
 
 -- Each time that Orchard moved a flag. It is open until a reading shows what came of it, and there is
--- one open at a time.
+-- one open at a time. Number 0 is the one that was still open when another design was approved, taken over
+-- from the right before.
 CREATE TABLE IF NOT EXISTS rollout_moves (
     space TEXT NOT NULL,
     rollout TEXT NOT NULL,
@@ -1193,6 +1194,10 @@ CREATE TABLE IF NOT EXISTS result_offers (
 -- itself, and any other from the owner's hand. `lead_by_owner` means that the owner asked the
 -- Lead, also about one that it had already. `owner_because` says in plain words why the Lead is not answering it. `closed_by` is the
 -- approval that closed it. Without one, earlier work was reopened.
+--
+-- Asking ends the run, so a worker asks once, and everything that it asked then has its `generation`.
+-- `place` is the order in which it asked. Each question is answered for itself, and the phase goes on
+-- when none of them is open.
 CREATE TABLE IF NOT EXISTS requests (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1214,16 +1219,24 @@ CREATE TABLE IF NOT EXISTS requests (
     owner_because TEXT,
     lead_note TEXT,
     asked_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    place INTEGER NOT NULL DEFAULT 1 CHECK (place BETWEEN 1 AND 5),
     PRIMARY KEY (space, id),
-    -- Asking ends the run, so a worker asks at most once.
-    UNIQUE (space, phase, generation),
+    UNIQUE (space, phase, generation, place),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
-    FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number),
     CHECK (state = 'closed' OR closed_by IS NULL),
     CHECK (with_lead = 0 OR lead_deadline IS NOT NULL)
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS requests_by_task ON requests (space, task);
+
+-- A trigger and no foreign key, because a question before the first approval will be about something
+-- else, and a trigger can change without making the table anew.
+CREATE TRIGGER IF NOT EXISTS a_question_is_about_an_approval BEFORE INSERT ON requests
+WHEN NOT EXISTS (SELECT 1 FROM publications p WHERE p.space = new.space AND p.task = new.task
+    AND p.number = new.publication)
+BEGIN
+    SELECT RAISE(ABORT, 'a question needs an approval that it is about');
+END;
 
 -- Old wordings stay, because an answer may still refer to them. `version` is the question's version
 -- that this wording came with.

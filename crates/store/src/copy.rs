@@ -662,6 +662,9 @@ mod tests {
             for (file, more) in [(&copy, &vec![]), (&newer, &since)] {
                 Store::open(file).await.unwrap().0.close().await;
                 let mut data = there(file).foreign_keys(false).connect().await.unwrap();
+                // Each row stands for itself here too.
+                let rule = "DROP TRIGGER a_question_is_about_an_approval";
+                sqlx::query(rule).execute(&mut data).await.unwrap();
                 for sql in ACCEPTED.iter().chain(&before).chain(more) {
                     sqlx::query(sql).execute(&mut data).await.unwrap();
                 }

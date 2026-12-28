@@ -1618,6 +1618,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
     let one = match field {
         "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
         "waiting" | "message" => json!("m99"),
+        "retryOf" => json!("x99"),
         "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
@@ -1640,6 +1641,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             json!({ "accountId": STAND_IN, "plan": 99, "newest": 99, "startsFrom": "b99" })
         }
         "instead" => json!({ "id": "s99", "tries": 1 }),
+        "more" => {
+            json!([{ "questionId": "q99", "version": 1, "publication": 1, "note": "Wait." }])
+        }
         // Leaving it out says that nothing starts with the usual agent.
         "usual" => return vec![json!({ "agent": { "accountId": "a99" } })],
         // Only the last result of a task can be sent with its yes, see `accept_and_send_another`.
@@ -1656,7 +1660,13 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             other[0][part] = format!("{}0", text(&read[0][part])).into();
             other
         });
-        return other.collect();
+        // A page from before the last right for this flag, or from another state of it.
+        let mut before = read.clone();
+        before[0]["before"] = match read[0].get("before") {
+            Some(_) => Value::Null,
+            None => json!("[\"o1\"]"),
+        };
+        return other.chain([before]).collect();
     }
     let Some(right) = right else {
         return vec![one];
@@ -2002,6 +2012,29 @@ fn tap_a_flag(left: &mut Vec<taps::Tap>) {
     let (path, yes) = (shop::flag_path(&asks), shop::tap_on(&asks, "yes"));
     taps.tap("POST /api/rollouts/:id", &path, &yes);
     *left = taps.left;
+}
+
+/// The project has no Lead yet, which the other one has by then.
+fn tap_a_first_lead(left: &mut Vec<taps::Tap>) {
+    let place = Place::new();
+    place.script("lead", "call get_brief {}\nhang\n");
+    let orchard = Orchard::start(&place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    let project = orchard.add_project(&place);
+    let begin = json!({
+        "projectId": project, "text": "Ring only by day.", "accountId": STAND_IN,
+        "signedIn": orchard.signed_in(STAND_IN),
+    });
+    let begun = taps.tap("POST /api/beginnings", "/api/beginnings", &begin);
+    assert_eq!(begun["projectId"], project);
+    let said = orchard.get(&format!("/api/projects/{project}/lead/messages"));
+    assert_eq!(said.as_array().unwrap().len(), 1, "sent twice, it is one");
+    *left = taps.left;
+    orchard.stop();
 }
 
 /// Only a kind can open something without a tap, so this has a project whose kind does that.
@@ -3148,6 +3181,7 @@ finish
     accept_and_send_another(taps.orchard, &project);
     tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);
+    tap_a_first_lead(&mut taps.left);
     tap_who_may_open(&mut taps.left);
     tap_a_flag(&mut taps.left);
     tap_things_outside(&mut taps.left);
@@ -3970,6 +4004,46 @@ finish
     assert!(passed.get("original").is_none(), "{passed:#}");
 }
 
+/// The owner can take a question and give it back to the same Lead, so two messages are about it.
+#[test]
+fn a_question_that_came_back_is_one_question_for_the_lead() {
+    let place = Place::new();
+    let two = r#"call request_help {"kind": "clarification", "goal": "g", "situation": "s", "ask": "Which clock?", "blocking": true, "safeDefault": "Wait.", "moreQuestions": [{"kind": "clarification", "goal": "g", "situation": "s", "ask": "Which bell?", "blocking": true, "safeDefault": "Wait."}]}"#;
+    place.script("implement", &format!("{two}\nfinish\n"));
+    place.script("lead", "hang\n");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, BUILD);
+    let asks = orchard.until_status(&task, BUILD, "asks");
+    let began = Instant::now();
+    while orchard.get("/api/projects")[0]["lead"]["run"].is_null() {
+        assert!(began.elapsed().as_secs() < 20, "no Lead");
+        sleep(Duration::from_millis(40));
+    }
+    let lead = (place.rows("SELECT id FROM phases WHERE task IS NULL")).remove(0);
+    let lead = json!({ "id": lead, "run": { "generation": 1 } });
+    let read = || {
+        let told = call(&place, &lead, "take_messages", &json!({})).unwrap();
+        let questions = told["questions"].as_array().unwrap().iter();
+        let asked: Vec<_> = questions.map(|one| text(&one["ask"]).to_owned()).collect();
+        asked
+    };
+    assert_eq!(read(), ["Which clock?", "Which bell?"]);
+
+    let path = format!("/api/requests/{}", text(&asks["requests"][0]["id"]));
+    let version = asks["requests"][0]["version"].as_i64().unwrap();
+    orchard.tap(&format!("{path}/take"), &json!({ "version": version }));
+    assert_eq!(read(), ["Which bell?"]);
+    let back = json!({
+        "version": version + 1, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 1, "working": true,
+        "waiting": [],
+    });
+    orchard.tap(&format!("{path}/ask-lead"), &back);
+    assert_eq!(read(), ["Which clock?", "Which bell?"]);
+}
+
 /// The Lead may make a question easier to read. Whoever answers can still answer the worker.
 #[test]
 fn the_owner_can_answer_what_the_worker_really_asked() {
@@ -4591,9 +4665,19 @@ fn a_plan_that_cannot_work_says_why() {
         "The name is longer than 80 characters.",
     );
     let mut empty = new("2027-02-28");
-    empty["goal"] = " ".into();
-    no((path, empty), "The goal is empty.");
+    empty["name"] = " ".into();
+    no((path.clone(), empty), "The name is empty.");
     assert_eq!(orchard.get("/api/initiatives"), json!([]));
+    // The rest is there only if the owner says it.
+    orchard.tap(
+        &path,
+        &json!({ "name": "Nights", "goal": " ", "reachedWhen": "" }),
+    );
+    let made = &orchard.get("/api/initiatives")[0];
+    assert_eq!(
+        (&made["goal"], &made["reachedWhen"]),
+        (&json!(""), &json!(""))
+    );
 }
 
 /// What was read before a restart counts again once it is read again. A Host that is older than the
