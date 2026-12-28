@@ -9,7 +9,7 @@ import { describe, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { coveredBy, GUARDS_OF, hasRepeated, SAFETY } from "../what-ran.mjs";
-import { choose, judge, soFar } from "./checks.mjs";
+import { choose, chooseGuards, judge, soFar } from "./checks.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const PRIVATE = { repository: { full_name: "DrewRomanyk/Orchard", private: true } };
@@ -182,7 +182,7 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
   const again = [{ file: "a.rs", name: "it --> breaks", is: "held" }];
   const say = (outcome, issues) => {
-    write("temp/outcome.json", JSON.stringify({ commit: sha, state: "failure", title: "Failed: x", text: "Why", ...outcome }));
+    write("temp/outcome-Linux.json", JSON.stringify({ commit: sha, state: "failure", title: "Failed: x", text: "Why", ...outcome }));
     write("said", "");
     write("summary", "");
     write("bin/gh", `#!/bin/sh\nprintf '%s\\n' "$@" >> "${root}/said"\ncase "$2" in *issues*) ${issues} ;; esac\n`);
@@ -201,12 +201,16 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
   assert.match(two.stdout, /Nobody could read which tests failed by chance/);
 }));
 
-test("next gets the whole and a pull request the quick check, with all of an area that its text names", () => {
+test("next gets the whole, a pull request the quick check, and a strict one after that all that guards its areas", () => {
   assert.deepEqual(choose(PRIVATE), { branch: "next", runs: "the whole", flags: ["--browser"], leaves: true });
   const saying = (body) => ({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, body } });
-  assert.deepEqual(choose(saying("Why\r\n\r\nStrict: rights, data\r\n")).flags, ["--quick", "origin/next", "--browser", "--strict", "data,rights"]);
-  assert.deepEqual(choose(saying("Strict: $(id)")).flags.at(-1), "data,rights,start", "never a word of the text itself");
-  assert.equal(choose(saying("Strict: no")).flags.length, 3);
+  const change = (file, decides = true) => [{ file, decides, testsGone: 0 }], areas = (body, changes = []) => chooseGuards(saying(body), changes)?.flags[1];
+  assert.deepEqual(choose(saying("Strict: rights")).flags, ["--quick", "origin/next", "--browser"], "the quick check stays quick");
+  assert.deepEqual(chooseGuards(saying("Why\r\n\r\nStrict: rights, data\r\n"), []), { branch: "x", runs: "the guards of data, rights", flags: ["--guards", "data,rights", "origin/next", "--browser"] });
+  assert.equal(areas("Strict: $(id)"), "data,rights,start", "never a word of the text itself");
+  assert.equal(areas("Strict: no", change("crates/store/src/schema.sql")), "data", "the text takes nothing away");
+  assert.equal(areas("Strict: start", change("crates/store/src/schema.sql")), "data,start");
+  for (const [body, changes] of [["Strict: no", []], [undefined, change("crates/store/src/schema.sql", false)], ["", change("scripts/merge.mjs")]]) assert.equal(chooseGuards(saying(body), changes), undefined);
   for (const name of ["web/new", "train/$(id)", "train/one --whole", "train/--whole", "a\ntrain/one"]) {
     assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "the quick check", flags: ["--quick", "origin/next", "--browser"] });
   }
@@ -227,6 +231,11 @@ test("the workflow has the least rights and puts nothing from outside into a com
   const given = [...text.matchAll(/^ +([A-Z_]+): (.+)$/gm)].map(([, name, value]) => `${name} ${value}`);
   assert.deepEqual([...new Set(given)], ["SHA ${{ github.event.pull_request.head.sha || github.sha }}",
     "KIND ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
+  // The guards only after a quick check that passed, and what became of them also if somebody cut them.
+  const step = name => text.slice(text.indexOf(`- name: ${name}\n`)).split("\n").find(line => /^ {8}if: /.test(line)).trim();
+  assert.equal(step("Guards"), "if: success() && env.KIND == 'check' && github.event_name == 'pull_request'");
+  assert.equal(step("Result of the guards"), "if: always() && steps.guards.outcome != '' && steps.guards.outcome != 'skipped'");
+  assert.deepEqual([...text.matchAll(/checks\.mjs ((?:run|say).*)$/gm)].map(([, what]) => what.split(";")[0]), ["run", "say", "run guards", "say guards"]);
   // GitHub and gh count a job that was skipped as good.
   assert.doesNotMatch(text, /^ {4}if:/m);
 });
@@ -371,7 +380,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
 
   const BRANCH = "a\"b'$(touch owned);`touch owned` & c | $HOME";
   /** Runs both steps in a copy with the scripts, where `check` stands for check.mjs. */
-  const job = (check, { branch = BRANCH, cutAfter } = {}) => inside(async ({ root, write, read, env }) => {
+  const job = (check, { branch = BRANCH, cutAfter, args = [], body = "", flags = "--verbose --quick origin/next --browser", issues = true } = {}) => inside(async ({ root, write, read, env }) => {
     const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8", env }).trim();
     mkdirSync(join(root, "home/.cache/orchard"), { recursive: true });
     mkdirSync(join(repo, "scripts/github"), { recursive: true });
@@ -380,7 +389,8 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     git("add", ".");
     git("commit", "--quiet", "-m", "Begin");
     git("update-ref", "refs/remotes/origin/next", "HEAD");
-    write("event.json", JSON.stringify(ofPull(branch)));
+    const event = ofPull(branch);
+    write("event.json", JSON.stringify({ ...event, pull_request: { ...event.pull_request, body } }));
     write("bin/gh", `#!/bin/sh\n{ printf '%s\\n' "$@"; echo "== the end"; } >> "${root}/said"\n`);
     write("bin/mise", `#!/bin/bash\ncase "$*" in *check.mjs*) shift 4; printf '%s\\n' "$*" "$GH_TOKEN$GITHUB_SHA$CI$RUNNER_TEMP" "$TMPDIR" > "${root}/asked"; . "${root}/check" ;; esac\n`);
     write("check", check);
@@ -389,7 +399,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     const given = { ...env, SHA: git("rev-parse", "HEAD"), CI: "true", GH_TOKEN: "secret", GITHUB_SHA: "x", GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7",
       GITHUB_EVENT_PATH: join(root, "event.json"), GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, "temp") };
     const step = async (what, until) => {
-      const child = spawn(process.execPath, ["scripts/github/checks.mjs", what], { cwd: repo, env: given, stdio: ["ignore", "pipe", "inherit"] });
+      const child = spawn(process.execPath, ["scripts/github/checks.mjs", what, ...args], { cwd: repo, env: given, stdio: ["ignore", "pipe", "inherit"] });
       let said = "";
       child.stdout.on("data", part => said += part);
       const ends = new Promise(done => child.on("close", done));
@@ -399,12 +409,12 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     };
     const first = await step("run", cutAfter), second = await step("say");
     assert.equal(existsSync(join(repo, "owned")), false);
-    const [flags, secrets, temporary] = read("asked").split("\n");
-    assert.deepEqual([flags, secrets], ["--verbose --quick origin/next --browser", ""]);
-    assert(temporary.includes("orchard-from-github-") && !existsSync(temporary), "What the check put into its own folder is gone");
+    const [ran, secrets, temporary = ""] = read("asked").split("\n");
+    assert.deepEqual([ran, secrets], flags ? [flags, ""] : ["", undefined]);
+    assert(!flags || temporary.includes("orchard-from-github-") && !existsSync(temporary), "What the check put into its own folder is gone");
     // It says the result once, and otherwise only reads the issues.
     const [status, ...others] = read("said").split("== the end\n").slice(0, -1);
-    assert.deepEqual(others.map(one => one.split("\n").slice(0, 2)), [["api", "repos/{owner}/{repo}/issues?labels=chance&state=all&per_page=100"]]);
+    assert.deepEqual(others.map(one => one.split("\n").slice(0, 2)), issues ? [["api", "repos/{owner}/{repo}/issues?labels=chance&state=all&per_page=100"]] : []);
     return { first, second, status, summary: read("summary"), left: read("home/left") };
   });
 
@@ -421,6 +431,26 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.match(summary, /failed: one::breaks/);
     // The runner takes no order from a test.
     assert.match(second.said, /^::stop-commands::(\S+)\n[\s\S]*\n::error::x\n[\s\S]*\n::\1::\n$/);
+  });
+  test("the guards of a strict change say how they ended in a status of their own", async () => {
+    const said = runs => `cat <<'END'\n${report([GOOD], { runs })}\nEND`, guards = { args: ["guards"], body: "Strict: data", flags: "--verbose --guards data origin/next --browser", issues: false };
+    const good = await job(said("the guards of data"), guards);
+    assert.equal(good.second.code, 0, good.second.said);
+    assert.match(good.status, /context=Safety\n-f\nstate=success\n-f\ndescription=Passed the guards of data: 12 tests/);
+    // One that says something else ran is no result of these.
+    const other = await job(said("the quick check"), guards);
+    assert.equal(other.second.code, 1);
+    assert.match(other.status, /context=Safety\n-f\nstate=failure\n/);
+  });
+  test("a change that asks for no guards runs none, and nobody says that none were needed", async () => {
+    const { first, second, status } = await job("exit 1", { args: ["guards"], body: "Strict: no", flags: "", issues: false });
+    assert.deepEqual([first.code, second.code, status], [0, 0, undefined]);
+    assert.match(second.said, /asks for the guards of an area/);
+  });
+  test("guards that somebody cut have no result", async () => {
+    const { second, status } = await job("echo $$ > \"$HOME/../runs\"; sleep 97", { cutAfter: "runs", args: ["guards"], body: "Strict: data", flags: "--verbose --guards data origin/next --browser", issues: false });
+    assert.equal(second.code, 1);
+    assert.match(status, /context=Safety\n-f\nstate=error\n-f\ndescription=No result: it was stopped or cut/);
   });
   test("a check that a newer one of its branch replaced has no result, also if it says that it passed", async () => {
     const { second, status } = await job(`cat <<'END'\n${quick([GOOD])}\nEND\necho '{"own":"another","commit":"${"2".repeat(40)}"}' > "$(ls $HOME/.cache/orchard/lane/branch-*.json)"; sleep 30`);

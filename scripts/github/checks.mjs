@@ -3,6 +3,9 @@
 //   node scripts/github/checks.mjs run    checks this copy in the lane and puts down how that ended
 //   node scripts/github/checks.mjs say    says so at the commit, and ends well only if it passed
 //
+// With `guards` behind it, each does the same for all that guards the areas of a strict change, after its quick check passed. That has a
+// status of its own, so that the quick check says as soon as ever how it ended.
+//
 // `say` is a step of its own, because it also runs after somebody cut the first one. Then nothing was put down, and that
 // is no result. Only a check that says of each of its steps that it passed has passed.
 import { execFile, execFileSync, spawn } from "node:child_process";
@@ -12,20 +15,28 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
 import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
-import { AREAS, saidStrict } from "../strict.mjs";
-import { hidden, last, ONLY_BY_CHANCE, QUICK, read, REPEATED, whyFailed } from "../what-ran.mjs";
+import { changesOf, saidStrict, toGuard, whyStrict } from "../strict.mjs";
+import { GUARDS_OF, hidden, last, ONLY_BY_CHANCE, QUICK, read, REPEATED, SAFETY, whyFailed } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /** Each checkout builds some 6 GB, and cargo never throws away what is old. */
 const MOST_BUILT = 20;
 const FULL = 73;
 
-/** What runs for a push of `next` and for a pull request, which gets the quick check. A name of a branch is only ever one argument of a program, and of the text only the known words of strict.mjs go into one. */
+/** What runs for a push of `next` and for a pull request, which gets the quick check. A name of a branch is only ever one argument of a program. */
 export function choose(event) {
   const branch = event.pull_request?.head.ref ?? "next";
   if (!event.pull_request) return { branch, runs: "the whole", flags: ["--browser"], leaves: true };
-  const strict = saidStrict(event.pull_request.body);
-  return { branch, runs: QUICK, flags: ["--quick", "origin/next", "--browser", ...(strict.length > 0 ? ["--strict", strict.join(",")] : [])] };
+  return { branch, runs: QUICK, flags: ["--quick", "origin/next", "--browser"] };
+}
+/**
+ * What guards the areas of a strict change, by its files and by its text, of which only the known words of strict.mjs go into a command.
+ * Nothing if it has none. This only ever says what ran, never that nothing was needed: a branch can change the table that this reads, so
+ * merge.mjs asks the one of `next`.
+ */
+export function chooseGuards(event, changes) {
+  const areas = toGuard(whyStrict(changes), saidStrict(event.pull_request?.body));
+  return areas.length > 0 ? { branch: event.pull_request.head.ref, runs: `${GUARDS_OF} ${areas.join(", ")}`, flags: ["--guards", areas.join(","), "origin/next", "--browser"] } : undefined;
 }
 
 const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}…`;
@@ -64,15 +75,16 @@ export function judge({ code, log, runs }) {
 /** What a check said last on its way. A status takes no more than 140 letters. */
 export const soFar = log => cut(log.match(/^So far: .+$/gm)?.at(-1) ?? "", 139);
 
-const outcome = () => join(process.env.RUNNER_TEMP, "outcome.json");
+const outcome = context => join(process.env.RUNNER_TEMP, `outcome-${context}.json`);
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 
-async function run() {
-  const chosen = choose(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")));
+async function run(context) {
+  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")), chosen = context === SAFETY ? chooseGuards(event, changesOf(root, git("merge-base", "origin/next", "HEAD"), "HEAD")) : choose(event);
+  if (!chosen) return writeFileSync(outcome(context), JSON.stringify({ commit: process.env.SHA, isNothing: true }));
   const { branch, runs, flags, leaves } = chosen, { SHA: commit } = process.env, target = join(root, "target");
   if (git("rev-parse", "HEAD") !== commit) throw new Error("This copy is not at the commit to check.");
   if (existsSync(target) && Number(execFileSync("du", ["-s", "--block-size=1G", target], { encoding: "utf8" }).split("\t")[0]) > MOST_BUILT) rmSync(target, { recursive: true });
-  const own = mkdtempSync(join(tmpdir(), "orchard-from-github-")), log = join(process.env.RUNNER_TEMP, "../last-check.log"), result = join(own, "result.json");
+  const own = mkdtempSync(join(tmpdir(), "orchard-from-github-")), log = join(process.env.RUNNER_TEMP, `../last-${context === SAFETY ? "guards" : "check"}.log`), result = join(own, "result.json");
   // Not in the folder that the runner empties at the end, and only ever one.
   writeFileSync(log, "");
   // The lane takes away what GitHub adds, and with it the names that begin like that.
@@ -94,14 +106,14 @@ async function run() {
   // Long before the end somebody can read what failed first. This process ends only after gh does, so the result comes later.
   let told = "";
   const tells = setInterval(() => {
-    const now = soFar(readFileSync(log, "utf8"));
+    const now = soFar(readFileSync(log, "utf8")) || context === SAFETY && `Runs ${runs}`;
     if (!now || now === told) return;
     told = now;
-    execFile("gh", ["api", `repos/${process.env.GITHUB_REPOSITORY}/statuses/${commit}`, "--silent", "-f", "context=Linux", "-f", "state=pending", "-f", `description=${now}`], { timeout: 60_000 }, () => {});
+    execFile("gh", ["api", `repos/${process.env.GITHUB_REPOSITORY}/statuses/${commit}`, "--silent", "-f", `context=${context}`, "-f", "state=pending", "-f", `description=${now}`], { timeout: 60_000 }, () => {});
   }, 5000);
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
   clearInterval(tells);
-  if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", "origin/next", "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
+  if (!isStopped) writeFileSync(outcome(context), JSON.stringify({ commit, base: git("merge-base", "origin/next", "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
     again: leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")).again.filter(one => one.is === "held") : [] }));
   // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because
   // a file can have a second name elsewhere. before-job.sh takes what still stays.
@@ -118,16 +130,17 @@ function late() {
   }
 }
 
-function say() {
+function say(context) {
   const { SHA: commit, GITHUB_REPOSITORY: repository, GITHUB_SERVER_URL: server, GITHUB_RUN_ID: id } = process.env;
-  const put = existsSync(outcome()) ? JSON.parse(readFileSync(outcome(), "utf8")) : {};
+  const put = existsSync(outcome(context)) ? JSON.parse(readFileSync(outcome(context), "utf8")) : {};
+  if (put.commit === commit && put.isNothing) return console.log("Neither a file nor the text of this change asks for the guards of an area.");
   const { state, title, text = "", base, again = [] } = put.commit === commit ? put : { state: "error", title: `${NONE}: it was stopped or cut before its end` };
   const page = `${server}/${repository}/actions/runs/${id}`;
-  execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", "context=Linux", "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`, "-f", `target_url=${page}`], { stdio: "inherit", timeout: 60_000 });
+  execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", `context=${context}`, "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`, "-f", `target_url=${page}`], { stdio: "inherit", timeout: 60_000 });
   // merge.mjs reads that, once somebody who may open an issue asks it to.
   if (again.length > 0) execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
     "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });
-  const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left next at ${base.slice(0, 7)}` : ""}.`, "", cut(text, 30_000), ...late()].join("\n").replaceAll(homedir(), "~").trimEnd();
+  const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left next at ${base.slice(0, 7)}` : ""}.`, "", cut(text, 30_000), ...(context === SAFETY ? [] : late())].join("\n").replaceAll(homedir(), "~").trimEnd();
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
   const word = crypto.randomUUID();
   console.log(`::stop-commands::${word}\n${clean}\n::${word}::`);
@@ -136,7 +149,7 @@ function say() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const what = { run, say }[process.argv[2]];
-  if (!what) throw new Error("Usage: node scripts/github/checks.mjs run | say");
-  await what();
+  const [name, of, ...more] = process.argv.slice(2), what = { run, say }[name];
+  if (!what || ![undefined, "guards"].includes(of) || more.length > 0) throw new Error("Usage: node scripts/github/checks.mjs run | say [guards]");
+  await what(of ? SAFETY : "Linux");
 }

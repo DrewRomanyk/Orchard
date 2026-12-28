@@ -76,3 +76,20 @@ jobs:
           if [ "$(git rev-parse HEAD)" = "$SHA" ] && [ -f scripts/github/checks.mjs ]; then exec mise exec -- node scripts/github/checks.mjs say; fi
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=error -f description='No result: this commit was not there to check. The log says why.'
           exit 1
+      # Only after the quick check has said that it passed, so nobody waits longer for that. A branch from before this has no guards to
+      # run by themselves, and takes in next before it merges. The two lines with grep can go once no such branch is open.
+      - name: Guards
+        id: guards
+        if: success() && env.KIND == 'check' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          grep -q chooseGuards scripts/github/checks.mjs || exit 0
+          exec mise exec -- node scripts/github/checks.mjs run guards
+      - name: Result of the guards
+        if: always() && steps.guards.outcome != '' && steps.guards.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          grep -q chooseGuards scripts/github/checks.mjs || exit 0
+          exec mise exec -- node scripts/github/checks.mjs say guards
