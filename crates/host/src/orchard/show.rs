@@ -2154,6 +2154,15 @@ pub fn inbox(
                 InboxKind::ToOpen,
                 "What you accepted last is not in its pull request yet.",
             ),
+            AfterYes::Settles { number, base } => new(
+                "to-settle",
+                Section::NeedsYou,
+                InboxKind::ToSettle,
+                &format!(
+                    "#{number} was merged at GitHub, but Orchard does not find this work in {base}. \
+                     Say whether it is in."
+                ),
+            ),
             AfterYes::Rests => new(
                 "rests",
                 Section::Waiting,
@@ -2167,7 +2176,7 @@ pub fn inbox(
 }
 
 /// What comes after the owner accepted all of a task, until it is merged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AfterYes {
     /// Only the owner's tap opens its pull request.
     Opens,
@@ -2175,7 +2184,10 @@ pub enum AfterYes {
     Adds,
     /// Somebody is at it, here or at GitHub.
     GoesOn,
-    /// The owner said no to a pull request, or there is no place for one.
+    /// GitHub says that it is merged and Orchard does not find it, so only the owner can say whether
+    /// this work is in. `base` is the branch, or words for it.
+    Settles { number: i64, base: String },
+    /// The owner said no to a pull request or that it is not merged, or there is no place for one.
     Rests,
 }
 
@@ -2187,14 +2199,30 @@ pub struct Way {
     pub said_no: bool,
     /// A right of the owner opens it without a tap, or their tap is just being written down.
     pub opens_itself: bool,
-    /// Somebody linked a pull request that Orchard did not open.
+    /// A pull request that Orchard did not open is open, see [`is_open_for`].
     pub has_other: bool,
+    /// The owner said that what they accepted last is not merged.
+    pub not_merged: bool,
+    /// Orchard looked for the work itself since GitHub said that it is merged.
+    pub looked: bool,
+}
+
+/// Whether this pull request takes the task further: the owner knows that it belongs there, and it was
+/// open when somebody last read it. Any agent can link one, and that must not silence what asks.
+pub fn is_open_for(task: &str, one: &store::ArtifactView) -> bool {
+    use orchard_core::artifact::Value;
+    let open = |value: &Value| matches!(value, Value::Text(is) if is == "open");
+    let state = one.fields.get("state");
+    !one.gone
+        && state.is_some_and(open)
+        && (one.links.iter()).any(|link| link.confirmed && link.task == task)
 }
 
 /// What was sent last for a task.
 #[derive(Clone, Copy, Debug)]
 pub struct LastSent<'a> {
     pub state: &'a store::SendingState,
+    pub base: &'a str,
     /// It has what was accepted last.
     pub newest: bool,
     /// See [`store::SendingView::let_be`].
@@ -2206,28 +2234,41 @@ pub fn after_yes(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
     if way.opens_itself {
         return AfterYes::GoesOn;
     }
+    let rests = match way.has_other {
+        true => AfterYes::GoesOn,
+        false => AfterYes::Rests,
+    };
+    let opens = match way.has_place && !way.said_no && !way.has_other {
+        true => AfterYes::Opens,
+        false => rests.clone(),
+    };
     let Some(sent) = sent else {
-        return match way {
-            Way {
-                has_other: true, ..
-            } => AfterYes::GoesOn,
-            Way { said_no: true, .. }
-            | Way {
-                has_place: false, ..
-            } => AfterYes::Rests,
-            _ => AfterYes::Opens,
-        };
+        return opens;
     };
     match sent.state {
         SendingState::Sending => AfterYes::GoesOn,
-        SendingState::Opened { stood, .. } => match stood {
-            Stood::Open if !sent.newest => AfterYes::Adds,
-            Stood::Merged if !sent.newest && way.has_place => AfterYes::Opens,
-            Stood::Open | Stood::Merged => AfterYes::GoesOn,
-            Stood::Closed => AfterYes::Rests,
+        SendingState::Opened {
+            stood: Stood::Open, ..
+        } => match sent.newest {
+            true => AfterYes::GoesOn,
+            false => AfterYes::Adds,
         },
+        SendingState::Opened { .. } if !sent.newest => opens,
+        SendingState::Opened {
+            stood: Stood::Merged,
+            number,
+            ..
+        } if !way.not_merged => match way.looked {
+            // It says so before Orchard read the branch, and mostly the work is there.
+            false => AfterYes::GoesOn,
+            true => AfterYes::Settles {
+                number: *number,
+                base: sent.base.into(),
+            },
+        },
+        SendingState::Opened { .. } => rests,
         // Before the owner left it as it is, it asks for itself.
-        SendingState::Half { .. } if sent.let_be => AfterYes::Rests,
+        SendingState::Half { .. } if sent.let_be => rests,
         SendingState::Half { .. } => AfterYes::GoesOn,
     }
 }
@@ -2973,7 +3014,16 @@ mod tests {
         use store::{SendingState, Stood};
         let there = Way {
             has_place: true,
+            looked: true,
             ..Way::default()
+        };
+        let merged = |as_sent| SendingState::Opened {
+            number: 7,
+            as_sent,
+            draft: false,
+            stood: Stood::Merged,
+            merged_as: None,
+            by_us: true,
         };
         let opened = |stood| SendingState::Opened {
             number: 7,
@@ -2987,54 +3037,166 @@ mod tests {
             why: String::new(),
             seen: String::new(),
         };
-        let says = |state: SendingState, let_be, newest| {
+        let says_with = |state: SendingState, let_be, newest, way| {
             let sent = LastSent {
                 state: &state,
+                base: "main",
                 newest,
                 let_be,
             };
-            after_yes(Some(sent), there)
+            after_yes(Some(sent), way)
         };
+        let says = |state, let_be, newest| says_with(state, let_be, newest, there);
         assert_eq!(after_yes(None, there), AfterYes::Opens);
         assert_eq!(says(opened(Stood::Open), false, false), AfterYes::Adds);
-        assert_eq!(says(opened(Stood::Merged), false, false), AfterYes::Opens);
+        // What was accepted since is in none that is over, however that ended.
+        for stood in [Stood::Merged, Stood::Closed] {
+            assert_eq!(says(opened(stood), false, false), AfterYes::Opens);
+            let nowhere = says_with(opened(stood), false, false, Way::default());
+            assert_eq!(nowhere, AfterYes::Rests);
+            let way = Way {
+                has_other: true,
+                ..there
+            };
+            let another = says_with(opened(stood), false, false, way);
+            assert_eq!(another, AfterYes::GoesOn);
+        }
         for (state, let_be) in [
             (SendingState::Sending, false),
             (opened(Stood::Open), false),
-            (opened(Stood::Merged), false),
             (half(), false),
         ] {
             assert_eq!(says(state, let_be, true), AfterYes::GoesOn);
         }
         assert_eq!(says(opened(Stood::Closed), false, true), AfterYes::Rests);
         assert_eq!(says(half(), true, true), AfterYes::Rests);
-        let (yes, no) = (AfterYes::GoesOn, AfterYes::Rests);
+
+        // Merged with something else in it, so nobody but the owner can say whether the work is in.
+        let settles = AfterYes::Settles {
+            number: 7,
+            base: "main".into(),
+        };
+        assert_eq!(says(merged(false), false, true), settles);
+        // Somebody took it over in one of their own.
+        let another = Way {
+            has_other: true,
+            ..there
+        };
+        for (state, let_be) in [(opened(Stood::Closed), false), (half(), true)] {
+            let after = says_with(state, let_be, true, another);
+            assert_eq!(after, AfterYes::GoesOn);
+        }
+        let not_yet = Way {
+            looked: false,
+            ..there
+        };
+        let said = Way {
+            not_merged: true,
+            ..there
+        };
+        for (as_sent, way, then) in [
+            (false, not_yet, AfterYes::GoesOn),
+            (true, not_yet, AfterYes::GoesOn),
+            (true, there, settles),
+            (false, said, AfterYes::Rests),
+            (true, said, AfterYes::Rests),
+        ] {
+            assert_eq!(says_with(merged(as_sent), false, true, way), then);
+        }
         for (way, then) in [
-            (Way::default(), no),
+            (Way::default(), AfterYes::Rests),
             (
                 Way {
                     said_no: true,
                     ..there
                 },
-                no,
+                AfterYes::Rests,
             ),
             (
                 Way {
                     opens_itself: true,
                     ..there
                 },
-                yes,
+                AfterYes::GoesOn,
             ),
             (
                 Way {
                     has_other: true,
                     ..there
                 },
-                yes,
+                AfterYes::GoesOn,
             ),
         ] {
             assert_eq!(after_yes(None, way), then, "{way:?}");
         }
+    }
+
+    fn unread() -> store::ArtifactView {
+        store::ArtifactView {
+            id: "a".into(),
+            kind: "acme/pull".into(),
+            theirs: "7".into(),
+            title: "Pull request".into(),
+            link: None,
+            acts_as: None,
+            reading: 1,
+            version: String::new(),
+            fields: BTreeMap::new(),
+            more: false,
+            data: String::new(),
+            digest: String::new(),
+            changed_at: 0,
+            read_at: None,
+            asked_at: None,
+            not_before: None,
+            gone: false,
+            why: None,
+            why_since: None,
+            began_again: None,
+            unseen: 0,
+            place: orchard_core::effective::Where::default(),
+            asks: 0,
+            links: vec![],
+            contains: None,
+        }
+    }
+
+    #[test]
+    fn a_linked_pull_request_goes_on_only_if_it_is_open_and_the_owner_knows_it() {
+        use orchard_core::artifact::Value;
+        let one = |state: &str, confirmed, gone| store::ArtifactView {
+            fields: [("state".to_owned(), Value::Text(state.into()))].into(),
+            gone,
+            links: vec![store::LinkView {
+                id: "l".into(),
+                artifact: "a".into(),
+                task: "t".into(),
+                role: String::new(),
+                wants: vec![],
+                phase: None,
+                by: store::LinkedBy::Agent,
+                confirmed,
+                made_by: None,
+                number: 1,
+                at: 0,
+            }],
+            ..unread()
+        };
+        assert!(is_open_for("t", &one("open", true, false)));
+        assert!(!is_open_for("another", &one("open", true, false)));
+        for (state, confirmed, gone) in [
+            ("open", false, false),
+            ("closed", true, false),
+            ("merged", true, false),
+            ("open", true, true),
+        ] {
+            assert!(!is_open_for("t", &one(state, confirmed, gone)), "{state}");
+        }
+        let never = store::ArtifactView {
+            fields: BTreeMap::new(),
+            ..one("open", true, false)
+        };
+        assert!(!is_open_for("t", &never), "nobody read it yet");
     }
 
     #[test]

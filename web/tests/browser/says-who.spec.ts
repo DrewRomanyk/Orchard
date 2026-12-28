@@ -1,5 +1,5 @@
 import type { Orchard } from "./orchard.ts";
-import { audit, expect, standing, step, test } from "./orchard.ts";
+import { audit, dock, doing, expect, standing, step, test } from "./orchard.ts";
 
 // A task that waits for the owner says so, once, and in the same way on its page, on Home and in the lists.
 
@@ -149,4 +149,97 @@ test("the page and Home say the same while checks run, and while nobody is at ac
   await expect(says.last()).toContainText("Working");
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(listed("Working")).toHaveCount(1);
+});
+
+const listed = (page: Parameters<typeof standing>[0], name: string, title: string) => page.getByRole("table", { name }).getByRole("row").filter({ hasText: title });
+/** The button that stands for what is asked now. */
+const filled = (page: Parameters<typeof standing>[0], name: string) => dock(page).locator("button.bg-primary", { hasText: name });
+
+test("a result that came after its pull request was closed or merged needs the owner, on Home and with a filled button", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  opened(task);
+  Object.assign(task.pullRequest!, { stands: "closed", resultId: "an earlier one" });
+  for (const stands of ["closed", "merged"] as const) {
+    task.pullRequest!.stands = stands;
+    orchard.mock.changed([task.id], [task.projectId]);
+    await orchard.open("needs-you");
+    await expect(listed(page, "Needs you", task.title)).toContainText("Its pull request waits for you to open it.");
+    await orchard.open("tasks/t-late");
+    await expect(asked(page)).toContainText("Its pull request waits for you to open it.");
+    await expect(asked(page)).not.toContainText("Nothing needs you now.");
+    await expect(filled(page, "Open another pull request")).toBeVisible();
+  }
+});
+
+test("a closed pull request with the newest work waits, and nothing on the page claims more", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  opened(task);
+  task.pullRequest!.stands = "closed";
+  await orchard.open("tasks/t-late");
+  await expect(asked(page)).toContainText("It is accepted and not merged, and nobody works on it.");
+  await expect(dock(page).getByRole("button", { name: "Open another pull request" })).toBeVisible();
+  await expect(filled(page, "Open another pull request")).toHaveCount(0);
+});
+
+test("a linked pull request goes on only while it is open and the owner knows it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  mock.artifacts.fill();
+  const pull = mock.artifacts.get("art-pull");
+  const link = { ...pull.links[0]!, id: "link-late", taskId: task.id, confirmed: true };
+  pull.links.push(link);
+  // Else its news would ask the owner too.
+  pull.news = [];
+  const state = pull.fields.find(({ name }) => name === "state")!;
+  const now = async () => {
+    mock.changed([task.id], [task.projectId]);
+    await page.goto(`${orchard.url}#/needs-you`);
+    await expect(page.locator("#needs")).toBeVisible();
+  };
+  await orchard.open("needs-you");
+  await expect(listed(page, "Working", task.title)).toHaveCount(1);
+  await orchard.open("tasks/t-late");
+  await expect(asked(page)).toContainText("Nothing needs you now.");
+  await expect(asked(page)).not.toContainText("whenever you like");
+  await expect(dock(page).getByRole("button", { name: "Open pull request" })).toBeVisible();
+  await expect(filled(page, "Open pull request")).toHaveCount(0);
+  link.confirmed = false;
+  await now();
+  await expect(listed(page, "Needs you", task.title).filter({ hasText: "Its pull request waits for you to open it." })).toHaveCount(1);
+  Object.assign(link, { confirmed: true });
+  state.value = "closed";
+  await now();
+  await expect(listed(page, "Needs you", task.title).filter({ hasText: "Its pull request waits for you to open it." })).toHaveCount(1);
+  await orchard.open("tasks/t-late");
+  await expect(filled(page, "Open pull request")).toBeVisible();
+});
+
+test("work that GitHub calls merged and Orchard does not find asks the owner whether it is in, once", async ({ page, orchard }) => {
+  const task = accepted(orchard);
+  opened(task);
+  Object.assign(task.pullRequest!, { stands: "merged" });
+  orchard.mock.looked = false;
+  await orchard.open("needs-you");
+  await expect(listed(page, "Working", task.title)).toHaveCount(1);
+  orchard.mock.looked = true;
+  orchard.mock.changed([task.id], [task.projectId]);
+  const says = "#7 was merged at GitHub, but Orchard does not find this work in main. Say whether it is in.";
+  await orchard.open("needs-you");
+  await expect(listed(page, "Needs you", task.title)).toContainText(says);
+  await expect(listed(page, "Working", task.title)).toHaveCount(0);
+  await listed(page, "Needs you", task.title).getByRole("link").click();
+  await expect(standing(page)).toContainText("Merged or not");
+  await expect(step(page, "Pull request")).toHaveText(/, needs you$/);
+  await expect(page.getByText(says)).toHaveCount(1);
+  await expect(page.getByText("has not found this work")).toHaveCount(0);
+  await audit(page);
+  await filled(page, "Say whether it is merged…").click();
+  await expect(doing(page).getByRole("region", { name: "Is it merged?" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const { mock } = orchard;
+  task.plan.words = [{ number: 1, by: "owner", point: "merged", reached: false, resultId: task.pullRequest!.resultId, at: "2026-12-23T11:00:00Z", readAt: "2026-12-23T11:00:00Z", fresh: true, proof: "" }];
+  mock.changed([task.id], [task.projectId]);
+  await expect(asked(page)).toContainText("It is accepted and not merged, and nobody works on it.");
+  await expect(filled(page, "Say whether it is merged…")).toHaveCount(0);
 });

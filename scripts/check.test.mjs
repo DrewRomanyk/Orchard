@@ -212,22 +212,75 @@ test("on a computer that is too small to be divided every step of a quick check 
   }
 });
 
+// The name of a step can list every program that a change touches, and a file system takes 255 characters.
+test("a quick check of a change in many programs ends, although the names of its steps are long", () => {
+  const first = head(), files = git("ls-files", "journeys/*.rs").trim().split("\n");
+  for (const file of files) appendFileSync(join(root, file), "\n");
+  try {
+    const { status, said, began } = run([], "--quick", first);
+    assert.equal(status, 0, said);
+    assert.match(began.join("\n"), /^cargo clippy .*one-tap/m);
+  } finally {
+    git("checkout", "--quiet", ".");
+  }
+});
+
 const LANE = { ORCHARD_PAGES_ON: "0-5", ORCHARD_OTHERS_ON: "6-13" };
-const isOfPages = line => /test:(browser|panel)|web\/scripts\/check/.test(line);
+const isOfPages = line => /test:(browser|panel)|web\/scripts\/check/.test(line), isOfHost = line => / test:host /.test(line);
 test("in the lane the page tests run beside the Rust tests, on processors of their own and one after the other", () => {
   // The Rust tests end only once the last of the page tests began.
   const began = runWith(LANE, [["rust-tests.mjs --at-once", "test:panel"]]).began.filter(line => !line.startsWith("ended: "));
-  for (const line of began) assert(line.startsWith(`taskset -c ${isOfPages(line) ? "0-5" : "6-13"} `), line);
+  for (const line of began.filter(line => !isOfHost(line))) assert(line.startsWith(`taskset -c ${isOfPages(line) ? "0-5" : "6-13"} `), line);
   assert.match(began.find(line => line.includes("rust-tests.mjs --at-once")), / --at-once 8 /);
   assert.deepEqual(began.filter(isOfPages).map(line => / (web\/scripts|test:\w+)/.exec(line)[1]), ["web/scripts", "test:browser", "test:panel"]);
-  // The last one of its side.
-  const others = began.filter(line => !isOfPages(line));
-  assert.match(others.at(-1), / test:host .* \[built\]$/);
   for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, / --reporter list,json --workers 4 --output \S+ \[built\]$/);
   // While one of them reads the page, no other one may build it.
   assert.match(began[0], / env -u ORCHARD_PAGE_IS_BUILT pnpm --dir web built /);
   const { notRun } = runWith(LANE, [["web built", 1]]);
   for (const name of ["journeys/one-tap.rs", "Browser: test:host", "Web"]) assert(notRun.includes(name), name);
+});
+
+test("in the lane the side that is free first takes the page tests against a real Host, with its processors", () => {
+  // Each time the last step of the other side ends only once they began.
+  for (const [last, processors, isOwn] of [["rust-tests.mjs --at-once", "0-5", isOfPages], ["test:panel", "6-13", line => !isOfPages(line)]]) {
+    // Cargo's build and all else of its side end before the pages do, and the pages' last step outlives the scripts' tests, as in a real check.
+    const { began } = runWith(LANE, [[last, " test:host"], ["test:browser", "rust-tests.mjs --at-once"], ["test:panel", "scripts/join.test.mjs"]]);
+    const at = began.findIndex(isOfHost), before = began.slice(0, at);
+    assert.match(began[at], new RegExp(`^taskset -c ${processors} pnpm .* --workers 4 --output \\S+ \\[built\\]$`));
+    // Its side has nothing left, and what it needs is there.
+    assert(!began.slice(at + 1).some(line => !line.startsWith("ended: ") && isOwn(line)), began.join("\n"));
+    for (const line of before.filter(line => !line.startsWith("ended: ") && isOwn(line))) assert(before.includes("ended: " + line.replace(/ \[built\]$/, "")), line);
+    for (const needs of [/^ended: .* --no-run/, /^ended: .* web built/]) assert(before.some(line => needs.test(line)), String(needs));
+  }
+});
+test("in the lane they also run after a side that failed, and are named if what they need did not come", () => {
+  for (const [wrong, processors] of [["test:browser", "0-5"], ["rust-tests.mjs --at-once", "6-13"]]) {
+    // The other side ends only once they began.
+    const { began, passed } = runWith(LANE, [[wrong, 1], [processors === "0-5" ? "rust-tests.mjs --at-once" : "test:panel", " test:host"]]);
+    assert(began.find(isOfHost).startsWith(`taskset -c ${processors} `), began.join("\n"));
+    assert(passed[head()].includes("Browser: test:host"), wrong);
+  }
+  const { began, notRun } = runWith(LANE, [["web built", 1]]);
+  assert.deepEqual([began.some(isOfHost), notRun.includes("Browser: test:host")], [false, true]);
+  // One test that does not compile hides nothing here, because they build their Host themselves.
+  const broken = runWith(LANE, [["--all-features --no-run", 1]]);
+  assert(broken.began.findIndex(isOfHost) > broken.began.findIndex(line => /^ended: .* --no-run/.test(line)));
+  assert(broken.notRun.includes("journeys/one-tap.rs") && broken.passed[head()].includes("Browser: test:host"));
+});
+test("in the lane a quick check of the page and of Rust comes to its end, also with what runs last", () => {
+  const first = head();
+  appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
+  // So both sides have something that runs last.
+  for (const folder of ["host", "browser"]) appendFileSync(join(root, `web/tests/${folder}/ask.spec.ts`), "\ntest(\"one more\", () => {});\n");
+  try {
+    const { status, said, began } = runWith(LANE, [], "--quick", first);
+    assert.equal(status, 0, said);
+    const at = part => began.findIndex(line => part.every(one => line.includes(one)));
+    const [once, often, rust] = [at([" test:host "]), at([" test:host ", "--repeat-each"]), at(["--times 5"])];
+    assert(once >= 0 && rust > once && often > once, began.join("\n"));
+  } finally {
+    git("checkout", "--quiet", ".");
+  }
 });
 
 test("each step with page tests has a folder of its own, or the next one takes away what the last one says about its failures", () => {
@@ -358,6 +411,15 @@ test("in the lane the tries have the processors of their side, and as many copie
   const { began } = failsOnce({ rust: [[HELD, "it_breaks"]], more: LANE, tries: [0, 6], rustTries: [0, 8] });
   assert.match(began.find(line => line.includes("--grep")), /^taskset -c 0-5 pnpm .* --repeat-each 6 --workers 6 /);
   assert.match(began.find(line => line.includes("--limit")), /^taskset -c 6-13 \S+ scripts\/rust-tests\.mjs --at-once 8 --times 8 --limit \d+ --write \S+ --only journeys\/answer-once\.rs it_breaks -- --workspace --all-features/);
+});
+
+test("in the lane a page test against a real Host is tried again on the side that it ran on", () => {
+  const test = ["web/tests/host/proof.spec.ts", "a proof"];
+  for (const [last, processors, times] of [["rust-tests.mjs --at-once", "0-5", 6], ["test:panel", "6-13", 8]]) {
+    const { status, began } = failsOnce({ page: [], test, more: LANE, tries: [0, times], ends: [[last, " test:host"], ["test:host --reporter", 1, pageReport([[...test, "unexpected"]])]] });
+    assert.equal(status, 1);
+    assert.match(began.find(line => line.includes("--grep")), new RegExp(`^taskset -c ${processors} pnpm .* --repeat-each ${times} --workers ${times} `));
+  }
 });
 
 test("what failed once at an earlier commit is still told when that part does not run again", () => {

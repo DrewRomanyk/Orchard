@@ -189,6 +189,8 @@ Before, every run started fresh. The price of going on is that an agent keeps it
 
 **Accepted on 2026-12-21, and on 2026-12-22 without a fixed number of questions.** It needs all of this: Drew turned it on for that project, the account is no Claude subscription, a budget or No limit is set, the question comes from a worker that Drew started, and the Lead's last run ended normally and is confirmed stopped. After a usage limit, a failure or a stop, Drew acts first.
 
+**Where the owner writes to the Lead, the tap on a model is enough since 2026-12-27,** if it is on the same account. The same one pays, and nothing new is permitted. Where an account is paid by use, another model can cost more for each run, and that it costs money stands beside the button. The choice whether a question may start the Lead stays as it was. The page asks first for another account, for one that is not ready, and for no Lead. It asks too if the chosen effort cannot go along to the other model, because its tool then chooses how much. It also asks if questions may start the Lead but its model or effort is not in the list of its tool any more. Nothing starts by itself with that, so a listed one lets questions start it again. A Lead that stopped at a usage limit or with a failure stays stopped, whichever model the owner takes on that account.
+
 ### The owner writes to the project Lead
 
 That tap is an owner's request, so it may start the Lead on the account chosen for it, also on a Claude subscription. The tap carries that account. A new task is such a message too, and the Lead answers it with a list of new tasks.

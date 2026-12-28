@@ -653,17 +653,23 @@ fn a_right_that_ended_or_is_about_something_else_goes_on_with_nothing() {
     assert!(why.contains("Its author would be Lee"), "{why}");
 }
 
+/// What the inbox says of a task that is not over.
+fn lines(inbox: &Value, task: &str) -> Vec<String> {
+    let items = inbox["items"].as_array().unwrap().iter();
+    let its = items.filter(|one| one["taskId"] == task && one["section"] != "settled");
+    its.map(|one| format!("{} {}", text(&one["section"]), text(&one["kind"])))
+        .collect()
+}
+
+fn says(orchard: &Orchard, task: &str) -> Vec<String> {
+    lines(&orchard.get("/api/inbox"), task)
+}
+
 /// The page and Home say what the inbox says, so it has one line for as long as nobody else is at it.
 #[test]
 fn accepted_work_needs_the_owner_until_they_open_it_or_say_no() {
     let (desk, orchard, project) = begun(None);
-    let says = |task: &str| {
-        let inbox = orchard.get("/api/inbox");
-        let items = inbox["items"].as_array().unwrap().iter();
-        let its = items.filter(|one| one["taskId"] == task && one["section"] != "settled");
-        its.map(|one| format!("{} {}", text(&one["section"]), text(&one["kind"])))
-            .collect::<Vec<_>>()
-    };
+    let says = |task: &str| says(&orchard, task);
     let asked = orchard.add_task(&project, "Alarms");
     accept_all(&orchard, &asked);
     assert_eq!(says(&asked), ["needs_you wish"], "one line for one tap");
@@ -679,6 +685,158 @@ fn accepted_work_needs_the_owner_until_they_open_it_or_say_no() {
     orchard.tap(&path, &with_id(&send_all(&orchard.get(&path))));
     desk.is_there_once(&orchard, &task);
     assert_eq!(says(&task), [""; 0], "the rest happens at GitHub");
+}
+
+/// Changes the pull request at GitHub.
+fn at_github(desk: &Desk, change: impl Fn(&mut Value)) {
+    let mut all: Value = serde_json::from_str(&desk.read("all")).unwrap();
+    change(&mut all[0]);
+    fs::write(desk.github.join("all"), all.to_string()).unwrap();
+}
+
+/// Orchard asks GitHub, and reads the branch, at each tap that starts something which waits for a merge.
+fn asks_github(orchard: &Orchard, waits: &str) {
+    let (path, body) = start(&orchard.task(waits), "Implement");
+    orchard.try_tap(&path, &body).unwrap();
+}
+
+fn until_seen(orchard: &Orchard, (waits, task): (&str, &str), stands: &str) {
+    until("Orchard sees it", || {
+        asks_github(orchard, waits);
+        orchard.task(task)["pullRequest"]["stands"] == stands
+    });
+}
+
+#[test]
+fn work_that_is_in_no_pull_request_or_nobody_can_find_needs_the_owner() {
+    let (desk, orchard, project) = begun(None);
+    works(&desk, "", None);
+    let task = orchard.add_task(&project, "Louder");
+    let after = orchard.add_task(&project, "Alarms");
+    let plan = json!({ "version": orchard.task(&after)["plan"]["version"], "waits": [
+        { "on": task, "step": "phase", "phase": "Implement", "until": "merged" }] });
+    orchard.tap(&format!("/api/tasks/{after}/waits"), &plan);
+    accept_all(&orchard, &task);
+    let path = pull_request(&task);
+    orchard.tap(&path, &with_id(&send_all(&orchard.get(&path))));
+    desk.is_there_once(&orchard, &task);
+
+    at_github(&desk, |one| one["state"] = "closed".into());
+    until_seen(&orchard, (&after, &task), "closed");
+    assert_eq!(says(&orchard, &task), ["waiting waiting"]);
+    better(&orchard, &task, "Quieter.");
+    assert_eq!(
+        says(&orchard, &task),
+        ["needs_you to_open"],
+        "it is in none"
+    );
+
+    fs::write(desk.github.join("number"), "8").unwrap();
+    orchard.tap(&path, &with_id(&send_all(&orchard.get(&path))));
+    until("another one is open", || {
+        orchard.task(&task)["pullRequest"]["stands"] == "open"
+    });
+    // Somebody pushes something else there and merges that.
+    at_github(&desk, |one| {
+        one["state"] = "closed".into();
+        one["merged_at"] = "2026-01-01T00:00:00Z".into();
+        one["merge_commit_sha"] = "2".repeat(40).into();
+        one["head"]["sha"] = "1".repeat(40).into();
+    });
+    // While nobody can read the branch, the work may well be in it.
+    let away = desk.there.with_extension("away");
+    fs::rename(&desk.there, &away).unwrap();
+    until_seen(&orchard, (&after, &task), "merged");
+    assert_eq!(says(&orchard, &task), [""; 0]);
+    fs::rename(&away, &desk.there).unwrap();
+    until("Orchard looked for it", || {
+        asks_github(&orchard, &after);
+        says(&orchard, &task) == ["needs_you to_settle"]
+    });
+    let inbox = orchard.get("/api/inbox");
+    let mut items = inbox["items"].as_array().unwrap().iter();
+    let item = items.find(|one| one["kind"] == "to_settle").unwrap();
+    let detail = text(&item["detail"]);
+    assert!(
+        detail.contains("does not find this work in main"),
+        "{detail}"
+    );
+
+    // Either word of the owner settles it.
+    let say = |reached: bool| {
+        let now = orchard.task(&task);
+        let words = now["plan"]["words"].as_array().unwrap().iter();
+        let newest = words.filter_map(|word| word["number"].as_i64()).max();
+        let word = json!({ "resultId": now["pullRequest"]["resultId"], "point": "merged",
+            "newest": newest.unwrap_or(0), "reached": reached });
+        orchard.tap(&format!("/api/tasks/{task}/points"), &word);
+    };
+    say(false);
+    assert_eq!(says(&orchard, &task), ["waiting waiting"]);
+    say(true);
+    assert_eq!(says(&orchard, &task), [""; 0]);
+}
+
+/// Any agent can link something, and what was open once can be closed.
+#[test]
+fn a_linked_pull_request_silences_the_request_only_while_it_is_open() {
+    let desk = Desk::new();
+    let kind = desk.place.data().join("kinds/pull/kind.json");
+    let mut says_kind: Value = serde_json::from_str(&fs::read_to_string(&kind).unwrap()).unwrap();
+    says_kind["icon"] = "pull_request".into();
+    fs::write(&kind, says_kind.to_string()).unwrap();
+    works(&desk, "", None);
+    let orchard = Orchard::start(&desk.place);
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    let task = orchard.add_task(&project, "Louder");
+    accept_all(&orchard, &task);
+    assert_eq!(says(&orchard, &task), ["needs_you to_open"]);
+
+    let repo = json!({ "full_name": "tide/timer" });
+    let theirs = json!([{ "number": 7, "title": "By hand", "body": "", "draft": false,
+        "state": "open", "merged_at": null, "user": { "login": "kim" },
+        "head": { "sha": "1".repeat(40), "repo": repo }, "base": { "ref": "main", "repo": repo } }]);
+    fs::write(desk.github.join("all"), theirs.to_string()).unwrap();
+    let new = json!({ "kindId": KIND, "theirs": "node-7", "taskId": task, "wants": [],
+        "role": "Opened by hand", "place": "github.com/tide/timer" });
+    let linked = orchard.tap("/api/artifacts", &new);
+    assert_eq!(says(&orchard, &task), [""; 0], "it goes on there");
+    at_github(&desk, |one| one["state"] = "closed".into());
+    let look = format!("/api/artifacts/{}/look", text(&linked["id"]));
+    until("it is read again", || {
+        orchard.tap(&look, &json!({}));
+        says(&orchard, &task) == ["needs_you to_open"]
+    });
+}
+
+/// The inbox is read while the tap that accepts and sends is between its two steps.
+#[test]
+fn nobody_is_asked_to_open_what_they_are_just_sending() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "accept recorded|way read");
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    let (task, path, body) = last_of(&orchard, &project);
+    let held = desk.place.path("hold.here");
+    let there = || fs::read_dir(&held).map_or(vec![], |all| all.flatten().collect::<Vec<_>>());
+    hold.on();
+    std::thread::scope(|scope| {
+        let tap = scope.spawn(|| orchard.tap(&path, &body));
+        hold.until_there();
+        let first = there()[0].path();
+        hold.on();
+        let inbox = scope.spawn(|| orchard.get("/api/inbox"));
+        until("the inbox is read", || there().len() == 2);
+        fs::remove_file(first).unwrap();
+        tap.join().unwrap();
+        hold.go_on();
+        let asks = lines(&inbox.join().unwrap(), &task);
+        assert!(!asks.contains(&"needs_you to_open".into()), "{asks:?}");
+    });
+    desk.is_there_once(&orchard, &task);
 }
 
 #[test]
