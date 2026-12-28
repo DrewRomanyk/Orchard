@@ -190,35 +190,56 @@ fn tells_a_bot_to_merge(text: &str) -> bool {
         "squash",
         "submit",
     ];
-    let text = without_links(&text.to_lowercase());
-    let words = || text.split(|c: char| !c.is_alphanumeric());
-    // What stands around it does not matter, such as a bracket, but the way to a file is no command.
-    let mut before = ' ';
-    let to_a_bot = text.char_indices().any(|(at, c)| {
-        let begins = !before.is_alphanumeric() && !['/', '.'].contains(&before);
-        before = c;
-        let rest = &text[at + c.len_utf8()..];
-        begins
-            && ['/', '@', '+'].contains(&c)
-            && rest.starts_with(|c: char| !c.is_whitespace() && c != '/')
-    });
-    let to_a_bot = to_a_bot || words().any(|word| word == "bors");
+    let whole = text.to_lowercase();
+    let text = without_links(&whole);
+    // What stands around it does not matter, such as a bracket. But the way to a file is no command, and
+    // neither is the end of an address.
+    let begins = |text: &str, signs: &[char], not_after: &[char]| {
+        let mut before = ' ';
+        text.char_indices().any(|(at, c)| {
+            let begins = !before.is_alphanumeric() && !not_after.contains(&before);
+            before = c;
+            let mut rest = text[at + c.len_utf8()..].chars();
+            let named = rest.next().is_some_and(|c| !c.is_whitespace() && c != '/');
+            begins && signs.contains(&c) && named
+        })
+    };
+    let has = |text: &str, word: &dyn Fn(&str) -> bool| {
+        text.split(|c: char| !c.is_alphanumeric()).any(word)
+    };
+    // A bot can be named right behind a link, so this also looks at all of the text.
+    let to_a_bot = begins(&text, &['@', '+'], &[])
+        || begins(&whole, &['@', '+'], &['/'])
+        || has(&whole, &|word| word == "bors")
+        || begins(&text, &['/'], &['/', '.']);
     let mut short = text.split(|c: char| !c.is_alphanumeric() && !['+', '='].contains(&c));
     // Talk about "R+D" is no command, unless a bot is named as well.
     short.any(|word| word == "r+" || word.starts_with("r=") || to_a_bot && word.starts_with("r+"))
-        || to_a_bot && (merge(&text) || words().any(|word| LANDS.contains(&word)))
+        || to_a_bot && (merge(&text) || has(&text, &|word| LANDS.contains(&word)))
 }
 
-/// A bot reads no command in the way of a link, and many of them have "merge" in it.
+/// A bot reads no command in the way of a link, and many of them have "merge" in it. Only what is one for
+/// sure goes: it begins with its scheme as a word, and ends before the first sign that is rare in one.
 fn without_links(text: &str) -> String {
     let mut left = String::new();
     let mut rest = text;
     while let Some(at) = rest.find("://") {
-        left.push_str(rest[..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric()));
-        left.push(' ');
-        let ends = |c: char| c.is_whitespace() || "()[]<>\"'`".contains(c);
-        rest = &rest[at + 3..];
-        rest = &rest[rest.find(ends).unwrap_or(rest.len())..];
+        let (before, after) = (&rest[..at], &rest[at + 3..]);
+        let scheme = ["https", "http"];
+        let begin = scheme.iter().find_map(|scheme| before.strip_suffix(scheme));
+        let begin = begin.filter(|begin| {
+            let sign = |c: char| c.is_alphanumeric() || ['@', '/', '+'].contains(&c);
+            !begin.ends_with(sign) && after.starts_with(|c: char| c.is_ascii_alphanumeric())
+        });
+        if let Some(begin) = begin {
+            left.push_str(begin);
+            left.push(' ');
+            let part = |c: char| c.is_ascii_alphanumeric() || "-._~/?#%&=+:$!*@".contains(c);
+            rest = after.trim_start_matches(part);
+        } else {
+            left.push_str(&rest[..at + 3]);
+            rest = after;
+        }
     }
     left + rest
 }
@@ -394,6 +415,13 @@ mod tests {
             "/merge https://acme.example/shop/pull/12",
             "[See this](https://acme.example/shop) /merge",
             "https://acme.example/shop\n/land",
+            "Thanks.@acme-bot merge",
+            "@acme-bot:// merge",
+            "@https://acme.example/ merge",
+            "https://acme.example/shop,@acme-bot merge",
+            "https://acme.example/shop,/merge",
+            "x://@acme-bot/ merge",
+            "bors://acme.example merge",
         ] {
             for all in [is(told, ""), is("", told)] {
                 assert_eq!(all, [Action::Merge, Action::Answer]);
@@ -410,6 +438,7 @@ mod tests {
             "@kim Can you look at the queues again?",
             "Done.\nThe relationship is in https://acme.example/docs.",
             "I will land this later, see https://acme.example/docs.",
+            "I will land this later, see https://acme.example/@kim/docs.",
             "See https://acme.example/kim/shop/-/merge_requests/12.",
             "See [this](https://acme.example/shop/-/issues/12), I will land it later.",
             "See https://acme.example/list?r=12 for the numbers.",
