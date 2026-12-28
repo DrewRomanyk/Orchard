@@ -15,23 +15,26 @@ const DOES: Record<Way, string> = {
   interrupt: "It stops what it does now and goes on with these words, in the same conversation.",
 };
 
-/** Where the choice for the words at `key` is kept. */
-export const wayKey = (key: string) => `${key} way`;
+/** A way that is not the usual one, and the run that it was chosen for. */
+interface Chosen { way: Exclude<Way, "queue">; of: string }
+
+/** The choice for the words at `key`. Without one they are queued. */
+export const useChosen = (key: string) => useDraft<Chosen>(`${key} way`);
 
 /**
  * The choice, and why nothing can go out that way. Whatever cannot be done stays chosen for as long as the words at `key`,
  * so Orchard never does another one in its place, also not after the agent ended. It is about the `run` that was at work
- * then, and nobody chose it for the next one.
+ * then, and nobody chose it for the next one, or for one in another project.
  */
-export function useWays(key: string, account: Account | undefined, atWork: boolean, run: number | undefined, words = true) {
-  const [way = "queue", set] = useDraft<Way>(wayKey(key));
-  const [of, mean] = useDraft<number>(`${wayKey(key)} of`);
-  const choose = (way: Way) => { set(way === "queue" ? undefined : way); mean(run); };
-  const over = way !== "queue" && (!atWork || of !== run);
+export function useWays(key: string, account: Account | undefined, atWork: boolean, run: string, words = true) {
+  const [chosen, set] = useChosen(key);
+  const way = chosen?.way ?? "queue";
+  const choose = (way: Way) => set(way === "queue" ? undefined : { way, of: run });
+  const over = chosen !== undefined && (!atWork || chosen.of !== run);
   useEffect(() => { if (over && !words) set(undefined); }, [over, words, set]);
   if (over && words && atWork) {
     return { off: "Say first what happens with your words.", interrupts: false, clear: () => set(undefined), ways: (
-      <p role="status" className="px-2 text-sm">You chose {NAMES[way]}, and since then another run began here. <button type="button" className="link" onClick={() => choose(way)}>{NAMES[way]} this one</button> or <button type="button" className="link" onClick={() => choose("queue")}>let it wait</button></p>
+      <p role="status" className="px-2 text-sm">You chose {NAMES[way]} for another run. <button type="button" className="link" onClick={() => choose(way)}>{NAMES[way]} this one</button> or <button type="button" className="link" onClick={() => choose("queue")}>let it wait</button></p>
     ) };
   }
   if (over && words) {
@@ -46,10 +49,10 @@ export function useWays(key: string, account: Account | undefined, atWork: boole
 
 /** Where these words can only wait, such as in a window beside the conversation. Whoever chose another way for them there says first that they may. */
 export function useOnlyWaits(key: string) {
-  const [way = "queue", set] = useDraft<Way>(wayKey(key));
-  if (way === "queue") return {};
+  const [chosen, set] = useChosen(key);
+  if (!chosen) return {};
   return { off: "Say first that these words may wait.", ways: (
-    <p role="status" className="text-sm">You chose {NAMES[way]} for these words. Here they can only wait for the worker. <button type="button" className="link" onClick={() => set(undefined)}>Let them wait</button></p>
+    <p role="status" className="text-sm">You chose {NAMES[chosen.way]} for these words. Here they can only wait for the worker. <button type="button" className="link" onClick={() => set(undefined)}>Let them wait</button></p>
   ) };
 }
 

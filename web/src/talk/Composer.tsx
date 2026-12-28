@@ -154,7 +154,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const unsure = useUnsure(to.talk);
   const sending = useSending(to.talk);
   const tap = useRef<HTMLButtonElement>(null);
-  const { off, ways, interrupts, clear } = useWays(written.key, send.payer.account, to.atWork, to.run?.generation, written.text.trim() !== "");
+  const { off, ways, interrupts, clear } = useWays(written.key, send.payer.account, to.atWork, `${to.stop.path} ${to.run?.generation}`, written.text.trim() !== "");
   const sent = useEffectEvent((about: IsAbout["of"] | undefined) => { clear(); done?.(about); });
   // The answer to a tap can be lost. What it wrote is then in the conversation, and nothing is left to send.
   const arrived = told !== undefined && !change.busy && talk?.some(({ n, from, text }) => from === "owner" && n > told.newest && text === told.text);

@@ -1870,8 +1870,8 @@ impl Orchard {
                 waits.is_ok_and(|one| one.is_some_and(|one| !one.is_over && one.edits > 0));
             let says = if may_go_on {
                 format!(
-                    "It had not saved its edits in {what} yet. They are kept apart. If it goes on with your \
-                     words it gets them, and no other worker does."
+                    "It had not saved its edits in {what} yet. They are kept apart. Only the agent that \
+                     this interrupt starts gets them."
                 )
             } else {
                 format!(

@@ -693,7 +693,7 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
   orchard.mock.nextIn(IDS[who]);
   await page.goto(`${orchard.url}#/${PLACES[who].at}`);
   await expect(box).toHaveValue("Look at the flag first");
-  await expect(page.getByText("You chose Interrupt, and since then another run began here.")).toBeVisible();
+  await expect(page.getByText("You chose Interrupt for another run.")).toBeVisible();
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await box.press("Enter");
   await audit(page);
@@ -712,6 +712,21 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
     expect(taps(orchard)).toHaveLength(1);
   }).toPass();
   expect(taps(orchard)[0]!.body).toMatchObject({ text: "Look at the flag first", interrupt: true });
+});
+
+for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: a choice leaves nothing unsaved behind`, async ({ page, orchard }) => {
+  const box = await interrupts(page, orchard, who);
+  // The page holds back whoever closes it while something is unsaved, and only then.
+  const mayClose = () => page.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  await expect.poll(mayClose).toBe(false);
+  await page.getByRole("radio", { name: "Queue" }).check();
+  await box.fill("");
+  await expect.poll(mayClose).toBe(true);
+  await box.fill("Look at the flag first");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await send(page).click();
+  await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
+  await expect.poll(mayClose).toBe(true);
 });
 
 for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: a second try that only learns of the end of the session leaves no interrupt behind`, async ({ page, orchard }) => {

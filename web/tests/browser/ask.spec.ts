@@ -74,6 +74,21 @@ test("what is written stays for whichever project one picks", async ({ page, orc
   expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([expect.objectContaining({ text: "Ring only by day", working: true })]);
 });
 
+test("Interrupt is chosen for the Lead of one project, and never for that of another one", async ({ page, orchard }) => {
+  const [one, other] = ["prj-orchard", "prj-pack"].map((id) => orchard.mock.project(id).lead!);
+  Object.assign(other!, { accountId: one!.accountId, status: "working", run: { ...one!.run! } });
+  await orchard.open("projects/prj-orchard/new");
+  await wish(page).fill("Ring only by day");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await pickProject(page, "Engineering pack");
+  await expect(page.getByText("You chose Interrupt for another run.")).toBeVisible();
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "let it wait" }).click();
+  await send(page).click();
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  expect(sentTo(orchard, PACK)).toEqual([expect.not.objectContaining({ interrupt: true })]);
+});
+
 test("whoever writes the task themselves takes their words along, and loses none that are in the form", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");

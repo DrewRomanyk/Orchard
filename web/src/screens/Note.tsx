@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Note as NoteBody, Phase, Task } from "../api/types.ts";
 import { Textarea } from "../components/textarea.tsx";
 import { Act, Field, OldWords } from "../ui/parts.tsx";
-import { useOnlyWaits, wayKey } from "../talk/Ways.tsx";
+import { useChosen, useOnlyWaits } from "../talk/Ways.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useSending, useSent, useUnsure, useWords, VoiceContext } from "../ui/use.ts";
 import { GOES_ON_SOON } from "../ui/words.ts";
@@ -36,7 +36,7 @@ export function useNote(phase: Phase, task: Task) {
   const unsure = useUnsure(at);
   const sending = useSending(at);
   const sent = useSent<NoteBody>(at);
-  const [way, choose] = useDraft<string>(wayKey(key));
+  const [chosen, choose] = useChosen(key);
   // Only the page that sent it can repeat the very same tap. For any other one these are new words, and nobody chose to interrupt with them.
   const [isOld] = useState(told !== undefined && !unsure && !sending);
   // The answer to a tap can be lost. Then its words are here already, and a second tap would end another run with them.
@@ -50,7 +50,7 @@ export function useNote(phase: Phase, task: Task) {
   const anew = useEffectEvent(() => { if (told?.interrupts) choose(undefined); over(); });
   useEffect(() => { if (isOld && !arrived) anew(); }, [isOld, arrived]);
   /** The same words go out again as the very same tap, whoever is at work by now. Another way for them is another tap. */
-  const again = unsure && sent?.text === text && Boolean(sent.interrupt) === (way === "interrupt") ? sent : undefined;
+  const again = unsure && sent?.text === text && Boolean(sent.interrupt) === (chosen?.way === "interrupt") ? sent : undefined;
   const send = (was: NonNullable<typeof shown.facts>, { focus, interrupts = false }: { focus?: string[]; interrupts?: boolean } = {}) => {
     const body = again ?? {
       text, publication: was.design.number, ...was.receiver, ...(was.outdates ? { outdates: was.outdates.id } : {}), ...(interrupts && { interrupt: true }),
