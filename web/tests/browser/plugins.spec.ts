@@ -1,6 +1,7 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
 import { about, audit, dock, expect, more, needsYou, standing, test, type Orchard, takes, asksFor, chosen, effortOf, picker, beside } from "./orchard.ts";
+import { CANNOT } from "../../mock/fates.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
 
@@ -11,7 +12,7 @@ function confirmed(orchard: Orchard) {
   const theirs = offered();
   Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", yesAt: "2026-12-23T09:00:00Z", accounts: [{ ...theirs, account: "plugin-t3-code", confirmedAt: "2026-12-23T09:30:00Z" }] });
   const account: Account = {
-    id: "plugin-t3-code", name: theirs.name, kind: "codex", available: true, budget: "not_set", starts: "ask", pays: theirs.pays, reach: FULL, plugin: plugin.id, signedIn: "confirmed-0", confirmedAt: "2026-12-23T09:30:00Z",
+    id: "plugin-t3-code", name: theirs.name, kind: "codex", cannot: CANNOT, available: true, budget: "not_set", starts: "ask", pays: theirs.pays, reach: FULL, plugin: plugin.id, signedIn: "confirmed-0", confirmedAt: "2026-12-23T09:30:00Z",
     risk: { number: 0, says: "T3 Code can't prove that every program has ended." },
   };
   mock.world.accounts.push(account);

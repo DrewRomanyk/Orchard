@@ -4,7 +4,7 @@ import type { AgentEdit, AgentStep, LeadMark, LogLine, Run } from "../api/types.
 // runner did that. Only a plugin's lines have no step, so what they are is read from their kind here.
 
 /** The part of a message that a row needs. */
-export interface Spoken { n: number; from: string; by: string; at: string; text: string; state?: string }
+export interface Spoken { n: number; id?: string; from: string; by: string; at: string; text: string; state?: string }
 
 /** One thing in a run: words, a step, or a line of Orchard's own. */
 export type Did = { key: string; run: number; at: string; until: string } & (
@@ -194,7 +194,7 @@ export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefin
       out.push({ kind: "mark", key: `mark ${message.n}`, mark: message });
     } else if (message.from === "owner") {
       close();
-      out.push({ kind: "owner", key: `m${message.n}`, message });
+      out.push({ kind: "owner", key: `m${message.id ?? message.n}`, message });
     } else (part ??= { run: undefined, events: [] }).events.push({ kind: "answer", message });
   };
   for (const did of all) {

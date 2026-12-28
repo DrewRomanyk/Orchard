@@ -16,7 +16,7 @@ import { Changes, CHANGES } from "./Changes.tsx";
 import { DesignView } from "./DesignView.tsx";
 import { Dropped } from "./Drop.tsx";
 import { useAccounts } from "./Limit.tsx";
-import { leadTo, Part } from "./Part.tsx";
+import { arriveAt, leadTo, Part } from "./Part.tsx";
 import { PausedTask } from "./Pause.tsx";
 import { Rollout, ROLLOUT } from "./Rollout.tsx";
 import { panelOf } from "./Shown.tsx";
@@ -159,8 +159,8 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     const begins = first.current;
     first.current = false;
     if (cameBack() || moved) return;
-    if (leads === "changes" && named) leadTo(`r-${named.id}`, CHANGES);
-    else if (leads) leadTo(leads);
+    if (leads === "changes" && named) arriveAt(`r-${named.id}`, CHANGES);
+    else if (leads) arriveAt(leads);
     else if (!begins && !params.has("question")) focusOn("title");
   }, [place]);
 

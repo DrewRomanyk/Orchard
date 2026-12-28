@@ -333,6 +333,12 @@ CREATE TABLE IF NOT EXISTS deliveries (
     generation INTEGER,
     -- Words of others that a worker took without a tap.
     automatic INTEGER NOT NULL DEFAULT 0 CHECK (automatic IN (0, 1)),
+    -- When a worker got it last, also if that one is over. Empty if a worker got it before Orchard
+    -- wrote that down.
+    given TEXT,
+    -- The delivery whose place this one took, because the owner gave a note other words. Always the
+    -- first of them.
+    first INTEGER,
     UNIQUE (space, phase, seq),
     CHECK ((generation IS NOT NULL) = (state IN ('leased', 'done'))),
     FOREIGN KEY (space, seq) REFERENCES events (space, seq),
@@ -1782,7 +1788,9 @@ CREATE TABLE IF NOT EXISTS lead_news (
 -- What the owner and the Leads of a project wrote to each other. It outlives every run. The run is
 -- the one that read the owner's message last, or the one that wrote the Lead's. A message of the
 -- owner is answered once a Lead wrote back and named it or a later one, and `answer` is what it
--- wrote.
+-- wrote. One that the owner took back answers itself, so nobody waits for an answer to it, and no
+-- agent and no page gets its words. `given` is when that run got it, and empty if that was before
+-- Orchard wrote it down.
 CREATE TABLE IF NOT EXISTS lead_messages (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
@@ -1795,6 +1803,7 @@ CREATE TABLE IF NOT EXISTS lead_messages (
     generation INTEGER,
     call TEXT,
     answer INTEGER REFERENCES lead_messages (seq),
+    given TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
@@ -1942,6 +1951,7 @@ CREATE TABLE IF NOT EXISTS thread_messages (
     generation INTEGER,
     call TEXT,
     answer INTEGER REFERENCES thread_messages (seq),
+    given TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, phase) REFERENCES threads (space, phase),
