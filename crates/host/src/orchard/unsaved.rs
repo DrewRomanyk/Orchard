@@ -338,11 +338,13 @@ fn saved_in_git(private: &Path, name: &str, is_known: bool) -> Vec<PathBuf> {
     now.chain(newer).map(|(copy, _)| copy).collect()
 }
 
-/// Each Git copy in this private folder that has the name, and its commit there.
+/// Each Git copy in this private folder that has the name, and its commit there. Of two ways back in one
+/// second, the later one leaves its copies in `projects-2`.
 fn saved_there(private: &Path, name: &str) -> Vec<(PathBuf, String)> {
-    let all = ["projects", "notes"].map(|kind| private.join(kind));
-    let all = all.iter().flat_map(|kind| entries(kind, |_| true));
-    let all = all.chain([private.join("threads.git")]);
+    let of = |kind: &'static str| entries(private, move |name| is_kind(name, kind));
+    let all = ["projects", "notes"].into_iter().flat_map(of);
+    let all = all.flat_map(|kind| entries(&kind, |_| true));
+    let all = all.chain(of("threads.git"));
     let commit = |copy: &Path| {
         // Git writes the newest one here, and may later move it into the list.
         if let Ok(commit) = fs::read_to_string(copy.join(name)) {

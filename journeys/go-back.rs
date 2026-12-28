@@ -571,30 +571,55 @@ fn edits_in_git_are_named_although_another_run_has_the_place() {
 /// The older of two copies had the folder at work, and the Orchard of that one saved it into Git.
 #[test]
 fn work_that_one_copy_kept_and_another_one_saved_is_named() {
-    let place = Place::new();
-    let orchard = Orchard::start(&place);
-    let project = orchard.add_project(&place);
-    let task = orchard.add_task(&project, "Quiet hours");
-    lock_edits(&place, phase(&orchard.task(&task), PART), 1);
-    killed_at_work(orchard, &place, &task, "Mine.txt");
-    make_older(&place);
-    let oldest = make_older(&place);
-    Orchard::start(&place).stop();
-    has(&place.data().join("kept/p3-1"), "Mine.txt");
-    let older = make_older(&place);
-    Orchard::start(&place).stop();
-    says_going_back(&place, oldest);
-    has(&place.data().join("work/p3-1"), "Mine.txt");
+    for is_same_second in [false, true] {
+        let place = Place::new();
+        let orchard = Orchard::start(&place);
+        let project = orchard.add_project(&place);
+        let task = orchard.add_task(&project, "Quiet hours");
+        let lock = lock_edits(&place, phase(&orchard.task(&task), PART), 1);
+        let lock = lock.strip_prefix(place.data()).unwrap();
+        killed_at_work(orchard, &place, &task, "Mine.txt");
+        make_older(&place);
+        let oldest = make_older(&place);
+        Orchard::start(&place).stop();
+        has(&place.data().join("kept/p3-1"), "Mine.txt");
+        let older = make_older(&place);
+        Orchard::start(&place).stop();
+        says_going_back(&place, oldest);
+        has(&place.data().join("work/p3-1"), "Mine.txt");
 
-    let copy = fs::read_dir(place.data().join("private/projects")).unwrap();
-    let copy = copy.map(|one| one.unwrap().path()).next().unwrap();
-    fs::remove_file(copy.join("refs/orchard/aside/p3/1.lock")).unwrap();
-    let orchard = Orchard::start(&place);
-    orchard.until(&task, PART, |one| one["run"]["setAside"]["files"] == 1);
-    orchard.stop();
-    let said = says_going_back(&place, older);
-    is_saved(&said, "Mine.txt");
-    assert!(!said.contains("in no folder of newer data"), "{said}");
+        // The copy has the lock too.
+        fs::remove_file(place.data().join(lock)).unwrap();
+        let orchard = Orchard::start(&place);
+        orchard.until(&task, PART, |one| one["run"]["setAside"]["files"] == 1);
+        orchard.stop();
+        if is_same_second {
+            another_went_back_in_every_second(&place);
+        }
+        let said = says_going_back(&place, older);
+        is_saved(&said, "Mine.txt");
+        assert!(!said.contains("in no folder of newer data"), "{said}");
+        if is_same_second {
+            let second = newer(&place).into_iter();
+            let second = second.filter(|one| one.join("private/projects-2").exists());
+            assert_eq!(second.count(), 1, "{said}");
+        }
+    }
+}
+
+/// The next way back finds a folder with its name, whichever second it comes in.
+fn another_went_back_in_every_second(place: &Place) {
+    let make = "import os, sys, time\n\
+                os.umask(0o077)\n\
+                for n in range(300):\n    \
+                    second = time.localtime(time.time() + n)\n    \
+                    name = time.strftime('newer-%Y-%m-%d-%H%M%S', second)\n    \
+                    os.makedirs(os.path.join(sys.argv[1], name, 'private/projects'), exist_ok=True)";
+    let made = Command::new("python3")
+        .args(["-c", make])
+        .arg(place.data().join("private"))
+        .status();
+    assert!(made.unwrap().success());
 }
 
 /// Git had the edits already, and the Host died before the data said so.
