@@ -23,8 +23,15 @@ export function leftWaiting<T extends One>(newest: T[], now: T[]) {
   return newest.some(({ n, fate }) => fate?.state === "waits" && !here.has(n));
 }
 
-export function joinMessages<T extends One>(previous: T[], incoming: T[]) {
-  return overlaps(previous, incoming) ? prepend(previous, incoming) : incoming;
+/** What the page has, as of the newest ones that it has seen. */
+export interface History<T> { kept: T[]; begins: boolean; newest: T[] }
+
+export const historyOf = <T extends One>(newest: T[]): History<T> => ({ kept: newest, begins: atBeginning(newest), newest });
+
+/** With the newest ones of now. Drawn in one step: an old one that stood there for a moment first would leave a gap as high as many rows. */
+export function withNewest<T extends One>(had: History<T>, now: T[]): History<T> {
+  if (had.newest === now) return had;
+  return leftWaiting(had.newest, now) || !overlaps(had.kept, now) ? historyOf(now) : { ...had, kept: prepend(had.kept, now), newest: now };
 }
 
 export function prepend<T extends One>(previous: T[], incoming: T[]) {
