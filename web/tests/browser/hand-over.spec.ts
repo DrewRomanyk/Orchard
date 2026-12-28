@@ -345,10 +345,14 @@ test("only open initiatives of the chosen project are offered, and each project 
   await expect(initiative(page)).toHaveAccessibleDescription("This initiative is complete. Choose another one, or none.");
   await expect(hand(page)).toHaveAttribute("aria-disabled", "true");
   await pickInitiative(page, "No initiative");
+  // While it closes it is still there to see, and Escape would close the panel.
+  await expect(page.getByRole("menu")).toHaveCount(0);
   await initiative(page).click();
   await expect(page.getByRole("menuitemradio", { name: "No initiative" })).toBeVisible();
   await expect(page.getByRole("menuitemradio", { name: one!.name })).toHaveCount(0);
   if (done && done.confirmedAt === undefined) await expect(page.getByRole("menuitemradio", { name: done.name })).toHaveCount(1);
+  // Pressed at once, the key now and then left no panel here either. Nobody knows why yet, and it has not happened since this waits.
+  await expect(page.locator("[role=menu]:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(hand(page)).not.toHaveAttribute("aria-disabled", "true");
 });

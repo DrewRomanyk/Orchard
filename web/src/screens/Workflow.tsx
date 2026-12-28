@@ -9,6 +9,7 @@ import { whatScrolls } from "../talk/follow.ts";
 import { plain } from "../text/inert.ts";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { acceptsPanel, flowPanel, goesAgainFor, goesOnFrom, isOfPullRequest, readFlowPanel, stepsOfFlow, type FlowPart, type FlowPhase, type FlowStep } from "../ui/flow.ts";
+import { toSettings } from "../ui/groups.ts";
 import { Facts, Missing, More, Title, Wait } from "../ui/parts.tsx";
 import { phasesOfFlow } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
@@ -334,7 +335,7 @@ function WhoAcceptsIt({ flow }: { flow: Workflow }) {
                   </div>
                   {project.lead
                     ? <PanelLink panel={acceptsPanel(project.id, flow.id)} aria-label={`Change who accepts results in ${plain(project.name)}`} className={LINK}>Change</PanelLink>
-                    : <a href={href(["projects", project.id, "settings"])} aria-label={`Choose a Lead for ${plain(project.name)}`} className={LINK}>Choose a Lead</a>}
+                    : <a href={toSettings(project.id, "lead")} aria-label={`Choose a Lead for ${plain(project.name)}`} className={LINK}>Choose a Lead</a>}
                 </li>
               ))}
             </ul>

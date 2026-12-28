@@ -4,6 +4,8 @@ The page shows what the Host says and asks the Host to change things. It has no 
 
 Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up story and prints the code, with every component at `/components/`. `node scripts/check.mjs` runs types, unit tests and the build. `pnpm test:browser` runs against the mock, `pnpm test:host` against the real Host. `pnpm test:panel` tries every way out of a panel's frame, in Chrome and in Safari's engine. On Linux that engine needs libraries of the system. Without them it is named as not tried, and a check on a Mac always tries it.
 
+One worker plays the tests of `tests/browser` in one page after the other, because a new one took a seventh of their time, and gets another page after ten, because Chrome keeps the earlier ones in memory. Playwright takes back what a test did there, and `staysAsItWas` in [`orchard.ts`](tests/browser/orchard.ts) the rest. A test that changes something else in the browser needs a line there and one in `fresh.spec.ts`.
+
 ## The Host's words
 
 - Types come from [`types.rs`](../crates/host/src/types.rs). Change them there and run `ORCHARD_WRITE_TYPES=1 cargo test -p orchard-host --lib types`. Never edit `generated.ts` or `fixtures/host`.
@@ -13,7 +15,7 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 
 ## A tap means what was on screen
 
-- Every decision goes through `useShown` and `Act`. Give `useShown` all facts that the decision rests on, and send only what `onAct` hands you. A confirmation uses `useConfirmed`.
+- Every decision goes through `useShown` and `Act`. Give `useShown` all facts that the decision rests on, and send only what `onAct` hands you. A confirmation uses `useConfirmed`. Only the tap that takes another model or effort for the Lead on the same account goes without them ([003](../docs/decisions/003-dispatch.md)): the Host compares what was there before, no other account can pay for it, and the button shows what was taken.
 - When the answer to a tap was lost, nobody knows whether it happened. The page says so, looks first, and never sends it again by itself.
 - What can start an agent also rests on the project's pause: `pauseFor` and `pauseChanged` in [`facts.ts`](src/screens/facts.ts). What a pause holds is never amber.
 - Only another account, or a newer message in a thread that is handed over, stops a tap that sends words to an agent. How its last run ended stands in the conversation ([017](../docs/decisions/017-threads.md#the-conversation)).
@@ -25,6 +27,7 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 ## The page of a task
 
 - It keeps one shape from the first question to the end: the timeline, what is asked, the design, the changes, the rollout. Nothing has to be opened to understand where the task stands. Only what has a bar of its own opens in the panel beside it.
+- Nothing that the owner chooses there opens a window in the middle. A choice from a list is a `SearchMenu` on its button. What needs words is a `Thing` in [`OnTask.tsx`](src/screens/OnTask.tsx), beside the task. A yes that belongs to a button elsewhere is a `Question` on it.
 - Which steps make up a phase is said once, in `phasesOf` ([`phases.ts`](src/ui/phases.ts)). The workflow says it (`partOf`), and a flat list is one phase. Whose agent goes on with a step only the Host knows (`sameAgent`). Never work that out from `sharesAgent` or the last run.
 - The steps of an artifact's bar come from its kind (`steps` in `kind.json`) and the Host says which are reached. The page knows none by name.
 - The conversation of a reviewer is not offered, because what counts is what it found. An address that names it still opens it.
@@ -46,6 +49,7 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 - Colors, type and shadows come from [`theme.css`](src/theme.css). Green is Orchard and what one can do, amber only means that something needs the owner and comes with `Sign` or `Glyph` from [`Glyph.tsx`](src/frame/Glyph.tsx), except in `PaceSign` for "Over pace", as the owner chose, blue is being worked on. A theme changes no color with a meaning. Only `data-states` does, for owners who see red and green alike: there done is blue and working violet. So every state takes its color from `theme.css` and has a sign or a word too. [`styles.css`](src/styles.css) is the old look. Delete its rules with the screens that use them.
 - Write a time with `When` or `useClock`, and words for states in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication".
 - An address is a promise. Never take one away from [`routes.tsx`](src/routes.tsx). Change the page only with `href` and `go`.
+- A link to a setting of a project goes through `toSettings` ([`groups.ts`](src/ui/groups.ts)), because only one group is seen at a time. What the owner begins in a group has its draft in `written` of [`ProjectSettings.tsx`](src/screens/ProjectSettings.tsx), or nobody sees from another group that it is not saved.
 - [`look.ts`](src/ui/look.ts) runs before anything is drawn, so it imports nothing.
 - [`sw.js`](public/sw.js) must never keep a page or an answer, or a later version could not replace it.
 

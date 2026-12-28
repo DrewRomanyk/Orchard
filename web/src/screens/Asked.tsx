@@ -18,6 +18,7 @@ import { useAsksThere } from "./AsksThere.tsx";
 import { Begin, Waiting } from "./Begin.tsx";
 import { goesOnWithOlder, isHeld } from "./facts.ts";
 import { begins } from "./Next.tsx";
+import { FlagsAsk } from "./MovedFlag.tsx";
 import { leadTo } from "./Part.tsx";
 import { decides, Question } from "./Question.tsx";
 import { ReviewTextPart } from "./ReviewText.tsx";
@@ -63,7 +64,11 @@ export function Asked({ view, at, phase, named, looking, look }: {
   const needs = standing?.about.some(({ section, artifactId }) => section === "needs_you" && artifactId === undefined);
   const dropped = task.stage === "dropped";
   const above = typeof at !== "string" || at === "ok";
-  const toOpen = standing?.about.find(({ section, kind }) => section === "needs_you" && kind === "to_open");
+  // What comes after the owner's yes stands here in the Host's words, so that Home and this page say the same.
+  const after = at === "pull-request" || at === "reviewers" || at === "merged" ? standing?.about.filter(({ phaseId }) => phaseId === undefined) : undefined;
+  const asks = after?.find(({ section, kind }) => section === "needs_you" && (kind === "to_open" || kind === "to_settle"));
+  const rests = after?.find(({ section, kind }) => section === "waiting" && kind === "waiting");
+  const mayOpen = rests && at === "pull-request" && !task.pullRequest && view.project?.upstream;
   const alone = at !== "design" && hasBar(named, task);
   // Nobody decides them any more, but what stayed open is said.
   const left = dropped ? task.requests.filter((one) => one.state === "open" && one !== named?.request) : [];
@@ -71,8 +76,9 @@ export function Asked({ view, at, phase, named, looking, look }: {
   return (
     <section aria-labelledby={ASKED} className={`${cardVariants({ tone: needs ? "needs" : "calm" })} relative min-h-13.5 scroll-mt-16 gap-5 ${goesIfEmpty}`}>
       <h2 id={ASKED} tabIndex={-1} className="sr-only">What is asked of you</h2>
-      {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" />{at === "pull-request" && !task.pullRequest && view.project?.upstream ? "It is accepted. You can open its pull request whenever you like." : "Nothing needs you now."}</p>}
-      {toOpen && at === "pull-request" && <p className="font-semibold"><Inert text={toOpen.detail} /></p>}
+      {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" /><span>{rests ? <Inert text={rests.detail} /> : "Nothing needs you now."}{mayOpen && " You can open its pull request whenever you like."}</span></p>}
+      {!dropped && <FlagsAsk task={task} lead={() => leadTo("rollout")} />}
+      {asks && <p className="font-semibold"><Inert text={asks.detail} /></p>}
       {named && at !== "design" && <Question key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
       {left.map((one) => {
         const its = task.phaseDetails.find(({ id }) => id === one.phaseId);
@@ -172,7 +178,7 @@ export function Notes({ phase, view: { task, project, accounts } }: { phase: Pha
     : isRunning(phase) ? "On its way to the worker"
     : status === "done" ? "Only if you reopen this phase, its next worker gets this"
     : status === "left_out" ? "Only if this phase comes back, its next worker gets this" : "Only if this result goes back, the next worker gets this";
-  return <Waiting phase={phase} title={title} messages={messages}>{comes && <p className="text-muted-foreground">{comes}</p>}</Waiting>;
+  return <Waiting phase={phase} task={task} title={title} messages={messages}>{comes && <p className="text-muted-foreground">{comes}</p>}</Waiting>;
 }
 
 /** Other questions about a phase. Each opens above, in the place of what is asked. */

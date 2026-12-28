@@ -61,6 +61,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
  * GET    /api/task-names/:id               FoundTask   By a name such as `RGW-14`, also with a key that its project had before
+ * GET    /api/tasks/:id/waits              CouldWait   What one more wait would be about now, and the tasks it cannot wait for, with the reason
  * GET    /api/tasks/:id/review-text        ReviewText  For the owner to copy from an accepted review. Asks nobody and sends nothing
  * GET    /api/tasks/:id/pull-request       PullRequest  What would be sent. Asks GitHub, and sends nothing
  * GET    /api/initiatives                  InitiativeSummary[], oldest first
@@ -82,6 +83,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/pull-request/finish FinishPullRequest → Task  Goes on with one that is half there
  * POST   /api/tasks/:id/wish/decline DeclineWish → Task  Opens nothing that somebody asked for, and no right opens anything for the task any more
  * POST   /api/tasks/:id/wish/put-away PutWishAway → Task  Takes one off the page that is out of date
+ * POST   /api/tasks/:id/rollouts LetMove → Task      Orchard moves the flags of the approved design from now on
+ * POST   /api/rollouts/:id       MoveRollout → Task    Pause, go on, yes, off or leave. Off answers once that was tried
  * POST   /api/tasks/:id/wish/let-rule-count LetRuleCount → Task  The right counts for the task again, after a no
  * POST   /api/tasks/:id/pull-request/leave LeavePullRequest → Task  Leaves that one as it is
  * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.
@@ -95,6 +98,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/phases/:id/continue Continue → Task
  * POST   /api/phases/:id/stop    {generation} → Task
  * POST   /api/phases/:id/notes   Note → Task
+ * POST   /api/phases/:id/notes/change ChangeNote → Task   Another wording for the owner's note, or none, until an agent got it. Starts nothing, like the next two
  * POST   /api/phases/:id/result  ResultDecision → Task
  * POST   /api/phases/:id/result/take {resultId} → Task  The owner decides that result, which is with the Lead
  * POST   /api/phases/:id/reopen  Reopen → Task
@@ -117,8 +121,9 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/lead/messages?before=n LeadMessage[]   The newest 100, or the 100 before message n, oldest first. See below.
  * POST   /api/projects/:id/lead/refresh RefreshLead → LeadMessage[]  The Lead begins anew. Starts nothing
  * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work
+ * POST   /api/projects/:id/lead/messages/change ChangeWords → LeadMessage[]
  * GET    /api/projects/:id/proposals      Proposal[]   The Lead's open lists of new tasks, one for each message, and the last decided ones
- * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks, or none
+ * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks but those that the owner leaves out, or none
  * POST   /api/projects/:id/proposals/decline DeclineProposal → Proposal[]
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]
@@ -175,6 +180,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/threads/:id                  Thread
  * GET    /api/threads/:id/messages?before=n ThreadMessage[]   The newest 100, or the 100 before message n, oldest first. See below.
  * POST   /api/threads/:id/messages WriteInThread → Thread   Also starts an agent, unless one is at work
+ * POST   /api/threads/:id/messages/change ChangeWords → Thread
  * POST   /api/threads/:id/stop   {generation} → Thread
  * POST   /api/threads/:id/seen   SeeThread → Thread  The page showed the thread up to this message
  * POST   /api/threads/:id/away   PutAway → Thread    Settled, snoozed until a time, or back. A new message brings it back too

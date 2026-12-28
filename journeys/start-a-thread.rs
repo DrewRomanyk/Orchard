@@ -245,6 +245,14 @@ fn nothing_starts_a_thread_again_but_a_tap() {
             .iter()
             .all(|one| one["state"] == "waits")
     );
+    // The agent had the first one, and nobody can say whether it read it. The other one it never got.
+    let fates = [&states[0]["fate"], &states[1]["fate"]];
+    assert_eq!(fates[0]["state"], "unsure", "{fates:?}");
+    assert!(fates[0]["at"].is_string() && fates[0]["mayChange"] == false);
+    assert_eq!(
+        *fates[1],
+        json!({ "state": "waits", "mayChange": true, "mayTakeBack": true })
+    );
 
     // Another run for both, without another word. The owner stops it.
     let again = orchard.tap(&at(&thread, "/messages"), &write(&lost, None));
@@ -565,6 +573,9 @@ fn a_thread_reads_the_last_commit_of_a_folder_and_says_which() {
         (&found["branch"], &found["commit"]),
         (&json!("own-work"), &json!(first))
     );
+    let named = place.git(&["branch", "--format=%(refname:short)"]);
+    let named: Vec<_> = named.lines().filter(|one| *one != "orchard").collect();
+    assert_eq!(found["branches"], json!(named));
     let read = json!({ "branch": "own-work", "commit": first });
     assert_eq!(
         thread["reads"],

@@ -14,6 +14,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Build on a change once it is merged | [`build-on-others`](build-on-others.rs), with merges, squashes and pull requests that Orchard opened |
 | Send my work, and follow it from then on | [`open-as-an-artifact`](open-as-an-artifact.rs), opened by a kind or by `gh`, with a stop at each point |
 | Know whether what I merged is live | [`merged-is-live`](merged-is-live.rs), with a small kind of its own. The deployments of GitHub have their own tests in [the kind](../kinds/deployment/README.md#tests) |
+| Let a new flag open step by step by itself, and go off when a number turns bad | [`open-a-flag`](open-a-flag.rs), with files as the flag and its number and a clock that the test turns. [`open-step-by-step`](open-step-by-step.rs) has everything that can go wrong with the time, a lost answer, a second Host or somebody's hand, without programs |
 | Let an agent ask for a pull request, and decide which ones leave without my tap | [`ask-to-open`](ask-to-open.rs), with a stop at each point |
 | Trust a check, whatever the one before it did | [`held-checks`](held-checks.rs) |
 | Correct a project after adding it, and try a command before it becomes a check | [`project-settings`](project-settings.rs) |
@@ -65,11 +66,12 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Know what became of something I only asked for, also after a crash or an upgrade, and ask again only where that is safe | [`ask-and-hear`](ask-and-hear.rs), and with programs in [`hear-the-outcome`](hear-the-outcome.rs) |
 | Correct a project's checks while tasks are under way | [`change-checks`](change-checks.rs) |
 | Hear once what a merge frees, also after a crash or an upgrade | [`wait-for-others`](wait-for-others.rs) |
-| Accept the Lead's list of new tasks with one tap, or nothing of it | [`accept-a-list`](accept-a-list.rs) |
+| Accept the Lead's list of new tasks with one tap, without what I leave out, or nothing of it | [`accept-a-list`](accept-a-list.rs) |
 | Let the Lead accept results, and stay the one who decides | [`who-accepts`](who-accepts.rs) for the setting, [`lead-accepts`](lead-accepts.rs) for each answer |
 | Say no or change a right while somebody asks for a pull request | [`a-right-to-open`](a-right-to-open.rs) |
 | End work for good, and only for what I saw | [`end-an-initiative`](end-an-initiative.rs) |
 | Pause a project, and let only chosen tasks go on | [`pause-a-project`](pause-a-project.rs) |
+| Write to an agent at work, and change my words or take them back until it has them | [`change-your-words`](change-your-words.rs), and [in a browser](../web/tests/host/own-words.spec.ts) |
 | Talk with an agent about something that is no task yet | [`talk-in-a-thread`](talk-in-a-thread.rs) |
 
 **In a browser against the real Host,** at desktop and phone size: [the main path](../web/tests/host/main-path.spec.ts), [a thread](../web/tests/host/thread.spec.ts) and [a connection that breaks](../web/tests/host/harness.spec.ts), with `mise exec -- pnpm --dir web test:host`. They need Chrome, so they are not part of the full check.

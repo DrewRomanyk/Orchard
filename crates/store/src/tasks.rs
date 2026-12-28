@@ -14,6 +14,7 @@ use crate::{
     initiatives::takes_no_more,
     left_out::{ends, is_left_out},
     optional::{self, Advice, Choice, Optional},
+    rollouts::{MayMove, begin, goes_on, moves},
     threads::became,
     values::{json, new_id},
 };
@@ -87,6 +88,9 @@ pub struct Approve<'a> {
     pub starts: Option<ByItself<'a>>,
     /// One for each optional part of the workflow, in any order. This approval holds for exactly these.
     pub optional: &'a [Choice],
+    /// The flags that Orchard moves from now on, if the owner says so with the same tap. One for each
+    /// schedule of the design in its order, or none.
+    pub rollouts: &'a [MayMove<'a>],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -97,6 +101,40 @@ pub struct Published {
 }
 
 impl Store {
+    /// The task that this tap made already, or `None` if it made nothing yet. `new` is what the client
+    /// sent, with the ID of the workflow. Its pack can say something else since, or be gone, so the name
+    /// of the workflow comes from the task.
+    pub async fn made_task(
+        &self,
+        tap: Tap<'_>,
+        new: NewTask<'_>,
+        began: Option<Began<'_>>,
+    ) -> Result<Option<Tapped<String>>> {
+        let made: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT c.what, t.id, t.workflow FROM commands c
+            LEFT JOIN tasks t ON t.space=c.space AND t.id=c.about
+                AND json_extract(t.snapshot,'$.workflow.id')=?
+            WHERE c.space=? AND c.request=? AND c.owner=?",
+        )
+        .bind(new.workflow)
+        .bind(tap.space)
+        .bind(tap.request)
+        .bind(tap.owner)
+        .fetch_optional(&self.0)
+        .await?;
+        let Some((sent, id, workflow)) = made else {
+            return Ok(None);
+        };
+        let same = id.zip(workflow).filter(|(_, workflow)| {
+            let new = NewTask { workflow, ..new };
+            what(&new, began) == sent
+        });
+        Ok(Some(match same {
+            Some((id, _)) => Tapped::Repeat(id),
+            None => Refusal::Conflict.into(),
+        }))
+    }
+
     /// Create a task with its phases and the first revision of its design. Nothing starts.
     pub async fn create_task(
         &self,
@@ -105,24 +143,7 @@ impl Store {
         began: Option<Began<'_>>,
     ) -> Result<Tapped<String>> {
         let space = tap.space;
-        // The pack may have changed since, so only what the client sent has to match.
-        let sent = (
-            "task",
-            new.project,
-            new.title,
-            new.outcome,
-            new.workflow,
-            new.design,
-        );
-        let what = match began {
-            None => json(&sent),
-            Some(Began::Draft(draft)) => json(&(sent, draft)),
-            Some(Began::Thread(thread)) => json(&(sent, thread)),
-        };
-        let what = match new.initiative {
-            None => what,
-            Some(initiative) => json(&(what, "in", initiative)),
-        };
+        let what = what(&new, began);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Project(new.project))
@@ -219,7 +240,8 @@ impl Store {
             (&closes, &stops, &outdates),
         )) + &told(shown.starts)
             + &ends(shown.left_out)
-            + &optional::chosen(shown.optional);
+            + &optional::chosen(shown.optional)
+            + &moves(shown.rollouts);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -288,9 +310,25 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         let number = shown.publication + 1;
+        let counted: Option<i64> = sqlx::query_scalar(
+            "SELECT revision FROM publications WHERE space=? AND task=? AND number=?",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(shown.publication)
+        .fetch_optional(&mut *tx)
+        .await?;
         let was_off = optional::off_in(&mut tx, space, task).await?;
         publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;
         optional::came_in(&mut tx, space, task, &was_off).await?;
+        let approved = (number, shown.revision);
+        let flags = match counted == Some(shown.revision) {
+            true => goes_on(&mut tx, space, task, approved, shown.rollouts).await?,
+            false => begin(&mut tx, tap, task, approved, shown.rollouts).await?,
+        };
+        if let Err(refusal) = flags {
+            return Ok(refusal.into());
+        }
         sqlx::query(
             "UPDATE requests SET state='closed', closed_by=?
             WHERE space=? AND task=? AND state='open'",
@@ -340,6 +378,28 @@ impl Store {
             number,
             fenced: fenced.collect(),
         }))
+    }
+}
+
+/// What the client sent, by which a repeat is known. The pack may have changed since, so nothing else of it
+/// counts.
+fn what(new: &NewTask<'_>, began: Option<Began<'_>>) -> String {
+    let sent = (
+        "task",
+        new.project,
+        new.title,
+        new.outcome,
+        new.workflow,
+        new.design,
+    );
+    let what = match began {
+        None => json(&sent),
+        Some(Began::Draft(draft)) => json(&(sent, draft)),
+        Some(Began::Thread(thread)) => json(&(sent, thread)),
+    };
+    match new.initiative {
+        None => what,
+        Some(initiative) => json(&(what, "in", initiative)),
     }
 }
 

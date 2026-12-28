@@ -295,9 +295,11 @@ test("the bar on top says where one is, with the way up", async ({ page, orchard
   if (phone()) {
     // The task itself stands right below, with its name.
     await expect(page.getByRole("banner")).not.toContainText("Refuse late saves from a stopped worker");
-    await expect(way.getByRole("link")).toHaveText(["Orchard", "Nothing is lost when a worker stops"]);
+    await expect(way.getByRole("link")).toHaveText(["Orchard"]);
     await audit(page);
-    await way.getByRole("link", { name: "Nothing is lost" }).click();
+    // Between the buttons is room for one name. The other one is a tap away.
+    await page.getByRole("link", { name: "About this task" }).click();
+    await page.getByRole("link", { name: "Nothing is lost" }).click();
     return expect(title(page)).toHaveText("Nothing is lost when a worker stops");
   }
   // The task itself stands right below, with its name.

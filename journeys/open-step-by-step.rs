@@ -1,0 +1,1549 @@
+//! A flag opens by the schedule that the owner approved, one step after the other, whatever happens to
+//! Orchard, its clock or the flag in between. The flag, the place and the numbers are stand-ins, and
+//! the test says what time it is.
+
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod cuts;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod desk;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod outside;
+
+use std::collections::BTreeMap;
+
+use cuts::{Cuts, cut_short};
+use desk::*;
+use orchard_core::{
+    artifact::{
+        ByShare, Condition, Contained, Contains, Field, Look, Measured, Of, Reading, Test, Type,
+        Value, Values,
+    },
+    point::Point,
+    rollout::{Ask, Crossed, Hold, Next, Why},
+};
+use orchard_store::{
+    About, ActionEnd, ActionState, ActionWords, Allowed, Approve, AtPlace, ByRule, FlagMove, Kept,
+    Looked, MayMove, NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal, RolloutEnd, RolloutTap,
+    RolloutView, Running, Seen, SeenArchiving, Tapped, ToActFor, Way,
+};
+use outside::link;
+use sqlx::Result;
+
+const HOUR: i64 = 60 * 60_000;
+const DAY: i64 = 24 * HOUR;
+const BEGIN: i64 = 1_800_000_000_000;
+const DIGEST: &str = "what set and off do";
+const SAYS: &str = "Orchard moves “menu” by itself.";
+
+const STEPS: &str = "10% for 24 hours, 50% for 2 days, 100% for 1 day";
+
+fn block(steps: &str) -> String {
+    format!(
+        "flag: menu\nwith: variant = new\nneeds: this change\nruns in: production\nsteps: {steps}\n\
+         watch: errors, good up to 0.1, off from 0.2, at least 500\n\
+         if a number turns bad: turn it off\noff is enough: yes\n\
+         clean up: 14 days after everyone has it"
+    )
+}
+
+fn design(block: &str) -> String {
+    format!("# A new menu\n\n```rollout\n{block}\n```\n")
+}
+
+fn by_share() -> ByShare {
+    ByShare {
+        field: "share".into(),
+        set: "roll_out".into(),
+        input: "share".into(),
+        off_if: vec![Condition {
+            of: Of::Field("on".into()),
+            test: Test::Is(Value::YesNo(false)),
+        }],
+        off: "turn_off".into(),
+        off_input: Values::new(),
+    }
+}
+
+fn flags() -> OfKind {
+    let field = |name: &str, of| Field {
+        name: name.into(),
+        of,
+        per_version: false,
+    };
+    OfKind {
+        digest: "files".into(),
+        fields: vec![
+            field("on", Type::YesNo),
+            field("share", Type::Number),
+            field("variant", Type::Text),
+        ],
+        acts: ["roll_out", "turn_off"]
+            .map(|name| (name.into(), outside::as_the_kind_has_it(name, DIGEST)))
+            .into(),
+        ..OfKind::default()
+    }
+}
+
+fn words() -> ActionWords {
+    ActionWords {
+        title: "Move it".into(),
+        changes: String::new(),
+        protects: String::new(),
+        risk: None,
+        acts_as: None,
+        seen_by_others: true,
+        can_be_undone: true,
+    }
+}
+
+/// The flag outside. Its version counts everything that anybody wrote.
+#[derive(Clone, Debug)]
+struct Flag {
+    share: Option<f64>,
+    variant: &'static str,
+    version: i64,
+}
+
+/// A task whose change is merged and live, with the flag that it needs.
+struct Menu {
+    desk: Desk,
+    task: String,
+    flag: String,
+    place: String,
+    errors: String,
+    outside: Flag,
+    now: i64,
+    /// The worst that is measured from now on.
+    worst: f64,
+    /// Since when anything is measured.
+    measures: i64,
+    /// Whether the change runs, if anybody can say it.
+    runs: Contains,
+    digest: &'static str,
+    /// Whether the kind of the flag can do anything.
+    is_usable: bool,
+    /// Each write to the flag outside, as its share.
+    wrote: Vec<f64>,
+}
+
+impl Menu {
+    async fn open() -> Result<Self> {
+        let mut menu = Self::designed(&design(&block(STEPS))).await?;
+        done(menu.approve(1, 1, 0, true).await?);
+        menu.merge().await?;
+        menu.runs = Contains::Yes;
+        menu.look_at_place().await?;
+        Ok(menu)
+    }
+
+    async fn designed(design: &str) -> Result<Self> {
+        let desk = Desk::open().await?;
+        let task = new_task(&desk, design).await?;
+        let mut ids = vec![];
+        for theirs in ["menu", "production", "errors"] {
+            ids.push(
+                link(&desk.store, "home", linked(theirs, &task))
+                    .await?
+                    .artifact,
+            );
+        }
+        let mut ids = ids.into_iter();
+        let mut next = || ids.next().unwrap();
+        let menu = Self {
+            flag: next(),
+            place: next(),
+            errors: next(),
+            desk,
+            task,
+            outside: Flag {
+                share: Some(0.0),
+                variant: "old",
+                version: 1,
+            },
+            now: BEGIN,
+            worst: 0.05,
+            measures: 0,
+            runs: Contains::No,
+            digest: DIGEST,
+            is_usable: true,
+            wrote: vec![],
+        };
+        menu.look_at_flag().await?;
+        menu.look_at_place().await?;
+        Ok(menu)
+    }
+
+    async fn approve(
+        &mut self,
+        revision: i64,
+        newest: i64,
+        publication: i64,
+        moves: bool,
+    ) -> Result<Tapped<()>> {
+        let design = self.desk.store.revision("home", &self.task, revision);
+        let design = design.await?.unwrap();
+        let lines = design.split("```rollout\n").nth(1).unwrap();
+        let schedule = lines.split("\n```").next().unwrap();
+        let rights = [self.may_move(schedule)];
+        let shown = Approve {
+            revision,
+            newest,
+            publication,
+            plan: self.desk.plan(&self.task).await?.version,
+            closes: &[],
+            stops: &[],
+            outdates: &[],
+            left_out: None,
+            starts: None,
+            optional: &[],
+            rollouts: if moves { &rights } else { &[] },
+        };
+        let approved = self.desk.store.approve(tap(), &self.task, shown).await?;
+        Ok(match approved {
+            Tapped::Done(_) => Tapped::Done(()),
+            Tapped::Refused(why) => Tapped::Refused(why),
+            Tapped::Repeat(_) => panic!("nobody made this tap before"),
+        })
+    }
+
+    fn may_move<'a>(&'a self, schedule: &'a str) -> MayMove<'a> {
+        MayMove {
+            schedule,
+            flag: &self.flag,
+            place: Some(&self.place),
+            numbers: std::slice::from_ref(&self.errors),
+            says: SAYS,
+            digest: DIGEST,
+            name: Some("menu"),
+            share: self.outside.share.unwrap(),
+            now: self.now,
+        }
+    }
+
+    async fn merge(&self) -> Result<()> {
+        // The result that was merged is of no interest here, so nobody made one.
+        self.merge_of("r", "c1").await
+    }
+
+    /// The newest merge of this task is one of this result, as this commit.
+    async fn merge_of(&self, result: &str, commit: &str) -> Result<()> {
+        let mut raw = self.desk.raw.acquire().await?;
+        sqlx::query("PRAGMA foreign_keys=OFF")
+            .execute(&mut *raw)
+            .await?;
+        sqlx::query("UPDATE sendings SET later=? WHERE later IS NULL")
+            .bind(commit)
+            .execute(&mut *raw)
+            .await?;
+        sqlx::query(
+            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+                files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as,
+                merge)
+            SELECT 'home',?2,?1,?3,'github','github.com','cafe/shop',0,'main','b','p','[]','Kim','A','',
+                '',1,'Kim','w','opened','yes',1,'merged',?2,count(*) FROM sendings",
+        )
+        .bind(&self.task)
+        .bind(commit)
+        .bind(result)
+        .execute(&mut *raw)
+        .await?;
+        sqlx::query("PRAGMA foreign_keys=ON")
+            .execute(&mut *raw)
+            .await?;
+        Ok(())
+    }
+
+    async fn keep(&self, id: &str, kind: &OfKind, seen: Seen<'_>) -> Result<i64> {
+        let store = &self.desk.store;
+        let look = store.begin_look("home", id, self.now).await?.unwrap();
+        let kept = store.keep_look("home", id, look, kind, seen, self.now);
+        match kept.await? {
+            Kept::Kept { .. } => Ok(look),
+            Kept::Late => panic!("nobody else looked"),
+        }
+    }
+
+    async fn look_at_flag(&self) -> Result<i64> {
+        let Some(share) = self.outside.share else {
+            let gone = Seen::Unknown("Nobody answers.", None);
+            return self.keep(&self.flag, &flags(), gone).await;
+        };
+        let fields = [
+            ("on", Value::YesNo(share > 0.0)),
+            ("share", Value::Number(share)),
+            ("variant", Value::Text(self.outside.variant.into())),
+        ];
+        let version = self.outside.version.to_string();
+        let look = look("menu", version, fields.into(), None);
+        self.keep(&self.flag, &flags(), Seen::Reading(&look)).await
+    }
+
+    async fn look_at_place(&self) -> Result<i64> {
+        let answer = Contained {
+            is: self.runs,
+            ..Contained::cannot_tell("c1", "Release 7 is there.")
+        };
+        let look = look("production", "7".into(), vec![], Some(vec![answer]));
+        let kind = OfKind {
+            digest: "places".into(),
+            ..OfKind::default()
+        };
+        self.keep(&self.place, &kind, Seen::Reading(&look)).await
+    }
+
+    fn measured(&self, from: i64) -> Option<Measured> {
+        (self.measures < self.now).then_some(Measured {
+            highest: self.worst,
+            lowest: 0.0,
+            samples: 800.0,
+            from: from.max(self.measures),
+            until: self.now,
+        })
+    }
+
+    async fn view(&self) -> Result<RolloutView> {
+        let mut all = self.desk.store.rollouts_of("home", &self.task).await?;
+        assert_eq!(all.len(), 1);
+        Ok(all.remove(0))
+    }
+
+    async fn says(&self) -> Result<Next> {
+        Ok(self.view().await?.stands.unwrap().0)
+    }
+
+    /// What a page sends back for a yes to the question of now.
+    async fn asked(&self) -> Result<String> {
+        Ok(orchard_store::asks(&self.view().await?.stands.unwrap()).unwrap())
+    }
+
+    /// One decision after a look at everything, as the Host makes it.
+    async fn decide(&self, turn: i64, place: AtPlace) -> Result<FlagMove> {
+        let look = self.look_at_flag().await?;
+        self.decide_after(turn, look, place).await
+    }
+
+    async fn decide_after(&self, turn: i64, flag: i64, place: AtPlace) -> Result<FlagMove> {
+        let one = self.view().await?;
+        let moved = self.decide_with(turn, flag, place, one.may_be_open()).await;
+        match moved? {
+            FlagMove::LookAtNumbers => self.decide_with(turn, flag, place, true).await,
+            moved => Ok(moved),
+        }
+    }
+
+    async fn decide_with(
+        &self,
+        turn: i64,
+        flag: i64,
+        place: AtPlace,
+        measures: bool,
+    ) -> Result<FlagMove> {
+        let one = self.view().await?;
+        let numbers = [self.measured(one.at.read_to)];
+        let share = by_share();
+        let with = Values::from([("variant".into(), Value::Text("new".into()))]);
+        let shows = BTreeMap::from([("variant".to_owned(), "variant".to_owned())]);
+        let looked = Looked {
+            rollout: &one.id,
+            turn,
+            flag: self.outside.share.map(|_| flag),
+            place,
+            measured: measures.then_some(&numbers),
+            way: self.is_usable.then_some(Way {
+                share: &share,
+                with: &with,
+                shows: &shows,
+            }),
+            kind: &flags(),
+            digest: self.digest,
+            operation: &outside::request(),
+            words: &|_, given, _| Ok((given.clone(), words())),
+        };
+        self.desk.store.move_on("home", looked, self.now).await
+    }
+
+    /// What the program of the flag does. It gets the version that Orchard saw.
+    fn write(&mut self, moved: &FlagMove) {
+        let FlagMove::Now {
+            action,
+            version,
+            input,
+            ..
+        } = moved
+        else {
+            panic!("nothing to do: {moved:?}")
+        };
+        assert_eq!(*version, self.outside.version.to_string());
+        let share = match (&**action, input.get("share")) {
+            ("roll_out", Some(Value::Number(share))) => {
+                assert_eq!(input["variant"], Value::Text("new".into()));
+                self.outside.variant = "new";
+                *share
+            }
+            ("turn_off", None) => 0.0,
+            other => panic!("{other:?}"),
+        };
+        self.outside.share = Some(share);
+        self.outside.version += 1;
+        self.wrote.push(share);
+    }
+
+    async fn ends(&self, moved: &FlagMove, state: ActionState) -> Result<()> {
+        let FlagMove::Now { id, .. } = moved else {
+            panic!("nothing ran: {moved:?}")
+        };
+        let end = ActionEnd {
+            state,
+            says: "The file is locked.",
+            version: None,
+            entry: None,
+            made: None,
+        };
+        let store = &self.desk.store;
+        assert!(store.end_action("home", id, end, self.now).await?);
+        Ok(())
+    }
+
+    /// Everything that the Host does at one time: look, move, and look again until nothing is to do.
+    async fn tick(&mut self) -> Result<Next> {
+        let mut place = AtPlace::NotYet;
+        for _ in 0..6 {
+            let turn = self.view().await?.turn;
+            match self.decide(turn, place).await? {
+                FlagMove::Stands => break,
+                FlagMove::Stale | FlagMove::LookAgain => {}
+                FlagMove::LookAtPlace => place = AtPlace::Looked(self.look_at_place().await?),
+                moved => {
+                    let FlagMove::Now { id, .. } = &moved else {
+                        unreachable!()
+                    };
+                    let store = &self.desk.store;
+                    assert!(store.may_still_move("home", id, self.now).await?);
+                    self.write(&moved);
+                    self.ends(&moved, ActionState::Did).await?;
+                }
+            }
+        }
+        self.says().await
+    }
+
+    async fn later(&mut self, by: i64) -> Result<Next> {
+        self.now += by;
+        self.tick().await
+    }
+
+    async fn taps(&self, wants: RolloutTap<'_>) -> Result<Tapped<()>> {
+        let id = self.view().await?.id;
+        let store = &self.desk.store;
+        store.tap_rollout(tap(), &id, wants, self.now).await
+    }
+
+    /// From a page that is up to date. The question can be an older one.
+    async fn yes(&self, asks: &str) -> Result<Tapped<()>> {
+        let shown = &self.view().await?.shown;
+        self.taps(RolloutTap::Yes { asks, shown }).await
+    }
+
+    async fn goes_on(&self) -> Result<Tapped<()>> {
+        let shown = self.view().await?.shown;
+        self.taps(RolloutTap::GoOn(&shown)).await
+    }
+
+    async fn leaves(&self) -> Result<Tapped<()>> {
+        let shown = self.view().await?.shown;
+        self.taps(RolloutTap::Leave(&shown)).await
+    }
+
+    /// How often its program was started.
+    async fn started(&self) -> Result<i64> {
+        let all = "SELECT count(*) FROM artifact_actions WHERE state<>'refused'";
+        sqlx::query_scalar(all).fetch_one(&self.desk.raw).await
+    }
+
+    /// Ten of a hundred have it, and nothing was wrong until now.
+    async fn at_ten() -> Result<Self> {
+        let mut menu = Self::open().await?;
+        assert_eq!(menu.tick().await?, watching(0, DAY));
+        assert_eq!(menu.wrote, [10.0]);
+        Ok(menu)
+    }
+}
+
+fn look(
+    title: &str,
+    version: String,
+    fields: Vec<(&str, Value)>,
+    has: Option<Vec<Contained>>,
+) -> Look {
+    Look {
+        title: title.into(),
+        link: None,
+        acts_as: None,
+        reading: Reading {
+            version,
+            fields: fields
+                .into_iter()
+                .map(|(name, value)| (name.into(), value))
+                .collect(),
+            entries: vec![],
+            more: false,
+        },
+        signed: vec![],
+        data: "null".into(),
+        parts: None,
+        contains: has,
+        place: None,
+        measured: None,
+    }
+}
+
+fn linked<'a>(theirs: &'a str, task: &'a str) -> NewLink<'a> {
+    NewLink {
+        place: None,
+        kind: "file",
+        theirs,
+        title: theirs,
+        link: None,
+        task,
+        about: About {
+            role: "What this task needs",
+            wants: &[],
+            phase: None,
+        },
+    }
+}
+
+async fn new_task(desk: &Desk, design: &str) -> Result<String> {
+    let phase = |name| NewPhase {
+        name,
+        purpose: "",
+        proof: "",
+        read_only: false,
+        review: false,
+        part_of: None,
+        shares_agent: false,
+        skills: &[],
+    };
+    let task = NewTask {
+        optional: &[],
+        advice: &[],
+        project: &desk.project,
+        title: "A new menu",
+        outcome: "",
+        design,
+        workflow: "feature",
+        snapshot: "{}",
+        phases: &PHASES.map(phase),
+        initiative: None,
+    };
+    Ok(done(desk.store.create_task(tap(), task, None).await?))
+}
+
+fn watching(over: i64, of: i64) -> Next {
+    Next::Stands(Why::Watching { over, of })
+}
+
+#[tokio::test]
+async fn it_goes_up_by_its_steps_and_then_ends() -> Result<()> {
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    assert_eq!(menu.tick().await?, Next::Stands(Why::NotMerged));
+    menu.merge().await?;
+    menu.look_at_place().await?;
+    let not_there = || Next::Stands(Why::NotLive("Release 7 is there.".into()));
+    assert_eq!(menu.tick().await?, not_there());
+    assert_eq!(menu.wrote, [0.0; 0], "merged is not live");
+
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    assert_eq!(menu.later(DAY - 1).await?, watching(DAY - 1, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+    assert_eq!(menu.later(1).await?, watching(0, 2 * DAY));
+    assert_eq!(menu.later(2 * DAY).await?, watching(0, DAY));
+    let turn = menu.view().await?.turn;
+    menu.now += DAY;
+    assert_eq!(menu.decide(turn, AtPlace::NotYet).await?, FlagMove::Stands);
+    let view = menu.view().await?;
+    assert_eq!(view.ended.unwrap().0, RolloutEnd::Done);
+    assert_eq!(menu.wrote, [10.0, 50.0, 100.0]);
+    let moves = view.moves.iter().rev();
+    let moves: Vec<_> = moves.map(|one| (one.was, one.becomes)).collect();
+    assert_eq!(moves, [(0.0, 10.0), (10.0, 50.0), (50.0, 100.0)]);
+    assert!(view.moves.iter().all(|one| one.seen_at.is_some()));
+    Ok(())
+}
+
+/// Before each step the place is asked once more, because the change can be gone since its last look.
+#[tokio::test]
+async fn a_change_that_is_not_there_any_more_holds_the_flag() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.runs = Contains::No;
+    let gone = Next::Stands(Why::NotLive("Release 7 is there.".into()));
+    assert_eq!(menu.later(DAY).await?, gone);
+    assert_eq!(menu.wrote, [10.0], "it stays where it is");
+    menu.runs = Contains::CannotTell;
+    menu.look_at_place().await?;
+    assert!(matches!(
+        menu.tick().await?,
+        Next::Stands(Why::CannotTellLive(_))
+    ));
+    // Nobody else has to look there for it, and the time in which it was away does not count.
+    menu.runs = Contains::Yes;
+    assert_eq!(menu.later(HOUR).await?, watching(HOUR, DAY));
+
+    // The yes from before is no yes if nobody can look now.
+    menu.now += DAY;
+    let turn = menu.view().await?.turn;
+    let moved = menu.decide(turn, AtPlace::NotYet).await?;
+    assert_eq!(moved, FlagMove::LookAtPlace);
+    let moved = menu.decide(turn, AtPlace::Failed).await?;
+    assert_eq!(moved, FlagMove::Stands);
+    let said = menu.says().await?;
+    assert!(matches!(said, Next::Stands(Why::CannotTellLive(_))));
+    Ok(())
+}
+
+#[tokio::test]
+async fn whoever_is_cut_off_moves_it_once() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let mut cuts = Cuts::default();
+    let mut moved = None;
+    for _ in 0..Cuts::TRIES {
+        let turn = menu.view().await?.turn;
+        let place = AtPlace::Looked(menu.look_at_place().await?);
+        let flag = menu.look_at_flag().await?;
+        let one = cut_short(cuts.pauses, menu.decide_after(turn, flag, place)).await;
+        // A call that was cut short may still be committing. What is read after this is final.
+        let writer = menu.desk.raw.begin_with("BEGIN IMMEDIATE").await?;
+        writer.rollback().await?;
+        menu.desk.restart().await?;
+        assert!(menu.started().await? <= 1);
+        moved = one;
+        if menu.started().await? == 1 {
+            break;
+        }
+        cuts.enough(false);
+    }
+    assert!(cuts.made > 0, "nothing was cut short");
+    assert_eq!(menu.started().await?, 1);
+    // The Orchard that saved it is gone or is still at it. Nobody else begins.
+    assert_eq!(menu.tick().await?, Next::Stands(Why::Moving));
+    assert_eq!(menu.started().await?, 1);
+    drop(moved);
+    Ok(())
+}
+
+#[tokio::test]
+async fn of_two_hosts_one_moves_it() -> Result<()> {
+    let menu = Menu::open().await?;
+    let turn = menu.view().await?.turn;
+    let place = AtPlace::Looked(menu.look_at_place().await?);
+    let flag = menu.look_at_flag().await?;
+    let both = tokio::try_join!(
+        menu.decide_after(turn, flag, place),
+        menu.decide_after(turn, flag, place)
+    )?;
+    let moves = [&both.0, &both.1].map(|one| matches!(one, FlagMove::Now { .. }));
+    assert_ne!(moves[0], moves[1], "{both:?}");
+    assert!([both.0, both.1].contains(&FlagMove::Stale));
+    assert_eq!(menu.started().await?, 1);
+    Ok(())
+}
+
+/// Somebody else looked after this Host did, so what it saw is old.
+#[tokio::test]
+async fn only_the_newest_look_at_the_flag_decides() -> Result<()> {
+    let menu = Menu::open().await?;
+    let turn = menu.view().await?.turn;
+    let place = AtPlace::Looked(menu.look_at_place().await?);
+    let old = menu.look_at_flag().await?;
+    menu.look_at_flag().await?;
+    let moved = menu.decide_after(turn, old, place).await?;
+    assert_eq!(moved, FlagMove::Stale);
+    assert_eq!(menu.started().await?, 0);
+    Ok(())
+}
+
+/// What nobody knows is found out at the flag itself.
+#[tokio::test]
+async fn a_lost_answer_is_neither_done_again_nor_taken_for_done() -> Result<()> {
+    // It did it, and then the answer was lost.
+    let mut menu = Menu::open().await?;
+    let place = AtPlace::Looked(menu.look_at_place().await?);
+    let moved = menu.decide(menu.view().await?.turn, place).await?;
+    menu.write(&moved);
+    menu.ends(&moved, ActionState::Unsure).await?;
+    assert_eq!(menu.later(60_000).await?, watching(0, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+
+    // It did not, and nobody can know that it never will.
+    let mut menu = Menu::open().await?;
+    let place = AtPlace::Looked(menu.look_at_place().await?);
+    let moved = menu.decide(menu.view().await?.turn, place).await?;
+    menu.ends(&moved, ActionState::Unsure).await?;
+    let asks = Next::Asks(Ask::Unsure);
+    assert_eq!(menu.later(DAY).await?, asks);
+    assert_eq!(menu.started().await?, 1);
+    let shown = menu.asked().await?;
+    done(menu.yes(&shown).await?);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_does_not_work_is_tried_three_times() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    for tries in 1..=3 {
+        let place = AtPlace::Looked(menu.look_at_place().await?);
+        let moved = menu.decide(menu.view().await?.turn, place).await?;
+        menu.ends(&moved, ActionState::Refused).await?;
+        let says = menu.tick().await?;
+        match tries {
+            3 => assert_eq!(says, Next::Asks(Ask::CannotMove)),
+            _ => assert!(matches!(says, Next::Stands(Why::TriesAt(_))), "{says:?}"),
+        }
+        menu.now += HOUR;
+    }
+    assert_eq!(menu.later(DAY).await?, Next::Asks(Ask::CannotMove));
+    Ok(())
+}
+
+/// Orchard stopped right after it wrote, so it never saw that somebody has the flag. The numbers from
+/// then on count all the same.
+#[tokio::test]
+async fn a_limit_that_was_crossed_before_the_first_look_turns_it_off() -> Result<()> {
+    for ended in [ActionState::Did, ActionState::Unsure] {
+        let mut menu = Menu::open().await?;
+        let turn = menu.view().await?.turn;
+        let place = AtPlace::Looked(menu.look_at_place().await?);
+        let moved = menu.decide(turn, place).await?;
+        menu.write(&moved);
+        menu.ends(&moved, ended).await?;
+        let one = menu.view().await?;
+        assert_eq!((one.at.share, one.may_be_open()), (0.0, true));
+        menu.look_at_flag().await?;
+        menu.worst = 0.3;
+        menu.now += HOUR;
+        // Nobody can read the flag, and off is safe without that.
+        let there = menu.outside.clone();
+        menu.outside.share = None;
+        let turn = menu.view().await?.turn;
+        let moved = menu.decide(turn, AtPlace::NotYet).await?;
+        menu.outside = there;
+        menu.write(&moved);
+        menu.ends(&moved, ActionState::Did).await?;
+        assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
+        assert_eq!(menu.wrote, [10.0, 0.0], "{ended:?}");
+    }
+    Ok(())
+}
+
+/// Nobody knows yet whether the first step happened. So the task does not end, and the owner can turn it
+/// off.
+#[tokio::test]
+async fn a_first_step_that_nobody_saw_yet_counts_as_open() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let turn = menu.view().await?.turn;
+    let place = AtPlace::Looked(menu.look_at_place().await?);
+    let moved = menu.decide(turn, place).await?;
+    menu.write(&moved);
+    menu.ends(&moved, ActionState::Unsure).await?;
+    let store = &menu.desk.store;
+    let dropping = orchard_store::Dropping {
+        publication: 1,
+        result: None,
+        stops: &[],
+        waited_for_by: &[],
+        note: "Not worth it",
+    };
+    let dropped = store.drop_task(tap(), &menu.task, dropping).await?;
+    let open = Refusal::FlagIsOpen("menu".into());
+    assert!(matches!(dropped, Tapped::Refused(why) if why == open));
+    let none = design("").replace("```rollout\n\n```\n", "");
+    done(store.revise(tap(), &menu.task, &none, 1).await?);
+    let shown = Approve {
+        revision: 2,
+        newest: 2,
+        publication: 1,
+        plan: menu.desk.plan(&menu.task).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts: None,
+        optional: &[],
+        rollouts: &[],
+    };
+    let approved = store.approve(tap(), &menu.task, shown).await?;
+    assert!(matches!(approved, Tapped::Refused(why) if why == open));
+
+    done(menu.taps(RolloutTap::Off).await?);
+    let at = menu.view().await?.at;
+    assert_eq!((at.share, at.off), (10.0, true));
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_flag_that_somebody_opened_by_hand_is_watched() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    done(menu.taps(RolloutTap::Pause).await?);
+    assert_eq!(menu.tick().await?, Next::Stands(Why::Hold(Hold::Owner)));
+    menu.now += HOUR;
+    menu.outside.share = Some(20.0);
+    menu.outside.version += 1;
+    let one = menu.view().await?;
+    assert!(!one.may_be_open());
+    let look = menu.look_at_flag().await?;
+    let moved = menu.decide_with(one.turn, look, AtPlace::NotYet, false);
+    assert_eq!(moved.await?, FlagMove::LookAtNumbers);
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::MovedByHand(20.0)));
+    assert!(menu.view().await?.may_be_open());
+    menu.worst = 0.3;
+    assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [0.0]);
+    Ok(())
+}
+
+/// A yes and another approval come while Orchard was away, and nobody read the numbers since.
+#[tokio::test]
+async fn a_yes_forgets_no_number_that_nobody_read_yet() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.outside.share = Some(30.0);
+    menu.outside.version += 1;
+    let asks = Next::Asks(Ask::MovedByHand(30.0));
+    assert_eq!(menu.later(HOUR).await?, asks);
+    let read_to = menu.now;
+    menu.now += HOUR;
+    let shown = menu.asked().await?;
+    done(menu.yes(&shown).await?);
+    let at = menu.view().await?.at;
+    assert_eq!((at.since, at.read_to), (menu.now, read_to));
+
+    let store = &menu.desk.store;
+    let slower = design(&block("30% for 24 hours, 100% for 1 day"));
+    done(store.revise(tap(), &menu.task, &slower, 1).await?);
+    done(menu.approve(2, 2, 1, true).await?);
+    let at = menu.view().await?.at;
+    assert_eq!((at.share, at.since, at.read_to), (30.0, menu.now, read_to));
+    menu.worst = 0.3;
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(30.0)));
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+
+    // If they were good, the step has its time without another wait.
+    let mut menu = Menu::at_ten().await?;
+    menu.outside.share = Some(30.0);
+    menu.outside.version += 1;
+    assert_eq!(menu.later(HOUR).await?, asks);
+    menu.now += HOUR;
+    done(menu.yes(&shown).await?);
+    assert_eq!(menu.later(2 * HOUR).await?, watching(2 * HOUR, DAY));
+    Ok(())
+}
+
+/// The owner reopened the work, such as for a design that only now brings the flag.
+#[tokio::test]
+async fn a_merge_of_work_that_is_done_again_opens_nothing() -> Result<()> {
+    let mut menu = Menu::designed("# First, without a flag\n").await?;
+    menu.desk.approve(&menu.task).await?;
+    let result = menu.desk.accept_all(&menu.task).await?;
+    menu.merge_of(&result, "c1").await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    let store = &menu.desk.store;
+    assert!(store.is_merged("home", &menu.task).await?);
+    done(
+        store
+            .revise(tap(), &menu.task, &design(&block(STEPS)), 1)
+            .await?,
+    );
+    let undoes = orchard_store::Undoes {
+        publication: 1,
+        ..orchard_store::Undoes::default()
+    };
+    let again = store.reopen(tap(), &result, undoes, "Now with the flag");
+    done(again.await?);
+    assert!(!store.is_merged("home", &menu.task).await?);
+    done(menu.approve(2, 2, 1, true).await?);
+    assert_eq!(menu.tick().await?, Next::Stands(Why::NotMerged));
+    assert_eq!(menu.wrote, [0.0; 0]);
+    Ok(())
+}
+
+/// Something happened after the page was drawn, and the new question reads like the old one.
+#[tokio::test]
+async fn a_yes_counts_only_for_the_question_that_was_shown() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.worst = 0.2;
+    let asks = Next::Asks(Ask::Again(10.0));
+    assert_eq!(menu.later(HOUR).await?, asks);
+    let old = menu.asked().await?;
+    assert_eq!(menu.later(HOUR).await?, asks);
+    assert_eq!(menu.asked().await?, old, "nothing happened");
+    done(menu.yes(&old).await?);
+    menu.worst = 0.05;
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    menu.worst = 0.9;
+    assert_eq!(menu.later(HOUR).await?, asks);
+    let refused = Tapped::Refused(Refusal::Outdated);
+    assert_eq!(menu.yes(&old).await?, refused);
+
+    // "It runs" is about one merge.
+    let ask_me = |text: &str| text.replace("runs in: production", "runs in: ask me");
+    let mut menu = Menu::designed(&ask_me(&design(&block(STEPS)))).await?;
+    let schedule = ask_me(&block(STEPS));
+    let mut right = menu.may_move(&schedule);
+    right.place = None;
+    let shown = Approve {
+        revision: 1,
+        newest: 1,
+        publication: 0,
+        plan: menu.desk.plan(&menu.task).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts: None,
+        optional: &[],
+        rollouts: &[right],
+    };
+    done(menu.desk.store.approve(tap(), &menu.task, shown).await?);
+    menu.merge_of("r1", "c1").await?;
+    let is_live = |change: &str| Next::Asks(Ask::IsLive(change.into()));
+    assert_eq!(menu.tick().await?, is_live("c1"));
+    let old = menu.asked().await?;
+    menu.merge_of("r2", "c2").await?;
+    assert_eq!(menu.later(1).await?, is_live("c2"));
+    assert_eq!(menu.yes(&old).await?, refused);
+    done(menu.yes(&menu.asked().await?).await?);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    Ok(())
+}
+
+/// Its kind got a new version, or the owner took back the yes to it.
+#[tokio::test]
+async fn only_what_the_owner_agreed_to_turns_it_off() -> Result<()> {
+    let bad = Some(Crossed {
+        watch: 0,
+        value: 0.3,
+    });
+    // Another way up is none of the way down.
+    let mut menu = Menu::at_ten().await?;
+    menu.digest = "what another set and off do";
+    menu.worst = 0.3;
+    assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::Again(10.0)));
+
+    let mut menu = Menu::at_ten().await?;
+    menu.digest = "what set and off are";
+    menu.worst = 0.3;
+    let asks = Next::Asks(Ask::MayTurnOff(bad));
+    assert_eq!(menu.later(HOUR).await?, asks);
+    assert_eq!(menu.wrote, [10.0]);
+    done(menu.yes(&menu.asked().await?).await?);
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+
+    let mut menu = Menu::at_ten().await?;
+    menu.is_usable = false;
+    menu.digest = "";
+    let held = Next::Stands(Why::Hold(Hold::KindChanged));
+    assert_eq!(menu.later(HOUR).await?, held);
+    menu.worst = 0.3;
+    let asks = Next::Asks(Ask::CannotTurnOff(bad));
+    assert_eq!(menu.later(HOUR).await?, asks);
+    done(menu.taps(RolloutTap::Off).await?);
+    assert_eq!(menu.tick().await?, asks, "a tap cannot do it either");
+    assert_eq!(menu.wrote, [10.0]);
+    (menu.is_usable, menu.digest) = (true, DIGEST);
+    assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+    Ok(())
+}
+
+/// Two days are the time of the next step as well, and it still goes up by one.
+#[tokio::test]
+async fn a_computer_that_slept_reads_the_time_that_it_missed() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    assert_eq!(menu.later(4 * DAY).await?, watching(0, 2 * DAY));
+    assert_eq!(menu.wrote, [10.0, 50.0]);
+
+    // It was bad in that time, and the number says so.
+    menu.worst = 0.3;
+    menu.now += 2 * DAY;
+    let says = menu.tick().await?;
+    assert_eq!(says, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [10.0, 50.0, 0.0]);
+
+    // Nobody measured while it slept, so that time is none.
+    let mut menu = Menu::at_ten().await?;
+    menu.now += 2 * DAY;
+    menu.measures = menu.now - HOUR;
+    assert_eq!(menu.tick().await?, Next::Stands(Why::Gap(0)));
+    assert_eq!(menu.later(HOUR).await?, watching(2 * HOUR, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_clock_that_goes_back_begins_the_step_again() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.later(DAY - HOUR).await?;
+    assert_eq!(
+        menu.later(-10 * DAY).await?,
+        Next::Stands(Why::ClockWentBack)
+    );
+    assert_eq!(menu.later(DAY - HOUR).await?, watching(DAY - HOUR, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+    menu.later(HOUR).await?;
+    assert_eq!(menu.wrote, [10.0, 50.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn nothing_goes_up_while_a_number_is_unknown_or_not_good() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.measures = i64::MAX;
+    assert_eq!(
+        menu.later(2 * DAY).await?,
+        Next::Stands(Why::NumberUnknown(0))
+    );
+    menu.measures = 0;
+    menu.worst = 0.15;
+    let says = menu.tick().await?;
+    assert!(matches!(says, Next::Stands(Why::NotGood(_))), "{says:?}");
+    menu.worst = 0.05;
+    assert_eq!(menu.later(DAY - 1).await?, watching(DAY - 1, DAY));
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+/// A pause of the project holds back what goes up, and nothing that protects people.
+#[tokio::test]
+async fn a_crossed_limit_turns_it_off_and_only_the_owner_begins_again() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    let store = &menu.desk.store;
+    let paused = store.pause(tap(), &menu.desk.project, 0, Running::MayFinish);
+    done(paused.await?);
+    assert_eq!(
+        menu.later(DAY).await?,
+        Next::Stands(Why::Hold(Hold::Project))
+    );
+    menu.worst = 0.2;
+    let asks = Next::Asks(Ask::Again(10.0));
+    assert_eq!(menu.later(60_000).await?, asks);
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+    let crossed = menu.view().await?.moves[0].crossed.unwrap();
+    assert_eq!((crossed.watch, crossed.value), (0, 0.2));
+
+    // However good it is after that.
+    let mut projects = menu.desk.store.projects("home").await?.into_iter();
+    let pause = projects.next().unwrap().pause.open();
+    let resumed = menu.desk.store.go_on(tap(), &menu.desk.project, pause, &[]);
+    done(resumed.await?);
+    menu.worst = 0.0;
+    assert_eq!(menu.later(5 * DAY).await?, asks);
+    // An old page asked something else.
+    let old = menu.yes("is_live").await?;
+    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    let shown = menu.asked().await?;
+    done(menu.yes(&shown).await?);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    assert_eq!(menu.wrote, [10.0, 0.0, 10.0]);
+    Ok(())
+}
+
+/// Turning off is tried for as long as it needs, also if nobody can read the flag.
+#[tokio::test]
+async fn off_comes_again_until_the_flag_shows_it() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.worst = 0.5;
+    for _ in 0..5 {
+        let moved = menu
+            .decide(menu.view().await?.turn, AtPlace::NotYet)
+            .await?;
+        menu.ends(&moved, ActionState::Refused).await?;
+        menu.now += 2 * HOUR;
+    }
+    let there = menu.outside.clone();
+    menu.outside.share = None;
+    let moved = menu
+        .decide(menu.view().await?.turn, AtPlace::NotYet)
+        .await?;
+    menu.outside = there;
+    menu.write(&moved);
+    menu.ends(&moved, ActionState::Unsure).await?;
+    assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn somebody_else_who_moves_it_makes_orchard_ask() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.outside.share = Some(30.0);
+    menu.outside.version += 1;
+    let asks = Next::Asks(Ask::MovedByHand(30.0));
+    assert_eq!(menu.later(DAY).await?, asks);
+    assert_eq!(menu.later(10 * DAY).await?, asks);
+    let shown = menu.asked().await?;
+
+    // It moved once more after the page was drawn.
+    menu.outside.share = Some(31.0);
+    menu.outside.version += 1;
+    menu.tick().await?;
+    let old = menu.yes(&shown).await?;
+    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    let shown = menu.asked().await?;
+    done(menu.yes(&shown).await?);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    menu.later(DAY).await?;
+    assert_eq!(menu.wrote, [10.0, 50.0]);
+
+    menu.outside.variant = "old";
+    menu.outside.version += 1;
+    assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::ChangedByHand));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    done(menu.taps(RolloutTap::Pause).await?);
+    assert_eq!(
+        menu.later(3 * DAY).await?,
+        Next::Stands(Why::Hold(Hold::Owner))
+    );
+    done(menu.goes_on().await?);
+    assert_eq!(menu.later(HOUR).await?, watching(HOUR, DAY));
+
+    done(menu.taps(RolloutTap::Off).await?);
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+
+    let id = menu.view().await?.id;
+    let one = named("takes it over");
+    let store = &menu.desk.store;
+    let shown = menu.view().await?.shown;
+    let leave = || store.tap_rollout(one, &id, RolloutTap::Leave(&shown), menu.now);
+    done(leave().await?);
+    assert_eq!(leave().await?, Tapped::Repeat(id.clone()));
+    let turn = menu.view().await?.turn;
+    assert_eq!(
+        menu.decide(turn, AtPlace::NotYet).await?,
+        FlagMove::Stale,
+        "it is over"
+    );
+    assert_eq!(menu.view().await?.ended.unwrap().0, RolloutEnd::Left);
+    Ok(())
+}
+
+/// Two tabs are open, and the older one shows what is over.
+#[tokio::test]
+async fn an_old_page_ends_no_newer_pause_and_leaves_no_open_flag_alone() -> Result<()> {
+    let refused = Refusal::Outdated.into();
+    let mut menu = Menu::at_ten().await?;
+    done(menu.taps(RolloutTap::Pause).await?);
+    let old = menu.view().await?.shown;
+    done(menu.goes_on().await?);
+    done(menu.taps(RolloutTap::Pause).await?);
+    assert_eq!(menu.taps(RolloutTap::GoOn(&old)).await?, refused);
+    assert_eq!(menu.taps(RolloutTap::Leave(&old)).await?, refused);
+    assert!(menu.view().await?.paused);
+    done(menu.goes_on().await?);
+
+    // A step can be on its way before a look shows it.
+    let mut other = Menu::at_ten().await?;
+    other.now += DAY;
+    let view = other.view().await?;
+    let place = AtPlace::Looked(other.look_at_place().await?);
+    let moved = other.decide(view.turn, place).await?;
+    assert!(matches!(moved, FlagMove::Now { .. }), "{moved:?}");
+    let leave = RolloutTap::Leave(&view.shown);
+    assert_eq!(other.taps(leave).await?, refused);
+
+    // Somebody else can open it further.
+    let mut other = Menu::at_ten().await?;
+    let old = other.view().await?.shown;
+    other.outside.share = Some(60.0);
+    other.outside.version += 1;
+    other.later(HOUR).await?;
+    let leave = RolloutTap::Leave(&old);
+    assert_eq!(other.taps(leave).await?, refused);
+
+    // Looking alone changes nothing on the page, and a step does.
+    let old = menu.view().await?.shown;
+    menu.later(HOUR).await?;
+    assert_eq!(menu.view().await?.shown, old);
+    menu.later(DAY).await?;
+    assert_eq!(menu.wrote, [10.0, 50.0]);
+    assert_eq!(menu.taps(RolloutTap::Leave(&old)).await?, refused);
+    // Stopping counts from any page, and nobody takes that back from an old one before it happened.
+    let old = menu.view().await?.shown;
+    done(menu.taps(RolloutTap::Off).await?);
+    assert_eq!(menu.taps(RolloutTap::Leave(&old)).await?, refused);
+    menu.tick().await?;
+
+    // It asks, and was paused since this page was read. A yes would end that.
+    let (asks, shown) = (menu.asked().await?, menu.view().await?.shown);
+    done(menu.taps(RolloutTap::Pause).await?);
+    let yes = |shown| RolloutTap::Yes { asks: &asks, shown };
+    assert_eq!(menu.taps(yes(&shown)).await?, refused);
+    assert!(menu.view().await?.paused);
+    let shown = menu.view().await?.shown;
+    done(menu.taps(yes(&shown)).await?);
+    assert!(!menu.view().await?.paused);
+    Ok(())
+}
+
+/// Neither a rule of the owner nor an agent with one, for as long as Orchard moves it.
+#[tokio::test]
+async fn nobody_else_moves_a_flag_with_a_schedule() -> Result<()> {
+    let menu = Menu::at_ten().await?;
+    let by_rule = async || {
+        let wanted = ByRule {
+            look: menu.look_at_flag().await?,
+            what: ToActFor {
+                artifact: &menu.flag,
+                action: "roll_out",
+                task: &menu.task,
+                draft: None,
+            },
+            kind: &flags(),
+            operation: &outside::request(),
+            words: &|given, _| Ok((given.clone(), words())),
+        };
+        let store = &menu.desk.store;
+        store.begin_by_rule("home", wanted, menu.now).await
+    };
+    assert_eq!(by_rule().await?, Allowed::No(NotNow::HasSchedule));
+    done(menu.leaves().await?);
+    assert_ne!(by_rule().await?, Allowed::No(NotNow::HasSchedule));
+    Ok(())
+}
+
+/// A tap can come while the program of a move is about to write.
+#[tokio::test]
+async fn a_tap_stops_what_did_not_write_yet() -> Result<()> {
+    for wants in ["pause", "off", "leave"] {
+        let menu = Menu::open().await?;
+        let place = AtPlace::Looked(menu.look_at_place().await?);
+        let moved = menu.decide(menu.view().await?.turn, place).await?;
+        let FlagMove::Now { id, .. } = &moved else {
+            panic!("{moved:?}")
+        };
+        done(match wants {
+            "pause" => menu.taps(RolloutTap::Pause).await?,
+            "off" => menu.taps(RolloutTap::Off).await?,
+            _ => menu.leaves().await?,
+        });
+        let store = &menu.desk.store;
+        assert!(
+            !store.may_still_move("home", id, menu.now).await?,
+            "{wants:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_design_holds_it_and_its_approval_ends_the_old_right() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    let slower = design(&block("10% for 24 hours, 20% for 2 days, 100% for 1 day"));
+    let store = &menu.desk.store;
+    done(store.revise(tap(), &menu.task, &slower, 1).await?);
+    assert_eq!(
+        menu.later(DAY).await?,
+        Next::Stands(Why::Hold(Hold::NewerDesign))
+    );
+    assert_eq!(menu.wrote, [10.0]);
+
+    // Without the right for the new one, nobody would watch what is open.
+    let open = menu.approve(2, 2, 1, false).await?;
+    assert_eq!(open, Tapped::Refused(Refusal::FlagIsOpen("menu".into())));
+    let first = menu.view().await?.id;
+    done(menu.approve(2, 2, 1, true).await?);
+    assert_ne!(menu.view().await?.id, first);
+    let old = menu.desk.store.rollout("home", &first).await?.unwrap();
+    assert_eq!(old.ended.unwrap().0, RolloutEnd::Replaced);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    menu.later(DAY).await?;
+    assert_eq!(menu.wrote, [10.0, 20.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
+    let whole = block(STEPS);
+    let without = whole.replace("runs in: production\n", "");
+    let mut menu = Menu::designed(&design(&without)).await?;
+    let no = menu.approve(1, 1, 0, false).await?;
+    let Tapped::Refused(Refusal::Schedule(why)) = no else {
+        panic!("{no:?}")
+    };
+    assert!(why.contains("“runs in”"), "{why}");
+
+    // The schedule that the owner read is not the one of this design.
+    let mut menu = Menu::designed(&design(&whole)).await?;
+    let other = block("100% for 1 day");
+    let rights = [menu.may_move(&other)];
+    let shown = Approve {
+        revision: 1,
+        newest: 1,
+        publication: 0,
+        plan: menu.desk.plan(&menu.task).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts: None,
+        optional: &[],
+        rollouts: &rights,
+    };
+    let no = menu.desk.store.approve(tap(), &menu.task, shown).await?;
+    assert_eq!(no, Tapped::Refused(Refusal::Outdated));
+
+    // The yes for the flag can come later, and only for the design that counts.
+    done(menu.approve(1, 1, 0, false).await?);
+    assert!(menu.desk.store.rollouts("home").await?.is_empty());
+    let rights = [menu.may_move(&whole)];
+    let store = &menu.desk.store;
+    let old = store.let_move(tap(), &menu.task, (2, 1), &rights).await?;
+    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    let nobody_linked = ["something else".to_owned()];
+    let of_another = MayMove {
+        numbers: &nobody_linked,
+        ..rights[0]
+    };
+    let unlinked = store
+        .let_move(tap(), &menu.task, (1, 1), &[of_another])
+        .await?;
+    assert_eq!(unlinked, Tapped::Refused(Refusal::Outdated));
+    let once = named("later");
+    done(store.let_move(once, &menu.task, (1, 1), &rights).await?);
+    let twice = store.let_move(once, &menu.task, (1, 1), &rights).await?;
+    assert_eq!(twice, Tapped::Repeat(menu.task.clone()));
+    assert_eq!(menu.tick().await?, Next::Stands(Why::NotMerged));
+
+    // One flag has one schedule that moves it, whichever task it is.
+    let rights = [menu.may_move(&whole)];
+    let store = &menu.desk.store;
+    let other = new_task(&menu.desk, &design(&whole)).await?;
+    for theirs in ["menu", "production", "errors"] {
+        link(store, "home", linked(theirs, &other)).await?;
+    }
+    let shown = Approve {
+        plan: menu.desk.plan(&other).await?.version,
+        revision: 1,
+        newest: 1,
+        publication: 0,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts: None,
+        optional: &[],
+        rollouts: &rights,
+    };
+    let no = store.approve(tap(), &other, shown).await?;
+    let Tapped::Refused(Refusal::Schedule(why)) = no else {
+        panic!("{no:?}")
+    };
+    assert!(why.contains("“A new menu” already"), "{why}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn it_stands_still_once_the_kind_or_a_link_is_another() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.digest = "something else";
+    assert_eq!(
+        menu.later(DAY).await?,
+        Next::Stands(Why::Hold(Hold::KindChanged))
+    );
+    menu.digest = DIGEST;
+    assert_eq!(menu.later(1).await?, watching(1, DAY));
+    sqlx::query("UPDATE artifact_links SET ended=1 WHERE artifact=?")
+        .bind(&menu.errors)
+        .execute(&menu.desk.raw)
+        .await?;
+    assert_eq!(
+        menu.later(DAY).await?,
+        Next::Stands(Why::Hold(Hold::LinkEnded))
+    );
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+/// Nobody would watch it after that, so it goes off first.
+#[tokio::test]
+async fn a_task_with_an_open_flag_does_not_just_end() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    let drops = || orchard_store::Dropping {
+        publication: 1,
+        result: None,
+        stops: &[],
+        waited_for_by: &[],
+        note: "Not worth it",
+    };
+    // One that ended all the same goes nowhere.
+    let over = "INSERT INTO drops(space,task,at,by,note) SELECT space,id,1,'Kim','' FROM tasks";
+    sqlx::query(over).execute(&menu.desk.raw).await?;
+    let held = Next::Stands(Why::Hold(Hold::TaskIsOver));
+    assert_eq!(menu.later(DAY).await?, held);
+    assert_eq!(menu.wrote, [10.0]);
+    sqlx::query("DELETE FROM drops")
+        .execute(&menu.desk.raw)
+        .await?;
+
+    let store = &menu.desk.store;
+    let dropped = store.drop_task(tap(), &menu.task, drops()).await?;
+    assert!(
+        matches!(dropped, Tapped::Refused(Refusal::FlagIsOpen(_))),
+        "{dropped:?}"
+    );
+    done(menu.taps(RolloutTap::Off).await?);
+    menu.tick().await?;
+    done(
+        menu.desk
+            .store
+            .drop_task(tap(), &menu.task, drops())
+            .await?,
+    );
+    assert_eq!(menu.view().await?.ended.unwrap().0, RolloutEnd::Over);
+    Ok(())
+}
+
+/// The owner can still tap at it, because off is possible at any time. No tap opens it.
+#[tokio::test]
+async fn in_an_archived_project_no_flag_goes_up() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let (store, project) = (&menu.desk.store, &menu.desk.project);
+    let shown = store.archiving("home", project).await?;
+    let requests = shown.pull_requests.iter();
+    let requests: Vec<_> = requests.map(|one| (one.task.clone(), one.number)).collect();
+    let seen = SeenArchiving {
+        newest: shown.newest,
+        stops: &[],
+        open_tasks: shown.open_tasks,
+        pull_requests: &requests,
+        waited_for_by: &[],
+    };
+    done(store.archive_project(tap(), project, seen).await?);
+
+    done(menu.taps(RolloutTap::Pause).await?);
+    done(menu.goes_on().await?);
+    let held = Next::Stands(Why::Hold(Hold::Project));
+    assert_eq!(menu.tick().await?, held);
+    assert_eq!(menu.later(DAY).await?, held);
+    assert!(menu.wrote.is_empty(), "{:?}", menu.wrote);
+    Ok(())
+}
+
+/// The place changes with each deployment of anybody, for as long as the flag opens.
+#[tokio::test]
+async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    menu.desk.accept_all(&menu.task).await?;
+    let many = async |menu: &Menu| {
+        let all = menu.desk.store.news_for_owner("home").await?;
+        assert!(all.iter().all(|one| one.artifact == menu.place));
+        Ok::<_, sqlx::Error>(all.iter().map(|one| one.many).sum::<i64>())
+    };
+    menu.runs = Contains::No;
+    menu.look_at_place().await?;
+    let before = many(&menu).await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    assert_eq!(many(&menu).await?, before, "the change is there");
+    menu.runs = Contains::No;
+    menu.look_at_place().await?;
+    assert_eq!(many(&menu).await?, before + 1, "it was taken back");
+    // What came until then stays quiet. Nobody else looks at what comes later.
+    done(menu.leaves().await?);
+    assert_eq!(many(&menu).await?, before + 1);
+    menu.now += HOUR;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    assert_eq!(many(&menu).await?, before + 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn others_hear_how_far_the_flag_of_a_task_is() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let on = async |menu: &Menu, point| {
+        let id = menu.view().await?.id;
+        menu.desk.store.report_flags("home", &id).await?;
+        let plan = menu.desk.plan(&menu.task).await?;
+        assert_eq!(plan.flag.as_deref(), Some("menu"));
+        let word = plan.words.iter().rfind(|word| word.point == point);
+        Ok::<_, sqlx::Error>(word.is_some_and(|word| word.reached))
+    };
+    menu.desk.accept_all(&menu.task).await?;
+    assert!(!on(&menu, Point::FlagSome).await?);
+    menu.tick().await?;
+    assert!(on(&menu, Point::FlagSome).await?);
+    assert!(!on(&menu, Point::FlagEveryone).await?);
+    menu.later(DAY).await?;
+    menu.later(2 * DAY).await?;
+    assert!(on(&menu, Point::FlagEveryone).await?);
+
+    // What Orchard gave says nothing once somebody else moved it, or nobody can read it.
+    menu.outside.share = Some(30.0);
+    menu.outside.version += 1;
+    menu.tick().await?;
+    assert_eq!(menu.view().await?.seen, Some(30.0));
+    assert!(!on(&menu, Point::FlagEveryone).await?);
+    menu.outside.share = Some(100.0);
+    menu.outside.version += 1;
+    menu.tick().await?;
+    assert!(on(&menu, Point::FlagEveryone).await?);
+    menu.outside.share = None;
+    menu.tick().await?;
+    assert_eq!(menu.view().await?.seen, None);
+    let id = menu.view().await?.id;
+    menu.desk.store.report_flags("home", &id).await?;
+    let plan = menu.desk.plan(&menu.task).await?;
+    let words = plan
+        .words
+        .iter()
+        .filter(|word| word.point == Point::FlagEveryone);
+    assert!(words.into_iter().all(|word| !word.fresh));
+    menu.outside.share = Some(100.0);
+    menu.tick().await?;
+
+    done(menu.taps(RolloutTap::Off).await?);
+    menu.tick().await?;
+    assert!(!on(&menu, Point::FlagSome).await?);
+    Ok(())
+}
+
+/// The older data has a design with a schedule that somebody approved, and that gives no right.
+#[tokio::test]
+async fn older_data_moves_nothing_until_the_owner_says_so() -> Result<()> {
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, false).await?);
+    menu.merge().await?;
+    let before = format!("PRAGMA user_version = {}", orchard_store::VERSION - 1);
+    for older in ["DROP TABLE rollout_moves", "DROP TABLE rollouts", &before] {
+        sqlx::query(older).execute(&menu.desk.raw).await?;
+    }
+    menu.desk.restart().await?;
+    let number: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&menu.desk.raw)
+        .await?;
+    assert_eq!(number, orchard_store::VERSION);
+    let store = &menu.desk.store;
+    assert!(store.rollouts("home").await?.is_empty());
+    let schedule = block(STEPS);
+    let rights = [menu.may_move(&schedule)];
+    done(store.let_move(tap(), &menu.task, (1, 1), &rights).await?);
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    menu.tick().await?;
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}

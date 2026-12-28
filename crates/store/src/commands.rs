@@ -30,6 +30,10 @@ pub enum Refusal {
     /// What was on screen is no longer current.
     Outdated,
     NoteNeeded,
+    /// An agent has these words, so they can no longer be changed or taken back.
+    AlreadyGiven,
+    /// A thread is never empty.
+    ThreadBegins,
     /// Nobody knows whether the same action happened before. The owner has to say so first, or to try
     /// it again knowing that.
     StillUnsure,
@@ -86,6 +90,10 @@ pub enum Refusal {
     EditsNotKept,
     /// A task of another project waits for one in this one. This is its title.
     WaitedFor(String),
+    /// The design names a flag, and this is what is wrong with its schedule.
+    Schedule(String),
+    /// Some people get this flag, and nobody would watch it any more. This is its title.
+    FlagIsOpen(String),
     /// Another project has this key or had it.
     KeyTaken {
         key: String,

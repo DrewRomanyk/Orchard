@@ -381,6 +381,12 @@ CREATE TABLE IF NOT EXISTS deliveries (
     generation INTEGER,
     -- Words of others that a worker took without a tap.
     automatic INTEGER NOT NULL DEFAULT 0 CHECK (automatic IN (0, 1)),
+    -- When a worker got it last, also if that one is over. Empty if a worker got it before Orchard
+    -- wrote that down.
+    given TEXT,
+    -- The delivery whose place this one took, because the owner gave a note other words. Always the
+    -- first of them.
+    first INTEGER,
     UNIQUE (space, phase, seq),
     CHECK ((generation IS NOT NULL) = (state IN ('leased', 'done'))),
     FOREIGN KEY (space, seq) REFERENCES events (space, seq),
@@ -638,6 +644,77 @@ CREATE UNIQUE INDEX IF NOT EXISTS actions_by_call ON artifact_actions (space, pr
     WHERE proposed_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS drafts_of_kinds ON artifact_actions (moment)
     WHERE moment IS NOT NULL AND state = 'asks';
+
+-- The right to move one flag by the steps of an approved design, and where that is, see decision 020.
+-- `turn` goes up with each change of it, so whoever read outside before that decides nothing.
+CREATE TABLE IF NOT EXISTS rollouts (
+    space TEXT NOT NULL,
+    id TEXT NOT NULL,
+    task TEXT NOT NULL,
+    publication INTEGER NOT NULL,
+    -- The newest design when it was approved. A later one holds the steps.
+    newest INTEGER NOT NULL,
+    artifact TEXT NOT NULL,
+    place TEXT,
+    -- The artifacts of its numbers, in the order of the schedule.
+    numbers TEXT NOT NULL CHECK (json_valid(numbers)),
+    schedule TEXT NOT NULL,
+    says TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    set_by TEXT NOT NULL,
+    set_at INTEGER NOT NULL,
+    ended TEXT CHECK (ended IN ('done', 'replaced', 'left', 'over')),
+    ended_by TEXT,
+    ended_at INTEGER,
+    turn INTEGER NOT NULL DEFAULT 0,
+    -- What Orchard gave last, and what the last look read. Nobody could read it if that is NULL.
+    share REAL NOT NULL CHECK (share BETWEEN 0 AND 100),
+    seen REAL,
+    since INTEGER NOT NULL,
+    read_to INTEGER NOT NULL,
+    is_off INTEGER NOT NULL DEFAULT 0 CHECK (is_off IN (0, 1)),
+    -- The owner said off since, so what its kind does for that now counts as well.
+    off_by_owner INTEGER NOT NULL DEFAULT 0 CHECK (off_by_owner IN (0, 1)),
+    next INTEGER NOT NULL DEFAULT 0 CHECK (next IN (0, 1)),
+    asked_at INTEGER NOT NULL,
+    -- The turn in which the owner paused it, so that nobody ends a newer pause from an old page.
+    paused INTEGER,
+    -- The change that the owner said is live, if the design names no place.
+    is_live TEXT,
+    -- What it said the last time, and the numbers that this rests on.
+    stands TEXT CHECK (json_valid(stands)),
+    stands_since INTEGER,
+    measured TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(measured)),
+    PRIMARY KEY (space, id),
+    CHECK ((ended IS NULL) = (ended_at IS NULL)),
+    FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
+    FOREIGN KEY (space, place) REFERENCES artifacts (space, id)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS rollouts_of_a_flag ON rollouts (space, artifact) WHERE ended IS NULL;
+CREATE INDEX IF NOT EXISTS rollouts_by_task ON rollouts (space, task);
+
+-- Each time that Orchard moved a flag. It is open until a reading shows what came of it, and there is
+-- one open at a time.
+CREATE TABLE IF NOT EXISTS rollout_moves (
+    space TEXT NOT NULL,
+    rollout TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    was REAL NOT NULL,
+    becomes REAL NOT NULL,
+    why TEXT NOT NULL CHECK (json_valid(why)),
+    tries INTEGER NOT NULL DEFAULT 1,
+    at INTEGER NOT NULL,
+    seen_at INTEGER,
+    closed INTEGER NOT NULL DEFAULT 0 CHECK (closed IN (0, 1)),
+    PRIMARY KEY (space, rollout, number),
+    FOREIGN KEY (space, rollout) REFERENCES rollouts (space, id),
+    FOREIGN KEY (space, action) REFERENCES artifact_actions (space, id)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_move ON rollout_moves (space, rollout) WHERE closed = 0;
 
 -- A draft is for the version that it was written for, and for a task that still has the artifact.
 CREATE TRIGGER IF NOT EXISTS drafts_of_other_version AFTER UPDATE OF version, gone ON artifacts
@@ -1519,6 +1596,16 @@ CREATE TRIGGER IF NOT EXISTS action_rules_update AFTER UPDATE ON action_rules BE
     INSERT INTO changes (space, project) VALUES (new.space, new.project);
 END;
 
+CREATE TRIGGER IF NOT EXISTS rollouts_insert AFTER INSERT ON rollouts BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM tasks WHERE space=new.space AND id=new.task;
+END;
+
+CREATE TRIGGER IF NOT EXISTS rollouts_update AFTER UPDATE OF ended, share, is_off, next, paused, is_live ON rollouts
+WHEN (new.ended, new.share, new.is_off, new.next, new.paused, new.is_live)
+    IS NOT (old.ended, old.share, old.is_off, old.next, old.paused, old.is_live) BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM tasks WHERE space=new.space AND id=new.task;
+END;
+
 CREATE TRIGGER IF NOT EXISTS projects_settings AFTER UPDATE OF name, base, checks ON projects BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
 END;
@@ -1843,7 +1930,9 @@ CREATE TABLE IF NOT EXISTS lead_news (
 -- What the owner and the Leads of a project wrote to each other. It outlives every run. The run is
 -- the one that read the owner's message last, or the one that wrote the Lead's. A message of the
 -- owner is answered once a Lead wrote back and named it or a later one, and `answer` is what it
--- wrote.
+-- wrote. One that the owner took back answers itself, so nobody waits for an answer to it, and no
+-- agent and no page gets its words. `given` is when that run got it, and empty if that was before
+-- Orchard wrote it down.
 CREATE TABLE IF NOT EXISTS lead_messages (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
@@ -1856,6 +1945,7 @@ CREATE TABLE IF NOT EXISTS lead_messages (
     generation INTEGER,
     call TEXT,
     answer INTEGER REFERENCES lead_messages (seq),
+    given TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
@@ -2003,6 +2093,7 @@ CREATE TABLE IF NOT EXISTS thread_messages (
     generation INTEGER,
     call TEXT,
     answer INTEGER REFERENCES thread_messages (seq),
+    given TEXT,
     UNIQUE (space, phase, generation, call),
     CHECK (speaker = 'owner' OR (generation IS NOT NULL AND call IS NOT NULL AND answer IS NULL)),
     FOREIGN KEY (space, phase) REFERENCES threads (space, phase),

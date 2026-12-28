@@ -4,9 +4,11 @@
 mod github;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod opening;
+mod places;
 mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod sending;
+mod shop;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod switch;
 mod taps;
@@ -1585,6 +1587,36 @@ fn a_tap_from_an_old_screen_changes_nothing() {
     assert!(!heard.contains("Discard your changes.") && !heard.contains("Start over."));
 }
 
+/// The page of a workflow that can leave something out. An old one, or one that shows other parts, approves
+/// nothing.
+#[test]
+fn an_approval_has_one_choice_for_each_part() {
+    let place = Place::new();
+    with_a_rollout(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.tap(
+        &format!("/api/projects/{project}/tasks"),
+        &may_leave_out(&orchard, DESIGN),
+    );
+    let id = text(&task["id"]);
+    let path = format!("/api/tasks/{id}/approve");
+    let mut approve = approval(&task);
+    let right = switched(true, false);
+    for other in other_choices(&right) {
+        approve["optional"] = other.clone();
+        if other.is_null() {
+            approve.as_object_mut().unwrap().remove("optional");
+        }
+        let (status, why) = orchard.refused(&path, &approve);
+        assert_eq!(status, 409, "{other}: {why}");
+    }
+    assert!(orchard.task(id)["design"].get("publication").is_none());
+    approve["optional"] = right;
+    let done = orchard.tap(&path, &approve);
+    assert_eq!(done["optional"][0]["on"], true);
+}
+
 /// The tap was on its way while another tab saved a newer revision.
 #[test]
 fn an_approval_names_the_newest_revision_that_was_on_screen() {
@@ -1608,6 +1640,24 @@ fn an_approval_names_the_newest_revision_that_was_on_screen() {
     assert_eq!(approved["design"]["publication"]["revision"], 2);
 }
 
+/// Each choice that is there left out, turned into another one or said twice, and also none at all.
+fn other_choices(right: &Value) -> Vec<Value> {
+    let right = right.as_array().unwrap();
+    let mut all = vec![Value::Null, json!([])];
+    for at in 0..right.len() {
+        let mut fewer = right.clone();
+        let gone = fewer.remove(at);
+        all.push(fewer.into());
+        let mut other = right.clone();
+        other[at]["name"] = "Another".into();
+        all.push(other.into());
+        let mut twice = right.clone();
+        twice.push(gone);
+        all.push(twice.into());
+    }
+    all
+}
+
 /// A tap that says something else than what is there now, in one field at a time.
 fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
     let commands = right
@@ -1615,7 +1665,8 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         .is_some();
     let one = match field {
         "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
-        "waiting" => json!("m99"),
+        "waiting" | "message" => json!("m99"),
+        "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
         "leftOut" => json!("l99"),
@@ -1643,6 +1694,18 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "sends" if right.is_none() => return vec![],
         _ => json!(1),
     };
+    if field == "rollouts" {
+        // Without any the owner approves the design and gives no right for a flag.
+        let read = right.cloned();
+        let read =
+            read.unwrap_or_else(|| json!([{ "says": "Orchard moves something.", "shown": "k" }]));
+        let other = ["says", "shown"].into_iter().map(|part| {
+            let mut other = read.clone();
+            other[0][part] = format!("{}0", text(&read[0][part])).into();
+            other
+        });
+        return other.collect();
+    }
     let Some(right) = right else {
         return vec![one];
     };
@@ -1890,7 +1953,14 @@ impl Taps<'_> {
         let place = self.left.iter().position(|tap| tap.route == route);
         let compared = place.map_or(vec![], |place| self.left.remove(place).compared);
         for field in compared {
-            for wrong in wrong(&field, body.get(&field)) {
+            let another = json!([{ "part": "phase", "name": "Another", "on": true }]);
+            let all = match (&*field, route.ends_with("/proposals/accept")) {
+                // These have nothing to leave out, see `an_approval_has_one_choice_for_each_part`.
+                ("optional", false) => vec![another],
+                ("optional", true) => vec![json!([{ "key": "t99", "chosen": another }])],
+                _ => wrong(&field, body.get(&field)),
+            };
+            for wrong in all {
                 let mut old = body.clone();
                 match &wrong {
                     Value::Null => _ = old.as_object_mut().unwrap().remove(&field),
@@ -1927,6 +1997,54 @@ fn paid_by_use(orchard: &Orchard) -> Value {
     let known = orchard.get("/api/accounts");
     let mut known = known.as_array().unwrap().iter();
     known.find(|one| one["name"] == "Work").unwrap().clone()
+}
+
+/// Orchard moves a flag only where something is linked that says how far it is.
+fn tap_a_flag(left: &mut Vec<taps::Tap>) {
+    let shop = shop::Shop::new();
+    let orchard = shop.host();
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    let task = shop.task(&orchard);
+    shop.link_all(&orchard, &task);
+    let shown = orchard.task(&task);
+    let read = shop::read_plans(&shown);
+    let path = format!("/api/tasks/{task}");
+    let mut approve = approval(&shown);
+    for other in wrong("rollouts", Some(&read)) {
+        approve["rollouts"] = other;
+        let (status, why) = orchard.refused(&format!("{path}/approve"), &approve);
+        assert_eq!(status, 409, "{why}");
+    }
+    orchard.tap(&format!("{path}/approve"), &approval(&shown));
+    let body = json!({ "publication": 1, "revision": 1, "rollouts": read });
+    let route = "POST /api/tasks/:id/rollouts";
+    taps.tap(route, &format!("{path}/rollouts"), &body);
+    shop.merged(&task);
+    shop.passes(shop::HOUR, 0.01);
+    shop::until_share(&shop, &orchard, &task, 10);
+
+    let old_page = |one: &Value, does: &str| {
+        for other in wrong("shown", Some(&one["shown"])) {
+            let mut body = shop::tap_on(one, does);
+            body["shown"] = other.clone();
+            let (status, why) = orchard.refused(&shop::flag_path(one), &body);
+            let wanted = if other.is_null() { 400 } else { 409 };
+            assert_eq!(status, wanted, "{does}: {why}");
+        }
+    };
+    let paused = shop::taps(&orchard, &shop::rollout(&orchard, &task), "pause");
+    old_page(&paused["rollouts"][0], "go_on");
+    old_page(&paused["rollouts"][0], "leave");
+    shop::taps(&orchard, &paused["rollouts"][0], "go_on");
+    shop.passes(shop::HOUR, 0.4);
+    let asks = shop::until_state(&orchard, &task, "asks");
+    let (path, yes) = (shop::flag_path(&asks), shop::tap_on(&asks, "yes"));
+    taps.tap("POST /api/rollouts/:id", &path, &yes);
+    *left = taps.left;
 }
 
 /// Only a kind can open something without a tap, so this has a project whose kind does that.
@@ -2403,6 +2521,11 @@ fn tap_a_thread(taps: &mut Taps, place: &Place) {
     let route = "POST /api/threads/:id/messages";
     let told = taps.tap(route, &format!("{path}/messages"), &write);
     assert_eq!(told["newest"], 2, "sent twice, it is one message");
+    let route = "POST /api/threads/:id/messages/change";
+    let change = json!({ "message": "2", "was": "It was fast.", "text": "It was." });
+    taps.tap(route, &format!("{path}/messages/change"), &change);
+    let talk = taps.orchard.get(&format!("{path}/messages"));
+    assert_eq!(talk[1]["text"], "It was.");
     let stop = json!({ "generation": 1 });
     let ended = taps.tap("POST /api/threads/:id/stop", &format!("{path}/stop"), &stop);
     assert_eq!(ended["status"], "stopped");
@@ -2931,7 +3054,14 @@ finish
             "kind": "question", "taskId": id, "id": question_id, "says": format!("Question: {ask_words}"),
         },
     });
-    taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
+    let wrote = taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
+    let change = json!({ "message": wrote[0]["n"].to_string(), "was": "What is left?" });
+    let route = "POST /api/projects/:id/lead/messages/change";
+    let talk = taps.tap(route, &format!("{path}/change"), &change);
+    assert_eq!(
+        (&talk[0]["fate"]["state"], &talk[0]["text"]),
+        (&json!("taken_back"), &json!(""))
+    );
     tap_a_thread(&mut taps, &place);
     let path = format!("{question}/take");
     let take = json!({ "version": 2 });
@@ -2973,6 +3103,14 @@ finish
     let task = orchard.until_status(&id, BUILD, "stopped");
     let (path, body) = note(&task, BUILD, "And softer.");
     let task = orchard.tap(&path, &body);
+    let waits = phase(&task, BUILD)["waiting"].as_array().unwrap();
+    let noted = waits.iter().find(|one| one["text"] == "And softer.");
+    let change = json!({
+        "message": noted.unwrap()["id"], "was": "And softer.", "text": "Softer.",
+        "publication": task["design"]["publication"]["number"],
+    });
+    let route = "POST /api/phases/:id/notes/change";
+    let task = taps.tap(route, &format!("{path}/change"), &change);
     let (path, mut body) = resume(&task, BUILD);
     assert!(body["setAside"].is_string(), "{body}");
     // The result of a check may come in at any time, so the page leaves it out.
@@ -3029,6 +3167,7 @@ finish
     tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);
     tap_who_may_open(&mut taps.left);
+    tap_a_flag(&mut taps.left);
     tap_things_outside(&mut taps.left);
     tap_a_lost_run(&mut taps.left);
     archive_it_all(&mut taps, &place);
@@ -3649,7 +3788,19 @@ hang
     drop(orchard);
     let orchard = Orchard::start(&place);
     assert_eq!(orchard.get(&path), talk);
+    // Its answer still says with what it ran once another run is the newest one.
+    place.sql(
+        "UPDATE runs SET asked_model='big', asked_effort='high';
+        INSERT INTO run_models(space,phase,generation,model,answered)
+        SELECT space,phase,generation,'big-2',1 FROM runs",
+    );
     orchard.tap(&path, &write("Which?", 1, 2));
+    let talk = orchard.get(&path);
+    let ran = json!({
+        "asks": { "model": "big", "effort": "high" },
+        "models": [{ "name": "big-2", "answered": true }],
+    });
+    assert_eq!((&talk[0]["ran"], &talk[1]["ran"]), (&Value::Null, &ran));
     let phase = place
         .rows("SELECT id FROM phases WHERE task IS NULL")
         .remove(0);
@@ -3968,6 +4119,83 @@ fn a_pack_cannot_pass_for_orchards_own_or_mix_two_phases() {
     for branch in branches {
         place.git(&["rev-parse", "--verify", &format!("refs/heads/{branch}")]);
     }
+}
+
+/// The answer to a new task got lost, and the page sends the same again. By then the workflow can say
+/// something else, have another name or be gone. The task is there all the same, and stays the only one.
+#[test]
+fn a_task_sent_again_is_the_same_one_whatever_became_of_its_workflow() {
+    let place = Place::new();
+    let pack = place.path("packs/a-pack");
+    let flow = pack.join("workflows/ring");
+    fs::create_dir_all(&flow).unwrap();
+    let workflow = |name: &str, step: &str| {
+        let workflow = json!({
+            "version": "1.0.0", "name": name, "description": "It rings.",
+            "phases": [{ "name": step, "purpose": "Do it.", "proof": "It is there.",
+                "readOnly": false, "skills": [] }],
+        });
+        fs::write(flow.join("workflow.json"), workflow.to_string()).unwrap();
+    };
+    workflow("Ring", "Build");
+    fs::write(flow.join("design.md"), DESIGN).unwrap();
+    let about = |workflows: Value| {
+        let about = json!({
+            "format": 1, "name": "a-pack", "version": "1.0.0", "description": "Rings.",
+            "skills": [], "workflows": workflows,
+        });
+        fs::write(pack.join("pack.json"), about.to_string()).unwrap();
+    };
+    about(json!(["ring"]));
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let tasks = format!("/api/projects/{project}/tasks");
+    let mut sent = json!({
+        "requestId": new_id(), "title": "Noon", "outcome": "It rings.", "design": DESIGN,
+        "workflow": "a-pack/ring", "fingerprint": orchard.fingerprint("a-pack/ring"),
+    });
+    let made = orchard.tap(&tasks, &sent);
+    let same = |why: &str| {
+        assert_eq!(orchard.tap(&tasks, &sent)["id"], made["id"], "{why}");
+        let all = orchard.get("/api/tasks");
+        assert_eq!(all.as_array().unwrap().len(), 1, "{why}");
+    };
+    same("nothing changed");
+    workflow("Ring", "Build it");
+    same("other steps");
+    workflow("Ring loudly", "Build it");
+    same("another name");
+    about(json!([]));
+    same("gone");
+
+    // Only the very same is a repeat, and a new tap still needs a workflow.
+    for (field, other) in [("title", "Midnight"), ("workflow", "a-pack/other")] {
+        let mut another = sent.clone();
+        another[field] = other.into();
+        let (_, why) = orchard.refused(&tasks, &another);
+        assert!(why.contains("already sent with something else"), "{why}");
+    }
+    sent["requestId"] = new_id().into();
+    orchard.refused(&tasks, &sent);
+}
+
+/// The same with a new project, whose folder can be somewhere else by then.
+#[test]
+fn a_project_sent_again_is_the_same_one_wherever_its_folder_went() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let sent = json!({
+        "requestId": new_id(), "name": "Bells", "repo": place.repo(),
+        "git": place.repo().join(".git"), "base": "main", "checks": [],
+    });
+    let made = orchard.tap("/api/projects", &sent);
+    fs::rename(place.repo(), place.path("moved")).unwrap();
+    assert_eq!(orchard.tap("/api/projects", &sent)["id"], made["id"]);
+    assert_eq!(orchard.get("/api/projects").as_array().unwrap().len(), 1);
+    let mut new = sent.clone();
+    new["requestId"] = new_id().into();
+    let (_, why) = orchard.refused("/api/projects", &new);
+    assert!(why.contains("There is no folder"), "{why}");
 }
 
 /// The owner reads which sections of a design nobody has written yet, on the task and in a Lead's

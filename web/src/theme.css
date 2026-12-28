@@ -48,6 +48,9 @@
   --color-chart-2: light-dark(#7a55c7, #9887ef);
   --color-chart-3: light-dark(#e0669f, #e24d8b);
 
+  /* How full something is. It is a gray, because the owner wants no bar that seems to say good or bad. */
+  --color-level: light-dark(#74777b, #85888d);
+
   --font-sans: "Avenir Next", Seravek, "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   --font-serif: initial;
@@ -89,6 +92,10 @@
 }
 
 @layer base {
+  /* What catches a tap beside a menu has no height of its own, so our bars would lie above it and get that tap.
+     https://base-ui.com/react/overview/quick-start#portals */
+  #root { isolation: isolate; }
+
   /* As the system, unless the owner chose one. All colors above follow it.
      Not scoped to :root so a theme sample can show light and dark side by side with the same tokens. */
   :root { color-scheme: light dark; }

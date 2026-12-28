@@ -553,17 +553,16 @@ pub(crate) async fn is_as_seen(
         return Ok(false);
     }
     for (phase, generation) in seen.phases {
-        // Also one that this tap switches on. Whether it may start is asked once that is done.
-        let now: (bool, i64) = sqlx::query_as(
-            "SELECT EXISTS (SELECT 1 FROM phases WHERE space=?1 AND task=?2 AND id=?3),
-            (SELECT coalesce(max(generation),0) FROM workers WHERE space=?1 AND phase=?3)",
+        // Also one that this tap switches on. Whether it is one of the task that may start is what
+        // `add` asks, once that is done.
+        let now: i64 = sqlx::query_scalar(
+            "SELECT coalesce(max(generation),0) FROM workers WHERE space=? AND phase=?",
         )
         .bind(space)
-        .bind(task)
         .bind(phase)
         .fetch_one(&mut *tx)
         .await?;
-        if now != (true, *generation) {
+        if now != *generation {
             return Ok(false);
         }
     }

@@ -296,6 +296,10 @@ pub fn full_phase() -> Phase {
                 commit: s("abc123"),
                 output: s("1 failed"),
             }),
+            fate: (kind == MessageKind::Note).then(|| fate(FateState::Waits)),
+            first: (kind == MessageKind::Note).then(|| s("m-2")),
+            outdated: (kind == MessageKind::Note).then_some(true),
+            has_it: (kind == MessageKind::Note).then_some(true),
         }),
         part_of: Some(s("Build")),
         shares_agent: Some(true),
@@ -310,6 +314,10 @@ pub fn full_phase() -> Phase {
             text: s("Keep the old name too."),
             at: s(AT),
             check: None,
+            fate: Some(fate(FateState::Read)),
+            first: None,
+            outdated: Some(true),
+            has_it: None,
         }],
         blocked_by: Some(s("Its design is not approved.")),
         starts_without: Some(WithoutMerge {
@@ -622,6 +630,25 @@ pub fn initiative() -> Initiative {
     }
 }
 
+/// What became of the owner's words in this state.
+pub fn fate(state: FateState) -> Fate {
+    let waits = state == FateState::Waits;
+    Fate {
+        state,
+        may_change: waits,
+        may_take_back: waits,
+        at: (!waits && state != FateState::TakenBack).then(|| s(AT)),
+    }
+}
+
+fn fate_at(state: TalkState) -> FateState {
+    match state {
+        TalkState::Waits => FateState::Waits,
+        TalkState::WithLead => FateState::Got,
+        TalkState::Answered => FateState::Read,
+    }
+}
+
 /// One of the owner in this state, or one of the Lead.
 pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
     LeadMessage {
@@ -639,11 +666,16 @@ pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
             begins: s("Why is the export slow?"),
             newest: 4,
         }),
+        fate: state.map(|state| fate(fate_at(state))),
         about: state.is_some().then(|| about(AboutKind::Question)),
         marks: MarkKind::ALL.iter().map(|what| lead_mark(*what)).collect(),
         initiative: state.is_some().then(|| WishedIn {
             initiative_id: s("i-1"),
             name: s("Quiet nights"),
+        }),
+        ran: state.is_none().then(|| Ran {
+            asks: Some(asks()),
+            models: run().models,
         }),
         state,
     }
@@ -707,6 +739,8 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         review: None,
         optional: None,
         off_steps: None,
+        rollouts: vec![],
+        rollout_plans: None,
     }
 }
 
@@ -1146,6 +1180,7 @@ pub fn repository(branch: Option<&str>) -> Repository {
         commit: branch.map(|_| read_at().commit),
         checks: vec![check_command()],
         how_to_try: branch.map(|_| how_to_try()),
+        branches: vec![s("main"), s("next")],
     }
 }
 
@@ -1177,6 +1212,10 @@ pub fn lead(status: LeadStatus) -> Lead {
             text: s("Where do tests live?"),
             at: s(AT),
             check: None,
+            fate: None,
+            first: None,
+            outdated: None,
+            has_it: None,
         }],
         run: working.then(run),
         detail: working.then(|| s("It is busy.")),
@@ -1255,6 +1294,10 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         pays: s("Your plan"),
         budget,
         starts,
+        cannot: Cannot {
+            steer: s("It takes no words while it works."),
+            interrupt: s("Orchard cannot do this yet."),
+        },
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
         limit: (!available).then(|| UsageLimit {
             until: s("2026-12-27T09:30:00Z"),
@@ -1473,6 +1516,7 @@ pub fn thread_message(state: Option<TalkState>) -> ThreadMessage {
         at: s(AT),
         text: s("Why is the export slow?"),
         state,
+        fate: state.map(|state| fate(fate_at(state))),
         read: state.is_none().then(read_at),
     }
 }
@@ -1843,7 +1887,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
-            "optional": [{"part": "phase", "name": "Rollout", "on": true}]}),
+            "optional": [{"part": "phase", "name": "Rollout", "on": true}],
+            "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
         ),
         (
             "ChosenOptional",
@@ -1852,6 +1897,18 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "LineOptional",
             json!({"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}),
+        ),
+        (
+            "ReadPlan",
+            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}),
+        ),
+        (
+            "LetMove",
+            json!({"requestId": "1", "publication": 1, "revision": 2, "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
+        ),
+        (
+            "MoveRollout",
+            json!({"requestId": "1", "does": "yes", "asks": "again 10% 1800000000000", "shown": "[4,2,0.0,true]"}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
@@ -2020,6 +2077,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "working": true, "outdates": "r"}),
         ),
         (
+            "ChangeWords",
+            json!({"requestId": "1", "message": "1", "was": "n", "text": "m"}),
+        ),
+        (
+            "ChangeNote",
+            json!({"requestId": "1", "message": "m1", "was": "n", "text": "m", "publication": 1}),
+        ),
+        (
             "AddBranch",
             json!({"requestId": "1", "resultId": "r", "branch": "orchard/t-build"}),
         ),
@@ -2048,7 +2113,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "AcceptProposal",
-            json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
+            json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
             "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3,
             "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}]}),
@@ -2075,6 +2140,7 @@ pub fn proposal_wait(on: Option<Id>, on_new: Option<String>) -> ProposalWait {
         says: s("Implement waits until “Write a month as CSV” is merged."),
         why: s("It calls that code."),
         reached: false,
+        until: Point::Merged,
         on,
         on_new,
     }
@@ -2263,6 +2329,18 @@ pub fn would_bring() -> WouldBring {
     }
 }
 
+pub fn could_wait() -> CouldWait {
+    let circle = CannotWait {
+        task_id: s("T2"),
+        why: s("It waits for this task, so both would wait for ever."),
+    };
+    CouldWait {
+        step: StepKind::Phase,
+        phase: Some(s("Build")),
+        not: vec![circle],
+    }
+}
+
 pub fn review_text() -> ReviewText {
     ReviewText {
         start: s("**Review of commit c1.**"),
@@ -2447,7 +2525,90 @@ pub fn full_task() -> Task {
             begins: s("Why is the export slow?"),
         }),
         review: Some(review()),
+        rollouts: vec![rollout(RolloutState::Asks)],
+        rollout_plans: Some(rollout_plans()),
         ..task
+    }
+}
+
+pub fn rollout_step(is: Option<StepIs>) -> RolloutStep {
+    RolloutStep {
+        share: s("10%"),
+        lasts: s("1 day"),
+        is,
+    }
+}
+
+pub fn rollout_plan() -> RolloutPlan {
+    RolloutPlan {
+        flag: s("menu"),
+        steps: vec![rollout_step(None)],
+        says: s("Orchard moves “menu” by itself: 10% for 1 day."),
+        missing: vec![s(
+            "Link the number to this task. The design calls it /home/kim/errors.jsonl.",
+        )],
+        clean_up: s("14 days after everyone has it"),
+        shown: Some(s("k1 k2")),
+        not_enough: Some(s("orders that were made have to be sent again")),
+    }
+}
+
+pub fn rollout_plans() -> RolloutPlans {
+    RolloutPlans {
+        plans: vec![rollout_plan()],
+        wrong: Some(s("The schedule of “menu” does not say “steps”.")),
+    }
+}
+
+pub fn rollout_number(is: NumberIs) -> RolloutNumber {
+    RolloutNumber {
+        artifact_id: s("a-3"),
+        title: s("errors.jsonl"),
+        limits: s("good up to 0.1, off from 0.2, with 500 measured at least"),
+        is: Some(is),
+        value: Some(s("0.4 at worst, 900 measured")),
+    }
+}
+
+pub fn rollout_move() -> RolloutMove {
+    RolloutMove {
+        action_id: s("x-1"),
+        says: s("10% → off"),
+        at: s(AT),
+        seen: true,
+        why: Some(s("errors.jsonl was 0.4")),
+    }
+}
+
+pub fn rollout_asks() -> RolloutAsks {
+    RolloutAsks {
+        id: s("again 10%"),
+        yes: Some(s("Begin again with 10%")),
+    }
+}
+
+pub fn rollout(state: RolloutState) -> Rollout {
+    Rollout {
+        id: s("o-1"),
+        artifact_id: s("a-2"),
+        flag: s("menu"),
+        state,
+        share: Some(s("0%")),
+        was: Some(s("10%")),
+        steps: vec![rollout_step(Some(StepIs::Next))],
+        now: s("It is off for everyone. Shall it begin again with 10%?"),
+        numbers: vec![rollout_number(NumberIs::Crossed)],
+        moves: vec![rollout_move()],
+        clean_up: s("14 days after everyone has it"),
+        says: s("Orchard moves “menu” by itself: 10% for 1 day."),
+        by: s("Drew"),
+        at: s(AT),
+        paused: false,
+        shown: s("[4,2,0.0,true]"),
+        can: RolloutDoes::ALL.to_vec(),
+        since: Some(s(AT)),
+        asks: Some(rollout_asks()),
+        not_enough: Some(s("orders that were made have to be sent again")),
     }
 }
 

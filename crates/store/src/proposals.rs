@@ -1,5 +1,5 @@
-//! A list of new tasks that the Lead proposes and the owner accepts with one tap, or not at all. The
-//! contract is in `contracts/proposal`.
+//! A list of new tasks that the Lead proposes and the owner accepts with one tap, without those that
+//! they leave out, or not at all. The contract is in `contracts/proposal`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7,6 +7,7 @@ use orchard_core::{
     AccountKind, RoutePolicy,
     point::{Point, Reading},
     priority::Priority,
+    rollout::named as schedules,
     wait::{Other, Step, Wait, check},
 };
 use serde::{Deserialize, Serialize};
@@ -191,6 +192,8 @@ pub enum Unfit {
     Wait(orchard_core::wait::Refused<On>),
     /// The tap does not approve its design, or the list names no phase for its start.
     CannotStart,
+    /// It waits for this line, which the owner leaves out.
+    LeftOut(On),
     /// The account that the owner chose does not allow it now.
     Start(Refusal),
 }
@@ -220,12 +223,18 @@ pub enum NotAccepted {
     WorkflowChanged(String),
     /// The project's checks are others now.
     ChecksChanged,
+    /// The owner leaves out a line with this key, which the list does not have.
+    NoSuchLine(String),
+    /// The owner leaves out every line. Then they decline the list.
+    NothingLeft,
 }
 
 /// What the owner's tap says, as it was on screen.
 #[derive(Clone, Copy, Debug)]
 pub struct Accept<'a> {
     pub number: i64,
+    /// The keys of the lines that become no task. No other line may wait for one of them.
+    pub leaves: &'a BTreeSet<&'a str>,
     /// The account of each line that starts by itself, by its key. The others ask the owner first.
     pub starts: &'a BTreeMap<&'a str, &'a str>,
     /// What the workers of these lines ask their tool for, by the key of the line. Without one it
@@ -312,13 +321,24 @@ pub struct Decision {
     pub at: String,
     /// The account of each line that starts by itself.
     pub starts: BTreeMap<String, String>,
-    /// The task that each line became.
+    /// The task that each line became. One of an accepted list that is not here was left out.
     pub tasks: BTreeMap<String, String>,
     /// What the same tap chose for the optional parts of each line.
     pub optional: BTreeMap<String, Vec<Choice>>,
 }
 
 impl ProposalView {
+    /// The titles of the lines that the owner left out when they accepted the list.
+    pub fn left_out(&self) -> Vec<&str> {
+        let accepted = self.decision.as_ref().filter(|decision| decision.accepted);
+        let Some(Decision { tasks, .. }) = accepted else {
+            return vec![];
+        };
+        let left = self.list.tasks.iter();
+        let left = left.filter(|line| !tasks.contains_key(&line.key));
+        left.map(|line| &*line.title).collect()
+    }
+
     /// The phases that start by themselves if the owner lets this line start: those that the Lead
     /// named, or else all of them, as when the owner approves the design on the task's page. Never one
     /// that `chosen` leaves off. `None` if accepting the list does not approve its design. Approving
@@ -432,8 +452,9 @@ impl Store {
         Ok(Proposed::Open(number))
     }
 
-    /// The owner accepts exactly this list, and all of its tasks are created, or none. `workflows` are
-    /// the snapshots of today. Nothing starts here. Gives the task of each line.
+    /// The owner accepts exactly this list without the lines that they leave out. All of the others are
+    /// created, or none. `workflows` are the snapshots of today. Nothing starts here. Gives the task of
+    /// each line.
     pub async fn accept_proposal(
         &self,
         tap: Tap<'_>,
@@ -443,6 +464,7 @@ impl Store {
         let space = tap.space;
         let Accept {
             number,
+            leaves,
             starts,
             asks,
             accounts,
@@ -466,6 +488,10 @@ impl Store {
         let what = match pause {
             Some(number) => json(&(what, "pause", number)),
             None => what,
+        };
+        let what = match leaves.is_empty() {
+            true => what,
+            false => json(&(what, "leaves", leaves)),
         };
         let what = with_tries(what, tries);
         let chosen: BTreeMap<_, _> = (optional.iter())
@@ -498,7 +524,12 @@ impl Store {
         if !starts.is_empty() && !is_same(&mut tx, space, &shown.project, pause).await? {
             return Ok(Ok(Refusal::Outdated.into()));
         }
+        let list = &match shown.list.without(leaves) {
+            Ok(list) => list,
+            Err(why) => return Ok(Err(why)),
+        };
         let changed = (shown.workflows.iter())
+            .filter(|(name, _)| list.tasks.iter().any(|line| line.workflow == **name))
             .find(|(name, then)| workflows.get(*name) != Some(&then.snapshot));
         if let Some((name, _)) = changed {
             return Ok(Err(NotAccepted::WorkflowChanged(name.clone())));
@@ -512,7 +543,6 @@ impl Store {
         if from_json::<Vec<ProjectCheck>>(&checks)? != shown.checks {
             return Ok(Err(NotAccepted::ChecksChanged));
         }
-        let list = &shown.list;
         let misfit = |line: &str, why| {
             let line = line.to_owned();
             Ok(Err(NotAccepted::Misfit(Misfit { line, why })))
@@ -538,6 +568,18 @@ impl Store {
         let may_start: BTreeMap<_, _> = list.tasks.iter().filter_map(may_start).collect();
         if let Some(key) = starts.keys().find(|key| !may_start.contains_key(**key)) {
             return misfit(key, Unfit::CannotStart);
+        }
+
+        // Its links come after its task, and the owner reads there what Orchard will do.
+        let flag = list.tasks.iter().filter(|line| line.accept);
+        let mut flag = flag.filter(|line| schedules(&line.design) != Ok(vec![]));
+        if let Some(line) = flag.next() {
+            let title = &line.title;
+            let why = format!(
+                "The design of “{title}” has a schedule for a flag. So it cannot be approved with a list, \
+                 but only on the page of its task."
+            );
+            return Ok(Ok(Refusal::Schedule(why).into()));
         }
 
         decide(&mut tx, tap, number, true, &json(starts)).await?;
@@ -1094,6 +1136,29 @@ async fn fits(
 }
 
 impl List {
+    /// The list with only the lines that the owner takes. A line keeps every wait that the owner read, so
+    /// one that waits for a line that is left out does not fit.
+    fn without(&self, leaves: &BTreeSet<&str>) -> std::result::Result<Self, NotAccepted> {
+        let has = |key: &str| self.tasks.iter().any(|line| line.key == key);
+        if let Some(key) = leaves.iter().find(|key| !has(key)) {
+            return Err(NotAccepted::NoSuchLine((*key).into()));
+        }
+        let mut list = self.clone();
+        list.tasks.retain(|line| !leaves.contains(&*line.key));
+        if list.tasks.is_empty() {
+            return Err(NotAccepted::NothingLeft);
+        }
+        for line in &list.tasks {
+            let mut waits = line.waits.iter();
+            let left = |on: &On| matches!(on, On::New(key) if leaves.contains(&**key));
+            if let Some(wait) = waits.find(|wait| left(&wait.on)) {
+                let why = line.unfit(Unfit::LeftOut(wait.on.clone()));
+                return why.map(|()| list.clone()).map_err(NotAccepted::Misfit);
+            }
+        }
+        Ok(list)
+    }
+
     /// Whether this wait of a list that is open holds nothing back after the tap.
     fn reaches(&self, look: &Look<'_>, wait: &LineWait) -> bool {
         match &wait.on {

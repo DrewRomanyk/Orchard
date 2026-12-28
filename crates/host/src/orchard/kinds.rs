@@ -352,6 +352,31 @@ pub(super) struct AllKinds {
     lost: Vec<(String, Override)>,
 }
 
+/// Every artifact that belongs to a task, with the kinds if there is one.
+pub(super) struct Linked {
+    artifacts: Vec<ArtifactView>,
+    kinds: Option<AllKinds>,
+}
+
+impl Linked {
+    /// The kinds with changed files that the owner used so far.
+    pub fn standing(&self) -> Vec<String> {
+        let known = self.kinds.iter().flat_map(|all| &all.known);
+        let standing = known.filter(|known| {
+            let mut there = self.artifacts.iter();
+            known.asks_again() && there.any(|one| one.kind == known.kind.name)
+        });
+        standing.map(|known| known.kind.name.clone()).collect()
+    }
+
+    pub fn pull_requests(&self) -> impl Iterator<Item = &ArtifactView> {
+        self.artifacts.iter().filter(|one| {
+            let known = self.kinds.as_ref().and_then(|all| all.named(&one.kind));
+            known.is_some_and(|known| known.kind.icon.as_deref() == Some("pull_request"))
+        })
+    }
+}
+
 impl AllKinds {
     pub fn named(&self, name: &str) -> Option<&Arc<Known>> {
         self.known.iter().find(|one| one.kind.name == name)
@@ -520,19 +545,15 @@ impl Orchard {
         }
     }
 
-    /// The kinds with changed files that the owner used so far.
-    pub(super) async fn standing_kinds(&self) -> Reply<Vec<String>> {
-        let there = self.store.artifacts(SPACE).await?;
-        if there.iter().all(|one| one.links.is_empty()) {
-            return Ok(vec![]);
-        }
-        let standing = self.all_kinds().await?.known.into_iter();
-        let standing = standing.filter(|known| {
-            let mut there = there.iter();
-            known.asks_again()
-                && there.any(|one| one.kind == known.kind.name && !one.links.is_empty())
-        });
-        Ok(standing.map(|known| known.kind.name.clone()).collect())
+    /// Reads the files of every kind, so only if something is linked at all.
+    pub(super) async fn linked(&self) -> Reply<Linked> {
+        let mut artifacts = self.store.artifacts(SPACE).await?;
+        artifacts.retain(|one| !one.links.is_empty());
+        let kinds = match artifacts.is_empty() {
+            true => None,
+            false => Some(self.all_kinds().await?),
+        };
+        Ok(Linked { artifacts, kinds })
     }
 
     /// The panel out of the files that the owner agreed to.

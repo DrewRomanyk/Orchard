@@ -97,6 +97,10 @@ desk! {
         decline_action(owner: &str, action: &str, no: DeclineAction) -> ArtifactAction;
         /// Whether one happened of which nobody knows it.
         settle_action(owner: &str, action: &str, said: SettleAction) -> ArtifactAction;
+        /// Orchard moves the flags of the approved design from now on.
+        let_move(owner: &str, task: &str, new: LetMove) -> Task;
+        /// What the owner wants with a flag that Orchard moves. Off answers once that was tried.
+        move_rollout(owner: &str, rollout: &str, new: MoveRollout) -> Task;
         /// What the task wants to hear of it. It also confirms a link of an agent.
         change_link(owner: &str, link: &str, new: ChangeLink) -> Artifact;
         unlink(owner: &str, link: &str, un: Unlink) -> Artifact;
@@ -126,6 +130,8 @@ desk! {
         /// `of` is `Phase.newerBase` and `save` the number of the newest save, or 0. An answer about
         /// other ones is refused.
         newer_base(phase: &str, of: &str, save: i64) -> WouldBring;
+        /// What one more wait of this task would be about now.
+        could_wait(task: &str) -> CouldWait;
         /// For the owner to copy. This asks nobody.
         review_text(task: &str) -> ReviewText;
         /// What would be sent. This asks the project's place, and changes nothing there. `accepting`
@@ -229,6 +235,8 @@ desk! {
         /// Starts nothing. It stops a Lead at work, if the owner saw that it was.
         refresh_lead(owner: &str, project: &str, refresh: RefreshLead) -> Vec<LeadMessage>;
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
+        /// What the owner wrote and no agent got yet gets another wording, or is taken back.
+        change_words_to_lead(owner: &str, project: &str, change: ChangeWords) -> Vec<LeadMessage>;
         accept_proposal(owner: &str, project: &str, accept: AcceptProposal) -> Vec<Proposal>;
         decline_proposal(owner: &str, project: &str, decline: DeclineProposal) -> Vec<Proposal>;
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
@@ -242,6 +250,7 @@ desk! {
         resume(owner: &str, phase: &str, resume: Continue) -> Task;
         stop(owner: &str, phase: &str, stop: Stop) -> Task;
         add_note(owner: &str, phase: &str, note: Note) -> Task;
+        change_note(owner: &str, phase: &str, change: ChangeNote) -> Task;
         decide_result(owner: &str, phase: &str, decision: ResultDecision) -> Task;
         reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
         take_result(owner: &str, phase: &str, take: TakeResult) -> Task;
@@ -272,6 +281,7 @@ desk! {
         take_back_reader(owner: &str, reader: &str, take: TakeBackReader) -> Vec<Reader>;
         start_thread(owner: &str, start: StartThread) -> Thread;
         write_in_thread(owner: &str, thread: &str, write: WriteInThread) -> Thread;
+        change_words_in_thread(owner: &str, thread: &str, change: ChangeWords) -> Thread;
         stop_thread(owner: &str, thread: &str, stop: Stop) -> Thread;
         /// Its answers are read up to this message.
         see_thread(owner: &str, thread: &str, see: SeeThread) -> Thread;
@@ -1082,6 +1092,9 @@ told! {
         state: ProposalState,
         why: String,
         titles: Vec<String>,
+        /// Those of `titles` that the owner left out when they accepted the list. They are no tasks.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<String>,
     }
 
     struct PlannedTask {

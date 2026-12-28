@@ -1,6 +1,8 @@
 use orchard_core::delivery::{Chosen, Delivery};
 use sqlx::{Executor, Result, Row, Sqlite, SqliteConnection};
 
+use crate::own_words::place;
+
 /// The messages for one phase in this state, oldest first.
 pub(crate) async fn deliveries(
     db: impl Executor<'_, Database = Sqlite>,
@@ -9,14 +11,15 @@ pub(crate) async fn deliveries(
     state: &str,
     generation: Option<i64>,
 ) -> Result<Vec<Delivery>> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(concat!(
         "SELECT d.id,e.artifact,e.kind,e.revision,e.key,e.value,e.author,
         a.wording,a.response,o.consequence FROM deliveries d JOIN events e USING(space,seq)
         LEFT JOIN answers a ON e.connection IS NULL AND a.space=d.space AND a.request=e.artifact
             AND a.kind=e.kind
         LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
-        WHERE d.space=? AND d.phase=? AND d.state=? AND d.generation IS ? ORDER BY d.seq",
-    )
+        WHERE d.space=? AND d.phase=? AND d.state=? AND d.generation IS ? ORDER BY ",
+        place!(),
+    ))
     .bind(space)
     .bind(phase)
     .bind(state)

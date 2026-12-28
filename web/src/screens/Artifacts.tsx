@@ -1,4 +1,4 @@
-import { type MouseEvent, useEffect, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useRef } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact, Task, TaskArtifact } from "../api/types.ts";
@@ -10,12 +10,11 @@ import { Inert } from "../text/Text.tsx";
 import { firstFields, whatItIs } from "../ui/kinds.ts";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { hasOwnPart } from "../ui/phases.ts";
-import { href } from "../ui/route.ts";
+import { href, openPanel } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
 import { actsChanged, ActsThen, ArtifactView, FieldValue, KindIcon } from "./Artifact.tsx";
-import { Window } from "./TaskBar.tsx";
 
 // The things outside that belong to a task: a pull request, a flag, a ticket. Each opens beside the task.
 
@@ -28,17 +27,15 @@ export interface Opens {
 
 /** Whatever is linked to the task and has no part of its own on the page. */
 export function ArtifactsPart({ task, ...opens }: Opens & { task: Task }) {
-  const [adds, add] = useState(false);
   const all = task.artifacts.filter(({ artifact }) => !hasOwnPart(artifact));
   if (!all.length) return null;
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base" aria-labelledby="artifacts">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="artifacts" tabIndex={-1} className="text-title font-semibold">Linked to this task</h2>
-        {task.stage !== "dropped" && <Button variant="outline" size="sm" onClick={() => add(true)}><Plus />Add</Button>}
+        {task.stage !== "dropped" && <Button variant="outline" size="sm" id="add-artifact" onClick={() => openPanel(`do.${task.id}.artifact`)}><Plus />Add</Button>}
       </div>
       <Rows of={all} {...opens} />
-      <Window title="Add an artifact" open={adds} close={() => add(false)}>{() => <Add task={task} open={(id) => { add(false); opens.open(id); }} />}</Window>
     </section>
   );
 }

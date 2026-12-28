@@ -148,13 +148,18 @@ def change(path, flag, reading, action, inputs):
     if variant not in flag["variants"]:
         raise Refusal("Choose an existing variant.")
     edits = {}
-    if action in ("advance", "set_share") and inputs.keys() == {"variant", "percent"}:
+    if action in ("advance", "set_share", "roll_out") and inputs.keys() == {"variant", "percent"}:
         shares = reading["data"]["shares"]
         if not shares:
             raise Refusal("This rule is too complex to change with a percentage.")
         if action == "advance" and (reading["fields"]["state"] != "on"
                                     or variant != shares[0][0] or inputs["percent"] <= shares[0][1]):
             raise Refusal("Turn the flag on and choose a larger share for the first variant in the rule.")
+        # The share in a reading is the one of the first variant, so nobody could see another one move.
+        if action == "roll_out" and variant != shares[0][0]:
+            raise Refusal("The rule has to name this variant first.")
+        if action == "roll_out":
+            edits[(*path, "state")] = "ENABLED"
         parts = flag["targeting"]["fractional"]
         offset = len(parts) - len(shares)
         weights = weights_for(parts[offset:], variant, inputs["percent"])
@@ -193,6 +198,19 @@ def act(q):
             if problem:
                 return problem
         return {"did": {"says": "The file has the requested setting.", "version": version}}
+
+
+def did_it(q):
+    """The file keeps no log, so this compares it with what stood there before and with what was asked."""
+    now = look(q["artifact"]["id"]).get("reading")
+    if q["action"] != "roll_out" or not now:
+        return {"unsure": "Nobody can read this flag now."}
+    if now["version"] == q["artifact"]["version"]:
+        return {"did_not": "The file is as it was before."}
+    asked = dict(state="on", **q["input"])
+    if all(now["fields"][name] == value for name, value in asked.items()):
+        return {"did": {"says": "The file has the requested setting.", "version": now["version"]}}
+    return {"unsure": "The file changed, and it says something else."}
 
 
 def look(identity):
@@ -244,7 +262,7 @@ def answer(q):
         except (Gone, *errors):
             return [{"refused": "Cannot safely read or replace this flag file."}]
     if q["question"] == "did_it":
-        return [{"unsure": "Flag files have no operation log."}]
+        return [did_it(q)]
     if q["question"] == "moment":
         a = q["artifact"]
         reading = look(a["id"]).get("reading")

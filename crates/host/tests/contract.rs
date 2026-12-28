@@ -141,6 +141,56 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..off_step()
     };
     add("OffStep", vec![json(&off_step()), json(&alone)]);
+    let quiet = Rollout {
+        share: None,
+        was: None,
+        since: None,
+        asks: None,
+        not_enough: None,
+        ..rollout(RolloutState::Waits)
+    };
+    let states = all(RolloutState::ALL, |state| json(&rollout(state)));
+    add("Rollout", [vec![json(&quiet)], states].concat());
+    let enough = RolloutPlan {
+        shown: None,
+        not_enough: None,
+        ..rollout_plan()
+    };
+    add("RolloutPlan", vec![json(&rollout_plan()), json(&enough)]);
+    let readable = RolloutPlans {
+        wrong: None,
+        ..rollout_plans()
+    };
+    add(
+        "RolloutPlans",
+        vec![json(&rollout_plans()), json(&readable)],
+    );
+    let mut steps = vec![json(&rollout_step(None))];
+    steps.extend(all(StepIs::ALL, |is| json(&rollout_step(Some(is)))));
+    add("RolloutStep", steps);
+    let not_measured = RolloutNumber {
+        is: None,
+        value: None,
+        ..rollout_number(NumberIs::Unknown)
+    };
+    let numbers = all(NumberIs::ALL, |is| json(&rollout_number(is)));
+    add(
+        "RolloutNumber",
+        [vec![json(&not_measured)], numbers].concat(),
+    );
+    let plain = RolloutMove {
+        why: None,
+        ..rollout_move()
+    };
+    add("RolloutMove", vec![json(&rollout_move()), json(&plain)]);
+    let only_there = RolloutAsks {
+        yes: None,
+        ..rollout_asks()
+    };
+    add(
+        "RolloutAsks",
+        vec![json(&rollout_asks()), json(&only_there)],
+    );
     let starts = full.starts_itself.unwrap();
     let over = StartsItself {
         holds: false,
@@ -187,6 +237,14 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     add("TaskPlan", vec![json(&plan()), json(&full_plan())]);
     add("Wait", waits().iter().map(json).collect());
+    let could = could_wait();
+    add("CannotWait", vec![json(&could.not[0])]);
+    let merging = CouldWait {
+        step: StepKind::Merging,
+        phase: None,
+        not: vec![],
+    };
+    add("CouldWait", vec![json(&could), json(&merging)]);
     add("Word", words().iter().map(json).collect());
     add(
         "DroppedTask",
@@ -797,6 +855,8 @@ const PARTS: &[&str] = &[
     "CameFrom",
     "CheckThen",
     "CheckNews",
+    "Fate",
+    "Cannot",
     "ReviewThen",
     "Preparing",
     "Unseen",
@@ -817,6 +877,7 @@ const PARTS: &[&str] = &[
     "Becomes",
     "NotPassed",
     "ReadAt",
+    "Ran",
     "Reviewed",
     "Sends",
     "SendingShown",
@@ -925,6 +986,9 @@ fn the_host_reads_what_the_client_sends() {
             "Approval" => reads::<Approval>(name, &body, required),
             "ChosenOptional" => reads::<ChosenOptional>(name, &body, required),
             "LineOptional" => reads::<LineOptional>(name, &body, required),
+            "LetMove" => reads::<LetMove>(name, &body, required),
+            "ReadPlan" => reads::<ReadPlan>(name, &body, required),
+            "MoveRollout" => reads::<MoveRollout>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
@@ -950,6 +1014,8 @@ fn the_host_reads_what_the_client_sends() {
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "RefreshLead" => reads::<RefreshLead>(name, &body, required),
             "WriteToLead" => reads::<WriteToLead>(name, &body, required),
+            "ChangeWords" => reads::<ChangeWords>(name, &body, required),
+            "ChangeNote" => reads::<ChangeNote>(name, &body, required),
             "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
             "UsualAgent" => reads::<UsualAgent>(name, &body, required),
             "LineStart" => reads::<LineStart>(name, &body, required),

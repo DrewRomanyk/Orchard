@@ -174,13 +174,18 @@ impl Orchard {
                 self.everything_changed();
             }
             if let Ok(state) = answer {
-                merged |= matches!(
+                let is_merged = matches!(
                     &state,
                     SendingState::Opened {
                         stood: Stood::Merged,
                         ..
                     }
                 );
+                if is_merged {
+                    let mut merged = lock(&self.merged_since);
+                    merged.entry(one.id.clone()).or_insert_with(Instant::now);
+                }
+                merged |= is_merged;
                 match self.store.stands(SPACE, &one.id, &state).await {
                     Ok(()) => self.changed(),
                     Err(error) => {

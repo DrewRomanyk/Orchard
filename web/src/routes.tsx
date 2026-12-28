@@ -13,6 +13,7 @@ import { KindActionPanel, KindPage } from "./screens/Kinds.tsx";
 import { LeadPanel, ToLeadPanel } from "./screens/LeadTalk.tsx";
 import { HomePage } from "./screens/Home.tsx";
 import { WriteTaskPage } from "./screens/NewTask.tsx";
+import { DoPanel } from "./screens/OnTask.tsx";
 import { PhasePanel } from "./screens/PhasePanel.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
 import { NewProjectPage } from "./screens/NewProject.tsx";
@@ -23,11 +24,12 @@ import { SettingsPage } from "./screens/Settings.tsx";
 import { MadePanel } from "./screens/Shown.tsx";
 import { KeepsTask, NamedTask, TaskPage } from "./screens/Task.tsx";
 import { TaskPanel } from "./screens/TaskFacts.tsx";
-import { NewThreadPage, ThreadPage, ThreadPanel } from "./screens/Threads.tsx";
+import { LogPanel, NewThreadPage, ThreadPage, ThreadPanel } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
 import { FlowPanel, WorkflowPage } from "./screens/Workflow.tsx";
 import { readFlowPanel } from "./ui/flow.ts";
 import { Missing } from "./ui/parts.tsx";
+import { isGroup } from "./ui/groups.ts";
 import { taskName } from "./ui/identity.ts";
 import { isFull, returnToSpot, usePlace, withPanel, type Place } from "./ui/route.ts";
 
@@ -57,7 +59,8 @@ const ROUTES = [
   route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
   route("projects/:project/lead", ({ project }) => <ToLeadPanel id={project} />),
   route("projects/:project/proposal", ({ project }, query) => <ProposalPage key={`${project} ${query.get("message")}`} id={project} message={Number(query.get("message")) || undefined} />),
-  route("projects/:project/settings", ({ project }) => <ProjectSettingsPage key={project} id={project} />),
+  route("projects/:project/settings", ({ project }, query) => <ProjectSettingsPage key={project} id={project} at={query.get("at")} />),
+  route("projects/:project/settings/:group", ({ project, group }, query) => (isGroup(group) ? <ProjectSettingsPage key={project} id={project} group={group} at={query.get("at")} /> : <Missing title={NOWHERE} />)),
   route("projects/:project/accepts", ({ project }, query) => <AcceptsPage key={project} id={project} params={query} />),
   route("tasks/:task", ({ task }, query) => (taskName(task) ? <NamedTask key={task} name={task} params={query} /> : <TaskPage key={task} id={task} params={query} />)),
   route("initiatives/:initiative", ({ initiative }) => <InitiativePage key={initiative} id={initiative} />),
@@ -90,6 +93,8 @@ const PANELS: Record<string, { name: string; fills?: true; same?: (of: string) =
   task: { name: "This task", draw: (task) => <TaskPanel key={task} id={task} /> },
   action: { name: "Action", draw: (of) => <KindActionPanel key={of} of={of} /> },
   turn: { name: "Turn into a task", draw: (thread) => <TurnPanel key={thread} id={thread} /> },
+  do: { name: "Change this task", draw: (of) => <DoPanel key={of} of={of} /> },
+  log: { name: "The log of its runs", fills: true, draw: (thread) => <LogPanel key={thread} id={thread} /> },
   phase: { name: "Your decision", draw: (of) => <PhasePanel key={of} of={of} /> },
   talk: { name: "Conversation", fills: true, draw: (of) => <MadePanel key={of} what="talk" of={of} /> },
   changes: { name: "Changes", fills: true, draw: (of) => <MadePanel key={of} what="changes" of={of} /> },
@@ -109,13 +114,15 @@ function panelIn(place: Place, room: boolean): Panel | undefined {
   return { at: same?.(of) ?? at, link: at, name, body: draw(of), ...(fills && { full: isFull(place) }) };
 }
 
+const NOWHERE = "There is nothing at this address";
+
 /** Orchard's own addresses are far shorter. A longer one is not worth asking the Host about. */
 const LONGEST = 1000;
 
 function draw({ hash, path, query }: Place): ReactNode {
   const found = hash.length <= LONGEST && ROUTES.find(({ parts }) =>
     parts.length === path.length && parts.every((part, i) => part.startsWith(":") || part === path[i]));
-  if (!found) return <Missing title="There is nothing at this address" />;
+  if (!found) return <Missing title={NOWHERE} />;
   return found.draw(Object.fromEntries(found.parts.map((part, i) => [part.slice(1), path[i]!])), query);
 }
 

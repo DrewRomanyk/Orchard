@@ -168,7 +168,7 @@ test("a project without a Lead leads to its settings, and a review of a pull req
   const look = orchard.mock.world.packs[0]!.workflows[1]!;
   look.id = "orchard/review-a-pull-request";
   await orchard.open("packs/flow-build");
-  await expect(page.getByRole("link", { name: "Choose a Lead for Orchard" })).toHaveAttribute("href", "#/projects/prj-orchard/settings");
+  await expect(page.getByRole("link", { name: "Choose a Lead for Orchard" })).toHaveAttribute("href", "#/projects/prj-orchard/settings/lead");
   await expect(page.getByRole("link", { name: "Change who accepts results in Orchard" })).toHaveCount(0);
   await page.goto(`${orchard.url}#/packs/orchard%2Freview-a-pull-request`);
   await expect(page.getByRole("region", { name: "Who accepts results" })).toContainText("You accept every result");

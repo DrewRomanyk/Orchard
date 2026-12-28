@@ -51,6 +51,12 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/initiatives/i-handoff/change", "Change Nothing is lost when a worker stops", "Nothing is lost when a worker stops"],
     ["#/projects/prj-orchard/new-initiative", "New initiative", "Orchard"],
   ],
+  "from when the settings of a project got groups": [
+    ["#/projects/prj-orchard/settings/lead", "Settings of Orchard", "Orchard"],
+    ["#/projects/prj-orchard/settings/work", "Settings of Orchard", "Orchard"],
+    ["#/projects/prj-orchard/settings/work?at=checks", "Settings of Orchard", "Orchard"],
+    ["#/projects/prj-orchard/settings/connections", "Settings of Orchard", "Orchard"],
+  ],
   "from when the Lead could propose tasks": [
     ["#/projects/prj-orchard/proposal", "No new tasks from the Lead", "Orchard"],
   ],
