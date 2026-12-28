@@ -28,7 +28,7 @@ Balanced sends comments only from people the owner chose, nobody at first, and a
 |---|---|---|
 | Dropped connection, overload, server error | The provider's own tool retries, Orchard does not | The same |
 | Those retries ran out, or the session went quiet | One tap to revive the same session | One automatic revive, then ask |
-| Usage limit | Wait, or resume at the reset if the owner chose that. Never another account. | The same |
+| Usage limit | Wait, then ask | Wait, then ask, or [what the owner chose for it](#when-the-limit-of-a-plan-is-reached) |
 | Expired sign-in, denied permission, model refusal | Ask. Never retried. | The same |
 | The session cannot be revived | One tap for a new worker | A new worker within the budget |
 | Unknown result, or nobody can confirm that the run stopped | A person looks first | The same |
@@ -58,7 +58,7 @@ Orchard keeps no list, because it would get old. It asks the tool when the owner
 - **A favorite permits nothing** and stands for no choice. The Host keeps it by the name that the tool lists. One that is gone keeps its line, cannot be taken, and is not replaced. The same holds for what was chosen before. Where the owner goes on with one that is gone, that stands beside the start. Only Home does not say it before the tap, because it opens all the time and would ask the tool each time. It asks for a list only where a question is about to let an agent go on whose model has a short name or none, and then waits a moment for the name, so that the words do not change under the owner. And it asks for the name of an agent at work, if the tool did not say it.
 - What is left of a plan is the number of the tool, or "nobody knows". Where a tool has groups of models, a line takes the group whose name it has, and else says whose number it is.
 - A choice never goes along to another account.
-- **Orchard never puts another model in the place of the chosen one.** At a usage limit the work waits. A name that is not in the list goes to the tool as it is, but only after a tap that says so, and not where it would start while nobody looks on. An effort that the list does not give to the model starts nothing, because Claude Code would go on without it.
+- **Orchard never puts another model in the place of the chosen one.** At a usage limit the work waits, unless they named [another one for that](#when-the-limit-of-a-plan-is-reached). A name that is not in the list goes to the tool as it is, but only after a tap that says so, and not where it would start while nobody looks on. An effort that the list does not give to the model starts nothing, because Claude Code would go on without it.
 - A start that nobody taps needs the model in a list of at most a minute. If it is gone, the start waits with that reason, and Orchard looks again only after ten minutes, because nothing is asked often in the background on a plan.
 - **What was asked for is no proof of what answered.** The page names a model as the one that worked only if the tool did.
 
@@ -72,7 +72,7 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 - **It counts only for what was on screen:** the newest revision, the newest run of each phase, also a stopped one, the pause, the person and the branches that the project's work starts from. A page that could not read the project sends no such tap. The store compares all of it [at one place](../../crates/store/src/beforehand.rs), in the transaction of the tap. So a late tap from an old page brings nothing back.
 - **It ends** if the design, the account, the person, what the task waits for, or the project's base branch or branch outside changes, also to something stricter, if the task is dropped, or if the owner takes it back. Taking back “no limit” ends every yes that waits on that account. Whatever ended stays ended, also if the change is undone. Whatever runs goes on.
 - **Going back to an older copy ends all of them,** and with them [every other yes that goes on acting by itself](../../crates/store/src/copy.rs), such as a rule, a kind, an account or a Lead that starts by itself. Only the newer data knows which ones were used or taken back since. So the owner agrees again also to those that they never took back. The older Orchard cannot be changed any more, so this happens in the data that it gets. Accepted work whose branch is not in the owner's repository yet stays accepted only if the newer data has the same yes and the task did not come to rest since. Otherwise it is open again with the phases after it and a completed initiative. The note that the owner gave then is only in the newer data.
-- **It does not cover** a restart after a limit, a refusal, a crash or a stop, a comment from somebody else, or sorting what comes in. A phase that had a worker already goes on once, from its save.
+- **It does not cover** a restart after [a limit](#when-the-limit-of-a-plan-is-reached), a refusal, a crash or a stop, a comment from somebody else, or sorting what comes in. A phase that had a worker already goes on once, from its save.
 - **It starts like a tap on Start,** through [the same checks](../../crates/host/src/orchard/first.rs), with the budget of that moment. If something is in the way, such as a pause, a limit or a budget that nobody set, the approval is kept, the owner reads why, and Orchard tries again every minute. That a worker's end is not confirmed counts as such a reason after 15 seconds. No tool is asked meanwhile.
 - **It needs the merge that it waited for** in the commit that it would start from. If that is missing or [nobody can tell](../../contracts/waits/README.md#who-said-that-a-point-is-reached), the owner decides with a tap.
 - **The tool is asked right before the start and once more before the agent.** If it is signed in with a key by now, or gives no answer, nothing starts. If the second answer differs, the approval of this phase is used up although no agent ran. To give it back, Orchard would need a sure sign that nothing of the first worker ever ran.
@@ -145,6 +145,31 @@ Before, every run started fresh. The price of going on is that an agent keeps it
 - **After ten starts in a row** the phase asks the owner again. So does a link after ten batches.
 - **It starts like every other start,** with the same checks and the budget of that moment. The run before has to be confirmed stopped.
 
+### When the limit of a plan is reached
+
+**Asked for by the owner on 2026-12-27.** Each account has a choice under Settings, "Agents and plans". It is about work on tasks that ended at the limit. The Lead and threads wait for the owner as before, and so does an approved start: it keeps its account and model, and begins once the limit is over.
+
+| Choice | What happens |
+|---|---|
+| **Wait until the reset, then ask** | Nothing starts. Every account has this at first, also each one from before this change. |
+| **Go on by itself at the reset** | The same agent goes on in its conversation [if it can](#the-same-agent-goes-on). |
+| **Take a lighter model** | A new agent goes on from the last save at once, on the same account, with the one model that the owner named there. An approved next step takes its own model again, after the reset. |
+| **Go to a backup account** | The same on another account, with the model chosen for it. It has to be of another company, or paid by use with a budget. Never a second plan of the same company. If it is a Claude plan, it waits for a tap. |
+
+- **A Claude plan has no choice.** It is fixed to "Ask me first", and the page says why. Only the Host decides that. The page shows it.
+- **Each of the last three is a consent of its own,** with a number. The tap carries what was on screen: the account, the person, who pays, the model, and the choice from before. An earlier yes to something else does not count for it.
+- **"Ask me first" at the account wins,** and so does a budget that nobody set. Both hold for the account that would go on. The choice never changes either of them.
+- **It ends for good** if the account or the backup gets another company or kind of payment, works for another person, loses its budget or asks first again, or if its tool does not list the model any more. Then it is the first choice again, and the page says why. Going back to an older copy ends it too.
+- **It holds for runs that end at the limit after the tap.** What had ended before waits for the owner, because the page did not name it.
+- **Once for each run.** The store writes the choice down in the same step as the end of the run, and the next run in the same step as the mark that this one is used. So neither a restart, two looks at once, nor a clock that jumps starts it twice.
+- **After two resets without getting on it asks.** Getting on means that the run saved something. What went to a lighter model or a backup and reaches a limit again asks at once, so nothing goes round in a circle.
+- **Where nobody knows, it asks and says so:** no time for the reset or one that is over already, only words that Orchard cannot place, an account of a plugin, whose company nobody can prove, or a design that was approved since.
+- **It starts like every other start,** with the same checks, the pause and the budget of that moment. The run before has to be confirmed stopped.
+- **The task says in one line what happens next and when,** and "Ask me instead" there ends it for this run only.
+- **A lighter model says nothing about the first one.** So a run on it that ends well does not end the limit of the account.
+
+**The company behind the backup gets the work.** It cannot take over the conversation of the first one. So the new agent gets the brief and what was saved, and the page says that before the choice.
+
 ### A question may start the project Lead
 
 **Accepted on 2026-12-21, and on 2026-12-22 without a fixed number of questions.** It needs all of this: Drew turned it on for that project, the account is no Claude subscription, a budget or No limit is set, the question comes from a worker that Drew started, and the Lead's last run ended normally and is confirmed stopped. After a usage limit, a failure or a stop, Drew acts first.
@@ -216,6 +241,16 @@ Checked 2026-12-21 against the public pages. This is our reading, not legal advi
 | Anthropic | Making the account "available to anyone else". Access "through automated or non-human means" except with an API key "or where we otherwise explicitly permit it" ([consumer terms](https://www.anthropic.com/legal/consumer-terms), section 3). Third-party developers routing requests through plan credentials "on behalf of their users" ([legal page](https://code.claude.com/docs/en/legal-and-compliance)). | The unmodified Claude Code. A subscription token [for "CI pipelines and scripts"](https://code.claude.com/docs/en/authentication#generate-a-long-lived-token). Its own [auto-fix](https://code.claude.com/docs/en/claude-code-on-the-web#auto-fix-pull-requests), which answers review comments. [Channels](https://code.claude.com/docs/en/channels), a preview that pushes outside events into a local session. | Whether a separate local tool may start Claude Code when someone comments. Plan limits "assume ordinary, individual usage". |
 | OpenAI | Making the account "available to anyone else". Getting around rate limits ([terms](https://openai.com/policies/terms-of-use/)). The Codex app-server sign-in for "commercial or hosted services" ([app-server](https://learn.chatgpt.com/docs/app-server)). | Local and open-source apps on a person's plan, through [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source). Its own [tasks triggered by PR comments](https://learn.chatgpt.com/docs/automations). For CI it [recommends an API key](https://learn.chatgpt.com/docs/auth/ci-cd-auth). | Runs that a local app starts because someone else commented |
 | Google | Antigravity sign-in tokens in other software, or as a raw model proxy. "Sharing, pooling, or reselling" a plan ([terms](https://antigravity.google/terms)). | The unmodified tool in headless mode, also when another harness calls it ([FAQ](https://antigravity.google/docs/faq)). So Orchard hands it a whole task. | Runs started by someone else's comment |
+
+**What they say about a limit,** looked up on 2026-12-27:
+
+| | What the page says | So here |
+|---|---|---|
+| Anthropic | Claude Code [goes on by itself](https://code.claude.com/docs/en/interactive-mode) after the reset, at most three times in a row, but only in an open session and not with `-p`. The [terms](https://www.anthropic.com/legal/consumer-terms) bar other automated access without an API key. | No choice on a Claude plan |
+| OpenAI | At a limit one can [wait for the reset](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan), buy more, or pay by use with an API key. The [terms](https://openai.com/policies/terms-of-use/) bar whoever gets around a limit. No page speaks about a tool that goes on after the reset, or about a second plan. | All choices. Orchard only waits for the reset that the tool named, and never takes a second plan. |
+| Google | The unmodified tool may run [without a person at it, also from another program](https://antigravity.google/docs/faq). At a limit [requests wait](https://antigravity.google/docs/plans/) until it starts again. Members of its own swarm do not go on by themselves then, and the page suggests another model for them. The [terms](https://antigravity.google/terms) bar sharing or pooling plans across several people. | All choices |
+
+No page forbids one of the choices for OpenAI or Google, and none allows going on by itself in so many words. With OpenAI, ChatGPT and Codex draw on [one shared allowance](https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-shared-usage-limits), so a lighter model can be at the limit too. Then Orchard asks.
 
 Orchard must stay local or open source to use a ChatGPT plan this way. A paid or hosted Orchard needs OpenAI's approval first. An organization's own contract can differ from this table.
 
