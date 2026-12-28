@@ -18,11 +18,12 @@ import { useStanding } from "./TaskHead.tsx";
 /** What a step or a phase is at. Only the inbox says that it needs the owner, and the step says all the rest. */
 type At = { is: PhaseStep["is"] | "needs"; state: State | undefined };
 
-function atOf({ key, is, phase }: PhaseStep, asks: Map<string, State>, standing: State | undefined): At {
+function atOf({ key, is, phase, opens }: PhaseStep, asks: Map<string, State>, standing: State | undefined): At {
   const needs = asks.get(key);
   if (needs) return { is: "needs", state: needs };
   if (is !== "now") return { is, state: is === "past" ? "done" : is === "left" ? "dropped" : undefined };
   if (phase) return { is, state: isRunning(phase) ? "working" : "waiting" };
+  if (opens) return { is, state: "working" };
   return { is, state: standing === "on_its_way" ? "on_its_way" : "waiting" };
 }
 

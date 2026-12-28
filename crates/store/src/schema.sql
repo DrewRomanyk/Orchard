@@ -604,7 +604,9 @@ CREATE TABLE IF NOT EXISTS rollouts (
     ended_by TEXT,
     ended_at INTEGER,
     turn INTEGER NOT NULL DEFAULT 0,
+    -- What Orchard gave last, and what the last look read. Nobody could read it if that is NULL.
     share REAL NOT NULL CHECK (share BETWEEN 0 AND 100),
+    seen REAL,
     since INTEGER NOT NULL,
     read_to INTEGER NOT NULL,
     is_off INTEGER NOT NULL DEFAULT 0 CHECK (is_off IN (0, 1)),

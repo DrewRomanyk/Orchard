@@ -66,8 +66,6 @@ sent! {
         artifact_id: Id,
         flag: String,
         state: RolloutState,
-        /// Who gets it, as far as Orchard saw it.
-        share: String,
         steps: Vec<RolloutStep>,
         /// Why it is where it is, in Orchard's words.
         now: String,
@@ -83,6 +81,10 @@ sent! {
         /// What the owner can do with it now.
         can: Vec<RolloutDoes>,
         ;
+        /// Who gets it by the last look, such as "10%". Without it nobody can say that now.
+        share: String,
+        /// Who had it before it was turned off, as long as it is off since.
+        was: String,
         /// Since when `now` is so.
         since: String,
         asks: RolloutAsks,
@@ -102,8 +104,9 @@ sent! {
         title: String,
         /// Such as "good up to 0.1, off from 0.2".
         limits: String,
-        is: NumberIs,
         ;
+        /// Without it nobody has the flag, so nothing is measured.
+        is: NumberIs,
         /// The worst one that was read last, and how much was measured for it.
         value: String,
     }

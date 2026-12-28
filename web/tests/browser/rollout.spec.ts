@@ -8,12 +8,19 @@ test("a design says what Orchard would do with its flag, and the yes to it is a 
   await orchard.open("tasks/t-guide");
   const asks = page.getByRole("region", { name: "Approve r1" });
   const plan = asks.getByRole("group", { name: "Rollout of who-pays" });
+  await expect(plan.getByRole("heading", { name: "Rollout of who-pays" })).toBeVisible();
   await expect(plan).toContainText("Orchard moves “who-pays” by itself: 10% for 1 day, 50% for 2 days, 100% for 1 day.");
   await expect(plan.getByRole("list", { name: "Steps of who-pays" }).getByRole("listitem")).toHaveText(["10%1 day", "50%2 days", "100%1 day"]);
   await expect(asks.getByRole("checkbox", { name: "Let Orchard move this flag by this schedule" })).toBeChecked();
+  // It is a part of what the button does, so it stands beside it.
+  await expect(dock(page).getByText("Design r1, and Orchard moves who-pays", { exact: true })).toBeVisible();
+  await asks.getByRole("checkbox").click();
+  await expect(dock(page).getByText("Design r1", { exact: true })).toBeVisible();
+  await asks.getByRole("checkbox").click();
   await audit(page);
   await (await startLater(page)).click();
   await expect(flag(page)).toContainText("It waits until this change is merged.");
+  await expect(flag(page).getByRole("list", { name: "Numbers" })).not.toContainText("Not known");
   expect(orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ says: "Orchard moves “who-pays” by itself: 10% for 1 day, 50% for 2 days, 100% for 1 day.", shown: "k1 k2" }] });
 });
 
@@ -58,6 +65,7 @@ test("an open flag shows its step, and pausing and turning it off are one tap aw
   await expect(flag(page)).toContainText("10% have it");
   await expect(flag(page).getByRole("list", { name: "Steps of who-pays" }).locator("[aria-current=step]")).toContainText("10%");
   await expect(step(page, "10%")).toHaveAttribute("aria-current", "step");
+  await expect(page.getByRole("list", { name: "The way of this task" }).getByRole("listitem").filter({ has: page.getByRole("link", { name: "Rollout", exact: true }) })).toContainText("Working");
   await expect(flag(page)).toContainText("errors.jsonl good up to 0.1, off from 0.2, with 500 measured at least");
   await audit(page);
   await flag(page).getByRole("button", { name: "Pause" }).click();
@@ -69,6 +77,7 @@ test("an open flag shows its step, and pausing and turning it off are one tap aw
   // What it asks then stands where the task asks everything.
   const asks = dock(page).getByRole("group", { name: "Flag who-pays" }).or(page.getByRole("main").getByRole("group", { name: "Flag who-pays" })).first();
   await expect(asks).toContainText("Shall it begin again with 10%?");
+  await expect(flag(page)).toContainText("0% have it, was 10%");
   await audit(page);
   await asks.getByRole("button", { name: "Begin again with 10%" }).click();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/rollouts/o-t-index", body: { does: "yes", asks: "again 10%" } });
@@ -78,6 +87,33 @@ test("an open flag shows its step, and pausing and turning it off are one tap aw
   await flag(page).getByRole("button", { name: "Move it myself" }).click();
   await expect(flag(page)).toContainText("You move this flag yourself now.");
   await expect(flag(page).getByRole("button", { name: /Pause|Turn off/ })).toHaveCount(0);
+  await expect(flag(page).first()).not.toContainText("have it");
+});
+
+test("a flag that nobody can read says so, and what asks for the owner always has a way to answer", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const { share: _, ...one } = mock.rolls(mock.task("t-index"), { state: "asks", now: "Nobody can say who gets the flag now, so it stands still.", can: ["pause", "off", "leave"] });
+  mock.task("t-index").rollouts = [one];
+  mock.changed(["t-index"]);
+  await orchard.open("tasks/t-index");
+  await expect(flag(page)).toContainText("Not known who has it");
+  await expect(flag(page)).not.toContainText("10% have it");
+  const asks = page.getByRole("group", { name: "Flag who-pays" });
+  await expect(asks).toContainText("It goes on by itself once that is over.");
+  await expect(asks.getByRole("button", { name: "Turn off for everyone" })).toBeVisible();
+  await audit(page);
+  await asks.getByRole("button", { name: "Move it myself" }).click();
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/rollouts/o-t-index", body: { does: "leave" } });
+  await expect(asks).toHaveCount(0);
+});
+
+test("ten steps fit on a phone without a broken word", async ({ page, orchard }) => {
+  const steps = [1, 2, 5, 10, 20, 30, 40, 50, 75, 100].map((share) => ({ share: `${share}%`, lasts: "2 days", is: "next" as const }));
+  orchard.mock.rolls(orchard.mock.task("t-index"), { steps });
+  await orchard.open("tasks/t-index");
+  const all = flag(page).getByRole("list", { name: "Steps of who-pays" }).getByRole("listitem");
+  await expect(all).toHaveCount(10);
+  for (const height of await all.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height))) expect(height).toBeLessThan(48);
 });
 
 test("a flag that waits for the owner stands in the inbox and leads to its question", async ({ page, orchard }) => {

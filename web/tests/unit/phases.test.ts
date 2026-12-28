@@ -51,6 +51,10 @@ test("a flag that Orchard moves has the steps of its schedule", () => {
   assert.equal(rollout({ rollouts: [moved], artifacts: [flag("f", "menu", [true])] }), "Rollout: 10% past, 50% now, 100% later", "and not those of the flag beside them");
   assert.equal(rollout({ rolloutPlans: { plans: [{ flag: "menu", steps: [step("10%"), step("100%")] }] } }), "Rollout: 10% later, 100% later");
   assert.equal(rollout({ rollouts: [{ ...moved, state: "left" }], artifacts: [flag("f", "menu", [true])] }), "Rollout: Step 1 past", "the owner moves it now");
+  assert.equal(rollout({ rollouts: [{ ...moved, state: "left" }], rolloutPlans: { plans: [{ flag: "menu", steps: [step("10%")] }] }, artifacts: [flag("f", "menu", [true])] }), "Rollout: Step 1 past", "also while its schedule can get another yes");
+  const opens = (state: string) => phasesOf(task(work, { rollouts: [{ ...moved, state }] }), undefined).at(-1)!.steps.map(({ opens }) => opens ?? false);
+  assert.deepEqual(opens("opens"), [false, true, false]);
+  assert.deepEqual(opens("stands"), [false, false, false]);
   assert.equal(asksAt(task(work, { rollouts: [moved] }), { kind: "rollout" } as InboxItem), "rollout");
 });
 

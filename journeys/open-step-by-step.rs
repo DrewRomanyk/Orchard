@@ -1349,6 +1349,31 @@ async fn others_hear_how_far_the_flag_of_a_task_is() -> Result<()> {
     menu.later(DAY).await?;
     menu.later(2 * DAY).await?;
     assert!(on(&menu, Point::FlagEveryone).await?);
+
+    // What Orchard gave says nothing once somebody else moved it, or nobody can read it.
+    menu.outside.share = Some(30.0);
+    menu.outside.version += 1;
+    menu.tick().await?;
+    assert_eq!(menu.view().await?.seen, Some(30.0));
+    assert!(!on(&menu, Point::FlagEveryone).await?);
+    menu.outside.share = Some(100.0);
+    menu.outside.version += 1;
+    menu.tick().await?;
+    assert!(on(&menu, Point::FlagEveryone).await?);
+    menu.outside.share = None;
+    menu.tick().await?;
+    assert_eq!(menu.view().await?.seen, None);
+    let id = menu.view().await?.id;
+    menu.desk.store.report_flags("home", &id).await?;
+    let plan = menu.desk.plan(&menu.task).await?;
+    let words = plan
+        .words
+        .iter()
+        .filter(|word| word.point == Point::FlagEveryone);
+    assert!(words.into_iter().all(|word| !word.fresh));
+    menu.outside.share = Some(100.0);
+    menu.tick().await?;
+
     done(menu.taps(RolloutTap::Off).await?);
     menu.tick().await?;
     assert!(!on(&menu, Point::FlagSome).await?);

@@ -127,6 +127,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     add("LeftOut", vec![json(&full.left_out)]);
     let quiet = Rollout {
+        share: None,
+        was: None,
         since: None,
         asks: None,
         not_enough: None,
@@ -151,12 +153,16 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let mut steps = vec![json(&rollout_step(None))];
     steps.extend(all(StepIs::ALL, |is| json(&rollout_step(Some(is)))));
     add("RolloutStep", steps);
-    let unknown = RolloutNumber {
+    let not_measured = RolloutNumber {
+        is: None,
         value: None,
         ..rollout_number(NumberIs::Unknown)
     };
     let numbers = all(NumberIs::ALL, |is| json(&rollout_number(is)));
-    add("RolloutNumber", [vec![json(&unknown)], numbers].concat());
+    add(
+        "RolloutNumber",
+        [vec![json(&not_measured)], numbers].concat(),
+    );
     let plain = RolloutMove {
         why: None,
         ..rollout_move()

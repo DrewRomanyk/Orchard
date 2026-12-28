@@ -1,4 +1,5 @@
 import { cn } from "cn";
+import { useId } from "react";
 import * as paths from "../api/paths.ts";
 import type { LetMove, MoveRollout, NumberIs, ReadPlan, Rollout, RolloutDoes, RolloutPlan, RolloutStep, Task } from "../api/types.ts";
 import { Check } from "../components/icons.tsx";
@@ -18,9 +19,9 @@ const headingOf = (id: string) => `flag-${id}`;
 /** The steps of a schedule as one bar. What nobody approved yet has none that is reached. */
 function Steps({ steps, flag, still }: { steps: RolloutStep[]; flag: string; still: boolean }) {
   return (
-    <ol aria-label={`Steps of ${flag}`} className="flex w-full list-none gap-1 text-xs">
+    <ol aria-label={`Steps of ${flag}`} className="flex w-full list-none flex-wrap gap-x-1 gap-y-2 text-xs">
       {steps.map(({ share, lasts, is }, i) => (
-        <li key={i} aria-current={is === "now" ? "step" : undefined} className="min-w-0 flex-1">
+        <li key={i} aria-current={is === "now" ? "step" : undefined} className="min-w-12 flex-1">
           <span aria-hidden="true" className={cn("mb-1 block h-1.25 rounded-full forced-colors:border", is === "over" ? "bg-done" : is === "now" ? (still ? "bg-input" : "bg-working") : "bg-border")} />
           <span className={cn("block wrap-anywhere", is === "now" ? "font-semibold text-foreground" : "text-muted-foreground")}>{share}</span>
           <span className="block wrap-anywhere text-muted-foreground">{lasts}</span>
@@ -37,30 +38,34 @@ const SAID: Record<RolloutDoes, string> = {
   pause: "Paused", go_on: "It goes on", yes: "It goes on", off: "Orchard turned it off, or says why not", leave: "You move this flag yourself now",
 };
 
+/** Whether Orchard has nothing to do with the flag any more, so only the flag itself says how far it is. */
+export const isOver = ({ state }: Rollout) => state === "replaced" || state === "left" || state === "over";
+
 /** One flag that Orchard moves by the schedule of the design: where it is, why, and the ways to stop it. */
 export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Rollout } & Opens) {
-  const { id, artifactId, flag, state, steps, share, now, since, numbers, moves, notEnough, cleanUp, says, by, at, can } = of;
+  const { id, artifactId, flag, state, steps, share, was, now, since, numbers, moves, notEnough, cleanUp, says, by, at, can } = of;
   const heading = headingOf(id);
   const change = useChange();
   // Stopping counts whatever changed on screen since. A yes is one to what was asked.
   const stops = useShown({ id }, { id: "which flag this is" });
   const does = (what: RolloutDoes) => (was: { id: string }) => void change.send<Task, MoveRollout>(paths.rollout(was.id), { does: what }, { say: SAID[what], shows: paths.read.task(task.id), focus: heading });
-  const over = state === "done" || state === "replaced" || state === "left" || state === "over";
+  const gone = isOver(of);
+  const over = state === "done" || gone;
   return (
     <section aria-labelledby={heading} className={CARD}>
       <div className="flex min-h-8 items-center gap-2.5">
         <KindIcon icon="flag" />
         <h3 id={heading} tabIndex={-1} className="min-w-0 flex-1 truncate font-semibold outline-none"><a href={to(artifactId)} onClick={(event) => tapped(event, artifactId, open)} aria-current={artifactId === chosen || undefined} className="text-foreground no-underline hover:underline touch:-my-3.5 touch:py-3.5"><Inert text={flag} /></a></h3>
-        <span className="shrink-0 text-sm">{state === "done" ? <span className="flex items-center gap-1"><Check className="size-4 text-done" />Done</span> : <>{share} have it</>}</span>
+        {!gone && <span className="shrink-0 text-sm">{state === "done" ? <span className="flex items-center gap-1"><Check className="size-4 text-done" />Done</span> : share === undefined ? "Not known who has it" : <>{share} have it{was && `, was ${was}`}</>}</span>}
       </div>
-      <Steps steps={steps} flag={flag} still={state !== "opens"} />
-      <p><Inert text={now} />{since && <span className="text-sm text-muted-foreground"> <When at={since} /></span>}</p>
+      {!gone && <Steps steps={steps} flag={flag} still={state !== "opens"} />}
+      <p><Inert text={now} />{since && <span className="text-sm text-muted-foreground"> Since <When at={since} />.</span>}</p>
       {numbers.length > 0 && !over && (
         <ul aria-label="Numbers" className="grid list-none gap-1 text-sm">
           {numbers.map((one) => (
             <li key={one.artifactId} className="flex flex-wrap items-baseline justify-between gap-x-4">
               <span><a href={to(one.artifactId)} onClick={(event) => tapped(event, one.artifactId, open)} className="text-foreground"><Inert text={one.title} /></a> <span className="text-muted-foreground"><Inert text={one.limits} /></span></span>
-              <span><b className="font-semibold">{NUMBER[one.is]}</b>{one.value && <span className="text-muted-foreground">, <Inert text={one.value} /></span>}</span>
+              {one.is && <span><b className="font-semibold">{NUMBER[one.is]}</b>{one.value && <span className="text-muted-foreground">, <Inert text={one.value} /></span>}</span>}
             </li>
           ))}
         </ul>
@@ -84,7 +89,7 @@ export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Roll
           <p className="text-muted-foreground">Cleaning up: <Inert text={cleanUp} /></p>
           {can.includes("leave") && (
             <div>
-              <p>If you move this flag yourself, Orchard stops watching its numbers. It stays as it is now.</p>
+              <p>{LEAVES}</p>
               <Act change={change} shown={stops} onAct={does("leave")}>Move it myself</Act>
             </div>
           )}
@@ -93,6 +98,8 @@ export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Roll
     </section>
   );
 }
+
+const LEAVES = "If you move this flag yourself, Orchard stops watching its numbers. It stays as it is now.";
 
 const NotEnough = ({ why }: { why: string }) => <p className="note"><b>Turning it off is not enough:</b> <Inert text={why} /></p>;
 
@@ -104,15 +111,20 @@ export function FlagsAsk({ task, lead }: { task: Task; lead: () => void }) {
   return asking.map((of) => <FlagAsks key={`${of.id} ${of.asks !== undefined}`} task={task} of={of} lead={lead} />);
 }
 
-function FlagAsks({ task, of: { id, flag, now, asks, notEnough }, lead }: { task: Task; of: Rollout; lead: () => void }) {
+function FlagAsks({ task, of: { id, flag, now, asks, notEnough, can }, lead }: { task: Task; of: Rollout; lead: () => void }) {
   const change = useChange();
   const shown = useShown({ id, asks: asks?.id, now }, { id: "which flag this is", asks: "what is asked", now: "why it stands still" });
+  const stops = useShown({ id }, { id: "which flag this is" });
+  const does = (what: "off" | "leave") => (was: { id: string }) => void change.send<Task, MoveRollout>(paths.rollout(was.id), { does: what }, { say: SAID[what], shows: paths.read.task(task.id), focus: headingOf(id) });
   return (
     <div role="group" aria-label={`Flag ${flag}`} className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
       <p className="font-semibold"><Sign state="rollout">The flag <Inert text={flag} /> waits for you</Sign></p>
       <p><Inert text={now} /></p>
       {notEnough && <NotEnough why={notEnough} />}
+      {!asks?.yes && <p>It goes on by itself once that is over. {can.includes("leave") && LEAVES}</p>}
       <div className="flex flex-wrap items-start gap-2">
+        {!asks?.yes && can.includes("off") && <Act look="stop" change={change} shown={stops} onAct={does("off")}>Turn off for everyone</Act>}
+        {!asks?.yes && can.includes("leave") && <Act change={change} shown={stops} second={can.includes("off")} onAct={does("leave")}>Move it myself</Act>}
         {asks?.yes && <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Task, MoveRollout>(paths.rollout(was.id), { does: "yes", asks: was.asks! }, { say: SAID.yes, shows: paths.read.task(task.id), focus: headingOf(id) })}>{asks.yes}</Act>}
         <button type="button" className="link min-h-8 touch:min-h-touch" onClick={lead}>See its numbers and steps</button>
       </div>
@@ -122,8 +134,14 @@ function FlagAsks({ task, of: { id, flag, now, asks, notEnough }, lead }: { task
 
 /** What a design asks for, in Orchard's words and not in those of whoever wrote it. */
 export function Plans({ plans }: { plans: RolloutPlan[] }) {
-  return plans.map(({ flag, steps, says, missing, cleanUp, notEnough }) => (
-    <div key={flag} role="group" aria-label={`Rollout of ${flag}`} className={CARD}>
+  return plans.map((plan) => <PlanOf key={plan.flag} plan={plan} />);
+}
+
+function PlanOf({ plan: { flag, steps, says, missing, cleanUp, notEnough } }: { plan: RolloutPlan }) {
+  const heading = useId();
+  return (
+    <div role="group" aria-labelledby={heading} className={CARD}>
+      <h3 id={heading} className="font-semibold wrap-anywhere">Rollout of <Inert text={flag} /></h3>
       <Steps steps={steps} flag={flag} still />
       <p><Inert text={says} /></p>
       {notEnough && <NotEnough why={notEnough} />}
@@ -135,7 +153,7 @@ export function Plans({ plans }: { plans: RolloutPlan[] }) {
         </div>
       )}
     </div>
-  ));
+  );
 }
 
 /** What the owner read of each. What its kind does is known once nothing is missing, and only then there is a yes. */
@@ -158,7 +176,7 @@ export function LetMoves({ task, plans }: { task: Task; plans: RolloutPlan[] }) 
   return (
     <>
       <Plans plans={plans} />
-      <div><Act look="go" change={change} shown={shown} off={!isReady(plans) && "Off until nothing above is missing."} onAct={(was) => void change.send<Task, LetMove>(`${paths.task(task.id)}/rollouts`, { publication: was.publication, revision: was.revision, rollouts: was.read }, {
+      <div><Act look="first" change={change} shown={shown} off={!isReady(plans) && "Off until nothing above is missing."} onAct={(was) => void change.send<Task, LetMove>(`${paths.task(task.id)}/rollouts`, { publication: was.publication, revision: was.revision, rollouts: was.read }, {
         say: "Orchard moves it from now on", shows: paths.read.task(task.id), focus: "rollout",
       })}>Let Orchard move it</Act></div>
     </>

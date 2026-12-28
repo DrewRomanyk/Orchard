@@ -135,7 +135,7 @@ struct Planned {
 
 pub(super) struct Ready {
     flag: String,
-    name: Option<String>,
+    name: String,
     place: Option<String>,
     numbers: Vec<String>,
     digest: String,
@@ -236,10 +236,7 @@ fn plan(
     let ready = match (flag, flag_way, share) {
         (Some(flag), Some(way), Some(share)) if missing.is_empty() => Some(Ready {
             flag: flag.id.clone(),
-            name: plans::flag(&Some(flag.title.clone()))
-                .ok()
-                .flatten()
-                .map(Into::into),
+            name: name_of(&flag.title),
             place: place.flatten().map(|there| there.id.clone()),
             numbers: numbers.iter().flatten().map(|one| one.id.clone()).collect(),
             digest: way.digest,
@@ -260,6 +257,17 @@ fn plan(
         schedule,
         ready,
     }
+}
+
+/// What others call the flag of this task. Without a name the task would end before everyone has it, so a
+/// title that is none becomes one.
+fn name_of(title: &str) -> String {
+    let words = title.split(|c: char| !(c.is_ascii_alphanumeric() || "._/-".contains(c)));
+    let name = words.filter(|word| !word.is_empty()).collect::<Vec<_>>();
+    let name = name.join("-");
+    let name = name.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+    let name = name.get(..plans::FLAG).unwrap_or(name);
+    if name.is_empty() { "flag" } else { name }.into()
 }
 
 /// What the owner agrees to, in Orchard's words. An agent wrote the design, and this says what Orchard
@@ -390,7 +398,18 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 )
             }
             Why::Watching { over, of } => {
-                format!("{} of {} are over, and all was good.", long(*over), long(*of))
+                let then = match one.schedule.after(one.at.share) {
+                    None => "Then all of its steps are over.".into(),
+                    Some(step) if one.schedule.watch.is_empty() => {
+                        format!("Then it asks you about {}.", percent(step.share))
+                    }
+                    Some(step) => format!("Then it goes to {}.", percent(step.share)),
+                };
+                let good = match one.schedule.watch.is_empty() {
+                    true => "It has been there for",
+                    false => "All was good for",
+                };
+                format!("{good} {} of {}. {then}", long(*over), long(*of))
             }
             Why::NotGood(Crossed { watch, value }) => format!(
                 "{} was {value}, which is not good. The time of this step begins again.",
@@ -440,7 +459,7 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             ),
             Ask::ChangedByHand => {
                 "Somebody changed the flag, and people do not get what the design says any more. \
-                 Bring it back there, or leave it."
+                 Bring it back there, or move it yourself from now on."
                     .into()
             }
             Ask::Unsure => format!(
@@ -555,16 +574,22 @@ fn move_says(one: &MoveView, titles: &[String]) -> RolloutMove {
     }
 }
 
-fn number(watch: &rule::Watch, id: &str, title: &str, last: Option<Measured>) -> RolloutNumber {
+fn number(
+    watch: &rule::Watch,
+    id: &str,
+    title: &str,
+    last: Option<Measured>,
+    is_open: bool,
+) -> RolloutNumber {
     RolloutNumber {
         artifact_id: id.into(),
         title: title.into(),
         limits: watch.says(),
         is: match last {
-            None => NumberIs::Unknown,
-            Some(last) if watch.crosses(&last) => NumberIs::Crossed,
-            Some(last) if watch.goes(&last) => NumberIs::Good,
-            Some(_) => NumberIs::Between,
+            None => is_open.then_some(NumberIs::Unknown),
+            Some(last) if watch.crosses(&last) => Some(NumberIs::Crossed),
+            Some(last) if watch.goes(&last) => Some(NumberIs::Good),
+            Some(_) => Some(NumberIs::Between),
         },
         value: last.map(|last| {
             let value = watch.worst(&last);
@@ -580,7 +605,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
     let state = state(one);
     let now = match (&said, state) {
         (Some((said, _)), _) => now_says(one, &numbers, said),
-        (None, RolloutState::Done) => "Everyone in its last step has it, and all was good.".into(),
+        (None, RolloutState::Done) => "All of its steps are over.".into(),
         (None, RolloutState::Left) => "You move this flag yourself now.".into(),
         (None, RolloutState::Replaced) => "You approved another design.".into(),
         (None, RolloutState::Over) => "Orchard does not move it any more.".into(),
@@ -589,16 +614,28 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
     let measured = one.measured.iter().copied().chain(std::iter::repeat(None));
     let watched = one.schedule.watch.iter().zip(&one.numbers).zip(&numbers);
     let watched = watched.zip(measured);
+    // Nobody measures what nobody has.
+    let is_open = one.may_be_open();
+    let mut steps = steps(&one.schedule, Some(one.at.share));
+    if state == RolloutState::Done {
+        steps
+            .iter_mut()
+            .for_each(|step| step.is = Some(StepIs::Over));
+    }
+    let was = one.moves.first().filter(|last| {
+        last.becomes <= 0.0 && last.seen_at.is_some() && one.seen.is_some_and(|seen| seen <= 0.0)
+    });
     Rollout {
         id: one.id.clone(),
         artifact_id: one.flag.clone(),
         flag: one.flag_title.clone(),
         state,
-        share: percent(one.at.share),
-        steps: steps(&one.schedule, Some(one.at.share)),
+        share: one.seen.map(percent),
+        was: was.map(|last| percent(last.was)),
+        steps,
         now,
         numbers: watched
-            .map(|(((watch, id), title), last)| number(watch, id, title, last))
+            .map(|(((watch, id), title), last)| number(watch, id, title, last, is_open))
             .collect(),
         moves: one
             .moves
@@ -1011,7 +1048,7 @@ impl Rights<'_> {
         all.map(|(schedule, ready, says)| MayMove {
             schedule: &schedule.text,
             flag: &ready.flag,
-            name: ready.name.as_deref(),
+            name: Some(&ready.name),
             place: ready.place.as_deref(),
             numbers: &ready.numbers,
             says,
@@ -1067,6 +1104,7 @@ mod tests {
                 next: false,
                 asked_at: 0,
             },
+            seen: Some(share),
             paused: false,
             stands: Some((said, 0)),
             measured: vec![None],
@@ -1137,6 +1175,81 @@ mod tests {
         assert!(can(&one).contains(&RolloutDoes::Off));
         let unknown = at(0.0, Next::Stands(Why::FlagUnknown));
         assert!(can(&unknown).contains(&RolloutDoes::Off));
+    }
+
+    fn page(one: &RolloutView) -> Rollout {
+        shown(one, &BTreeMap::new())
+    }
+
+    #[test]
+    fn the_page_says_who_has_it_by_the_last_look() {
+        let mut one = at(10.0, Next::Asks(Ask::MovedByHand(60.0)));
+        one.seen = Some(60.0);
+        assert_eq!(page(&one).share.as_deref(), Some("60%"));
+        one.stands = Some((Next::Stands(Why::FlagUnknown), 0));
+        one.seen = None;
+        assert_eq!(page(&one).share, None);
+    }
+
+    #[test]
+    fn a_flag_that_was_turned_off_says_who_had_it() {
+        let mut one = at(0.0, Next::Asks(Ask::Again(10.0)));
+        assert_eq!(page(&one).was, None, "it never began");
+        one.moves = vec![moved(0.0, 0.4)];
+        assert_eq!(page(&one).was, None, "nobody saw it off");
+        one.moves[0].seen_at = Some(1);
+        assert_eq!(page(&one).was.as_deref(), Some("10%"));
+        one.seen = Some(30.0);
+        assert_eq!(page(&one).was, None, "somebody has it again");
+    }
+
+    #[test]
+    fn nothing_is_missing_while_nobody_has_the_flag() {
+        let number = |share| page(&at(share, Next::Stands(Why::NotMerged))).numbers[0].is;
+        assert_eq!(number(0.0), None);
+        assert_eq!(number(10.0), Some(NumberIs::Unknown));
+    }
+
+    #[test]
+    fn a_rollout_that_is_done_has_no_step_left() {
+        let mut one = at(100.0, Next::Done);
+        let last = |one: &RolloutView| page(one).steps.last().unwrap().is;
+        assert_eq!(last(&one), Some(StepIs::Now));
+        one.ended = Some((RolloutEnd::Done, None, 0));
+        assert_eq!(last(&one), Some(StepIs::Over));
+    }
+
+    #[test]
+    fn it_says_what_comes_after_the_step() {
+        let watching = Next::Stands(Why::Watching {
+            over: 14 * 3_600_000,
+            of: 86_400_000,
+        });
+        let mut one = at(10.0, watching.clone());
+        assert_eq!(
+            page(&one).now,
+            "All was good for 14 hours of 1 day. Then it goes to 100%."
+        );
+        one.schedule.watch.clear();
+        let asks = "It has been there for 14 hours of 1 day. Then it asks you about 100%.";
+        assert_eq!(page(&one).now, asks);
+        one = at(100.0, watching);
+        assert!(page(&one).now.ends_with("Then all of its steps are over."));
+    }
+
+    #[test]
+    fn every_flag_gives_its_task_a_name() {
+        let long = "a".repeat(200);
+        for (title, name) in [
+            ("menu", "menu"),
+            ("New menu #2", "New-menu-2"),
+            ("-menu", "menu"),
+            ("メニュー", "flag"),
+            (&*long, &long[..plans::FLAG]),
+        ] {
+            assert_eq!(name_of(title), name);
+            assert!(plans::flag(&Some(name_of(title))).is_ok(), "{title}");
+        }
     }
 
     #[test]

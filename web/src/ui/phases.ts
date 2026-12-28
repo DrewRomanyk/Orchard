@@ -12,6 +12,8 @@ export interface PhaseStep {
   /** What of it stands at its end, such as the revision that was approved. */
   says?: string;
   phase?: Phase;
+  /** Orchard opens a flag by it now. */
+  opens?: true;
 }
 
 export interface TaskPhase {
@@ -129,9 +131,11 @@ const POINT = { merged: "Merged", flag_some: "On for some people", flag_everyone
 function scheduled({ rollouts, rolloutPlans }: Task): PhaseStep[] {
   // One that the owner moves has no steps of Orchard any more, and then the flag itself says how far it is.
   const moved = rollouts.filter(({ state }) => state !== "left" && state !== "over" && state !== "replaced");
-  const all = moved.length > 0 ? moved : (rolloutPlans?.plans ?? []).map((plan) => ({ ...plan, id: plan.flag }));
-  return all.flatMap(({ id, flag, steps }) => steps.map(({ share, is }, i): PhaseStep => ({
-    key: `${id}-${i}`, word: all.length > 1 ? `${flag}: ${share}` : share, is: is === "over" ? "past" : is === "now" ? "now" : "later",
+  // Its schedule can get another yes, but that says nothing about how far the flag is.
+  if (moved.length === 0 && rollouts.some(({ state }) => state === "left")) return [];
+  const all = moved.length > 0 ? moved : (rolloutPlans?.plans ?? []).map((plan) => ({ ...plan, id: plan.flag, state: undefined }));
+  return all.flatMap(({ id, flag, steps, state }) => steps.map(({ share, is }, i): PhaseStep => ({
+    key: `${id}-${i}`, word: all.length > 1 ? `${flag}: ${share}` : share, is: is === "over" ? "past" : is === "now" ? "now" : "later", ...(is === "now" && state === "opens" && { opens: true }),
   })));
 }
 

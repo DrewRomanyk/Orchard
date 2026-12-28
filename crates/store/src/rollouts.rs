@@ -92,6 +92,8 @@ pub struct RolloutView {
     pub ended: Option<(RolloutEnd, Option<String>, i64)>,
     pub turn: i64,
     pub at: At,
+    /// Who gets the flag by the last look. `None` if nobody could read it.
+    pub seen: Option<f64>,
     pub paused: bool,
     /// What it said the last time, and since when.
     pub stands: Option<(Next, i64)>,
@@ -522,8 +524,8 @@ pub(crate) async fn begin(
         let id = new_id(tx, "o").await?;
         sqlx::query(
             "INSERT INTO rollouts(space,id,task,publication,newest,artifact,place,numbers,schedule,
-                says,digest,set_by,set_at,share,since,read_to,asked_at)
-            SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?12,?14,?12
+                says,digest,set_by,set_at,share,seen,since,read_to,asked_at)
+            SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?12,?14,?12
             FROM revisions WHERE space=?1 AND task=?3",
         )
         .bind(space)
@@ -893,6 +895,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         ended,
         turn: row.try_get("turn")?,
         at: at_of(row)?,
+        seen: row.try_get("seen")?,
         paused: row.try_get("paused")?,
         stands: stands.transpose()?,
         measured: measured_of(row.try_get("measured")?)?,
@@ -967,8 +970,8 @@ impl Store {
             return Ok(());
         };
         let (task, project): (String, String) = (of.try_get("task")?, of.try_get("project")?);
-        let all: Vec<(f64, bool)> = sqlx::query_as(
-            "SELECT share, ended IS NULL OR ended='done' FROM rollouts
+        let all: Vec<(Option<f64>, bool)> = sqlx::query_as(
+            "SELECT seen, ended IS NULL OR ended='done' FROM rollouts
             WHERE space=?1 AND task=?2 AND publication=(SELECT max(publication) FROM rollouts
                 WHERE space=?1 AND task=?2)",
         )
@@ -981,10 +984,11 @@ impl Store {
         let (flag, result) = (known.flag.clone(), known.result().map(str::to_owned));
         drop(tx);
         let source = Source::Connector(CONNECTOR);
-        if !all.iter().all(|(_, watched)| *watched) {
+        let seen = all.iter().map(|(seen, watched)| seen.filter(|_| *watched));
+        let Some(seen) = seen.collect::<Option<Vec<_>>>() else {
             return self.cannot_read(space, source, &project, Some(&task)).await;
-        }
-        let least = all.iter().map(|(share, _)| *share).fold(100.0, f64::min);
+        };
+        let least = seen.into_iter().fold(100.0, f64::min);
         let (Some(flag), Some(result)) = (flag, result) else {
             return Ok(());
         };
@@ -1106,7 +1110,7 @@ impl Store {
         sqlx::query(
             "UPDATE rollouts SET share=?3, since=?4, read_to=?5, is_off=?6, next=?7, asked_at=?8,
             stands=?9, stands_since=?10, measured=?11, turn=turn+1, ended=?12,
-            ended_at=iif(?12 IS NULL,NULL,?8) WHERE space=?1 AND id=?2",
+            ended_at=iif(?12 IS NULL,NULL,?8), seen=?13 WHERE space=?1 AND id=?2",
         )
         .bind(space)
         .bind(looked.rollout)
@@ -1120,6 +1124,7 @@ impl Store {
         .bind(since)
         .bind(measured_json(looked.measured.unwrap_or_default()))
         .bind(done)
+        .bind(there.share)
         .execute(&mut *tx)
         .await?;
         let moved = match &said {

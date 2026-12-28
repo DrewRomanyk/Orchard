@@ -2433,7 +2433,7 @@ pub fn rollout_number(is: NumberIs) -> RolloutNumber {
         artifact_id: s("a-3"),
         title: s("errors.jsonl"),
         limits: s("good up to 0.1, off from 0.2, with 500 measured at least"),
-        is,
+        is: Some(is),
         value: Some(s("0.4 at worst, 900 measured")),
     }
 }
@@ -2461,7 +2461,8 @@ pub fn rollout(state: RolloutState) -> Rollout {
         artifact_id: s("a-2"),
         flag: s("menu"),
         state,
-        share: s("0%"),
+        share: Some(s("0%")),
+        was: Some(s("10%")),
         steps: vec![rollout_step(Some(StepIs::Next))],
         now: s("It is off for everyone. Shall it begin again with 10%?"),
         numbers: vec![rollout_number(NumberIs::Crossed)],

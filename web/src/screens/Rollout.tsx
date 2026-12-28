@@ -2,7 +2,7 @@ import type { Project, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { flagsOf, phasesOf } from "../ui/phases.ts";
 import type { Opens } from "./Artifacts.tsx";
-import { LetMoves, MovedFlag } from "./MovedFlag.tsx";
+import { isOver, LetMoves, MovedFlag } from "./MovedFlag.tsx";
 import { OutsideCard } from "./OutsideCard.tsx";
 import { Part } from "./Part.tsx";
 
@@ -11,7 +11,7 @@ export const ROLLOUT = "rollout";
 /** The flags of a task. Orchard says how one stands that it moves itself, and its kind says it of any other. */
 export function Rollout({ task, project, artifacts }: { task: Task; project: Project | undefined; artifacts: Opens }) {
   const { plan: { flag }, rollouts, rolloutPlans, design } = task;
-  const flags = flagsOf(task).filter(({ artifact }) => !rollouts.some(({ artifactId }) => artifactId === artifact.id));
+  const flags = flagsOf(task).filter(({ artifact }) => !rollouts.some((one) => one.artifactId === artifact.id && !isOver(one)));
   const plans = rolloutPlans?.plans ?? [];
   const waits = !design.publication || design.edit !== undefined;
   return (
