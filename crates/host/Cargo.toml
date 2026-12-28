@@ -164,6 +164,10 @@ name = "open-as-an-artifact"
 path = "../../journeys/open-as-an-artifact.rs"
 
 [[test]]
+name = "merged-is-live"
+path = "../../journeys/merged-is-live.rs"
+
+[[test]]
 name = "ask-to-open"
 path = "../../journeys/ask-to-open.rs"
 

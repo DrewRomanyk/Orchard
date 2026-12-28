@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
-import { Again, ArrowLeft, Build, Chart, MoreHorizontal, Outside, Page, PullRequest, Switch, Talk, Thing, Ticket } from "../components/icons.tsx";
+import { Again, ArrowLeft, Build, Chart, Deployed, MoreHorizontal, Outside, Page, PullRequest, Switch, Talk, Thing, Ticket } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, Where } from "../text/Text.tsx";
 import { actionColor, outcomeSaid, requestSaid } from "../ui/asked.ts";
@@ -25,6 +25,7 @@ import { CameOf } from "./CameOf.tsx";
 import { inPull } from "./Drop.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { beginForm } from "./NewTask.tsx";
+import { ContainsIt } from "./Contains.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
@@ -33,7 +34,7 @@ import { Window } from "./TaskBar.tsx";
 import { Wrong } from "./Wrong.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
 
-const ICONS: Record<string, typeof Thing> = { "pull-request": PullRequest, pull_request: PullRequest, switch: Switch, flag: Switch, ticket: Ticket, issue: Ticket, page: Page, document: Page, build: Build, check: Build, chart: Chart, metric: Chart };
+const ICONS: Record<string, typeof Thing> = { "pull-request": PullRequest, pull_request: PullRequest, switch: Switch, flag: Switch, ticket: Ticket, issue: Ticket, page: Page, document: Page, build: Build, check: Build, deployment: Deployed, chart: Chart, metric: Chart };
 
 export function KindIcon({ icon, large = false }: { icon: string | undefined; large?: boolean }) {
   const One = (icon !== undefined && Object.hasOwn(ICONS, icon) ? ICONS[icon] : undefined) ?? Thing;
@@ -268,6 +269,8 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         {pull && pull.checks.length > 0 && <ChecksList checks={pull.checks} open={open} />}
         {pull && (pull.reviews.length > 0 || pull.awaited.length > 0) && <ReviewersList data={pull} open={open} />}
 
+        {kind?.contains && <ContainsIt of={artifact} taskId={task.id} open={open} />}
+
         {/* Facts in a quiet table. */}
         {rest.length > 0 && <Fields of={rest} />}
 
@@ -330,7 +333,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
 
         {artifact.entries.length > 0 && (
           <div className="py-1.5">
-            <More title={<>Comments <span className="font-normal text-muted-foreground">({artifact.entries.length}{artifact.more && " of more"})</span></>}>{() => (
+            <More title={<>{kind?.entries.length === 1 ? <Inert text={kind.entries[0]!.title} /> : "Comments"} <span className="font-normal text-muted-foreground">({artifact.entries.length}{artifact.more && " of more"})</span></>}>{() => (
               <ul className="grid w-full list-none gap-3">{artifact.entries.map((one) => <li key={one.id}><Entry entry={one} open={open} /></li>)}</ul>
             )}</More>
           </div>

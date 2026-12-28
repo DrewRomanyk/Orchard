@@ -1048,6 +1048,8 @@ impl Store {
                 unsure_since=iif('maybe' IN (iif(branch_there='yes','yes',?5), ?6),
                     iif(state='half', coalesce(unsure_since,?7), ?7), NULL),
                 branch_there=iif(branch_there='yes','yes',?5), request_there=?6, problem=?8, seen=?9,
+                merge=iif(merged_as IS ?13, merge,
+                    (SELECT coalesce(max(merge),0)+1 FROM sendings)),
                 merged_as=?13, is_draft=?14, by_us=?15,
                 verified=(?1='opened' AND ?3 AND ?15 AND ?4 IS 'open'
                     AND (onto IS NOT NULL OR draft=?14))
@@ -1135,7 +1137,9 @@ impl Store {
         };
         let word = Stood::ALL.iter().find(|(one, _)| one == stood);
         let changed = sqlx::query(
-            "UPDATE sendings SET as_sent=?1, stood=?2, merged_as=?3
+            "UPDATE sendings SET as_sent=?1, stood=?2, merged_as=?3,
+                merge=iif(merged_as IS ?3, merge,
+                    (SELECT coalesce(max(merge),0)+1 FROM sendings))
             WHERE space=?4 AND id=?5 AND state='opened' AND number=?6
                 AND (as_sent, stood, merged_as) IS NOT (?1, ?2, ?3)",
         )
