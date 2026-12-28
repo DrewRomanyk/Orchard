@@ -35,9 +35,20 @@ refuse() {
   exit 1
 }
 
+# The event can be older than a change of the setting. So this asks without signing in, and only a private one is not there.
+ask_github() {
+  code=
+  for _ in 1 2 3; do
+    code=$(curl -q -s -o /dev/null -m 20 -w '%{http_code}' "https://github.com/$allowed")
+    case $code in 200|404) break ;; esac
+    sleep "${ORCHARD_REFUSE_AFTER:-3}"
+  done
+}
+
 [ "${GITHUB_REPOSITORY:-}" = "$allowed" ] || refuse "this runner only works for $allowed."
 if [ -e "$may" ] || [ -L "$may" ]; then
-  # Then the repository may be public, and only these people start anything here. Whoever wrote the event is GitHub, and a workflow cannot set these
+  # Then the repository may be public, and only these people start anything here. While it is public they start only pushes, because a pull request can be
+  # of anybody, and GitHub's own computers check it. Whoever wrote the event is GitHub, and a workflow cannot set these
   # variables. The number counts too, because somebody else can take a name that was given up. A rerun keeps the first person and names the second one.
   says=$(jq -r --rawfile may "$may" --arg allowed "$allowed" --arg trunk "$trunk" --arg kind "${GITHUB_EVENT_NAME:-}" \
     --arg actor "${GITHUB_ACTOR_ID:-} ${GITHUB_ACTOR:-}" --arg again "${GITHUB_TRIGGERING_ACTOR:-}" '
@@ -47,6 +58,7 @@ if [ -e "$may" ] || [ -L "$may" ]; then
     elif .repository.full_name != $allowed or (.repository.id | type) != "number" then "the event is of another repository."
     elif $kind == "push" and (.ref != "refs/heads/" + $trunk or .deleted != false) then "of what is pushed, only \($trunk) runs here."
     elif $kind == "pull_request" and (.pull_request.head.repo.id != .repository.id or .pull_request.head.repo.full_name != $allowed) then "the pull request comes from a fork."
+    elif $kind == "pull_request" and .repository.private != true then "\($allowed) is public, and then a pull request never runs here."
     elif ($kind | IN("push", "pull_request") | not) then "it only works for a push and a pull request."
     elif ("\(.sender.id) \(.sender.login)" | known | not) or ($actor | known | not) then "whoever started this may start nothing here."
     elif ($again | ascii_downcase | IN($people[] | split(" ")[1]) | not) then "whoever started this again may start nothing here."
@@ -57,6 +69,12 @@ if [ -e "$may" ] || [ -L "$may" ]; then
     [ ! -e "$home/refused" ] || refuse "$says It is the second time, so the runner stops, and starts no more by itself." stop
     : > "$home/refused" || refuse "$says Nobody can write that down, so the runner stops, and starts no more by itself." stop
     refuse "$says The next time the runner stops."
+  fi
+  # A pull request can wait, or start again, from before the opening. Nobody did anything wrong then, so this is not counted.
+  if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+    ask_github
+    [ "$code" != 200 ] || refuse "$allowed is public by now, and then a pull request never runs here."
+    [ "$code" = 404 ] || refuse "nobody can tell whether $allowed is still private: GitHub answers $code."
   fi
   is="$allowed, and whoever started this may do so"
 else
@@ -70,13 +88,7 @@ else
   [ "$says" = fine ] || refuse "$says"
   case ${GITHUB_EVENT_NAME:-} in pull_request|push) ;; *) refuse "it only works for a push and a pull request." ;; esac
 
-  # The event can be older than a change of the setting. So this asks without signing in, and only a private one is not there.
-  code=
-  for _ in 1 2 3; do
-    code=$(curl -q -s -o /dev/null -m 20 -w '%{http_code}' "https://github.com/$allowed")
-    case $code in 200|404) break ;; esac
-    sleep "${ORCHARD_REFUSE_AFTER:-3}"
-  done
+  ask_github
   [ "$code" != 200 ] || refuse "$allowed is public. The runner stops, and starts no more by itself." stop
   [ "$code" = 404 ] || refuse "nobody can tell whether $allowed is still private: GitHub answers $code."
   is="$allowed is private"
