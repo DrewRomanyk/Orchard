@@ -453,19 +453,38 @@ impl Table {
     pub fn may_be_of(&self, guard: &Recorded) -> io::Result<Vec<Seen>> {
         let since = moment(&guard.started)
             .ok_or_else(|| io::Error::other("the guard's start cannot be read"))?;
+        let mut may = self.others();
+        may.retain(|one| moment(&one.started).is_none_or(|began| began >= since));
+        Ok(may)
+    }
+
+    /// The owner's processes, without this process and what it started.
+    #[cfg(not(target_os = "linux"))]
+    pub fn others(&self) -> Vec<Seen> {
         let own = std::process::id();
         let below = self.below(own);
-        let may = self.0.iter().filter(|(id, p)| {
-            p.tasks > 0
-                && **id != own
-                && moment(&p.started).is_none_or(|began| began >= since)
-                && !below.iter().any(|one| one.id == **id)
-        });
-        let seen = may.map(|(id, p)| Seen {
+        let is_other = |id: u32, p: &Process| {
+            p.tasks > 0 && id != own && !below.iter().any(|one| one.id == id)
+        };
+        let others = self.0.iter().filter(|(id, p)| is_other(**id, p));
+        let seen = others.map(|(id, p)| Seen {
             id: *id,
             started: p.started.clone(),
         });
-        Ok(seen.collect())
+        seen.collect()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn parent(&self, pid: u32) -> Option<u32> {
+        self.0.get(&pid).map(|p| p.parent)
+    }
+
+    /// Whether whatever started it has ended, or it is one of the system's own services. Right after such an
+    /// end the parent is gone already, and the system has not named another one yet.
+    #[cfg(not(target_os = "linux"))]
+    pub fn is_orphan(&self, pid: u32) -> bool {
+        self.parent(pid)
+            .is_some_and(|parent| parent == 1 || !self.0.contains_key(&parent))
     }
 
     /// Those of them that still run, and not another one with the same number.
@@ -565,16 +584,22 @@ pub fn this_start() -> io::Result<String> {
     name_in("/proc/sys/kernel/random/boot_id".as_ref())
 }
 
-/// Only a closed room needs it, and there is none.
+/// The same from a Mac.
 #[cfg(not(target_os = "linux"))]
 pub fn this_start() -> io::Result<String> {
-    Err(io::Error::other("this start of the computer has no name"))
+    let mut asked = crate::guard::own::command("/usr/sbin/sysctl");
+    asked.args(["-n", "kern.bootsessionuuid"]).env_clear();
+    let said = listed(&mut asked, Duration::from_secs(10))?;
+    named(&String::from_utf8_lossy(&said.stdout))
+}
+
+#[cfg(target_os = "linux")]
+fn name_in(file: &std::path::Path) -> io::Result<String> {
+    named(&std::fs::read_to_string(file)?)
 }
 
 /// Without a name nobody can say that something is from before.
-#[cfg(target_os = "linux")]
-fn name_in(file: &std::path::Path) -> io::Result<String> {
-    let name = std::fs::read_to_string(file)?;
+fn named(name: &str) -> io::Result<String> {
     let name = name.trim();
     match name.is_empty() {
         true => Err(io::Error::other("this start of the computer has no name")),

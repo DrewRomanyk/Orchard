@@ -1237,6 +1237,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             number: 3,
             accepted_at: Some(s("2026-07-28T09:12:00Z")),
         }),
+        lost: available.then(lost_run),
         kept: available.then(kept_answer),
         needs_restart: None,
         by_use: available.then(|| PaidByUse {
@@ -1245,6 +1246,14 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         }),
         signed_in: available.then(|| s("m1")),
         runs_as: (kind == AccountKind::Codex).then(|| s("It runs as whoever is signed in then.")),
+    }
+}
+
+pub fn lost_run() -> LostRun {
+    LostRun {
+        phase_id: s("p1"),
+        generation: 2,
+        says: s("Nobody can confirm whether that agent has ended."),
     }
 }
 
@@ -1685,6 +1694,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ConfirmAccount",
             json!({"requestId": "1", "theirs": "codex-abc", "shown": "f1"}),
+        ),
+        (
+            "AcceptLost",
+            json!({"requestId": "1", "run": {"phaseId": "p1", "generation": 2}}),
         ),
         (
             "AcceptRisk",

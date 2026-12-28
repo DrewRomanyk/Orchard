@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, AcceptRisk, AgreeToPlugin, ClosedRoom, ConfirmAccount, MissingPlugin, Plugin, PluginAccount, Plugins as All, Refused, Risk } from "../api/types.ts";
+import type { Account, AcceptLost, AcceptRisk, AgreeToPlugin, ClosedRoom, ConfirmAccount, LostRun, MissingPlugin, Plugin, PluginAccount, Plugins as All, Refused, Risk } from "../api/types.ts";
 import { cardVariants } from "../components/card.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Quote, Summary, Wait, When } from "../ui/parts.tsx";
@@ -243,6 +243,30 @@ export function RiskOf({ account }: { account: Account }) {
       )}
       <Accept account={account} risk={risk} />
     </div>
+  );
+}
+
+/** A run whose agent nobody noted. The owner looks for that agent first, and then decides about this run alone. */
+export function Lost({ account: { id, name, lost } }: { account: Account }) {
+  return lost && (
+    <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 border-y border-border py-3 font-sans text-base">
+      <p className="font-semibold">An agent may still be working</p>
+      <p><Inert text={lost.says} /></p>
+      <p>Nothing else starts there before you say that you looked. This counts for this run only.</p>
+      <Looked id={id} name={name} lost={lost} />
+    </div>
+  );
+}
+
+function Looked({ id, name, lost: { phaseId, generation, says } }: { id: string; name: string; lost: LostRun }) {
+  const change = useChange();
+  const shown = useShown({ id, run: { phaseId, generation }, says }, { id: "the account", run: "the run", says: "what to look at" });
+  return (
+    <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Account, AcceptLost>(`${paths.account(was.id)}/lost`, { run: was.run }, {
+      say: "The next agent may start", focus: `account-${was.id}`,
+    })}>
+      <span>I looked, and no agent of <Inert text={name} /> works there</span>
+    </Act>
   );
 }
 
