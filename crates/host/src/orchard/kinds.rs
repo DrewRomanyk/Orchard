@@ -218,7 +218,10 @@ impl Known {
 
     /// The title of another action here that these words would trigger as well, see [`same_as`].
     pub fn same_as(&self, there: &ArtifactView, what: (&Effective, &Values)) -> Option<String> {
-        same_as(&self.kind.actions, self.over()?, self.place(there), what)
+        let over = self.over()?;
+        let (action, given) = what;
+        let body = action.draft_body(given, super::acting::posting_name(there).as_deref());
+        same_as(&self.kind.actions, over, self.place(there), (action, &body))
     }
 
     /// Why this cannot work now, as far as the last look knows.

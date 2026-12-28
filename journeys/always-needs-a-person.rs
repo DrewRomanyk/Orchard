@@ -448,7 +448,7 @@ async fn an_answer_goes_on_unless_the_setting_is_newer() -> Result<()> {
         sqlx::query("UPDATE runs SET signed_in='drew'")
             .execute(&desk.raw)
             .await?;
-        done(store.answer_and_go_on(tap(), choice, last, on).await?);
+        done(store.answer_and_go_on(tap(), &[choice], last, on).await?);
         Ok(())
     };
     let number = desk.keeps(desk.here(), Action::Start).await?;
@@ -563,7 +563,7 @@ async fn moving_a_task_out_takes_back_an_answer_that_rested() -> Result<()> {
             generation: 1,
             ..Receiver::default()
         };
-        done((desk.store.answer_and_go_on(tap(), choice, receiver, on)).await?);
+        done((desk.store.answer_and_go_on(tap(), &[choice], receiver, on)).await?);
         assert_eq!(desk.free().await?, [&*task], "newer than the project's");
         let at = NeedsAt::Initiative(&initiative);
         desk.keeps(at, Action::Start).await?;

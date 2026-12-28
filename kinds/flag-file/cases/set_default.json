@@ -4,13 +4,13 @@
     {
       "files": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",1],[\"b\",3]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
       "filesAfter": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"a\",\"targeting\":{\"fractional\":[[\"a\",1],[\"b\",3]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
-      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "8962d7083fe9b66bcec23b5d81bb350c84f514148efc479e28682b5b186d0994"}, "input": {"variant": "a"}, "action": "set_default", "operation": "op-1"},
-      "answers": [{"did": {"says": "The file has the requested setting.", "version": "8bf026cbac6d74a56f340087b661c670328f9069e7e364e2f5973f6cda5e3b4d"}}]
+      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "95ac7fe4c42e164bdb8b25a78cd8551312c65f1df9837a8616d41206ecf4aa2f"}, "input": {"variant": "a"}, "action": "set_default", "operation": "op-1"},
+      "answers": [{"did": {"says": "The flag has the requested setting.", "version": "a29db5fa2d8678dc91f50e951a8dc0740197f169f018e63f01fc4070d540a921"}}]
     },
     {
       "filesAfter": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"a\",\"targeting\":{\"fractional\":[[\"a\",1],[\"b\",3]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
-      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "8962d7083fe9b66bcec23b5d81bb350c84f514148efc479e28682b5b186d0994"}, "input": {"variant": "a"}, "action": "set_default", "operation": "op-2"},
-      "answers": [{"refused": "The file has changed. Look again."}]
+      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "95ac7fe4c42e164bdb8b25a78cd8551312c65f1df9837a8616d41206ecf4aa2f"}, "input": {"variant": "a"}, "action": "set_default", "operation": "op-2"},
+      "answers": [{"refused": "This flag has changed. Look again."}]
     }
   ]
 }

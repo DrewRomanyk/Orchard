@@ -132,7 +132,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
         {draft && <Dismiss draft={draft} done={() => { answered?.({ state: "declined", says: "" }); close(); }} />}
         <Act change={change} shown={shown} off={off ?? early} look="go" sending="Sending…" late="Still working…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
-            action: action.name, input: sent, version: was.version, reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }),
+            action: action.name, input: sent, version: was.version, reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }), ...(question.after !== undefined && { retryOf: question.after }),
           }, {
             say: became, sent: key,
             done: (ended) => {

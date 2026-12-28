@@ -10,7 +10,7 @@
 //   and any other is that of the command, which failed
 //
 // Checks of other branches wait in line. A newer one of the same branch stops the older one, also while that waits. The
-// newer one is the one that came later. Whoever starts it knows which commit counts, as join.mjs looks right before.
+// newer one is the one that came later. Whoever starts it knows which commit counts.
 //
 // The lane has all but the last two processors, which stay free for everybody else. On its own ones
 // others only get what it leaves, because it runs in a systemd scope with a thousand times the weight of what T3 Code

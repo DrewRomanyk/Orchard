@@ -111,6 +111,71 @@ def filesystem(folder):
     print("links, moves, mode, CRLF and concurrent replacement")
 
 
+def neighbors(folder):
+    """An edit follows whoever saves another flag meanwhile, and stops for whoever saves this one."""
+    path = folder / "flags.json"
+    source = Path("example.json").read_bytes()
+    path.write_bytes(source)
+    artifact = dict(id=f"{path}#menu", version=main.look(f"{path}#menu")["reading"]["version"])
+    request = dict(question="act", artifact=artifact, action="switch", input={"state": "off"})
+    real_snapshot = file.snapshot
+
+    def saved_meanwhile(*saves):
+        """What the edit answers, and what stands in the file, if these are saved after each time that it reads."""
+        path.write_bytes(source)
+        left = list(saves)
+
+        def then_somebody_saves(fd, name):
+            try:
+                return real_snapshot(fd, name)
+            finally:
+                if left:
+                    now = left.pop(0)
+                    path.unlink(missing_ok=True) if now is None else path.write_bytes(now)
+
+        with patch("main.snapshot", then_somebody_saves), patch("main.time.sleep"):
+            result, = main.answer(request)
+        assert not list(folder.glob(".orchard-*"))
+        return result, path.read_bytes(), len(left)
+
+    def other(color):
+        edited = source.replace(b'"Mint"', color)
+        assert edited != source
+        return edited
+
+    def off(text):
+        return text.replace(b"ENABLED", b"DISABLED", 1)
+
+    result, now, _ = saved_meanwhile(other(b'"Rose"'))
+    assert "did" in result and now == off(other(b'"Rose"')), "both edits are there"
+    for moment in (source[:40], None):
+        result, now, _ = saved_meanwhile(moment, other(b'"Rose"'))
+        assert "did" in result and now == off(other(b'"Rose"')), "also after a file that was half written or gone"
+    result, now, _ = saved_meanwhile(off(source))
+    assert result == {"refused": "This flag has changed. Look again."} and now == off(source)
+    # Git and many editors put a new file in place of the old one, here right after the kind opened that.
+    real_fstat = os.fstat
+    for at in (1, 2):
+        path.write_bytes(source)
+        opened = []
+
+        def then_somebody_renames(number):
+            opened.append(number)
+            if len(opened) == at:
+                (folder / "new").write_bytes(other(b'"Rose"'))
+                (folder / "new").rename(path)
+            return real_fstat(number)
+
+        with patch("file.os.fstat", then_somebody_renames), patch("main.time.sleep"):
+            result, = main.answer(request)
+        assert "did" in result and path.read_bytes() == off(other(b'"Rose"')), (at, result)
+        assert not list(folder.glob(".orchard-*"))
+    many = [other(b'"Rose %d"' % n) for n in range(9)]
+    result, now, left = saved_meanwhile(*many)
+    assert result == {"refused": "The file changed during this edit."} and now == many[4] and left == 4
+    print("another flag, this flag and a file that never rests during a save")
+
+
 def home(folder):
     path = folder / "home.json"
     path.write_bytes(Path("example.json").read_bytes())
@@ -157,9 +222,43 @@ def targeting():
     print("dynamic rules, omitted weights, array flags, step guards and absent default")
 
 
+def versions():
+    def version(rules, first=(), name="$evaluators", own={}, **beside):
+        flags = [*first, {"key": "k", "state": "ENABLED", "variants": {"a": 1}, "targeting": {"$ref": "one"}, **own}]
+        return main.read(json.dumps({name: rules, **beside, "flags": flags}), "k")[2]["version"]
+
+    rules = {"one": {"!": [{"$ref": "two"}]}, "two": {"var": "x"}, "three": {"var": "y"}}
+    known = version(rules)
+    other = {"key": "other", "state": "DISABLED", "variants": {"b": 2}}
+    assert known == version(dict(rules, three={"var": "z"})) == version(rules, first=[other])
+    assert known == version(dict(reversed(rules.items())))
+    text = '{"flags": {"k": {%s, "targeting": {}}}}'
+    one, two = '"state": "ENABLED"', '"variants": {"a": 1, "b": 2}'
+    assert len({main.read(text % f"{a},{b}", "k")[2]["version"] for a, b in [(one, two), (two, one)]}) == 1
+    # Through one another, also in a ring, and one that is absent until somebody adds it.
+    assert known != version(dict(rules, two={"var": "z"}))
+    ring = dict(rules, two={"$ref": "one"})
+    assert version(ring) == version(dict(ring)) != known
+    absent = {"one": rules["one"]}
+    assert len({known, version(absent), version(dict(absent, two=None))}) == 3
+    # Go reads these names in any capitals, and joins them.
+    assert known == version(rules, name="$Evaluators") == version({"one": rules["one"]}, **{"$EVALUATORS": {"two": rules["two"]}})
+    # For whom the whole file is, but not what else stands there, such as a number that each save raises.
+    shop, test = (version(rules, metadata={"flagSetId": name}) for name in ("shop", "test"))
+    assert len({known, shop, test}) == 3
+    assert shop == version(rules, metadata={"flagSetId": "shop", "version": 2}) == version(rules, Metadata={"flagSetId": "shop"})
+    assert known == version(rules, metadata={"version": 2}) == version(rules, metadata=None)
+    own = {"metadata": {"flagSetId": "ours"}}
+    assert version(rules, own=own) == version(rules, own=own, metadata={"flagSetId": "test"}) != known
+    for wrong in (None, [], "one"):
+        assert version(wrong) == version({})
+    print("a version of one flag, with the shared rules that it uses")
+
+
 if __name__ == "__main__":
     mac_exchange()
     targeting()
+    versions()
     values()
     for case in sorted(Path("cases").glob("*.json")):
         with tempfile.TemporaryDirectory() as root:
@@ -168,3 +267,5 @@ if __name__ == "__main__":
         filesystem(Path(root).resolve())
     with tempfile.TemporaryDirectory() as root:
         home(Path(root).resolve())
+    with tempfile.TemporaryDirectory() as root:
+        neighbors(Path(root).resolve())

@@ -1,14 +1,16 @@
 # Where Orchard stands
 
-At `9fdb5deb`, December 25, 2026. What was decided on the way is in [decided for the owner](decided-for-the-owner.md). Older handoffs are in git, last at the same commit.
+As of December 25, 2026, half past midnight. What was decided on the way is in [decided for the owner](decided-for-the-owner.md). Older handoffs are in git, last at the same time.
 
-**The limits that hold:** the repository is private. Changes go into `next` by pull request, and `main` waits for the owner. Nothing is released, deployed or bought, and no global setting changes. Orchard starts nothing on a Claude plan without the owner's own tap or an approval for exactly that work.
+**A number like `old-593` is an issue or a pull request of the old repository,** which is archived. This one counts from 1 again.
+
+**The limits that hold:** the repository is private. Changes go into `main` by pull request. Nothing is released, deployed or bought, and no global setting changes. Orchard starts nothing on a Claude plan without the owner's own tap or an approval for exactly that work.
 
 ## Start
 
 - **Look at it:** the demo in the [README](../README.md#try-it) needs no account.
 - **Work with it:** [on a project of yours](../README.md#use-it-on-a-project-of-yours), [on Linux](start-on-linux.md), or [paid by use](pay-by-use.md).
-- **On the owner's Mac:** `~/.cache/orchard/first-run/START.md` leads through the first working day with T3 Code. Build `b3055209` is in use. The newer `f7ccfa61` waits beside it for `update`, which copies the data first. `back` undoes it.
+- **On the owner's Mac:** `~/.cache/orchard/first-run/START.md` leads through the first working day with T3 Code. The build of December 24, 08:58, is in use. The newer one of the same day, 23:41, waits beside it for `update`, which copies the data first. `back` undoes it.
 - **Build it further:** [AGENTS.md](../AGENTS.md), then [the first tasks](first-tasks/README.md).
 
 ## What runs
@@ -24,22 +26,22 @@ At `9fdb5deb`, December 25, 2026. What was decided on the way is in [decided for
 | A flag that opens by itself | By the steps that the owner approved with the design, and off when a number turns bad ([020](decisions/020-rollout.md)). So far only with files as the flag and its numbers. |
 | "Always needs a person" | For the space, a project or an initiative, by action. Whatever was allowed before then waits for a tap ([021](decisions/021-needs-a-person.md)). |
 | Upgrades | The data has number 45. There is a copy before each upgrade, and `orchard go-back`. |
-| Checks | The whole check at `931b987c` on Linux: 3,313 passed, none failed. The Mac ran its part. |
+| Checks | The whole check of December 25, 00:02, on Linux: 3,313 passed, none failed. The Mac ran its part. |
 
 ## Not proven
 
 - Claude Code, built in or through T3 Code, and Antigravity on Linux
 - A real gateway, a real company proxy, a shared Omnigent
 - The owner's own T3 Code and data with a newer build
-- Any real agent at work on Linux with a built-in tool ([420](https://github.com/DrewRomanyk/Orchard/issues/420))
+- Any real agent at work on Linux with a built-in tool (old-420)
 
 ## Known limits
 
 - **Only for repositories you trust.** Agents run with your sign-in, and workers and checks can read your shared package caches.
-- Names of revisions and connections have to be checked more strictly, because a worker sees them ([26](https://github.com/DrewRomanyk/Orchard/issues/26) has this and the other small findings).
-- The comparison of design sections only informs. It misses reordered sections, so it must be rewritten before a Lead may pass small edits ([10](https://github.com/DrewRomanyk/Orchard/issues/10)).
-- Whoever may write to a run in Omnigent can get past the agent's sandbox ([426](https://github.com/DrewRomanyk/Orchard/issues/426)). It needs an account of its own there.
-- Through T3 Code and Antigravity, builds before `f7ccfa61` can lose the middle of a design above about 10,000 characters.
+- Names of revisions and connections have to be checked more strictly, because a worker sees them (old-26 has this and the other small findings).
+- The comparison of design sections only informs. It misses reordered sections, so it must be rewritten before a Lead may pass small edits (old-10).
+- Whoever may write to a run in Omnigent can get past the agent's sandbox (old-426). It needs an account of its own there.
+- Through T3 Code and Antigravity, builds before December 24, 23:41, can lose the middle of a design above about 10,000 characters.
 - Orchard does not count what an account costs that is paid by use.
 
 ## Open questions for the owner

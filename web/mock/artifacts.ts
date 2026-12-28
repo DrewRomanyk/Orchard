@@ -155,7 +155,7 @@ function flag(): Kept {
     contains: [], entries: [], more: false, news: [[130, 5, 15], [1500, 1, 5], [2900, 0, 1]].map(([minutes, was, is], i) => ({ id: 9 - i, event: "split_changed", says: "The share for the first variant changed", at: at(minutes!), reading: 7 - i, version: `v${7 - i}`, was: was!, is: is! })),
     actions: [{
       id: "act-flag", artifactId: "art-flag", artifact: "who-pays", action: "advance", title, state: "did", by: "owner", taskId: "t-pays", at: at(131), decidedAt: at(131), decidedBy: "drew", endedAt: at(130), version: "v6",
-      input: [{ name: "variant", value: "new" }, { name: "percent", value: 15 }], changes, protects, seenByOthers: true, canBeUndone: false, says: "The file has the requested setting.",
+      input: [{ name: "variant", value: "new" }, { name: "percent", value: 15 }], changes, protects, seenByOthers: true, canBeUndone: false, says: "The flag has the requested setting.",
     }],
   };
 }
@@ -512,7 +512,7 @@ export class Artifacts {
         one.fields = runs === "finish_rollout" ? reading(FLAG, { state: now("state"), default_variant: get("variant"), targeting: "static", variants }) : flagFields(String(get("state") ?? now("state")), percent);
         one.data = JSON.stringify(runs === "finish_rollout" ? { ...shares(percent), targeting: null, shares: [] } : shares(percent));
         one.version = `v${Number(one.version!.slice(1)) + 1}`;
-        done.says = "The file has the requested setting.";
+        done.says = "The flag has the requested setting.";
       } else if (runs === "merge") {
         one.fields = one.fields.map((field) => (field.name === "state" ? { ...field, value: "merged", tone: "good" as const } : field));
         done.says = `Merged ${one.version?.slice(0, 7)} into main.`;

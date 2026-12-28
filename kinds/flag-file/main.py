@@ -3,12 +3,13 @@ import json
 import math
 import os
 import sys
+import time
 from pathlib import Path
 import unicodedata
 from fractions import Fraction
 from urllib.parse import quote, unquote
 
-from file import REMOVE, Refusal, directory, install, parse, patch, snapshot
+from file import REMOVE, Changed, Refusal, directory, install, parse, patch, snapshot
 
 
 def clean(name):
@@ -71,6 +72,43 @@ def told(variants):
                      for name, value in values.items())
 
 
+def shared_rules(flag, evaluators):
+    """Those of `$evaluators` that this flag refers to, also through one another, without one that is absent."""
+    found = {}
+    left = [flag]
+    while left:
+        part = left.pop()
+        if isinstance(part, dict):
+            name = part.get("$ref")
+            if isinstance(name, str) and name in evaluators and name not in found:
+                found[name] = evaluators[name]
+                left.append(found[name])
+            left.extend(part.values())
+        elif isinstance(part, list):
+            left.extend(part)
+    return found
+
+
+def part_of(whole, name):
+    """What flagd finds there: Go takes a name in any capitals, and joins what stands under several of them."""
+    found = {}
+    for key, part in whole.items():
+        if key.casefold() == name and isinstance(part, dict):
+            found.update(part)
+    return found
+
+
+def version_of(flag, root):
+    """Of this flag alone. Another one in the file can change without a word to whoever decides about this one."""
+    parts = [flag, shared_rules(flag, part_of(root, "$evaluators"))]
+    # It says for whom the flags are that say nothing of their own, such as the shop or its test. The rest of
+    # the metadata changes nothing.
+    whose = part_of(root, "metadata")
+    if "flagSetId" in whose and "flagSetId" not in part_of(flag, "metadata"):
+        parts.append(whose["flagSetId"])
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+
 class Gone(Exception):
     pass
 
@@ -109,8 +147,7 @@ def read(text, key):
     data = dict(variants=variants, shares=shares, targeting=rule)
     if len(json.dumps(data, allow_nan=False)) > 240000:
         raise Refusal("This flag exceeds the panel data limit.")
-    version = hashlib.sha256(text.encode()).hexdigest()
-    return ("flags", index), flag, dict(title=key[:300], version=version, fields=fields, entries=[], data=data)
+    return ("flags", index), flag, dict(title=key[:300], version=version_of(flag, root), fields=fields, entries=[], data=data)
 
 
 def winner(reading):
@@ -185,32 +222,41 @@ def change(path, flag, reading, action, inputs):
 
 def act(q):
     path, key = split(q["artifact"]["id"])
-    name = os.path.basename(path)
+    tries = 5
     with directory(path, writing=True) as fd:
-        text, info = snapshot(fd, name)
-        location, flag, reading = read(text, key)
-        if reading["version"] != q["artifact"]["version"]:
-            return {"refused": "The file has changed. Look again."}
-        after = patch(text, change(location, flag, reading, q["action"], q["input"]))
-        version = read(after, key)[2]["version"]
-        if after != text:
-            problem = install(fd, name, text, info, after)
-            if problem:
-                return problem
-        return {"did": {"says": "The file has the requested setting.", "version": version}}
+        # A refusal ends a rule by itself for this version of the flag, which somebody who
+        # saves another flag does not change. So that one stays, and this edit follows it.
+        for left in reversed(range(tries)):
+            try:
+                return edit(fd, os.path.basename(path), key, q)
+            except (Changed, FileNotFoundError, ValueError):  # also one that is only half written
+                if not left:
+                    raise
+            time.sleep(0.05 * (tries - left))
+
+
+def edit(fd, name, key, q):
+    text, info = snapshot(fd, name)
+    location, flag, reading = read(text, key)
+    if reading["version"] != q["artifact"]["version"]:
+        return {"refused": "This flag has changed. Look again."}
+    after = patch(text, change(location, flag, reading, q["action"], q["input"]))
+    version = read(after, key)[2]["version"]
+    problem = install(fd, name, text, info, after) if after != text else None
+    return problem or {"did": {"says": "The flag has the requested setting.", "version": version}}
 
 
 def did_it(q):
-    """The file keeps no log, so this compares it with what stood there before and with what was asked."""
+    """The file keeps no log, so this compares the flag with what stood there before and with what was asked."""
     now = look(q["artifact"]["id"]).get("reading")
     if q["action"] != "roll_out" or not now:
         return {"unsure": "Nobody can read this flag now."}
     if now["version"] == q["artifact"]["version"]:
-        return {"did_not": "The file is as it was before."}
+        return {"did_not": "The flag is as it was before."}
     asked = dict(state="on", **q["input"])
     if all(now["fields"][name] == value for name, value in asked.items()):
-        return {"did": {"says": "The file has the requested setting.", "version": now["version"]}}
-    return {"unsure": "The file changed, and it says something else."}
+        return {"did": {"says": "The flag has the requested setting.", "version": now["version"]}}
+    return {"unsure": "The flag changed, and it says something else."}
 
 
 def look(identity):
