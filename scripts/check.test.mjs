@@ -604,6 +604,29 @@ test("what takes seconds begins first, and in a quick check the repeats begin la
   }
 });
 
+test("a quick check says that a change needs no test only if nothing that has tests reads its files, and all of its steps passed", () => {
+  const first = head(), SAYS = /^No test is needed for this change, and each of its 2 steps passed\.$/m;
+  const of = (files, ends = []) => {
+    for (const file of files) appendFileSync(join(root, file), "\n");
+    try {
+      return runWith({}, ends, "--quick", first);
+    } finally {
+      git("checkout", "--quiet", ".");
+    }
+  };
+  const words = of(["docs/handoff.md", "README.md"]);
+  assert.equal(words.status, 0, words.said);
+  assert.match(words.said, SAYS);
+  for (const [name, files, ends] of [
+    ["a step failed", ["docs/handoff.md"], [["check-repo", 1]]],
+    ["the other step failed", ["docs/handoff.md"], [["cargo fmt", 1]]],
+    ["nothing changed", []],
+    ["the page reads this one", ["docs/first-tasks/README.md"]],
+    ["one more file has tests", ["docs/handoff.md", "web/src/screens/Home.tsx"]],
+    ["nobody knows this one", ["docs/handoff.md", "mise.toml"]],
+  ]) assert.doesNotMatch(of(files, ends).said, SAYS, name);
+});
+
 test("a quick check leaves out what finds no time, the guards before all else, and names it with its count", () => {
   const at = (file, line, title, project = "desktop") => ({ file: `tests/${file}.spec.ts`, line, title, project }), key = one => `[${one.project}] web/${one.file} › ${one.title}`;
   const first = head(), spec = "web/tests/browser/ask.spec.ts", NEW = readFileSync(join(root, spec), "utf8").split("\n").length + 1;
