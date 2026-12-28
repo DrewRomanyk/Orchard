@@ -598,7 +598,7 @@ impl Orchard {
             if let Err(refusal) = self.move_flags().await {
                 eprintln!("The flags could not be looked up: {}", refusal.message);
             }
-            if swept.is_none_or(|at| at.elapsed() >= SWEEP) {
+            if swept.is_none_or(|at| at.elapsed() >= sweep) {
                 swept = Some(tokio::time::Instant::now());
                 if giving.as_ref().is_none_or(JoinHandle::is_finished) {
                     let give = |orchard: Self| async move { orchard.give_all_accepted().await };
