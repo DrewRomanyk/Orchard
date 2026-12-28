@@ -39,6 +39,12 @@ test("the line of what is chosen is marked, by either of its names, and never th
   assert.deepEqual(marked(undefined), []);
 });
 
+test("a line that names an effort is only marked with that one", () => {
+  const [opus] = rowsOf(claude, list(OPUS)).filter(({ model }) => model !== undefined);
+  const marked = (effort: string | null, asked?: string) => isChosen({ ...opus!, effort }, { accountId: "Claude Code", asks: { model: "opus", ...(asked !== undefined && { effort: asked }) } });
+  assert.deepEqual([marked("max", "max"), marked("max", "low"), marked("max"), marked(null, "low"), marked(null)], [true, false, false, false, true]);
+});
+
 test("a favorite that is gone keeps its line and cannot be taken, and nothing stands in for it", () => {
   const gone = favoriteRow({ accountId: "Claude Code", model: "claude-opus-4-1" }, claude, list(OPUS, HAIKU), false);
   assert.deepEqual([gone.says, gone.off, gone.mark], ["Opus 4.1", "Not listed now", "claude-opus-4-1"]);

@@ -183,18 +183,20 @@ function NeedsYou({ work, lines, artifacts }: { work: Work; lines: Waiting[] | u
 
 const idOf = (key: string) => `needs-${key.replaceAll(" ", "-")}`;
 
-const WIDE = "@4xl:grid-cols-[6.5rem_minmax(0,5fr)_6.5rem_8.5rem_3.5rem_minmax(11rem,2.2fr)]";
+/** One grid for the whole table, so that the column of the projects is as wide as their longest name. The first and the last column hold the padding of the row too. */
+const WIDE = "@4xl:grid @4xl:gap-x-3 @4xl:grid-cols-[7.5rem_minmax(0,5fr)_fit-content(12.5rem)_8.5rem_3.5rem_minmax(12rem,2.2fr)]";
+const WITHIN = "@4xl:col-span-full @4xl:grid @4xl:grid-cols-subgrid";
 
 /** Some browsers forget that something is a table once it is laid out another way, so the roles say it again. What needs the owner is the one table with a frame and heads. */
 function Table({ name, heads, framed = false, children }: { name: string; heads: string[]; framed?: boolean; children: ReactNode }) {
   return (
-    <table role="table" aria-label={name} className={cn("block text-left", framed ? "border-y border-border @xl:overflow-hidden @xl:rounded-lg @xl:border-x" : "border-b border-border")}>
-      <thead role="rowgroup" className={cn("sr-only", framed && "@4xl:not-sr-only @4xl:block")}>
-        <tr role="row" className={cn(framed && "gap-x-3 bg-hover px-4 py-1.75 text-xs text-muted-foreground @4xl:grid", framed && WIDE)}>
+    <table role="table" aria-label={name} className={cn("block text-left", framed ? cn("border-y border-border @xl:overflow-hidden @xl:rounded-lg @xl:border-x", WIDE) : "border-b border-border")}>
+      <thead role="rowgroup" className={cn("sr-only", framed && cn("@4xl:not-sr-only", WITHIN))}>
+        <tr role="row" className={cn(framed && "bg-hover px-4 py-1.75 text-xs text-muted-foreground", framed && WITHIN)}>
           {heads.map((head, i) => <th key={head} role="columnheader" scope="col" className="p-0 font-medium">{i === heads.length - 1 && framed ? <span className="sr-only">{head}</span> : head}</th>)}
         </tr>
       </thead>
-      <tbody role="rowgroup" className="block">{children}</tbody>
+      <tbody role="rowgroup" className={cn("block", framed && WITHIN)}>{children}</tbody>
     </table>
   );
 }
@@ -217,13 +219,14 @@ function Row({ id, one, said, tasks, ticket, open, decides }: { id: string; one:
   const words = <><span className="sr-only">{kind}: </span><Ticket name={ticket} />{title}</>;
   const draw = (about: ReactNode, quick?: ReactNode) => (
     // The question that a button asks makes the row higher. The rest of a double tap then meets the link, and would open it.
-    <tr role="row" onClickCapture={(tap) => { if (tap.detail > 1) { tap.preventDefault(); tap.stopPropagation(); } }} className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WIDE)}>
+    <tr role="row" onClickCapture={(tap) => { if (tap.detail > 1) { tap.preventDefault(); tap.stopPropagation(); } }} className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WITHIN)}>
       <td role="cell" className="p-0"><Sign state={said === undefined ? state : "done"}><span aria-hidden="true">{said === undefined ? kind : "Decided"}</span></Sign></td>
       <td role="cell" className="col-span-full row-start-2 p-0 @xl:col-span-1 @4xl:row-start-auto">
         <p>{task && <><TaskName of={task} /> </>}{panel === null ? <a id={id} href={to} onClick={open} className={COVERS}>{words}</a> : <PanelLink id={id} panel={panel} onClick={open} className={COVERS}>{words}</PanelLink>}</p>
         <div className="text-sm text-muted-foreground">{said === undefined ? about : <p role="status" className="font-semibold text-foreground"><Inert text={said} /></p>}</div>
       </td>
-      <td role="cell" className="hidden truncate p-0 text-sm text-muted-foreground @4xl:block">{project && <ProjectLine of={project} />}</td>
+      {/* The link of the row covers it, and then nobody could point at a name that is cut. So it lies above, and gives a tap on to the link. */}
+      <td role="cell" className="relative z-1 hidden min-w-0 cursor-pointer p-0 text-sm text-muted-foreground @4xl:block" onClick={(tap) => document.getElementById(id)?.dispatchEvent(new MouseEvent("click", tap.nativeEvent))}>{project && <ProjectLine of={project} two />}</td>
       <td role="cell" className="col-start-2 row-start-1 flex items-center justify-self-end gap-x-1.75 p-0 text-sm @max-3xs:col-span-full @max-3xs:col-start-1 @max-3xs:row-start-4 @max-3xs:justify-self-start text-muted-foreground @4xl:whitespace-nowrap @4xl:col-start-auto @4xl:row-start-auto @4xl:justify-self-start">
         <Bars level={line.priority} /><span className="sr-only">{priorityWord[line.priority]}</span>
         {line.holdsUp > 0 && <span>Blocks {count(line.holdsUp, "task")}</span>}
