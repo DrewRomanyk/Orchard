@@ -198,6 +198,8 @@ export type ActOnArtifact = {
   proposal?: string,
   /** An unsure one that is tried again, or a request without an answer. The question has to name the risk of doing it twice. */
   againOf?: string,
+  /** The unsuccessful action whose text was brought back for a new attempt. */
+  retryOf?: string,
 };
 
 /** Who wanted an action. `kind` is a proposal of the kind in a moment, such as an accepted result. */
@@ -363,9 +365,11 @@ export type Answer = {
   outdates?: string,
   /**
    * With the same tap: the phase goes on once, as soon as it can. Absent only records the
-   * answer.
+   * answer. Refused if a question of the phase would still be open after it.
    */
   continues?: Continues,
+  /** The answers to other questions of the same run. All are recorded, or none. */
+  more?: Array<MoreAnswer>,
 };
 
 export type AnswerKind = "decision" | "interpretation";
@@ -1883,6 +1887,11 @@ export type InboxItem = {
   requestId?: string,
   artifactId?: string,
   actionId?: string,
+  /**
+   * How many open questions of one run this stands for, if there is more than one. `requestId`
+   * is the first of them. Those that the Lead has are not counted while others wait for the owner.
+   */
+  questions?: number,
   /** Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote. */
   why?: string,
   /** What the worker said or did last, while it is at work. */
@@ -2656,6 +2665,16 @@ export type Models = {
   why?: string,
   /** Who left some out, if that is not all there are. The owner can write another name. */
   cutBy?: string,
+};
+
+/** Its fields are as in `Answer`. */
+export type MoreAnswer = {
+  questionId: string,
+  version: number,
+  publication: number,
+  wording?: number,
+  responseId?: string,
+  note?: string,
 };
 
 export type MoveRollout = {
@@ -5664,7 +5683,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AgentStep: { does: "AgentDoes", state: "AgentStepState", edits: "AgentEdit", plan: "AgentTodo" },
   AgentStepState: ["running", "done", "failed"],
   AgentTodo: { state: "AgentStepState" },
-  Answer: { continues: "Continues" },
+  Answer: { continues: "Continues", more: "MoreAnswer" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", rollouts: "ReadPlan" },

@@ -549,6 +549,9 @@ impl Orchard {
             if by_agent && let Some(same) = known.same_as(&there, (&action, given)) {
                 return Err(format!("This does the same as “{same}”."));
             }
+            if by_agent {
+                action.check_credit(given, super::acting::posting_name(&there).as_deref())?;
+            }
             let input = action.sent(given, version)?;
             nameable.check(&action, given)?;
             let words = words(&action, &input, there.acts_as.clone());

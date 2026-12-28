@@ -15,6 +15,10 @@ class Refusal(Exception):
     pass
 
 
+class Changed(Refusal):
+    """Somebody else saved the file first. Nothing of this edit is in it."""
+
+
 def unique(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):
@@ -98,12 +102,17 @@ def directory(path, writing=False):
 
 
 def snapshot(fd, name):
-    with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                           dir_fd=fd), "rb") as source:
-        info = os.fstat(source.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise Refusal("Use a regular file without hard links.")
-        return source.read().decode(), info
+    for _ in range(5):
+        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                               dir_fd=fd), "rb") as source:
+            info = os.fstat(source.fileno())
+            # A save by rename replaced it since it was opened, so the new one is there now.
+            if info.st_nlink == 0:
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise Refusal("Use a regular file without hard links.")
+            return source.read().decode(), info
+    raise Changed("The file never rests.")
 
 
 def exchange(fd, first, second):
@@ -145,7 +154,7 @@ def install(fd, name, before, info, after):
         current, latest = snapshot(fd, name)
         if (current != before or not os.path.samestat(info, latest)
                 or latest.st_ctime_ns != info.st_ctime_ns):
-            raise Refusal("The file changed during this edit.")
+            raise Changed("The file changed during this edit.")
         # Linux has no replace-if-version. Keep the displaced inode if a
         # non-locking writer beat us between the final read and the swap.
         exchange(fd, temp, name)

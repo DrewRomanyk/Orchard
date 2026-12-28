@@ -1,5 +1,5 @@
 import { eventReader } from "./events.ts";
-import { keptNowhere, lasts, type Kept, type Whose } from "./kept.ts";
+import { ANSWER, isWish, keptNowhere, type Kept, type Whose } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
@@ -83,6 +83,8 @@ interface Options {
   keep?: Keep;
   /** Where the words for a new task stay while no page is open. */
   words?: Kept;
+  /** The same for begun answers to workers. */
+  answers?: Kept;
 }
 
 const NOTHING: Loaded<never> = {};
@@ -145,6 +147,7 @@ export class Host {
   /** Whose drafts these are. */
   #whose: Whose | undefined;
   #words: Kept;
+  #answers: Kept;
   /** Those that the next page finds again. */
   #lasting = new Set<string>();
   /**
@@ -179,10 +182,13 @@ export class Host {
     this.#renew = options.renew;
     this.#keep = options.keep ?? inMemory();
     this.#words = options.words ?? keptNowhere;
+    this.#answers = options.answers ?? keptNowhere;
     if (this.#tabs) {
       this.#tabs.onmessage = ({ data }) => {
         const { kind } = this.#status.phase;
         if (data === "ended") {
+          // It can come before this page knows whose answers its tab holds.
+          if (!this.#whose) for (const demo of [false, true]) this.#answers.clear({ demo });
           this.#forgetDrafts();
           if (kind === "signed_in") this.#end("elsewhere");
         }
@@ -215,7 +221,8 @@ export class Host {
 
   /**
    * Text the owner is still writing. It survives refusals, new answers and a session that ended by itself. What is for a new
-   * task or initiative also survives the page, see `kept.ts`. It goes when the owner signs out, or when somebody else signs in.
+   * task or initiative, or answers a worker, also survives the page, see `kept.ts`. It goes when the owner signs out, or when
+   * somebody else signs in.
    */
   draft<T>(key: string): T | undefined {
     return this.#drafts.get(key) as T | undefined;
@@ -225,10 +232,11 @@ export class Host {
     const was = this.#drafts.get(key);
     if (value === undefined) this.#drafts.delete(key);
     else this.#drafts.set(key, value);
-    if (this.#whose && lasts(key)) {
+    const kept = isWish(key) ? this.#words : key.startsWith(ANSWER) ? this.#answers : undefined;
+    if (this.#whose && kept) {
       this.#lasting.delete(key);
-      if (value === undefined) this.#words.drop(this.#whose, key, was);
-      else if (this.#words.write(this.#whose, key, value)) this.#lasting.add(key);
+      if (value === undefined) kept.drop(this.#whose, key, was);
+      else if (kept.write(this.#whose, key, value)) this.#lasting.add(key);
     }
     this.#tell();
   }
@@ -251,7 +259,7 @@ export class Host {
     return this.#drafts.size > 0;
   }
 
-  /** Whether anything would be lost with this page. */
+  /** Whether loading the page again would lose anything. Closing the tab also takes the begun answers, and a browser does not say which of the two comes. */
   hasDrafts(): boolean {
     return this.#drafts.size > this.#lasting.size;
   }
@@ -726,7 +734,7 @@ export class Host {
     const whose = { owner, demo: session.demo === true };
     if (this.#whose?.owner !== owner || this.#whose.demo !== whose.demo) this.#forgetDrafts();
     this.#whose = whose;
-    for (const [name, value] of this.#words.read(whose)) {
+    for (const [name, value] of [...this.#words.read(whose), ...this.#answers.read(whose)]) {
       if (this.#drafts.has(name)) continue;
       this.#drafts.set(name, value);
       this.#lasting.add(name);
@@ -830,6 +838,7 @@ export class Host {
   #forgetDrafts(): void {
     this.#drafts.clear();
     this.#lasting.clear();
+    if (this.#whose) this.#answers.clear(this.#whose);
   }
 
   /** Forgets everything that belongs to a session except the drafts, and stops whatever is on its way. */
@@ -855,6 +864,7 @@ export class Host {
     for (const listener of this.#listeners) listener();
   }
 }
+
 
 function pause(failures: number): number {
   return Math.min(5000, 500 * 2 ** failures);
