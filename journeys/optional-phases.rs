@@ -842,13 +842,19 @@ async fn data_from_before_goes_on_as_it_was() -> Result<()> {
     let old = desk.ready("Old").await?;
     desk.accept(&old, 0).await?;
     let made = whole(&desk.file).await?;
+    // One of them is the beginning of the one of now, and lacks the condition at its end.
+    let facts: String =
+        sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name='phase_facts'")
+            .fetch_one(&desk.raw)
+            .await?;
+    let (facts, _) = facts.rsplit_once("\nWHERE NOT EXISTS").unwrap();
     // Nothing but that the old views are others counts here. An earlier build of this very change made
     // such ones, and they already named `steps_off`.
     let before = format!(
         "DROP TRIGGER nobody_works_on_what_is_off; DROP VIEW steps_off;
         DROP TABLE optional_choices; DROP TABLE optional_parts;
         CREATE VIEW steps_off AS SELECT DISTINCT 1 AS space, 1 AS task, 1 AS phase;
-        DROP VIEW phase_facts; CREATE VIEW phase_facts AS SELECT phase FROM steps_off;
+        DROP VIEW phase_facts; {facts};
         DROP VIEW task_results; CREATE VIEW task_results AS SELECT 1 AS old;
         PRAGMA user_version = {};",
         orchard_store::VERSION - 1

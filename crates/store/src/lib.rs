@@ -795,9 +795,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
         tx.execute("DROP VIEW phase_owners").await?;
     }
-    // Whatever build made these. One that is as the schema has it stays.
+    // Whatever build made these. One that is as the schema has it stays. An older one can be the beginning
+    // of the one of now, so its end has to be the same too.
     let made: Vec<(String, String)> = sqlx::query_as(
-        "SELECT name, substr(sql,length('CREATE VIEW ')+1) FROM sqlite_master WHERE type='view'
+        "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
         AND name IN ('steps_off','phase_facts','task_results')",
     )
     .fetch_all(&mut *tx)
