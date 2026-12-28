@@ -36,7 +36,7 @@ test("one tap makes an initiative and starts the Lead with the words, also when 
   await wish(page).fill("Fewer bells");
   await expect(send(page)).toHaveAttribute("aria-disabled", "false");
   const before = taps(orchard).length;
-  orchard.loseAnswers = true;
+  orchard.loseAnswers = "/lead/messages";
   await send(page).click();
   await expect.poll(() => taps(orchard).length).toBeGreaterThan(before);
   orchard.loseAnswers = false;
