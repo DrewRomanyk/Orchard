@@ -1,6 +1,6 @@
 # 015 · See a changed page before accepting it
 
-Proposed on 2026-12-23 for [issue 165](https://github.com/DrewRomanyk/Orchard/issues/165), and built on both systems. One other model read this record, but not the parts about the sign-in, who listens, or the sandbox.
+Proposed on 2026-12-23 for issue 165 of the old repository, and built on both systems. One other model read this record, but not the parts about the sign-in, who listens, or the sandbox.
 
 With "Try it", Orchard starts the project's own program from exactly the commit of a result and shows a link. This runs code that an agent wrote, and shows its page in the browser where the owner is signed in to Orchard.
 
@@ -43,7 +43,7 @@ An answer on the port proves nothing: another program can have it first, or take
 
 ## Tests that no check can run
 
-Some tests need a browser or a container. So the page also shows a command to copy ([issue 253](https://github.com/DrewRomanyk/Orchard/issues/253)), which fetches exactly this commit into a folder of its own. **Orchard does not run it and adds no branch:** nothing then looks accepted, and `git push --all` sends nothing.
+Some tests need a browser or a container. So the page also shows a command to copy (issue 253 of the old repository), which fetches exactly this commit into a folder of its own. **Orchard does not run it and adds no branch:** nothing then looks accepted, and `git push --all` sends nothing.
 
 **What runs there reaches everything that the owner can,** and the page says so. The command turns off the hooks in a folder and `core.fsmonitor`. Hooks and filters that the owner's own settings name still run, and if such a filter lies in the project, it is the agent's version. Later git commands in the folder do run hooks.
 
@@ -56,7 +56,7 @@ A whole Orchard from a result would need a second name and a terminal for its li
 A check has a network of its own there, which proves whose program it is without asking, but it needs a way in. Orchard itself listens at `127.0.0.1` and `::1` before the program starts. For each connection the first process of the room, which is Orchard's own, makes a new socket and hands it out. A socket belongs to the network where it was made, so it reaches the program and nothing outside. Orchard never hands one in: that was tried, and it does reach a server outside.
 
 - Here it always takes the first free number from 21800, so that somebody who opens Orchard from another computer knows which one to pass on.
-- **A tab of an earlier try goes on using the number,** and after a reload shows the program that has it now. The page says to close such tabs. [Issue 457](https://github.com/DrewRomanyk/Orchard/issues/457) is about letting in only the link of this try.
+- **A tab of an earlier try goes on using the number,** and after a reload shows the program that has it now. The page says to close such tabs. Issue 457 of the old repository is about letting in only the link of this try.
 - **Orchard does not look at `Host` or `Origin`,** so another page that is open in the browser can reach the program too, on a Mac as well.
 - A program that closes only its sending side, which browsers do not do, is cut off if the server then pauses for more than 10 seconds.
 - In WSL, Orchard cannot see a program of Windows on the same number. If a program on the owner's laptop has it, the browser can meet that one in place of the tunnel. So the [guide](../start-on-linux.md#4-open-it-on-your-laptop) has `ssh` ask for both addresses.

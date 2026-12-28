@@ -55,7 +55,7 @@ Which phases start is no part of the tap. The Host takes those that the Lead nam
 
 **The tap also approves which checks will test each line with `accept: true`,** because a task keeps the [checks from its approval](../../docs/decisions/011-changing-checks.md). The page names them with their commands under “Details”.
 
-**In front stands only what the owner decides,** corrected on 2026-12-26 after the owner found the pages “really clunky and over engineered and not easy” ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)): how many tasks start, with which agent and plan, which designs the tap approves, which stay drafts, and what is unusual, such as a pack from somebody else, only some of the phases, or no checks. Workflow, phases, flag, initiative, branch, checks and what the agent can reach are one tap away. The tap rests on them as before, and if one of them changes, the page names it and holds the tap back.
+**In front stands only what the owner decides,** corrected on 2026-12-26 after the owner found the pages “really clunky and over engineered and not easy” (issue 566 of the old repository): how many tasks start, with which agent and plan, which designs the tap approves, which stay drafts, and what is unusual, such as a pack from somebody else, only some of the phases, or no checks. Workflow, phases, flag, initiative, branch, checks and what the agent can reach are one tap away. The tap rests on them as before, and if one of them changes, the page names it and holds the tap back.
 
 In one step the Host then
 

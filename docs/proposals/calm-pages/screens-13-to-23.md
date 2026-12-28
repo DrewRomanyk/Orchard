@@ -1,6 +1,6 @@
 # Where the next walk will snag
 
-Predictions in italics, drawn from [566](https://github.com/DrewRomanyk/Orchard/issues/566) and [561](https://github.com/DrewRomanyk/Orchard/issues/561). Keep the pictures. Show the same real-looking task throughout, including the moment a decision changes what happens next.
+Predictions in italics, drawn from issue 566 of the old repository and issue 561 of the old repository. Keep the pictures. Show the same real-looking task throughout, including the moment a decision changes what happens next.
 
 Use the [shared views](../calm-pages.md). File names start at `web/src`, with Review meaning `screens/Review.tsx`. Host modules start at `crates/host/src/orchard`. Keep keyboard access, dark mode and `useShown` with `Act`. The Host still checks exactly what was shown. Across all 23 screens, ask only the three questions in bold. Everything else below follows earlier answers or is ours to decide.
 
@@ -60,7 +60,7 @@ Large · Accounts, Models, Plugins, Limit · Host tracks costs in `accounts.rs` 
 
 *I like the themes. Why open a task three times to compare them?*
 
-Preview the same Work row live. Say “System”. Drop repeated storage notes. No vote on shades (18a–f). Keep three themes, amber attention, green logo and teal Lake buttons. Follow [28](https://github.com/DrewRomanyk/Orchard/issues/28) for synced preferences, text size, contrast and reduced motion.
+Preview the same Work row live. Say “System”. Drop repeated storage notes. No vote on shades (18a–f). Keep three themes, amber attention, green logo and teal Lake buttons. Follow issue 28 of the old repository for synced preferences, text size, contrast and reduced motion.
 
 Medium · Settings, `ui/settings.ts`, `theme.css` · Host saves preferences across browsers.
 

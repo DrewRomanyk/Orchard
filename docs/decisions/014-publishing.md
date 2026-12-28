@@ -1,6 +1,6 @@
 # 014 · From accepted to the project's branch
 
-Accepted by the project lead on 2026-12-23, and built. Drew's word on [two questions](#questions-for-drew) is open. Orchard has opened pull requests in its own repository since #259, and they were merged.
+Accepted by the project lead on 2026-12-23, and built. Drew's word on [two questions](#questions-for-drew) is open. Orchard has opened pull requests in its own repository since number 259 of the old one, and they were merged.
 
 ## Decision
 
@@ -11,7 +11,7 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 **The tap shows all that leaves this computer:** the repository, the branch, the base, title, text, the commit with its author, and the changed files. If anything but title and text changed since, it is refused. A newer commit on the base branch alone does not refuse it. The page also says, where it applies:
 
 - "Everybody can read this," for a public repository.
-- That it can start programs on GitHub with the secrets of this repository, and that mails about it cannot be taken back. Since 2026-12-26 this stands only where something is not usual: others can read the repository, a file below `.github/workflows` changed, which it names, the place or the base branch is not the one of the project, or a kind of somebody else opens it and names a risk of its own. In the usual case the line with the repository, who can read it and the author is enough. Drew found the pages "really clunky and over engineered and not easy" ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)), and that issue sums up why: they explain every rule of the Host.
+- That it can start programs on GitHub with the secrets of this repository, and that mails about it cannot be taken back. Since 2026-12-26 this stands only where something is not usual: others can read the repository, a file below `.github/workflows` changed, which it names, the place or the base branch is not the one of the project, or a kind of somebody else opens it and names a risk of its own. In the usual case the line with the repository, who can read it and the author is enough. Drew found the pages "really clunky and over engineered and not easy" (issue 566 of the old repository), and that issue sums up why: they explain every rule of the Host.
 - Which checks failed or were missing at Accept, and which files can be run from now on.
 - Which files do not fit together with the newest base branch. That is a remark and refuses nothing. It is git's own answer without the project's attributes, so it can name a conflict that the project would not have, and miss one that it would. If git cannot tell in five seconds, the page says that nobody knows.
 
@@ -35,7 +35,7 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 
 ## One tap for both
 
-**Decided by Drew on 2026-12-25** ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). Where the last phase is done and the project has a place, the filled button is “Accept and open the pull request”. They stay two rights, and this button names both. “Only accept” and “as a draft” stand beside it.
+**Decided by Drew on 2026-12-25** (issue 566 of the old repository). Where the last phase is done and the project has a place, the filled button is “Accept and open the pull request”. They stay two rights, and this button names both. “Only accept” and “as a draft” stand beside it.
 
 - **Beside it stands one line** with the title, the repository, the author and who can read it. It opens to everything that the tap of a pull request shows. What is in the way of it, such as a changed workflow, stands in front.
 - **First everything is compared, then it is accepted, then it is sent.** If something would refuse the pull request, nothing is accepted either.
@@ -67,7 +67,7 @@ The cases are in [a journey](../../journeys/build-on-others.rs), the [runner's t
 
 ## The newest base branch comes into open work
 
-Accepted by the project lead on 2026-12-24, as [issue 252](https://github.com/DrewRomanyk/Orchard/issues/252). A worker has a copy without any remote, so it cannot fetch what others merged since.
+Accepted by the project lead on 2026-12-24, as issue 252 of the old repository. A worker has a copy without any remote, so it cannot fetch what others merged since.
 
 **The owner chooses it with Continue, off at first. It never happens by itself.** Orchard merges the last save and the newest base branch in its own copy, without any program of the project. That merge commit is the first save of the next worker. The page says before the tap what would come in and which files do not fit. From then on the work counts as begun at the newer commit, and earlier saves keep their own start.
 
@@ -75,7 +75,7 @@ Accepted by the project lead on 2026-12-24, as [issue 252](https://github.com/Dr
 - **Work of this task that was taken out of the base branch** goes out of the open work too, and git calls that no conflict. So the page and the brief name the files.
 - **If the base branch was rewritten** and lacks the commit where the work began, it is refused. What others did would count as this task's work.
 - **After it, another one waits** until a worker handed in a result, because it would hide what the first one left to solve.
-- **Only the phase where the work begins can get it.** Later phases build on its accepted result, and a reviewer cannot solve a conflict. [Issue 100](https://github.com/DrewRomanyk/Orchard/issues/100) has what stays open.
+- **Only the phase where the work begins can get it.** Later phases build on its accepted result, and a reviewer cannot solve a conflict. Issue 100 of the old repository has what stays open.
 
 ## Each opened pull request is an artifact
 

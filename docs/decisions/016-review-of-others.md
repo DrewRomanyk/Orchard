@@ -1,6 +1,6 @@
 # 016 · Review a pull request of somebody else
 
-Proposed on 2026-12-24 for [issue 109](https://github.com/DrewRomanyk/Orchard/issues/109), and built up to the text to copy. The project lead made [the six choices](#choices-for-drew-to-confirm), and Drew has not confirmed them yet.
+Proposed on 2026-12-24 for issue 109 of the old repository, and built up to the text to copy. The project lead made [the six choices](#choices-for-drew-to-confirm), and Drew has not confirmed them yet.
 
 The owner pastes the link of a pull request and gets a review of exactly its commit. When a newer commit makes that review old, the page says so.
 

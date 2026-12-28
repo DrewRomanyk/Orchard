@@ -43,7 +43,7 @@ The `orchard` program has a subcommand for each helper process: `limited`, `guar
 
 ## The runner contract
 
-`contract` holds the types and the trait of the [runner contract](../../contracts/runner/README.md). The Host uses them for plugins, not yet for the tools here ([issue 489](https://github.com/DrewRomanyk/Orchard/issues/489)).
+`contract` holds the types and the trait of the [runner contract](../../contracts/runner/README.md). The Host uses them for plugins, not yet for the tools here (issue 489 of the old repository).
 
 - `Request::read` and `Answer::read` are the only way in for a line. `Talk` holds the rules between lines, and `Strict` puts it around any runner.
 - `NoAnswer` is a fault, and never an honest `unknown`.
@@ -132,7 +132,7 @@ Sources: [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-m
 Sources: [headless mode](https://antigravity.google/docs/cli/headless/), [sandbox](https://antigravity.google/docs/sandbox/), [permissions](https://antigravity.google/docs/permissions/), [MCP](https://antigravity.google/docs/mcp/), [customizations](https://antigravity.google/docs/customization-discovery/).
 
 - **It runs a project's own hooks and MCP servers without asking, outside its sandbox.** The adapter refuses a project that has them, and a worker cannot add them.
-- **It cannot leave out the owner's own MCP servers, plugins and hooks for one run,** also not disabled ones, which agy 1.6.4 still starts. The adapter is unavailable while there are any ([issue 473](https://github.com/DrewRomanyk/Orchard/issues/473)).
+- **It cannot leave out the owner's own MCP servers, plugins and hooks for one run,** also not disabled ones, which agy 1.6.4 still starts. The adapter is unavailable while there are any (issue 473 of the old repository).
 - A hook of ours names the tools it may use and refuses every other. Antigravity takes a hook that cannot start, or takes over two minutes, for a yes. **The hook** does not see what a shell command writes. The sandbox stopped that for `.agents`, the only folder of its settings that was tested, and the next run refuses a copy that holds more there than rules and skills. On Linux the hook needs `/usr/bin/jq`.
 - An action that needs permission ends the run, and the tool still reports `SUCCESS`. The reader makes a failure of it.
 - `useG1Credits` is off, so it spends no credits when the plan is used up.

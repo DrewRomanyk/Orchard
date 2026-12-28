@@ -30,14 +30,14 @@ At `9fdb5deb`, December 25, 2026. What was decided on the way is in [decided for
 - Claude Code, built in or through T3 Code, and Antigravity on Linux
 - A real gateway, a real company proxy, a shared Omnigent
 - The owner's own T3 Code and data with a newer build
-- Any real agent at work on Linux with a built-in tool ([420](https://github.com/DrewRomanyk/Orchard/issues/420))
+- Any real agent at work on Linux with a built-in tool (issue 420 of the old repository)
 
 ## Known limits
 
 - **Only for repositories you trust.** Agents run with your sign-in, and workers and checks can read your shared package caches.
-- Names of revisions and connections have to be checked more strictly, because a worker sees them ([26](https://github.com/DrewRomanyk/Orchard/issues/26) has this and the other small findings).
-- The comparison of design sections only informs. It misses reordered sections, so it must be rewritten before a Lead may pass small edits ([10](https://github.com/DrewRomanyk/Orchard/issues/10)).
-- Whoever may write to a run in Omnigent can get past the agent's sandbox ([426](https://github.com/DrewRomanyk/Orchard/issues/426)). It needs an account of its own there.
+- Names of revisions and connections have to be checked more strictly, because a worker sees them (issue 26 of the old repository has this and the other small findings).
+- The comparison of design sections only informs. It misses reordered sections, so it must be rewritten before a Lead may pass small edits (issue 10 of the old repository).
+- Whoever may write to a run in Omnigent can get past the agent's sandbox (issue 426 of the old repository). It needs an account of its own there.
 - Through T3 Code and Antigravity, builds before `f7ccfa61` can lose the middle of a design above about 10,000 characters.
 - Orchard does not count what an account costs that is paid by use.
 

@@ -1,6 +1,6 @@
 # One task, many changes
 
-A task is one outcome that a person wants. It can need five pull requests and three flags, and today it can hold one of the first and none of the second. This is the model for version 6, from the owner's walk of version 5 ([issue 594](https://github.com/DrewRomanyk/Orchard/issues/594)). It goes on from [the workflow decides](https://github.com/DrewRomanyk/Orchard/pull/563) and beats it where they differ. [The same agent](#which-agent-does-what) is partly built, and [a flag opens by its schedule](../decisions/020-rollout.md) for the one change that a task has so far.
+A task is one outcome that a person wants. It can need five pull requests and three flags, and today it can hold one of the first and none of the second. This is the model for version 6, from the owner's walk of version 5 (issue 594 of the old repository). It goes on from “The workflow decides”, pull request 563 of the old repository, and beats it where they differ. [The same agent](#which-agent-does-what) is partly built, and [a flag opens by its schedule](../decisions/020-rollout.md) for the one change that a task has so far.
 
 ## What the owner sees
 

@@ -1,6 +1,6 @@
 # 006 · Who runs agents
 
-**Accepted by Drew on 2026-12-22,** as a contract with replaceable plugins, see [issue 1](https://github.com/DrewRomanyk/Orchard/issues/1). An alpha such as Omnigent is fine behind it, because only its plugin has to follow a change.
+**Accepted by Drew on 2026-12-22,** as a contract with replaceable plugins, see issue 1 of the old repository. An alpha such as Omnigent is fine behind it, because only its plugin has to follow a change.
 
 **Orchard decides what to work on and whether it is done. Something proven runs the agents.** Starting tools by itself passes by the owner's own tools and settings, and a worker cannot be spoken to while it works. T3 Code and Omnigent already solve most of this.
 

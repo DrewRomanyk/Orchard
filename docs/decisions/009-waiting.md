@@ -1,6 +1,6 @@
 # 009 · What a step waits for
 
-Drew accepted the points under Agreed on 2026-12-22, in [issue 12](https://github.com/DrewRomanyk/Orchard/issues/12). The rest is a proposal. The formats and rules are in [waits](../../contracts/waits/README.md) and [initiative](../../contracts/initiative/README.md).
+Drew accepted the points under Agreed on 2026-12-22, in issue 12 of the old repository. The rest is a proposal. The formats and rules are in [waits](../../contracts/waits/README.md) and [initiative](../../contracts/initiative/README.md).
 
 ## Agreed
 
@@ -49,7 +49,7 @@ Each revision of a design remembers which revision of the designs it waits for i
 ## What this costs
 
 - A squash merge needs a tap, unless Orchard opened the pull request itself.
-- **A later phase does not get the code of a merge that it waited for,** because it starts from the work before it. The page says so and nothing starts by itself. Bringing the merge in is not decided, see [issue 100](https://github.com/DrewRomanyk/Orchard/issues/100).
+- **A later phase does not get the code of a merge that it waited for,** because it starts from the work before it. The page says so and nothing starts by itself. Bringing the merge in is not decided, see issue 100 of the old repository.
 - A result that is taken back after its merge holds up every task that waited for the merge, until the new one is merged.
 - The rules in `core` write the sentences of the news themselves, because the contract tests their exact words.
 

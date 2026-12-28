@@ -35,6 +35,6 @@ idle_stop_seconds = 900
 
 **Do not use Claude Code's own plugin for Rust,** `rust-analyzer-lsp`. For up to a minute after it starts it answers "no references" as if there were none, and Claude Code has no setting to wait. The bridge holds the first answer until the server has read the project, which took about ten seconds here. If a result says `indexing_in_progress: true`, ask again.
 
-Workers that Orchard starts do not have this yet, because they run without the owner's tools. See [issue 4](https://github.com/DrewRomanyk/Orchard/issues/4). In this repository a worker, or anybody else, can run `node scripts/callers.mjs <file> <name>…`, which starts the right server, waits until its answer is sure, prints who uses the name and ends it again.
+Workers that Orchard starts do not have this yet, because they run without the owner's tools. See issue 4 of the old repository. In this repository a worker, or anybody else, can run `node scripts/callers.mjs <file> <name>…`, which starts the right server, waits until its answer is sure, prints who uses the name and ends it again.
 
 Tried on 2026-12-22 with Claude Code, Codex 0.179.0, Antigravity and mcpls 0.11.0, on one Rust function each, all three through the bridge. TypeScript was tried with the bridge alone.

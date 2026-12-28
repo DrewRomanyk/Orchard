@@ -1,6 +1,6 @@
 # 017 · A thread that belongs to no project
 
-Proposed on 2026-12-24 for [issue 29](https://github.com/DrewRomanyk/Orchard/issues/29), and built. The project lead [chose five things](#chosen-by-the-project-lead), which Drew has not confirmed yet.
+Proposed on 2026-12-24 for issue 29 of the old repository, and built. The project lead [chose five things](#chosen-by-the-project-lead), which Drew has not confirmed yet.
 
 Not every thought starts as a task. In a thread, the owner writes, an agent answers, and it goes on. If it becomes work, the owner hands it to a Lead.
 
@@ -24,7 +24,7 @@ Not every thought starts as a task. In a thread, the owner writes, an agent answ
 
 The initiative goes along as a fact beside the wish, by its ID. The Host refuses one that is complete or belongs to another project.
 
-**Without a Lead,** the owner chooses its account and model right there, and [the same tap](003-dispatch.md#the-owner-writes-to-the-project-lead) starts it. Until 2026-12-27 they could write the task themselves instead. They asked three times to have only the prompt ([issue 723](https://github.com/DrewRomanyk/Orchard/issues/723)).
+**Without a Lead,** the owner chooses its account and model right there, and [the same tap](003-dispatch.md#the-owner-writes-to-the-project-lead) starts it. Until 2026-12-27 they could write the task themselves instead. They asked three times to have only the prompt (issue 723 of the old repository).
 
 **How much a Lead gets:** the threads of the messages that it reads, together at most 60,000 characters, those that wait first. The Lead is told what is missing, and cannot name a thread of which it got nothing.
 
@@ -32,7 +32,7 @@ The initiative goes along as a fact beside the wish, by its ID. The Host refuses
 
 ## Where a thread stands
 
-Drew chose on 2026-12-27 that all threads stand in the sidebar, above the projects ([round two, points 1 and 4](https://github.com/DrewRomanyk/Orchard/blob/design/rethink/docs/proposals/rethink/agreed.md)). The Host says which of these holds, so it is the same on every device:
+Drew chose on 2026-12-27 that all threads stand in the sidebar, above the projects (round two, points 1 and 4). The Host says which of these holds, so it is the same on every device:
 
 - **The owner's turn:** the agent answered, asked or failed. These come first, without a heading.
 - **Working:** an agent runs.
@@ -58,7 +58,7 @@ Working, Snoozed and Settled are folded at first, and are there only if somethin
 
 Drew decided on 2026-12-25 how it looks ([the calm pages](../proposals/calm-pages.md#conversations)). Threads, the Lead and the log of a task's phase are one component.
 
-**"Thread" is the word for all of them on the pages,** as Drew chose on 2026-12-27 ([issue 723](https://github.com/DrewRomanyk/Orchard/issues/723)). Nobody says "Conversation of Implement". This decision is about the ones that belong to no project.
+**"Thread" is the word for all of them on the pages,** as Drew chose on 2026-12-27 (issue 723 of the old repository). Nobody says "Conversation of Implement". This decision is about the ones that belong to no project.
 
 - **"Send" is one button.** It sends, and starts the agent if none is at work. The page asks for nothing more, also not after a run that ended badly: how it ended stands in the conversation. Only another account behind the tap still stops it, or a newer message in a thread that is handed over. A worker in a task keeps "I looked at the log", because it goes on with files that somebody else left.
 - **Each adapter of the [runner](../../crates/runner/src/step.rs) turns the lines of its tool into the same few kinds of steps,** once and before they are stored. So neither the Host nor the page knows a tool, and the hiding of tokens covers all of it. A tool that nobody knows keeps its raw texts.
