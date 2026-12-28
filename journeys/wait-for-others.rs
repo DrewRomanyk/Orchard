@@ -17,7 +17,7 @@ use orchard_core::{
     wait::{Refused, Step, Wait},
 };
 use orchard_store::{
-    Asks, ByItself, Choice, Ending, GoesOn, GoesOnView, Impossible, LeadSaid, LeadShown,
+    Asks, ByItself, Choice, CouldWait, Ending, GoesOn, GoesOnView, Impossible, LeadSaid, LeadShown,
     LeadStarted, List, NO_RESET, NewWait, Order, PauseShown, Plan, Planned, Progress, Proposed,
     Receiver, Refusal, Report, Rest, Role, Saving, Says, Speaker, StartsByItself, StartsShown,
     Store, Taken, TalkShown, TalkState, Tapped, TaskSummary, Undoes, WaitView, Word, Worker,
@@ -1567,6 +1567,56 @@ async fn two_lists_at_once_never_close_a_circle() -> Result<()> {
             (kept.0 as i64, kept.1 as i64)
         );
     }
+    Ok(())
+}
+
+/// What the page offers is what the Host would take.
+#[tokio::test]
+async fn the_owner_reads_which_tasks_cannot_be_waited_for() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Task").await?;
+    let (there, circle) = (desk.ready("There").await?, desk.ready("Circle").await?);
+    let (dropped, free) = (desk.ready("Dropped").await?, desk.ready("Free").await?);
+    done(desk.set(&task, None, &[on(&there)]).await?.unwrap());
+    for one in [&circle, &dropped] {
+        done(desk.set(one, None, &[on(&task)]).await?.unwrap());
+    }
+    desk.drop(&dropped).await?;
+    let could = async || desk.store.could_wait("home", &task).await;
+    let now = could().await?.unwrap();
+    assert_eq!(now.step, Step::Phase(1));
+    let why = |id: &str| now.not.iter().find(|(on, _)| on == id).map(|(_, why)| why);
+    assert!(matches!(why(&there), Some(Refused::Repeated(_))));
+    assert!(matches!(why(&circle), Some(Refused::Circle(_))));
+    assert_eq!((now.not.len(), why(&free)), (2, None));
+    for (id, _) in &now.not {
+        let refused = desk.set(&task, None, &[on(&there), on(id)]).await?;
+        assert!(matches!(refused, Err(Impossible::Wait(_))), "{refused:?}");
+    }
+
+    // One that only reads is never merged. So it is waited for until it is accepted, which its
+    // merging does not hold up.
+    let merging = NewWait {
+        step: Step::Merging,
+        ..on(&task)
+    };
+    done(desk.set(&free, None, &[merging]).await?.unwrap());
+    let holds = |could: Option<CouldWait>| could.unwrap().not.iter().any(|(id, _)| *id == free);
+    assert!(holds(could().await?));
+    sqlx::query(
+        "INSERT INTO reviews(space,task,host,scope,name,version,base,read_at,whose)
+        VALUES ('home',?1,'github.com','tide/timer','12',?1,'start',0,'others_copy')",
+    )
+    .bind(&free)
+    .execute(&desk.raw)
+    .await?;
+    assert!(!holds(could().await?));
+
+    // All of its phases are there, so only its merging can still wait.
+    done(desk.set(&task, None, &[]).await?.unwrap());
+    desk.accept_all(&task).await?;
+    assert_eq!(could().await?.unwrap().step, Step::Merging);
+    assert_eq!(desk.store.could_wait("elsewhere", &task).await?, None);
     Ok(())
 }
 

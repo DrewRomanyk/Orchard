@@ -126,31 +126,45 @@ test("a time of the owner's own is taken only if it is to come", async ({ page, 
   await orchard.open("threads/h1");
   await stood(page);
   await tool(page, "Snooze").click();
-  const field = choices(page).getByLabel("Or until");
+  await expect(choices(page).locator("input")).toHaveCount(0);
+  await choices(page).getByRole("button", { name: "Another day or time" }).click();
+  const named = (days: number) => page.evaluate((days) => {
+    const then = new Date();
+    then.setDate(then.getDate() + days);
+    then.setHours(16, 30, 0, 0);
+    return { day: then.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" }), at: then.getTime() };
+  }, days);
+  const day = (name: string) => choices(page).getByRole("button", { name, exact: true });
+  const time = async (which: number) => {
+    await choices(page).getByRole("button", { name: /^Time: / }).click();
+    await page.getByRole("menuitemradio").nth(which).click();
+  };
   const snooze = choices(page).getByRole("button", { name: "Snooze", exact: true });
-  await field.fill("2020-01-01T09:00");
+  const today = await named(0), then = await named(3), gone = await named(-1);
+  const back = choices(page).getByRole("button", { name: "The month before" });
+  if (!await day(today.day).count()) await back.click();
+  // What is over cannot be chosen, neither a day nor a month.
+  await expect(back).toBeDisabled();
+  if (await day(gone.day).count()) await expect(day(gone.day)).toBeDisabled();
+  await day(today.day).click();
+  await time(0);
   await expect(choices(page).getByRole("alert")).toHaveCount(0);
   await snooze.click();
   await expect(choices(page).getByRole("alert")).toHaveText("This time is over already.");
-  await expect(field).toHaveAccessibleDescription("This time is over already.");
+  await expect(snooze).toHaveAccessibleDescription("This time is over already.");
   await audit(page);
-  await field.fill("");
-  await expect(choices(page).getByRole("alert")).toHaveText("Choose a day and a time.");
-  await field.fill("2099-01-01T09:00");
-  await expect(choices(page).getByRole("alert")).toHaveText("That is more than a year from now.");
   expect(awayOf(orchard)).toEqual([]);
-  const [typed, at] = await page.evaluate(() => {
-    const then = new Date();
-    then.setDate(then.getDate() + 3);
-    then.setHours(16, 30, 0, 0);
-    const two = (n: number) => String(n).padStart(2, "0");
-    return [`${then.getFullYear()}-${two(then.getMonth() + 1)}-${two(then.getDate())}T16:30`, then.getTime()] as const;
-  });
-  await field.fill(typed);
-  await expect(choices(page).getByRole("alert")).toHaveCount(0);
+  // The arrow keys go on into the next month.
+  await day(today.day).focus();
+  for (const _ of [1, 2, 3]) await page.keyboard.press("ArrowRight");
+  await expect(day(then.day)).toBeFocused();
   await page.keyboard.press("Enter");
+  await expect(day(then.day)).toHaveAttribute("aria-pressed", "true");
+  await time(33);
+  await expect(choices(page).getByRole("alert")).toHaveCount(0);
+  await snooze.click();
   await expect(page.getByText(/^Snoozed until .* before that\.$/)).toBeVisible();
-  expect(awayOf(orchard)).toEqual([expect.objectContaining({ away: true, until: at })]);
+  expect(awayOf(orchard)).toEqual([expect.objectContaining({ away: true, until: then.at })]);
 });
 
 test("the choice of a time opens and closes with the keyboard, and the focus goes back", async ({ page, orchard }) => {
@@ -173,8 +187,12 @@ test("a message without an answer asks for nothing while its thread is settled, 
     await expect(tool(page, name)).toHaveAccessibleDescription(/^Not while an agent is at work/);
   }
   await page.getByRole("button", { name: "More about this thread" }).click();
-  await expect(page.getByRole("menuitem", { name: "The log of its runs" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "The log of its runs" }).click();
+  await expect(page).toHaveURL(new RegExp(`panel=log\\.${one.id}`));
+  await expect(page.getByRole("heading", { name: "The log of its runs" })).toBeVisible();
+  await expect(page.getByRole("dialog"), "it opens beside the thread").toHaveCount(0);
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "More about this thread" })).toBeFocused();
   orchard.mock.threads.ends(one, "lost", "Orchard ended while it ran.");
   orchard.mock.changed([], [], [one.id]);
   await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home9");

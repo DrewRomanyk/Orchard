@@ -6,6 +6,7 @@ import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
+import { isSameAgent } from "../talk/models.ts";
 import { Became, LateWording, OUTDATED, Reword, type Rewords } from "../talk/Own.tsx";
 import { Act, Facts, More, Output, Quote, When } from "../ui/parts.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
@@ -20,6 +21,7 @@ import { askingFirst } from "./AskAgain.tsx";
 import { AskMeInstead, GoesOnAfter, NextAfterLimit } from "./AtLimit.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
+import { Stuck } from "./Limit.tsx";
 import { CheckSign, notesOf, ToMade } from "./Shown.tsx";
 import { Wrong } from "./Wrong.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -90,11 +92,11 @@ const Ended = ({ check: { name, state, commit, output }, of: { result, save } }:
 const WHOLE = 3;
 
 /** What the plan says beside the design. The owner approves it with the design. */
-export function Plan({ task }: { task: Task }) {
+export function Plan({ task, as: Heading = "h3" }: { task: Task; as?: "h2" | "h3" }) {
   const { flag, waits } = task.plan;
   return (flag !== undefined || waits.length > 0) && (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
-      <h3 className="font-semibold">What the plan says</h3>
+      <Heading className="font-semibold">What the plan says</Heading>
       {flag !== undefined && <p>It ships behind the flag <code><Inert text={flag} /></code>.</p>}
       <WaitList task={task} />
     </section>
@@ -199,6 +201,9 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
   });
   const account = accounts?.find((a) => a.id === chosen);
+  const goer = lastOfAgent(task, phase);
+  // Its files begin anew, but not what it knows.
+  const remembers = goer && isSameAgent(goer, chosen, agent.takes?.asks);
   const aside = last?.setAside;
   const verb = last ? "Continue" : "Start";
   const off =
@@ -248,7 +253,8 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
       {itself && <StartsItself task={task} accounts={accounts} />}
       {task.startsItself && !task.startsItself.holds && <p className="text-muted-foreground"><Inert text={task.startsItself.says} /></p>}
-      {goesOn && <p className="note">{goesOn.stuck && <b>It could not go on yet: </b>}<Inert text={goesOn.stuck ?? goesOn.says} />{goesOn.stuck && " Orchard tries again."}</p>}
+      {/* What follows the owner’s own answer needs no choice of a budget, only what is left of one. */}
+      {goesOn && (goesOn.stuck ? <Stuck what="It could not go on yet:" says={goesOn.stuck} account={accounts?.find((a) => a.id === goesOn.accountId && a.budget === "spent")} /> : <p className="note"><Inert text={goesOn.says} /></p>)}
       {goesOn?.holds && <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />}
       {after?.says !== undefined && <p className="note"><Inert text={after.says} /></p>}
       {phase.asksAt !== undefined && <p className="note">Orchard asks you at <When at={phase.asksAt} />, after the reset. If you do not want to wait, continue with another account or model.</p>}
@@ -259,7 +265,10 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         <>
           {(last.endedAt || last.detail) && <p>{last.detail && <Inert text={last.detail} />} {last.endedAt && <span className="text-muted-foreground"><When at={last.endedAt} /></span>}</p>}
           <p>
-            {phase.save
+            {remembers ? phase.save
+              ? <>The same agent goes on from save {phase.save.number}{brings && " together with what others merged since"}, if it can. Then it remembers what it did.</>
+              : <>Nothing was saved, so the files are those of {brings ? "the newest base branch" : "the beginning"}. The same agent goes on, if it can. Then it remembers what it did.</>
+              : phase.save
               ? <>The next one starts from save {phase.save.number}{brings && " together with what others merged since"}.</>
               : `Nothing was saved, so the next one starts from ${brings ? "the newest base branch" : "the beginning"}.`}
           </p>
