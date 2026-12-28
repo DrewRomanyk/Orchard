@@ -355,9 +355,7 @@ if (!flags.list && (need.web || flags.browser || always.length + tagged.length >
 const rank = one => one.isBrief ? 0 : one.last ? 2 : 1;
 steps.sort((a, b) => rank(a) - rank(b));
 if (isSplit) {
-  const build = "Web: build the page", host = steps.some(one => one.name === "Rust: build the tests") ? ["Rust: build the tests"] : [];
-  // Cargo builds the same Host there, so it is ready for both sides.
-  for (const one of steps) if (isOfNone(one)) one.after.push(...host);
+  const build = "Web: build the page";
   for (const one of steps) if (isOfPages(one) || one.isPlaywright || one.parts.some(part => part.program)) one.after.push(build);
   step(build, ["env", "-u", "ORCHARD_PAGE_IS_BUILT", "pnpm", "--dir", "web", "built"]);
   steps.unshift(steps.pop());
@@ -590,6 +588,8 @@ function next() {
       continue;
     }
     if (one.isBehindRust && steps.some(other => other.name.startsWith("Rust: ") && !other.last && (!other.is || running.has(other)))) continue;
+    // In a whole check that builds the same Host. It only has to end: these tests build their Host themselves if it is missing.
+    if (isOfNone(one) && steps.some(other => other.name === "Rust: build the tests" && (!other.is || running.has(other)))) continue;
     if (isOfNone(one)) one.side = freeFor(one);
     if (isOfNone(one) && !one.side) continue;
     const beside = [...running].filter(other => !isSplit || sideOf(other) === sideOf(one));

@@ -231,7 +231,8 @@ test("in the lane the page tests run beside the Rust tests, on processors of the
 test("in the lane the side that is free first takes the page tests against a real Host, with its processors", () => {
   // Each time the last step of the other side ends only once they began.
   for (const [last, processors, workers, isOwn] of [["rust-tests.mjs --at-once", "0-5", 4, isOfPages], ["test:panel", "6-13", 6, line => !isOfPages(line)]]) {
-    const { began } = runWith(LANE, [[last, " test:host"]]);
+    // Cargo's build and all else of its side end before the pages do, and the pages' last step outlives the scripts' tests, as in a real check.
+    const { began } = runWith(LANE, [[last, " test:host"], ["test:browser", "rust-tests.mjs --at-once"], ["test:panel", "scripts/join.test.mjs"]]);
     const at = began.findIndex(isOfHost), before = began.slice(0, at);
     assert.match(began[at], new RegExp(`^taskset -c ${processors} pnpm .* --workers ${workers} --output \\S+ \\[built\\]$`));
     // Its side has nothing left, and what it needs is there.
@@ -247,15 +248,18 @@ test("in the lane they also run after a side that failed, and are named if what 
     assert(began.find(isOfHost).startsWith(`taskset -c ${processors} `), began.join("\n"));
     assert(passed[head()].includes("Browser: test:host"), wrong);
   }
-  for (const needs of ["--all-features --no-run", "web built"]) {
-    const { began, notRun } = runWith(LANE, [[needs, 1]]);
-    assert.deepEqual([began.some(isOfHost), notRun.includes("Browser: test:host")], [false, true], needs);
-  }
+  const { began, notRun } = runWith(LANE, [["web built", 1]]);
+  assert.deepEqual([began.some(isOfHost), notRun.includes("Browser: test:host")], [false, true]);
+  // One test that does not compile hides nothing here, because they build their Host themselves.
+  const broken = runWith(LANE, [["--all-features --no-run", 1]]);
+  assert(broken.began.findIndex(isOfHost) > broken.began.findIndex(line => /^ended: .* --no-run/.test(line)));
+  assert(broken.notRun.includes("journeys/one-tap.rs") && broken.passed[head()].includes("Browser: test:host"));
 });
 test("in the lane a quick check of the page and of Rust comes to its end, also with what runs last", () => {
   const first = head();
   appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
-  appendFileSync(join(root, "web/tests/host/ask.spec.ts"), "\ntest(\"one more\", () => {});\n");
+  // So both sides have something that runs last.
+  for (const folder of ["host", "browser"]) appendFileSync(join(root, `web/tests/${folder}/ask.spec.ts`), "\ntest(\"one more\", () => {});\n");
   try {
     const { status, said, began } = runWith(LANE, [], "--quick", first);
     assert.equal(status, 0, said);
@@ -402,6 +406,15 @@ test("in the lane the tries have the processors of their side, and as many copie
   const { began } = failsOnce({ rust: [[HELD, "it_breaks"]], more: LANE, tries: [0, 6], rustTries: [0, 8] });
   assert.match(began.find(line => line.includes("--grep")), /^taskset -c 0-5 pnpm .* --repeat-each 6 --workers 6 /);
   assert.match(began.find(line => line.includes("--limit")), /^taskset -c 6-13 \S+ scripts\/rust-tests\.mjs --at-once 8 --times 8 --limit \d+ --write \S+ --only journeys\/answer-once\.rs it_breaks -- --workspace --all-features/);
+});
+
+test("in the lane a page test against a real Host is tried again on the side that it ran on", () => {
+  const test = ["web/tests/host/proof.spec.ts", "a proof"];
+  for (const [last, processors, times] of [["rust-tests.mjs --at-once", "0-5", 6], ["test:panel", "6-13", 8]]) {
+    const { status, began } = failsOnce({ page: [], test, more: LANE, tries: [0, times], ends: [[last, " test:host"], ["test:host --reporter", 1, pageReport([[...test, "unexpected"]])]] });
+    assert.equal(status, 1);
+    assert.match(began.find(line => line.includes("--grep")), new RegExp(`^taskset -c ${processors} pnpm .* --repeat-each ${times} --workers ${times} `));
+  }
 });
 
 test("what failed once at an earlier commit is still told when that part does not run again", () => {
