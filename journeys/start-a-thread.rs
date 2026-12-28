@@ -366,21 +366,30 @@ fn a_snoozed_thread_comes_back_at_its_time_also_after_a_night_without_orchard() 
     assert_eq!(orchard.tap(&away, &tap)["place"], "yours");
 
     // While Orchard runs, open pages hear of it.
-    orchard.tap(&away, &snooze(now + DAY));
     let heard = orchard.events();
     let names_it = format!("\"{}\"", text(&thread["id"]));
+    let hears = || {
+        // A page also hears signs of life, so a limit for each line would never end.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let line = heard.recv_timeout(left).expect("news");
+            if line.contains("threads") && line.contains(&names_it) {
+                break;
+            }
+        }
+    };
+    orchard.tap(&away, &snooze(now + DAY));
+    // Two changes at once would be told as one.
+    hears();
+    while heard.try_recv().is_ok() {}
     place.sql(&format!("UPDATE threads_away SET until={}", now - DAY));
     let deadline = Instant::now() + Duration::from_secs(30);
     while back(&orchard) == Value::Null {
         assert!(Instant::now() < deadline, "nobody ended the snooze");
         sleep(Duration::from_millis(40));
     }
-    let tells = |line: String| line.contains("threads") && line.contains(&names_it);
-    let mut told = 0;
-    while told < 2 {
-        let line = heard.recv_timeout(Duration::from_secs(30)).expect("news");
-        told += usize::from(tells(line));
-    }
+    hears();
     is_back(&orchard);
 }
 

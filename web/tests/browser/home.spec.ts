@@ -76,7 +76,7 @@ test("a short question is answered in its row, which stays where it is and says 
   await expect(question.getByRole("button")).toHaveText(["Yes, stop there too, suggested", "No, five are enough"]);
   const before = await titles(needs(page));
   await question.getByRole("button", { name: "No, five are enough" }).click();
-  await expect(question).toContainText("DecidedQuestion");
+  await expect(question).toContainText(/Decided\s*ORC-\d+ Question/);
   await expect(question.getByRole("status")).toHaveText("“No, five are enough”. Build goes on.");
   await expect(question.getByRole("button")).toHaveCount(0);
   await expect(question.getByRole("link")).toBeFocused();
@@ -90,8 +90,8 @@ test("a short question is answered in its row, which stays where it is and says 
 });
 
 /** The one line that says who the tap of an answer starts, and who pays. */
-const GOES_ON = "Then Build goes on with Codex, Default model, on your ChatGPT plan, as whoever is signed in there.";
-const ON_PAGE = "Build goes on with Codex, Default model, on your ChatGPT plan.";
+const GOES_ON = "Then Build goes on with Codex, which chooses the model, on your ChatGPT plan, as whoever is signed in there.";
+const ON_PAGE = "Build goes on with Codex, which chooses the model, on your ChatGPT plan.";
 
 test("one tap in the row lets the worker go on, and sends what the page of the question sends", async ({ page, orchard }) => {
   const { mock } = orchard;
@@ -154,7 +154,7 @@ for (const [name, change] of Object.entries(UNUSUAL)) {
     expect(orchard.sent()).toEqual([]);
   });
 }
-for (const [what, path] of [["accounts", "accounts"], ["projects", "projects"], ["limits", "accounts/acc-codex/left"]]) {
+for (const [what, path] of [["accounts", "accounts"], ["projects", "projects"], ["limits", "accounts/acc-codex/left"], ["names of the models", "accounts/acc-codex/models"]]) {
   test(`a question is only opened from its row until the ${what} have loaded`, async ({ page, orchard }) => {
     let free = () => undefined as void;
     const late = new Promise<void>((resolve) => { free = resolve; });
@@ -167,6 +167,33 @@ for (const [what, path] of [["accounts", "accounts"], ["projects", "projects"], 
     await expect(question.getByRole("button")).toHaveCount(0);
     free();
     await expect(question.getByRole("button")).toHaveCount(2);
+  });
+}
+
+// In Home that is all of the row, because it grows with what comes later.
+for (const [where, address, of, says] of [["a row of Home", "home", "#main td:nth-child(2)", REPLAY], ["the page of a question", "tasks/t-replay", "#main p", "Build goes on with"]] as const) {
+  test(`${where} is whole from the start, with the model, also if the tool takes a moment for its list`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    const run = mock.phase("t-replay-build")[0].run!;
+    Object.assign(run, { accountId: "acc-claude", asks: { model: "opus" }, signedIn: "somebody-1" });
+    mock.world.tasks.find(({ id }) => id === "t-replay")!.agent = "acc-claude";
+    mock.world.accounts.find(({ id }) => id === "acc-claude")!.signedIn = "somebody-1";
+    mock.offers.set("acc-claude", [{ name: "opus", standsFor: "claude-opus-5-6" }]);
+    let [arrived, again] = [false, 0];
+    await page.route("**/api/accounts/acc-claude/models", async (route) => { await new Promise((late) => setTimeout(late, 500)); arrived = true; await route.continue(); });
+    page.on("request", (one) => void (again += Number(arrived && one.url().endsWith("/api/tasks/t-replay"))));
+    await page.addInitScript(({ of, says }) => {
+      const shown: string[] = [];
+      Object.assign(window, { shown });
+      new MutationObserver(() => {
+        const now = [...document.querySelectorAll(of)].map((one) => one.textContent).find((text) => text.includes(says));
+        if (now !== undefined && shown.at(-1) !== now) shown.push(now);
+      }).observe(document, { subtree: true, childList: true, characterData: true });
+    }, { of, says });
+    await orchard.open(address);
+    await expect(page.locator("#main").getByText("Build goes on with Claude Code, Opus 5.6, on your Claude plan")).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toHaveLength(1);
+    expect(again, "what the page waited for is not read again when it is shown").toBe(0);
   });
 }
 
@@ -189,7 +216,7 @@ test("a tool that never says what is left gets its answer in the row too, once t
   mock.left.delete("acc-codex");
   mock.changed(["t-replay"], ["prj-orchard"]);
   await expect(question.getByRole("button")).toHaveCount(2);
-  await expect(question).toContainText("Then Build goes on with Codex, Default model, on your ChatGPT plan.");
+  await expect(question).toContainText("Then Build goes on with Codex, which chooses the model, on your ChatGPT plan.");
   await expect(question).not.toContainText("does not know");
 });
 

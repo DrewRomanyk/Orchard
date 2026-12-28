@@ -10,11 +10,13 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+pub use super::unsaved::Astray;
 use super::{
     attached::quoted,
     before_upgrade::{self, DATABASE, PARTS, WITH_IT},
     blocking, fault,
     places::{self, Places},
+    unsaved::{self, FOLDERS, Folders},
 };
 use crate::{
     data::{DataFolder, private_folder, read_private, write_private},
@@ -23,7 +25,7 @@ use crate::{
 };
 
 /// Beside `private`. The older Orchard gives its next run the same name as the newer one did, and
-/// would go on in what lies there.
+/// would go on in what lies there. What the older data means itself comes back, see [`Folders`].
 const OF_RUNS: [&str; 4] = ["work", "scratch", "readable", "kept"];
 
 /// What SQLite can keep beside the database. The database goes first, because without it these
@@ -34,6 +36,9 @@ const OF_DATABASE: [&str; 4] = [
     "orchard.db-shm",
     "orchard.db-journal",
 ];
+
+/// Says in a folder of newer data which unfinished work of the older data was not in its place.
+const UNFINISHED: &str = "unfinished-work.txt";
 
 /// The data of an Orchard that does not run, held for as long as this value lives.
 pub struct GoBack {
@@ -146,7 +151,7 @@ impl GoBack {
         let newer = format!("newer-{}", now.replace(' ', "-").replace(':', ""));
         let going = going(&self.places.private());
         let new = going.with_extension("new");
-        let made = lay_ready(&copy, &new, newer, &self.places.database()).await;
+        let made = lay_ready(&copy, &new, newer, &self.places).await;
         if let Err(refusal) = made {
             // It can fill the disk.
             let _ = blocking(move || orchard_runner::remove(&new)).await;
@@ -165,10 +170,25 @@ impl GoBack {
         Ok(())
     }
 
-    /// Ends one that was decided, and says where everything of the newer data is now. Every step is
-    /// a new name for something, so it can break off after any of them.
-    pub async fn finish(&self) -> Reply<PathBuf> {
+    /// Unfinished work that this data says it has, and that is not there. An Orchard from before
+    /// 2026-12-27 left it with the newer data when it went back.
+    pub async fn missing(&self) -> Vec<Astray> {
+        // Nobody may be able to read this data, and that is a reason to go back.
+        let runs = orchard_store::runs_there(&self.places.database()).await;
+        unsaved::missing(&runs.unwrap_or_default(), self.places.root())
+    }
+
+    /// Ends one that was decided, and says where everything of the newer data is now, and which
+    /// unfinished work is not where the older data says. Every step is a new name for something, so it
+    /// can break off after any of them. [`GoBack::end`] has to follow once the owner has heard that.
+    pub async fn finish(&self) -> Reply<(PathBuf, Vec<Astray>)> {
         let (root, private) = (self.places.root().to_owned(), self.places.private());
+        let list = going(&private).join(FOLDERS);
+        let runs = match list.exists() {
+            true => vec![],
+            // The program that decided it did not know of this yet.
+            false => orchard_store::runs_there(&database_of(&private)).await?,
+        };
         blocking(move || {
             let going = going(&private);
             // Closed to every worker and check, as all of this was before.
@@ -176,12 +196,17 @@ impl GoBack {
             let of_private = newer.join("private");
             at(&newer, private_folder)?;
             at(&of_private, private_folder)?;
+            if !list.exists() {
+                let folders = Folders::guessed(&runs, &root, Some(&newer))?;
+                write_private(&list, &folders.to_text())?;
+            }
+            let folders = folders_in(&list)?;
             let (copy, rest) = (going.join("copy"), going.join("rest"));
             if copy.exists() {
                 for name in OF_RUNS {
                     move_away(&root, &newer, name)?;
                 }
-                for name in ["runs", "conversations"]
+                for name in ["runs", "waits", "conversations"]
                     .iter()
                     .chain(&WITH_IT)
                     .chain(&OF_DATABASE)
@@ -193,6 +218,10 @@ impl GoBack {
                 at(&copy, |copy| fs::rename(copy, &rest))?;
                 rustix::fs::sync();
                 fault::point("going back");
+            }
+            if rest.join(DATABASE).exists() {
+                folders.bring_back(&root);
+                rustix::fs::sync();
             }
             // The database is last. Another Orchard may have made an empty one meanwhile.
             for name in WITH_IT.iter().chain(&[DATABASE]) {
@@ -213,10 +242,23 @@ impl GoBack {
                 fault::point("going back");
             }
             rustix::fs::sync();
-            orchard_runner::remove(&going)?;
-            Ok(newer)
+            let astray = folders.astray(&root);
+            // For whoever wants to clean up later.
+            if !astray.is_empty() {
+                let words = astray.iter().map(|one| format!("{one}\n"));
+                write_private(&newer.join(UNFINISHED), &words.collect::<String>())?;
+            }
+            Ok((newer, astray))
         })
         .await?
+    }
+
+    /// Until this is done, running it again says once more what [`GoBack::finish`] found.
+    pub async fn end(&self) -> Reply<()> {
+        fault::point("going back told");
+        let going = going(&self.places.private());
+        blocking(move || orchard_runner::remove(&going)).await??;
+        Ok(())
     }
 }
 
@@ -229,8 +271,22 @@ fn going(private: &Path) -> PathBuf {
     private.join("going-back")
 }
 
-/// `newer` is the name of the folder for everything that goes away, and `data` the database there.
-async fn lay_ready(copy: &Path, new: &Path, newer: String, data: &Path) -> Reply<()> {
+/// The database of one that broke off, wherever it is by now.
+fn database_of(private: &Path) -> PathBuf {
+    let going = going(private);
+    let places = [going.join("copy"), going.join("rest")].map(|part| part.join(DATABASE));
+    let found = places.into_iter().find(|place| place.exists());
+    found.unwrap_or_else(|| private.join(DATABASE))
+}
+
+fn folders_in(list: &Path) -> io::Result<Folders> {
+    let text = at(list, |list| fs::read_to_string(list))?;
+    let why = || io::Error::other(format!("{} is no list of folders", list.display()));
+    Folders::from_text(&text).ok_or_else(why)
+}
+
+/// `newer` is the name of the folder for everything that goes away.
+async fn lay_ready(copy: &Path, new: &Path, newer: String, places: &Places) -> Reply<()> {
     let folder = new.to_owned();
     blocking(move || {
         orchard_runner::remove(&folder)?;
@@ -242,7 +298,20 @@ async fn lay_ready(copy: &Path, new: &Path, newer: String, data: &Path) -> Reply
     .await??;
     before_upgrade::copy_whole(copy, &new.join("copy")).await?;
     // The copy that stays is untouched. Only what goes in its place starts nothing by itself.
-    orchard_store::end_what_was_allowed(&new.join("copy").join(DATABASE), data).await?;
+    let database = new.join("copy").join(DATABASE);
+    orchard_store::end_what_was_allowed(&database, &places.database()).await?;
+    let runs = orchard_store::runs_there(&database).await?;
+    let (noted, list) = (copy.join(FOLDERS), new.join(FOLDERS));
+    let root = places.root().to_owned();
+    blocking(move || {
+        let folders = match noted.exists() {
+            true => folders_in(&noted)?,
+            false => Folders::guessed(&runs, &root, None)?,
+        };
+        write_private(&list, &folders.to_text())?;
+        Ok::<_, Refusal>(())
+    })
+    .await??;
     blocking(rustix::fs::sync).await
 }
 

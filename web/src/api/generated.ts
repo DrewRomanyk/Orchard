@@ -9,6 +9,22 @@ export const LONGEST_MESSAGE = 4000;
 /** A Lead gets no more characters of all threads together. The oldest messages are missing then. */
 export const LONGEST_FOR_LEAD = 60000;
 
+/** What a message to a Lead is about. */
+export type About = {
+  kind: AboutKind,
+  taskId: string,
+  /** Of the question, the result or the artifact. Absent for the task itself. */
+  id?: string,
+  /**
+   * The words on screen. The Lead gets the same ones. If they are other ones now, the tap is
+   * outdated.
+   */
+  says: string,
+};
+
+/** What the owner had before them when they wrote to a Lead. */
+export type AboutKind = "task" | "question" | "result" | "artifact";
+
 /** Who accepts the result of one phase. */
 export type AcceptBy = {
   phase: string,
@@ -412,6 +428,9 @@ export type ArchiveProject = {
 export type ArchivedProject = {
   id: string,
   name: string,
+  identity: ProjectIdentity,
+  /** See `Project.earlierKeys`. */
+  earlierKeys: Array<string>,
   repo: string,
   base: string,
   openTasks: number,
@@ -986,7 +1005,10 @@ export type Check = {
   attempt: number,
   /** Since when it runs. Absent for one that waits or has ended. */
   startedAt?: string,
-  /** The end of its output, bounded. Inert text from the worker's own code. */
+  /**
+   * The end of its output, bounded. Inert text from the worker's own code. While it waits for room
+   * on the disk, Orchard's own sentence about that.
+   */
   output?: string,
 };
 
@@ -1391,6 +1413,13 @@ export type FailedCheck = {
   output: string,
 };
 
+/** A model that the owner marked. It stands first wherever they choose one, and permits nothing. */
+export type Favorite = {
+  accountId: string,
+  /** As the tool lists it, or did. It can be gone by now. */
+  model: string,
+};
+
 /** What a worker or the Lead reported about its tools, its skills or Orchard itself. */
 export type Feedback = {
   id: string,
@@ -1505,6 +1534,11 @@ export type FoundAt = {
   file: string,
   /** Of the whole file, from 1. */
   line?: number,
+};
+
+/** Which task a short name is about. */
+export type FoundTask = {
+  taskId: string,
 };
 
 /**
@@ -2140,6 +2174,19 @@ export type Lead = {
   detail?: string,
 };
 
+/** Something that the owner did to the Lead between two messages. */
+export type LeadMark = {
+  /** Goes up with every line. A tap for the Lead sends back the last one below the last message. */
+  n: number,
+  at: string,
+  what: MarkKind,
+  /** Only for `changed`. Absent if the project had no Lead before, or has none after it. */
+  was?: Agent,
+  now?: Agent,
+  /** The generation of the run that this stopped. */
+  ended?: number,
+};
+
 /**
  * What the owner and the project's Lead wrote to each other. A Lead's message is a word and
  * decides nothing.
@@ -2151,6 +2198,8 @@ export type LeadMessage = {
   by: string,
   at: string,
   text: string,
+  /** The lines across the conversation right below this message, oldest first. */
+  marks: Array<LeadMark>,
   /**
    * Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
    * `waits` needs a tap.
@@ -2158,6 +2207,8 @@ export type LeadMessage = {
   state?: TalkState,
   /** Only for the owner's: the thread that they handed over with it. */
   thread?: WithThread,
+  /** Only for the owner's. */
+  about?: About,
   /** Only for the owner's: where they want what they ask for. */
   initiative?: WishedIn,
 };
@@ -2213,6 +2264,8 @@ export type LeftOf = {
   of?: string,
   /** When it starts again. Absent if the tool does not say. */
   resets?: string,
+  /** Absent wherever it would be a guess, such as without a time to start again. */
+  pace?: Pace,
 };
 
 /**
@@ -2332,6 +2385,13 @@ export type MadeBy = {
   /** How the action was called then. */
   action: string,
 };
+
+/**
+ * - `refreshed`: the Lead begins anew. No later run gets what stands above, except what still has
+ * no answer.
+ * - `changed`: the owner chose another Lead, or none.
+ */
+export type MarkKind = "refreshed" | "changed";
 
 /** Who may open a pull request of a project. The start is only the owner. */
 export type MayCreate = {
@@ -2626,6 +2686,17 @@ export type OverrideProblem = {
   why: string,
 };
 
+/** How a limit is used, compared with its time, when it was read. It holds up nothing. */
+export type Pace = {
+  is: PaceIs,
+  /** What would be left with even use until it starts again. In whole percent, rounded down. */
+  even: number,
+  /** When nothing is left at the speed so far, only for `over`. It can have passed since then. */
+  runsOut?: string,
+};
+
+export type PaceIs = "under" | "on" | "over";
+
 export type Pack = {
   from: PackFrom,
   /** Absolute real path. */
@@ -2804,6 +2875,11 @@ export type PhaseLine = {
   status: PhaseStatus,
   /** Present while a worker is at work and Orchard cannot see it. */
   unseen?: Unseen,
+  /**
+   * Why its worker has not begun yet: the disk has too little room. One sentence of Orchard's,
+   * with the numbers. It begins by itself, and Stop ends the wait.
+   */
+  noRoom?: string,
 };
 
 export type PhaseResult = {
@@ -3017,6 +3093,9 @@ export type Problem = "signed_out" | "forbidden" | "not_found" | "invalid" | "ou
 export type Project = {
   id: string,
   name: string,
+  identity: ProjectIdentity,
+  /** The keys that it had before. They still find its tasks. */
+  earlierKeys: Array<string>,
   priority: Ranked,
   /** Absolute path of a local git repository. */
   repo: string,
@@ -3066,6 +3145,20 @@ export type Project = {
    * if none runs.
    */
   runningCheck?: RunningCheck,
+};
+
+/** The pictures that Orchard draws for a project. None of them says anything about a state. */
+export type ProjectIcon = "box" | "rocket" | "globe" | "bolt" | "shield" | "mountain" | "card" | "flask" | "leaf" | "book" | "wrench" | "chart" | "star" | "compass" | "terminal" | "heart" | "camera" | "music" | "home" | "folder";
+
+/** How a project looks and what its tasks are called. It says nothing about the state of anything. */
+export type ProjectIdentity = {
+  icon: ProjectIcon,
+  /** Exactly one, shown in the place of the icon. */
+  emoji?: string,
+  /** `#rrggbb`. It may be hard to see on some theme, so a page adapts it. */
+  color: string,
+  /** 2 to 4 of A to Z and 0 to 9, starting with a letter. Its tasks are called by it, such as `RGW-14`. */
+  key: string,
 };
 
 /** New tasks that the Lead proposes. The owner accepts all of them with one tap, or none. */
@@ -3321,6 +3414,19 @@ export type Reader = {
   drafts: number,
   /** Absent if it did not read since Orchard started. Nobody writes that down. */
   lastUsedAt?: string,
+};
+
+/**
+ * The Lead begins a fresh conversation. The messages stay for the owner. Nothing starts, and
+ * what has no answer waits for the next run.
+ */
+export type RefreshLead = {
+  requestId: string,
+  /** As in `WriteToLead`. If it is at work, this stops it. */
+  generation: number,
+  working: boolean,
+  newest: number,
+  mark?: number,
 };
 
 /**
@@ -3973,6 +4079,13 @@ export type SetBudget = {
   was: Budget,
 };
 
+export type SetFavorite = {
+  requestId: string,
+  /** `OfferedModel.name`. */
+  model: string,
+  isFavorite: boolean,
+};
+
 /** Starts nothing. */
 export type SetHowToTry = {
   requestId: string,
@@ -3980,6 +4093,14 @@ export type SetHowToTry = {
   howToTry?: HowToTry,
   /** `Project.howToTry` as it was on screen. */
   was?: HowToTry,
+};
+
+/** A key that another project has or had is refused. The earlier ones of this one still find its tasks. */
+export type SetIdentity = {
+  requestId: string,
+  identity: ProjectIdentity,
+  /** `Project.identity` as it was on screen. */
+  was: ProjectIdentity,
 };
 
 export type SetLead = {
@@ -4457,6 +4578,11 @@ export type Task = {
   /** The owner allowed it with the design, and it counts now. */
   drafts?: AllowsDrafts,
   id: string,
+  /**
+   * The key of its project and its number there, such as `RGW-14`. The number never changes. An
+   * earlier key of the project finds the task too.
+   */
+  shortName: string,
   projectId: string,
   title: string,
   workflow: string,
@@ -4527,6 +4653,11 @@ export type TaskStage = "open" | "on_its_way" | "done" | "dropped";
 
 export type TaskSummary = {
   id: string,
+  /**
+   * The key of its project and its number there, such as `RGW-14`. The number never changes. An
+   * earlier key of the project finds the task too.
+   */
+  shortName: string,
   projectId: string,
   title: string,
   workflow: string,
@@ -5108,6 +5239,8 @@ export type WriteToLead = {
   text?: string,
   /** Hands over a thread with the text, which it then needs. The text is the wish. */
   thread?: UpTo,
+  /** Goes with the text, as it stood on screen. */
+  about?: About,
   /** With a text: the open initiative of the project in which the owner wants it. */
   initiative?: string,
   /** The Lead's account, which this may start. */
@@ -5119,6 +5252,11 @@ export type WriteToLead = {
   working: boolean,
   /** The last message on screen, or 0. */
   newest: number,
+  /**
+   * The last `LeadMark.n` below that message. Absent if there is none. It says what the Lead
+   * still gets.
+   */
+  mark?: number,
   /** As in `AskLead`. */
   pause?: number,
 };
@@ -5131,6 +5269,8 @@ export type YesToDrafts = {
 
 /** The words of each state, and what holds one. For `known.ts`. */
 export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [field: string]: string } } = {
+  About: { kind: "AboutKind" },
+  AboutKind: ["task", "question", "result", "artifact"],
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
   AcceptNeed: ["checks_passed", "independent_review"],
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", drafts: "YesToDrafts" },
@@ -5152,6 +5292,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Answered: { kind: "AnswerKind" },
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", drafts: "YesToDrafts" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
+  ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
   Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
@@ -5238,17 +5379,20 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Kinds: { refused: "Refused", attached: "Kind" },
   LatestStep: { kind: "LogKind" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
-  LeadMessage: { from: "With", state: "TalkState", thread: "WithThread", initiative: "WishedIn" },
+  LeadMark: { what: "MarkKind", was: "Agent", now: "Agent" },
+  LeadMessage: { from: "With", marks: "LeadMark", state: "TalkState", thread: "WithThread", about: "About", initiative: "WishedIn" },
   LeadOffer: { with: "With" },
   LeadShown: { asks: "Asks" },
   LeadStatus: ["idle", "working", "stopped"],
   LeaveOut: { rest: "Rest" },
   LeavePullRequest: { shown: "SendingShown" },
+  LeftOf: { pace: "Pace" },
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
   LineStart: { kind: "AccountKind", asks: "Asks" },
   LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind", step: "AgentStep" },
+  MarkKind: ["refreshed", "changed"],
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay" },
   Message: { kind: "MessageKind", check: "CheckNews" },
@@ -5263,6 +5407,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   OnlyByTap: ["plan", "plugin", "spent", "no_budget", "account_asks", "lead_asks"],
   Original: { options: "HelpOption" },
   OverrideLook: { problems: "OverrideProblem", atOnce: "TaskAtOnce" },
+  Pace: { is: "PaceIs" },
+  PaceIs: ["under", "on", "over"],
   Pack: { from: "PackFrom", skills: "Skill", workflows: "Workflow" },
   PackFrom: ["orchard", "bundle", "folder"],
   PartKind: ["extension", "kind", "connector", "runner"],
@@ -5283,7 +5429,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Priority: ["low", "normal", "high", "urgent"],
   PriorityFrom: ["own", "initiative", "project", "nobody"],
   Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
-  Project: { priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", proposedToTry: "ProposedToTry", lead: "Lead", agent: "Agent", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
+  Project: { identity: "ProjectIdentity", priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", proposedToTry: "ProposedToTry", lead: "Lead", agent: "Agent", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
+  ProjectIcon: ["box", "rocket", "globe", "bolt", "shield", "mountain", "card", "flask", "leaf", "book", "wrench", "chart", "star", "compass", "terminal", "heart", "camera", "music", "home", "folder"],
+  ProjectIdentity: { icon: "ProjectIcon" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", message: "ListFor", decision: "ProposalDecision" },
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
@@ -5321,6 +5469,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SetAgent: { agent: "Agent", was: "Agent" },
   SetBudget: { budget: "BudgetChoice", was: "Budget" },
   SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },
+  SetIdentity: { identity: "ProjectIdentity", was: "ProjectIdentity" },
   SetLead: { was: "LeadShown", asks: "Asks" },
   SetMayCreate: { who: "WhoMay" },
   SetPlan: { waits: "NewWait" },
@@ -5385,5 +5534,5 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   WorkflowPhase: { accept: "SuggestedAccept" },
   WouldAct: { byItself: "ActsThen" },
   WriteInThread: { asks: "Asks" },
-  WriteToLead: { thread: "UpTo" },
+  WriteToLead: { thread: "UpTo", about: "About" },
 };

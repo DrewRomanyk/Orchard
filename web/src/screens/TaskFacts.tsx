@@ -4,6 +4,7 @@ import type { Account, Phase, Project, Run, Task } from "../api/types.ts";
 import { PanelTitle } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Facts, More, Quote, WaitPage, When } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { placeIn } from "../ui/way.ts";
@@ -47,7 +48,7 @@ function About({ task, project, accounts }: { task: Task; project: Project | und
       <p><Inert text={task.outcome} /></p>
       <Facts rows={[
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
-        ...row(project, "Project", () => <a href={href(["projects", project!.id])}><Inert text={project!.name} /></a>),
+        ...row(project, "Project", () => <a href={href(["projects", project!.id])}><ProjectName of={project!} /></a>),
         ...row(initiative, "Initiative", () => <a href={href(["initiatives", initiative!.id])}><Inert text={initiative!.name} /></a>),
         ["Waits for", task.plan.waits.length === 0 ? "Nothing" : holds.length === 0 ? <WaitList task={task} /> : <ul className="list-none">{[...new Set(holds.map(({ on }) => on))].map((on) => <li key={on}><a href={href(["tasks", on])}><Inert text={others?.find((one) => one.id === on)?.title ?? "Another task"} /></a></li>)}</ul>],
         ...row(task.waitedForBy.length > 0, "Waiting for it", () => <OthersWait task={task} />),
@@ -82,7 +83,7 @@ export function Details({ phase, view: { task, project, accounts }, open = false
         ...row(result, "Made", () => <When at={result!.at} />),
         ["Design", publication ? <>r{result?.revision ?? run?.revision ?? publication.revision}{(result?.publication ?? run?.publication ?? publication.number) !== publication.number && ", an earlier approval"}, approved by you, <When at={publication.at} /></> : "Nothing approved yet"],
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
-        ...row(run?.asks, "Asked for", () => <InWords asks={run!.asks!} />),
+        ...row(run?.asks, "Asked for", () => <InWords asks={run!.asks!} name={accountName(accounts, run!.accountId)} />),
         ...row(account, "Who pays", () => <Inert text={account!.pays} />),
         ...row(account, "Can reach", () => <Inert text={account!.reach} />),
         ...row(run, "Started", () => <When at={run!.startedAt} />),

@@ -951,10 +951,10 @@ async fn going_back_to_a_copy_ends_the_right_in_it() -> Result<()> {
     Ok(())
 }
 
-/// Number 58 knew only the right of a project. What that began goes on, and an approval from then opens
+/// Number 63 knew only the right of a project. What that began goes on, and an approval from then opens
 /// nothing before the owner accepted the work.
 #[tokio::test]
-async fn data_of_number_58_keeps_what_was_sent_and_gives_no_right() -> Result<()> {
+async fn data_from_before_keeps_what_was_sent_and_gives_no_right() -> Result<()> {
     let mut office = Office::open(Who::ByItself).await?;
     let sent = office.accepted("Sent").await?;
     let of = office.due(&sent).await?.expect("it is due");
@@ -968,7 +968,7 @@ async fn data_of_number_58_keeps_what_was_sent_and_gives_no_right() -> Result<()
         DROP TRIGGER drafts_unconfirmed_from_the_start; DROP TRIGGER drafts_accepted;
         DROP TRIGGER drafts_left_out; DROP TRIGGER drafts_insert;
         DROP VIEW links_for_rules; DROP VIEW drafts_before_yes; DROP TABLE draft_rights;
-        ALTER TABLE sendings DROP COLUMN by_design; PRAGMA user_version = 58;";
+        ALTER TABLE sendings DROP COLUMN by_design; PRAGMA user_version = 63;";
     sqlx::raw_sql(before).execute(&office.desk.raw).await?;
     office.desk.restart().await?;
 

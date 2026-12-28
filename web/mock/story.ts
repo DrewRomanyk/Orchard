@@ -1,11 +1,13 @@
 import type {
-  Account, AgentStep, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
+  Account, AgentStep, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMark, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
   Project, Proposal, Ranked, Reader, Run, Task, Untouched,
 } from "../src/api/types.ts";
 import { everyWay } from "./proof.ts";
 import type { KeptThread } from "./threads.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
+
+export type SaidToLead = Omit<LeadMessage, "marks"> & { marks?: LeadMark[] };
 
 export interface World {
   owner: string;
@@ -31,7 +33,8 @@ export interface World {
   changes: Map<string, FileChange[]>;
   leadNotes: Map<string, FileChange[]>;
   /** What the owner and a Lead wrote to each other, by project. */
-  leadTalk: Map<string, LeadMessage[]>;
+  /** One without `marks` has none below it. */
+  leadTalk: Map<string, SaidToLead[]>;
   threads: KeptThread[];
   /** By project, newest first. */
   feedback: Map<string, Feedback[]>;
@@ -50,6 +53,8 @@ export const usual = { level: "normal", from: "nobody" } satisfies Ranked;
 
 /** A task that waits for no other one. The story has none that do yet. */
 export const alone = {
+  // The mock works it out for every answer.
+  shortName: "",
   stage: "open", priority: usual, pace: 0, waits: [], followed: [], waitedForBy: [], onlyReads: false, artifacts: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
 } satisfies Partial<Task>;
 
@@ -261,7 +266,7 @@ export function story(now = Date.now()): World {
 
   const projects: Project[] = [
     {
-      id: "prj-orchard", priority: usual, startsFrom: "", prepared: preparedAt("prj-orchard"), name: "Orchard", repo: "/Users/drew/programming/orchard", git: "/Users/drew/programming/orchard/.git", base: "next", openTasks: 7,
+      id: "prj-orchard", priority: usual, startsFrom: "", prepared: preparedAt("prj-orchard"), name: "Orchard", identity: { icon: "leaf", color: "#0e7490", key: "ORC" }, earlierKeys: [], repo: "/Users/drew/programming/orchard", git: "/Users/drew/programming/orchard/.git", base: "next", openTasks: 7,
       checks: [
         { name: "Repository checks", command: ["mise", "exec", "--", "node", "scripts/check.mjs"] },
         { name: "Recovery journey", command: ["cargo", "test", "--locked", "--test", "recovery"] },
@@ -276,7 +281,7 @@ export function story(now = Date.now()): World {
       },
     },
     {
-      id: "prj-pack", priority: usual, startsFrom: "", prepared: preparedAt("prj-pack"), name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
+      id: "prj-pack", priority: usual, startsFrom: "", prepared: preparedAt("prj-pack"), name: "Engineering pack", identity: { icon: "box", color: "#86198f", key: "EP" }, earlierKeys: [], repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
       checks: [{ name: "Pack builds", command: ["uv", "run", "scripts/pack-engineering.py", "--check"] }],
       lead: { accountId: "acc-claude", startsItself: false, status: "idle", isEnding: false, had: 0, waiting: [] },
     },

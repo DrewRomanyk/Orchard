@@ -1,4 +1,4 @@
-import { audit, beside, dock, expect, more, reads, test, madeAfter } from "./orchard.ts";
+import { audit, dock, expect, more, reads, test, takes, beside, madeAfter } from "./orchard.ts";
 
 // What the page says is what happened, also when it went wrong.
 
@@ -274,9 +274,7 @@ test("every place that lets an agent start says if nobody can tell who is signed
   await page.goto(`${orchard.url}#/tasks/t-logs`);
   const start = main.getByRole("region", { name: "Start Build" });
   await expect(start.getByText(whoever)).toHaveCount(1);
-  await start.getByRole("button", { name: "Change" }).click();
-  const agents = start.getByRole("group", { name: "Which agent?" });
-  await agents.getByRole("radio", { name: "Claude Code" }).check();
+  await takes(start, /Claude Code/);
   await expect(start).not.toContainText("cannot tell who is signed in");
   // A tool that names the person can stop doing so while the owner reads.
   mock.world.accounts.find((one) => one.id === "acc-claude")!.runsAs = whoever.replace("Codex", "Claude Code");
@@ -304,18 +302,18 @@ test("every place that lets an agent start says if nobody can tell who is signed
 
   await page.goto(`${orchard.url}#/accounts`);
   await expect(main.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex", exact: true }) })).toContainText(whoever);
-  await page.goto(`${orchard.url}#/projects/prj-pack/lead`);
+  await page.goto(`${orchard.url}#/projects/prj-pack?panel=lead.prj-pack`);
   // Beside a conversation it stands there once a tap would send something.
-  await expect(main.getByText(whoever)).toHaveCount(0);
-  await main.getByRole("textbox", { name: "Write to the Lead" }).fill("What comes next?");
-  await expect(main.getByText(whoever)).toBeVisible();
+  await expect(page.getByText(whoever)).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Write to the Lead" }).fill("What comes next?");
+  await expect(page.getByText(whoever)).toBeVisible();
   await audit(page);
 
   // Saving this lets questions start the Lead without another tap.
   await page.goto(`${orchard.url}#/projects/prj-pack/settings`);
   await main.getByRole("button", { name: "Change the Lead" }).click();
   const settings = main.locator(".panel").filter({ hasText: "Who sees questions first?" });
-  await settings.getByRole("radio", { name: /^Codex\b/ }).check();
+  await takes(settings, /^Codex\b/);
   await expect(settings).toContainText(whoever);
 });
 

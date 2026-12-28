@@ -15,7 +15,7 @@ test("the Lead's face stands beside its words, and its eyes are open only while 
   await expect(face(why)).toHaveAttribute("data-lead", "says");
 
   mock.leadReplies("prj-orchard", "The export can wait.");
-  await orchard.open("projects/prj-orchard/lead");
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   await expect(face(page.getByRole("log")).last()).toHaveAttribute("data-lead", "says");
 
   await orchard.open("tasks/t-aside");

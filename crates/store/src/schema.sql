@@ -73,6 +73,16 @@ CREATE TABLE IF NOT EXISTS accounts (
     PRIMARY KEY (space, id)
 ) STRICT;
 
+-- The models that the owner marked. They stand first wherever one is chosen, and permit nothing.
+CREATE TABLE IF NOT EXISTS favorites (
+    number INTEGER PRIMARY KEY,
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    model TEXT NOT NULL CHECK (model <> ''),
+    UNIQUE (space, account, model),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id)
+) STRICT;
+
 -- `checks` is a JSON list of names, each with a program and its arguments, and `true` if it may
 -- reach this computer's own network. `lead_questions`
 -- counts what the Lead was given since the owner last did something in the project.
@@ -124,7 +134,37 @@ CREATE TABLE IF NOT EXISTS how_to_try (
     FOREIGN KEY (space, project) REFERENCES projects (space, id)
 ) STRICT;
 
--- `snapshot` is the workflow as it was when the task was created. Nothing changes it later.
+-- How a project looks, and what its tasks are called. `icon` is one of `orchard_core::identity::ICONS`, and
+-- `emoji` takes its place. `tasks` is the last number that one of its tasks got. It only goes up, so no
+-- number comes twice.
+CREATE TABLE IF NOT EXISTS identities (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    icon TEXT NOT NULL,
+    emoji TEXT CHECK (emoji <> ''),
+    color TEXT NOT NULL CHECK (color GLOB '#[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    key TEXT NOT NULL,
+    tasks INTEGER NOT NULL DEFAULT 0 CHECK (tasks >= 0),
+    PRIMARY KEY (space, project),
+    UNIQUE (space, key),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    FOREIGN KEY (space, key) REFERENCES project_keys (space, key)
+) STRICT;
+
+-- Every key that a project has or had, so an old name never leads to a task of another one. It has no
+-- foreign key to the project, because a key stays taken when its project is deleted. Then `project` is
+-- NULL.
+CREATE TABLE IF NOT EXISTS project_keys (
+    space TEXT NOT NULL,
+    key TEXT NOT NULL CHECK (key GLOB '[A-Z][A-Z0-9]*' AND key NOT GLOB '*[^A-Z0-9]*'
+        AND length(key) BETWEEN 2 AND 4),
+    project TEXT,
+    PRIMARY KEY (space, key)
+) STRICT;
+
+-- `snapshot` is the workflow as it was when the task was created. Nothing changes it later. `number` counts
+-- the tasks of the project in the order in which they were made. It is NULL only while data from before
+-- there were numbers is brought up to date.
 CREATE TABLE IF NOT EXISTS tasks (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -133,10 +173,13 @@ CREATE TABLE IF NOT EXISTS tasks (
     outcome TEXT NOT NULL,
     workflow TEXT NOT NULL,
     snapshot TEXT NOT NULL CHECK (json_valid(snapshot)),
+    number INTEGER,
     PRIMARY KEY (space, id),
     UNIQUE (space, id, project),
     FOREIGN KEY (space, project) REFERENCES projects (space, id)
 ) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_task_number ON tasks (space, project, number);
 
 -- A phase is one of a task, or a project's Lead, which has no task, or a thread, which has no
 -- project either. `is_for` in the store reads which. When earlier work is reopened, `redo_after` is
@@ -1412,6 +1455,10 @@ CREATE TRIGGER IF NOT EXISTS projects_agent AFTER UPDATE OF agent_account, agent
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
 END;
 
+CREATE TRIGGER IF NOT EXISTS identities_update AFTER UPDATE OF icon, emoji, color, key ON identities BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
 CREATE TRIGGER IF NOT EXISTS task_checks_insert AFTER INSERT ON task_checks BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
@@ -1806,6 +1853,39 @@ CREATE TABLE IF NOT EXISTS thread_handovers (
 
 CREATE INDEX IF NOT EXISTS thread_handovers_by_phase ON thread_handovers (space, phase);
 
+-- What the owner had before them when they wrote this to a Lead: a task, or in it a question, a result
+-- or an artifact with the ID `thing`. `says` is what they and the Lead read about it.
+CREATE TABLE IF NOT EXISTS lead_abouts (
+    message INTEGER PRIMARY KEY REFERENCES lead_messages (seq),
+    space TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('task', 'question', 'result', 'artifact')),
+    task TEXT NOT NULL,
+    thing TEXT,
+    says TEXT NOT NULL CHECK (trim(says) <> ''),
+    CHECK ((kind = 'task') = (thing IS NULL)),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id)
+) STRICT;
+
+-- A line across what the owner and the Leads of a project wrote, below the message `after`. At
+-- 'refreshed' the owner let the Lead begin anew: no later run gets what stands above, except what still
+-- has no answer. At 'changed' they chose another account, model or effort. `was` and `now` say which,
+-- and are empty if the project had no Lead. `ended` is the run that this stopped.
+CREATE TABLE IF NOT EXISTS lead_marks (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    after INTEGER NOT NULL REFERENCES lead_messages (seq),
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    what TEXT NOT NULL CHECK (what IN ('refreshed', 'changed')),
+    was TEXT CHECK (json_valid(was)),
+    now TEXT CHECK (json_valid(now)),
+    ended INTEGER,
+    FOREIGN KEY (space, project) REFERENCES projects (space, id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS lead_marks_by_message ON lead_marks (after);
+CREATE INDEX IF NOT EXISTS lead_marks_by_project ON lead_marks (space, project, what);
+
 -- The initiative in which the owner wants what they ask of a project's Lead with this message.
 CREATE TABLE IF NOT EXISTS wished_in (
     message INTEGER PRIMARY KEY REFERENCES lead_messages (seq),
@@ -1904,6 +1984,15 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS lead_messages_update AFTER UPDATE ON lead_messages BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS lead_marks_insert AFTER INSERT ON lead_marks BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+-- The owner took a choice back.
+CREATE TRIGGER IF NOT EXISTS lead_marks_delete AFTER DELETE ON lead_marks BEGIN
+    INSERT INTO changes (space, project) VALUES (old.space, old.project);
 END;
 
 -- What a task has reached shows on every task that waits for it too.

@@ -12,7 +12,9 @@ use orchard_core::{
     delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION, QUESTION},
     document,
     handoff::Blocked,
+    identity::ICONS,
     initiative::Standing,
+    pace,
     phase::{Blocker, Status},
     point::{Point as Reached, Reading, Stage},
     priority::{self, Turn, held_up},
@@ -59,6 +61,10 @@ pub struct Around {
     pub products: BTreeMap<String, String>,
     /// The runs of now whose agents Orchard cannot see.
     pub unseen: BTreeMap<(String, i64), OutOfSight>,
+    /// Why a worker waits for room on the disk, by its phase.
+    pub no_room: BTreeMap<String, String>,
+    /// The same for the checks of the project.
+    pub checks_wait: Option<String>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     pub stuck: BTreeMap<String, (String, String)>,
     /// The wait of the last run of a phase for something outside, by phase.
@@ -211,9 +217,11 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
         name: phase.name.clone(),
         status: status(phase.status),
         unseen: None,
+        no_room: None,
     });
     TaskSummary {
         id: task.id.clone(),
+        short_name: task.short_name.clone(),
         project_id: task.project.clone(),
         title: task.title.clone(),
         workflow: task.workflow.clone(),
@@ -241,10 +249,30 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
     }
 }
 
-/// Names what Orchard cannot see now. A phase whose worker handed its result in misses nothing.
+/// Only a check that counts and does not run now. The commit is the one of the newest save.
+fn waits_for_room<'a>(
+    check: &store::CheckView,
+    commit: &str,
+    around: &'a Around,
+) -> Option<&'a String> {
+    let is_open = matches!(
+        check.state,
+        store::CheckState::Waiting | store::CheckState::Running
+    );
+    let running = around.running.as_ref();
+    let runs = running.is_some_and(|now| now.is(commit, &check.name, check.attempt));
+    around
+        .checks_wait
+        .as_ref()
+        .filter(|_| is_open && check.counts && !runs)
+}
+
+/// Names what Orchard cannot see now, and what waits for room. A phase whose worker handed its result
+/// in misses nothing.
 pub fn with_sight(
     mut task: TaskSummary,
     unseen: &BTreeMap<(String, i64), OutOfSight>,
+    no_room: &BTreeMap<String, String>,
 ) -> TaskSummary {
     let working = task.phases.iter_mut();
     for phase in working.filter(|phase| phase.status == PhaseStatus::Working) {
@@ -252,6 +280,7 @@ pub fn with_sight(
             since: moment(one.since),
             why: one.why.clone(),
         });
+        phase.no_room = no_room.get(&phase.id).cloned();
     }
     task
 }
@@ -438,7 +467,79 @@ pub fn talk_line(message: store::TalkView) -> TalkLine {
             thread_id: with.thread_id,
             newest: with.newest,
         }),
+        about: told.about,
         initiative: told.initiative.map(|wished| wished.initiative_id),
+    }
+}
+
+/// What a message about this is said to be about, in the words of the page's `about.ts`. `None` if the
+/// task has no such thing. No Lead gets the words of a review of somebody else's copy.
+pub fn says_about(task: &Task, about: &About) -> Option<String> {
+    let id = about.id.as_ref();
+    let others = (task.review.as_ref()).is_some_and(|review| review.whose == Whose::OthersCopy);
+    if others && about.kind != AboutKind::Task {
+        return None;
+    }
+    match about.kind {
+        AboutKind::Task => id
+            .is_none()
+            .then(|| format!("Task: {}", task.summary.title)),
+        AboutKind::Question => {
+            let one = task.requests.iter().find(|one| Some(&one.id) == id)?;
+            Some(format!("Question: {}", one.ask))
+        }
+        AboutKind::Result => {
+            let is = |phase: &&Phase| phase.result.as_ref().map(|result| &result.id) == id;
+            let phase = task
+                .phase_details
+                .iter()
+                .filter(|_| id.is_some())
+                .find(is)?;
+            Some(format!("Result of {}: {}", phase.name, task.summary.title))
+        }
+        AboutKind::Artifact => {
+            let mut linked = task.artifacts.iter().map(|one| &one.artifact);
+            let one = linked.find(|one| Some(&one.id) == id)?;
+            Some(format!("{}: {}", one.kind, one.title))
+        }
+    }
+}
+
+pub fn kept_about(about: About) -> store::MessageAbout {
+    store::MessageAbout {
+        kind: match about.kind {
+            AboutKind::Task => store::AboutKind::Task,
+            AboutKind::Question => store::AboutKind::Question,
+            AboutKind::Result => store::AboutKind::Result,
+            AboutKind::Artifact => store::AboutKind::Artifact,
+        },
+        task: about.task_id,
+        thing: about.id,
+        says: about.says,
+    }
+}
+
+fn mark(mark: store::Mark) -> LeadMark {
+    let lead = |lead: store::MarkedLead| {
+        let asks = store::Asks {
+            model: lead.model,
+            effort: lead.effort,
+        };
+        Agent {
+            account_id: lead.account,
+            asks: asks::shown(&asks),
+        }
+    };
+    LeadMark {
+        n: mark.number,
+        at: mark.at,
+        what: match mark.what {
+            store::MarkKind::Refreshed => MarkKind::Refreshed,
+            store::MarkKind::Changed => MarkKind::Changed,
+        },
+        was: mark.was.map(lead),
+        now: mark.now.map(lead),
+        ended: mark.ended,
     }
 }
 
@@ -462,6 +563,18 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             begins: with.begins,
             newest: with.newest,
         }),
+        about: message.about.map(|about| About {
+            kind: match about.kind {
+                store::AboutKind::Task => AboutKind::Task,
+                store::AboutKind::Question => AboutKind::Question,
+                store::AboutKind::Result => AboutKind::Result,
+                store::AboutKind::Artifact => AboutKind::Artifact,
+            },
+            task_id: about.task,
+            id: about.thing,
+            says: about.says,
+        }),
+        marks: message.marks.into_iter().map(mark).collect(),
         initiative: message.initiative.map(|wished| WishedIn {
             initiative_id: wished.initiative,
             name: wished.name,
@@ -478,7 +591,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
     });
     let snapshot = brief::snapshot(view);
     Task {
-        summary: with_sight(summary(&design.line()), &around.unseen),
+        summary: with_sight(summary(&design.line()), &around.unseen, &around.no_room),
         outcome: view.outcome.clone(),
         design: Design {
             // A task has one design, so they share an ID.
@@ -844,15 +957,19 @@ fn phase(
             .checks
             .iter()
             .zip(commit.into_iter().cycle())
-            .map(|(check, commit)| Check {
+            .map(|(check, commit)| (check, commit, waits_for_room(check, commit, around)))
+            .map(|(check, commit, no_room)| Check {
                 name: check.name.clone(),
-                state: check_state(check.state),
+                state: match no_room {
+                    Some(_) => CheckState::Waiting,
+                    None => check_state(check.state),
+                },
                 commit: commit.clone(),
                 attempt: check.attempt,
                 started_at: (around.running.as_ref())
                     .filter(|now| check.counts && now.is(commit, &check.name, check.attempt))
                     .map(|now| now.since.clone()),
-                output: some(&check.output),
+                output: no_room.cloned().or_else(|| some(&check.output)),
             })
             .collect(),
         evidence: full
@@ -1493,6 +1610,35 @@ fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
     }
 }
 
+/// The store keeps the name of the icon as the page has it.
+fn identity(kept: &store::Identity) -> ProjectIdentity {
+    let icon = ProjectIcon::ALL.iter().copied();
+    let icon = icon.zip(ICONS).find(|(_, name)| *name == kept.icon);
+    ProjectIdentity {
+        icon: icon.map_or(ProjectIcon::Folder, |(icon, _)| icon),
+        emoji: kept.emoji.clone(),
+        color: kept.color.clone(),
+        key: kept.key.clone(),
+    }
+}
+
+pub fn stored_identity(shown: &ProjectIdentity) -> store::Identity {
+    store::Identity {
+        icon: ICONS[shown.icon as usize].into(),
+        emoji: shown.emoji.clone(),
+        color: shown.color.clone(),
+        key: shown.key.clone(),
+    }
+}
+
+#[test]
+fn the_page_and_the_store_mean_the_same_icon() {
+    let names: Vec<_> = (ProjectIcon::ALL.iter())
+        .map(|icon| serde_json::to_value(icon).unwrap())
+        .collect();
+    assert_eq!(names, ICONS);
+}
+
 pub fn project(
     project: &store::ProjectView,
     asked: &Asked,
@@ -1510,6 +1656,8 @@ pub fn project(
     Project {
         id: project.id.clone(),
         name: project.name.clone(),
+        identity: identity(&project.identity),
+        earlier_keys: project.earlier_keys.clone(),
         priority: ranked(project.ranked),
         repo: project.repo.clone(),
         git: project.git.clone(),
@@ -1611,6 +1759,8 @@ pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
     ArchivedProject {
         id: one.id,
         name: one.name,
+        identity: identity(&one.identity),
+        earlier_keys: one.earlier_keys,
         repo: one.repo,
         base: one.base,
         open_tasks: one.open_tasks,
@@ -1689,6 +1839,14 @@ pub fn spending(budget: Budget) -> Spending {
         Budget::NoLimit => Spending::NoLimit,
         Budget::Left => Spending::Left,
         Budget::Spent => Spending::Spent,
+    }
+}
+
+pub fn pace(is: pace::Is) -> PaceIs {
+    match is {
+        pace::Is::Under => PaceIs::Under,
+        pace::Is::On => PaceIs::On,
+        pace::Is::Over => PaceIs::Over,
     }
 }
 
@@ -2531,6 +2689,9 @@ fn phase_item(
                 section: Section::Working,
                 kind: InboxKind::Working,
                 detail: match within(&phase.tries) {
+                    _ if around.no_room.contains_key(&phase.id) => {
+                        around.no_room[&phase.id].clone()
+                    }
                     Some(one) => {
                         format!("Try {} of {}: {}", one.n, one.of, capital(&one.no.words()))
                     }

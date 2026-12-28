@@ -6,6 +6,7 @@ import { Button, buttonVariants } from "../components/button.tsx";
 import { Group, Setting } from "../components/setting.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Field, More, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHandsOver, useHost, useRead } from "../ui/use.ts";
@@ -15,6 +16,7 @@ import { calledOf, CheckRow } from "./CheckRow.tsx";
 import { Downloads } from "./Downloads.tsx";
 import { FeedbackArea } from "./Feedback.tsx";
 import { HowToTryPart } from "./HowToTry.tsx";
+import { IdentityPart } from "./Identity.tsx";
 import { LeadArea } from "./Lead.tsx";
 import { ProjectAgentPart } from "./ProjectAgent.tsx";
 import { UpstreamPart } from "./Upstream.tsx";
@@ -63,7 +65,7 @@ function Form({ project }: { project: Project }) {
   return (
     <div className="grow bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <div className="@container mx-auto grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-9">
-        <Title name={`Settings of ${project.name}`} className="sr-only">Settings of <Inert text={project.name} /></Title>
+        <Title name={`Settings of ${project.name}`} className="sr-only">Settings of <ProjectName of={project} /></Title>
         {outdated && <Newer saved={saved} keep={() => { set(broughtTo(now, saved)); focusOn(AFTER_SAVING); }} drop={() => { set(undefined); focusOn("main"); }} />}
         <Group id="workflow" name="Workflow">
           <Setting id="accepts" name="Who accepts results" says="You, or the Lead where you let it"
@@ -131,6 +133,7 @@ function Form({ project }: { project: Project }) {
         </Group>
         <Group id="project" name="Project">
           <Typed name="Name" label="Name" value={now.name} onChange={(name) => edit({ name })} />
+          <IdentityPart project={project} />
           <ArchiveSetting project={project} />
         </Group>
       </div>

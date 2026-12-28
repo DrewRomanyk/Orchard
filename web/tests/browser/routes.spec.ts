@@ -57,7 +57,8 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/projects/prj-orchard/accepts?workflow=flow-build", "Who accepts results", "Orchard"],
   ],
   "from when a project got settings": [
-    ["#/projects/prj-orchard/lead", "The Lead of Orchard", "Orchard"],
+    // It opens beside its project, and in its place where there is no room.
+    ["#/projects/prj-orchard/lead", /^(The Lead of )?Orchard$/, "Orchard"],
     ["#/projects/prj-orchard/settings", "Settings of Orchard", "Orchard"],
   ],
   "with a name for what needs you": [
@@ -92,7 +93,7 @@ for (const [which, addresses] of Object.entries(ADDRESSES)) {
         const opens = async () => {
           await expect(page.locator("h1").filter({ visible: true })).toHaveText(test.info().project.name === "phone" ? panel ?? heading : heading);
           if (panel) await expect(page.getByRole("heading", { name: panel })).toBeVisible();
-          await expect((await sidebar(page)).locator("[aria-current]")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
+          await expect((await sidebar(page)).locator("[aria-current]:not([href*='panel='])")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
         };
         await page.goto(orchard.url + address);
         if (address.includes("show=changes")) await expect(beside(page, "Changes")).toContainText("crates/store/src/saves.rs");

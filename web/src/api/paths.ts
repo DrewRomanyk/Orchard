@@ -38,6 +38,7 @@ export const read = {
   /** The folders in one, to choose a repository from. Without one, those where the owner has others. */
   folders: (at: string) => `/api/folders${at && `?at=${encodeURIComponent(at)}`}` as Read<T.Folders>,
   accounts: "/api/accounts" as Read<T.Account[]>,
+  favorites: "/api/favorites" as Read<T.Favorite[]>,
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
   models: (id: T.Id) => `${account(id)}/models` as Read<T.Models>,
   left: (id: T.Id) => `${account(id)}/left` as Read<T.WhatIsLeft>,
@@ -54,6 +55,8 @@ export const read = {
   tasks: (id: T.Id) => `${project(id)}/tasks` as Read<T.TaskSummary[]>,
   allTasks: "/api/tasks" as Read<T.TaskSummary[]>,
   task: (id: T.Id) => task(id) as Read<T.Task>,
+  /** The task with a short name such as `RGW-14`, also with a key that its project had before. */
+  taskNamed: (name: string) => `/api/task-names/${segment(name)}` as Read<T.FoundTask>,
   /** What would be sent of a finished task. The Host asks GitHub for it. */
   reviewText: (id: T.Id) => `${task(id)}/review-text` as Read<T.ReviewText>,
   /** With `accepting`, what would be sent once this result is accepted. */

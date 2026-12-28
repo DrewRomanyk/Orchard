@@ -58,6 +58,23 @@ export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
   return loaded;
 }
 
+/** The same for as many as there are at the moment. One that is slow does not hold up the others. */
+export function useReads<T>(paths: Read<T>[]): Loaded<T>[] {
+  const host = useHost();
+  const all = paths.join(" ");
+  const kept = useRef<Loaded<T>[]>([]);
+  const snapshot = () => {
+    const now = paths.map((path) => host.peek(path));
+    if (now.length !== kept.current.length || now.some((one, i) => one !== kept.current[i])) kept.current = now;
+    return kept.current;
+  };
+  useEffect(() => {
+    const ends = all.split(" ").filter(Boolean).map((path) => host.watch(path));
+    return () => ends.forEach((end) => end());
+  }, [host, all]);
+  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+}
+
 export interface File {
   /** For a picture or a video. It is gone with what shows it. */
   url?: string;
@@ -88,16 +105,22 @@ export function useFile(id: number): File {
   return { ...(got?.id === id ? got : { failed: false }), again: () => { take(undefined); again(tries + 1); } };
 }
 
-/** Whether each of these was answered or refused, for what has to appear in one piece. */
-export function useAnswered(paths: Read<unknown>[]): boolean {
+/** Whether each of these was answered or refused, for what has to appear in one piece. What one `said` can lead to others. */
+export function useAnswered(of: (said: <T>(path: Read<T>) => T | undefined) => Read<unknown>[]): boolean {
   const host = useHost();
-  const all = paths.join(" ");
-  const snapshot = () => paths.every((path) => { const { value, refusal } = host.peek(path); return value !== undefined || refusal !== undefined; });
+  const all = () => of((path) => host.peek(path).value);
+  const snapshot = () => {
+    const open = all().filter((path) => { const { value, refusal } = host.peek(path); return value === undefined && refusal === undefined; });
+    return open.join(" ");
+  };
+  const open = useSyncExternalStore(host.subscribe, snapshot, snapshot);
+  const paths = [...new Set(all())].join(" ");
   useEffect(() => {
-    const ends = all.split(" ").filter(Boolean).map((path) => host.watch(path));
-    return () => ends.forEach((end) => end());
-  }, [host, all]);
-  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+    const ends = paths.split(" ").filter(Boolean).map((path) => host.watch(path));
+    // What nobody watches is read again, so whoever comes next begins before these end.
+    return () => queueMicrotask(() => ends.forEach((end) => end()));
+  }, [host, paths]);
+  return open === "";
 }
 
 /** Whether GitHub is being asked for this now, or was asked last without an answer. */

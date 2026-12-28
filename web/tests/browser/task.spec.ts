@@ -16,7 +16,7 @@ for (const [address, at, by] of [
     await orchard.open(`tasks/${address}`);
     await expect(standing(page)).toHaveText(at);
     // Only a phase that somebody worked on has a conversation.
-    await expect(page.getByRole("link", { name: /Conversation$/ })).toHaveText(by ? [`${by}, Default modelConversation`] : []);
+    await expect(page.getByRole("link", { name: /Conversation$/ })).toHaveText(by ? [`${by} chose the modelConversation`] : []);
   });
 }
 
@@ -586,6 +586,27 @@ test("a flag that is gone or cannot be read is not done, and what it asks leaves
   await expect(page.locator("section:has(> #asked)")).toBeHidden();
 });
 
+test("while Orchard still checks a result, the task asks for no decision until one is due", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [build] = mock.phase("t-late-build");
+  const says = "Its checks have not all ended. If one fails, Orchard sends the work back by itself. That would be try 1 of 3.";
+  build.checks.forEach((one) => (one.state = "running"));
+  build.tries = { all: [], next: { is: "later", says } };
+  await orchard.open("tasks/t-late");
+  const asked = page.getByRole("region", { name: "What is asked of you" });
+  await expect(asked).toContainText("Nothing needs you now.");
+  await expect(asked).toContainText(says);
+  await expect(asked).not.toContainText("waits for your decision");
+  await expect(dock(page).getByRole("button", { name: "Ask for changes" }), "the owner may still step in").toBeVisible();
+  await audit(page);
+
+  build.checks.forEach((one) => (one.state = "pass"));
+  delete build.tries;
+  mock.changed(["t-late"]);
+  await expect(asked).toContainText("The result of Build waits for your decision");
+  await expect(asked).not.toContainText("Nothing needs you now.");
+});
+
 test("what a step tried before stays there to read after its task is dropped", async ({ page, orchard }) => {
   const [build, task] = orchard.mock.phase("t-late-build");
   build.tries = { all: [{ n: 1, of: 3, generation: 1, at: "2026-12-21T09:00:00Z", because: "Recovery journey failed", failed: [{ name: "Recovery journey", output: "It hung." }], from: "77d0e1b4c9aa" }] } as never;
@@ -627,7 +648,7 @@ test("the button says who starts, with room for the way, on a small phone with l
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await takes(start, /Claude Code/);
-  await expect(start).toContainText("Claude Code, through T3 Code, Default model, on your Claude plan · Change");
+  await expect(start).toContainText(/Claude Code, through T3 Code chooses the model.*On your Claude plan/);
   const go = dock(page).getByRole("button", { name: "Start with Claude Code, through T3 Code" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
   const [inside, around] = [(await go.boundingBox())!, (await dock(page).boundingBox())!];
@@ -1203,7 +1224,7 @@ test("the conversation of a phase stands beside the task, with the field for its
   await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText("Nothing needs you now.");
   await expect(page.getByRole("log")).toHaveCount(0);
   const strip = page.getByRole("link", { name: /Conversation$/ });
-  await expect(strip).toHaveText("Claude Code, Default modelConversation");
+  await expect(strip).toHaveText("Claude Code chose the modelConversation");
   await strip.click();
   const talk = beside(page, "Conversation");
   const log = talk.getByRole("log", { name: "What the worker did" });
