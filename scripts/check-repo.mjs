@@ -171,7 +171,7 @@ function checkChoice() {
     [["journeys/ticket/kind.json"], some("host", "store"), ["contracts", "killed"]],
     [["web/tests/browser/artifacts.spec.ts"], [], ["web"], ["artifacts", "panel"]],
     [["scripts/callers.mjs"], [], ["callers"], []],
-    [["scripts/join.test.mjs"], [], ["join"], []],
+    [["scripts/merge.test.mjs"], [], ["join"], []],
     [["scripts/tidy.test.mjs"], [], ["tidy"], []],
     [["runners/t3-code/t3.mjs"], [], ["contracts", "runners"], []],
     [["runners/omnigent/inside.sh"], [], ["contracts", "runners"], []],
@@ -260,7 +260,30 @@ function checkChanged() {
   }
 }
 
+/** What is wrong with the number of the data, next to how it was at some commits. */
+function wrongNumber(now, ...others) {
+  const numberOf = text => /^pub const VERSION: i64 = (\d+);/m.exec(text)?.[1], bare = text => text.replaceAll(/^\s*--.*$/gm, "").replaceAll(/\s+/g, " ").trim();
+  if (!/^pub const VERSION: i64 = \d+; \/\/ \S.*$/m.test(now.lib)) return "Behind the number of the data stands which change took it, so that Git finds two that took the same: pub const VERSION: i64 = 65; // Name of the change";
+  const same = others.find(one => numberOf(one.lib) === numberOf(now.lib) && bare(one.sql) !== bare(now.sql));
+  return same && `schema.sql or host.sql differ from ${same.at}, which has the number ${numberOf(now.lib)} too. Take the next free one, with the name of the change behind it.`;
+}
+function checkNumber() {
+  const lib = (number, name = " // A change") => `x\npub const VERSION: i64 = ${number};${name}\n`, before = { at: "next", lib: lib(4, ""), sql: "-- Why\nCREATE TABLE a (b);\n" };
+  for (const [now, is] of [
+    [{ lib: lib(4), sql: before.sql }, undefined], [{ lib: lib(4), sql: "-- Another reason\n\nCREATE TABLE a (b);" }, undefined], [{ lib: lib(5), sql: "CREATE TABLE a (b, c);" }, undefined],
+    [{ lib: lib(5, ""), sql: before.sql }, /^Behind the number/], [{ lib: lib(4), sql: "CREATE TABLE a (b, c);" }, /^schema\.sql or host\.sql differ from next, which has the number 4 too/],
+  ]) is ? assert.match(wrongNumber(now, before) ?? "", is) : assert.equal(wrongNumber(now, before), is);
+  const files = ["lib.rs", "schema.sql", "host.sql"].map(name => `crates/store/src/${name}`), of = read => ({ lib: read(files[0]), sql: read(files[1]) + read(files[2]) });
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
+  let others = [];
+  try {
+    others = [["the commit where this left next", git("merge-base", "origin/next", "HEAD").trim()], ["next", "origin/next"]].map(([at, commit]) => ({ at, ...of(file => git("show", `${commit}:${file}`)) }));
+  } catch { /* A copy inside of Orchard knows no next. */ }
+  assert.equal(wrongNumber(of(read), ...others), undefined);
+}
+
 checkSkills();
+checkNumber();
 checkChoice();
 checkChanged();
 checkMarks();

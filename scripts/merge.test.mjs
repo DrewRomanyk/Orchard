@@ -1,0 +1,374 @@
+// node --test scripts/merge.test.mjs
+// What merge.mjs does with a repository of its own, and stand-ins for GitHub, the lock and the checks.
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+let root, repo, home;
+const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
+const write = (path, text) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+};
+const program = (name, text) => {
+  write(join(root, "bin", name), text);
+  chmodSync(join(root, "bin", name), 0o755);
+};
+const hub = () => JSON.parse(readFileSync(join(root, "hub.json"), "utf8"));
+const change = (how) => {
+  const now = hub();
+  how(now);
+  write(join(root, "hub.json"), JSON.stringify(now));
+};
+
+/** GitHub, as far as merge.mjs asks it. */
+function gitHub(path) {
+  const fs = process.getBuiltinModule("node:fs"), now = JSON.parse(fs.readFileSync(path, "utf8")), args = process.argv.slice(2), [group, what] = args;
+  const value = flag => args[args.indexOf(flag) + 1], answer = said => console.log(typeof said === "string" ? said : JSON.stringify(said));
+  const fields = Object.fromEntries(args.flatMap((one, at) => args[at - 1] === "-f" ? [[one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]] : []));
+  const [, sha] = /(\w{40})/.exec(what) ?? [];
+  if (what.includes("/issues?")) now.issues.forEach(answer);
+  else if (what.endsWith("/issues")) {
+    now.issues.push({ number: 100, title: fields.title, body: fields.body, state: "open", html_url: "https://example.test/issues/100" });
+    answer(now.issues.at(-1));
+  } else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => one.sha === sha) });
+  else if (group === "api" && what.includes("/statuses/")) now.statuses.unshift({ sha, created_at: new Date().toISOString(), ...fields });
+  else if (group === "api") answer(now.statuses.filter(one => one.sha === sha));
+  else if (what === "list") answer(now.pulls.filter(one => one.state === "OPEN"));
+  else if (what === "view") answer(now.pulls.find(one => one.number === Number(args[2])));
+  else if (what === "comment") now.said.push(value("--body"));
+  else if (what === "merge") {
+    const one = now.pulls.find(one => one.number === Number(args[2]));
+    if (value("--match-head-commit") !== one.headRefOid || !args.includes("--merge")) process.exit(1);
+    if (!now.isBusy) one.state = "MERGED";
+  } else process.exit(1);
+  fs.writeFileSync(path, JSON.stringify(now));
+}
+
+const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
+const says = (sha, state, description, { context = "Linux", minutes = 0 } = {}) => change(now => now.statuses.unshift({ sha, context, state, description, created_at: ago(minutes) }));
+const GREEN = "Passed the quick check: 12 tests, 1 skipped, in 9 min. Without the Mac's part";
+const review = (commit, { by = "Opus", kind = "Review", found = "nothing open", strict = "Strict: no", more = {} } = {}) => change((now) => {
+  const { comments } = now.pulls.find(one => one.number === 1);
+  comments.push({ authorAssociation: "OWNER", createdAt: ago(100 - comments.length), body: [`${kind} at ${commit} by ${by}: ${found}`, strict, "", "What I read."].join("\n"), ...more });
+});
+const edit = how => change(now => how(now.pulls.find(one => one.number === 1)));
+function commit(files, { onto, branch }) {
+  git("checkout", "--quiet", "--detach", onto);
+  for (const [file, text] of Object.entries(files)) write(join(repo, file), text);
+  git("add", ".");
+  git("commit", "--quiet", "--allow-empty", "-m", `Change ${Object.keys(files)}`);
+  git("push", "--quiet", "--force", "origin", `HEAD:refs/heads/${branch}`);
+  const sha = git("rev-parse", "HEAD");
+  git("fetch", "--quiet", "origin", "+refs/heads/next:refs/remotes/origin/next");
+  git("checkout", "--quiet", "--detach", "origin/next");
+  return sha;
+}
+/** #1 at a new commit, with a green check and a review unless something else is said. */
+function pull(files = { "a.txt": "a\n" }, { onto = "origin/next", check = GREEN, isRead = true, ...more } = {}) {
+  const headRefOid = commit(files, { onto, branch: "part" });
+  change((now) => {
+    const old = now.pulls.find(one => one.number === 1);
+    now.pulls = [{ number: 1, title: "Part", state: "OPEN", isDraft: false, baseRefName: "next", headRefName: "part", body: "Why\n", comments: old?.comments ?? [], reviews: [], ...more, headRefOid }];
+  });
+  if (check) says(headRefOid, "success", check);
+  if (isRead) review(headRefOid);
+  return headRefOid;
+}
+const next = (files, onto = "origin/next") => commit(files, { onto, branch: "next" });
+
+const SCRIPTS = ["merge.mjs", "strict.mjs", "quick.mjs", "what-ran.mjs", "first-wrong.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs"];
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "merge-")));
+  [repo, home] = [join(root, "repo"), join(root, "home")];
+  write(join(home, ".gitconfig"), "[user]\nname = Somebody\nemail = somebody@example.test\n");
+  execFileSync("git", ["init", "--quiet", "--bare", join(root, "origin")]);
+  execFileSync("git", ["init", "--quiet", "-b", "next", repo]);
+  git("config", "user.name", "Somebody");
+  git("config", "user.email", "somebody@example.test");
+  git("remote", "add", "origin", join(root, "origin"));
+  write(join(repo, "shared.txt"), "first\n");
+  for (const name of SCRIPTS) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), (mkdirSync(join(repo, "scripts"), { recursive: true }), join(repo, "scripts", name)));
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Begin");
+  git("push", "--quiet", "origin", "next");
+  git("fetch", "--quiet", "origin");
+  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], checks: [], issues: [], said: [] }));
+  program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(join(root, "hub.json"))});\n`);
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const env = () => ({ ...process.env, HOME: home, PATH: [join(root, "bin"), process.env.PATH].join(delimiter) });
+const AS_A_MAC = ["--import", 'data:text/javascript,Object.defineProperty(process, "platform", { value: "darwin" })'];
+function run(...args) {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [...AS_A_MAC, "scripts/merge.mjs", ...args], { cwd: repo, env: env(), encoding: "utf8" });
+  return { code: status, out: stdout, error: stderr };
+}
+function works(...args) {
+  const { code, out, error } = run(...args);
+  assert.equal(code, 0, out + error);
+  return out;
+}
+const isMerged = () => hub().pulls[0].state === "MERGED";
+/** It says why in one sentence or two, and nothing was merged. */
+function refuses(why, ...args) {
+  const { code, out, error } = run(...args.length > 0 ? args : ["merge", "1"]);
+  assert.equal(code, 1, out);
+  assert.match(error, why);
+  assert.equal(error.trim().split("\n").length, 1, error);
+  assert(!isMerged());
+}
+
+test("a pull request with a green check and a review merges by itself, also if next moved", () => {
+  const head = pull();
+  next({ "b.txt": "b\n" });
+  const out = works("merge", "1");
+  assert.match(out, /^Passed the quick check: .*\nReview by Opus at \w{7}\. next got 1 commits meanwhile, /m);
+  assert.match(out, new RegExp(`^#1 is merged at ${head.slice(0, 7)}\\.`, "m"));
+  assert(isMerged());
+  change(now => now.pulls[0].state = "CLOSED");
+  assert.match(run("merge", "1").error, /^#1 is closed\.$/m);
+});
+
+test("nothing merges that is a draft, goes elsewhere, moved on or conflicts", () => {
+  pull();
+  for (const [how, why] of [[{ isDraft: true }, /^#1 is a draft\.$/m], [{ baseRefName: "main" }, /goes into main, and this only merges into next/], [{ headRefOid: git("rev-parse", "origin/next") }, /^part has moved on from /]]) {
+    const before = hub().pulls[0];
+    edit(one => Object.assign(one, how));
+    refuses(why);
+    edit(one => Object.assign(one, before));
+  }
+  pull({ "shared.txt": "mine\n" });
+  next({ "shared.txt": "theirs\n" });
+  refuses(/^#1 conflicts with next in shared\.txt\./);
+  for (const args of [[], ["x"], ["1", "--force"], ["1", "--repairs"], ["1", "--repairs", " "]]) refuses(/^Name the number/, "merge", ...args);
+});
+
+test("the quick check has to be green on exactly the last commit", () => {
+  const old = pull(), head = pull({ "a.txt": "more\n" }, { onto: old, check: "" });
+  refuses(/^Nobody has checked #1 at \w{7}\. This asks for it: gh pr edit 1 --add-label check$/m);
+  for (const [state, description, why] of [["pending", "The check runs, or waits in the lane.", /^Nobody has checked/], ["error", "No result: it was stopped", /^Nobody has checked/], ["failure", "Failed: Web", /is not green: Failed: Web$/m],
+    ["success", "Not checked, because it is a draft", /is not green: Not checked/], ["success", "Passed only what the changes need: 5 tests", /is not green/]]) {
+    says(head, state, description);
+    refuses(why);
+  }
+  says(head, "success", GREEN);
+  // A newer one that waits takes no result away, and one that failed does.
+  says(head, "pending", "The check runs, or waits in the lane.");
+  says(head, "failure", "Failed: Web");
+  refuses(/is not green: Failed: Web/);
+  says(head, "success", GREEN);
+  works("merge", "1");
+});
+
+test("a review has to be there, by somebody who may write, with nothing open and an answer about what is strict", () => {
+  const head = pull(undefined, { isRead: false });
+  refuses(/^#1 has no review\./);
+  review(head, { more: { authorAssociation: "NONE" } });
+  refuses(/^#1 has no review\./);
+  review(head, { found: "two things open" });
+  refuses(/^The last review of #1 by Opus does not say "nothing open": two things open$/m);
+  review(head, { by: "Codex" });
+  refuses(/by Opus does not say "nothing open"/, "merge", "1");
+  review(head, { strict: "Nothing else" });
+  refuses(/^The review of #1 by Opus has no line "Strict: no"/);
+  review(head, { found: "Nothing open." });
+  works("merge", "1");
+});
+
+test("a review counts after next was merged in without a conflict, and after nothing else", () => {
+  const read = pull(undefined, { isRead: false }), moved = next({ "b.txt": "b\n" });
+  review(read);
+  const merged = (onto, message, more = () => {}) => {
+    git("checkout", "--quiet", "--detach", onto);
+    git("merge", "--quiet", "--no-ff", "--no-commit", message);
+    more();
+    git("add", ".");
+    git("commit", "--quiet", "-m", "Merge next");
+    git("push", "--quiet", "--force", "origin", "HEAD:refs/heads/part");
+    const headRefOid = git("rev-parse", "HEAD");
+    git("checkout", "--quiet", "--detach", "origin/next");
+    edit(one => one.headRefOid = headRefOid);
+    says(headRefOid, "success", GREEN);
+    return headRefOid;
+  };
+  merged(read, moved, () => write(join(repo, "a.txt"), "something else\n"));
+  refuses(/^The last review of #1 read \w{7}, and more than next came after that\. Somebody has to read \w{7}\.$/m);
+  // Another branch is no next.
+  const other = commit({ "c.txt": "c\n" }, { onto: "origin/next", branch: "other" });
+  merged(read, other);
+  refuses(/more than next came after that/);
+  const clean = merged(read, moved);
+  const twice = commit({}, { onto: clean, branch: "part" });
+  edit(one => one.headRefOid = twice);
+  says(twice, "success", GREEN);
+  refuses(/more than next came after that/);
+  merged(read, moved);
+  works("merge", "1");
+});
+
+const DATA = { "crates/store/src/schema.sql": "CREATE TABLE a (b);\n" }, STRICT = "Passed the quick check, all of data, repeated 1 of 2: 12 tests, 1 skipped, in 39 min. Without the Mac's part";
+test("a strict change needs a check with every guard of its area, and a strict review", () => {
+  const head = pull(DATA);
+  refuses(/^#1 is strict, and its check did not run all that guards data\. Put the line "Strict: data" into its text, /);
+  says(head, "success", STRICT.replace("data", "rights"));
+  refuses(/did not run all that guards data/);
+  says(head, "success", STRICT);
+  refuses(/^#1 has no strict review, which a change of data needs\./);
+  review(head, { kind: "Strict review", strict: "Strict: no" });
+  assert.match(works("merge", "1"), /Review by Opus at \w{7}, strict for data\./);
+});
+
+test("a word in the text or in any review makes a change strict, and none makes it less", () => {
+  const head = pull(undefined, { body: "Why\r\n\r\nStrict: rights\r\n" });
+  refuses(/did not run all that guards rights\./);
+  edit(one => one.body = "Strict: no");
+  review(head, { by: "Codex", strict: "Strict: data" });
+  refuses(/did not run all that guards data\./);
+  // Whoever reads it again takes nothing of that back.
+  review(head, { by: "Codex", strict: "Strict: no" });
+  refuses(/did not run all that guards data\./);
+  says(head, "success", STRICT);
+  refuses(/has no strict review/);
+  review(head, { kind: "Strict review" });
+  works("merge", "1");
+});
+
+test("a change of what starts an agent also needs the Mac's part on the same commit", () => {
+  const head = pull({ "crates/host/src/orchard/runs.rs": "fn a() {}\n" }, { check: STRICT.replace("data", "start") });
+  review(head, { kind: "Strict review", strict: "Strict: start" });
+  refuses(/^#1 can alter how an agent starts, and no Mac ran its part at \w{7}\. On a Mac: node scripts\/merge\.mjs mac 1$/m);
+  says(git("rev-parse", "origin/next"), "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
+  refuses(/no Mac ran its part/);
+  says(head, "failure", "Failed: Rust: the Mac's part", { context: "Mac" });
+  refuses(/the Mac's part did not pass at \w{7}: Failed: Rust/);
+  says(head, "success", "Passed the Mac's part: 5 tests, 1 skipped, in 22 min", { context: "Mac" });
+  says(head, "pending", "The Mac's part runs", { context: "Mac" });
+  works("merge", "1");
+});
+
+test("after an hour of a red next only a repair merges, and one that contains the fault", () => {
+  const begin = git("rev-parse", "origin/next");
+  says(begin, "success", "Passed the whole: 5 tests", { minutes: 300 });
+  const bad = next({ "bad.txt": "bad\n" });
+  says(bad, "failure", "Red, and real: Web", { minutes: 90 });
+  // Asked for once more, and red again. It counts from the first time, and from the first commit.
+  says(bad, "failure", "Red, and real: Web", { minutes: 5 });
+  says(next({ "more.txt": "more\n" }), "failure", "Red, and real: Web", { minutes: 1 });
+  pull(undefined, { onto: begin });
+  refuses(new RegExp(`^next is red for (89|90) minutes, since ${bad.slice(0, 7)}: Red, and real: Web\\. After 60 only a repair merges\\.`));
+  refuses(/^#1 does not contain \w{7}, where next became red/, "merge", "1", "--repairs", "It takes it back");
+  pull(undefined, { onto: bad });
+  assert.match(works("merge", "1", "--repairs", "It takes it back"), /next is red for/);
+  assert.match(hub().said[0], /^next is red for .*says whoever merges: It takes it back$/);
+});
+
+test("a next that is red for less than an hour, only by chance or no longer stops nobody", () => {
+  const at = next({ "bad.txt": "bad\n" });
+  for (const [first, second] of [[["failure", "Red, and real: Web", 50]], [["failure", "Red by chance only: 1 test passed in all tries", 500]], [["failure", "Red, and real: Web", 500], ["success", "Passed the whole: 5 tests", 5]]]) {
+    change(now => now.statuses = []);
+    for (const [state, says_, minutes] of [first, second].filter(Boolean)) says(at, state, says_, { minutes });
+    pull();
+    assert.equal(/next is red/.test(works("merge", "1")), !second && first[1].startsWith("Red, and"));
+  }
+  // Less than the whole ends no fault.
+  change(now => now.statuses = []);
+  says(at, "failure", "Red, and real: Web", { minutes: 90 });
+  says(at, "success", GREEN, { minutes: 5 });
+  pull();
+  refuses(/^next is red for/);
+});
+
+test("it judges only by the scripts of next, and says so if GitHub did not merge", () => {
+  pull();
+  write(join(repo, "scripts/strict.mjs"), readFileSync(join(repo, "scripts/strict.mjs"), "utf8").replace('"data", "rights", "start"', '"data", "rights", "start" '));
+  refuses(/^The scripts of this copy are not those of next\./);
+  git("checkout", "--quiet", ".");
+  change(now => now.isBusy = true);
+  refuses(/^GitHub took the order, but #1 is not merged yet/);
+});
+
+test("status says how next stands and what is in the way of each pull request", () => {
+  const good = git("rev-parse", "origin/next");
+  pull({ ...DATA, "shared.txt": "mine\n" });
+  assert.match(works("status"), /^Nobody knows whether next is red.*\nnext is not red\.\nNone of the last 50 commits of next has passed everything/);
+  says(good, "success", "Passed the whole: 5 tests", { minutes: 300 });
+  assert.match(works("status"), /^None of the last 50/m, "without the Mac's part");
+  says(good, "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
+  says(next({ "shared.txt": "theirs\n" }), "failure", "Red, and real: Web", { minutes: 7 });
+  const out = works("status");
+  assert.match(out, new RegExp(`^next is red for [67] minutes, .*\\nThe newest commit of next that passed everything, also the Mac's part: ${good}\\n`));
+  assert.match(out, /^#1 Part\n {2}\w{7}: Passed the quick check: .*\n {2}strict: data\n {2}conflicts with next in shared\.txt$/m);
+});
+
+const MACS = (is = "pass") => `\n== Rust: the Mac's part: x\ntest result: ok. 5 passed; 0 failed; 1 ignored; 0 measured\n\n${is}   60.0 s  Rust: the Mac's part\n\nWhat ran: the Mac's part, 1320.0 s:\n${is.padEnd(7)}${is === "not run" ? "          " : "    60.0 s"}  Rust: the Mac's part\n`;
+/** Stand-ins for the lock and for check.mjs, which only a Mac has like that. */
+function macSays(text, more = "") {
+  program("lockf", '#!/bin/sh\nshift 2\nexec "$@"\n');
+  write(join(root, "said"), text);
+  program("mise", `#!/bin/sh\necho "$CARGO_TARGET_DIR $*" >> "${root}/asked"\ncase "$*" in *check.mjs*) cat "${root}/said"; ${more} ;; esac\n`);
+}
+const ofMac = sha => hub().statuses.filter(one => one.sha === sha && one.context === "Mac").map(one => `${one.state} ${one.description}`);
+
+test("the Mac's part runs on exactly the last commit, and only a whole pass is one", () => {
+  const head = pull();
+  macSays(MACS());
+  assert.match(works("mac", "1"), /^Passed the Mac's part: 5 tests, 1 skipped, in 22 min$/m);
+  assert.deepEqual(ofMac(head), ["success Passed the Mac's part: 5 tests, 1 skipped, in 22 min", "pending The Mac's part runs, or waits for its turn"]);
+  const folder = join(home, ".cache/orchard/mac");
+  assert.match(readFileSync(join(root, "asked"), "utf8"), new RegExp(`^${folder}/target exec -- node scripts/check\\.mjs --mac --verbose$`, "m"));
+  assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: folder, encoding: "utf8" }).trim(), head);
+  for (const [text, more, says_] of [[MACS("FAIL"), "exit 1", "failure Failed: Rust: the Mac's part"], [MACS("not run"), "", "failure Failed: Rust: the Mac's part"], ["", "", "failure Failed: it ended with 0, and no step says why"],
+    [MACS().replace("What ran: the Mac's part", "What ran: the quick check"), "", "failure Failed: it ended with 0, and no step says why"], [MACS(), "echo x > new.txt", "error No result: somebody changed files in ~/.cache/orchard/mac"]]) {
+    macSays(text, more);
+    assert.equal(run("mac", "1").code, 1);
+    assert.equal(ofMac(head)[0], says_);
+    rmSync(join(folder, "new.txt"), { force: true });
+  }
+  // The copy stays, and takes what next has now.
+  const now = next({ "b.txt": "b\n" });
+  macSays(MACS());
+  works("mac", "next");
+  assert.match(ofMac(now)[0], /^success /);
+  assert.match(run("mac", "x").error, /^Name the number/);
+});
+
+test("a Mac's part that somebody stops has no result", async () => {
+  const head = pull();
+  macSays(MACS(), `echo begun > "${root}/begun"; sleep 30`);
+  const child = spawn(process.execPath, [...AS_A_MAC, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env(), stdio: "ignore" }), ends = new Promise(done => child.on("close", done));
+  while (!existsSync(join(root, "begun"))) await new Promise(done => setTimeout(done, 20));
+  child.kill("SIGTERM");
+  assert.equal(await ends, 1);
+  assert.equal(ofMac(head)[0], "error No result: somebody stopped it");
+});
+
+test("only a Mac runs that part", { skip: process.platform === "darwin" && "This is one" }, () => {
+  const { status, stderr } = spawnSync(process.execPath, ["scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env(), encoding: "utf8" });
+  assert.deepEqual([status, stderr], [1, "Only a Mac can run the Mac's part.\n"]);
+});
+
+test("what GitHub's check of next left there gets its issue", () => {
+  const at = next({ "b.txt": "b\n" }), one = { commit: at, file: "journeys/go-back.rs", name: "goes back", step: "Rust: the tests", is: "held", why: "it is a safety test", tries: { of: 9, passed: 9 }, load: { then: 31, again: 9 }, first: "it broke", said: "it broke\nand more" };
+  assert.match(works("chance", "next"), /^No test failed by chance at \w{7}\.$/m);
+  change(now => now.checks.push({ sha: at, output: { text: `What it reads:\n\n<!-- again ${JSON.stringify([one])} -->` } }));
+  assert.match(works("chance", at), /^journeys\/go-back\.rs › goes back: https:\/\/example\.test\/issues\/100$/m);
+  assert.match(hub().issues[0].title, /^Fails by chance: journeys\/go-back\.rs/);
+  assert.match(run("chance", "abc").error, /^Name the whole ID/);
+  assert.match(run().error, /^Usage: /);
+});
+
+test("it asks GitHub over HTTPS, also in a copy that was made over SSH", () => {
+  for (const url of ["git@github.com:somebody/some.git", "ssh://git@github.com/somebody/some.git"]) {
+    git("config", "remote.origin.url", url);
+    // Nobody listens there, so nothing leaves this computer.
+    git("config", "http.proxy", "http://127.0.0.1:9");
+    git("config", "core.sshCommand", `touch "${root}/ssh"; false`);
+    assert.match(run("chance", "next").error, /https:\/\/github\.com\/somebody\/some\.git/);
+    assert(!existsSync(join(root, "ssh")));
+  }
+});

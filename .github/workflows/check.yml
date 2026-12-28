@@ -7,7 +7,7 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, labeled]
   push:
     branches: [next]
-# The issues only say which tests have failed by chance before. join.mjs writes them, with the sign-in of whoever merges.
+# The issues only say which tests have failed by chance before. merge.mjs writes them, with the sign-in of whoever merges.
 permissions:
   contents: read
   statuses: write
@@ -23,7 +23,9 @@ jobs:
     # Nobody may take the end of a job that checked nothing for a check that passed. So none is ever skipped, which GitHub
     # counts as good, and each writes the status that counts.
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'check' || github.event.action == 'ready_for_review' && contains(github.event.pull_request.labels.*.name, 'check')) && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Check' }}
-    runs-on: orchard-athena
+    # The whole of next needs the computer that is fast at it, and takes it from no pull request that waits. Which one has that label
+    # can change at any time, see runner.sh.
+    runs-on: ${{ github.event_name == 'push' && 'orchard-whole' || 'orchard-quick' }}
     # With the time it waits in the lane, where several checks of up to an hour can be before it.
     timeout-minutes: 360
     defaults:

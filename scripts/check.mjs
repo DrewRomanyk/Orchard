@@ -4,12 +4,13 @@
 //   node scripts/check.mjs --changed [base]   only what the changes since `base` need
 //   node scripts/check.mjs --quick [base]     only what is likeliest to break by them, and what guards what they touch, in ten minutes, see budget.mjs
 //   node scripts/check.mjs --mac              what can differ on a Mac, on a Mac. Linux has the rest, see on-a-mac.mjs
+//   --strict <areas>                          with --quick, also all that guards these, see strict.mjs. By itself it takes those that the files need
 //   --browser                                 also the browser tests that belong to it
 //   --list                                    only says what would run and what not
 //   --verbose                                 also the output of what passed, and all of what failed
 //
 // New and changed tests run several times, see repeat.mjs. In a whole check a test that failed runs again beside itself
-// once all else has ended, and the end says what is real, see chance.mjs. For join.mjs, with all of it or the Mac's part:
+// once all else has ended, and the end says what is real, see chance.mjs. With all of it or the Mac's part:
 //   --write <file>    puts down what passed and what failed, and on which commit it ran
 //   --after <file>    such a result of an earlier commit. What passed there and nothing since can reach runs no more.
 //   --joint           several pull requests are joined here, and a test may have failed once by chance
@@ -28,10 +29,11 @@ import { buildOf, hasTest, markedPrograms, needsAMac, taggedRuns, unmarked } fro
 import { split } from "./lane.mjs";
 import { nearest, touched } from "./nearest.mjs";
 import { EVERY_TIME, GUARDS_OF_PAGE, guardsOf, SLOW, testsOfHost } from "./quick.mjs";
-import { byHow, changedPageTests, changedRustTests, eachChanged, MOST_REPEATED, repeatsOfJoining, testsOfPages, worth } from "./repeat.mjs";
+import { byHow, changedPageTests, changedRustTests, eachChanged, repeatsOfJoining, testsOfPages, worth } from "./repeat.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
-import { failedTests, ofFailed, saidBy, TOO_LARGE } from "./what-ran.mjs";
+import { AREAS, changesOf, guardsOfAreas, hostTestsOfAreas, saidStrict, whyStrict } from "./strict.mjs";
+import { failedTests, ofFailed, saidBy } from "./what-ran.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const ON_A_MAC = "mise exec -- node scripts/check.mjs --mac";
@@ -39,14 +41,14 @@ const ask = (command, ...args) => execFileSync(command, args, { cwd, encoding: "
 
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
-  options: { changed: { type: "boolean" }, quick: { type: "boolean" }, mac: { type: "boolean" }, browser: { type: "boolean" }, list: { type: "boolean" }, verbose: { type: "boolean" },
+  options: { strict: { type: "string" }, changed: { type: "boolean" }, quick: { type: "boolean" }, mac: { type: "boolean" }, browser: { type: "boolean" }, list: { type: "boolean" }, verbose: { type: "boolean" },
     after: { type: "string" }, write: { type: "string" }, joint: { type: "boolean" }, known: { type: "string" }, repeated: { type: "string" } },
 });
 /** One change against its base, and not all that is there. */
 const isBranch = Boolean(flags.changed || flags.quick);
-if (positionals.length > (isBranch ? 1 : 0) || flags.changed && flags.quick || flags.mac && (isBranch || flags.browser)
+if (positionals.length > (isBranch ? 1 : 0) || flags.changed && flags.quick || flags.strict !== undefined && !flags.quick || flags.mac && (isBranch || flags.browser)
   || (flags.after || flags.write || flags.joint || flags.known || flags.repeated) && (isBranch || !flags.mac && !flags.browser)) {
-  console.error("Usage: node scripts/check.mjs [--changed [base] | --quick [base]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]\nWith --mac, or with --browser for all of it, also --after <file>, --write <file>, --joint, --known <file> and --repeated <file>");
+  console.error("Usage: node scripts/check.mjs [--changed [base] | --quick [base] [--strict <areas>]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]\nWith --mac, or with --browser for all of it, also --after <file>, --write <file>, --joint, --known <file> and --repeated <file>");
   process.exit(2);
 }
 const isMac = process.platform === "darwin";
@@ -76,6 +78,11 @@ const need = needOf(files, file => needsAMac(cwd, packages, file, [now(file), be
 const withMac = flags.mac || isMac && flags.changed && need.mac.length > 0;
 if (withMac) Object.assign(need, MACS_PART);
 const macWants = isBranch && need.mac.length > 0 && `Because of ${need.mac.slice(0, 5).join(", ")}${need.mac.length > 5 ? ` and ${need.mac.length - 5} more` : ""}`;
+/** The areas of strict.mjs that this quick check runs all of: by the files, and by what somebody said. */
+const why = flags.quick ? whyStrict(changesOf(cwd, since)) : {}, asked = saidStrict(`Strict: ${flags.strict ?? "no"}`);
+const strict = flags.quick ? AREAS.filter(one => why[one].length > 0 || asked.includes(one)) : [];
+/** Those of them whose tests can notice something. Of the scripts that decide what merges the own tests run anyway. */
+const guarded = strict.filter(one => asked.includes(one) || why[one].some(file => !/^scripts\/|^\.github\//.test(file))), hasNoLimit = guarded.length > 0;
 const long = !flags.quick && (withMac || need.killed || need.rust.length === packages.length);
 if (isBranch) {
   const { unknown } = need;
@@ -86,6 +93,7 @@ if (isBranch) {
     console.log(`${why}. It is no short job, so it belongs behind the lock for heavy ones, see AGENTS.md.`);
   }
   console.log(compared);
+  if (strict.length > 0) console.log(`This change is strict, so all that guards ${strict.join(", ")} runs${hasNoLimit ? ", however long it takes" : ""}: ${strict.map(one => `${one} because of ${why[one].slice(0, 3).join(", ") || "what somebody said"}${why[one].length > 3 ? ` and ${why[one].length - 3} more` : ""}`).join("; ")}.`);
   if (macWants) console.log(withMac ? `${macWants}, this also runs the Mac's part.` : `${macWants}, this change also needs the Mac's part, which only a Mac can run: ${ON_A_MAC}`);
 }
 
@@ -161,7 +169,7 @@ const isBrief = true;
 step("Repository", [process.execPath, "scripts/check-repo.mjs"], { isBrief });
 step("Format", ["cargo", "fmt", "--all", "--", "--check"], { isBrief });
 if (flags.quick && !files.some(file => file.startsWith("scripts/"))) leftOut.push("The tests of the scripts that choose what runs");
-else step("Script: choice", [process.execPath, "--test", "scripts/budget.test.mjs", "scripts/first-wrong.test.mjs", "scripts/nearest.test.mjs", "scripts/on-a-mac.test.mjs", "scripts/repeat.test.mjs", "scripts/quick.test.mjs", "scripts/chance.test.mjs", "scripts/check.test.mjs"]);
+else step("Script: choice", [process.execPath, "--test", "scripts/budget.test.mjs", "scripts/first-wrong.test.mjs", "scripts/nearest.test.mjs", "scripts/on-a-mac.test.mjs", "scripts/repeat.test.mjs", "scripts/quick.test.mjs", "scripts/strict.test.mjs", "scripts/chance.test.mjs", "scripts/check.test.mjs"]);
 
 // With half as many again it took 226 s and not 243 s on 16 cores, but some tests then came too late.
 const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : isSplit ? countOf(othersOn) : long ? availableParallelism() : 9;
@@ -206,7 +214,8 @@ if (flags.quick) {
   const lint = near.filter(one => /^Types: (?!the page)/.test(one.name)), everyCrate = ["cargo", "clippy", "--locked", "--workspace", "--all-features", "--lib", "--bins", "--", "-D", "warnings", "-F", "unsafe-code"];
   if (need.unknown.length > 0) step("Rust: lint of libraries and programs", everyCrate);
   for (const { name, command } of lint) if (name !== "Types: libraries and programs" || need.unknown.length === 0) step(name.replace("Types:", "Rust: lint of"), command);
-  const guards = guardsOf(files, file => needOf([file]).unknown.length > 0, allPrograms.filter(one => one.kind === "test").map(one => one.target));
+  const testPrograms = allPrograms.filter(one => one.kind === "test").map(one => one.target);
+  const guards = [...new Set([...guardsOf(files, file => needOf([file]).unknown.length > 0, testPrograms), ...guardsOfAreas(guarded).filter(name => testPrograms.includes(name))])];
   const guarding = allPrograms.filter(one => one.kind === "test" && guards.includes(one.target)), sourcesOf = names => names.map(name => guarding.find(one => one.target === name).source);
   // A program can have several of these ranks, and each of its tests counts by the first.
   const wants = [...changedOfRust().map(({ what }) => ({ what, rank: CHANGED })),
@@ -226,7 +235,8 @@ if (flags.quick) {
   const parts = programs.filter(({ source }) => !some.includes(source)).map(one => one.kind === "test" ? one.target : one.crate);
   if (parts.length > 0) leftOut.push(`Of ${[...new Set(parts)].join(", ")} all but the nearest tests`);
   const others = [...new Set(allPrograms.filter(one => !programs.includes(one)).map(one => one.kind === "test" ? one.target : one.crate))];
-  if (guards.length > 0) leftOut.push(`Guards that take too long for each branch: ${SLOW.filter(name => others.includes(name)).join(", ")}`);
+  const slow = SLOW.filter(name => others.includes(name));
+  if (guards.length > 0 && slow.length > 0) leftOut.push(`Guards that take too long for each branch: ${slow.join(", ")}`);
   leftOut.push(`Tests of Rust in ${others.length} programs or crates: ${others.join(", ")}`, "Rust: in the documentation, and the lint of tests inside of libraries and of those that did not change");
 }
 // Before the others, because the tests take the longest.
@@ -287,8 +297,8 @@ if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/
 else leftOut.push("The tests of scripts/callers.mjs");
 if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.test.mjs"]);
 else leftOut.push("The tests of scripts/tidy.mjs");
-if (need.join) step("Script: join", [process.execPath, "--test", "scripts/join.test.mjs", "scripts/lane.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs"])]);
-else leftOut.push("The tests of scripts/join.mjs, lane.mjs and github");
+if (need.join) step("Script: merge", [process.execPath, "--test", "scripts/merge.test.mjs", "scripts/lane.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs"])]);
+else leftOut.push("The tests of scripts/merge.mjs, lane.mjs and github");
 if (need.join && isMac) leftOut.push("The tests of scripts/github, which Linux runs");
 
 if (!flags.quick && need.page && !["orchard-host", "orchard-packs"].every(name => need.rust.includes(name))) {
@@ -306,21 +316,26 @@ if (need.web) step("Web", [process.execPath, "web/scripts/check.mjs"]);
 else leftOut.push("Web");
 
 const specs = need.browser.filter(name => name !== "host" && name !== "panel");
+/** The runs of those that only guard what this touches. */
+const forGuards = new Set();
 /** The page tests that changed or have the name of what did, all of those against a real Host if what they share did, and the guards. */
 function quickBrowser() {
   const own = [...new Set([...files.filter(file => /^web\/tests\/browser\/.*\.spec\.ts$/.test(file) && now(file)), ...testsOfPages(cwd, files)])].map(file => file.slice("web/".length));
   const isWholePage = EVERY_SPEC.every(name => need.browser.includes(name));
   const guards = [...(isWholePage ? GUARDS_OF_PAGE : []), ...(need.browser.includes("artifacts") ? ["artifacts"] : [])].map(name => `tests/browser/${name}.spec.ts`);
   const others = [...new Set(guards)].filter(file => !own.includes(file));
-  const host = files.some(file => /^web\/(tests\/host\/.*(?<!\.spec)|playwright(\.host)?\.config)\.ts$/.test(file)) ? [""] : testsOfHost(files).filter(now).map(file => ` ${file.slice("web/".length)}`);
+  const host = files.some(file => /^web\/(tests\/host\/.*(?<!\.spec)|playwright(\.host)?\.config)\.ts$/.test(file)) ? [""] : [...new Set([...testsOfHost(files), ...hostTestsOfAreas(guarded)])].filter(now).map(file => ` ${file.slice("web/".length)}`);
   const left = EVERY_SPEC.filter(name => !["host", "panel"].includes(name) && ![...own, ...others].includes(`tests/browser/${name}.spec.ts`));
   leftOut.push(`Page tests in ${left.length} files: ${left.join(", ")}`);
-  if (others.length > 0) leftOut.push(`On the screen of a phone: ${others.map(file => /(\w[\w-]*)\.spec/.exec(file)[1]).join(", ")}`);
+  const isOnPhone = guarded.includes("rights");
+  if (others.length > 0 && !isOnPhone) leftOut.push(`On the screen of a phone: ${others.map(file => /(\w[\w-]*)\.spec/.exec(file)[1]).join(", ")}`);
   if (host[0] !== "") leftOut.push(`Tests against a real Host${host.length > 0 ? " except those that ran" : ""}`);
   if (!need.browser.includes("panel")) leftOut.push("The tests of a panel's closed frame");
+  const guarding = `pnpm --dir web test:browser ${others.join(" ")}${isOnPhone ? "" : " --project=desktop"}`;
+  forGuards.add(guarding);
   return [
     ...(own.length > 0 ? [`pnpm --dir web test:browser ${own.join(" ")}`] : []),
-    ...(others.length > 0 ? [`pnpm --dir web test:browser ${others.join(" ")} --project=desktop`] : []),
+    ...(others.length > 0 ? [guarding] : []),
     ...(host.length > 0 ? [`pnpm --dir web test:host${host.join("")}`] : []),
     ...(need.browser.includes("panel") ? ["pnpm --dir web test:panel"] : []),
   ];
@@ -345,7 +360,7 @@ const whole = flags.browser ? browser : always;
 const tagged = withMac ? taggedRuns(cwd).map(name => `pnpm --dir web test:${name}`).filter(line => !whole.includes(line)).map(line => `${line} --grep @mac`) : [];
 const REPORTS = ["--reporter", "list,json"];
 for (const line of [...whole, ...tagged]) {
-  const command = line.split(" "), name = flags.quick ? `${command[3]}${line.endsWith(" --project=desktop") ? ", the guards" : ""}` : /test:\w+( --grep .*)?/.exec(line)[0];
+  const command = line.split(" "), name = flags.quick ? `${command[3]}${forGuards.has(line) ? ", the guards" : ""}` : /test:\w+( --grep .*)?/.exec(line)[0];
   const each = { parts: specs.map(name => `web/tests/browser/${name}.spec.ts`).map(name => ({ name, file: name, reached: need => reaches(need, name) })),
     only: parts => [...command.slice(0, 4), ...parts.map(one => one.file.slice("web/".length)), ...REPORTS] };
   step("Browser: " + name, [...command, ...REPORTS], { alone: true, isPlaywright: true, ...(name === "test:browser" && !flags.quick && each), ...(flags.quick && { budget: budgetOf(name) }) });
@@ -482,21 +497,25 @@ function itemsOf(one) {
 }
 
 const sum = some => some.reduce((all, one) => all + one, 0);
-/** Leaves out of a step what finds no time beside the others that still wait for the same processors. False if nothing of it is left. */
+/** Of a strict change, when each side began with the repeats. What came before them took as long as it had to. */
+const repeatsFrom = {};
+/** Leaves out of a step what finds no time beside the others that still wait for the same processors, but never a test that the change touched, nor one of a strict change. False if nothing of it is left. */
 function fit(one) {
+  if (hasNoLimit && !one.last) return true;
   const folder = folderOf(one);
   if (folder && !listOf(folder)) return true;
   const rivals = steps.filter(other => other.budget && (other === one || !other.is && Boolean(other.last) === Boolean(one.last)
     && (!isSplit || isOfPages(one) && (isOfPages(other) || isOfNone(other)))));
   // What a step needs beside its tests, such as the start of a server.
-  const left = secondsLeft(process.uptime(), built) - rivals.reduce((all, other) => all + (folderOf(other) ? timesOfPages().steps[keptAs(other)] ?? (keptAs(other) === other.name ? 0 : UNTIMED.build) : 0), 0);
-  const fits = fitting(rivals.flatMap(itemsOf), left);
+  const now = process.uptime(), time = hasNoLimit ? secondsLeft(now, repeatsFrom[sideOf(one)] ??= now) : secondsLeft(now, built);
+  const left = time - rivals.reduce((all, other) => all + (folderOf(other) ? timesOfPages().steps[keptAs(other)] ?? (keptAs(other) === other.name ? 0 : UNTIMED.build) : 0), 0);
+  const fits = fitting(rivals.flatMap(itemsOf), left, item => !one.last && item.rank === CHANGED);
   if (one.budget.wants) {
     // rust-tests.mjs chooses by itself, because it knows at each moment what time is left.
     // The steps that wait for its end come before the pages, and nothing leaves them out.
     const behind = steps.filter(other => other.isBehindRust && !other.is).map(other => timesOfPages().steps[other.name] ?? UNTIMED.plugin);
     const others = Math.max(0, ...behind, sum(behind) / MOST) + sum([...fits].filter(item => item.step !== one).map(item => item.seconds)), at = one.command.indexOf("--write");
-    one.command = [...one.command.slice(0, at), "--until", String(Math.round(Date.now() + (left - others) * 1000)), ...one.command.slice(at)];
+    one.command = [...one.command.slice(0, at), "--until", String(Math.round(Date.now() + (left - others) * 1000)), ...(one.last ? [] : ["--always", String(one.budget.wants.filter(({ rank }) => rank === CHANGED).length)]), ...one.command.slice(at)];
     return true;
   }
   const mine = itemsOf(one).filter(item => fits.has(item)), without = itemsOf(one).filter(item => !fits.has(item));
@@ -526,15 +545,14 @@ function look(one, report, took) {
 }
 
 const some = (names, most = 20) => `${names.slice(0, most).join(", ")}${names.length > most ? ` and ${names.length - most} more` : ""}`;
-/** Counts what found no time, and says of the new and changed tests whether all of them ran and were repeated. True if one of them did not even run. */
+/** Counts what found no time, and says of the new and changed tests whether all of them were repeated. */
 function sayLate() {
-  const nameOf = ({ step, test, file, name }) => test ? `${test.file}:${test.line} ${test.titles.at(-1)} [${test.project}]` : name ? `${file} ${name}` : step.name;
   const isWhole = ({ test, name }) => !test && !name;
   // A step that nobody can divide has no number of tests.
   const tests = its => [its.some(one => !isWhole(one)) && `${its.filter(one => !isWhole(one)).length} tests`, its.some(isWhole) && `${its.filter(isWhole).length} whole steps`].filter(Boolean).join(" and ");
   const countOf = its => [...Map.groupBy(its, ({ step, test, file }) => test?.file ?? file ?? step.name)].map(([file, its]) => isWhole(its[0]) ? `all of ${file}` : `${file} ${its.length}`).join(", ");
   const once = late.filter(one => !one.step.last), again = late.filter(one => one.step.last);
-  if (once.length > 0) leftOut.push(`NO TIME for ${tests(once)}, which the joint check runs: ${countOf(once)}`);
+  if (once.length > 0) leftOut.push(`NO TIME for ${tests(once)}, which the whole check of next runs: ${countOf(once)}`);
   const beside = again.filter(one => one.step.repeats === 3);
   if (beside.length > 0) leftOut.push(`Not played three times for lack of time: ${countOf(beside)}`);
   const brought = [...repeats.rust, ...repeats.pages.filter(one => one.times === 10)], placesOf = some => some.flatMap(one => one.each).map(one => one.place);
@@ -548,10 +566,8 @@ function sayLate() {
     // Of a whole step the places are among those above.
     ...again.filter(one => one.step.repeats !== 3 && !isWhole(one)).map(({ test, file, name }) => test ? `${test.file.slice("web/".length)}:${test.line}` : `${file} ${name}`),
   ]), all = new Set([...placesOf(brought), ...missed]);
-  if (all.size > 0) console.log(`\nRepeated: ${all.size - missed.size} of ${all.size} new and changed tests${missed.size > 0 ? `. The joint check makes up for at most ${MOST_REPEATED}. Not repeated: ${some([...missed])}` : ""}`);
-  const touched = once.filter(one => one.rank === CHANGED);
-  if (touched.length > 0) console.log(`\n${TOO_LARGE}: ${tests(touched)} that this change touched found no time, so the joint check decides: ${some(touched.map(nameOf))}`);
-  return touched.length > 0;
+  if (all.size > 0) console.log(`\nRepeated: ${all.size - missed.size} of ${all.size} new and changed tests${missed.size > 0 ? `. Not repeated: ${some([...missed])}` : ""}`);
+  if (strict.length > 0 && (!hasNoLimit || once.length === 0)) console.log(`\nAll that guards ${strict.join(", ")} ran.`);
 }
 
 /** On the processors of its side, if the lane gave each its own. */
@@ -874,22 +890,22 @@ function end(failures) {
   const unnamed = steps.filter(one => one.is === "FAIL" && !one.isNamed).map(one => one.failures?.length > 0 ? { name: `${one.name}, where more is wrong than its tests say`, tests: [] } : { name: one.name, tests: one.tests ?? [] });
   const says = !stopped && !isBranch && verdict(failures, keptByChance, unnamed);
   if (says) console.log(`\n${says}`);
-  // `join.mjs` reads this line, so that nobody takes one of them for another.
+  // `merge.mjs` reads this line, so that nobody takes one of them for another.
   const what = flags.mac ? "the Mac's part" : flags.quick ? "the quick check" : flags.changed ? "only what the changes need" : flags.browser ? "the whole" : "everything but the browser tests";
   console.log(`\nWhat ran: ${what}, ${seconds(started).trim()}:`);
   for (const one of steps) console.log(`${one.is.padEnd(7)} ${one.took ?? " ".repeat(8)}  ${one.name}`);
   sayKept();
-  const isTooLarge = Boolean(flags.quick) && sayLate();
+  if (flags.quick) sayLate();
   if (flags.write) write(what, failures);
   const wrong = steps.filter(one => one.is === "FAIL" && one.wrong);
   if (wrong.length > 0) console.log(`\nWrong:\n${wrong.map(one => `  ${one.name}: ${one.wrong}`).join("\n")}`);
   sayLeftOut();
   // As a shell says it, so that nobody takes a check that was cut for one that failed.
-  process.exitCode = stopped ? 128 + constants.signals[stopped] : !isTooLarge && steps.every(one => ["pass", "once"].includes(one.is)) ? 0 : 1;
+  process.exitCode = stopped ? 128 + constants.signals[stopped] : steps.every(one => ["pass", "once"].includes(one.is)) ? 0 : 1;
 }
 
 const clean = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text).replaceAll(homedir(), "~");
-/** For `join.mjs`, which gives it back with `--after`. */
+/** For github/checks.mjs and `--after`. */
 function write(what, failures) {
   const passed = {}, put = (commit, name) => (passed[commit] ??= []).push(name);
   kept.forEach((commit, name) => put(commit, name));
