@@ -70,10 +70,10 @@ test("a quick check that repeated only some of its new tests does not say that i
   assert.match(some.text, /^Repeated: 1200 of 1234 .*Not repeated: a b, c d$/m);
   const large = "Too large for a quick check: 1234 tests that this change touched found no time, so the joint check decides: a b, c d";
   const red = of(1, large, many);
-  assert.deepEqual([red.state, red.title], ["failure", "Too large for a quick check: 1234 tests that it touched found no time. The joint check decides"]);
+  assert.deepEqual([red.state, red.title], ["failure", "Too large for a quick check, no test failed: 1234 tests that it touched found no time. The joint check decides"]);
   assert(red.text.includes(large));
   const whole = of(1, large.replace("1234 tests", "1234 tests and 1 whole steps"), many).title;
-  assert(whole.startsWith("Too large for a quick check: 1234 tests and 1 whole steps that it touched") && whole.length <= 140, whole);
+  assert(whole.startsWith("Too large for a quick check, no test failed: 1234 tests and 1 whole steps that it touched") && whole.length <= 140, whole);
   // A test can print the same words.
   const printed = ["pass", "Script", `${large}\nRepeated: 1 of 1 new and changed tests\npass 5`];
   const beside = of(0, "Repeated: 1200 of 1234 new and changed tests. Not repeated: a b, c d", printed);

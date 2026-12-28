@@ -481,6 +481,7 @@ function itemsOf(one) {
     .filter(item => item.rank !== undefined);
 }
 
+const sum = some => some.reduce((all, one) => all + one, 0);
 /** Leaves out of a step what finds no time beside the others that still wait for the same processors. False if nothing of it is left. */
 function fit(one) {
   const folder = folderOf(one);
@@ -492,7 +493,9 @@ function fit(one) {
   const fits = fitting(rivals.flatMap(itemsOf), left);
   if (one.budget.wants) {
     // rust-tests.mjs chooses by itself, because it knows at each moment what time is left.
-    const others = [...fits].filter(item => item.step !== one).reduce((all, item) => all + item.seconds, 0), at = one.command.indexOf("--write");
+    // The steps that wait for its end come before the pages, and nothing leaves them out.
+    const behind = steps.filter(other => other.isBehindRust && !other.is).map(other => timesOfPages().steps[other.name] ?? UNTIMED.plugin);
+    const others = Math.max(0, ...behind, sum(behind) / MOST) + sum([...fits].filter(item => item.step !== one).map(item => item.seconds)), at = one.command.indexOf("--write");
     one.command = [...one.command.slice(0, at), "--until", String(Math.round(Date.now() + (left - others) * 1000)), ...one.command.slice(at)];
     return true;
   }
@@ -510,6 +513,7 @@ function fit(one) {
 
 /** How long each test took, for the next quick check, and whether all ran that were chosen. */
 function look(one, report, took) {
+  if (one.isBehindRust && flags.quick && one.is === "pass") keepTimes({ steps: { [one.name]: took } });
   if (!one.isPlaywright) return;
   if (!existsSync(report)) {
     if (one.is === "pass" && one.expects !== undefined) Object.assign(one, { is: "FAIL", wrong: "It ended well, but does not say which tests ran" });

@@ -327,7 +327,7 @@ test("make takes no head that nobody checked, and one whose check failed", () =>
     nothingWasMade();
   }
   // One of the same commit that waits takes no result away.
-  says("failure", "Too large for a quick check: 3 tests that it touched found no time. The joint check decides");
+  says("failure", "Too large for a quick check, no test failed: 3 tests that it touched found no time. The joint check decides");
   change(now => now.checked.unshift({ sha, context: "Linux", state: "pending", description: "The check runs, or waits in the lane." }));
   works("make", "one", "1");
 });

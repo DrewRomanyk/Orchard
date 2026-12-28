@@ -61,7 +61,7 @@ export function judge({ code, log, runs, train, said = "" }) {
     return { state: "success", title: `Passed ${runs}: ${tests}. No permission to merge: the joint check runs the whole. ${mac}`, text: left };
   }
   const tooLarge = new RegExp(`^${TOO_LARGE}: .+? (?=that this change touched )`, "m").exec(result)?.[0];
-  if (wrong.length === 0 && tooLarge && steps.every(one => one.is === "pass")) return { state: "failure", title: `${tooLarge}that it touched found no time. The joint check decides`, text: left };
+  if (wrong.length === 0 && tooLarge && steps.every(one => one.is === "pass")) return { state: "failure", title: `${tooLarge.replace(TOO_LARGE, `${TOO_LARGE}, no test failed`)}that it touched found no time. The joint check decides`, text: left };
   if (wrong.length === 0) return { state: "failure", title: code === 0 ? "Failed: it does not say that everything passed" : `Failed with ${code} before any step did`, text: last(log) };
   const parts = wrong.slice(0, 5).map(({ name, said }) => {
     const { line, text } = whyFailed(said);

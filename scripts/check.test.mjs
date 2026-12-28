@@ -637,6 +637,15 @@ test("a quick check leaves out what finds no time, the guards before all else, a
       assert(its.began.filter(line => / test:(browser|host) /.test(line)).every(line => line.startsWith("ended: ") || line.endsWith(" [built]")), "one step built the page for all");
     }
 
+    // There the plugins' steps wait for Rust, and the pages for those.
+    appendFileSync(join(root, "runners/t3-code/trial/answers.py"), "\n");
+    const plugins = ["T3 Code plugin: answers", "T3 Code plugin: log", "Omnigent plugin: accounts", "Omnigent plugin: contract"];
+    for (const [each, least, most] of [[[30, 1, 200, 1], 300, 370], [[150, 150, 150, 150], 300, 370], [[], 385, 455]]) {
+      const from = Date.now(), its = quick([], [], { times: { "quick.json": { pages: took(Array(7).fill(1)), steps: { "Browser: test:panel": 1, ...Object.fromEntries(each.map((seconds, at) => [plugins[at], seconds])) } } } }), left = until(its, from);
+      assert(left > least && left < most, `${left} s for Rust before plugins of ${each}`);
+      assert(plugins.every(name => name in JSON.parse(readFileSync(root + "-home/.cache/orchard/quick.json", "utf8")).steps), "for the next time");
+    }
+
     // Playwright can end well without all that was chosen.
     const page = { config: { rootDir: join(root, "web/tests/browser") }, errors: [], suites: [] };
     const fewer = quick(Array(7).fill(1), [["Browser-test-browser-the-guards", 0, page]]);
