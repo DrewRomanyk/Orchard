@@ -2047,7 +2047,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "AcceptProposal",
-            json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
+            json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
             "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3}),
         ),
@@ -2073,6 +2073,7 @@ pub fn proposal_wait(on: Option<Id>, on_new: Option<String>) -> ProposalWait {
         says: s("Implement waits until “Write a month as CSV” is merged."),
         why: s("It calls that code."),
         reached: false,
+        until: Point::Merged,
         on,
         on_new,
     }
@@ -2257,6 +2258,18 @@ pub fn would_bring() -> WouldBring {
         commits: 3,
         conflicts: vec![s("src/lib.rs")],
         taken_back: vec![s("src/bell.rs")],
+    }
+}
+
+pub fn could_wait() -> CouldWait {
+    let circle = CannotWait {
+        task_id: s("T2"),
+        why: s("It waits for this task, so both would wait for ever."),
+    };
+    CouldWait {
+        step: StepKind::Phase,
+        phase: Some(s("Build")),
+        not: vec![circle],
     }
 }
 

@@ -187,8 +187,12 @@ test("a message without an answer asks for nothing while its thread is settled, 
     await expect(tool(page, name)).toHaveAccessibleDescription(/^Not while an agent is at work/);
   }
   await page.getByRole("button", { name: "More about this thread" }).click();
-  await expect(page.getByRole("menuitem", { name: "The log of its runs" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "The log of its runs" }).click();
+  await expect(page).toHaveURL(new RegExp(`panel=log\\.${one.id}`));
+  await expect(page.getByRole("heading", { name: "The log of its runs" })).toBeVisible();
+  await expect(page.getByRole("dialog"), "it opens beside the thread").toHaveCount(0);
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "More about this thread" })).toBeFocused();
   orchard.mock.threads.ends(one, "lost", "Orchard ended while it ran.");
   orchard.mock.changed([], [], [one.id]);
   await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home9");

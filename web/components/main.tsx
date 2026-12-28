@@ -1,10 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "../src/components/button.tsx";
 import { cardVariants } from "../src/components/card.tsx";
 import { Choice, Choices, Tick } from "../src/components/choice.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../src/components/collapsible.tsx";
-import { CommandDialog, type FoundGroup } from "../src/components/command.tsx";
+import { CommandDialog, SearchMenu, SearchRows, type FoundGroup } from "../src/components/command.tsx";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../src/components/dialog.tsx";
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
@@ -13,6 +13,7 @@ import {
 import { ChevronDown, Search } from "../src/components/icons.tsx";
 import { Input } from "../src/components/input.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../src/components/popover.tsx";
+import { Question, QuestionText, QuestionTitle } from "../src/components/question.tsx";
 import { Segmented } from "../src/components/segmented.tsx";
 import { Textarea } from "../src/components/textarea.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../src/components/tooltip.tsx";
@@ -147,6 +148,50 @@ function Searches() {
         placeholder="Find a task or go somewhere" groups={fitting} empty="Nothing fits." onPick={(item) => setPicked(item.label)}
       />
       <p role="status" className="self-center text-muted-foreground">{picked}</p>
+    </Part>
+  );
+}
+
+function SearchMenus() {
+  const [open, setOpen] = useState(false);
+  const [late, setLate] = useState(true);
+  const [picked, setPicked] = useState("Nothing yet");
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <Part name="Search menu">
+      <Button ref={button} variant="outline" onClick={() => setOpen(true)}>Wait for a task</Button>
+      <Button variant="outline" onClick={() => setLate(!late)}>{late ? "Let the list come" : "Take the list away"}</Button>
+      <SearchMenu open={open} onOpenChange={setOpen} title="Task to wait for" button={button}>
+        {() => (
+          <SearchRows
+            title="Task to wait for" placeholder="Wait for which task?" empty="No task fits." waits={late ? "Loading…" : undefined}
+            groups={(query) => fitting(query).map(({ label, items }) => ({ label, items: items.map((item) => ({ ...item, on: item.id === "logs", off: item.id === "council" ? "It waits for this task, so both would wait for ever." : undefined })) }))}
+            last={[{ id: "new", label: "Set it yourself…" }]} foot={<p className="text-muted-foreground">Build waits until the task you tap is merged.</p>}
+            onPick={(item) => { setOpen(false); setPicked(item.label); }}
+          />
+        )}
+      </SearchMenu>
+      <p role="status" className="self-center text-muted-foreground">{picked}</p>
+    </Part>
+  );
+}
+
+function Questions() {
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
+  return (
+    <Part name="Question">
+      <Button variant="outline" onClick={() => setOpen(true)}>Delete…</Button>
+      <Question open={open} close={close}>
+        <DialogHeader>
+          <QuestionTitle>Delete this project?</QuestionTitle>
+          <QuestionText>Your repository stays as it is.</QuestionText>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={close}>Keep it</Button>
+          <Button variant="destructive" onClick={close}>Delete</Button>
+        </DialogFooter>
+      </Question>
     </Part>
   );
 }
@@ -289,7 +334,7 @@ function Page() {
         <Buttons />
         <Menus scheme={scheme} choose={choose} />
         <Searches />
-        <Dialogs />
+        <SearchMenus /><Questions /><Dialogs />
         <Popovers />
         <Tooltips />
         <Cards />

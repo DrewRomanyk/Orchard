@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, more, part, test } from "./orchard.ts";
+import { audit, doing as besideTask, expect, more, part, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?artifact=art-pull";
@@ -67,7 +67,7 @@ test("where nobody works, one more thing is linked right at the list, and opens 
   await audit(page);
   const add = list.getByRole("button", { name: "Add" });
   await add.click();
-  await expect(page.getByRole("dialog", { name: "Add an artifact" })).toBeVisible();
+  await expect(besideTask(page).getByRole("heading", { name: "Add an artifact" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(add).toBeFocused();
   await add.click();
@@ -75,7 +75,7 @@ test("where nobody works, one more thing is linked right at the list, and opens 
   await field.fill("/home/kim/flags.json#menu");
   await field.press("Enter");
   await page.getByRole("button", { name: "Add it to this task" }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(besideTask(page)).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Artifact overview" }).getByRole("heading", { name: "menu" })).toBeVisible();
 });
 
@@ -453,6 +453,7 @@ test("a draft that goes only after its question closed leaves the focus to the a
   const asks = draft.getByRole("button", { name: "Change or send…" });
   const opener = await asks.elementHandle();
   await asks.click();
+  await expect(question(page)).toBeVisible();
   // The page hears late that the draft is sent.
   let hears = () => {};
   const late = new Promise<void>((done) => (hears = done));
@@ -475,6 +476,31 @@ test("a draft that goes only after its question closed leaves the focus to the a
   hears();
   await expect(draft).toBeHidden();
   await expect(page.locator("#artifact")).toBeFocused();
+});
+
+test("a question stands still while the page below it grows, so its yes stays under the finger", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await openActions(page);
+  const button = doing(page, "Write a comment").getByRole("button", { name: "Write a comment…" });
+  // Behind the question no role finds it.
+  const behind = (await button.elementHandle())!;
+  await button.click();
+  await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
+  const yes = question(page).getByRole("button", { name: "Write a comment" });
+  const place = async () => (await yes.boundingBox())!.y;
+  await expect(yes).toBeInViewport({ ratio: 1 });
+  await question(page).evaluate((one) => Promise.all(one.getAnimations().map(({ finished }) => finished)));
+  const [before, below] = [await place(), (await behind.boundingBox())!.y];
+  await page.locator("#artifact").evaluate((all) => {
+    // Else the browser itself would hold the button in its place.
+    for (let one: HTMLElement | null = all as HTMLElement; one; one = one.parentElement) one.style.overflowAnchor = "none";
+    (all.querySelector("section") ?? all).prepend(Object.assign(document.createElement("p"), { innerText: "More\n".repeat(6) }));
+  });
+  await expect.poll(async () => Math.abs((await behind.boundingBox())!.y - below), "its button moved").toBeGreaterThan(50);
+  // Whatever scrolls a little makes a menu look for its button again.
+  await page.evaluate(() => document.dispatchEvent(new Event("scroll", { bubbles: true })));
+  await page.waitForTimeout(300);
+  expect(Math.abs(await place() - before)).toBeLessThan(1);
 });
 
 /** The line at the edge of the page that leads to what is out of sight. */

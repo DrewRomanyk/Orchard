@@ -13,6 +13,7 @@ import { KindActionPanel, KindPage } from "./screens/Kinds.tsx";
 import { LeadPanel, ToLeadPanel } from "./screens/LeadTalk.tsx";
 import { HomePage } from "./screens/Home.tsx";
 import { WriteTaskPage } from "./screens/NewTask.tsx";
+import { DoPanel } from "./screens/OnTask.tsx";
 import { PhasePanel } from "./screens/PhasePanel.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
 import { NewProjectPage } from "./screens/NewProject.tsx";
@@ -23,7 +24,7 @@ import { SettingsPage } from "./screens/Settings.tsx";
 import { MadePanel } from "./screens/Shown.tsx";
 import { KeepsTask, NamedTask, TaskPage } from "./screens/Task.tsx";
 import { TaskPanel } from "./screens/TaskFacts.tsx";
-import { NewThreadPage, ThreadPage, ThreadPanel } from "./screens/Threads.tsx";
+import { LogPanel, NewThreadPage, ThreadPage, ThreadPanel } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
 import { Missing } from "./ui/parts.tsx";
 import { isGroup } from "./ui/groups.ts";
@@ -89,6 +90,8 @@ const PANELS: Record<string, { name: string; fills?: true; same?: (of: string) =
   task: { name: "This task", draw: (task) => <TaskPanel key={task} id={task} /> },
   action: { name: "Action", draw: (of) => <KindActionPanel key={of} of={of} /> },
   turn: { name: "Turn into a task", draw: (thread) => <TurnPanel key={thread} id={thread} /> },
+  do: { name: "Change this task", draw: (of) => <DoPanel key={of} of={of} /> },
+  log: { name: "The log of its runs", fills: true, draw: (thread) => <LogPanel key={thread} id={thread} /> },
   phase: { name: "Your decision", draw: (of) => <PhasePanel key={of} of={of} /> },
   talk: { name: "Conversation", fills: true, draw: (of) => <MadePanel key={of} what="talk" of={of} /> },
   changes: { name: "Changes", fills: true, draw: (of) => <MadePanel key={of} what="changes" of={of} /> },

@@ -45,10 +45,15 @@ export type AcceptLost = {
 
 export type AcceptNeed = "checks_passed" | "independent_review";
 
-/** All tasks of the list on screen, or nothing. */
+/** All tasks of the list on screen but those that the owner leaves out, or nothing. */
 export type AcceptProposal = {
   requestId: string,
   proposal: number,
+  /**
+   * The `ProposalLine.key` of each line that becomes no task. Refused if another line waits for one,
+   * or if none is left. Absent if the owner takes all of them.
+   */
+  leaves?: Array<string>,
   /** Both from `Proposal`. If one is another one now, the tap is outdated. */
   base: string,
   flags: Array<AwaitedFlag>,
@@ -927,6 +932,12 @@ export type Cannot = {
   interrupt: string,
 };
 
+/** `why` is Orchard's sentence, such as that both would wait for ever. */
+export type CannotWait = {
+  taskId: string,
+  why: string,
+};
+
 /** All of it replaces what was there. */
 export type ChangeInitiative = {
   requestId: string,
@@ -1227,6 +1238,19 @@ export type Corrected = {
   label: string,
   at: string,
   note?: string,
+};
+
+/** What one more wait of the task would be about now. */
+export type CouldWait = {
+  /** The step that the task is at. It and every step after it would wait. */
+  step: StepKind,
+  /**
+   * The tasks that it cannot wait for from there until they are merged, or accepted if they
+   * only read.
+   */
+  not: Array<CannotWait>,
+  /** The name of the phase, if `step` is one. */
+  phase?: string,
 };
 
 export type CreateChoice = {
@@ -3236,7 +3260,10 @@ export type ProjectIdentity = {
   key: string,
 };
 
-/** New tasks that the Lead proposes. The owner accepts all of them with one tap, or none. */
+/**
+ * New tasks that the Lead proposes. The owner accepts them with one tap, without those that they leave
+ * out, or declines all.
+ */
 export type Proposal = {
   number: number,
   projectId: string,
@@ -3288,7 +3315,7 @@ export type ProposalLine = {
    * them first.
    */
   starts?: ProposalStarts,
-  /** The task that it became. */
+  /** The task that it became. Absent in an accepted list if the owner left it out. */
   taskId?: string,
   /** The thread that the Lead made it of. The Host lets it name only one that it was given. */
   cameFrom?: CameFrom,
@@ -3322,6 +3349,8 @@ export type ProposalWait = {
    * for nothing else can start right after the tap.
    */
   reached: boolean,
+  /** What the other task has to reach. */
+  until: Point,
   /** The other task if it exists already. */
   on?: string,
   /** The other line of the list. */
@@ -5411,6 +5440,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ContainsIt: ["yes", "no", "cannot_tell"],
   Continue: { asks: "Asks" },
   Continues: { asks: "Asks" },
+  CouldWait: { step: "StepKind", not: "CannotWait" },
   CreateChoice: { who: "WhoMay" },
   Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },
@@ -5517,6 +5547,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", message: "ListFor", decision: "ProposalDecision" },
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
+  ProposalWait: { until: "Point" },
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
   ProposedToTry: { howToTry: "HowToTry" },
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", wish: "WishToSend", instead: "SendingShown" },

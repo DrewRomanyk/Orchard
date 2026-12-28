@@ -64,7 +64,7 @@ fn a_folder_that_belongs_elsewhere_needs_exactly_the_path_the_owner_saw() {
         look(&host, &place.repo()),
         json!({
             "git": place.repo().join(".git"), "inside": true, "branch": "own-work",
-            "branches": ["main", "own-work"], "commit": last(&place.repo()), "checks": [],
+            "commit": last(&place.repo()), "checks": [], "branches": ["main", "own-work"],
         })
     );
 
@@ -77,8 +77,8 @@ fn a_folder_that_belongs_elsewhere_needs_exactly_the_path_the_owner_saw() {
     assert_eq!(
         seen,
         json!({
-            "git": other.join(".git"), "inside": false, "branch": "main", "branches": ["main"],
-            "commit": last(&other), "checks": [],
+            "git": other.join(".git"), "inside": false, "branch": "main", "commit": last(&other),
+            "checks": [], "branches": ["main"],
         })
     );
 

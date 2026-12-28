@@ -15,7 +15,7 @@ import { ProjectName } from "../ui/project.tsx";
 import { go, href, swapPanel } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { DoneContext, focusOn, useChange, useRead } from "../ui/use.ts";
-import { aboutSays, leadPanel, type Thing } from "./about.ts";
+import { aboutSays, leadPanel, TO_LEAD, type Thing } from "./about.ts";
 import { Settings } from "./Lead.tsx";
 import { NotListed } from "./AgentLine.tsx";
 import { toLead, Starts, theLead } from "./LeadRun.tsx";
@@ -63,8 +63,6 @@ export function LeadPanel({ id, about }: { id: string; about: Thing | undefined 
   );
 }
 
-const FIELD = "to-lead";
-
 function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; talk: LeadMessage[]; about: Thing | undefined }) {
   const written = useWritten(`lead ${project.id}`);
   const change = useChange(undefined, true);
@@ -76,8 +74,11 @@ function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; t
   const at = leadPanel(project.id, about);
   const [opened, open] = useState<string>();
   useEffect(() => {
+    // Words can stand there already, and the owner goes on behind them.
+    const field = document.getElementById(TO_LEAD);
+    if (field instanceof HTMLTextAreaElement && field !== document.activeElement) field.setSelectionRange(field.value.length, field.value.length);
     // The panel was opened for this, or once more from something else.
-    if (document.activeElement?.matches("[data-panel]") || opened !== undefined && opened !== at) focusOn(FIELD);
+    if (document.activeElement?.matches("[data-panel]") || opened !== undefined && opened !== at) focusOn(TO_LEAD);
     open(at);
   }, [at]);
   const swap = (from: string, to?: Thing) => swapPanel(from, leadPanel(project.id, to));
@@ -87,7 +88,7 @@ function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; t
   return (
     <>
       {gone && <p className="note">What you opened this from is not there any more, so the Lead gets only your words.</p>}
-      <Composer to={theLead(project.id, lead)} talk={talk} written={written} id={FIELD} label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...toLead(project.paused, lead, account)}
+      <Composer to={theLead(project.id, lead)} talk={talk} written={written} id={TO_LEAD} label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...toLead(project.paused, lead, account)}
         about={isAbout} done={sent} back={(was) => swap(at, was)} tools={<LeadTool project={project} lead={lead} />} />
     </>
   );
@@ -120,7 +121,7 @@ function Refresh({ project, lead, talk }: { project: string; lead: Lead; talk: L
         <p>The Lead is at work. Refreshing stops it now. Questions that it was looking at come to you. A message of yours without an answer stays, and goes to the Lead with your next tap on Send.</p>
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="outline" className="touch:min-h-touch" onClick={() => ask(false)}>Keep it at work</Button>
-          <DoneContext value={() => ask(false)}><Begin {...{ project, lead, talk }} off={false} stops /></DoneContext>
+          <DoneContext value={(how) => { if (how !== "unknown") ask(false); }}><Begin {...{ project, lead, talk }} off={false} stops /></DoneContext>
         </div>
       </PopoverContent>
     </Popover>
@@ -140,7 +141,7 @@ function Begin({ project, lead: { status, run }, talk, off, stops = false }: { p
   return (
     <Act change={change} shown={shown} off={off} hush size={stops ? undefined : "sm"} look={stops ? "stop" : "plain"} title={off || TITLE} className="touch:min-h-touch" onAct={({ mark, ...was }) =>
       void change.send<LeadMessage[], RefreshLead>(`${paths.project(project)}/lead/refresh`, { ...was, ...(mark !== undefined && { mark }) }, {
-        say: "The Lead begins anew with your next message", shows: paths.read.leadTalk(project), focus: FIELD,
+        say: "The Lead begins anew with your next message", shows: paths.read.leadTalk(project), focus: TO_LEAD,
       })}>{stops ? "Stop it and refresh" : REFRESH}</Act>
   );
 }

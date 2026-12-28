@@ -361,7 +361,7 @@ fn task_plan(task: &store::TaskSummary) -> TaskPlan {
     }
 }
 
-fn point(point: Reached) -> Point {
+pub fn point(point: Reached) -> Point {
     match point {
         Reached::DesignApproved => Point::DesignApproved,
         Reached::Accepted => Point::Accepted,
