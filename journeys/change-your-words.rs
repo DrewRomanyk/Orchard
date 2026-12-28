@@ -7,9 +7,9 @@ mod desk;
 
 use desk::*;
 use orchard_store::{
-    Aim, Change, Decide, Ending, Fate, FateState, Finds, Handed, LeadStatus, MessageView, OwnWords,
-    Progress, Receiver, Refusal, Saving, Store, TalkShown, TalkView, Tapped, UpTo, Verdict, Word,
-    Worker,
+    Aim, Change, Decide, Ending, Fate, FateState, Finds, Handed, LeadStatus, MessageView, Order,
+    OwnWords, Progress, Receiver, Refusal, Saving, Store, TalkShown, TalkView, Tapped, UpTo,
+    Verdict, Word, Worker,
 };
 use sqlx::Result;
 
@@ -599,9 +599,10 @@ async fn a_message_stays_with_its_step_also_if_the_steps_share_an_agent() -> Res
         .execute(&on.desk.raw)
         .await?;
     let begun = done(on.desk.start(&on.task, 0).await?);
-    on.note("Softer", 1, true).await?;
+    let one = on.note("Louder", 1, true).await?;
     let id = on.note("Twice", 1, true).await?;
     done(on.change(id, "Twice", Some("Three times")).await?);
+    done(on.change(one, "Louder", Some("Softer")).await?);
     let gone = on.note("Never mind", 1, true).await?;
     done(on.change(gone, "Never mind", None).await?);
 
@@ -634,7 +635,18 @@ async fn a_message_stays_with_its_step_also_if_the_steps_share_an_agent() -> Res
         .collect();
     assert_eq!(states, [(FateState::Unsure, false, false); 2]);
 
-    let next = done(on.desk.start(&on.task, 1).await?).worker;
+    // The tap that starts the next step names what waits for it, in the words on screen.
+    let refused = on.desk.start(&on.task, 1).await?;
+    assert!(matches!(refused, Tapped::Refused(Refusal::Outdated)));
+    let view = store.task("home", &on.task).await?.unwrap();
+    let waits: Vec<_> = view.phases[1].waiting.iter().map(|one| one.id).collect();
+    let order = Order {
+        pause: on.desk.sees(&on.task).await?,
+        plan: on.desk.plan(&on.task).await?.version,
+        ..order()
+    };
+    let started = store.start(tap(), &second, "base", &[], &waits, order);
+    let next = done(started.await?).worker;
     let told = store.told_before(&next).await?;
     let told: Vec<_> = told.iter().map(|(_, one)| &*one.text).collect();
     assert_eq!(told, ["Softer", "Three times"]);
