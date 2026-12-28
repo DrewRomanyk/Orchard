@@ -683,7 +683,7 @@ test("Home names each project whole where there is room, and a name that is cut 
   const long = names.filter({ hasText: first.name }).first();
   const meets = await long.evaluate((one) => { const { x, y, width, height } = one.getBoundingClientRect(); return document.elementFromPoint(x + width / 2, y + height / 2)!.closest("[title]")?.getAttribute("title"); });
   expect(meets).toBe(first.name);
-  const link = needs(page).getByRole("row").filter({ has: long }).first().getByRole("link");
+  const link = needs(page).getByRole("row").filter({ hasText: first.name }).first().getByRole("link");
   const to = (await link.getAttribute("href"))!;
   await long.click();
   await expect.poll(() => page.url()).toContain(to.slice(to.indexOf("#")));
