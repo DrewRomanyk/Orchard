@@ -514,7 +514,6 @@ test("a finger that was down before Stop came under it does not stop the agent b
   news();
   await expect(read).toBeVisible();
   // However long the finger rests there.
-  await expect(stop).toHaveAttribute("data-moved");
   await rested(stop);
   await lift();
   // A mouse taps only where it went down as well.

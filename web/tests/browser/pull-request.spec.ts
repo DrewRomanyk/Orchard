@@ -821,6 +821,24 @@ test("how the owner wants it opened at this repository stands before the tap, an
   expect(orchard.sent().at(-1)!.body).toMatchObject({ draft: true, text: "Ask @kim. Fixes #12", sends: { becomes: { opens: true, shown: expect.stringContaining("for the shop") } } });
 });
 
+test("a proposal that becomes a draft has to be read first, also if a key was down already", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  const part = await look(page, orchard);
+  await part.getByRole("button", { name: "Open pull request" }).focus();
+  await page.keyboard.down("Space");
+  differs(orchard, { "github.com/tide/timer": { starts: { draft: true } } });
+  // The page asks for the proposal again, because an agent will want one later. That is nothing to read yet.
+  mock.asks(task, {}, { state: "waits" });
+  await expect(part.getByRole("button", { name: "Open draft" })).toBeFocused();
+  await page.keyboard.up("Space");
+  await expect(part).toContainText("Changed while you were here: whether it opens as a draft. Nothing was sent.");
+  expect(orchard.sent()).toEqual([]);
+  await part.getByRole("button", { name: "I read what changed" }).click();
+  await part.getByRole("button", { name: "Open draft" }).click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ draft: true });
+});
+
 test("one that begins as a draft can be sent as none, and a fixed text stays", async ({ page, orchard }) => {
   accepted(orchard);
   differs(orchard, { "github.com/tide/timer": { starts: { draft: true }, with: { text: "Read the ticket." } } });

@@ -46,8 +46,8 @@ export const testComponents = base.extend<{ url: string }>({
   }, { auto: true }],
 });
 
-/** What a button says that took no tap because the page had just moved it. */
-export const NOTHING_SENT = "The page had just moved this button, so nothing was sent.";
+/** What a button says that took no tap because the page had just moved or changed it, or because the tap began on something else. */
+export const NOTHING_SENT = "The page had just moved or changed this button, so nothing was sent.";
 
 /**
  * Waits until the page lets a button take a tap again, and no longer than for anything else here. Playwright by itself looks
@@ -75,12 +75,15 @@ export async function presses(page: Page, { x, y }: { x: number; y: number }): P
   return async () => void await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 }
 
-/** A processor so slow that the page is still busy with the owner's key when news comes. There a timer without a delay comes late. */
+/**
+ * A processor so slow that the page is still busy with the owner's key when news comes. There a timer without a delay comes late.
+ * Every other one takes ten times as long, or the half second in which a button takes no tap could be over before a test taps.
+ */
 export async function slowly(page: Page): Promise<void> {
   await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: 4 });
   await page.evaluate(() => {
     const real = window.setTimeout.bind(window);
-    window.setTimeout = ((then: () => void, ms?: number) => real(then, ms ?? 1000)) as typeof window.setTimeout;
+    window.setTimeout = ((then: () => void, ms?: number) => real(then, ms === undefined ? 1000 : ms * 10)) as typeof window.setTimeout;
   });
 }
 

@@ -99,7 +99,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       {!second && changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
       {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div> : all.map(draw)}
       {reason ? <span className={hush === "all" || hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
-        : missed && <span className="hint" role="status">The page had just moved this button, so nothing was sent.</span>}
+        : missed && <span className="hint" role="status">The page had just moved or changed this button, so nothing was sent.</span>}
       {!second && change.busy && <Sending text={sending} late={late} />}
     </div>
   );
@@ -136,7 +136,7 @@ export function Changed({ shown, then, about, why }: { shown: Shown<object>; the
       <Button variant="outline" disabled={!online} focusableWhenDisabled aria-describedby={online ? undefined : why}
         // The page can come back during a press that began while this was off, and then it counts for what was there at its start.
         onPointerDownCapture={press} onKeyDownCapture={(event) => event.repeat || press()} onPointerUp={release} onPointerCancel={release} onKeyUp={release} onBlur={() => (pressed.current = undefined)}
-        onClick={(event) => { if (event.detail === 0 || beganOn(event.currentTarget)) shown.read(pressed.current ?? shown.round); }}>I read what changed</Button>
+        onClick={(event) => { if (beganOn(event.currentTarget)) shown.read(pressed.current ?? shown.round); }}>I read what changed</Button>
     </div>
   );
 }

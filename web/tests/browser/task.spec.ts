@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { LogLine, Phase } from "../../src/api/types.ts";
-import { audit, beside, dock, doing, expect, made, more, type Orchard, part, standing, step, styled, takes, tapRow, test } from "./orchard.ts";
+import { audit, beside, dock, doing, expect, made, more, type Orchard, part, presses, standing, step, styled, takes, tapRow, test } from "./orchard.ts";
 
 // While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
 test.use({ serviceWorkers: "block" });
@@ -39,6 +39,34 @@ test("a tap in the menu goes to the row that was pressed, also if another one co
   await page.mouse.up();
   await expect(doing(page)).toContainText("Paste a link or a path");
   await expect(page.getByRole("menu")).toHaveCount(0);
+
+  // A finger that went down between two rows chooses neither, whatever is there by its end.
+  await page.keyboard.press("Escape");
+  await expect(doing(page)).toHaveCount(0);
+  const menu = page.getByRole("menu");
+  const rows = () => menu.getByRole("menuitem").evaluateAll((all) => all.map((one) => { const { x, y, width, height } = one.getBoundingClientRect(); return { x: x + width / 2, from: y, to: y + height }; }));
+  const opens = async () => {
+    await page.getByRole("button", { name: "More about this task" }).click();
+    await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
+    return rows();
+  };
+  const working = await opens();
+  await page.keyboard.press("Escape");
+  const stopped = () => { Object.assign(review!, { status: "blocked", run: undefined }); orchard.mock.changed(["t-pays"], ["prj-orchard"]); };
+  stopped();
+  await expect(menu).toHaveCount(0);
+  const before = await opens();
+  await expect(late).toHaveCount(0);
+  const between = before.slice(1).map(({ x, from }, i) => ({ x, y: (before[i]!.to + from) / 2, gap: from - before[i]!.to })).filter(({ gap, y }) => gap > 4 && working.some((row) => row.from + 4 < y && y < row.to - 4));
+  expect(between.length, "a place between two rows gets one").toBeGreaterThan(0);
+  const lift = await presses(page, between[0]!);
+  Object.assign(review!, atWork);
+  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
+  await expect(late).toBeVisible();
+  await lift();
+  await page.waitForTimeout(300);
+  await expect(menu).toBeVisible();
+  await expect(doing(page)).toHaveCount(0);
 
   // Whoever slides to another row and lets go there chose neither.
   await page.keyboard.press("Escape");

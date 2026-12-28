@@ -1,4 +1,4 @@
-import { audit, choices, dock, doing, expect, more, test } from "./orchard.ts";
+import { audit, choices, dock, doing, expect, more, presses, test } from "./orchard.ts";
 import type { Locator, Page } from "@playwright/test";
 
 // What the owner chooses on a task: a list opens on its button, and what needs words beside the task. Nothing opens in the middle.
@@ -168,6 +168,35 @@ for (const [which, name] of [["first", "Write the first-run guide"], ["last", "S
     expect(orchard.sent()).toHaveLength(which === "last" ? 0 : 1);
   });
 }
+
+test("a finger that was down before the list came chooses no row by going up, however long it rests", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  let come = () => {};
+  const held = new Promise<void>((done) => (come = done));
+  const { mock } = orchard;
+  const { handle } = mock;
+  mock.handle = async (req, res) => {
+    if (req.url === "/api/tasks/t-logs/waits") await held;
+    return handle.call(mock, req, res);
+  };
+  const menu = await choices(page, WAIT);
+  const box = (await menu.getByText("Loading the other tasks…").boundingBox())!;
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const lift = await presses(page, at);
+  come();
+  const first = menu.getByRole("option").first();
+  await expect(first).toBeVisible();
+  await expect(menu.locator("[data-moved]")).toHaveCount(0);
+  expect(await first.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), at), "a row is under the finger").toBe(true);
+  await lift();
+  // A mouse taps only where it went down as well.
+  if (phone()) await expect(menu).toContainText("The list had just moved, so nothing was sent.");
+  await expect(menu).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+  await first.click();
+  await expect(menu).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(1);
+});
 
 test("a tap counts for what was on the screen, also if the task went on meanwhile", async ({ page, orchard }) => {
   const { mock } = orchard;

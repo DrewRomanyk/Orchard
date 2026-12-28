@@ -1955,6 +1955,8 @@ for (const [name, one] of Object.entries(COMES)) {
     // However long the finger rests there.
     await expect(now).toBeVisible();
     await expect(now).not.toHaveAttribute("data-moved");
+    // Whatever is clicked meanwhile without that finger.
+    await page.locator("#title").evaluate((el: HTMLElement) => el.click());
     await lift();
     // A mouse taps only where it went down as well.
     if (one.was !== undefined || test.info().project.name === "phone") await expect(page.getByText(NOTHING_SENT)).toBeVisible();
