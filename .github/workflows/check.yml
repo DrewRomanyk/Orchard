@@ -25,10 +25,11 @@ jobs:
   check:
     # Nobody may take the end of a job that checked nothing for a check that passed. So none is ever skipped, which GitHub
     # counts as good, and each writes the status that counts.
-    name: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Check' }}
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'Not checked, because it comes from a fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Check' }}
     # The whole of next needs the computer that is fast at it, and takes it from no pull request that waits. Which one has that label
-    # can change at any time, see runner.sh.
-    runs-on: ${{ github.event_name == 'push' && 'orchard-whole' || 'orchard-quick' }}
+    # can change at any time, see runner.sh. What comes from a fork gets a computer of GitHub, which only says that nothing is checked. A fork can change
+    # this file too, so before-job.sh decides.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'push' && 'orchard-whole' || 'orchard-quick' }}
     # With the time it waits in the lane, where several checks of up to an hour can be before it.
     timeout-minutes: 360
     defaults:
@@ -36,13 +37,14 @@ jobs:
         shell: bash
     env:
       SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      KIND: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}
+      KIND: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}
     steps:
       - name: Say what happens
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           case $KIND in
+            fork) echo 'Nothing is checked, because this comes from a fork. Who may write to this repository can push the branch here.'; exit 1 ;;
             check) says='The check runs, or waits in the lane.' ;;
             draft) says='Not checked, because it is a draft. The label "check" asks for it.' ;;
             *)
