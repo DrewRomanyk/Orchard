@@ -176,6 +176,8 @@ test("a lost tap to a Lead that is there stays the very same one after a reload,
   const { mock } = orchard;
   const unknown = page.getByText("It is not known whether this arrived.");
   await orchard.open("projects/prj-orchard/new-initiative");
+  const sent: string[] = [];
+  page.on("request", (one) => { if (one.method() === "POST" && one.url().endsWith(TO_LEAD)) sent.push(JSON.stringify(one.postDataJSON())); });
   await wish(page).fill("Calm nights");
   mock.loseAnswers = mock.loseNews = true;
   await send(page).click();
@@ -188,9 +190,11 @@ test("a lost tap to a Lead that is there stays the very same one after a reload,
   for (const one of [wish(page), name(page), projectChoice(page)]) await expect(one).toBeDisabled();
   await send(page).click();
   await there(page, "Calm nights", "Quiet nights");
-  const [first, second, ...more] = taps(orchard);
-  expect(second).toEqual(first);
-  expect([more, made(orchard, "Calm nights")]).toEqual([[], []]);
+  // The page sent it twice. Chrome sends one again by itself when its connection breaks, so the Host can get more of them.
+  expect(sent).toHaveLength(2);
+  expect(new Set([...sent, ...taps(orchard).map(({ body }) => JSON.stringify(body))]).size).toBe(1);
+  expect(made(orchard, "Calm nights")).toEqual([]);
+  expect(made(orchard, "Quiet nights")).toHaveLength(1);
 });
 
 test("whoever lets go of a lost tap can change the words again, also after a reload", async ({ page, orchard }) => {
