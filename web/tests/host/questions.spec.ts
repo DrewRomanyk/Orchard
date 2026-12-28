@@ -55,7 +55,7 @@ test("the owner answers all questions of a worker with one tap, and it goes on o
   await expect(card(page, "Which bell rings").getByRole("textbox")).toHaveValue("The old one.");
   await card(page, "When does the night begin?").getByRole("textbox").fill("At ten.");
   await expect(page.getByText(/^Implement goes on with/)).toBeVisible();
-  await expect(dock(page), "the button stands far from that line").toContainText("3 of 3 chosen, then Implement goes on");
+  await expect(dock(page), "the button stands far from that line").toContainText("3 of 3 ready, then Implement goes on");
   expect(answers(orchard)).toEqual([]);
   await audit(page);
   await send(page, "Send 3 answers").click();
@@ -72,6 +72,12 @@ test("the owner answers all questions of a worker with one tap, and it goes on o
 
 test("some answers alone start nothing, and the last one does", async ({ page, orchard }) => {
   await asked(page, orchard, CLOCK, NIGHT);
+  // Whoever tapped an answer can still leave the question open.
+  await card(page, "Which clock counts?").getByRole("radio", { name: "Something else" }).check();
+  await expect(send(page, "Send answers")).toHaveAccessibleDescription("Write your answer to question 1 first.");
+  await card(page, "Which clock counts?").getByRole("button", { name: "Leave it open (question 1)" }).click();
+  await expect(card(page, "Which clock counts?").getByRole("heading")).toBeFocused();
+  await expect(send(page, "Send answers")).toHaveAccessibleDescription("Choose an answer first.");
   await card(page, "Which clock counts?").getByRole("radio", { name: /^The one at home/ }).check();
   await expect(page.getByText("1 question stays open. Implement goes on once you give the last answer.")).toBeVisible();
   await send(page, "Send 1 answer").click();
@@ -86,6 +92,7 @@ test("some answers alone start nothing, and the last one does", async ({ page, o
   await expect(row).toContainText("When does the night begin?");
   await expect(row).not.toContainText("questions:");
   await page.goBack();
+  await expect(send(page, "Send answers")).toHaveAccessibleDescription("Write your answer first.");
   await card(page, "When does the night begin?").getByRole("textbox").fill("At ten.");
   await send(page, "Send 1 answer").click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible();
@@ -115,6 +122,7 @@ test("an answer that is lost is no second one, and another window's answer stops
   expect(answers(orchard), "one tap in each window").toHaveLength(2);
   await page.getByRole("link", { name: "About this task" }).click();
   await expect(page.getByText(/^2 workers so far$/), "it went on once").toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("orchard.answers")), "nothing stays of what nobody can answer any more").toBeNull();
 });
 
 test("what another window did meanwhile is still news after the owner's own tap", async ({ page, context, orchard }) => {

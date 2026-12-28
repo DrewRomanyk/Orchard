@@ -19,8 +19,8 @@ import { Begin, Waiting } from "./Begin.tsx";
 import { goesOnWithOlder, isHeld } from "./facts.ts";
 import { begins } from "./Next.tsx";
 import { leadTo } from "./Part.tsx";
-import { askedWith } from "./answer.ts";
-import { decidesAny, Question, Questions } from "./Question.tsx";
+import { askedWith, goesOn } from "./answer.ts";
+import { decides, decidesAny, Question, Questions } from "./Question.tsx";
 import { ReviewTextPart } from "./ReviewText.tsx";
 import type { TaskView } from "./Task.tsx";
 import { useStanding } from "./TaskHead.tsx";
@@ -141,7 +141,8 @@ export function PhaseBody({ phase, view, except, result }: { phase: Phase; view:
   const open = mine.filter((one) => one.state === "open");
   const decided = phase.status === "result" || phase.status === "done";
   // What one worker asked at once, because one bar at the bottom decides. The others stand below it, each as a line.
-  const first = decided ? undefined : open.find((one) => one.with === "owner") ?? open[0];
+  // It also stays while the owner corrects the Lead there, if the last open one is answered meanwhile.
+  const first = decided ? undefined : open.find((one) => one.with === "owner") ?? open[0] ?? mine.find((one) => correcting.includes(one.id) && decides(one, phase, task, true));
   const together = first ? askedWith(first, task) : [];
   const asks = first !== undefined && decidesAny(first, phase, task, correcting);
   const dropped = task.stage === "dropped";
@@ -170,7 +171,9 @@ export function Notes({ phase, view: { task, project, accounts } }: { phase: Pha
   const next = lastOfAgent(task, phase);
   const who = next ? <Inert text={accountName(accounts, next.accountId)} /> : "An agent";
   // Only here another one comes for sure, so only here somebody waits for it.
-  const comes: ReactNode = status === "asks" ? <>{who} goes on once {open.length > 1 ? "all questions are" : "the question is"} answered.{open.some((one) => one.with === "lead") && " If the last answer is the Lead’s, you continue yourself."}</>
+  const all = open.length > 1 ? "all questions are" : "the question is";
+  const itself = phase.run && goesOn(phase.run.generation, phase, accounts?.find(({ id }) => id === phase.run!.accountId), accounts !== undefined) !== "asks";
+  const comes: ReactNode = status === "asks" ? !itself ? <>You continue <Inert text={phase.name} /> once {all} answered.</> : <>{who} goes on once {all} answered.{open.some((one) => one.with === "lead") && " If the last answer is the Lead’s, you continue yourself."}</>
     : status === "waits" ? <>{who} goes on once there is news of what it waits for.</>
     : status === "blocked" ? <>{who} begins <Inert text={phase.name} /> once nothing is in its way any more.</>
     : status === "result" && tries?.next?.is === "again" ? <>{who} goes on by itself{isHeld(task, project) && " once the project goes on"}, because a check failed.</>

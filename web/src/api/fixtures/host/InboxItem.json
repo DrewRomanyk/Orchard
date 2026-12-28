@@ -58,6 +58,7 @@
     "kind": "question",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -78,6 +79,7 @@
     "kind": "result",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -98,6 +100,7 @@
     "kind": "stopped",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -118,6 +121,7 @@
     "kind": "continue",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -138,6 +142,7 @@
     "kind": "approve_design",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -158,6 +163,7 @@
     "kind": "start",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -178,6 +184,7 @@
     "kind": "working",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -198,6 +205,7 @@
     "kind": "waiting",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -218,6 +226,7 @@
     "kind": "lead_answered",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -238,6 +247,7 @@
     "kind": "done",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -258,6 +268,7 @@
     "kind": "branch",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -278,6 +289,7 @@
     "kind": "pull_request",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -298,6 +310,7 @@
     "kind": "unseen",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -318,6 +331,7 @@
     "kind": "action",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -338,6 +352,7 @@
     "kind": "news",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -358,6 +373,7 @@
     "kind": "wish",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
@@ -378,6 +394,7 @@
     "kind": "to_open",
     "phaseId": "p-1",
     "project": "Orchard",
+    "questions": 3,
     "requestId": "q-1",
     "section": "needs_you",
     "step": {
