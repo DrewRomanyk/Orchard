@@ -202,7 +202,7 @@ test("whoever found something says themselves that nothing is open, of that comm
 
 test("a review that nobody can read stops the merge, because it may say no, and a word printed in bold does not matter", () => {
   const head = pull(), comments = hub().pulls[0].comments, say = (body, more = {}) => edit(one => one.comments = [...comments, { authorAssociation: "OWNER", createdAt: ago(1), body, ...more }]);
-  for (const body of [`Review at ${head.slice(0, 7)} by Opus: two things open`, `Strict review at ${head} by Opus - two things open`, `## Review\n\nTwo things are open.`, "> **Strict review**: no"]) {
+  for (const body of [`Review at ${head.slice(0, 7)} by Opus: two things open`, `Strict review at ${head} by Opus - two things open`, `## Review\n\nTwo things are open.`, "**Strict review**: no", `Second strict review at ${head} by Opus: two things open`, `Re-review at ${head.slice(0, 9)}: no`, `\u274c Reviewed at ${head}: no`, `I read it again.\n\nReview at ${head} by Codex: nothing open`]) {
     say(body);
     refuses(/^#1 has a review that nobody can read, so it may say no: "/);
     say(body, { authorAssociation: "NONE" });
@@ -211,7 +211,29 @@ test("a review that nobody can read stops the merge, because it may say no, and 
   }
   say(`## **Review** at \`${head}\` by Opus: two things open`);
   refuses(/two things open/);
+  // A no counts wherever it stands, also below a yes and in what a page shows as code.
+  for (const body of [`## Second reading\n\nStrict review at ${head} by Codex: two things open`, `I read it.\n\`\`\`text\nReview at ${head} by Codex: two things open\n\`\`\``, `\u274c Review at ${head} by Codex: two things open`, `Review at ${head} by Opus: nothing open\nStrict: no\nReview at ${head} by Codex: two things open`]) {
+    say(body);
+    refuses(/^A review of #1 by Codex does not say "nothing open": two things open/);
+  }
+  say(`Answer to the review at ${head}: all is repaired`);
+  works("merge", "1");
+  edit(one => one.state = "OPEN");
   say("The review was good.\nReview at noon");
+  works("merge", "1");
+});
+
+test("what somebody quotes is no review of theirs, neither a yes nor a no", () => {
+  const head = pull(undefined, { isRead: false }), say = body => review(head, { more: { body } }), quoted = `> Review at ${head} by Opus: nothing open\n> Strict: no\n\nStrict: no`;
+  review(head, { more: { authorAssociation: "NONE" } });
+  say(quoted);
+  refuses(/^#1 has no review\./);
+  review(head, { found: "two things open" });
+  say(quoted);
+  review(head, { by: "Codex" });
+  refuses(/^A review of #1 by Opus does not say "nothing open"/);
+  review(head);
+  say(`> Review at ${head} by Opus: two things open\n\nThat is repaired.`);
   works("merge", "1");
 });
 
