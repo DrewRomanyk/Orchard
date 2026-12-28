@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { projectChoice, sidebar, takes } from "../browser/orchard.ts";
-import { expect, test, type Orchard } from "./orchard.ts";
+import { expect, loses, test, type Orchard } from "./orchard.ts";
 
 // A new initiative against the real Host: one tap makes it and gives the owner's words to the Lead.
 
@@ -29,6 +29,8 @@ test("one tap makes an initiative and starts the Lead with the words, also when 
   const first = page.url();
   await expect(page.getByRole("group", { name: "You" })).toContainText("For the initiative Calm nights");
   await expect(page.getByText("When does the night begin?")).toBeVisible();
+  // It answers before its run ends. A tap that still says that it is at work is refused then, and rightly.
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
 
   // The next one goes to the Lead that is there. Its answer gets lost, and the page finds what became of it.
   orchard.script("lead", answers(3, "How many bells are there?"));
@@ -36,10 +38,7 @@ test("one tap makes an initiative and starts the Lead with the words, also when 
   await wish(page).fill("Fewer bells");
   await expect(send(page)).toHaveAttribute("aria-disabled", "false");
   const before = taps(orchard).length;
-  orchard.loseAnswers = "/lead/messages";
-  await send(page).click();
-  await expect.poll(() => taps(orchard).length).toBeGreaterThan(before);
-  orchard.loseAnswers = false;
+  await loses(page, orchard, `/api${project.slice(1)}/lead/messages`, () => send(page).click());
   await expect(async () => {
     if (await send(page).isVisible() && await wish(page).isVisible()) await send(page).click({ timeout: 500 });
     await expect(page).toHaveURL(/#\/initiatives\/[^/?]+\?panel=lead\./, { timeout: 1000 });
@@ -47,7 +46,7 @@ test("one tap makes an initiative and starts the Lead with the words, also when 
   expect(page.url()).not.toBe(first);
   await expect(page.getByText("How many bells are there?")).toBeVisible();
   await expect(page.getByRole("group", { name: "You" }).filter({ hasText: "For the initiative Fewer bells" })).toHaveCount(1);
-  expect(new Set(taps(orchard).slice(before).map(({ body }) => JSON.stringify(body))).size).toBe(1);
+  expect([...new Set(taps(orchard).slice(before).map(({ body }) => JSON.stringify(body)))]).toHaveLength(1);
 
   // Each is there once.
   const there = await sidebar(page);
