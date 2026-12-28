@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, more, part, test } from "./orchard.ts";
+import { audit, doing as besideTask, expect, more, part, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?artifact=art-pull";
@@ -67,7 +67,7 @@ test("where nobody works, one more thing is linked right at the list, and opens 
   await audit(page);
   const add = list.getByRole("button", { name: "Add" });
   await add.click();
-  await expect(page.getByRole("dialog", { name: "Add an artifact" })).toBeVisible();
+  await expect(besideTask(page).getByRole("heading", { name: "Add an artifact" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(add).toBeFocused();
   await add.click();
@@ -75,7 +75,7 @@ test("where nobody works, one more thing is linked right at the list, and opens 
   await field.fill("/home/kim/flags.json#menu");
   await field.press("Enter");
   await page.getByRole("button", { name: "Add it to this task" }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(besideTask(page)).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Artifact overview" }).getByRole("heading", { name: "menu" })).toBeVisible();
 });
 

@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { ActsThen, PullRequest } from "../../src/api/types.ts";
-import { audit, dock, expect, more, sidebar, standing, step, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, dock, doing, expect, more, type Orchard, sidebar, standing, step, tapRow, test } from "./orchard.ts";
 
 const PATH = "/api/tasks/t-index/pull-request";
 
@@ -573,9 +573,9 @@ test("the filled button is what helps now: more work while something is wrong th
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await overview.getByRole("button", { name: "Ask for changes" }).click();
-  await expect(page.getByRole("dialog", { name: /^Reopen / })).toBeVisible();
+  await expect(doing(page).getByRole("heading", { name: /^Reopen / })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(doing(page)).toHaveCount(0);
   one.fields = one.fields.filter(({ name }) => name !== "changes_requested");
   stands({});
   await expect(overview.getByRole("button", { name: "Merge…" })).toHaveClass(filled);

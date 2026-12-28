@@ -72,6 +72,12 @@ export const landed = (): HTMLElement | false | null => (document.activeElement?
 
 export const title = (): HTMLElement | null => document.querySelector<HTMLElement>("#main h1");
 
+/** Gives the focus back to what opened something above the page. A tap beside it can take the focus to nothing first. Whoever went on elsewhere stays there. */
+export function giveBack(to: HTMLElement | null | undefined): void {
+  const now = document.activeElement;
+  if (now === document.body || now === title()) to?.focus({ preventScroll: true });
+}
+
 /** What came while something lay above the page. If nobody can see it by now, the title says where the owner is. */
 export const came = (): HTMLElement | null => (missed && !missed.checkVisibility() ? title() : missed ?? null);
 

@@ -188,7 +188,7 @@ export function AskMeFirst({ task, number, focus }: { task: Task; number: number
   );
 }
 
-export function Arrange({ view }: { view: TaskView }) {
+export function Arrange({ view }: { view: Pick<TaskView, "task" | "project" | "projectUnread" | "accounts"> }) {
   const { task, project, projectUnread, accounts } = view;
   const change = useChange();
   const phases = unstarted(task);

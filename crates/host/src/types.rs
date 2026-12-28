@@ -2380,6 +2380,21 @@ sent! {
         more: Vec<ChangedName>,
     }
 
+    /// What one more wait of the task would be about now.
+    struct CouldWait {
+        /// The step that the task is at. It and every step after it would wait.
+        step: StepKind,
+        /// The tasks that it cannot wait for from there until they are merged, or accepted if they
+        /// only read.
+        not: Vec<CannotWait>,
+        ;
+        /// The name of the phase, if `step` is one.
+        phase: String,
+    }
+
+    /// `why` is Orchard's sentence, such as that both would wait for ever.
+    struct CannotWait { task_id: Id, why: String, }
+
     /// What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell.
     struct WouldBring {
         /// The branch as the owner knows it.

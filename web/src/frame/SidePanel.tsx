@@ -1,11 +1,11 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Button } from "../components/button.tsx";
 import { Close, Narrow, Widen } from "../components/icons.tsx";
-import { instead, isField, onTop, title } from "../ui/focus.ts";
+import { closed, giveBack, instead, isField, onTop, title } from "../ui/focus.ts";
 import { Title } from "../ui/parts.tsx";
 import { closePanel, fillWithPanel, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
-import { useWide } from "../ui/use.ts";
+import { focusOn, useWide } from "../ui/use.ts";
 import { useWalk } from "./lines.ts";
 
 // What stands at the right beside any page. The address has it as `panel=lead.prj-1`, so it can be kept, and Back closes it.
@@ -55,6 +55,16 @@ export function PanelLink({ panel, open, onClick, ...props }: Omit<ComponentProp
       openPanel(panel);
     }} />
   );
+}
+
+/** From a menu. On a phone the panel hides the page, and a menu of a hidden page never finishes closing. So the panel comes after it, and the focus can go back to the button. */
+export function afterMenu(panel: string, button?: HTMLElement | null): void {
+  const at = location.hash;
+  void closed().then(() => {
+    if (location.hash !== at) return;
+    giveBack(button);
+    openPanel(panel);
+  });
 }
 
 /** Whether the Lead of this project is open beside the page, whatever it is asked about. Its field is the only one then. */
@@ -128,7 +138,13 @@ export function usePanelFocus(open: Panel | undefined, page: string, room: boole
   useLayoutEffect(() => {
     const was = last.current;
     last.current = { panel, address, page, room };
-    if (was.panel === panel || was.page !== page || !was.room || !room) return;
+    if (was.panel === panel || was.page !== page) return;
+    if (!was.room || !room) {
+      // The page was away meanwhile, and its title takes the focus as it comes back. What has a name of its own gets it again after that.
+      if (panel !== undefined && was.panel === undefined) opener.current = { was: document.activeElement, at: hash };
+      else if (panel === undefined && !room && opener.current?.was?.id) focusOn(opener.current.was.id);
+      return;
+    }
     if (panel !== undefined) {
       if (was.panel === undefined) opener.current = { was: document.activeElement, at: hash };
       document.querySelector<HTMLElement>("[data-panel]")?.focus({ preventScroll: true });
@@ -142,7 +158,9 @@ export function usePanelFocus(open: Panel | undefined, page: string, room: boole
     // After the page loaded again nobody knows what opened it, but what leads to it is there.
     const at = from?.at ?? withPanel(hash, was.address);
     const link = [...document.querySelectorAll<HTMLElement>("a[href]")].find((one) => one.getAttribute("href") === at);
-    const back = from?.was !== document.body && from?.was?.isConnected ? from.was as HTMLElement : link ?? instead();
+    // What stands beside a task made room for the panel, and is drawn anew.
+    const again = from?.was?.id ? document.getElementById(from.was.id) : null;
+    const back = from?.was !== document.body && from?.was?.isConnected ? from.was as HTMLElement : again ?? link ?? instead();
     back?.focus({ preventScroll: true });
   }, [panel, address, page, room, hash]);
 }

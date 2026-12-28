@@ -2196,6 +2196,18 @@ pub fn would_bring() -> WouldBring {
     }
 }
 
+pub fn could_wait() -> CouldWait {
+    let circle = CannotWait {
+        task_id: s("T2"),
+        why: s("None of these could ever start."),
+    };
+    CouldWait {
+        step: StepKind::Phase,
+        phase: Some(s("Build")),
+        not: vec![circle],
+    }
+}
+
 pub fn review_text() -> ReviewText {
     ReviewText {
         start: s("**Review of commit c1.**"),

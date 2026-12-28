@@ -5,18 +5,17 @@ import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, PutAway, SeeThread, StartThread, Thread, ThreadMessage } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { Again, Dots, Outside, Settled, Snoozed, ToTask } from "../components/icons.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
-import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
+import { afterMenu, PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
 import { CLEANS_UP, Composer, Field, Known, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
 import { Act, Place, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
-import { go, href, openPanel } from "../ui/route.ts";
+import { go, href } from "../ui/route.ts";
 import { useClock } from "../ui/settings.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { chosenTime, laterFrom, typedAs } from "../ui/snooze.ts";
@@ -150,7 +149,7 @@ export function ThreadPage({ id }: { id: string }) {
       {({ thread, talk }) => (
         <div className={TALK}>
           <Title name={thread.begins} focus={false} className="sr-only"><Inert text={thread.begins} /></Title>
-          <Tools thread={thread} newest={talk.at(-1)?.n ?? thread.newest} accounts={accounts} />
+          <Tools thread={thread} newest={talk.at(-1)?.n ?? thread.newest} />
           <Place id="thread-tools" />
           <Became thread={thread} />
           <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} foot={<Reply thread={thread} talk={talk} accounts={accounts} />} />
@@ -180,6 +179,24 @@ export function ThreadPanel({ id }: { id: string }) {
   );
 }
 
+/** Every line of what its agent did, beside the thread. */
+export function LogPanel({ id }: { id: string }) {
+  const accounts = useAccounts().value;
+  return (
+    <WaitPage of={useRead(paths.read.thread(id))} name="thread">
+      {({ status, run, reads, begins }) => (
+        <>
+          <PanelTitle name={`The log of its runs: ${begins}`}>The log of its runs</PanelTitle>
+          <div className="mx-auto grid w-full max-w-232 grid-cols-[minmax(0,1fr)] gap-4 px-4 pt-4 pb-10">
+            {reads && <Reads reads={reads} />}
+            <Conversation to={{ is: "worker", log: paths.read.threadLog(id), atWork: status === "working", run }} accounts={accounts} opened />
+          </div>
+        </>
+      )}
+    </WaitPage>
+  );
+}
+
 /** On a small screen, and beside a panel, only its sign. */
 const WORDS = "@max-3xl/bar:sr-only";
 const SIZE = "min-h-8 no-underline @max-3xl/bar:w-8 @max-3xl/bar:px-0 touch:min-w-touch";
@@ -192,9 +209,8 @@ const IN_MENU = "hidden max-[20rem]:flex";
 const RESTS_NOT = "threads-at-work";
 
 /** What the owner does with the thread as a whole. */
-function Tools({ thread, newest, accounts }: { thread: Thread; newest: number; accounts: Account[] | undefined }) {
-  const { id, status, place, reads } = thread;
-  const [log, open] = useState(false);
+function Tools({ thread, newest }: { thread: Thread; newest: number }) {
+  const { id, status, place } = thread;
   const [snoozing, snooze] = useState(false);
   const [sign, menu] = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
   const { busy, put } = usePutAway(thread, newest);
@@ -222,18 +238,11 @@ function Tools({ thread, newest, accounts }: { thread: Thread; newest: number; a
           <DropdownMenuContent align="end">
             <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => snooze(true)}>{snoozes}…</DropdownMenuItem>
             <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => put(!settled)}>{settle}</DropdownMenuItem>
-            <DropdownMenuItem className={IN_MENU} onClick={() => openPanel(turn)}>Turn into a task</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => open(true)}>The log of its runs</DropdownMenuItem>
+            <DropdownMenuItem className={IN_MENU} onClick={() => afterMenu(turn)}>Turn into a task</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => afterMenu(`log.${id}`)}>The log of its runs</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </BarEnd>
-      <Dialog open={log} onOpenChange={open}>
-        <DialogContent className="max-w-3xl">
-          <DialogHeader><DialogTitle>The log of its runs</DialogTitle></DialogHeader>
-          {reads && <Reads reads={reads} />}
-          <Conversation to={{ is: "worker", log: paths.read.threadLog(id), atWork: status === "working", run: thread.run }} accounts={accounts} opened />
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

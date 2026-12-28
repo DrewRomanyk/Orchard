@@ -231,3 +231,5 @@ export function fillWithPanel(full: boolean): void {
   go(href(place.path, { ...Object.fromEntries(place.query), [FULL]: full ? 1 : undefined }), { replace: true });
 }
 export const closePanel = (): void => back(withPanel(place.hash), true);
+/** The same for one that asks for it later, as after an answer. By then another one can be open in its place. */
+export const closeThis = (panel: string): void => { if (place.query.get(PANEL) === panel) closePanel(); };

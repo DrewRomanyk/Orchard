@@ -1,0 +1,244 @@
+import { audit, choices, doing, expect, more, test } from "./orchard.ts";
+import type { Locator, Page } from "@playwright/test";
+
+// What the owner chooses on a task: a list opens on its button, and what needs words beside the task. Nothing opens in the middle.
+
+const WAIT = "Let it wait for another task…";
+const LATE = "Refuse late saves from a stopped worker";
+const menuButton = (page: Page) => page.getByRole("button", { name: "More about this task" });
+const phone = () => test.info().project.name === "phone";
+const row = (menu: Locator, name: string | RegExp) => menu.getByRole("option", { name });
+
+test("one tap lets a task wait for another one, from the step it is at", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const menu = await choices(page, WAIT);
+  await expect(menu).toContainText("Build and every step after it wait until the task you tap is merged.");
+  // Which project, and the short name.
+  await expect(row(menu, /worth it/)).toHaveText(/^EP-1 .* Engineering pack$/);
+  await audit(page);
+  await row(menu, new RegExp(LATE)).click();
+  await expect(menu).toHaveCount(0);
+  await expect(menuButton(page)).toBeFocused();
+  await expect(page.getByRole("region", { name: "Waits for this" })).toContainText(LATE);
+  expect(orchard.sent()).toMatchObject([{ path: "/api/tasks/t-logs/waits", body: { waits: [{ on: "t-late", step: "phase", phase: "Build", until: "merged" }] } }]);
+});
+
+test("a choice opens on its button, and Escape or a tap beside it closes it and changes nothing", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const at = (await menuButton(page).boundingBox())!;
+  for (const name of [WAIT, "Put it into an initiative…"]) {
+    for (const way of ["Escape", "beside", "Close"]) {
+      // Behind the list a screen reader finds nothing, so this is no search for a heading.
+      const title = page.locator("#title");
+      const before = await title.boundingBox();
+      const menu = await choices(page, name);
+      await expect.poll(async () => Math.abs((await menu.boundingBox())!.y - at.y - at.height), "right below its button").toBeLessThan(12);
+      const box = (await menu.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      expect(await title.boundingBox(), "the page stays where it is").toEqual(before);
+      // On a small screen the keyboard would cover half of the rows, so it comes only for whoever taps the field.
+      if (!phone()) await expect(menu.getByRole("combobox")).toBeFocused();
+      if (way === "Escape") await page.keyboard.press("Escape");
+      else if (way === "Close") await menu.getByRole("button", { name: "Close" }).click();
+      else await page.mouse.click(20, page.viewportSize()!.height - 20);
+      await expect(menu).toHaveCount(0);
+      await expect(menuButton(page)).toBeFocused();
+    }
+  }
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("the keys alone find and take a row, and Enter takes none before that", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const menu = await choices(page, WAIT);
+  await menu.getByRole("combobox").focus();
+  // It can still be held down from the menu that led here.
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+  await page.keyboard.type("late saves");
+  await expect(menu.getByRole("option")).toHaveCount(2);
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveCount(0);
+  await expect(menuButton(page)).toBeFocused();
+  expect(orchard.sent()).toHaveLength(1);
+
+  const moves = await choices(page, "Put it into an initiative…");
+  await moves.getByRole("combobox").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(moves.locator("[data-highlighted]")).toHaveText("Nothing is lost when a worker stops");
+  await page.keyboard.press("Enter");
+  await expect(moves).toHaveCount(0);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-logs/initiative", body: { initiativeId: "i-handoff" } });
+});
+
+test("a key that is held down, and the second tap of a double tap, choose nothing", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const menu = await choices(page, WAIT);
+  await menu.getByRole("combobox").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.locator("[data-highlighted]")).toHaveCount(1);
+  // Only the repeats of a key that went down before this opened.
+  await menu.getByRole("combobox").evaluate((field) => { for (let i = 0; i < 3; i++) field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true })); });
+  await row(menu, new RegExp(LATE)).evaluate((one) => { one.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 })); });
+  await page.waitForTimeout(100);
+  await expect(menu).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("what would close a circle says why it cannot be chosen", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.task("t-late").plan.waits = [{ on: "t-logs", step: "phase", phase: "Build", until: "merged", why: "", byOwner: true, reads: "not_yet", notInBase: false }];
+  await orchard.open("tasks/t-logs");
+  const menu = await choices(page, WAIT);
+  const circle = row(menu, new RegExp(LATE));
+  await expect(circle).toContainText("None of these could ever start.");
+  await expect(circle).toHaveAttribute("aria-disabled", "true");
+  await circle.click({ force: true });
+  await menu.getByRole("combobox").fill("late saves");
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+  await expect(row(menu, /first-run guide/)).toHaveCount(0);
+  await menu.getByRole("combobox").fill("");
+  await expect(row(menu, /first-run guide/)).not.toHaveAttribute("aria-disabled");
+});
+
+test("a list that comes late says so, and takes no tap that was on its way before it came", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  let come = () => {};
+  const held = new Promise<void>((done) => (come = done));
+  await page.route("**/api/tasks/t-logs/waits", async (route) => { await held; await route.continue(); });
+  const menu = await choices(page, WAIT);
+  await expect(menu).toContainText("Loading the other tasks…");
+  await expect(menu.getByRole("option")).toHaveCount(0);
+  await page.waitForTimeout(400);
+  come();
+  const first = row(menu, new RegExp(LATE));
+  await expect(first).toBeVisible();
+  const { x, y, width, height } = (await first.boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(menu).toContainText("The list had just moved, so nothing was sent.");
+  expect(orchard.sent()).toEqual([]);
+  await expect(menu.locator("[data-moved]")).toHaveCount(0);
+  await first.click();
+  await expect(menu).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(1);
+});
+
+test("a tap counts for what was on the screen, also if the task went on meanwhile", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-logs");
+  await orchard.open("tasks/t-logs");
+  let menu = await choices(page, WAIT);
+  // Somebody else moved on what the owner reads here.
+  task.plan.version++;
+  mock.changed(["t-logs"], ["prj-orchard"]);
+  await expect(menu).toContainText("Changed while you were here: what this task waits for. Nothing was sent.");
+  await expect(row(menu, new RegExp(LATE))).toHaveAttribute("aria-disabled", "true");
+  await row(menu, new RegExp(LATE)).click({ force: true });
+  expect(orchard.sent()).toEqual([]);
+  await menu.getByRole("button", { name: "I read what changed" }).click();
+  await expect(menu.getByText("Changed while you were here")).toHaveCount(0);
+  // A task that is dropped meanwhile stays where it was, so no other row comes under the finger.
+  const stands = async () => (await row(menu, /Name branches/).boundingBox())!.y;
+  const before = await stands();
+  mock.task("t-council").stage = "dropped";
+  mock.changed(["t-council"], ["prj-pack"]);
+  await expect(row(menu, /worth it/)).toContainText("It was dropped.");
+  // The reason makes its own row a little higher, and the list may follow that. No other row takes its place with so little.
+  expect(Math.abs(await stands() - before)).toBeLessThan(8);
+  await page.keyboard.press("Escape");
+
+  // Where the task belongs changed, and the page has not heard of it yet. Then the Host says no, and the menu says why.
+  mock.initiatives.push({ ...structuredClone(mock.initiatives[0]!), id: "i-packs", name: "Packs", tasks: [] });
+  mock.changed([], ["prj-orchard"]);
+  await page.reload();
+  menu = await choices(page, "Put it into an initiative…");
+  await expect(row(menu, "Packs")).toBeVisible();
+  task.initiativeId = "i-handoff";
+  mock.initiatives[0]!.tasks.push("t-logs");
+  await row(menu, "Packs").click();
+  await expect(menu.getByRole("alert")).toContainText("This task belongs to another initiative now.");
+  expect(task.initiativeId).toBe("i-handoff");
+});
+
+test("a new initiative is made beside the task and takes it at once", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const menu = await choices(page, "Put it into an initiative…");
+  await menu.getByRole("combobox").fill("nothing like it");
+  await expect(menu).toContainText("No initiative fits. Try fewer words.");
+  await row(menu, "New initiative…").click();
+  const form = doing(page);
+  await form.getByLabel("Name").fill("Logs that people read");
+  await form.getByLabel("Goal").fill("Nobody scrolls for an error.");
+  await form.getByLabel("Reached when").fill("The first error is on the first screen.");
+  await audit(page);
+  await form.getByRole("button", { name: "Create initiative" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Logs that people read" })).toBeVisible();
+  const { initiativeId } = orchard.mock.task("t-logs");
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/initiatives", "/api/tasks/t-logs/initiative"]);
+  expect(orchard.sent()[1]!.body).toMatchObject({ initiativeId });
+});
+
+test("if a new initiative is there but the task did not go into it, the page says so and has the button for it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-logs?panel=do.t-logs.initiative");
+  const form = doing(page);
+  await form.getByLabel("Name").fill("Logs that people read");
+  await form.getByLabel("Goal").fill("Nobody scrolls for an error.");
+  await form.getByLabel("Reached when").fill("The first error is on the first screen.");
+  await page.route("**/api/tasks/t-logs/initiative", (route) => {
+    mock.task("t-logs").initiativeId = "i-handoff";
+    mock.initiatives[0]!.tasks.push("t-logs");
+    void route.continue();
+  }, { times: 1 });
+  await form.getByRole("button", { name: "Create initiative" }).click();
+  await expect(form.getByRole("alert")).toContainText("This task belongs to another initiative now.");
+  await expect(form).toContainText("The initiative Logs that people read is there.");
+  mock.changed(["t-logs"], ["prj-orchard"]);
+  await form.getByRole("button", { name: "I read what changed" }).click();
+  await form.getByRole("button", { name: "Put this task into it" }).click();
+  await expect(form).toHaveCount(0);
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ was: "i-handoff" });
+});
+
+test("what needs words stands beside the task, and the focus goes back to its button", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-index");
+  const scrolled = () => page.evaluate(() => scrollY);
+  for (const way of ["Escape", "Close the panel", "Back"]) {
+    const form = await more(page, "Reopen Build…");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(form.getByRole("heading", { name: "Reopen Build?" })).toBeVisible();
+    if (!phone()) await expect(page.getByRole("heading", { level: 1 }), "the task stays in sight").toBeInViewport();
+    await form.getByLabel("What should change?").fill("Add the new journey.");
+    if (way === "Escape") await page.keyboard.press("Escape");
+    else if (way === "Back") await page.goBack();
+    else await page.getByRole("button", { name: way }).click();
+    await expect(form).toHaveCount(0);
+    await expect(menuButton(page)).toBeFocused();
+    expect(await scrolled()).toBe(0);
+  }
+  // What was written is still there, and nothing was sent.
+  await expect((await more(page, "Reopen Build…")).getByLabel("What should change?")).toHaveValue("Add the new journey.");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("a panel for something that is over by now says so", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs?panel=do.t-logs.reopen.t-logs-build");
+  await expect(doing(page)).toContainText("That cannot be done now. The task went on since.");
+  await page.goto(`${orchard.url}#/tasks/t-logs?panel=do.t-logs.what-nobody-knows`);
+  await expect(doing(page)).toContainText("That cannot be done now.");
+});
+
+test("an answer that comes late closes only its own panel", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-aside");
+  const form = await more(page, "Drop this task…");
+  orchard.mock.slow = 600;
+  await form.getByRole("button", { name: "Drop this task" }).click();
+  await page.goto(`${orchard.url}#/tasks/t-aside?panel=task.t-aside`);
+  await expect.poll(() => orchard.mock.task("t-aside").stage).toBe("dropped");
+  await page.waitForTimeout(700);
+  await expect(page).toHaveURL(/panel=task\.t-aside/);
+});

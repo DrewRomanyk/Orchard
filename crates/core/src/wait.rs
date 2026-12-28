@@ -167,6 +167,30 @@ pub fn check<Id: Ord + Clone>(
     circle(&all, task).map_or(Ok(()), |circle| Err(Refused::Circle(circle)))
 }
 
+/// Why `task` cannot wait for some of the `others`, each until its point and from `step` on, besides
+/// what it waits for `now`. Whichever is not in the answer is possible.
+pub fn cannot_wait<Id: Ord + Clone>(
+    task: &Id,
+    phases: u32,
+    step: Step,
+    all: &BTreeMap<Id, Vec<Wait<Id>>>,
+    others: impl IntoIterator<Item = (Id, Point)>,
+) -> Vec<(Id, Refused<Id>)> {
+    let now = all.get(task).cloned().unwrap_or_default();
+    let refused = others.into_iter().filter_map(|(on, until)| {
+        let mut next = now.clone();
+        next.push(Wait {
+            step,
+            on: on.clone(),
+            until,
+        });
+        // No wait of this asks for a flag, and whoever asks knows the tasks.
+        let why = check(task, phases, &next, all, |_| Some(Other { has_flag: true })).err()?;
+        Some((on, why))
+    });
+    refused.collect()
+}
+
 /// The shortest one that a wait of `task` closes.
 ///
 /// One wait needs another if the point it waits for lies behind a step that itself waits. So two

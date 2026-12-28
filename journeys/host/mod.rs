@@ -276,6 +276,7 @@ impl OwnerDesk for Desk {
         read lead_step(project: &str, n: i64) -> AgentStep = samples::a_step();
         read thread_step(thread: &str, n: i64) -> AgentStep = samples::a_step();
         read newer_base(phase: &str, of: &str, save: i64) -> WouldBring = samples::would_bring();
+        read could_wait(task: &str) -> CouldWait = samples::could_wait();
         read review_text(task: &str) -> ReviewText = samples::review_text();
         read thread(thread: &str) -> Thread = samples::thread(LeadStatus::Idle);
         read lead_notes(project: &str) -> Changes = samples::changes();

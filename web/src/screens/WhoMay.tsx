@@ -3,7 +3,8 @@ import * as paths from "../api/paths.ts";
 import type { Again, Artifact, AskedOutside, Condition, InputLimit, InputValue, Kind, KindAction, KindChoice, KindField, RuleHere, Rules, SetRule, WhoMay } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
+import { DialogFooter, DialogHeader } from "../components/dialog.tsx";
+import { Question, QuestionText, QuestionTitle } from "../components/question.tsx";
 import { Input } from "../components/input.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { plain } from "../text/inert.ts";
@@ -72,11 +73,9 @@ const whoSays = (who: WhoMay, action: string): string => ({
 export function ChooseWhoMay({ about, close }: { about: About | undefined; close: () => void }) {
   const rules = useRead(about && paths.read.rules(about.projectId));
   return (
-    <Dialog open={about !== undefined} onOpenChange={(open) => { if (!open) close(); }}>
-      <DialogContent className="max-w-xl">
-        {about && <Wait of={rules} what="the rules">{({ rules: all }) => <Chooser key={about.action.name} {...about} rules={all} close={close} />}</Wait>}
-      </DialogContent>
-    </Dialog>
+    <Question open={about !== undefined} close={close} instead={() => document.getElementById("artifact")} className="w-144">
+      {about && <Wait of={rules} what="the rules">{({ rules: all }) => <Chooser key={about.action.name} {...about} rules={all} close={close} />}</Wait>}
+    </Question>
   );
 }
 
@@ -119,8 +118,8 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Who may do “<Inert text={action.title} />”?</DialogTitle>
-        <DialogDescription render={<p />}>This holds for what goes through Orchard. An agent that has a sign-in of its own could act past it.</DialogDescription>
+        <QuestionTitle>Who may do “<Inert text={action.title} />”?</QuestionTitle>
+        <QuestionText render={<p />}>This holds for what goes through Orchard. An agent that has a sign-in of its own could act past it.</QuestionText>
       </DialogHeader>
       <Choices>
         {(Object.keys(whoWord) as WhoMay[]).map((who) => <Choice key={who} group={group} checked={chosen.who === who} onChoose={() => pick(who)} title={whoWord[who]}>{whoSays(who, action.title)}</Choice>)}

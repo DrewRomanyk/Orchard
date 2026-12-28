@@ -1,7 +1,7 @@
 // The Host's rules for what a task waits for, as in crates/core/src/{point,wait}.rs. A unit test holds them to
 // contracts/waits/cases.json, like the ones of the Host.
 
-import type { NewWait, Point, PointRead, Task, Word } from "../src/api/types.ts";
+import type { CannotWait, NewWait, Point, PointRead, Task, Word } from "../src/api/types.ts";
 import { counts, outside } from "../src/ui/points.ts";
 
 const POINTS: Point[] = ["design_approved", "accepted", "merged", "flag_some", "flag_everyone", "done"];
@@ -130,6 +130,15 @@ export function impossible(task: Task, next: Waits[], flag: string | undefined, 
   const need = flag === undefined ? [...all].filter(([, waits]) => waits.some((w) => w.on === task.id && ofFlag(w.until))) : [];
   return need.length ? `The flag has to stay, because these tasks wait for it: ${need.map(([id]) => `“${find(id).title}”`).join(", ")}.` : undefined;
 }
+
+/** Why `task` cannot wait for some of the `others` from `step` on, until they are merged or, if they only read, accepted. */
+export const cannotWait = (task: Task, step: Step, others: Task[], all: Map<string, Waits[]>, tasks: Task[]): CannotWait[] => others.flatMap(({ id, onlyReads }) => {
+  const wait: Waits = { on: id, step, until: onlyReads ? "accepted" : "merged" };
+  const now = all.get(task.id) ?? [];
+  if (now.some((one) => covers(one, wait) || covers(wait, one))) return [{ taskId: id, why: "This task waits for it already." }];
+  const why = impossible(task, [...now, wait], task.plan.flag, all, tasks);
+  return why === undefined ? [] : [{ taskId: id, why }];
+});
 
 /** What the Host refuses before it looks at any other task. */
 export function invalid(phases: string[], flag: string | undefined, waits: NewWait[]): string | undefined {

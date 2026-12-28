@@ -8,7 +8,7 @@ import { seen } from "../src/text/inert.ts";
 import { actsMore, isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { onlyByTap, setAccepts } from "./accepts.ts";
-import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
+import { cannotWait, holding, impossible, invalid, MERGING, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { Artifacts } from "./artifacts.ts";
 import { Home } from "./home.ts";
 import { evidenceFile } from "./proof.ts";
@@ -1054,6 +1054,7 @@ export class Mock {
       const task = this.task(id);
       if (!part) return this.#full(task);
       if (part === "pull-request") return this.#proposed(task, query.get("result") ?? undefined);
+      if (part === "waits") return this.#couldWait(task);
       if (part === "review-text") return this.#reviewText(task);
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
     }
@@ -1770,6 +1771,18 @@ export class Mock {
   }
 
   #listed = (task: T.Task): Waits[] => task.plan.waits.map((wait) => placed(task.phaseDetails.map((p) => p.name), wait));
+
+  /** As `could_wait` in the Host's store. */
+  #couldWait(task: T.Task): T.CouldWait {
+    const { tasks } = this.world;
+    const step = stepOf(this.#known(task.id), task.phaseDetails.findIndex((p) => p.status !== "done")) ?? MERGING;
+    const others = tasks.filter((one) => one.id !== task.id && one.stage !== "dropped");
+    const all = new Map(tasks.map((one) => [one.id, this.#listed(one)]));
+    return {
+      ...(step === 0 ? { step: "designing" } : step === MERGING ? { step: "merging" } : { step: "phase", phase: task.phaseDetails[step - 1]!.name }),
+      not: cannotWait(task, step, others, all, tasks),
+    };
+  }
 
   /** The checks and the limits of the Host, in `plans.rs`. */
   #setPlan(task: T.Task, { version, flag, waits }: T.SetPlan): void {

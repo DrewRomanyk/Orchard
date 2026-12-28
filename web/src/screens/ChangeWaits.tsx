@@ -1,17 +1,18 @@
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import * as paths from "../api/paths.ts";
 import type { NewWait, Point, Project, SetPlan, StepKind, Task, TaskSummary } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { CommandDialog } from "../components/command.tsx";
+import { SearchMenu, SearchRows, type FoundGroup } from "../components/command.tsx";
 import { findTasks } from "../frame/find.ts";
-import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Fields, useEdit } from "../ui/form.tsx";
+import { useDeciding } from "../ui/deciding.tsx";
 import { Act, Field, Wait } from "../ui/parts.tsx";
 import { ProjectLine, ProjectName, TaskName } from "../ui/project.tsx";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useRead } from "../ui/use.ts";
+import { focusOn, useChange, useRead, type Change } from "../ui/use.ts";
 import { isFinished, list } from "../ui/words.ts";
+import { OneOf } from "./Choices.tsx";
 import { WaitList } from "./Waits.tsx";
 
 /** As in `plans.rs` of the Host. */
@@ -62,6 +63,75 @@ const freed = (task: Task, at: number): [step: string, then: string] | undefined
     : phase?.status === "blocked" ? [phase.name, "you can start it"] : undefined;
 };
 
+/** The tasks that this one can wait for, those of its own project first. */
+function othersOf(task: Task, all: TaskSummary[]): TaskSummary[] {
+  const others = all.filter((one) => one.id !== task.id && (one.stage === "open" || one.stage === "on_its_way"));
+  return [...others.filter((one) => one.projectId === task.projectId), ...others.filter((one) => one.projectId !== task.projectId)];
+}
+
+/** What is meant if nobody says more. A task that only reads is never merged. */
+const endOf = (other: TaskSummary | undefined): Point => (other?.onlyReads ? "accepted" : "merged");
+
+const rowsOf = (query: string, projects: Project[], tasks: TaskSummary[], off: (one: TaskSummary) => string | undefined = () => undefined): FoundGroup[] => findTasks(query, projects, tasks).map(({ label, tasks }) => ({
+  label, items: tasks.map(({ task: one, beside }) => ({ id: one.id, label: one.title, to: one.id, off: off(one), before: <TaskName of={one} />, ...(beside && { detail: <ProjectLine of={beside} /> }) })),
+}));
+
+/** For a task that waits for nothing: one tap lets it wait, from the step it is at and until the other one is merged. `form` opens the rest of what one can say. */
+export function WaitMenu({ task, open, close, button, form }: { task: Task; open: boolean; close: () => void; button: RefObject<HTMLElement | null>; form: () => void }) {
+  const change = useChange("task");
+  return (
+    <SearchMenu open={open} onOpenChange={(is) => { if (!is) close(); }} title="Task to wait for" button={button} align="end">
+      {() => <WaitRows task={task} change={change} close={close} form={form} />}
+    </SearchMenu>
+  );
+}
+
+function WaitRows({ task, change, close, form }: { task: Task; change: Change; close: () => void; form: () => void }) {
+  const [tasks, could, projects] = [useRead(paths.read.allTasks), useRead(paths.read.couldWait(task.id)), useRead(paths.read.projects)];
+  // The rows stay as they were when this opened, so none comes under a finger. What does not go any more says so.
+  const [all, keep] = useState<TaskSummary[]>();
+  if (!all && tasks.value && could.value && projects.value) keep(othersOf(task, tasks.value));
+  const { flag } = task.plan;
+  const at = could.value && { step: could.value.step, ...(could.value.phase !== undefined && { phase: could.value.phase }) };
+  const field = useId();
+  const [over, end] = useState(false);
+  const shown = useShown(at && { version: task.plan.version, flag, starts: task.startsBefore ?? { number: 0, holds: false }, at }, {
+    version: "what this task waits for", flag: "the flag it ships behind", at: "the step it is at", starts: (_, now) => (now.holds ? "what starts by itself" : undefined),
+  });
+  const { off, says } = useDeciding(change, shown, field, over);
+  const why = (one: TaskSummary) => {
+    const now = tasks.value?.find(({ id }) => id === one.id);
+    return !now ? "It is not here any more." : now.stage === "dropped" ? "It was dropped." : now.stage === "done" ? "It is done." : could.value?.not.find(({ taskId }) => taskId === one.id)?.why;
+  };
+  const step = at && (at.step === "designing" ? "Designing" : at.step === "merging" ? "Merging" : at.phase!);
+  const running = task.phaseDetails.filter((p) => p.status === "working").map((p) => p.name);
+  const refusal = [tasks, could, projects].find((one) => one.value === undefined && one.refusal)?.refusal;
+  return (
+    <SearchRows
+      title="Task to wait for" placeholder="Wait for which task?" empty={all?.length ? "No open task fits. Try fewer words." : "There is no other task that is open."}
+      waits={all ? undefined : <Wait of={refusal ? { refusal } : {}} what="the other tasks">{() => null}</Wait>}
+      groups={(query) => rowsOf(query, projects.value ?? [], all ?? [], why)}
+      off={off !== undefined}
+      last={[{ id: "form", label: "Set the step and the point yourself…", opens: true }]}
+      onPick={({ to }) => {
+        const { facts } = shown;
+        if (to === undefined) return form();
+        if (!facts || !all) return;
+        const until = endOf(all.find((one) => one.id === to));
+        void change.send<Task, SetPlan>(paths.task(task.id) + "/waits", { version: facts.version, ...(facts.flag !== undefined && { flag: facts.flag }), waits: [{ on: to, ...facts.at, until }] }, {
+          say: "Saved what this task waits for", shows: paths.read.task(task.id), done: () => { end(true); close(); },
+        });
+      }}
+      foot={(
+        <>
+          {step !== undefined && all && all.length > 0 && <p id={field} tabIndex={-1} className="text-muted-foreground"><Inert text={step} /> and every step after it wait until the task you tap is merged.{task.startsItself?.holds && <> <b>Nothing of this task starts by itself after that,</b> until you allow it again.</>}{running.length > 0 && <> <Inert text={list(running)} /> is at work and goes on.</>}</p>}
+          {says}
+        </>
+      )}
+    />
+  );
+}
+
 function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; projects: Project[] }) {
   const id = useId();
   const change = useChange();
@@ -69,6 +139,7 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
   const [choosing, choose] = useState(false);
   /** The row of the task that was just chosen. Its first field takes the focus. */
   const row = useRef<string>(undefined);
+  const adds = useRef<HTMLButtonElement>(null);
   const { flag } = task.plan;
   // Another list is said above the form. The owner then decides which one counts.
   const shown = useShown({
@@ -83,10 +154,8 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
   const set = (next: Listed[]) => edit({ waits: next });
   const { steps, at } = stepsOf(task);
   const placeOf = (wait: Listed) => steps.findIndex(([value]) => value === stepValue(wait));
-  const isOpen = (one: TaskSummary) => one.id !== task.id && (one.stage === "open" || one.stage === "on_its_way");
   const own = (one: TaskSummary) => one.projectId === task.projectId;
-  const others = all.filter(isOpen);
-  const near = [...others.filter(own), ...others.filter((one) => !own(one))];
+  const near = othersOf(task, all);
   const running = task.phaseDetails.filter((p) => p.status === "working").map((p) => p.name);
   const long = wanted.waits.find(({ why }) => [...why].length > REASON);
   const mine = wanted.waits.some((one) => !saved(task).waits.some((other) => samePoint(one, other)));
@@ -120,19 +189,17 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
           );
         })}
         {waits.length >= MOST ? <p>A task can wait for at most {MOST} things.</p> : near.length === 0 ? <p>There is no other task that is open.</p>
-          : <Button variant="outline" className="min-h-11 justify-self-start" onClick={() => { row.current = undefined; choose(true); }}>{waits.length ? "Add another task" : "Choose a task to wait for"}</Button>}
+          : <Button ref={adds} variant="outline" className="min-h-11 justify-self-start" onClick={() => { row.current = undefined; choose(true); }}>{waits.length ? "Add another task" : "Choose a task to wait for"}</Button>}
       </Fields>
-      <CommandDialog
-        open={choosing} onOpenChange={choose} title="Task to wait for" placeholder="Search the open tasks"
-        description="Type, move with the arrow keys and choose with Enter." empty="No open task fits. Try fewer words."
-        groups={(query) => findTasks(query, projects, near).map(({ label, tasks }) => ({
-          label, items: tasks.map(({ task: one, beside }) => ({ id: `${one.title} ${one.id}`, label: one.title, to: one.id, before: <TaskName of={one} />, ...(beside && { detail: <ProjectLine of={beside} /> }) })),
-        }))}
-        finalFocus={(from) => (row.current === undefined ? from : document.getElementById(row.current))}
-        onPick={({ to }) => {
-          row.current = `${id}-${waits.length}`;
-          set([...waits, { on: to!, ...stepFrom(steps[at]![0]), until: all.find((one) => one.id === to)?.onlyReads ? "accepted" : "merged", why: "" }]);
-        }} />
+      <SearchMenu open={choosing} onOpenChange={choose} title="Task to wait for" button={adds} finalFocus={() => (row.current === undefined ? adds.current : document.getElementById(row.current))}>
+        {() => (
+          <SearchRows title="Task to wait for" placeholder="Search the open tasks" empty="No open task fits. Try fewer words." groups={(query) => rowsOf(query, projects, near)} onPick={({ to }) => {
+            row.current = `${id}-${waits.length}`;
+            choose(false);
+            set([...waits, { on: to!, ...stepFrom(steps[at]![0]), until: endOf(all.find((one) => one.id === to)), why: "" }]);
+          }} />
+        )}
+      </SearchMenu>
       {flag !== undefined && <p className="text-muted-foreground">It ships behind the flag <code><Inert text={flag} /></code>. That stays as it is.</p>}
       {!nothing && (
         <div className="grid gap-2">
@@ -161,19 +228,14 @@ function One({ id, wait, other, first, project, steps, set, move, remove }: {
         {project && <span className="font-normal text-muted-foreground"> in <ProjectName of={project} /></span>}
       </legend>
       {other?.stage === "dropped" && <p className="note"><b>This task was dropped.</b> Whatever waits for it waits in vain.</p>}
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 @lg:grid-cols-2">
         <Field label="What waits">
-          {(ids) => (
-            <select {...ids} value={stepValue(wait)} onChange={(e) => move(stepFrom(e.target.value))}>
-              {steps.map(([value, name]) => <option key={value} value={value}>{plain(name)}</option>)}
-            </select>
-          )}
+          {({ id }) => <OneOf id={id} label="What waits" options={steps.map(([value, name]) => ({ value, name }))} value={stepValue(wait)} onChange={(value) => move(stepFrom(value))} />}
         </Field>
         <Field label="Until">
-          {(ids) => (
-            <select {...ids} value={wait.until} onChange={(e) => set({ until: e.target.value as Point })}>
-              {(Object.keys(UNTIL) as Point[]).filter((point) => !other?.onlyReads || point === wait.until || BEFORE_MERGE.includes(point)).map((point) => <option key={point} value={point}>{UNTIL[point]}</option>)}
-            </select>
+          {({ id }) => (
+            <OneOf id={id} label="Until" value={wait.until} onChange={(until) => set({ until })}
+              options={(Object.keys(UNTIL) as Point[]).filter((point) => !other?.onlyReads || point === wait.until || BEFORE_MERGE.includes(point)).map((value) => ({ value, name: UNTIL[value] }))} />
           )}
         </Field>
       </div>

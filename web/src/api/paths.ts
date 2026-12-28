@@ -58,6 +58,7 @@ export const read = {
   /** The task with a short name such as `RGW-14`, also with a key that its project had before. */
   taskNamed: (name: string) => `/api/task-names/${segment(name)}` as Read<T.FoundTask>,
   /** What would be sent of a finished task. The Host asks GitHub for it. */
+  couldWait: (id: T.Id) => `${task(id)}/waits` as Read<T.CouldWait>,
   reviewText: (id: T.Id) => `${task(id)}/review-text` as Read<T.ReviewText>,
   /** With `accepting`, what would be sent once this result is accepted. */
   pullRequest: (id: T.Id, accepting?: T.Id) => `${task(id)}/pull-request${accepting === undefined ? "" : `?result=${encodeURIComponent(accepting)}`}` as Read<T.PullRequest>,
