@@ -19,9 +19,8 @@ export function Became({ fate, written, run, atWork, over = false }: { fate: Fat
     case "waits": return atWork ? "Waits in line" : run?.endedAt && run.endedAt > written ? `Not read. The agent ${howItEnded(run)}` : "Not read yet";
     case "got": return <>The agent got it{at && <> at <Time at={at} /></>}</>;
     case "read": return <>Read{at && <> <Time at={at} /></>}</>;
-    case "unsure": case "may_work": return <>An agent got it{at && <> at <Time at={at} /></>}. {over ? "Nobody knows whether it read it, and this step is done"
-      : state === "unsure" ? "Nobody knows whether it read it, so the next one gets it again" : "It is not certain yet that this one has ended, and nobody else gets it before that"}</>;
-    case "unknown": return `Nobody knows whether an agent got it, ${over ? "and this step is done" : "so the next one gets it in any case"}`;
+    case "unsure": case "may_work": return <>An agent got it{at && <> at <Time at={at} /></>}. Nobody knows whether it read it{state === "may_work" && ", and it is not certain yet that it has ended"}{over ? ". This step is done" : ". Your words wait for whoever works next"}</>;
+    case "unknown": return `Nobody knows whether an agent got it. ${over ? "This step is done" : "Your words wait for whoever works next"}`;
     case "taken_back": return "You took it back";
   }
 }

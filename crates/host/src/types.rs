@@ -196,10 +196,9 @@ words! {
     /// - `waits`: no agent got them.
     /// - `got`: the agent at work asked for its messages and got them. It did not say more yet.
     /// - `read`: an agent answered them, or marked them as handled.
-    /// - `unsure`: an agent got them and said nothing about them. The next one gets them again.
-    /// - `may_work`: the same, but nobody has confirmed yet that this agent has ended. Before that no other
-    ///   one gets them, and the owner may have to look at it first.
-    /// - `unknown`: they are from before Orchard wrote down what an agent got. The next one gets them.
+    /// - `unsure`: an agent got them and said nothing about them. They wait for whoever works next.
+    /// - `may_work`: the same, but nobody has confirmed yet that this agent has ended.
+    /// - `unknown`: they are from before Orchard wrote down what an agent got. They wait like `unsure`.
     /// - `taken_back`: the owner took them back before any agent got them. Their text is empty.
     enum FateState { Waits, Got, Read, Unsure, MayWork, Unknown, TakenBack, }
     /// What the owner had before them when they wrote to a Lead.

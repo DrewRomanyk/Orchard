@@ -219,10 +219,10 @@ test("what an agent got without a word is promised to nobody once the step is do
   const unsure = { state: "unsure", at: new Date().toISOString(), mayChange: false, mayTakeBack: false } as const;
   phase.waiting = [{ id: "m7", kind: "note", text: "Louder", at: new Date().toISOString(), fate: unsure }];
   await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
-  await expect(mine(page, "Louder")).toContainText("so the next one gets it again");
+  await expect(mine(page, "Louder")).toContainText("Your words wait for whoever works next");
   phase.status = "done";
   orchard.mock.changed([task.id]);
-  await expect(mine(page, "Louder")).toContainText("Nobody knows whether it read it, and this step is done");
+  await expect(mine(page, "Louder")).toContainText("Nobody knows whether it read it. This step is done");
   await expect(mine(page, "Louder").getByRole("button")).toHaveCount(0);
 });
 
@@ -231,11 +231,10 @@ test("nobody says that an agent ended which may still work, or that one got what
   const fate = { mayChange: false, mayTakeBack: false } as const;
   phase.waiting = [{ id: "m7", kind: "note", text: "Louder", at: new Date().toISOString(), fate: { ...fate, state: "may_work", at: new Date().toISOString() } }];
   await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
-  await expect(mine(page, "Louder")).toContainText(/An agent got it at \d\d:\d\d\. It is not certain yet that this one has ended, and nobody else gets it before that/);
-  await expect(mine(page, "Louder")).not.toContainText("next one");
+  await expect(mine(page, "Louder")).toContainText(/An agent got it at \d\d:\d\d\. Nobody knows whether it read it, and it is not certain yet that it has ended\. Your words wait for whoever works next/);
   phase.waiting[0]!.fate = { ...fate, state: "unknown" };
   orchard.mock.changed([task.id]);
-  await expect(mine(page, "Louder")).toContainText("Nobody knows whether an agent got it, so the next one gets it in any case");
+  await expect(mine(page, "Louder")).toContainText("Nobody knows whether an agent got it. Your words wait for whoever works next");
   await expect(mine(page, "Louder")).not.toContainText("An agent got it");
   await expect(mine(page, "Louder").getByRole("button")).toHaveCount(0);
 });
