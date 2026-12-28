@@ -619,7 +619,14 @@ async fn it_does_not_go_on_with_work_that_changed_or_was_taken_over() -> Result<
         let worker = desk.starts_as(task, "drew").await?;
         desk.hits(&worker, soon).await?;
     }
+    desk.time_goes_by().await?;
+    let ready = desk.store.to_go_on("home").await?;
+    let one = ready.into_iter().find(|one| one.task == changed).unwrap();
     desk.drop(&changed).await?;
+    let late = desk.store.ask_after_limit(tap(), &one.phase, 1).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Dropped));
+    let refused = desk.go_on_as(&one, "drew").await?;
+    assert_eq!(refused, Err(Refusal::Outdated));
     desk.take_up(&changed).await?;
     assert_eq!(desk.next(&changed).await?, asks(WhyAsks::Changed));
     // The owner did not wait.

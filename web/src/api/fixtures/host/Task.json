@@ -340,6 +340,18 @@
         "wentAhead": false
       },
       {
+        "afterLimit": {
+          "accountId": "codex",
+          "asks": {
+            "effort": "high",
+            "model": "big"
+          },
+          "at": "2026-12-27T14:00:00Z",
+          "generation": 2,
+          "next": "goes_on",
+          "step": "reset",
+          "stuck": "Codex did not answer."
+        },
         "baseCommit": "c0",
         "baseMoved": false,
         "baseProblem": "Each has commits that the other has not.",

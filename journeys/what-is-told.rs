@@ -1661,6 +1661,18 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             vec![json!(format!("{text}0"))]
         }
         Value::String(text) => vec![json!(format!("{text}0")), Value::Null],
+        // What the owner chose for a limit stands beside who is signed in to the account and to the backup.
+        Value::Object(then) if then.contains_key("theirs") => {
+            let mut wrong = vec![];
+            for name in ["signedIn", "theirs"] {
+                let mut other = then.clone();
+                other[name] = json!("somebody else");
+                wrong.push(json!(other));
+                other.remove(name);
+                wrong.push(json!(other));
+            }
+            wrong
+        }
         // The settings of a project are one field with several in it.
         Value::Object(settings) if settings.contains_key("base") => {
             let mut wrong = vec![Value::Null];

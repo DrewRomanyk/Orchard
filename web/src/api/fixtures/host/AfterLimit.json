@@ -1,0 +1,41 @@
+[
+  {
+    "accountId": "codex",
+    "asks": {
+      "effort": "high",
+      "model": "big"
+    },
+    "at": "2026-12-27T14:00:00Z",
+    "generation": 2,
+    "next": "goes_on",
+    "step": "reset",
+    "stuck": "Codex did not answer."
+  },
+  {
+    "accountId": "codex",
+    "asks": {
+      "effort": "high",
+      "model": "big"
+    },
+    "generation": 2,
+    "next": "taps",
+    "step": "reset"
+  },
+  {
+    "accountId": "codex",
+    "asks": {
+      "effort": "high",
+      "model": "big"
+    },
+    "generation": 2,
+    "next": "asks",
+    "says": "It asks you, because it went on after two resets and saved nothing.",
+    "step": "reset"
+  },
+  {
+    "accountId": "codex",
+    "generation": 2,
+    "next": "taps",
+    "step": "reset"
+  }
+]

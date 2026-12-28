@@ -1450,6 +1450,8 @@ fn accounts_from_before_ask_at_a_limit_and_a_choice_goes_with_the_newer_data() {
     let orchard = Orchard::start(&place);
     orchard.allow_spending();
     orchard.stop();
+    // Older data has none of this, so also nothing on another table that names these.
+    place.rows("DROP TRIGGER limit_choices_end");
     place.rows("DROP TABLE after_limits");
     place.rows("DROP TABLE limit_choices");
     let older = make_older(&place);

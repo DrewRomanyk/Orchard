@@ -82,7 +82,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `pause`, which is compared only if the Lead was not at work |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
 | `POST /api/accounts/:id/starts` | `byUse` | `starts` |
-| `POST /api/accounts/:id/at-limit` | `number` `holds`, and in `then` who is signed in: `signedIn` `theirs` | `then`: `step` `accountId` `asks` |
+| `POST /api/accounts/:id/at-limit` | `number` `holds`, and in `then` who is signed in to the account and to the one that goes on | the rest of `then` |
 | `POST /api/accounts/:id/favorite` | | `model` `isFavorite` |
 | `POST /api/accounts/:id/risk` | `number` | `accept` |
 | `POST /api/plugins/:id/agree` | `needs` | |

@@ -1754,6 +1754,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "budget": "no_limit", "was": "left"}),
         ),
         (
+            "SetAtLimit",
+            json!({"requestId": "1", "number": 2, "holds": true,
+            "then": {"step": "backup", "accountId": "acc-2", "asks": {"model": "big"},
+                "signedIn": "somebody-1", "theirs": "somebody-2"}}),
+        ),
+        (
             "NewProject",
             json!({"requestId": "1", "name": "n", "repo": "/r", "git": "/r/.git", "base": "main",
             "checks": [{"name": "test", "command": ["true"]}],

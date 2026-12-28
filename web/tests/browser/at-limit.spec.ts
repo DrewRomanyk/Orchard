@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { AfterLimit } from "../../src/api/types.ts";
 import type { Mock } from "../../mock/server.ts";
-import { audit, expect, takeRow, test } from "./orchard.ts";
+import { audit, dock, expect, takeRow, test } from "./orchard.ts";
 
 const row = (page: Page, name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true, level: 2 }) });
 const part = (page: Page, name: string) => row(page, name).getByRole("region", { name: "When its limit is reached" });
@@ -49,10 +49,10 @@ test("a lighter model has to be named first", async ({ page, orchard }) => {
   const open = page.getByRole("dialog", { name: "Lighter model" });
   await expect(open.getByRole("button", { name: /Opus/ })).toHaveCount(0);
   await takeRow(open.locator("[data-row]").filter({ hasText: "GPT Small" }).last());
-  await expect(codex).toContainText("at once, with GPT Small");
+  await expect(codex).toContainText(/at once, with\s+Codex, gpt-small, on your ChatGPT plan/);
   await audit(page);
   await go.click();
-  await expect(codex).toContainText("Goes on at once with GPT Small, on your ChatGPT plan.");
+  await expect(codex).toContainText(/Goes on at once with\s+Codex, gpt-small, on your ChatGPT plan\./);
   expect(atLimit(orchard.mock)).toMatchObject([{ then: { step: "lighter", accountId: "acc-codex", asks: { model: "gpt-small" } } }]);
 });
 
@@ -71,7 +71,7 @@ test("a backup is another company’s, starts anew there, and a Claude plan wait
   await takeRow(open.locator("[data-row]").filter({ hasText: "Opus" }).last());
   await expect(codex).toContainText("Orchard starts nothing there by itself. It asks you to go on with");
   await codex.getByRole("button", { name: "Use this backup" }).click();
-  await expect(codex).toContainText("Asks you to go on with Opus");
+  await expect(codex).toContainText(/Asks you to go on with\s+Claude Code, Opus 9, on your Claude plan\./);
   expect(atLimit(orchard.mock)).toMatchObject([{ then: { step: "backup", accountId: "acc-claude", asks: { model: "claude-opus-9" }, theirs: "somebody-1" } }]);
 });
 
@@ -105,12 +105,12 @@ test("the task says what happens next and when, and the owner can be asked inste
   phase.afterLimit = after({ at: new Date(Date.now() + 3 * 3_600_000).toISOString() });
   await orchard.open("tasks/t-drafts");
   const next = page.getByRole("region", { name: "Continue Build" });
-  await expect(next.getByRole("heading")).toHaveText(/^Goes on at .*\d.* with GPT Large.*, on your ChatGPT plan$/);
+  await expect(next.getByRole("heading")).toHaveText(/^Goes on at .*\d.* with\s+Codex, gpt-large, on your ChatGPT plan$/);
   await expect(next.getByRole("button")).toHaveCount(1);
   await audit(page);
   await next.getByRole("button", { name: "Ask me instead" }).click();
   await expect(next).toContainText("It asks you, because you wanted that.");
-  await expect(next.getByRole("button", { name: /^Continue with/ })).toBeVisible();
+  await expect(dock(page).getByRole("button", { name: "Continue with Codex" })).toBeVisible();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-drafts-build/ask-at-limit", body: { generation: 1 } });
 });
 
@@ -127,6 +127,7 @@ test("what is in the way is said, and a backup on a Claude plan is ready for the
   mock.changed();
   await page.reload();
   await expect(next).toContainText("You chose Claude Code for this. Nothing starts there without your tap.");
-  await expect(next.getByRole("button", { name: "Continue with Claude Code" })).toBeVisible();
+  await expect(next.getByRole("button", { name: "Agent and model: Claude Code, Opus 9" })).toBeVisible();
+  await expect(dock(page).getByRole("button", { name: "Continue with Claude Code" })).toBeVisible();
   await expect(next.getByRole("button", { name: "Ask me instead" })).toHaveCount(0);
 });
