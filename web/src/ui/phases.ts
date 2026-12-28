@@ -179,7 +179,7 @@ export function asksAt(task: Task, { kind, phaseId, artifactId }: Pick<InboxItem
     const about = task.artifacts.find(({ artifact }) => artifact.id === artifactId)?.artifact;
     return about && (isPull(about) ? "pull-request" : isFlag(about) ? "rollout" : undefined);
   }
-  if (kind === "pull_request" || kind === "wish" || kind === "to_open") return "pull-request";
+  if (kind === "pull_request" || kind === "wish" || kind === "to_open" || kind === "to_settle") return "pull-request";
   const phase = task.phaseDetails.find(({ id }) => id === phaseId);
   if ((kind === "result" || kind === "branch") && phase && isLast(task, phase)) return "ok";
   return phase && `phase-${phase.id}`;
