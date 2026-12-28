@@ -1766,7 +1766,7 @@ export type InboxItem = {
  * it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
  * it. `rollout` is a flag that stands still until the owner answered, see `Task.rollouts`.
  */
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news" | "wish" | "to_open", "rollout";
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news" | "wish" | "to_open" | "rollout";
 
 /** One line of what needs the owner. */
 export type InboxLine = {
@@ -3658,8 +3658,6 @@ export type Rollout = {
   artifactId: string,
   flag: string,
   state: RolloutState,
-  /** Who gets it, as far as Orchard saw it. */
-  share: string,
   steps: Array<RolloutStep>,
   /** Why it is where it is, in Orchard's words. */
   now: string,
@@ -3674,6 +3672,10 @@ export type Rollout = {
   paused: boolean,
   /** What the owner can do with it now. */
   can: Array<RolloutDoes>,
+  /** Who gets it by the last look, such as "10%". Without it nobody can say that now. */
+  share?: string,
+  /** Who had it before it was turned off, as long as it is off since. */
+  was?: string,
   /** Since when `now` is so. */
   since?: string,
   asks?: RolloutAsks,
@@ -3710,7 +3712,8 @@ export type RolloutNumber = {
   title: string,
   /** Such as "good up to 0.1, off from 0.2". */
   limits: string,
-  is: NumberIs,
+  /** Without it nobody has the flag, so nothing is measured. */
+  is?: NumberIs,
   /** The worst one that was read last, and how much was measured for it. */
   value?: string,
 };

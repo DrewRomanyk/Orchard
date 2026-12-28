@@ -1,7 +1,6 @@
 [
   {
     "artifactId": "a-3",
-    "is": "unknown",
     "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
     "title": "errors.jsonl"
   },

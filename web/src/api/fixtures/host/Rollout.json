@@ -34,7 +34,6 @@
     ],
     "paused": false,
     "says": "Orchard moves “menu” by itself: 10% for 1 day.",
-    "share": "0%",
     "state": "waits",
     "steps": [
       {
@@ -93,7 +92,8 @@
         "lasts": "1 day",
         "share": "10%"
       }
-    ]
+    ],
+    "was": "10%"
   },
   {
     "artifactId": "a-2",
@@ -144,7 +144,8 @@
         "lasts": "1 day",
         "share": "10%"
       }
-    ]
+    ],
+    "was": "10%"
   },
   {
     "artifactId": "a-2",
@@ -195,7 +196,8 @@
         "lasts": "1 day",
         "share": "10%"
       }
-    ]
+    ],
+    "was": "10%"
   },
   {
     "artifactId": "a-2",
@@ -246,7 +248,8 @@
         "lasts": "1 day",
         "share": "10%"
       }
-    ]
+    ],
+    "was": "10%"
   },
   {
     "artifactId": "a-2",
@@ -297,7 +300,8 @@
         "lasts": "1 day",
         "share": "10%"
       }
-    ]
+    ],
+    "was": "10%"
   },
   {
     "artifactId": "a-2",
@@ -348,7 +352,8 @@
         "lasts": "1 day",
         "share": "10%"
       }
-    ]
+    ],
+    "was": "10%"
   },
   {
     "artifactId": "a-2",
@@ -399,7 +404,8 @@
         "lasts": "1 day",
         "share": "10%"
       }
-    ]
+    ],
+    "was": "10%"
   },
   {
     "artifactId": "a-2",
@@ -450,7 +456,8 @@
         "lasts": "1 day",
         "share": "10%"
       }
-    ]
+    ],
+    "was": "10%"
   },
   {
     "artifactId": "a-2",
@@ -501,6 +508,7 @@
         "lasts": "1 day",
         "share": "10%"
       }
-    ]
+    ],
+    "was": "10%"
   }
 ]
