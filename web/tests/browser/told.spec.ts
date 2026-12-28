@@ -124,7 +124,7 @@ test("the way to the latest words stands above the bar, whatever the bar holds, 
   await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
   await page.getByLabel("Tell the worker something").fill("One.\nTwo.\nThree.\nFour.\nFive.");
   await page.getByRole("log").getByText("Line 1.", { exact: true }).scrollIntoViewIfNeeded();
-  const [latest, bar] = [page.getByRole("button", { name: "Latest" }), beside(page, "Conversation").locator("[data-slot=decide]")];
+  const [latest, bar] = [page.getByRole("button", { name: "Latest" }), beside(page, "Thread").locator("[data-slot=decide]")];
   await expect(async () => {
     const [on, under] = [(await latest.boundingBox())!, (await bar.boundingBox())!];
     expect(on.y + on.height).toBeLessThanOrEqual(under.y);
@@ -145,7 +145,7 @@ test("a folder that was kept is named before a new worker starts", async ({ page
 });
 
 test("what workers reported stands in its settings, newest first, with where it came from", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   const area = page.getByRole("region", { name: "What workers reported" });
   const reports = area.locator("li.item");
   await area.getByText("2 reports").click();
@@ -161,7 +161,7 @@ test("what workers reported stands in its settings, newest first, with where it 
 test("many reports are shown a few at a time", async ({ page, orchard }) => {
   const [one] = orchard.mock.world.feedback.get("prj-orchard")!;
   orchard.mock.world.feedback.set("prj-orchard", Array.from({ length: 7 }, (_, i) => ({ ...one!, id: `f${i}` })));
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   const area = page.getByRole("region", { name: "What workers reported" });
   await area.getByText("7 reports").click();
   await expect(area.locator("li.item")).toHaveCount(5);
@@ -310,7 +310,7 @@ test("every place that lets an agent start says if nobody can tell who is signed
   await audit(page);
 
   // Saving this lets questions start the Lead without another tap.
-  await page.goto(`${orchard.url}#/projects/prj-pack/settings`);
+  await page.goto(`${orchard.url}#/projects/prj-pack/settings/lead`);
   await main.getByRole("button", { name: "Change the Lead" }).click();
   const settings = main.locator(".panel").filter({ hasText: "Who sees questions first?" });
   await takes(settings, /^Codex\b/);

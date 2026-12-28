@@ -9,7 +9,7 @@ Each file is a design in the shape the workflows expect. Create a task in Orchar
 
 ## Orchard's own checks, inside Orchard
 
-Give Orchard's own project these checks. Copy the whole table, and paste it in the project's settings under "Paste several checks". Read the fields, then save.
+Give Orchard's own project these checks. Copy the whole table, and paste it in the project's settings under Work, "Paste several checks". Read the fields, then save.
 
 | Name | Command |
 |---|---|
@@ -18,7 +18,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 48 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test ask-and-hear --test answer-once --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test archive-a-project --test name-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread --test change-your-words` |
+| Rust tests, 50 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test open-step-by-step --test ask-and-hear --test answer-once --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test archive-a-project --test name-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread --test change-your-words` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -41,6 +41,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `paid-by-use` | The same |
 | `start-a-thread` | The same |
 | `connected-tool` | The same, and to start a sandbox |
+| `begin-a-project` | A local port |
 | `first-things-first` | A local port |
 | `closed-room` | The same. On macOS it is empty. |
 | `run-in-a-room` | The same. On macOS it is empty. |
@@ -64,6 +65,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `one-agent-per-phase` | The same |
 | `open-as-an-artifact` | The same, and Node |
 | `merged-is-live` | The same, and Node |
+| `open-a-flag` | The same, with Node and Python |
 | `ask-to-open` | The same, and Node |
 | `show-proof` | The same, and Node |
 | `private-tools` | The same |
@@ -146,6 +148,8 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 - [`strict.mjs`](../../scripts/strict.mjs) says which files make a change strict. Who sees that one is and the files do not say so puts the line `Strict: rights` into the text of the pull request, then takes the label `check` off and puts it on again.
 - A new file in `crates/` counts as all three until it has a place in that table.
+- **If your change made `next` red,** you repair it. If that takes long, take the change out of `next` first and bring it again later, with a new review and quick check.
+- **A failed quick check stops the merge,** whoever made the fault. Nothing passes yet because `next` has it too, and a failed test of the areas above never will.
 - A review also counts after `next` was merged in without a conflict. After anything else somebody reads the pull request again.
 - **Data:** raise `VERSION` in `crates/store/src/lib.rs` with every change of the schema, with the name of the change behind it in the same line. If Git reports a conflict there, take in `next` and the next free number.
 - [The decision](../decisions/005-join.md#one-change-at-a-time) has the reasons and the price.

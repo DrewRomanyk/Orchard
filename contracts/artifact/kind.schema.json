@@ -491,6 +491,51 @@
       "description": "It can say whether one contains a change that was made elsewhere, such as the commit of a merge. Orchard then asks with `contains`.",
       "type": "boolean"
     },
+    "measures": {
+      "description": "Each is one number that its source kept over time. Orchard can ask with `measure` how it was between two moments.",
+      "type": "boolean"
+    },
+    "share": {
+      "description": "How it gives something to a part of the people, and to nobody. Both actions have to do it at once.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "set", "off"],
+      "properties": {
+        "field": {
+          "description": "The field of the type number with the share in percent.",
+          "$ref": "#/$defs/name"
+        },
+        "set": {
+          "description": "The action that sets a share, and which input of it is the share. If it is off, this turns it on as well.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["action", "input"],
+          "properties": {
+            "action": { "$ref": "#/$defs/name" },
+            "input": { "$ref": "#/$defs/name" }
+          }
+        },
+        "off": {
+          "description": "If all of `when` hold, nobody has it, whatever the field says. The action with this input makes it so.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["when", "action", "input"],
+          "properties": {
+            "when": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "items": { "$ref": "#/$defs/condition" }
+            },
+            "action": { "$ref": "#/$defs/name" },
+            "input": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/value" }
+            }
+          }
+        }
+      }
+    },
     "steps": {
       "description": "The way of one from its beginning to its end, which the page shows as a small bar.",
       "type": "array",

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Account, LeftOf, Models, WhatIsLeft } from "../../src/api/types.ts";
 import { CANNOT } from "../../mock/fates.ts";
-import { effortsFor, favoriteRow, fits, isChosen, isModelName, rowsOf, search, shareOf, taken, type Row } from "../../src/screens/picking.ts";
+import { effortsFor, favoriteRow, fits, isChosen, isListed, isModelName, rowsOf, search, shareOf, taken, type Row } from "../../src/screens/picking.ts";
 
 const account = (id: string, kind: Account["kind"], more: Partial<Account> = {}): Account => ({ id, kind, name: id, available: true, pays: "", reach: "", budget: "no_limit", starts: "balanced", cannot: CANNOT, ...more });
 const [codex, claude, standIn] = [account("Codex", "codex"), account("Claude Code", "claude"), account("Stand-in", "stand_in")];
@@ -61,6 +61,13 @@ test("only the efforts of that model are offered, and else it is said that nobod
   assert.deepEqual(effortsFor({}, list(OPUS, { ...HAIKU, isDefault: true })), { efforts: [], sure: true });
   assert.deepEqual(effortsFor({ model: "gone" }, list(OPUS)), { efforts: ["low", "medium", "high"], sure: false });
   assert.deepEqual(effortsFor({}, { ...list(OPUS), cutBy: "T3 Code" }), { efforts: ["low", "medium", "high"], sure: false });
+});
+
+test("a model or an effort counts as gone only if the tool said which ones it has", () => {
+  const offered = list(OPUS, HAIKU);
+  assert.deepEqual([{}, { model: "opus" }, { model: "opus", effort: "max" }].map((asks) => isListed(asks, offered)), [true, true, true]);
+  assert.deepEqual([{ model: "opus-4" }, { model: "opus", effort: "high" }, { model: "claude-haiku-5-5", effort: "low" }].map((asks) => isListed(asks, offered)), [false, false, false]);
+  assert.deepEqual([undefined, list(), { ...offered, cutBy: "T3 Code" }].map((one) => isListed({ model: "opus-4", effort: "high" }, one)), [true, true, true]);
 });
 
 test("a search forgives a small mistake in a word and none in a version", () => {

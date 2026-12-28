@@ -25,25 +25,25 @@ export const hostTestsOfAreas = areas => areas.flatMap(one => ITS[one].host).map
 const core = names => new RegExp(`^crates/core/src/(${names})(\\.rs|/)`), store = names => new RegExp(`^crates/store/src/(${names})(\\.rs$|/)`), host = names => new RegExp(`^crates/host/src/(${names})(\\.rs|/)`);
 const DECIDES = [
   ["data", /^crates\/store\/src\/(schema|host)\.sql$/, store("copy|lib|rebuild"), host("data|orchard/(before_upgrade|go_back)")],
-  ["rights", core("accept|artifact|effective|may_create"),
-    store("action_rules|kinds|lead_accepts|overrides|readers|requests_outside|reviews|sendings|sessions|who_accepts|wishes"),
-    host("bridge|crowd|door|guard|link|owner|proof|reader|room_tools|secret|orchard/(accepts|acting|kinds|kinds_different|may_create|owner|readers|who_may)"),
+  ["rights", core("accept|artifact|effective|may_create|rollout"),
+    store("action_rules|kinds|lead_accepts|overrides|readers|requests_outside|reviews|rollouts|sendings|sessions|who_accepts|wishes"),
+    host("bridge|crowd|door|evidence_file|guard|link|owner|panel|proof|reader|room_tools|secret|server|tools|orchard/(accepts|acting|kinds|kinds_different|may_create|owner|readers|rollouts|who_may)"),
     /^contracts\/artifact\/permission\.schema\.json$/,
     // All buttons that say yes come from the first, and the second holds a tap back while what it is about moves.
     /^web\/src\/ui\/(parts\.tsx|moved\.ts)$/,
     // What decides that a change may merge.
     /^\.github\/workflows\/|^scripts\/(merge|strict)\.mjs$/],
   ["start", core("beforehand|lead|room|run_for|same_agent|tries|wait"),
-    store("beforehand|leads|pauses|plugins|runs|tries|waits|workers"),
-    host("by_use|worker|orchard/(attached|beforehand|first|held_room|lead|plugins|rooms|runs|through|worker)"),
+    store("beforehand|begin|leads|pauses|plugins|runs|tries|waits|workers"),
+    host("by_use|worker|orchard/(attached|beforehand|begin|first|held_room|lead|plugins|rooms|runs|through|worker)"),
     /^crates\/runner\/src\/(?!git\/|adapter\/(left|models|stand_in)\.rs$|stand_in\.rs$)/, /^crates\/packs\/src\/runner\.rs$/, /^contracts\/runner\//, /^runners\/[^/]+\/[^/]+\.(mjs|sh|json)$/],
 ];
 /** The other files of crates/. Whoever gives a new one its place here says that it decides none of this, in a strict review. */
 const DECIDES_NOTHING = [
   /^crates\/[^/]+\/(Cargo\.toml|build\.rs|tests\/|examples\/|demo\/|scripts\/)|^crates\/runner\/src\/(git\/|adapter\/(left|models|stand_in)\.rs$|stand_in\.rs$)|^crates\/packs\/src\//,
-  core("cases|comment|delivery|document|handoff|identity|initiative|lib|loose_words|own_work|pace|phase|point|priority|question|random|request|review|stack|touched"),
+  core("cases|comment|delivery|document|handoff|identity|initiative|lib|loose_words|moment|own_work|pace|phase|point|priority|question|random|request|review|stack|touched"),
   store("archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|checks|commands|contained|conversations|drafts|drops|events|favorites|home|host|identities|initiatives|lead_marks|left_out|own_words|projects|proposals|read|requests|results|talk|tasks|threads|values|words"),
-  host("desk|evidence_file|feed|files|lib|main|own_parts|panel|run_file|schema|server|tools|turns|types"),
+  host("desk|feed|files|lib|main|own_parts|run_file|schema|turns|types"),
   host(`orchard/(${["accounts|agents_outside|artifacts|asks|brief|bundles|checks|conversations|demo|disk_room|downloads|drafts|evidence|fault|fits|follow|found|incoming|kinds_copied|lists|merges|mod|moments|named_entries|newer|places|plans|previews|programs|projects",
     "reading|repair|review_text|reviews|sending|show|threads|tool_logs|trials|unsaved|upstream"].join("|")})`),
 ];
@@ -73,8 +73,11 @@ function withoutNew(file, before, now) {
 function decisive(file, text) {
   const [, parts] = PARTS.find(([pattern]) => pattern.test(file)) ?? [];
   const its = /\/tests\.rs$/.test(file) ? "" : parts ? [...text.matchAll(FUNCTIONS)].filter(([all, , name]) => parts.names?.includes(name) || parts.word?.test(all)).map(([all]) => all).join("\n") : file.endsWith(".rs") ? text.replaceAll(/^#\[cfg\(test\)\]\nmod \w+ \{\n[^]*?^\}/gm, "") : text;
-  // Of the ways in, who may use each.
-  if (/^crates\/host\/src\/owner\.rs$/.test(file)) return its.match(/Route::new\(Access::.*/g)?.join("\n") ?? "";
+  if (/^crates\/host\/src\/owner\.rs$/.test(file)) {
+    // Who may use each way in, and what the ways do that are open to more than the owner.
+    const ways = its.match(/\bAccess::\w+,[^)]*\)/g) ?? [], named = ways.map(way => /(\w+),?\s*\)$/.exec(way)?.[1]);
+    return [...ways, ...[...its.matchAll(FUNCTIONS)].filter(([, , name]) => named.includes(name)).map(([all]) => all)].join("\n").replaceAll(/\s+/g, " ");
+  }
   const own = file.endsWith(".rs") ? its.replaceAll(/^(pub(\([^)]*\))? )?(use [^;]+|mod \w+);$/gm, "") : its;
   return own.split("\n").map(line => line.trim()).filter(line => line && !(file.endsWith(".sql") ? /^--/ : /^\/\/|^#\[(derive|must_use|allow|expect)\b/).test(line)).join("\n");
 }

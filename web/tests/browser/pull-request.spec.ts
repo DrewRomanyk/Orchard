@@ -488,7 +488,7 @@ test("the card says what is true of a pull request once the task went on", async
   // Only an address at the host that it was sent to is a link.
   await expect(part.getByRole("link", { name: "GitHub" })).toHaveCount(0);
   await says("Closed without merging.", () => { one.stands = "closed"; });
-  await says("GitHub says so, but Orchard has not found this work in next yet. If it is in, say so in the menu of the task.", () => { one.stands = "merged"; });
+  await says("GitHub says so, but Orchard has not found this work in next yet.", () => { one.stands = "merged"; mock.looked = false; });
   const word = { point: "merged" as const, resultId: "res-index-r", at: "2026-12-23T11:00:00Z", readAt: "2026-12-23T11:00:00Z", fresh: true, proof: "" };
   await says("Marked as not merged in next.", () => { task.plan.words = [{ ...word, number: 1, by: "owner", reached: false }]; mock.merged(task.id); });
   expect(task.stage).toBe("on_its_way");
@@ -558,7 +558,7 @@ test("the filled button is what helps now: more work while something is wrong th
   await expect(again).toHaveClass(filled);
 
   // The pull request itself says the same.
-  await orchard.open(`tasks/t-index?artifact=${one.id}`);
+  await orchard.open(`tasks/t-index?panel=artifact.t-index.${one.id}`);
   const overview = page.getByRole("region", { name: "Artifact overview" });
   const more = overview.getByRole("button", { name: "Ask for changes" });
   // On a wide screen the task stands beside it with its own bar, and one filled button is enough.
@@ -573,7 +573,8 @@ test("the filled button is what helps now: more work while something is wrong th
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await overview.getByRole("button", { name: "Ask for changes" }).click();
   await expect(doing(page).getByRole("heading", { name: /^Reopen / })).toBeVisible();
-  await page.keyboard.press("Escape");
+  // It is another tab, and Back leads to the one before.
+  await page.goBack();
   await expect(doing(page)).toHaveCount(0);
   one.fields = one.fields.filter(({ name }) => name !== "changes_requested");
   stands({});
@@ -847,7 +848,7 @@ test("whoever comes from the sidebar finds what waits to be sent there, and the 
   await orchard.open("needs-you");
   await (await sidebar(page)).getByRole("link", { name: new RegExp(task.title) }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(task.title);
-  expect(page.url(), "the sidebar opens no artifact by itself").not.toContain("artifact=");
+  expect(page.url(), "the sidebar opens no artifact by itself").not.toContain("artifact");
   const waits = page.getByRole("main").getByRole("region", { name: `${draft.title}: One index` });
   await expect(waits).toContainText("Something to send");
   await expect(waits).toContainText(draft.why!);

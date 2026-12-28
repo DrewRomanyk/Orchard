@@ -8,6 +8,8 @@ test.use({
   launchOptions: { args: ["--disable-features=SystemNotifications"] },
   // Without Chrome, the smaller Chromium that the other tests get refuses every notification.
   channel: ({ channel }, use) => use(channel ?? "chromium"),
+  // What the system shows is nothing that Playwright takes back between two tests.
+  reuseContext: false,
 });
 // One after the other: with several of these browsers at once, notifications sometimes vanish.
 test.describe.configure({ mode: "default" });

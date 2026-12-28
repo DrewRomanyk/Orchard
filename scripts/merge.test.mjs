@@ -151,7 +151,7 @@ test("nothing merges that is a draft, goes elsewhere, moved on or conflicts", ()
 test("the quick check has to be green on exactly the last commit", () => {
   const old = pull(), head = pull({ "a.txt": "more\n" }, { onto: old, check: "" });
   refuses(/^Nobody has checked #1 at \w{7}\. This asks for it: gh pr edit 1 --add-label check$/m);
-  for (const [state, description, why] of [["pending", "The check runs, or waits in the lane.", /^Nobody has checked/], ["error", "No result: it was stopped", /^Nobody has checked/], ["failure", "Failed: Web", /is not green: Failed: Web$/m],
+  for (const [state, description, why] of [["pending", "The check runs, or waits in the lane.", /^Nobody has checked/], ["error", "No result: it was stopped", /^Nobody has checked/], ["failure", "Failed: Web", /is not green: Failed: Web$/m], ["failure", GREEN, /is not green: Passed the quick check/],
     ["success", "Not checked, because it is a draft", /is not green: Not checked/], ["success", "Passed only what the changes need: 5 tests", /is not green/]]) {
     says(head, state, description);
     refuses(why);
@@ -322,7 +322,7 @@ test("the Mac's part runs on exactly the last commit, and only a whole pass is o
   const folder = join(home, ".cache/orchard/mac");
   assert.match(readFileSync(join(root, "asked"), "utf8"), new RegExp(`^${folder}/target exec -- node scripts/check\\.mjs --mac --verbose$`, "m"));
   assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: folder, encoding: "utf8" }).trim(), head);
-  for (const [text, more, says_] of [[MACS("FAIL"), "exit 1", "failure Failed: Rust: the Mac's part"], [MACS("not run"), "", "failure Failed: Rust: the Mac's part"], ["", "", "failure Failed: it ended with 0, and no step says why"],
+  for (const [text, more, says_] of [[MACS("FAIL"), "exit 1", "failure Failed: Rust: the Mac's part"], [MACS("not run"), "", "failure Failed: Rust: the Mac's part"], [MACS(), "exit 3", "failure Failed: it ended with 3, and no step says why"], ["", "", "failure Failed: it ended with 0, and no step says why"],
     [MACS().replace("What ran: the Mac's part", "What ran: the quick check"), "", "failure Failed: it ended with 0, and no step says why"], [MACS(), "echo x > new.txt", "error No result: somebody changed files in ~/.cache/orchard/mac"]]) {
     macSays(text, more);
     assert.equal(run("mac", "1").code, 1);

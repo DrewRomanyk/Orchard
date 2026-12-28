@@ -15,7 +15,7 @@ const NAME: usize = 80;
 const TEXT: usize = 1200;
 const WHY: usize = 300;
 const WAITS: usize = 20;
-const FLAG: usize = 128;
+pub const FLAG: usize = 128;
 
 fn invalid(message: impl Into<String>) -> Refusal {
     Refusal::new(Problem::Invalid, message)
@@ -48,8 +48,13 @@ pub fn aim<'a>(
     }
     Ok(Aim {
         name: words("The name", name, NAME)?,
-        goal: words("The goal", goal, TEXT)?,
-        reached_when: words("How one sees that the goal is reached", reached_when, TEXT)?,
+        // The owner may leave these two empty. The name has to do then.
+        goal: at_most("The goal", goal.trim(), TEXT)?,
+        reached_when: at_most(
+            "How one sees that the goal is reached",
+            reached_when.trim(),
+            TEXT,
+        )?,
         wanted_by,
     })
 }

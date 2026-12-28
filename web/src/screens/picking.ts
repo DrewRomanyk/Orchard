@@ -67,6 +67,12 @@ export function effortsFor(asks: Asks, offered: Models | undefined): { efforts: 
   return { efforts: all.length ? all : USUAL, sure: all.length > 0 };
 }
 
+/** Whether the tool still has this model with this effort, as far as its list says. */
+export function isListed(asks: Asks, offered: Models | undefined): boolean {
+  const { efforts, sure } = effortsFor(asks, offered);
+  return !isGone(asks.model, offered) && (asks.effort === undefined || !sure || efforts.includes(asks.effort));
+}
+
 /** What to ask for after a tap on a line. The effort goes along only if that model has it. */
 export function taken({ account, model, efforts }: Row, before: Asks | undefined): Agent {
   const effort = before?.effort !== undefined && efforts?.includes(before.effort) ? before.effort : undefined;

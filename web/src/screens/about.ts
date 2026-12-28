@@ -1,4 +1,5 @@
 import type { About, AboutKind, Task } from "../api/types.ts";
+import { artifactPanel } from "../ui/tabs.ts";
 
 // What a message to the Lead is about, if the owner opened its panel from there.
 
@@ -47,4 +48,4 @@ export function aboutSays(task: Task, { kind, id }: Thing): string | undefined {
 
 /** Where the thing itself stands. */
 export const aboutPlace = ({ kind, taskId, id }: Thing): [path: string[], params: Record<string, string>] =>
-  [["tasks", taskId], id === undefined || kind === "result" ? {} : { [kind]: id }];
+  [["tasks", taskId], id === undefined || kind === "result" ? {} : kind === "artifact" ? { panel: artifactPanel(taskId, id) } : { [kind]: id }];

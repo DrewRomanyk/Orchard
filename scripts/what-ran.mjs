@@ -15,7 +15,7 @@ export const coveredBy = ({ state, description }) => state !== "success" ? [] : 
  * Whether the status `Linux` of a pull request says that its own check repeated the tests that it brings. One that did
  * so with only some of them says that before the colon. "only what the changes need" is older than 2026-12-28.
  */
-export const hasRepeated = (status) => status?.state === "success" && /^Passed (the quick check|only what the changes need)(, all of [a-z, ]+)?:/.test(status.description) && !/^[^:]*, repeated /.test(status.description);
+export const hasRepeated = (status) => status?.state === "success" && /^Passed (the quick check|only what the changes need)(, all of [a-z, ]+)?:/.test(status.description);
 /** Of `next` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
 export const PASSED_THE_WHOLE = "Passed the whole";
 /** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */

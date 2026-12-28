@@ -313,6 +313,7 @@ async fn a_message_to_the_lead_goes_back_with_the_thread_it_handed_over() -> Res
             thread: with,
             about: with.map(|_| &about),
             initiative: with.map(|_| &*initiative),
+            draft: None,
         };
         let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
         wrote.await
@@ -384,6 +385,7 @@ async fn words_that_a_lead_read_with_their_thread_stay() -> Result<()> {
         thread: Some(with),
         about: None,
         initiative: None,
+        draft: None,
     };
     let shown = TalkShown::default();
     let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
@@ -426,6 +428,7 @@ async fn words_that_a_lead_had_no_room_for_can_still_change() -> Result<()> {
         }),
         about: None,
         initiative: None,
+        draft: None,
     };
     let shown = TalkShown::default();
     let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
@@ -679,6 +682,7 @@ async fn other_words_for_a_note_count_under_the_approval_of_now() -> Result<()> 
         outdates: &[],
         left_out: None,
         starts: None,
+        rollouts: &[],
     };
     done(store.approve(tap(), &on.task, again).await?);
     let refused = on.change(id, "Louder", Some("Softer")).await?;

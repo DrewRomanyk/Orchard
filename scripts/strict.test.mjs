@@ -16,7 +16,7 @@ const ALL = AREAS.join(",");
 test("the files that hold the rules make a change strict, by what they decide", () => {
   for (const [file, is] of [
     ["crates/store/src/schema.sql", "data"], ["crates/store/src/host.sql", "data"], ["crates/store/src/lib.rs", "data"], ["crates/host/src/orchard/go_back.rs", "data"], ["crates/host/src/data.rs", "data"],
-    ["crates/host/src/guard.rs", "rights"], ["crates/host/src/orchard/who_may.rs", "rights"], ["crates/store/src/action_rules.rs", "rights"], ["crates/core/src/may_create.rs", "rights"],
+    ["crates/host/src/guard.rs", "rights"], ["crates/host/src/server.rs", "rights"], ["crates/host/src/panel.rs", "rights"], ["crates/host/src/tools.rs", "rights"], ["crates/host/src/orchard/who_may.rs", "rights"], ["crates/store/src/action_rules.rs", "rights"], ["crates/core/src/may_create.rs", "rights"],
     ["web/src/ui/parts.tsx", "rights"], ["web/src/ui/moved.ts", "rights"], ["scripts/strict.mjs", "rights"], ["scripts/merge.mjs", "rights"], [".github/workflows/check.yml", "rights"],
     ["crates/host/src/orchard/runs.rs", "start"], ["crates/host/src/orchard/held_room.rs", "start"], ["crates/runner/src/sandbox/mac.rs", "start"], ["contracts/runner/plan.json", "start"], ["runners/t3-code/t3.mjs", "start"],
     ["crates/runner/src/git/publish.rs", ""], ["crates/runner/src/adapter/models.rs", ""], ["crates/store/src/home.rs", ""], ["crates/host/src/orchard/show.rs", ""], ["crates/host/demo/story.json", ""], ["web/src/screens/Home.tsx", ""], ["scripts/tidy.mjs", ""], ["scripts/github/checks.mjs", ""], ["docs/handoff.md", ""], ["contracts/runner/README.md", ""],
@@ -85,11 +85,12 @@ test("of a page's parts and of the owner's desk only what decides on a tap count
   folder({
     [parts]: "export function Act(p) {\n  return tap(p);\n}\nexport function Badge(p) {\n  return red;\n}\n",
     [desk]: "impl A {\n    fn accept() {\n        if a != b { return outdated(a); }\n    }\n    fn show() {\n        a();\n    }\n}\n",
-    [ways]: 'fn all() {\n    Route::new(Access::Owner, "/a", a);\n    name("a");\n}\n',
+    [ways]: 'fn all() {\n    Route::new(Access::Owner, Method::GET, "/a", a);\n    Route::new(\n        Access::Anyone,\n        Method::POST,\n        "/b",\n        sign_in,\n    );\n    name("a");\n}\nasync fn sign_in() {\n    check();\n}\nasync fn other() {\n    look();\n}\n',
   }, ({ git, write, now, its }) => {
     for (const [file, was, will, is] of [
       [parts, "red", "blue", ""], [parts, "tap(p)", "twice(p)", "rights"], [parts, "function Act", "function Do", "rights"], [desk, "a();", "b();", ""], [desk, "a != b", "false", "rights"], [desk, "outdated(a)", "fine()", "rights"],
-      [ways, 'name("a")', 'name("b")', ""], [ways, "Access::Owner", "Access::Anyone", "rights"],
+      [ways, 'name("a")', 'name("b")', ""], [ways, "Access::Owner", "Access::Anyone", "rights"], [ways, "Access::Anyone", "Access::Panel", "rights"], [ways, "check()", "true", "rights"], [ways, "look()", "see()", ""],
+      [ways, '    name("a");', '    Route::new(Access::Panel, Method::GET, "/c", c);', "rights"],
     ]) {
       const text = readFileSync(join(its, file), "utf8");
       assert(text.includes(was), was);

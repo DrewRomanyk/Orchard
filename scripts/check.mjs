@@ -17,6 +17,7 @@
 //   --repeated <file> their heads that had a good check of their own, which has repeated what they bring
 //   --known <file>    the tests that did so before. Without it none may.
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, constants, homedir, loadavg, release } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -161,7 +162,11 @@ const sideOf = one => one.side ?? (isOfPages(one) ? pagesOn : othersOn);
 const freeFor = one => [othersOn, pagesOn].find(side => steps.every(other =>
   isOfNone(other) ? !(running.has(other) && other.side === side) : sideOf(other) !== side || other.last && !one.last || other.is && !running.has(other)));
 const reports = join(target_directory, "check");
-const fileOf = name => name.replaceAll(/[^\w-]+/g, "-");
+/** A short name stays as it is. A long one ends with a number of its own, so that two that begin alike stay apart. */
+const fileOf = (name) => {
+  const plain = name.replaceAll(/[^\w-]+/g, "-");
+  return plain.length <= 120 ? plain : `${plain.slice(0, 100)}-${createHash("sha256").update(name).digest("hex").slice(0, 12)}`;
+};
 const reportOf = name => join(reports, fileOf(name) + ".json");
 const python = ["uv", "run", "--python", "3.13.12"];
 

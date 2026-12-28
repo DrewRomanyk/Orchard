@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { eventReader } from "../../src/api/events.ts";
 import * as paths from "../../src/api/paths.ts";
-import { compare, condense } from "../../src/ui/lines.ts";
+import { closest, compare, condense } from "../../src/ui/lines.ts";
 import { href, parse } from "../../src/ui/route.ts";
 import { joinCommand, modelWord, silence, splitCommand, sureSilence } from "../../src/ui/words.ts";
 
@@ -128,4 +128,9 @@ test("a model that was only asked for is never said to have worked", () => {
   assert.equal(modelWord({ ...own, asks: { model: "large" } }), "Asked for the model large. Nobody said which one answered");
   // A short name stands for this one.
   assert.equal(modelWord({ ...own, asks: { model: "large" }, models: [two] }), "Model: two");
+});
+
+test("the text that has most of another one is found by its lines", () => {
+  assert.equal(closest("a\nb\n\nc", ["x\n\n\n", "a\nb\nd", "a\nz"]), 1);
+  assert.equal(closest("a", ["x", "y"]), 0);
 });

@@ -4,6 +4,8 @@ The page shows what the Host says and asks the Host to change things. It has no 
 
 Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up story and prints the code, with every component at `/components/`. `node scripts/check.mjs` runs types, unit tests and the build. `pnpm test:browser` runs against the mock, `pnpm test:host` against the real Host. `pnpm test:panel` tries every way out of a panel's frame, in Chrome and in Safari's engine. On Linux that engine needs libraries of the system. Without them it is named as not tried, and a check on a Mac always tries it.
 
+One worker plays the tests of `tests/browser` in one page after the other, because a new one took a seventh of their time, and gets another page after ten, because Chrome keeps the earlier ones in memory. Playwright takes back what a test did there, and `staysAsItWas` in [`orchard.ts`](tests/browser/orchard.ts) the rest. A test that changes something else in the browser needs a line there and one in `fresh.spec.ts`.
+
 ## The Host's words
 
 - Types come from [`types.rs`](../crates/host/src/types.rs). Change them there and run `ORCHARD_WRITE_TYPES=1 cargo test -p orchard-host --lib types`. Never edit `generated.ts` or `fixtures/host`.
@@ -13,28 +15,31 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 
 ## A tap means what was on screen
 
-- Every decision goes through `useShown` and `Act`. Give `useShown` all facts that the decision rests on, and send only what `onAct` hands you. A confirmation uses `useConfirmed`.
+- Every decision goes through `useShown` and `Act`. Give `useShown` all facts that the decision rests on, and send only what `onAct` hands you. A confirmation uses `useConfirmed`. Only the tap that takes another model or effort for the Lead on the same account goes without them ([003](../docs/decisions/003-dispatch.md)): the Host compares what was there before, no other account can pay for it, and the button shows what was taken.
 - When the answer to a tap was lost, nobody knows whether it happened. The page says so, looks first, and never sends it again by itself.
 - What can start an agent also rests on the project's pause: `pauseFor` and `pauseChanged` in [`facts.ts`](src/screens/facts.ts). What a pause holds is never amber.
 - Only another account, or a newer message in a thread that is handed over, stops a tap that sends words to an agent. How its last run ended stands in the conversation ([017](../docs/decisions/017-threads.md#the-conversation)).
 - `Act` takes no tap for half a second after the page moved it. In browser tests `click` taps again, as a person would, and `page.mouse` does not.
 - Text that the owner types belongs in `useDraft` or `useWords`, never in `useState`: each update of Orchard ends the sessions and loads the page again.
+- A new task is a prompt to the Lead, and [`ToLead.tsx`](src/screens/ToLead.tsx) is its only field. A test that only needs a task asks the Host with `newTask`.
 - Put a `Place` beside anything that can be refused.
 - What takes the focus by itself, such as a page or an answer, goes through [`focus.ts`](src/ui/focus.ts). Else the owner types into nothing. Only a tap moves it directly.
 
 ## The page of a task
 
 - It keeps one shape from the first question to the end: the timeline, what is asked, the design, the changes, the rollout. Nothing has to be opened to understand where the task stands. Only what has a bar of its own opens in the panel beside it.
+- What is open in that panel are tabs. The address has the one that is seen, and the settings of this browser keep the others for each task or project ([`tabs.ts`](src/ui/tabs.ts)). A tab has one or two words, and all of its name in the title ([`OpenTabs.tsx`](src/screens/OpenTabs.tsx)). Escape and Back close the panel or go back a tab, and never lose one. The browser keeps the steps to a tab that was closed, so `passBy` in [`route.ts`](src/ui/route.ts) goes past them.
 - Nothing that the owner chooses there opens a window in the middle. A choice from a list is a `SearchMenu` on its button. What needs words is a `Thing` in [`OnTask.tsx`](src/screens/OnTask.tsx), beside the task. A yes that belongs to a button elsewhere is a `Question` on it.
 - Which steps make up a phase is said once, in `phasesOf` ([`phases.ts`](src/ui/phases.ts)). The workflow says it (`partOf`), and a flat list is one phase. Whose agent goes on with a step only the Host knows (`sameAgent`). Never work that out from `sharesAgent` or the last run.
 - The steps of an artifact's bar come from its kind (`steps` in `kind.json`) and the Host says which are reached. The page knows none by name.
-- The conversation of a reviewer is not offered, because what counts is what it found. An address that names it still opens it.
+- The thread of a reviewer is not offered, because what counts is what it found. An address that names it still opens it.
 - Without room for both, a panel has the place of the page and the task stays behind it, unseen ([`routes.tsx`](src/routes.tsx)). What the owner read there still counts, so a newer result has to be read. Its effects are off, and tests see its elements unless they ask for visible ones.
 
 ## A conversation
 
 [`talk`](src/talk/Conversation.tsx) is one component for a thread, the Lead and the log of a phase, on a page and in a panel.
 
+- The pages call each of them a "thread", and never a conversation.
 - It knows no tool. What a tool's lines mean is decided in the [runner](../crates/runner/src/step.rs), once and before they are stored.
 - Its rows keep their keys while more comes in at both ends. A row with another key closes what the owner opened in it.
 - What a message to the Lead is about stands in the panel's address. [`about.ts`](src/screens/about.ts) and the Host's `says_about` make the same words, so change both.
@@ -47,6 +52,7 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 - Colors, type and shadows come from [`theme.css`](src/theme.css). Green is Orchard and what one can do, amber only means that something needs the owner and comes with `Sign` or `Glyph` from [`Glyph.tsx`](src/frame/Glyph.tsx), except in `PaceSign` for "Over pace", as the owner chose, blue is being worked on. A theme changes no color with a meaning. Only `data-states` does, for owners who see red and green alike: there done is blue and working violet. So every state takes its color from `theme.css` and has a sign or a word too. [`styles.css`](src/styles.css) is the old look. Delete its rules with the screens that use them.
 - Write a time with `When` or `useClock`, and words for states in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication".
 - An address is a promise. Never take one away from [`routes.tsx`](src/routes.tsx). Change the page only with `href` and `go`.
+- A link to a setting of a project goes through `toSettings` ([`groups.ts`](src/ui/groups.ts)), because only one group is seen at a time. What the owner begins in a group has its draft in `written` of [`ProjectSettings.tsx`](src/screens/ProjectSettings.tsx), or nobody sees from another group that it is not saved.
 - [`look.ts`](src/ui/look.ts) runs before anything is drawn, so it imports nothing.
 - [`sw.js`](public/sw.js) must never keep a page or an answer, or a later version could not replace it.
 
@@ -56,7 +62,7 @@ A stranger's page in a closed frame ([`Panel.tsx`](src/screens/Panel.tsx), [the 
 
 - Nobody can see from outside whether a tap was in the frame. So `useTap` takes only one that cannot have been elsewhere, and everything else becomes a line that the owner may look at.
 - The frame's policy is [the Host's](../crates/host/src/panel/policy.txt), and the mock and the trial read the same file. Whoever changes it runs `test:panel`: Safari has no `connection-allowlist`, so holes that Chrome closes twice are open there.
-- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides the settings, nothing else is kept in the browser.
+- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides that and the settings, only what the owner typed for a new task is kept in the browser ([`kept.ts`](src/api/kept.ts)), until they send it, clear it or sign out.
 
 ## Tests against the real Host
 

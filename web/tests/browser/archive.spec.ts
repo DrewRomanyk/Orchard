@@ -35,7 +35,7 @@ test("the way to undo goes with the next click, and the project comes back from 
   await page.goto(`${orchard.url}#/projects/prj-pack`);
   await expect(page.locator("h1")).toHaveText(`${name} is archived`);
   await audit(page);
-  await page.goto(`${orchard.url}#/projects/prj-pack/settings`);
+  await page.goto(`${orchard.url}#/projects/prj-pack/settings/work`);
   await expect(page.locator("h1")).toHaveText(`${name} is archived`);
   await page.goto(`${orchard.url}#/projects`);
   const row = page.getByRole("region", { name: "Archived" }).getByRole("listitem").filter({ hasText: name });

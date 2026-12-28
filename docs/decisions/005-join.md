@@ -56,12 +56,15 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` `asks` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
 | `POST /api/projects/:id/lead/refresh` | `generation` `working` `newest` `mark` | |
-| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `initiative` that the wish is for, which has to be an open one of this project, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `draft` of a connected tool, which still has to wait, `initiative` that the wish is for, which has to be an open one of this project, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/beginnings` | `accountId` `signedIn` `pause`, and that a project named by `projectId` has no Lead | `projectId`, or `project` with the name and the folder of a new one. `text` `thread` `draft` `initiative` as above, `newInitiative` and `asks` |
 | `POST /api/projects/:id/lead/messages/change` | `message` `was` | `text` |
 | `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` | `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
-| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` | `revision` |
+| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `rollouts` | `revision` |
+| `POST /api/tasks/:id/rollouts` | `publication` `revision` `rollouts` | |
+| `POST /api/rollouts/:id` | `asks` `shown` | `does`. A pause and "off" carry neither and count from an old page as well. |
 | `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `phases` `before` `signedIn` `pause` `pace` `startsFrom` | `accountId` `asks` `tries` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` | |
@@ -143,6 +146,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/pull-request/leave` | `shown` `problem` | |
 
 - **The Host compares what the store cannot see:** `signedIn`, `sends`, `problem`, `git`, `fingerprint`, `branch` and the first phase's `baseCommit`.
+- **`rollouts` is what the owner read of each flag that Orchard shall move:** its sentence, a mark of what its kind does, and `before`, a mark of the last right for this flag in the task with how it ended, what the flag rests on and whether an answer is lost. The store compares `before` in the transaction of the approval. An approval without it gives no right for a flag, whatever the design asks for. `shown` in a tap on such a flag is a mark of the pause, of the newest step, of who has the flag and of whether it has to be off.
 - **`plan` is the version of a task's flag and waits,** and `open` and `unchecked` carry [everything known about each task](../../contracts/initiative/README.md#completing-with-open-tasks). `earlier` are the IDs of the accepted results that this phase may know, because a review leaves no files and a replaced result can have the same commit.
 - **`signedIn` is a mark of a person and shows nobody.** The Host asks the tool first and then compares, so a tap is for whoever was signed in on that screen. It is absent if the tool does not say. Two people whom a tool names in no way, such as by an address or a team, look the same. On an account of a plugin it is a mark of the owner's confirmation.
 - **`sends` in a decision about a result is the whole tap of a pull request,** compared before anything is accepted. `GET /api/tasks/:id/pull-request?result=` says what it would be while the result still waits. If anything differs, nothing is accepted and nothing is sent.
@@ -190,6 +194,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 - **`merge.mjs` decides by what is written down, never by a judgment.** It wants a green quick check and a review of exactly the last commit, and no conflict. It asks for nothing anew because `next` moved. So only a pull request that conflicts takes in `next`, and its review still counts if that needed no hand.
 - **After an hour of a red `next` only a repair merges.** Until then the others go on, because most faults are found and repaired sooner. The repair has to contain the commit where the fault began, or its check says nothing about it.
+- **Whoever made the change repairs its fault.** That agent gets the failed tests, their output and the proof. If it is not quick, the change is taken out of `next`, and the same agent brings it again with a new review and quick check. A separate fixer repairs only what no change made.
 - **A change of the data, of who may do what, or of what starts an agent is strict.** It needs a strict review and every test that guards its area, also the slow ones, however long that takes. If it can alter how an agent starts, a Mac has to run its part of the same commit too. There a fault costs the most: lost data, or a yes that nobody gave.
 - **[`strict.mjs`](../../scripts/strict.mjs) names the files that hold these rules,** and not all that can reach one, because then half of all changes were strict and nobody would read them more closely. Of 44 changes before that day 21 would have been, 12 of them because they changed the data. Comments do not count, and of the largest files only the functions that decide do. Something new in `core` or the store that only reads does not count either until a rule uses it. What decides a merge is one of these files, with the table itself.
 - **The table can only be widened.** A line in the text of a pull request or in a review makes a change strict that the files do not, and nothing takes that back. Each reviewer has to answer whether a change alters what may start, who may do what or how data is kept. A file in `crates/` that nobody gave a place counts as all three.

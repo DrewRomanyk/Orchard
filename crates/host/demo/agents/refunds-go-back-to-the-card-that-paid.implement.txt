@@ -28,7 +28,13 @@ call save_progress {"note": "Ended cards give credit. I add up a real week once 
 wait 45
 run node scripts/ledger-balances.js
 wait 25
+# What the owner wrote meanwhile comes first, or the end is refused.
+from-here
+call take_messages {}
+if messages say I read your message. The work was done when it came, so what I hand in is still what the approved design says. If you want it different, send the result back with these words.
+if messages call save_progress {"note": "I read the message that came while I worked.", "handled": "$ids"}
 call finish_phase {"summary": "A refund goes back to the card that paid. If that card has ended, it becomes credit, and the line in the ledger says why.", "gaps": ["The bank's test system was not asked, because it needs a key that I do not have."]}
+again refused
 finish
 
 == run 3

@@ -38,7 +38,7 @@ The price is a border that a panel cannot cross even where it would be nice, and
 
 ## Who may trigger an action
 
-The owner chooses for each project and action: only me, the Lead, the worker of the task, or by itself under conditions. The words are those of [decision 012](012-who-decides.md), the two do not share a table: accepting a result is about a commit of Orchard's, and this is about something outside.
+The owner chooses for each project and action: only me, the Lead, the worker of the task, or by itself under conditions. The words are those of [decision 012](012-who-decides.md), the two do not share a table: accepting a result is about a commit of Orchard's, and this is about something outside. A flag that opens in steps has a right of its own, see [020](020-rollout.md).
 
 - **Nothing is special about a merge.** It is one action of one kind. A path of its own would be code that knows GitHub.
 - **A rule compares closed fields only.** A text could be written by anybody.

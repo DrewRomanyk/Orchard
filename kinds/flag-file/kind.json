@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "orchard/flag-file",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "title": "Local flagd flag",
   "icon": "flag",
   "description": "Read and edit one feature flag in a flagd file on this computer.",
@@ -26,6 +26,11 @@
     { "name": "full", "says": "The rule now gives everyone the first variant when the flag is on", "when": { "field": "percent", "risesTo": 100 }, "suggests": "wake" },
     { "name": "complex", "says": "A simple percentage can no longer describe who gets what", "when": { "field": "targeting", "becomes": "more_complex" }, "suggests": "wake" }
   ],
+  "share": {
+    "field": "percent",
+    "set": { "action": "roll_out", "input": "percent" },
+    "off": { "when": [{ "field": "state", "is": "off" }], "action": "switch", "input": { "state": "off" } }
+  },
   "steps": [
     { "title": "On", "shows": "state", "reached": [[{ "field": "state", "is": "on" }]] },
     { "title": "By share", "shows": "percent", "reached": [[{ "field": "state", "is": "on" }, { "field": "percent", "atLeast": 1 }]] },
@@ -76,6 +81,23 @@
       "seenByOthers": true,
       "canBeUndone": false,
       "suggests": [{ "field": "state", "is": "on" }, { "field": "targeting", "is": "fractional" }]
+    },
+    {
+      "name": "roll_out",
+      "title": "Give a variant to a share of people",
+      "says": "For a flag whose rule divides people. Turns the flag on and sets the share of the first variant in the rule, both in one save.",
+      "input": [
+        { "name": "variant", "title": "Variant", "type": "text", "startsWith": "variant" },
+        { "name": "percent", "title": "Percent", "type": "number", "startsWith": "percent", "atLeast": 0, "atMost": 100 }
+      ],
+      "changes": "The flag is on, and the rule assigns {variant} to about {percent}% of people.",
+      "protects": "Orchard checks that nobody changed the file since you looked.",
+      "risk": "If another program saves at the same time, an edit may be lost before Orchard can detect it and keep a copy.",
+      "didIt": true,
+      "possibleIf": [{ "field": "targeting", "is": "fractional" }],
+      "sets": ["state", "variant", "percent", "targeting"],
+      "seenByOthers": true,
+      "canBeUndone": true
     },
     {
       "name": "set_default",

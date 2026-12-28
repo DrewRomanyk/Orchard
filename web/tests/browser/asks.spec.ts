@@ -286,7 +286,7 @@ test("where the tap sends no model the page says that the tool chooses, and name
   await orchard.open("projects/prj-orchard/lead");
   await expect(theLead(page).getByRole("button", { name: /^Who answers: / })).toHaveAccessibleName("Who answers: Codex chooses the model (now GPT Large)");
   // A setting without a model stays one, until the owner takes a line.
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   await page.getByRole("button", { name: "Change the agent for new tasks" }).click();
   await expect(chosen(page)).toHaveAccessibleName("Agent for new tasks: Codex chooses the model (now GPT Large)");
   await expect(page.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
@@ -361,7 +361,7 @@ test("another change of the Lead leaves its model as the owner chose it", async 
   const { mock } = orchard;
   Object.assign(mock.world.accounts.find((one) => one.id === "acc-claude")!, { budget: "no_limit" });
   mock.project("prj-pack").lead = { accountId: "acc-claude", startsItself: false, asks: { model: "opus" }, status: "idle", isEnding: false, had: 0, waiting: [] };
-  await orchard.open("projects/prj-pack/settings");
+  await orchard.open("projects/prj-pack/settings/lead");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   const panel = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
   await expect(chosen(panel)).toHaveAccessibleName("Agent for the Lead: Claude Code, Opus 9");
@@ -564,7 +564,7 @@ test("the owner chooses the model of the Lead with its account, and it counts fr
   const { mock } = orchard;
   const project = mock.project("prj-pack");
   project.lead = { accountId: "acc-codex", startsItself: false, status: "idle", isEnding: false, had: 0, waiting: [] };
-  await orchard.open("projects/prj-pack/settings");
+  await orchard.open("projects/prj-pack/settings/lead");
   const change = page.getByRole("button", { name: "Change the Lead" });
   const panel = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
   const lead = (words: string) => expect(chosen(panel)).toHaveAccessibleName(`Agent for the Lead: ${words}`);
@@ -593,7 +593,7 @@ test("what the owner chose for the Lead is there when they come back, and goes a
     accountId: "acc-codex", asks: { model: "gpt-large" }, startsItself: false, status: "working", isEnding: false, had: 0, waiting: [],
     run: { generation: 1, accountId: "acc-codex", startedAt: "2026-12-23T10:00:00Z", publication: 0, revision: 0, ownLogins: false },
   };
-  await orchard.open("projects/prj-pack/settings");
+  await orchard.open("projects/prj-pack/settings/lead");
   const panel = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
   const lead = (words: string) => expect(chosen(panel)).toHaveAccessibleName(`Agent for the Lead: ${words}`);
   await page.getByRole("button", { name: "Change the Lead" }).click();
@@ -612,7 +612,7 @@ async function changesLead(page: Page, orchard: { mock: Mock; open: (at: string)
   const { mock } = orchard;
   Object.assign(mock.world.accounts.find((one) => one.id === "acc-codex")!, { starts: "balanced", budget: "no_limit" });
   mock.project("prj-pack").lead = { accountId: "acc-codex", startsItself: true, asks, status: "idle", isEnding: false, had: 0, waiting: [] };
-  await orchard.open("projects/prj-pack/settings");
+  await orchard.open("projects/prj-pack/settings/lead");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   const panel = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
   await expect(panel.getByRole("checkbox", { name: /may start the Lead/ })).toBeChecked();

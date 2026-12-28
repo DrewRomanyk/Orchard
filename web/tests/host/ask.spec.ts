@@ -13,9 +13,8 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   await tapRow(page.getByRole("menuitem", { name: "Task" }));
   const wish = page.getByLabel("What should be done?");
   await wish.fill("Make the export fast again.");
-  await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
+  await expect(page.getByText("Bells has no Lead yet.")).toBeVisible();
   await takes(page, /^Stand-in/);
-  await page.getByRole("button", { name: "Make it the Lead" }).click();
   await expect(wish).toHaveValue("Make the export fast again.");
 
   const list = { message: 1, why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/build-a-change", waits: [], design: { text: "# Cache it", accept: false } }, { key: "time", title: "Time the export", outcome: "Its time is known.", workflow: "engineering/build-a-change", waits: [{ onNew: "cache", why: "It times the cache." }], design: { text: "# Time it", accept: false } }] };
@@ -47,8 +46,9 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
     await tapRow(page.getByRole("menuitem", { name: "Ask the Lead" }));
   }
   orchard.script("lead", `call take_messages {}\ncall reply_to_owner {"answers": 3, "text": "Yes, it is."}\ncall finish {"note": "Said so"}\nfinish\n`);
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  await expect(lead.getByRole("group", { name: "The Lead was refreshed" })).toBeVisible();
+  await page.getByRole("button", { name: "Start fresh", exact: true }).click();
+  await page.getByRole("dialog", { name: "Start fresh with a new Lead?" }).getByRole("button", { name: "Start fresh", exact: true }).click();
+  await expect(lead.getByRole("group", { name: "A new Lead began" })).toBeVisible();
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is it needed?");
   await expect(lead.getByText("Task: Cache the export")).toBeVisible();
   await page.getByRole("button", { name: "Send", exact: true }).click();

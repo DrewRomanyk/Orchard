@@ -141,11 +141,12 @@ test("a task is found by its short name and opened by an address with it, also w
   await expect(title(page)).not.toHaveText(heading!);
 });
 
-test("a form names its project with its icon, and the keyboard picks another", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-pack/write");
+test("the field for a new task names its project with its icon, and the keyboard picks another", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new");
   await expect(projectChoice(page).locator("[data-mark=box]")).toBeVisible();
-  await page.getByText("Project", { exact: true }).click();
+  await projectChoice(page).click();
   await expect(page.getByRole("menuitemradio")).toHaveCount(2);
+  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["New project…"]);
   await page.keyboard.press("Escape");
   await expect(projectChoice(page)).toBeFocused();
   await page.keyboard.press("Enter");
