@@ -368,6 +368,7 @@ fn what_stays(
         off: Off::Agreed,
     };
     let (_, said) = rule::next(schedule, &given);
+    let had_it = before.at.is_some_and(|at| at.share > 0.0);
     let held = match said {
         Next::Asks(Ask::MovedByHand(share)) => Some(format!(
             "Somebody else moved this flag to {}. It stays there until you say how it goes on.",
@@ -399,7 +400,7 @@ fn what_stays(
                 percent(tried.to)
             )
         }),
-        Next::Stands(Why::Watching { .. } | Why::TriesAt(_)) if before.at.is_some() => {
+        Next::Stands(Why::Watching { .. } | Why::TriesAt(_)) if had_it => {
             Some("The time of its step begins again.".into())
         }
         _ => None,
@@ -1407,6 +1408,29 @@ mod tests {
             ..good.clone()
         };
         assert_eq!(says(&closed, 0.0, true), "");
+        let failed_once = FlagBefore {
+            tried: Some(Tried {
+                from: 0.0,
+                to: 10.0,
+                ended: Ended::Refused,
+                tries: 1,
+                at: 0,
+            }),
+            ..closed.clone()
+        };
+        assert_eq!(says(&failed_once, 0.0, true), "", "no step has begun");
+        let turns_off = FlagBefore {
+            at: None,
+            tried: Some(Tried {
+                from: 10.0,
+                to: 0.0,
+                ended: Ended::Running,
+                tries: 1,
+                at: 0,
+            }),
+            ..good.clone()
+        };
+        assert!(says(&turns_off, 10.0, true).contains("Orchard turns it off"));
         let taken_over = FlagBefore {
             at: None,
             ..good.clone()

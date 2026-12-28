@@ -1552,7 +1552,11 @@ async fn what_holds_a_flag_holds_it_after_an_older_orchard() -> Result<()> {
         let ends =
             "UPDATE rollouts SET ended='over', ended_by='Orchard', ended_at=1 WHERE ended IS NULL";
         sqlx::query(ends).execute(&menu.desk.raw).await?;
+        let read_to = menu.view().await?.at.read_to;
+        menu.now += HOUR;
         menu.approves_other_steps().await?;
+        // Somebody had it all the while, so the numbers since then count.
+        assert_eq!(menu.view().await?.at.read_to, read_to, "{holds}");
         let (says, wrote) = match holds {
             "pause" => (Next::Stands(Why::Hold(Hold::Owner)), &[10.0][..]),
             "lost" => (Next::Asks(Ask::Unsure), &[10.0][..]),
@@ -1613,6 +1617,56 @@ async fn a_step_that_nobody_knows_about_asks_also_after_the_owner_had_the_flag()
     menu.approves_other_steps().await?;
     menu.tick().await?;
     assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+/// "Off" runs while the owner takes the flag over and gives it back.
+#[tokio::test]
+async fn off_that_runs_while_the_owner_has_the_flag_is_no_step() -> Result<()> {
+    let again = Next::Asks(Ask::Again(10.0));
+    for by_owner in [true, false] {
+        for works in [true, false] {
+            let mut menu = Menu::at_ten().await?;
+            match by_owner {
+                true => done(menu.taps(RolloutTap::Off).await?),
+                false => menu.worst = 0.5,
+            }
+            menu.now += HOUR;
+            let off = menu.begins().await?;
+            let store = &menu.desk.store;
+            let FlagMove::Now { id, .. } = &off else {
+                unreachable!()
+            };
+            assert!(store.may_still_move("home", id, menu.now).await?);
+            done(menu.leaves().await?);
+            menu.approves_other_steps().await?;
+            assert_eq!(menu.tick().await?, Next::Stands(Why::Moving));
+            menu.worst = 0.0;
+            if works {
+                menu.write(&off);
+                menu.ends(&off, ActionState::Did).await?;
+            } else {
+                menu.ends(&off, ActionState::Refused).await?;
+            }
+            assert_eq!(menu.later(HOUR).await?, again, "{by_owner} {works}");
+            assert_eq!(menu.later(DAY).await?, again, "{by_owner} {works}");
+            assert_eq!(menu.wrote, [10.0, 0.0], "{by_owner} {works}");
+        }
+    }
+    Ok(())
+}
+
+/// Nobody had the flag when its right ended, and somebody opens it by hand much later.
+#[tokio::test]
+async fn numbers_from_before_somebody_had_the_flag_do_not_count() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    done(menu.taps(RolloutTap::Pause).await?);
+    menu.tick().await?;
+    menu.is_dropped_for_a_while().await?;
+    menu.now += 60 * DAY;
+    menu.by_hand(30.0);
+    menu.approves_other_steps().await?;
+    assert_eq!(menu.view().await?.at.read_to, menu.now);
     Ok(())
 }
 
