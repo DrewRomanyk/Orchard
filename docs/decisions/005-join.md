@@ -190,6 +190,28 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **A program counts only if its report names it.** A good exit code is not enough, and if nobody can tell which tests failed, all of that step did.
 - **The price:** the table of what a file can reach has to be right, where before a hole in it only made `--changed` weaker. The whole run on a Mac each night finds one that is wrong, after the merge.
 
+## A test that failed once
+
+**A test that failed in a whole check runs again, beside itself, once everything else has ended.** One of the page also runs once more with its whole file in one process, because the test before it can be the cause. Drew asked for this on 2026-12-27, after six joint checks in a row had failed, mostly from tests that were old or failed by chance. If one try fails, hangs or does not run, the failure is real, and the report says so first. If all pass, a joint check into `next` may pass, and it never says only "passed". It says "passed, with 1 test that failed once", with its first error. `join.mjs merge` opens the issue of the test before it merges, and says the same at the pull request. [First tasks](../first-tasks/README.md#a-test-that-failed-once) says how to use it.
+
+**It stays red, although all tries passed,**
+
+- for a safety test: the closed room, the closed frame, a stranger's text, gateways, rights, signing in, what a tap decides or starts, saved data and going back. [`chance.mjs`](../../scripts/chance.mjs) names the few files that hold none, which are about looks, focus and finding one's way, and its test names them again. So a new file is about safety until somebody says otherwise twice. Every test in Rust and every one against the real Host is;
+- for a test that the change brings, changes or stands near to: through its own file, what it is made of, or a part of the page with its name. A file that the table of `--changed` does not know, and any script, holds every test;
+- if the test failed by chance before: in this joint change, in another one with a pull request of this one, or with an issue that is still open. If nobody can read the issues, none may;
+- if it failed on both screens or on both computers, because that is not once;
+- if more than three tests failed by chance, because then something bigger is wrong;
+- in every check that is not a joint one, such as that of `next`, the nightly one and whatever leads to `main`.
+
+**Why this weakens no test.** Each test asks for what it asked for before, and its failure is never lost: it stands in the report, in an issue with two days to repair it, and at the pull request. Before this, whoever checked the same commit again got a plain pass, and nobody heard of the failure. Now that report names what failed in the check before. A test is repaired or designed anew. It is removed only if another one covers the same rule, and the text names that one.
+
+- **The price:** a real fault that a change brings only now and then can pass once, if it shows only in a page test that the change does not stand near to. Its second failure stops every joint check. By the table of `--changed` instead, each of seven whole checks that day could reach every test, so no failure could ever have been chance.
+- **What the tries cannot see:** a test that fails each time because of another file of tests that ran before it in the same process.
+- **The rules hold for whoever merges with `join.mjs`.** The button at GitHub opens no issue, and whoever takes the label off an issue lifts what it holds. So does whoever deletes the branch of a joint change that never had a pull request. A joint change that changes these scripts is checked by its own version of them, as with every other rule of a check.
+- **The tries are weaker than a busy check.** Many tests fail only under load, and the copies are all the load there is. So the report gives the load of both, and says if the tries had it easier.
+- **A repair and a second check are still the way on from a red one.** A second check of the same commit runs what failed, as before, and can pass. It then says what had failed.
+- **A job of GitHub may read the issues and not write them.** That right would also let it close and change every issue. So `join.mjs` writes them, with the sign-in of whoever merges.
+
 ## One check at a time
 
 **On Linux one whole check runs at a time, and builders share what it leaves.** A joint check took 22 to 27 minutes there, and agents that built beside it made tests come too late (2026-12-26). [First tasks](../first-tasks/README.md#the-lane) says how to use it.
@@ -208,7 +230,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **It is no sandbox.** What runs there can read what the owner can read, also their sign-ins, like a check that an agent starts there. Hiding those needs a user namespace, and then a check no longer sees the computer as Orchard does: a test of what the owner may start at once failed (2026-12-27). A second user or a virtual machine would be a wall, and needs root.
 - **[`before-job.sh`](../../scripts/github/before-job.sh) looks before any code of the repository is fetched or run.** It refuses a public repository, a fork, another repository, another event and a full disk, and also when it cannot tell. If the repository is public, the runner stops for good. Of a workflow that names actions from elsewhere, GitHub's runner has downloaded those by then, and started none. A copy of it stands beside the runner, so no branch changes it by itself.
 - **A refusal ends the process that would run the steps,** because GitHub runs a step with `if: always()` even after the look failed.
-- **[The workflow](../../.github/workflows/check.yml) reads the contents and writes statuses and checks,** and nothing else. It has no secret and no action from elsewhere. The name of a branch is only ever one argument of a program. The lane takes the job's token out of the environment of the check.
+- **[The workflow](../../.github/workflows/check.yml) reads the contents and the issues, and writes statuses and checks,** and nothing else. It has no secret and no action from elsewhere. The name of a branch is only ever one argument of a program. The lane takes the job's token out of the environment of the check.
 - **The status `Linux` at the commit is what counts:** success, failure, or error for no result. GitHub counts a job that was skipped as good, so none is skipped, and a draft that nobody checked gets a status that stays open. A job that was refused, cancelled in the line or cut with the runner cannot write one. Then the job is failed or cancelled, and the status stays open or as an earlier check of the same commit left it.
 - **It checks the commit that was pushed,** compared with where that left `next`, and not GitHub's own merge of both.
 - **For a joint pull request it runs `join.mjs check`,** so a merge asks for exactly what it asked for before. Its details are the text of a check, because a job may write a comment only if it may also push.

@@ -57,6 +57,15 @@ test("one that fails is named with what it said, and the others are counted", ()
   assert.deepEqual(said.match(/^test result: .*?ignored/gm), ["test result: FAILED. 2 passed; 1 failed; 2 ignored"]);
 });
 
+test("one that hangs is stopped after its time and has failed, and the others go on", () => {
+  const { status, said } = run({ one: { good: "true", hangs: "echo began; sleep 30" } }, "--limit", "1", "--at-once", "1", "--times", "2", "--write", join(root, "written.json"));
+  assert.equal(status, 1);
+  assert.match(said, /^began\nIt did not end within 1 s, so it was stopped\.$/m);
+  assert.match(said, /^failures:\n {4}one hangs$/m);
+  const { isWhole, files } = JSON.parse(readFileSync(join(root, "written.json"), "utf8"));
+  assert.deepEqual([isWhole, Object.values(files)], [true, [{ ran: 4, wrong: 2, failed: ["hangs"] }]]);
+});
+
 test("one that passes says why it was not tried, and all it said if somebody wants that", () => {
   const programs = { one: { good: "echo 'Not tried: no systemd here'; echo quiet" } };
   const { status, said } = run(programs);
@@ -113,9 +122,9 @@ test("only what somebody names runs, as often as they say, and a file says which
   const { status, said } = run(programs, "--only", `${source("one")} way::a`, "--only", source("two"), "--times", "3", "--write", report);
   assert.equal(status, 0, said);
   assert.match(said, /^test result: ok\. 6 passed; 0 failed/m);
-  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")), { isWhole: true, files: { [source("one")]: { ran: 3, failed: [] }, [source("two")]: { ran: 3, failed: [] } } });
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")), { isWhole: true, files: { [source("one")]: { ran: 3, wrong: 0, failed: [] }, [source("two")]: { ran: 3, wrong: 0, failed: [] } } });
   assert.equal(run(programs, "--only", `${source("one")} way::*`, "--times", "2", "--write", report).status, 1);
-  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).files, { [source("one")]: { ran: 4, failed: ["way::b"] } });
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).files, { [source("one")]: { ran: 4, wrong: 2, failed: ["way::b"] } });
   const gone = run(programs, "--only", `${source("one")} gone`);
   assert.deepEqual([gone.status, /^Not tried: one gone is no test/m.test(gone.said)], [0, true]);
   const nowhere = run(programs, "--only", "nowhere.rs");

@@ -97,8 +97,50 @@ test("a joint pull request counts only as join.mjs wrote it down", () => {
   assert.equal(of(75, `${passed}\nWritten down: https://x\n`), "error");
 });
 
+test("a joint check with a test that failed once has a title of its own, and one that failed says what is real", () => {
+  const of = (code, is, verdict) => judge({ code, log: "", runs: "the whole", train: "one", said: `**Linux, the whole, at abcdef1: ${is}.** 5 passed.\n\n~~~~~\nThe verdict: ${verdict}\n~~~~~\n\nWritten down: https://x\n` });
+  const once = of(0, "passed, with 2 tests that failed once", "passed, with 2 tests that failed once");
+  assert.deepEqual([once.state, once.title], ["success", "Passed, with 2 tests that failed once. The whole, for the joint merge"]);
+  assert.match(once.text, /The verdict/);
+  assert.equal(of(1, "passed, with 1 test that failed once", "x").state, "failure");
+  assert.equal(of(0, "passed, with luck", "x").state, "error");
+  const red = of(1, "FAILED", "FAILED: 1 test failed again, which is real");
+  assert.deepEqual([red.state, red.title], ["failure", "FAILED: 1 test failed again, which is real"]);
+});
+
+test("next never passes with a test that failed once, and its report begins with what is real", () => {
+  const once = report([GOOD, ["once", "Rust: the tests", "test result: FAILED. 1 passed; 1 failed;"]], { runs: "the whole" });
+  assert.equal(judge({ code: 0, log: once, runs: "the whole" }).state, "failure");
+  const { state, text } = judge({ code: 1, log: report([GOOD, BAD], { runs: "the whole" }).replace("\nWhat ran:", "\nThe verdict: FAILED: 1 test passed in all tries, and still counts\nRed\n\nWhat ran:"), runs: "the whole" });
+  assert.equal(state, "failure");
+  assert.match(text, /^The verdict: FAILED: 1 test passed in all tries, and still counts\nRed\n\n== Rust: the tests/);
+});
+
+test("the job leaves what failed by chance on next for join.mjs, and lists what nobody repaired", () => inside(async ({ root, write, read, env }) => {
+  const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
+  const again = [{ file: "a.rs", name: "it --> breaks", is: "held" }];
+  const say = (outcome, issues) => {
+    write("temp/outcome.json", JSON.stringify({ commit: sha, state: "failure", title: "Failed: x", text: "Why", ...outcome }));
+    write("said", "");
+    write("summary", "");
+    write("bin/gh", `#!/bin/sh\nprintf '%s\\n' "$@" >> "${root}/said"\ncase "$2" in *issues*) ${issues} ;; esac\n`);
+    const { status, stdout } = spawnSync(process.execPath, ["scripts/github/checks.mjs", "say"], { cwd: ROOT, encoding: "utf8", env: { ...env, SHA: sha, GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7", GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, "temp") } });
+    return { status, stdout, asked: read("said") };
+  };
+  const late = [[{ number: 5, state: "open", html_url: "x", body: `x\n\n<!-- chance ${JSON.stringify({ key: "a › b", commits: ["1"], until: "2026-01-01T00:00:00Z" })} -->` }]];
+  write("issues.json", JSON.stringify(late));
+  const one = say({ again }, `cat "${root}/issues.json"`);
+  assert.equal(one.status, 1);
+  assert.match(one.asked, /repos\/a\/b\/check-runs\n[^]*name=Failed by chance\n-f\nhead_sha=\w{40}\n-f\nconclusion=neutral\n[^]*<!-- again \[.*it --\\u003e breaks.*\] -->\n/);
+  assert.doesNotMatch(one.asked, /PATCH|labels\[\]/, "it only reads the issues");
+  assert.match(one.stdout, /Failed by chance, and nobody repaired it in time:\n {2}#5 a › b, since 2026-01-01/);
+  const two = say({}, "exit 1");
+  assert.doesNotMatch(two.asked, /check-runs/);
+  assert.match(two.stdout, /Nobody could read which tests failed by chance/);
+}));
+
 test("next gets the whole, a joint pull request what a merge asks for, and any other what it changes", () => {
-  assert.deepEqual(choose(PRIVATE), { branch: "next", runs: "the whole", flags: ["--browser"] });
+  assert.deepEqual(choose(PRIVATE), { branch: "next", runs: "the whole", flags: ["--browser"], leaves: true });
   assert.deepEqual(choose(ofPull("train/one-2")), { branch: "train/one-2", train: "one-2", runs: "the whole" });
   for (const name of ["web/new", "train/$(id)", "train/one --whole", "train/--whole", "a\ntrain/one"]) {
     assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "only what the changes need", flags: ["--changed", "origin/next", "--browser"] });
@@ -107,7 +149,7 @@ test("next gets the whole, a joint pull request what a merge asks for, and any o
 
 test("the workflow has the least rights and puts nothing from outside into a command", () => {
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8").replaceAll(/^ *#.*$/gm, "");
-  assert.deepEqual(/^permissions:\n((?: .+\n)+)/m.exec(text)[1].trim().split(/\n */), ["contents: read", "statuses: write", "checks: write"]);
+  assert.deepEqual(/^permissions:\n((?: .+\n)+)/m.exec(text)[1].trim().split(/\n */), ["contents: read", "statuses: write", "checks: write", "issues: read"]);
   assert.equal(text.match(/permissions:/g).length, 1);
   assert.doesNotMatch(text, /pull_request_target|workflow_run|issue_comment|secrets|\buses:|self-hosted/);
   assert.deepEqual([...text.matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name), ["pull_request", "push", "check"]);
@@ -255,7 +297,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8", env }).trim();
     mkdirSync(join(root, "home/.cache/orchard"), { recursive: true });
     mkdirSync(join(repo, "scripts/github"), { recursive: true });
-    for (const name of ["first-wrong.mjs", "lane.mjs", "what-ran.mjs", "join.mjs", "github/checks.mjs"]) copyFileSync(join(ROOT, "scripts", name), join(repo, "scripts", name));
+    for (const name of ["first-wrong.mjs", "lane.mjs", "what-ran.mjs", "join.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "github/checks.mjs"]) copyFileSync(join(ROOT, "scripts", name), join(repo, "scripts", name));
     git("init", "--quiet");
     git("add", ".");
     git("commit", "--quiet", "-m", "Begin");

@@ -5,7 +5,7 @@
 // imports. In code that is not only tests, a line outside of them counts for none.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { basename, join, relative } from "node:path";
+import { join, relative } from "node:path";
 import { hasTest, inside } from "./on-a-mac.mjs";
 import { modulesOf, TEST } from "./rust-files.mjs";
 
@@ -103,12 +103,14 @@ export function changedPageTests(root, since, file) {
   return changed === "all" ? [place] : changed.map(({ line }) => `${place}:${line}`);
 }
 
-/** The page tests that have the name of a changed part of the page, such as hand-over.spec.ts of HandOver.tsx. */
-export function testsOfPages(root, files) {
-  const specs = files.map(file => /^web\/src\/.*?([A-Z]\w*)\.tsx$/.exec(file)?.[1]).filter(Boolean)
-    .map(name => name.replaceAll(/(?<!^)([A-Z])/g, "-$1").toLowerCase() + ".spec.ts").map(name => join("web/tests/browser", basename(name)));
-  return [...new Set(specs)].filter(file => existsSync(join(root, file)));
-}
+/** The name that the tests of a part of the page have, such as hand-over.spec.ts for HandOver.tsx. */
+const nameOfPage = (file) => {
+  const name = /^web\/src\/.*?([A-Z]\w*)\.tsx$/.exec(file)?.[1];
+  return name && name.replaceAll(/(?<!^)([A-Z])/g, "-$1").toLowerCase() + ".spec.ts";
+};
+/** The page tests with the name of a changed part of the page. */
+export const testsOfPages = (root, files) => [...new Set(files.map(nameOfPage).filter(Boolean).map(name => join("web/tests/browser", name)))]
+  .filter(file => existsSync(join(root, file)));
 
 /**
  * The files that no pull request in a joint commit has as they are there: whoever joined them changed them, or several
