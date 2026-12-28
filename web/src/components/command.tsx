@@ -25,7 +25,7 @@ export interface Found {
   on?: boolean;
   /** Why nobody can pick it now. It stays there to be read, so the row says so itself. */
   off?: string | undefined;
-  /** It only opens something, so it goes also while no other row takes a tap. */
+  /** It only opens something, so it goes also while `off` holds back every other row. */
   opens?: true;
 }
 
@@ -125,7 +125,7 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
   const pick = (item: Found, taps: number) => {
     // The second tap of a double tap was meant for what stood here before. A key was not.
     if (off && !item.opens || item.off !== undefined || decides && taps > 1) return;
-    const early = decides && !item.opens && taps > 0 && list.current?.dataset["moved"] !== undefined;
+    const early = decides && taps > 0 && list.current?.dataset["moved"] !== undefined;
     miss(early);
     if (!early) onPick(item);
   };

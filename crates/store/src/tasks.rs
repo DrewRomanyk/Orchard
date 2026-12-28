@@ -15,6 +15,7 @@ use crate::{
     initiatives::takes_no_more,
     left_out::{ends, is_left_out},
     optional::{self, Advice, Choice, Optional},
+    rollouts::{MayMove, begin, goes_on, moves},
     threads::became,
     values::{json, new_id},
 };
@@ -97,6 +98,9 @@ pub struct Approve<'a> {
     pub starts: Option<ByItself<'a>>,
     /// One for each optional part of the workflow, in any order. This approval holds for exactly these.
     pub optional: &'a [Choice],
+    /// The flags that Orchard moves from now on, if the owner says so with the same tap. One for each
+    /// schedule of the design in its order, or none.
+    pub rollouts: &'a [MayMove<'a>],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -290,7 +294,8 @@ impl Store {
             (&closes, &stops, &outdates),
         )) + &told(shown.starts)
             + &ends(shown.left_out)
-            + &optional::chosen(shown.optional);
+            + &optional::chosen(shown.optional)
+            + &moves(shown.rollouts);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -351,9 +356,25 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         let number = shown.publication + 1;
+        let counted: Option<i64> = sqlx::query_scalar(
+            "SELECT revision FROM publications WHERE space=? AND task=? AND number=?",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(shown.publication)
+        .fetch_optional(&mut *tx)
+        .await?;
         let was_off = optional::off_in(&mut tx, space, task).await?;
         publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;
         optional::came_in(&mut tx, space, task, &was_off).await?;
+        let approved = (number, shown.revision);
+        let flags = match counted == Some(shown.revision) {
+            true => goes_on(&mut tx, space, task, approved, shown.rollouts).await?,
+            false => begin(&mut tx, tap, task, approved, shown.rollouts).await?,
+        };
+        if let Err(refusal) = flags {
+            return Ok(refusal.into());
+        }
         sqlx::query(
             "UPDATE requests SET state='closed', closed_by=?
             WHERE space=? AND task=? AND state='open'",

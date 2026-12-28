@@ -13,8 +13,9 @@ use orchard_core::{
     question::{Kind, Refused, State},
 };
 use orchard_store::{
-    Answered, Approve, Asked, Asking, Asks, Choice, GoesOn, LeadStarted, Moved, Progress, Receiver,
-    Refusal, RequestView, Running, Saving, Store, Tapped, Undoes, Wording, Worker,
+    Answered, Approve, Asked, Asking, Asks, Choice, GoesOn, LeadStarted, Moved, PauseShown,
+    Progress, Receiver, Refusal, RequestView, Running, Saving, Store, Tapped, Undoes, Wording,
+    Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -99,6 +100,7 @@ impl Team {
     async fn on(desk: Desk, asks: &[&str]) -> Result<Self> {
         let task = desk.ready("Volume").await?;
         let worker = done(desk.start(&task, 0).await?).worker;
+        desk.store.runs_for(&worker, "drew").await?;
         let all: Vec<_> = asks.iter().map(|ask| asking(ask)).collect();
         let asked = desk.store.ask(&worker, SAVING, &all, order().policy);
         let Asked::New(ids) = asked.await? else {
@@ -136,13 +138,24 @@ impl Team {
 
     /// One tap that also lets the phase go on.
     async fn goes_on(&self, name: &str, choices: &[Choice<'_>]) -> Result<Tapped<usize>> {
+        let seen = self.desk.sees(&self.task).await?;
+        self.goes_on_as(seen, name, choices).await
+    }
+
+    /// The same from a page that showed `pause`.
+    async fn goes_on_as(
+        &self,
+        pause: PauseShown,
+        name: &str,
+        choices: &[Choice<'_>],
+    ) -> Result<Tapped<usize>> {
         let from = self.desk.starts_from().await?;
         let on = GoesOn {
             account: "codex",
             asks: &Asks::NOTHING,
             plan: 0,
             newest: 1,
-            pause: self.desk.sees(&self.task).await?,
+            pause,
             without: None,
             starts_from: &from,
         };
@@ -214,7 +227,7 @@ async fn a_run_asks_all_of_its_questions_at_once_and_only_then() -> Result<()> {
 }
 
 #[tokio::test]
-async fn nobody_asks_more_than_five_or_about_no_approval() -> Result<()> {
+async fn nobody_asks_none_or_more_than_five_or_about_no_approval() -> Result<()> {
     let desk = Desk::open().await?;
     let task = desk.ready("Volume").await?;
     let worker = done(desk.start(&task, 0).await?).worker;
@@ -222,6 +235,7 @@ async fn nobody_asks_more_than_five_or_about_no_approval() -> Result<()> {
         let all: Vec<_> = (0..many).map(|n| asking(&n.to_string())).collect();
         desk.store.ask(&worker, SAVING, &all, order().policy).await
     };
+    assert!(ask(0).await.is_err());
     assert!(ask(6).await.is_err());
     // Nothing of it is there, and the run goes on.
     assert_eq!(desk.phases(&task).await?[0].1, Status::Working);
@@ -248,14 +262,23 @@ async fn one_tap_answers_all_and_lets_the_same_phase_go_on_once() -> Result<()> 
         note: "Only at night",
         ..choices[1]
     };
-    assert_eq!(team.goes_on("tap", &choices).await?, Tapped::Done(3));
+    let page = team.desk.sees(&team.task).await?;
+    let first = team.goes_on_as(page, "tap", &choices).await?;
+    assert_eq!(first, Tapped::Done(3));
     // Its answer was lost, so the same tap comes again.
-    let again = team.goes_on("tap", &choices).await?;
+    let again = team.goes_on_as(page, "tap", &choices).await?;
     assert_eq!(again, Tapped::Repeat(team.ids[0].clone()));
     // One with less, more or other words is not the same.
     for other in [&choices[..2], &[choices[0], choices[2], choices[1]]] {
-        let conflict = Tapped::Refused(Refusal::Conflict);
-        assert_eq!(team.goes_on("tap", other).await?, conflict);
+        let changed = team.goes_on_as(page, "tap", other).await?;
+        assert_eq!(changed, Tapped::Refused(Refusal::Conflict));
+    }
+    // Nor is one that answers another wording, whichever question that is about.
+    for place in 0..3 {
+        let mut other = choices.clone();
+        other[place].wording += 1;
+        let changed = team.goes_on_as(page, "tap", &other).await?;
+        assert_eq!(changed, Tapped::Refused(Refusal::Conflict), "{place}");
     }
     let second = team.goes_on("second screen", &choices).await?;
     assert_eq!(second, no(Refused::Answered));
@@ -469,6 +492,8 @@ async fn a_new_design_closes_what_is_open_and_keeps_what_was_answered() -> Resul
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
+        rollouts: &[],
     };
     // Every question that this closes was on screen.
     let some = [(team.ids[1].clone(), 1)];
@@ -500,12 +525,17 @@ async fn a_dropped_or_paused_task_keeps_its_questions() -> Result<()> {
     assert_eq!(team.goes_on("paused", &choices).await?, Tapped::Done(2));
     assert_eq!(team.desk.store.to_start("home").await?.len(), 0);
     let number = team.desk.sees(&team.task).await?.number;
-    done(store.go_on(tap(), project, number, &[]).await?);
+    let held = store.starts_when_it_goes_on("home", project).await?;
+    let held: Vec<_> = (held.iter())
+        .map(|one| (one.phase.clone(), one.approval))
+        .collect();
+    assert_eq!(held.len(), 1);
+    done(store.go_on(tap(), project, number, &held).await?);
     assert_eq!(team.starts().await?.len(), 1);
     Ok(())
 }
 
-/// The table as every Orchard before number 66 had it.
+/// The table as every Orchard before number 68 had it.
 async fn with_older_requests(
     file: &Path,
     made: &BTreeMap<String, String>,

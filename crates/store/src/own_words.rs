@@ -8,6 +8,7 @@ use sqlx::{Result, SqliteConnection};
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
+    drafts,
     talk::Talk,
     values::{PhaseFacts, json},
 };
@@ -230,6 +231,7 @@ async fn reword(
                 ] {
                     sqlx::query(with).bind(message).execute(&mut *tx).await?;
                 }
+                drafts::give_back(tx, message).await?;
             }
         }
     }

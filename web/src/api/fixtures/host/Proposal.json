@@ -12,6 +12,16 @@
         "name": "test"
       }
     ],
+    "drafts": [
+      {
+        "design": "## Outcome",
+        "earlier": false,
+        "number": 7,
+        "outcome": "Nothing rings at night.",
+        "title": "Quiet hours",
+        "tool": "Claude Code"
+      }
+    ],
     "flags": [
       {
         "flag": "new-export",
@@ -90,6 +100,7 @@
       "permission": "own_tap",
       "role": "owner"
     },
+    "drafts": [],
     "flags": [
       {
         "flag": "new-export",
@@ -107,6 +118,7 @@
           "threadId": "h1"
         },
         "design": "## Outcome",
+        "draft": 7,
         "flag": "new-export",
         "initiativeId": "i-1",
         "key": "button",
@@ -199,6 +211,7 @@
       "permission": "own_tap",
       "role": "owner"
     },
+    "drafts": [],
     "flags": [
       {
         "flag": "new-export",

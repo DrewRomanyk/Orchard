@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { dock, sidebar, step, tapRow, toSettings } from "../browser/orchard.ts";
+import { dock, newTask, step, toSettings } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test("from an empty Orchard to an accepted branch", async ({ page, orchard }) => {
@@ -20,22 +20,15 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   await page.getByLabel("Command of check 1").fill("test -s README.md");
   await page.getByRole("button", { name: "Add project" }).click();
   await toSettings(page);
+  await page.getByRole("navigation", { name: "Groups of settings" }).getByRole("link", { name: "Work" }).click();
   await page.getByText("If a check wants to download something").click();
   await expect(page.locator("code").filter({ hasText: /^\/.*\/prepared\/j\d+$/ })).toBeVisible();
-  await page.goBack();
-  await (await sidebar(page)).getByRole("button", { name: "New", exact: true }).click();
-  await tapRow(page.getByRole("menuitem", { name: "Task" }));
-  await page.getByRole("link", { name: "Write it myself" }).click();
-
-  await page.getByLabel("Title").fill("Quiet hours");
-  await page.getByLabel("Outcome").fill("At night nothing rings.");
-  // What the form shows before the choice is made is what Orchard's own workflows say.
-  const steps = page.getByRole("list", { name: "Steps of Build" }).getByRole("listitem");
-  await page.getByRole("radio", { name: /^Fix a bug/ }).check();
-  await expect(steps).toHaveText([/^Reproduce\s*New agent$/, "Fix", /^Verify\s*New agent$/]);
-  await page.getByRole("radio", { name: /^Small change/ }).check();
-  await expect(page.getByLabel("Brief", { exact: true })).toHaveValue(/## Outcome\n\nAt night nothing rings\.\n\n## Acceptance/);
-  await page.getByRole("button", { name: "Create task" }).click();
+  const project = /projects\/([^/?]+)/.exec(page.url())![1]!;
+  // Where a new agent begins is what Orchard's own workflows say.
+  await page.goto(`${orchard.url}#/packs?open=engineering/fix-a-bug`);
+  await expect(page.getByRole("list", { name: "Phases of Fix a bug" }).getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/^Reproduce New agent/, /^Fix(?! New agent)/, /^Verify New agent/]);
+  // How a Lead comes to a task is in ask.spec.ts. Here nobody but the owner answers.
+  await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Small change" });
   // One yes for the design and for its phases. It waits for what is in the way, and nobody taps again.
   const approve = page.getByRole("region", { name: "Approve r1" });
   // It is the only one that can start, so it stands there, and the tap names it.

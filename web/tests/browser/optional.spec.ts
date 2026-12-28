@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { optional } from "../../mock/optional.ts";
+import { optional, PARTS } from "../../mock/optional.ts";
 import { audit, dock, expect, part, test, startLater, type Orchard } from "./orchard.ts";
 
 const approve = (page: Page) => page.getByRole("region", { name: /^Approve r/ });
@@ -86,6 +86,44 @@ test("a later change needs another approval, and what cannot change says why", a
   expect(taps(orchard)).toMatchObject([{ publication: 1, revision: 1, optional: [{ name: "Rollout", on: true }, { name: "Log check", on: false }] }]);
 });
 
+test("another choice for the same design says which open questions it closes", async ({ page, orchard }) => {
+  const task = optional(orchard.mock);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  const [like] = structuredClone(orchard.mock.request("req-point"));
+  task.requests = [["q-zone", "Which time zone?", 2], ["q-form", "Which form of the date?", 1]].map(([id, ask, version]) =>
+    ({ ...like, id: `${id}`, ask: `${ask}`, version: Number(version), taskId: task.id, phaseId: task.phaseDetails[0]!.id, publication: 1, state: "open" as const }));
+  await orchard.open("tasks/t-guide?show=design");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await box(approve(page), "Rollout").click();
+  await expect(approve(page)).toContainText("Approving closes 2 open questions about r1, without an answer:");
+  await expect(approve(page).getByRole("listitem").filter({ hasText: /^Which / })).toHaveText(["Which time zone?", "Which form of the date?"]);
+  await audit(page);
+  await (await startLater(page)).click();
+  await expect(way(page)).toContainText("Switch it on");
+  expect(taps(orchard)).toMatchObject([{ closes: [{ id: "q-zone", version: 2 }, { id: "q-form", version: 1 }] }]);
+});
+
+test("a step that the owner went on without comes back with another choice, but not if that switches it off", async ({ page, orchard }) => {
+  const task = optional(orchard.mock);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  orchard.mock.parts.choose(task, [{ part: "phase", name: "Rollout", on: true }, { part: "step", name: "Log check", on: true }]);
+  task.phaseDetails.forEach((phase, i) => (phase.status = i < 3 ? "done" : "left_out"));
+  task.leftOut = { id: "left-logs", phaseIds: [task.phaseDetails[3]!.id], by: "Drew", at: new Date().toISOString(), sent: false };
+  await orchard.open("tasks/t-guide?show=design");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  const back = approve(page).getByText("You went on without Log check. That was for your last approval, so approving brings it back.");
+  await expect(back).toBeVisible();
+  await box(approve(page), "Log check").click();
+  await expect(box(approve(page), "Log check")).not.toBeChecked();
+  await expect(back).toHaveCount(0);
+  await expect(approve(page)).not.toContainText("You went on without");
+  // The owner's own switch is no news to them.
+  await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
+  await dock(page).getByRole("button", { name: /^Approve/ }).first().click();
+  await expect(way(page)).not.toContainText("Log check");
+  expect(taps(orchard)).toMatchObject([{ leftOut: "left-logs", optional: [{ on: true }, { on: false }] }]);
+});
+
 test("news about what can be left out stops the tap", async ({ page, orchard }) => {
   usual(orchard);
   const task = optional(orchard.mock);
@@ -97,6 +135,51 @@ test("news about what can be left out stops the tap", async ({ page, orchard }) 
   expect(taps(orchard)).toEqual([]);
 });
 
+test("another choice leaves the flag as the owner had it, and asks nothing about it", async ({ page, orchard }) => {
+  usual(orchard);
+  const task = optional(orchard.mock);
+  orchard.mock.plans(task);
+  await orchard.open("tasks/t-guide?show=design");
+  await expect(approve(page).getByRole("checkbox", { name: "Let Orchard move this flag by this schedule" })).toBeChecked();
+  await dock(page).getByRole("button", { name: "Approve and start with Codex" }).click();
+  await expect(way(page)).toContainText("Switch it on");
+  await page.goto(page.url().replace(/#.*/, "#/tasks/t-guide?show=design"));
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await expect(approve(page)).toContainText("What you agreed to for the flag stays as it is. You can change that under Rollout.");
+  // Somebody left it alone in another window, so there is something to say yes to. That is not asked for here.
+  orchard.mock.plans(task);
+  orchard.mock.changed([task.id]);
+  await expect(part(page, "Rollout").getByRole("button", { name: "Let Orchard move it" })).toBeVisible();
+  await expect(approve(page)).not.toContainText("stays as it is");
+  await expect(approve(page).getByRole("checkbox", { name: /Let Orchard move/ })).toHaveCount(0);
+  await box(approve(page), "Log check").click();
+  await audit(page);
+  await dock(page).getByRole("button", { name: /^Approve/ }).first().click();
+  await expect.poll(() => taps(orchard).length).toBe(2);
+  const [first, second] = taps(orchard);
+  expect(first).toMatchObject({ rollouts: [{ shown: "k1 k2" }] });
+  expect(second).toMatchObject({ optional: [{ on: true }, { on: true }] });
+  expect(second).not.toHaveProperty("rollouts");
+});
+
+test("news beside another choice leaves the words in the bar readable", async ({ page, orchard }) => {
+  usual(orchard);
+  const task = optional(orchard.mock);
+  await orchard.open("tasks/t-guide?show=design");
+  await dock(page).getByRole("button", { name: "Approve and start with Codex" }).click();
+  await expect(way(page)).toContainText("Switch it on");
+  await page.goto(page.url().replace(/#.*/, "#/tasks/t-guide?show=design"));
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await box(approve(page), "Log check").click();
+  task.optional![0]!.advice = { on: false, why: "The change is small." };
+  orchard.mock.changed([task.id]);
+  await expect(dock(page)).toContainText("Changed while you were here:");
+  const words = dock(page).locator("[data-slot=decide] p:visible").filter({ hasText: /^(Design r|Then )/ });
+  await expect(words.first()).toBeVisible();
+  for (const one of await words.all()) expect((await one.boundingBox())!.width).toBeGreaterThan(100);
+  await audit(page);
+});
+
 test("in a list of the Lead each task has its own switches, and nothing that is off starts", async ({ page, orchard }) => {
   usual(orchard);
   optional(orchard.mock);
@@ -105,12 +188,15 @@ test("in a list of the Lead each task has its own switches, and nothing that is 
   const line = (name: string) => page.getByRole("region", { name, exact: true });
   const [format, kept, draft] = [line("Write a month as CSV"), line("Name the kept edits in the export"), line("Export button")];
   await expect(box(kept, "Rollout")).toBeChecked();
-  await expect(kept).toContainText("Starts with Codex");
+  await expect(kept).toContainText(/Starts with.*Codex/);
   // Accepting the list does not approve this one's design.
   await expect(draft.getByRole("checkbox")).toHaveCount(0);
   // The Lead named the phases that start here, and another one that the owner switches on is not among them.
-  await expect(format).toContainText("Only Build and Review start by themselves, with Codex");
+  await expect(format).toContainText(/Only Build and Review start by themselves, with.*Codex/);
+  await kept.getByText("Details", { exact: true }).click();
+  await expect(kept).toContainText("Switch it on may change files");
   await box(kept, "Rollout").click();
+  await expect(kept).not.toContainText("Switch it on");
   await expect(box(format, "Rollout")).toBeChecked();
   await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
   await audit(page);
@@ -140,6 +226,21 @@ test("a task that is left out of the Lead's list says nothing about its phases, 
   const [tap] = taps(orchard) as { leaves: string[]; optional: { key: string }[] }[];
   expect(tap!.leaves).toEqual(["kept"]);
   expect(tap!.optional.map(({ key }) => key)).toEqual(["format"]);
+});
+
+test("a list sends a step as off where the page shows it so, because its phase is off", async ({ page, orchard }) => {
+  usual(orchard);
+  optional(orchard.mock);
+  orchard.mock.parts.of.set(orchard.mock.world.packs[0]!.workflows[0]!.id, PARTS.map((one) => ({ ...one, advice: { on: true, why: "It is worth it." } })));
+  orchard.mock.proposes();
+  await orchard.open("projects/prj-orchard/proposal");
+  const kept = page.getByRole("region", { name: "Name the kept edits in the export", exact: true });
+  await expect(box(kept, "Log check")).toBeChecked();
+  await box(kept, "Rollout").click();
+  await expect(box(kept, "Log check")).not.toBeChecked();
+  await page.getByRole("button", { name: "Accept and start when ready" }).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  expect(taps(orchard)).toMatchObject([{ optional: [{ key: "format", chosen: [{ on: true }, { on: true }] }, { key: "kept", chosen: [{ on: false }, { on: false }] }] }]);
 });
 
 test("the page of a workflow says what is off, and when it is worth having", async ({ page, orchard }) => {

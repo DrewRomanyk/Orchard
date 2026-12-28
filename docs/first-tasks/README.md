@@ -9,7 +9,7 @@ Each file is a design in the shape the workflows expect. Create a task in Orchar
 
 ## Orchard's own checks, inside Orchard
 
-Give Orchard's own project these checks. Copy the whole table, and paste it in the project's settings under "Paste several checks". Read the fields, then save.
+Give Orchard's own project these checks. Copy the whole table, and paste it in the project's settings under Work, "Paste several checks". Read the fields, then save.
 
 | Name | Command |
 |---|---|
@@ -18,7 +18,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 49 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test ask-and-hear --test answer-once --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test approve-a-design --test optional-phases --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test archive-a-project --test name-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread --test change-your-words` |
+| Rust tests, 51 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test open-step-by-step --test ask-and-hear --test answer-once --test several-questions --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test approve-a-design --test optional-phases --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test archive-a-project --test name-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread --test change-your-words` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -41,6 +41,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `paid-by-use` | The same |
 | `start-a-thread` | The same |
 | `connected-tool` | The same, and to start a sandbox |
+| `begin-a-project` | A local port |
 | `first-things-first` | A local port |
 | `closed-room` | The same. On macOS it is empty. |
 | `run-in-a-room` | The same. On macOS it is empty. |
@@ -65,6 +66,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `ask-then-design` | The same |
 | `open-as-an-artifact` | The same, and Node |
 | `merged-is-live` | The same, and Node |
+| `open-a-flag` | The same, with Node and Python |
 | `ask-to-open` | The same, and Node |
 | `show-proof` | The same, and Node |
 | `private-tools` | The same |
@@ -129,10 +131,21 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 ### The quick check
 
-`check.mjs --quick` answers in minutes whether a branch is likely to be right. It runs the formatting, the types and lint of what changed, the tests nearest to it, each changed file of tests once, and always the tests that guard what the change touches: rights, the closed room, accounts, saved data and whatever goes outside. If all of that passed, the new and changed tests [run several times](#new-tests-run-several-times).
+`check.mjs --quick` answers in about ten minutes whether a branch is likely to be right. It runs the formatting, the types and lint of what changed, and then as many tests as find time, in this order:
+
+1. the new and changed tests, each once
+2. the others that stand nearest to the change, or in a changed file
+3. `right-repository`, `sign-in` and two files against a real Host with every change of the Host or the store, because these small ones found something again and again. The closed frame of a panel with every change that can reach it.
+4. the tests that guard what the change touches: rights, the closed room, accounts, saved data and whatever goes outside. Those programs come first that take the least.
+5. the new and changed tests [several times](#new-tests-run-several-times), if all else passed
+
+[`budget.mjs`](../../scripts/budget.mjs) decides what finds time shortly before each step begins, from how long each test took on that computer.
 
 - [`quick.mjs`](../../scripts/quick.mjs) says which tests guard what. A file that nobody knows gets all of them. A new program of tests runs with every change that has guards, until it has a place there too, also among those that guard nothing.
-- **It names what it left out,** also the six guards that take too long for each branch, and the guards of the page on the screen of a phone.
+- **It names what it left out:** `NO TIME for` with the number of tests in each file, the six guards that take too long for each branch, and the guards of the page on the screen of a phone. The joint check runs all of them.
+- **`Too large for a quick check` is red.** Then a test that the change itself touched found no time, and the whole check of the joint change decides. Do not ask for the same check again.
+- **It says how many of the new and changed tests it repeated.** The joint check makes up for some of the others.
+- **It can take longer than ten minutes** if Cargo builds for long, because the tests get at least four after that. The result says how long each step took.
 - [The decision](../decisions/005-join.md#a-quick-check-on-a-branch) has the reasons and the price.
 
 ### After a repair
@@ -177,7 +190,7 @@ mise exec -- node scripts/lane.mjs --branch <name> --commit "$(git rev-parse HEA
 | 76 | No result: stopped, cut or not started |
 | Another number | Failed |
 
-- **On 16 processors** the page tests have 0 to 5, everything else in the check 6 to 13, and 14 and 15 stay free for builders. With fewer than 16 nothing is divided, and the plugins' steps wait until Rust has ended: beside it, 2 of 6 whole checks with 10 processors missed one of their limits of a few seconds (2026-12-27).
+- **On 16 processors** the page tests have 0 to 5, everything else in the check 6 to 13, and 14 and 15 stay free for builders. The page tests against a real Host go to whichever of the two is free first. With fewer than 16 nothing is divided, and the plugins' steps wait until Rust has ended: beside it, 2 of 6 whole checks with 10 processors missed one of their limits of a few seconds (2026-12-27).
 - **Builders** start a small job with [`scripts/light`](../../scripts/light), which keeps to the free processors while a check runs, and a heavy one behind `heavy.lock`. Six small ones run at once, three while a check runs or less than 7 GB of memory is available, and one below 5 GB. The lane waits for neither.
 - **What the check leaves running** is named in its output and stopped. That changes no result.
 - **Not enforced, because it would need rights:** who starts something in another way can still use the lane's processors. T3 Code's agents then get what the lane leaves there, but a program from outside of your systemd shares them evenly. Nobody divides memory or the disk.
@@ -189,13 +202,13 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 | What | Gets on Linux |
 |---|---|
 | A push to a pull request into `next` | [The quick check](#the-quick-check). A newer push stops the older one. |
-| A push to a draft | Nothing, and the status `Linux` stays open. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. Then it gets no second check once it is ready. |
+| A push to a draft | Nothing, and the status `Linux` stays open. The job `Not checked, because it is a draft` has a green mark all the same, so go by the status. `join.mjs make` refuses a head that nobody checked. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. Then it gets no second check once it is ready. |
 | A push to a joint pull request | What [`join.mjs check`](../../scripts/join.mjs) does there |
 | A merge into `next` | `check.mjs --browser`. Of those that wait, only the newest runs. |
 
 | The status `Linux` | Which means |
 |---|---|
-| success | Passed. It names whether a Mac still has to run its part, which never runs there. |
+| success | Passed. With `repeated 12 of 40` it found no time to repeat the others. It names whether a Mac still has to run its part, which never runs there. |
 | failure | Failed. `gh run view <run> --log-failed` shows which steps and tests, with the end of each. At `next` it begins with `Red, and real` or `Red by chance only`. |
 | error | No result: replaced or stopped. Neither a pass nor a failure. |
 | open, `So far: …` | It still runs, and says what failed first or that only the repeats are left. |
@@ -219,8 +232,8 @@ A test that fails now and then costs most in a joint commit. So the change that 
 | A new or altered Rust test | 5 times |
 
 - **A test is altered if anything in its file that decides how it runs is:** its own lines, the loop or group around it, a function or value that it names, also through another one, or what runs before each test. Comments and imports between the tests do not count. Inside of one every line does, and in a text also a blank one and how deep each stands, because a program in another language can stand there. A changed helper in another file does not count, nor one that a type of the code has only for its tests.
-- **The branch that brings a test repeats it,** in its own check. The joint check on Linux repeats what only the joining made different. It also repeats what a pull request without a good check of its own brings, up to 40 tests of one joint change.
-- **What nobody repeated is named** as `NOT REPEATED` in the joint report, with the files. The label `check` at a pull request before joining it avoids that.
+- **The branch that brings a test repeats it,** in its own check. The joint check on Linux repeats what only the joining made different. It also repeats what a pull request brings whose own check was not good or did not repeat all, up to 40 tests of one joint change: first the new ones, then those whose own lines differ, and last those that only use what changed in their file. One that merely moved, also to another file, needs none.
+- **What nobody repeated is named** as `NOT REPEATED, so played once` in the joint report, with its file and line or its name.
 
 ### Prepare the downloads once
 

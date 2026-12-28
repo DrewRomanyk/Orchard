@@ -1,0 +1,101 @@
+# 020 · A flag that opens by its schedule
+
+**Decided by the owner:** on 2026-12-22 the schedule of a rollout is part of the design and runs by itself after the yes ([issue 50](https://github.com/DrewRomanyk/Orchard/issues/50)), on 2026-12-27 a flag waits for its own changes only and until they run where they have to ([many changes](../proposals/many-changes.md#when-a-flag-may-open)). The rest are careful defaults, and those that the owner may want to change stand [at the end](#picks-that-the-owner-may-change).
+
+## What the design says
+
+A design names a flag with a block. The whole format is in [the contract](../../contracts/rollout/README.md).
+
+````markdown
+```rollout
+flag: /home/kim/shop/flags.json#menu
+with: variant = new
+needs: this change
+runs in: https://github.com/cafe/shop/deployments/production
+steps: 10% for 24 hours, 50% for 2 days, 100% for 1 day
+watch: /home/kim/shop/errors.jsonl, good up to 0.1, off from 0.2, at least 500
+if a number turns bad: turn it off
+off is enough: yes
+clean up: 14 days after everyone has it
+```
+````
+
+**Text, and not a form,** because the design is one text that the owner reads, compares and approves. Its lines are fixed, so Orchard reads them without a model. A block that leaves a line out cannot be approved, on any way that approves a design. The store says so, not the page.
+
+**The owner reads Orchard's sentence and not only the block.** It stands beside the tap, is made of what Orchard understood, and the tap carries it, together with what the kind of the flag does then. Titles and reasons from outside stand in quotes that they cannot end. If the change is merged already, the sentence says so, because the flag can then open at once. A design can be approved without giving this right.
+
+**What a reader would take for a schedule is one, or the design is refused.** That is also so for a block in a list, with another word beside `rollout`, and for steps without such a line.
+
+## The right
+
+- **It is a right of its own,** kept as one row with the block that was approved. It is for this version of the design, this flag, these steps and the actions of the kind as they were then.
+- **It can come after the approval,** because a flag is often made only by the change itself. Until then the page says what is missing. It is the same sentence and the same tap, and it counts only for the approval of the newest version.
+- **Only Orchard uses it.** As long as it counts, no rule of the owner, no Lead and no worker moves this flag.
+- **It ends** when another version of the design is approved, or when the owner leaves the flag as it is. A newer version of the design that nobody approved holds the steps.
+- **The same version can be approved again,** such as [with another optional phase](003-dispatch.md#optional-phases-and-steps). That says nothing about a flag: the right, a pause and an "off" stay as they are, and an approval that brings a yes for it is refused.
+- **The approval of another version goes on where the flag is,** if it has the same share as one of its steps, or else with the next higher one. If the new design has no schedule for a flag that is open for somebody, the owner first turns it off or leaves it.
+- **But it answers nothing that holds the flag or that the flag asks the owner.** A pause, "off", a move by hand, a crossed limit, a lost answer and a move that failed three times stay as they are, also if the yes for the flag comes only after the approval. The sentence beside the tap says what stays, and what the flag asked before stands under "Needs you" again. So it is after a task was dropped and taken up again, and after an older Orchard came back. Whoever took the flag over themselves ended that, so a yes after it begins anew, and only a step that nobody knows about still asks, and an "off" that runs right then is still off.
+- **What the approval does answer:** the time of a step begins again with it, because the steps can be other ones. And the owner agrees to what the kind does for "off" now, so a flag that asked whether it may turn off like that is turned off.
+- **A step that the old right began is not taken for undone.** If its program did not write yet, it does not write any more. If nobody knows, the flag asks. Turning off goes on, and at once if the last try failed.
+- **From an old page only a pause and "off" count.** Going on, a yes and leaving the flag to the owner rest on the pause, on who has the flag and on whether it has to be off. So does the approval of a design that moves the flag, and it rests on the last right as well. Otherwise an old page could end a newer pause, take a flag back that the owner took over, or leave one open that it shows as off, and nobody would watch it.
+- **A task cannot be dropped, and its project not archived or its initiative completed, while its flag is open for somebody and Orchard watches it.** Otherwise nobody would watch. The owner first turns it off or leaves it, which is one tap.
+- **Going back to an older Orchard ends it.** Only the newer data knows what was done since.
+
+## When it moves
+
+One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everything as a value: what was read, and when. The [store](../../crates/store/src/rollouts.rs) asks it in the transaction that writes down the move, so nothing comes between.
+
+| | Then |
+|---|---|
+| The change is not merged, its work was reopened since, or the place where it has to run does not say that it has it | Stands still. "Cannot tell" is no yes. Orchard asks the place itself each time it looks at the flag. |
+| The design names no place | The owner is asked once for each merge |
+| Every number was good for the whole time of the step, and there is enough data | The next step, and never more than one |
+| A number is not good, but its limit is not crossed | The time begins again |
+| A number is unknown, too old, has a gap or too little data | Holds, and says so. For its first 15 minutes a step needs no number, because many sources know the first one only later. |
+| The design names no number | The owner is asked after the time of each step |
+| A limit is crossed | Off at once. Going up again needs the owner and begins with the first step. |
+| It has to be off, and its kind now does something else for that than the owner agreed to | Orchard asks, and the owner's tap counts for the new way. If the kind cannot be used at all, it says that the owner has to do it there. |
+| The owner took back the yes to the kind of an open flag or of its number | That is always possible, because it is about what may run here. The Inbox says that nobody watches the flag any more: at once for the flag, and after 15 minutes for a number. |
+| What ran does not have the change any more, or nobody can tell | Stands still, and the time begins again once it is there |
+| Somebody else moved the flag, or it gives another variant | Stands still and asks. A crossed limit still turns it off, also if the first step had not come yet. |
+| The owner paused it, the project is paused, or a newer version of the design is there | Stands still. A crossed limit still turns it off. |
+
+**Turning off needs less than going up.** It is the direction that harms nobody more, and the owner agreed to it with the schedule. So a pause and a move by hand do not stop it. If it does not work, it is tried again and again, and from the second try on it stands in the Inbox.
+
+**A yes is for the question that was shown.** The same question gets another ID if something happened in between, such as a second crossed limit or another merge.
+
+**While it opens, the owner hears only what needs them.** Each deployment changes the place, and Orchard looks at that itself. So news of the flag, the place and the numbers asks for the owner only if its kind says that it should wake somebody, such as a deployment that failed. What came until its end stays quiet after it as well.
+
+**Others hear of it.** Orchard says itself how far the flag is, so a task that waits for "on for everyone" goes on, and the task gets the flag's name unless somebody named one before.
+
+## Nothing twice, nothing skipped
+
+- **A move is written down before its program starts,** as every [action](018-artifacts.md). There is one at a time for each flag, and the store refuses a second one, also from a second Host.
+- **Only a reading says that a move happened.** What the program answered is not enough. If the flag has the new share, the step begins with that reading. If it has the old one, nothing happened.
+- **A lost answer** is looked up once with the question of the kind. If nobody can tell, the owner decides. Only turning off is tried again without that, because off twice is off.
+- **A step needs its whole time in the data and not on the clock.** The source says from when to when it knows a number without a gap, and only that counts. So after a sleep of two days Orchard reads the time that it missed. A clock that jumped ahead moves nothing, because the data does not reach that far.
+- **What nobody read yet can still turn the flag off.** Orchard keeps up to when it compared the numbers, and asks from there, also if it stopped right after it opened the flag, or if a yes or another approval came in between. For the step itself only what was measured since its beginning counts.
+- **A clock that went back** makes the time of the step begin again.
+- **A program whose kind [asks before it writes](../../contracts/artifact/README.md) hears a tap until then.** So a pause, "off" or a yes that ended in between still stops it.
+- **Only stand-ins turn the clock.** With them a file called `clock` in their folder adds milliseconds to the time of a rollout. No other build and no other start reads it.
+
+## What the contract got
+
+Two small things that name no product, both in [the format](../../contracts/artifact/README.md): `share`, with which a kind says how to give something to a part of the people and how to turn it off, and `measures`, with which one says how a number was between two moments. No kind learns of a schedule. Orchard asks for a share and for a time.
+
+## Picks that the owner may change
+
+1. In a paused project a crossed limit still turns a flag off.
+2. After a crossed limit the owner is asked, also if little happened. A repair that starts by itself needs [several changes in one task](../proposals/many-changes.md#order).
+3. A number that is not good makes the time of the step begin again. The other way would be to ask at once.
+4. By itself Orchard turns a flag off only in the way that the owner agreed to. The other way would be to run whatever a new version of the kind does for "off", which is quicker and lets another program act without a yes.
+5. After the approval of another design a flag that was turned off stays off, and "Begin again" is a tap of its own. The other way would be to take the approval for that tap.
+6. A step is a share in percent. A group such as "the team" needs a word in the contract, and comes with the first real product that has them.
+
+## Not taken
+
+| Instead of this | Why not |
+|---|---|
+| A [rule by itself](018-artifacts.md#who-may-trigger-an-action) with a step and hours, which a flag can have already | It knows one artifact. This rests on three, for a time, and has a memory. |
+| Numbers in the fields of an artifact | A field says what is so now. After a sleep nobody would know what was in between. |
+| The kind says whether a number is good | Then the limit that the owner approved would be a matter of the program |

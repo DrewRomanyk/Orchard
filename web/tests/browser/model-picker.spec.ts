@@ -348,8 +348,10 @@ test("the picker goes to the other side only where the owner leaves it no room",
 });
 
 test("a picker above its button stays there when its list is folded, although it would fit below by then", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   await page.getByRole("button", { name: "Change the agent for new tasks" }).click();
+  // The page has to be long enough for that.
+  await styled(page, "#main { padding-block: 100vh }");
   const { height } = page.viewportSize()!;
   // Low enough that the list opens above, and the folded one also fits below.
   await chosen(page).evaluate((button, y) => {
@@ -425,7 +427,7 @@ test("a list that comes late pushes nothing away that is no model", async ({ pag
   let come = () => {};
   const may = new Promise<void>((done) => (come = done));
   await page.route("**/acc-claude/models", async (route) => { await may; await route.continue(); });
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   await page.getByRole("button", { name: "Change the agent for new tasks" }).click();
   await chosen(page).click();
   const open = page.getByRole("dialog", { name: "Agent for new tasks" });
@@ -462,4 +464,29 @@ test("the picker stays inside the window at any size, over the page and no part 
     expect(await long(), "the page gets no longer").toBeLessThanOrEqual(Math.max(length, size.height));
     await page.keyboard.press("Escape");
   }
+});
+
+test("the picker stays above its button if the page moves on in the same moment", async ({ page, orchard }) => {
+  const { width } = page.viewportSize()!;
+  await page.setViewportSize({ width, height: 844 });
+  await orchard.open("tasks/t-logs");
+  await styled(page, "#main { padding-block: 60rem; }");
+  const button = chosen(start(page));
+  await button.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await expect(await opens(page)).toHaveAttribute("data-side", "bottom");
+  // The browser tells of a scroll before it draws. So the one that begins as soon as the picker is above comes before the next frame.
+  const sides = await button.evaluate((from) => new Promise<string[]>((done) => {
+    const picker = document.querySelector<HTMLElement>("[role=dialog]")!, sides: string[] = [];
+    const frame = () => new Promise((next) => requestAnimationFrame(next));
+    const seen = new MutationObserver(() => {
+      sides.push(picker.dataset["side"]!);
+      if (sides.length > 1) return;
+      window.addEventListener("scroll", () => void frame().then(frame).then(() => { seen.disconnect(); done(sides); }), { once: true });
+      window.scrollBy(0, 300);
+    });
+    seen.observe(picker, { attributeFilter: ["data-side"] });
+    // Leaves 200 below it, which is too little.
+    window.scrollBy(0, from.getBoundingClientRect().bottom - (innerHeight - 212));
+  }));
+  expect(sides).toEqual(["top"]);
 });

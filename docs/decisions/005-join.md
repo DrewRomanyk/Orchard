@@ -56,12 +56,15 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` `asks` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
 | `POST /api/projects/:id/lead/refresh` | `generation` `working` `newest` `mark` | |
-| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `initiative` that the wish is for, which has to be an open one of this project, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `draft` of a connected tool, which still has to wait, `initiative` that the wish is for, which has to be an open one of this project, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/beginnings` | `accountId` `signedIn` `pause`, and that a project named by `projectId` has no Lead | `projectId`, or `project` with the name and the folder of a new one. `text` `thread` `draft` `initiative` as above, `newInitiative` and `asks` |
 | `POST /api/projects/:id/lead/messages/change` | `message` `was` | `text` |
-| `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` | `tries`, and `starts`, which also carries the tool of each account on screen and who was signed in |
+| `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` `optional` | `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
-| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` | `revision` |
+| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `optional` `rollouts` | `revision` |
+| `POST /api/tasks/:id/rollouts` | `publication` `revision` `rollouts` | |
+| `POST /api/rollouts/:id` | `asks` `shown` | `does`. A pause and "off" carry neither and count from an old page as well. |
 | `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `phases` `before` `signedIn` `pause` `pace` `startsFrom` | `accountId` `asks` `tries` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` | |
@@ -78,7 +81,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/branch` | `resultId` `branch` | |
 | `POST /api/phases/:id/checks` | `commit` `checks` | |
 | `POST /api/phases/:id/checks/stop` | `commit` `name` `attempt` | |
-| `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` `continues` | `wording` `responseId` `note` |
+| `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` `continues` `more` | `wording` `responseId` `note` |
 | `POST /api/requests/:id/take` | `version` | |
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `pause`, which is compared only if the Lead was not at work |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
@@ -102,7 +105,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/artifacts/:id/seen` | | `newest`, which only ever goes up |
 | `POST /api/artifacts/:id/look` | | |
 | `POST /api/artifacts/:id/place` | `place` `byItself` | |
-| `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` | `action` `input` |
+| `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` `retryOf` | `action` `input` |
 | `POST /api/actions/:id/decline` | | |
 | `POST /api/actions/:id/settle` | | `happened` |
 | `POST /api/links/:id` | `number` `byItself` | `role` `wants` `phaseId` |
@@ -143,6 +146,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/pull-request/leave` | `shown` `problem` | |
 
 - **The Host compares what the store cannot see:** `signedIn`, `sends`, `problem`, `git`, `fingerprint`, `branch` and the first phase's `baseCommit`.
+- **`optional` is one choice for each phase and step that the workflow leaves to the owner.** One too few, one too many and one that is over by now are refused, so an old page switches nothing on or off, and neither does one that says nothing about them.
+- **`rollouts` is what the owner read of each flag that Orchard shall move:** its sentence, a mark of what its kind does, and `before`, a mark of the last right for this flag in the task with how it ended, what the flag rests on and whether an answer is lost. The store compares `before` in the transaction of the approval. An approval without it gives no right for a flag, whatever the design asks for. One of the version that counts already is refused with it, because [that yes stays](020-rollout.md#the-right). `shown` in a tap on such a flag is a mark of the pause, of the newest step, of who has the flag and of whether it has to be off.
 - **`plan` is the version of a task's flag and waits,** and `open` and `unchecked` carry [everything known about each task](../../contracts/initiative/README.md#completing-with-open-tasks). `earlier` are the IDs of the accepted results that this phase may know, because a review leaves no files and a replaced result can have the same commit.
 - **`signedIn` is a mark of a person and shows nobody.** The Host asks the tool first and then compares, so a tap is for whoever was signed in on that screen. It is absent if the tool does not say. Two people whom a tool names in no way, such as by an address or a team, look the same. On an account of a plugin it is a mark of the owner's confirmation.
 - **`sends` in a decision about a result is the whole tap of a pull request,** compared before anything is accepted. `GET /api/tasks/:id/pull-request?result=` says what it would be while the result still waits. If anything differs, nothing is accepted and nothing is sent.
@@ -220,10 +225,13 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 **A branch gets the tests that are likeliest to fail, and the joint change gets all of them before it merges.** Drew asked for this on 2026-12-27. Until then a branch ran everything that its change could reach, which took 10 to 41 minutes that day, and the joint check ran it all again.
 
 - **A branch always gets the tests that guard what it touches,** however unlikely they are to fail. What nobody knows gets every guard. Six programs of guards take five to eight minutes of work each and wait for the joint check. The quick check says so.
+- **It ends after some ten minutes,** also with a change that touches much. On 2026-12-28 five of eight took 17 to 39, one of them 28 for repeats alone. So what the change itself touched comes first, and the rest only as far as the time goes, by what each test took on that computer. The train still runs all of it.
+- **It never says "passed" of something that did not run.** It names what found no time, with counts, and how many new tests it repeated. If a test that the change itself touched did not even run once, it is red, because then it said too little about the change.
+- **Of the last ten faults** that a check found by that day, this one would surely find seven where they came from, and two more if Cargo builds quickly. One, in `run-in-a-room`, only the joint check finds.
 - **A pass is no permission,** and its status says that. `join.mjs merge` asks for the whole, as before.
 - **The price:** a failure of a test far from the change is found only after the joining, where it holds up the others too. The report then says whether it is real, and which test it was.
 
-**New and altered tests repeat, and no longer the whole file they stand in.** A joint check on 2026-12-27 ran 339 page tests ten times for that, in 21 of its 36 minutes. Joining had altered 26. The branch repeats what it brings. But none of the pull requests joined that day had a good check of its own, so nobody had repeated their tests, and no report said so. A joint check now makes up for that as far as 40 tests go, which is some five minutes, and names the rest. It could repeat all of them, but for that joint change this would have been more than a thousand tests, ten times each.
+**New and altered tests repeat, and no longer the whole file they stand in.** A joint check on 2026-12-27 ran 339 page tests ten times for that, in 21 of its 36 minutes. Joining had altered 26. The branch repeats what it brings. But none of the pull requests joined that day had a good check of its own, so nobody had repeated their tests, and no report said so. A joint check now makes up for that as far as 40 tests go, which is some five minutes, and names the rest. New tests come first and those that only use something changed last, because the first are likeliest to fail now and then. It could repeat all of them, but for that joint change this would have been more than a thousand tests, ten times each.
 
 **Nothing else merges while `next` is really red,** because then nobody can tell whose failure it is. A joint change that contains the red commit and passed the whole gets through if whoever merges says how it repairs that. A pass alone is not enough: a fault that shows only now and then can pass too.
 
@@ -234,6 +242,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **A fixed part of the processors stays free.** With only a higher weight for the check, builders had nothing left while it ran.
 - **A newer check of the same branch replaces the older one,** and that is neither a pass nor a failure. `join.mjs` writes nothing down then.
 - **The kernel holds the lock and systemd knows what belongs to a check.** So one that is killed leaves neither behind, and the lane never stops anything by its name.
+- **The page tests against a real Host belong to no side.** They came after the Rust tests, because both sides took about as long that way (1474 and 1443 s, 2026-12-28). Each time one side got faster, its processors would have stood idle at the end. Now the side that is free first takes them, once Cargo's build has ended. If that failed, they still run and build their Host themselves, so that one test that does not compile hides no other failure.
 - **The page is built once before both sides start,** because a Host reads the built page while it starts, and a second build empties that folder.
 - **The price:** the page tests and the Rust tests run at the same time, so a check needs a computer with 16 processors to be fast. With 10 processors the whole took 34 minutes and not 21, because there one side waits for the other.
 
@@ -246,7 +255,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **[`before-job.sh`](../../scripts/github/before-job.sh) looks before any code of the repository is fetched or run.** It refuses a public repository, a fork, another repository, another event and a full disk, and also when it cannot tell. If the repository is public, the runner stops for good. Of a workflow that names actions from elsewhere, GitHub's runner has downloaded those by then, and started none. A copy of it stands beside the runner, so no branch changes it by itself.
 - **A refusal ends the process that would run the steps,** because GitHub runs a step with `if: always()` even after the look failed.
 - **[The workflow](../../.github/workflows/check.yml) reads the contents and the issues, and writes statuses and checks,** and nothing else. It has no secret and no action from elsewhere. The name of a branch is only ever one argument of a program. The lane takes the job's token out of the environment of the check.
-- **The status `Linux` at the commit is what counts:** success, failure, or error for no result. GitHub counts a job that was skipped as good, so none is skipped, and a draft that nobody checked gets a status that stays open. A job that was refused, cancelled in the line or cut with the runner cannot write one. Then the job is failed or cancelled, and the status stays open or as an earlier check of the same commit left it.
+- **The status `Linux` at the commit is what counts:** success, failure, or error for no result. GitHub counts a job that was skipped as good, so none is skipped, and a draft that nobody checked gets a status that stays open. Its job ends green even so, because a job can neither end as neutral nor cancel itself without the right to do that to every run. Somebody took that mark for a pass on 2026-12-28. So `join.mjs make` joins only heads whose status names a check that ran, good or not. No status is required at GitHub, whose plan here has no such rule. A job that was refused, cancelled in the line or cut with the runner cannot write one. Then the job is failed or cancelled, and the status stays open or as an earlier check of the same commit left it.
 - **It checks the commit that was pushed,** compared with where that left `next`, and not GitHub's own merge of both.
 - **For a joint pull request it runs `join.mjs check`,** so a merge asks for exactly what it asked for before. Its details are the text of a check, because a job may write a comment only if it may also push.
 - **A second runner is in a virtual machine of its own** on the owner's server (2026-12-27), with a user who is no administrator and no sign-in to anything. [`runner.sh`](../../scripts/github/runner.sh) says how to give it a token. Both have the same label, so whichever is free takes the next check, and one can be stopped while the other goes on. GitHub gives a runner one job at a time, and each computer has its own lane, so there is never more than one check on one. Pushes of the same branch still stop each other, on whatever computer they are.

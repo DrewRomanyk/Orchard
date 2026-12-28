@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Task, Wait } from "../../src/api/types.ts";
+import { optional } from "../../mock/optional.ts";
 import { about, audit, choices, dock, doing, expect, more, type Orchard, takes, tapRow, test } from "./orchard.ts";
 
 /** What the Host would say. The mock does not have its rules yet. */
@@ -574,4 +575,22 @@ test("the Host refuses a list that cannot be before it compares it with another 
   await form.getByRole("button", { name: "I read what changed" }).click();
   await form.getByRole("button", SAVE).click();
   await expect(form).toContainText("The name of a flag has letters, digits, dots, slashes, hyphens and underscores.");
+});
+
+test("a wait at a step that was left out keeps its place, and no other wait can take that step", async ({ page, orchard }) => {
+  const task = optional(orchard.mock);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  waits(orchard, "t-guide", [{ on: "t-late", phase: "Switch it on", reads: "not_yet" }, { on: "t-pays", until: "accepted", says: PAYS }], PAYS);
+  await orchard.open("tasks/t-guide");
+  const form = await change(page, "Change what it waits for");
+  const out = form.getByRole("group", { name: "Refuse late saves from a stopped worker" });
+  const on = form.getByRole("group", { name: "Show who pays before every start" });
+  await expect(out.getByLabel("What waits")).toHaveText("Switch it on (left out)");
+  await audit(page);
+  await on.getByLabel("What waits").click();
+  await expect(page.getByRole("menuitemradio")).toHaveText(["Build", "Review", "Merging, which you do"]);
+  await page.keyboard.press("Escape");
+  await take(on.getByLabel("What waits"), "Review");
+  // It comes after the step that the task is at, so it does not hold that one back.
+  await expect(form).toContainText("After that, no other task holds back Build, so you can start it.");
 });

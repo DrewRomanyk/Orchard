@@ -151,6 +151,7 @@ impl Trial {
             left_out: None,
             starts: None,
             optional: &[],
+            rollouts: &[],
         };
         done(self.desk.store.approve(tap(), &task, shown).await?);
         Ok(task)
@@ -169,6 +170,7 @@ impl Trial {
             left_out: None,
             starts: None,
             optional: &[],
+            rollouts: &[],
         };
         done(self.desk.store.approve(tap(), task, shown).await?);
         Ok(())
@@ -456,7 +458,8 @@ impl Trial {
                 ..Wording::default()
             },
         };
-        let asked = store.ask(worker, saving(0, "start"), &[asking], order().policy);
+        let asking = [asking];
+        let asked = store.ask(worker, saving(0, "start"), &asking, order().policy);
         let Asked::New(request) = asked.await? else {
             panic!("no question")
         };

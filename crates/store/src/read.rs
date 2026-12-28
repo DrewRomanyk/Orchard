@@ -1110,7 +1110,8 @@ impl Store {
         let sending = sending(&mut tx, space, task).await?;
         let drafted_by = sqlx::query_scalar(
             "SELECT r.name FROM drafts d JOIN readers r ON r.space=d.space AND r.id=d.reader
-            WHERE d.space=? AND d.task=?",
+            WHERE d.space=?1 AND (d.task=?2 OR d.number=
+                (SELECT draft FROM draft_tasks WHERE space=?1 AND task=?2))",
         )
         .bind(space)
         .bind(task)
@@ -2236,7 +2237,6 @@ const TOLD_BEFORE: &str = concat!(
     said!(),
     "AND (d.state='done' OR d.state='leased' AND d.phase<>?2)
     AND p.shares_agent=1 AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
-    AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=?1 AND x.phase=p.id)
     ORDER BY ",
     place!(),
     ") WHERE outdated=0"

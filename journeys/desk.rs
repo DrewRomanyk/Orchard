@@ -173,6 +173,7 @@ impl Desk {
             left_out: None,
             starts: None,
             optional: &[],
+            rollouts: &[],
         };
         done(self.store.approve(tap(), task, shown).await?);
         Ok(())
@@ -332,7 +333,8 @@ impl Desk {
             note: "",
             handled: &[],
         };
-        let asked = self.store.ask(worker, saving, &[asking], order().policy);
+        let asking = [asking];
+        let asked = self.store.ask(worker, saving, &asking, order().policy);
         let Asked::New(mut asked) = asked.await? else {
             panic!("no question")
         };

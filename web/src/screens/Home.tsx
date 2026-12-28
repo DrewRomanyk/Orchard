@@ -15,7 +15,7 @@ import { namedBy } from "../talk/models.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { ProjectLine, TaskName } from "../ui/project.tsx";
-import { href, parse } from "../ui/route.ts";
+import { href, NEW, parse, promptAt } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useAnswered, useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, every, priorityWord, short } from "../ui/words.ts";
@@ -76,9 +76,9 @@ function useWhole({ inbox, tasks }: Work): boolean {
     paths.read.artifacts,
     ...inbox.proposals.map(({ projectId }) => paths.read.proposals(projectId)), ...decided.map(({ taskId }) => paths.read.task(taskId)),
     ...(decided.length ? [paths.read.accounts, paths.read.allTasks] : []), ...goOn.filter(hasLimits).map(({ id }) => paths.read.left(id)),
-    ...decided.flatMap(({ taskId, phaseId, requestId, questions }) => {
+    ...decided.flatMap(({ taskId, phaseId, requestId }) => {
       const task = said(paths.read.task(taskId));
-      const asked = questions === undefined ? task?.requests.find(({ id }) => id === requestId) : undefined;
+      const asked = task?.requests.find(({ id }) => id === requestId);
       const run = asked && inRow(asked, task!) ? task!.phaseDetails.find(({ id }) => id === phaseId)?.run : undefined;
       return run ? namedBy(accounts?.find(({ id }) => id === run.accountId), run.asks) : [];
     }),
@@ -176,7 +176,7 @@ function NeedsYou({ work, lines, artifacts }: { work: Work; lines: Waiting[] | u
               }} />;
             })}
           </Table>
-        ) : projects?.length === 0 && <p>Nothing here yet. <a href={href(["projects", "new"])} className="text-primary">Add a project</a>, a git repository on this computer.</p>}
+        ) : projects?.length === 0 && <p>Nothing here yet. <a href={promptAt(NEW)} className="text-primary">Say what you want</a>, and Orchard makes a project for it. Or <a href={href(["projects", "new"])} className="text-primary">add a repository</a> that you have.</p>}
       </Wait>
     </section>
   );
@@ -253,8 +253,7 @@ interface Draws { decides: Decides; plainly: ReactNode; draw: (about: ReactNode,
 function OfTask({ item, project, decides, plainly, draw }: Draws & { item: InboxItem; project: Project | undefined }) {
   const task = useRead(paths.read.task(item.taskId)).value;
   const phase = task?.phaseDetails.find(({ id }) => id === item.phaseId);
-  // Several questions are answered beside their task, with one button for all of them.
-  const request = item.questions === undefined ? task?.requests.find(({ id }) => id === item.requestId) : undefined;
+  const request = task?.requests.find(({ id }) => id === item.requestId);
   const asks = task && phase && request && inRow(request, task) ? request : undefined;
   const ready = task && phase && project && acceptable(phase, task);
   const answer = useAnswerInRow(asks && phase && task && { request: asks, phase, task }, project, decides);

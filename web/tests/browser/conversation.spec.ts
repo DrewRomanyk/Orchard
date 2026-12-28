@@ -338,6 +338,33 @@ test("a message that is written while the agent works waits in line until the ag
   await expect(mine).toContainText(/An agent got it at \d\d:\d\d\. Nobody knows whether it read it/);
 });
 
+test("a note to a worker waits below all that it said, and has its own time once the worker has it", async ({ page, orchard }) => {
+  const [review, task] = orchard.mock.phase("t-pays-review");
+  await orchard.open("tasks/t-pays?panel=talk.t-pays.t-pays-review");
+  const words = page.getByRole("textbox", { name: "Tell the worker something" });
+  await words.fill("Read the fourth place too");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const note = page.getByRole("group", { name: "You", exact: true }).filter({ hasText: "Read the fourth place too" });
+  await expect(note).toContainText("Waits in line");
+  const log = page.getByRole("log", { name: "What the worker did" });
+  const order = async () => (await log.innerText()).split("\n").filter((line) => /^(Three places|Read the fourth|Then the last)/.test(line)).map((line) => line.split(" ")[0]);
+  await expect.poll(order).toEqual(["Three", "Read"]);
+  const later = new Date(Date.now() + 60_000).toISOString();
+  orchard.mock.world.logs.get(review.id)!.push({ n: 900, run: review.run!.generation, at: later, kind: "said", text: "Then the last one." });
+  orchard.mock.changed([task.id]);
+  await expect.poll(order, "it still waits").toEqual(["Three", "Then", "Read"]);
+  // Also one that was there before the worker said a word, for as long as it waits.
+  const { at } = review.waiting[0]!;
+  review.waiting[0]!.at = new Date(0).toISOString();
+  orchard.mock.changed([task.id]);
+  await expect(note).toContainText("Waits in line");
+  await expect.poll(order).toEqual(["Three", "Then", "Read"]);
+  const [mine] = review.waiting.splice(0);
+  review.takenUp.push({ ...mine!, at, fate: { ...mine!.fate!, state: "got", at: new Date().toISOString() } as NonNullable<typeof mine>["fate"] & object });
+  orchard.mock.changed([task.id]);
+  await expect.poll(order).toEqual(["Three", "Read", "Then"]);
+});
+
 test("Enter sends where one has keys, and makes a line where a finger types", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
   await field(page).click();
@@ -435,3 +462,21 @@ test("the words of a second worker stand below its own name, also if the field n
   const log = page.getByRole("log");
   await expect(log).toContainText(/Codex.*The first one\..*Claude Code.*The second one\./s);
 });
+
+for (const [how, says] of [["stopped", /It goes on once you tap Continue, and the next agent gets what was not read\./], ["left out", /You went on without this step, so nobody takes it up again\./], ["dropped", /The task was dropped, so nobody goes on\./]] as const) {
+  test(`after a run that ended without a result the thread says who goes on, ${how}`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    const [review, task] = mock.phase("t-pays-review");
+    const at = new Date().toISOString();
+    mock.world.logs.get(review.id)!.push({ n: 901, run: review.run!.generation, at, kind: "problem", text: "orchard finish_phase: A message came for you that you have not read. Nothing was proposed, and your run goes on. Call take_messages, do what the message needs, and then finish." });
+    Object.assign(review.run!, { endedAt: at, ending: "failed", detail: "It ended its turn without a result or a question." });
+    review.status = how === "left out" ? "left_out" : "stopped";
+    if (how === "dropped") task.stage = "dropped";
+    await orchard.open("tasks/t-pays?panel=talk.t-pays.t-pays-review");
+    const log = page.getByRole("log", { name: "What the worker did" });
+    await expect(log).toContainText("It had not read a message yet, so it goes on.");
+    await expect(log).toContainText(says);
+    // It names a button only where there is one.
+    if (how !== "stopped") await expect(log).not.toContainText("Continue");
+  });
+}

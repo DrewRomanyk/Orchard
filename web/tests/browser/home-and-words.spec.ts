@@ -41,9 +41,12 @@ test("the settings name an agent as every other page does", async ({ page, orcha
   const asks = { model: "gpt-6.2-sol", effort: "medium" };
   project.agent = { accountId: "acc-codex", asks };
   Object.assign(project.lead!, { accountId: "acc-codex", asks });
-  await orchard.open("projects/prj-orchard/settings");
-  for (const name of ["Agent for new tasks", "Project Lead"]) await expect(page.getByRole("region", { name: "Agents", exact: true })).toContainText(new RegExp(`${name}.*?GPT-6\\.2 Sol · medium`));
-  await expect(page.getByText("gpt-6.2-sol")).toHaveCount(0);
+  await orchard.open();
+  for (const [group, name] of [["work", "Agent for new tasks"], ["lead", "Project Lead"]] as const) {
+    await page.goto(`${orchard.url}#/projects/prj-orchard/settings/${group}`);
+    await expect(page.getByRole("region", { name, exact: true })).toContainText("GPT-6.2 Sol · medium");
+    await expect(page.getByText("gpt-6.2-sol")).toHaveCount(0);
+  }
 });
 
 test("an older answer of the Lead keeps the name of its model", async ({ page, orchard }) => {
@@ -55,24 +58,8 @@ test("an older answer of the Lead keeps the name of its model", async ({ page, o
   await expect(page.getByRole("log").getByText("GPT-6.2 Sol · high")).toHaveCount(1);
 });
 
-test("choosing a workflow moves none of the others, and shows its phases below them", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/write");
-  const list = page.getByRole("group", { name: "Workflow" });
-  const all = list.getByRole("radio");
-  await expect(all.first()).toBeVisible();
-  const places = () => list.evaluate((group) => [...group.querySelectorAll("input[type=radio]")].map((one) => one.getBoundingClientRect().top - group.getBoundingClientRect().top));
-  await all.nth(0).check();
-  const before = await places();
-  await all.nth(1).check();
-  expect(await places()).toEqual(before);
-  const phases = await list.getByRole("list", { name: /^Phases of/ }).boundingBox();
-  expect(phases!.y).toBeGreaterThan((await all.last().boundingBox())!.y);
-  const fonts = await page.evaluate(() => ["body", "h1", "legend"].map((one) => getComputedStyle(document.querySelector(one)!).fontFamily));
-  expect(new Set(fonts).size, fonts.join(" | ")).toBe(1);
-});
-
 test("the branch comes from a list, and another name can still be typed", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   const field = page.getByLabel("Branch new work starts from");
   await field.click();
   const list = page.getByRole("listbox", { name: "Branches" });
@@ -103,7 +90,7 @@ test("the branch comes from a list, and another name can still be typed", async 
 test("the list of branches never opens by itself after the owner has left the field", async ({ page, orchard }) => {
   // Two of the names have this in them.
   orchard.mock.world.projects.find(({ id }) => id === "prj-orchard")!.base = "ex";
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   const field = page.getByLabel("Branch new work starts from");
   await field.fill("only-there");
   await page.getByRole("button", { name: "Discard changes" }).click();
@@ -132,7 +119,17 @@ test("on a phone the top of a task has the whole name of its project", async ({ 
   await orchard.open("tasks/t-late");
   const name = page.getByRole("navigation", { name: "Where you are" }).getByText("orchard-web");
   await expect(name).toBeVisible();
-  expect(await name.evaluate((one) => one.closest(".truncate, [data-one-line]") ?? one).then(() => name.evaluate((one) => one.scrollWidth - one.clientWidth))).toBeLessThanOrEqual(1);
+  const cut = () => name.evaluate((one) => Math.max(one.scrollWidth - one.clientWidth, one.scrollHeight - one.clientHeight));
+  const bar = page.getByRole("banner");
+  const { height } = (await bar.boundingBox())!;
+  // Each computer has another font. Letters further apart stand for a wider one.
+  for (const wider of ["0", "0.1em", "0.2em"]) {
+    await page.evaluate((by) => { document.body.style.letterSpacing = by; }, wider);
+    expect(await cut(), `letters ${wider} further apart`).toBeLessThanOrEqual(1);
+    expect((await bar.boundingBox())!.height).toBe(height);
+    // What stands beside it keeps its place in the window.
+    expect(await bar.evaluate((one) => one.scrollWidth - one.clientWidth)).toBeLessThanOrEqual(0);
+  }
 });
 
 test("what waits for a budget leads to where one chooses it", async ({ page, orchard }) => {

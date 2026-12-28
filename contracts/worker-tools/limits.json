@@ -28,7 +28,7 @@
     {"schema": "request-help/input.schema.json", "field": "attempts", "kind": "texts", "most": 50},
     {"schema": "request-help/input.schema.json", "field": "evidenceRefs", "kind": "refs", "most": 200},
     {"schema": "request-help/input.schema.json", "field": "options", "kind": "options", "least": 2, "most": 4},
-    {"schema": "request-help/input.schema.json", "field": "moreQuestions", "kind": "questions", "least": 0, "most": 4},
+    {"schema": "request-help/input.schema.json", "field": "moreQuestions", "kind": "questions", "most": 4},
     {"schema": "submit-feedback/input.schema.json", "field": "expected", "kind": "text", "most": 1200},
     {"schema": "submit-feedback/input.schema.json", "field": "observed", "kind": "text", "most": 1200},
     {"schema": "submit-feedback/input.schema.json", "field": "impact", "kind": "text", "most": 1200},

@@ -7,12 +7,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { ChevronDown } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Decide } from "../frame/Bar.tsx";
+import { PanelLink } from "../frame/SidePanel.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
 import { nameOf, textAt, type TextAt } from "../ui/design.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
 import { everyStep } from "../ui/optional.ts";
 import { useShown } from "../ui/shown.ts";
+import { designPanel } from "../ui/tabs.ts";
 import { useChange, useHost, useRead } from "../ui/use.ts";
 import { accountName, count, isRunning, list, ONLY_YOU, tooLong } from "../ui/words.ts";
 import { AcceptBrief } from "./AcceptBrief.tsx";
@@ -189,6 +191,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
         </section>
       )}
       {again && <Approve key={`again ${shown}`} view={view} shown={shown} off={off} write={undefined} again={{ leave: () => { setSwitched(undefined); view.design({ at: part }); } }} />}
+      {!bar && text !== undefined && <p><PanelLink panel={designPanel(task, part, isLatest ? undefined : shown)} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">Keep it open beside the task</PanelLink></p>}
       {drafts && isLatest && <FromAgent phase={drafts} view={view} asks={bar && !dropped && !design.publication && !atWork} />}
       {isLatest && !approved && !dropped && !over && !bar && (atWork ? <p className="text-muted-foreground">Its agents still work on it. You decide once they are done.</p>
         : <p><Button variant="outline" onClick={() => view.design({ at: part })}>Decide about {named(shown)}</Button></p>)}

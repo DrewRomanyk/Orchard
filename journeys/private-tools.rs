@@ -155,33 +155,6 @@ fn work_that_began_with_a_private_workflow_goes_on_without_it() {
     assert!(!place.path("a-program-ran").exists());
 }
 
-/// A pack of the owner's own whose workflow leaves the rollout to them.
-fn with_a_rollout(place: &Place) {
-    let own = place.path("packs/own");
-    let workflow = own.join("workflows/ship");
-    fs::create_dir_all(&workflow).unwrap();
-    let pack = json!({ "format": 1, "name": "own", "version": "1.0.0", "description": "Mine.",
-        "skills": [], "workflows": ["ship"] });
-    fs::write(own.join("pack.json"), pack.to_string()).unwrap();
-    let step = |name: &str, reads: bool| {
-        json!({ "name": name, "purpose": format!("Do {name}."), "readOnly": reads,
-            "skills": [], "proof": "It names what it rests on." })
-    };
-    let mut logs = step("Check the logs", true);
-    logs["optional"] = "When a mistake would only show in the logs.".into();
-    let phases = json!([
-        { "name": "Build", "steps": [step("Implement", false)] },
-        { "name": "Rollout", "optional": "When members get the change behind a feature flag.",
-          "steps": [step("Switch it on", false), logs] },
-        { "name": "Report", "steps": [step("Write it down", true)] },
-    ]);
-    let ship = json!({ "version": "1.0.0", "name": "Ship", "description": "Build it and hand it out.",
-        "phases": phases });
-    fs::write(workflow.join("workflow.json"), ship.to_string()).unwrap();
-    let design = "# Change\n\n## Outcome\n\n## Scope\n\n## Acceptance\n";
-    fs::write(workflow.join("design.md"), design).unwrap();
-}
-
 #[test]
 fn a_phase_of_my_own_workflow_runs_only_if_i_switched_it_on() {
     let place = Place::new();
@@ -193,9 +166,8 @@ fn a_phase_of_my_own_workflow_runs_only_if_i_switched_it_on() {
     );
     let host = Orchard::start(&place);
     let project = host.add_project_with(&place, &json!([]));
-    let new = json!({ "title": "Quiet hours", "outcome": "At night nothing rings.",
-        "workflow": "own/ship", "fingerprint": host.fingerprint("own/ship"),
-        "design": "## Outcome\n\nQuiet.\n\nSwitch on Rollout and Check the logs, the owner agreed." });
+    let agreed = "## Outcome\n\nQuiet.\n\nSwitch on Rollout and Check the logs, the owner agreed.";
+    let new = may_leave_out(&host, agreed);
     let task = host.tap(&format!("/api/projects/{project}/tasks"), &new);
     let names = |task: &Value| -> Vec<String> {
         let steps = task["phaseDetails"].as_array().unwrap().iter();
@@ -228,10 +200,7 @@ fn a_phase_of_my_own_workflow_runs_only_if_i_switched_it_on() {
         409,
         "an old page says nothing"
     );
-    approve["optional"] = json!([
-        { "part": "phase", "name": "Rollout", "on": true },
-        { "part": "step", "name": "Check the logs", "on": false },
-    ]);
+    approve["optional"] = switched(true, false);
     let task = host.tap(&path, &approve);
     let id = text(&task["id"]).to_owned();
     assert_eq!(names(&task), ["Implement", "Switch it on", "Write it down"]);
@@ -264,15 +233,20 @@ fn a_phase_of_my_own_workflow_runs_only_if_i_switched_it_on() {
     // What it was built on stays, and the page says why.
     assert!(text(&now["optional"][0]["fixed"]).contains("is accepted"));
     let mut without = approval(&now);
-    without["optional"] = json!([
-        { "part": "phase", "name": "Rollout", "on": false },
-        { "part": "step", "name": "Check the logs", "on": false },
-    ]);
+    without["optional"] = switched(false, false);
     assert_eq!(host.refused(&path, &without).0, 409);
 
     // The task ends without the step that is off.
     host.start_phase(&id, "Write it down");
-    host.until_status(&id, "Write it down", "result");
+    let done = host.until_status(&id, "Write it down", "result");
+    let report = phase(&done, "Write it down");
+    let told = host.log_text(report);
+    assert!(
+        told.contains("Implement") && !told.contains("Switch it on"),
+        "{told}"
+    );
+    let branch = text(&report["branch"]);
+    assert!(branch.ends_with("-write-it-down"), "{branch}");
     host.accept(&id, "Write it down", true);
     let ended = host.task(&id);
     assert_eq!(ended["stage"], "on_its_way", "{ended:#}");

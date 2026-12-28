@@ -111,7 +111,7 @@ function gitHub(path) {
   }
   else if (group === "api") {
     const [, sha, kind] = /(\w{40})\/?(\w*)/.exec(what);
-    if (kind === "statuses") answer(now.statuses.filter(one => one.sha === sha));
+    if (kind === "statuses") answer([...now.statuses, ...now.checked].filter(one => one.sha === sha));
     else if (what.includes("/statuses/")) now.statuses.unshift({ sha, ...fields });
     else if (kind === "status") answer({ statuses: now.statuses.filter(one => one.sha === sha) });
     else if (fields.body) {
@@ -143,7 +143,10 @@ function pull(number, file, text, more = {}) {
   const headRefOid = git("rev-parse", "HEAD");
   git("checkout", "--quiet", "--detach", "origin/next");
   const one = { number, title: `Part ${number}`, headRefName, headRefOid, baseRefName: "next", isDraft: false, state: "OPEN", ...more };
-  change(now => now.pulls = [...now.pulls.filter(one => one.number !== number), one]);
+  change((now) => {
+    now.pulls = [...now.pulls.filter(one => one.number !== number), one];
+    now.checked.push({ sha: headRefOid, context: "Linux", state: "failure", description: "Failed: Web" });
+  });
   return headRefOid;
 }
 const checkSays = (text, code = 0, more = PUTS_DOWN()) => write(join(root, "check"), `cat <<'END'\n${text}\nEND\n${more}\nexit ${code}\n`);
@@ -189,7 +192,7 @@ beforeEach(() => {
   git("push", "--quiet", "origin", "next");
   git("fetch", "--quiet", "origin");
 
-  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], comments: [], checks: [], issues: [] }));
+  write(join(root, "hub.json"), JSON.stringify({ pulls: [], checked: [], statuses: [], comments: [], checks: [], issues: [] }));
   program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(join(root, "hub.json"))});\n`);
   for (const name of ["lockf", "flock"]) {
     program(name, `#!/bin/sh\ncase "$1" in -k|-o) shift ;; esac\nshift\necho $PPID > "${root}/asked-by"\nexec "$@"\n`);
@@ -313,6 +316,20 @@ test("make takes no head that is old, no draft and nothing that goes elsewhere",
   pull(3, "c.txt", "c\n", { baseRefName: "main" });
   refuses(/goes into main/, "make", "one", "3");
   nothingWasMade();
+});
+
+test("make takes no head that nobody checked, and one whose check failed", () => {
+  const sha = pull(1, "a.txt", "a\n"), says = (state, description) => change(now => now.checked = description ? [{ sha, context: "Linux", state, description }] : []);
+  for (const [state, description] of [[], ["pending", "Not checked, because it is a draft. The label \"check\" asks for it."], ["pending", "The check runs, or waits in the lane."],
+    ["error", "No result: it was stopped, cut or could not start"], ["success", "Not checked, because it is a draft"], ["failure", "Failed with 1 before any step did"]]) {
+    says(state, description);
+    refuses(/^.*Nobody checked #1 at \w{7}: [^]*--add-label check/, "make", "one", "1");
+    nothingWasMade();
+  }
+  // One of the same commit that waits takes no result away.
+  says("failure", "Too large for a quick check, no test failed: 3 tests that it touched found no time. The joint check decides");
+  change(now => now.checked.unshift({ sha, context: "Linux", state: "pending", description: "The check runs, or waits in the lane." }));
+  works("make", "one", "1");
 });
 
 test("make leaves nothing behind if no test wrote the types", () => {
@@ -583,7 +600,10 @@ test("merge takes no result of another commit", () => {
 test("merge says what came into next after the tests", () => {
   const sha = train();
   for (const name of ["Mac", "Linux"]) passedOn(name, sha);
-  git("push", "--quiet", "origin", `${pull(5, "later.txt", "later\n")}:next`);
+  const later = pull(5, "later.txt", "later\n");
+  // Merging gives it a commit of its own at GitHub, without the results of its branch.
+  change(now => now.checked = now.checked.filter(one => one.sha !== later));
+  git("push", "--quiet", "origin", `${later}:next`);
   assert.match(works("merge", "9"), /next got 1 commits meanwhile/);
 });
 

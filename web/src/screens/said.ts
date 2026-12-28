@@ -1,5 +1,6 @@
-import { useSyncExternalStore } from "react";
-import type { HelpRequest } from "../api/types.ts";
+import { useEffect, useSyncExternalStore } from "react";
+import { ANSWER } from "../api/kept.ts";
+import type { HelpRequest, Task } from "../api/types.ts";
 import { useHost, withWords, wordsAbout, type Words } from "../ui/use.ts";
 import type { Said, wording } from "./answer.ts";
 
@@ -28,7 +29,16 @@ export interface Begun {
 }
 
 /** Every draft of an answer to this question. Each wording has its own, so that no choice moves from one to the other. */
-export const draftsOf = (id: string) => ({ newest: `answer ${id}`, own: `answer ${id} as asked`, which: `answer ${id} which` });
+export const draftsOf = (id: string) => ({ newest: `${ANSWER}${id}`, own: `${ANSWER}${id} as asked`, which: `${ANSWER}${id} which` });
+
+/** Drops what the owner began to answer and nobody can answer any more. The question itself may not be on the page then. */
+export function useNoneOver({ requests }: Pick<Task, "requests">): void {
+  const host = useHost();
+  useEffect(() => {
+    const over = requests.filter(({ state, answer }) => state === "closed" || answer?.kind === "decision");
+    for (const key of over.flatMap(({ id }) => Object.values(draftsOf(id)))) if (host.draft(key) !== undefined) host.setDraft(key, undefined);
+  }, [host, requests]);
+}
 
 export function useBegun(requests: HelpRequest[]): Begun[] {
   const host = useHost();

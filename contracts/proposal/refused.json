@@ -30,6 +30,26 @@
     }
   },
   {
+    "why": "A design is a draft of a tool or the Lead's own text, never both",
+    "change": {
+      "tasks": [{
+        "key": "button", "title": "Export button", "outcome": "Export the month",
+        "workflow": "engineering/build-a-change", "waits": [],
+        "design": { "text": "One button.", "draft": 3, "accept": false }
+      }]
+    }
+  },
+  {
+    "why": "A line has a design",
+    "change": {
+      "tasks": [{
+        "key": "button", "title": "Export button", "outcome": "Export the month",
+        "workflow": "engineering/build-a-change", "waits": [],
+        "design": { "accept": false }
+      }]
+    }
+  },
+  {
     "why": "An optional phase needs a reason, also if the design does not want it",
     "change": {
       "tasks": [{
@@ -68,6 +88,16 @@
         "key": "button", "title": "Export button", "outcome": "Export the month",
         "workflow": "engineering/small-change", "waits": [],
         "brief": { "text": "I want to export a month.", "accept": true, "optional": [] }
+      }]
+    }
+  },
+  {
+    "why": "A brief is a draft of a tool or the Lead's own text, never both",
+    "change": {
+      "tasks": [{
+        "key": "button", "title": "Export button", "outcome": "Export the month",
+        "workflow": "engineering/build-a-change", "waits": [],
+        "brief": { "text": "I want to export a month.", "draft": 3, "accept": false }
       }]
     }
   },

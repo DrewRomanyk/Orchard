@@ -18,9 +18,10 @@ import { useAsksThere } from "./AsksThere.tsx";
 import { Begin, Waiting } from "./Begin.tsx";
 import { goesOnWithOlder, isHeld } from "./facts.ts";
 import { begins } from "./Next.tsx";
+import { FlagsAsk } from "./MovedFlag.tsx";
 import { leadTo } from "./Part.tsx";
-import { askedWith } from "./answer.ts";
-import { decidesAny, Question, Questions } from "./Question.tsx";
+import { askedWith, goesOn } from "./answer.ts";
+import { decides, decidesAny, Question, Questions } from "./Question.tsx";
 import { ReviewTextPart } from "./ReviewText.tsx";
 import type { TaskView } from "./Task.tsx";
 import { useTextDraft } from "./textDraft.ts";
@@ -68,7 +69,11 @@ export function Asked({ view, at, phase, named, looking, look }: {
   const needs = standing?.about.some(({ section, artifactId }) => section === "needs_you" && artifactId === undefined);
   const dropped = task.stage === "dropped";
   const above = typeof at !== "string" || at === "ok";
-  const toOpen = standing?.about.find(({ section, kind }) => section === "needs_you" && kind === "to_open");
+  // What comes after the owner's yes stands here in the Host's words, so that Home and this page say the same.
+  const after = at === "pull-request" || at === "reviewers" || at === "merged" ? standing?.about.filter(({ phaseId }) => phaseId === undefined) : undefined;
+  const asks = after?.find(({ section, kind }) => section === "needs_you" && (kind === "to_open" || kind === "to_settle"));
+  const rests = after?.find(({ section, kind }) => section === "waiting" && kind === "waiting");
+  const mayOpen = rests && at === "pull-request" && !task.pullRequest && view.project?.upstream;
   const alone = !isText(at) && hasBar(named, task);
   // Nobody decides them any more, but what stayed open is said.
   const left = dropped ? task.requests.filter((one) => one.state === "open" && !(named && askedWith(named.request, task).includes(one))) : [];
@@ -76,8 +81,9 @@ export function Asked({ view, at, phase, named, looking, look }: {
   return (
     <section aria-labelledby={ASKED} className={`${cardVariants({ tone: needs ? "needs" : "calm" })} relative min-h-13.5 scroll-mt-16 gap-5 ${goesIfEmpty}`}>
       <h2 id={ASKED} tabIndex={-1} className="sr-only">What is asked of you</h2>
-      {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" />{at === "pull-request" && !task.pullRequest && view.project?.upstream ? "It is accepted. You can open its pull request whenever you like." : "Nothing needs you now."}</p>}
-      {toOpen && at === "pull-request" && <p className="font-semibold"><Inert text={toOpen.detail} /></p>}
+      {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" /><span>{rests ? <Inert text={rests.detail} /> : "Nothing needs you now."}{mayOpen && " You can open its pull request whenever you like."}</span></p>}
+      {!dropped && <FlagsAsk task={task} lead={() => leadTo("rollout")} />}
+      {asks && <p className="font-semibold"><Inert text={asks.detail} /></p>}
       {named && !isText(at) && <Questions key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
       {left.map((one) => {
         const its = task.phaseDetails.find(({ id }) => id === one.phaseId);
@@ -145,7 +151,8 @@ export function PhaseBody({ phase, view, except, result }: { phase: Phase; view:
   const open = mine.filter((one) => one.state === "open");
   const decided = phase.status === "result" || phase.status === "done";
   // What one worker asked at once, because one bar at the bottom decides. The others stand below it, each as a line.
-  const first = decided ? undefined : open.find((one) => one.with === "owner") ?? open[0];
+  // It also stays while the owner corrects the Lead there, if the last open one is answered meanwhile.
+  const first = decided ? undefined : open.find((one) => one.with === "owner") ?? open[0] ?? mine.find((one) => correcting.includes(one.id) && decides(one, phase, task, true));
   const together = first ? askedWith(first, task) : [];
   const asks = first !== undefined && decidesAny(first, phase, task, correcting);
   const dropped = task.stage === "dropped";
@@ -168,13 +175,15 @@ export function PhaseBody({ phase, view, except, result }: { phase: Phase; view:
 /** What nobody read yet that is for a worker. What failed and stands with the result already is not said again. */
 export function Notes({ phase, view: { task, project, accounts } }: { phase: Phase; view: TaskView }) {
   const { status, tries, result, waiting } = phase;
-  const several = task.requests.filter((one) => one.phaseId === phase.id && one.state === "open").length > 1;
+  const open = task.requests.filter((one) => one.phaseId === phase.id && one.state === "open");
   const there = new Set(failsOf(phase).map(({ name }) => name));
   const messages = waiting.filter(({ check }) => !(check?.state === "fail" && check.commit === result?.commit && there.has(check.name)));
   const next = lastOfAgent(task, phase);
   const who = next ? <Inert text={accountName(accounts, next.accountId)} /> : "An agent";
   // Only here another one comes for sure, so only here somebody waits for it.
-  const comes: ReactNode = status === "asks" ? <>{who} goes on once {several ? "all questions are" : "the question is"} answered.</>
+  const all = open.length > 1 ? "all questions are" : "the question is";
+  const itself = phase.run && goesOn(phase.run.generation, phase, accounts?.find(({ id }) => id === phase.run!.accountId), accounts !== undefined) !== "asks";
+  const comes: ReactNode = status === "asks" ? !itself ? <>You continue <Inert text={phase.name} /> once {all} answered.</> : <>{who} goes on once {all} answered.{open.some((one) => one.with === "lead") && " If the last answer is the Lead’s, you continue yourself."}</>
     : status === "waits" ? <>{who} goes on once there is news of what it waits for.</>
     : status === "blocked" ? <>{who} begins <Inert text={phase.name} /> once nothing is in its way any more.</>
     : status === "result" && tries?.next?.is === "again" ? <>{who} goes on by itself{isHeld(task, project) && " once the project goes on"}, because a check failed.</>

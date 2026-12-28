@@ -49,6 +49,14 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             json(&samples::folders(Some("/"))),
         ],
     );
+    let free = NewFolder {
+        path: s("/code/bells"),
+    };
+    add("NewFolder", vec![json(&free)]);
+    let begun = Begun {
+        project_id: s("project-1"),
+    };
+    add("Begun", vec![json(&begun)]);
     add(
         "Repository",
         [None, Some("next")]
@@ -141,6 +149,57 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..off_step()
     };
     add("OffStep", vec![json(&off_step()), json(&alone)]);
+    let quiet = Rollout {
+        share: None,
+        was: None,
+        since: None,
+        asks: None,
+        not_enough: None,
+        ..rollout(RolloutState::Waits)
+    };
+    let states = all(RolloutState::ALL, |state| json(&rollout(state)));
+    add("Rollout", [vec![json(&quiet)], states].concat());
+    let enough = RolloutPlan {
+        shown: None,
+        before: None,
+        not_enough: None,
+        ..rollout_plan()
+    };
+    add("RolloutPlan", vec![json(&rollout_plan()), json(&enough)]);
+    let readable = RolloutPlans {
+        wrong: None,
+        ..rollout_plans()
+    };
+    add(
+        "RolloutPlans",
+        vec![json(&rollout_plans()), json(&readable)],
+    );
+    let mut steps = vec![json(&rollout_step(None))];
+    steps.extend(all(StepIs::ALL, |is| json(&rollout_step(Some(is)))));
+    add("RolloutStep", steps);
+    let not_measured = RolloutNumber {
+        is: None,
+        value: None,
+        ..rollout_number(NumberIs::Unknown)
+    };
+    let numbers = all(NumberIs::ALL, |is| json(&rollout_number(is)));
+    add(
+        "RolloutNumber",
+        [vec![json(&not_measured)], numbers].concat(),
+    );
+    let plain = RolloutMove {
+        why: None,
+        ..rollout_move()
+    };
+    add("RolloutMove", vec![json(&rollout_move()), json(&plain)]);
+    let only_there = RolloutAsks {
+        yes: None,
+        ..rollout_asks()
+    };
+    add(
+        "RolloutAsks",
+        vec![json(&rollout_asks()), json(&only_there)],
+    );
     let starts = full.starts_itself.unwrap();
     let over = StartsItself {
         holds: false,
@@ -348,6 +407,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         proposal_wait(None, Some(s("format"))),
     ];
     add("ProposalWait", waits.iter().map(json).collect());
+    let short = ProposalDraft {
+        design: None,
+        earlier: true,
+        ..proposal_draft()
+    };
+    add("ProposalDraft", vec![json(&proposal_draft()), json(&short)]);
     let suggested = proposal_line(true).starts.unwrap();
     let usual = ProposalStarts {
         phases: suggested.phases.clone(),
@@ -458,7 +523,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         design: None,
         ..draft()
     };
-    add("Draft", vec![json(&draft()), json(&short)]);
+    let given = Draft {
+        goes_at: None,
+        given_to: Some(s("project-1")),
+        ..draft()
+    };
+    add("Draft", vec![json(&draft()), json(&short), json(&given)]);
     add("Mentions", vec![json(&draft().mentions)]);
     add("Plugin", vec![json(&plugin()), json(&silent)]);
     add("MissingPlugin", vec![json(&missing_plugin())]);
@@ -862,6 +932,7 @@ const PARTS: &[&str] = &[
     "WishToSend",
     "WithThread",
     "WishedIn",
+    "WithDraft",
 ];
 
 fn keys(value: &Value) -> BTreeSet<String> {
@@ -935,6 +1006,9 @@ fn the_host_reads_what_the_client_sends() {
             "Approval" => reads::<Approval>(name, &body, required),
             "ChosenOptional" => reads::<ChosenOptional>(name, &body, required),
             "LineOptional" => reads::<LineOptional>(name, &body, required),
+            "LetMove" => reads::<LetMove>(name, &body, required),
+            "ReadPlan" => reads::<ReadPlan>(name, &body, required),
+            "MoveRollout" => reads::<MoveRollout>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
@@ -952,6 +1026,7 @@ fn the_host_reads_what_the_client_sends() {
             "ResultDecision" => reads::<ResultDecision>(name, &body, required),
             "SendsThen" => reads::<SendsThen>(name, &body, required),
             "Answer" => reads::<Answer>(name, &body, required),
+            "MoreAnswer" => reads::<MoreAnswer>(name, &body, required),
             "Continues" => reads::<Continues>(name, &body, required),
             "Note" => reads::<Note>(name, &body, required),
             "AddBranch" => reads::<AddBranch>(name, &body, required),
@@ -988,6 +1063,9 @@ fn the_host_reads_what_the_client_sends() {
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),
             "SeenSetting" => reads::<SeenSetting>(name, &body, required),
             "SeenTask" => reads::<SeenTask>(name, &body, required),
+            "BeginWithLead" => reads::<BeginWithLead>(name, &body, required),
+            "FreshProject" => reads::<FreshProject>(name, &body, required),
+            "NewAim" => reads::<NewAim>(name, &body, required),
             "NewInitiative" => reads::<NewInitiative>(name, &body, required),
             "ChangeInitiative" => reads::<ChangeInitiative>(name, &body, required),
             "Complete" => reads::<Complete>(name, &body, required),
