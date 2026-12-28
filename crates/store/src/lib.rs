@@ -26,6 +26,7 @@ mod leads;
 mod left_out;
 mod optional;
 mod overrides;
+mod own_words;
 mod pauses;
 mod plugins;
 mod projects;
@@ -96,6 +97,7 @@ pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
+pub use own_words::{Fate, FateState, NewWords, OwnWords};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
 pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
@@ -671,6 +673,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),
+        ("deliveries", "given", "TEXT"),
+        ("deliveries", "first", "INTEGER"),
+        ("lead_messages", "given", "TEXT"),
+        ("thread_messages", "given", "TEXT"),
         (
             "deletions",
             "conversations",
@@ -711,6 +717,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                     "UPDATE artifact_actions SET read=1 WHERE state NOT IN ('asks','running')",
                 )
                 .await?;
+            }
+            if column == "given" {
+                own_words::given_before(&mut tx, table).await?;
             }
             never_said_where_undone |= (table, column) == ("workers", "undone_after");
             if (table, column) == ("sendings", "merge") {

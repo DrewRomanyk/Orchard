@@ -100,5 +100,9 @@ name = "talk-in-a-thread"
 path = "../../journeys/talk-in-a-thread.rs"
 
 [[test]]
+name = "change-your-words"
+path = "../../journeys/change-your-words.rs"
+
+[[test]]
 name = "a-right-to-open"
 path = "../../journeys/a-right-to-open.rs"

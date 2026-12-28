@@ -487,17 +487,16 @@ test("write to the Lead at work and at rest, always with the same button", async
   const mine = talk.getByRole("group", { name: "You" });
   await expect(talk).toContainText("The question about kept edits.");
   await expect(talk.getByText("The Lead").first()).toBeVisible();
-  // At work and with nothing written there is only Stop.
   await expect(stop!).toBeVisible();
-  await expect(send!).toHaveCount(0);
+  await expect(send!).toHaveAccessibleDescription("Write your message first.");
   await audit(page);
   await field.fill("  Look at the guide too.  ");
-  await expect(stop!).toHaveCount(0);
+  await expect(stop!).toBeVisible();
   await page.keyboard.press("Shift+Enter");
   await expect(field).toHaveValue("  Look at the guide too.  \n");
   if (test.info().project.name === "phone") await send!.click();
   else await page.keyboard.press("Enter");
-  await expect(mine.last()).toHaveText(/^Look at the guide too\.Waits in line · \d\d:\d\d$/);
+  await expect(mine.last()).toHaveText(/^Look at the guide too\.Waits in line · \d\d:\d\dChangeTake back$/);
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/lead/messages", body: { text: "Look at the guide too.", accountId: "acc-codex", generation: 4, working: true, newest: 2 } });
@@ -545,6 +544,30 @@ test("a message to the Lead that waits goes out without more words, and the page
 
 const said = (orchard: Orchard, id = "prj-orchard") => orchard.mock.world.leadTalk.get(id)!.filter((one) => one.from === "owner").map((one) => one.text);
 
+test.describe("without a service worker, which can take a request past the route", () => {
+  test.use({ serviceWorkers: "block" });
+  test("a message that may not have arrived goes out again as it was, also if the owner chose another way meanwhile", async ({ page, orchard }) => {
+    await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+    const field = page.getByRole("textbox", { name: FIELD });
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    const ways = page.getByRole("radiogroup", { name: "What happens with your words" });
+    let lose = () => {};
+    const lost = new Promise<void>((done) => { lose = done; });
+    await page.route("**/prj-orchard/lead/messages", async (route) => { if (route.request().method() !== "POST") return route.fallback(); await lost; await route.abort(); });
+    await field.fill("Do it once");
+    await send.click();
+    await ways.getByRole("radio", { name: "Interrupt" }).check();
+    lose();
+    await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+    await expect(ways).toHaveCount(0);
+    await expect(send).toHaveAccessibleDescription("");
+    await page.unroute("**/prj-orchard/lead/messages");
+    await send.click();
+    await expect(field).toHaveValue("");
+    expect(said(orchard).slice(1)).toEqual(["Do it once"]);
+  });
+});
+
 test("a message to the Lead whose answer was lost arrives once, whatever happens meanwhile", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
@@ -569,7 +592,17 @@ test("a message to the Lead whose answer was lost arrives once, whatever happens
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
   await expect(field).toHaveValue("Do this too");
   await expect(send).toHaveAccessibleDescription("");
+  await expect(page.getByRole("radiogroup", { name: "What happens with your words" }), "the same tap goes out again").toHaveCount(0);
   await audit(page);
+  if (test.info().project.name === "phone") {
+    // Every width breaks the sentence with the link in it elsewhere.
+    const size = page.viewportSize()!;
+    for (const width of [320, 360, 390, 430]) {
+      await page.setViewportSize({ ...size, width });
+      await audit(page);
+    }
+    await page.setViewportSize(size);
+  }
   await send.click();
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
@@ -602,8 +635,8 @@ test("a tap to the Lead that rests on something older is refused after a lost an
   mock.leavesAtTap = true;
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(field).toBeDisabled();
-  // Brought back sooner, the browser would send the tap once more by itself.
-  await expect(page.getByText("Off until Orchard answers again.")).toBeVisible();
+  // Brought back sooner, the browser would send the tap once more by itself. Stop says it too, only for a screen reader.
+  await expect(page.getByText("Off until Orchard answers again.").last()).toBeVisible();
   mock.leadReplies("prj-orchard", "I am done.");
   free = new Promise((done) => (go = done));
   mock.up = true;

@@ -172,7 +172,7 @@ export function Notes({ phase, view: { task, project, accounts } }: { phase: Pha
     : isRunning(phase) ? "On its way to the worker"
     : status === "done" ? "Only if you reopen this phase, its next worker gets this"
     : status === "left_out" ? "Only if this phase comes back, its next worker gets this" : "Only if this result goes back, the next worker gets this";
-  return <Waiting phase={phase} title={title} messages={messages}>{comes && <p className="text-muted-foreground">{comes}</p>}</Waiting>;
+  return <Waiting phase={phase} task={task} title={title} messages={messages}>{comes && <p className="text-muted-foreground">{comes}</p>}</Waiting>;
 }
 
 /** Other questions about a phase. Each opens above, in the place of what is asked. */

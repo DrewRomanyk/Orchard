@@ -1,12 +1,23 @@
 import type { ReactNode } from "react";
+import { staysThere } from "../ui/focus.ts";
 import { Summary } from "../ui/parts.tsx";
 import { focusOn } from "../ui/use.ts";
 
 /** Goes to a part, or to something in it, and puts that at the top of the window. The first one that is there counts. */
 export function leadTo(...ids: string[]): void {
+  show(ids);
+  focusOn(ids);
+}
+
+/** The same for an address that leads there by itself. Whoever writes beside the page goes on writing. */
+export function arriveAt(...ids: string[]): void {
+  show(ids);
+  if (!staysThere()) focusOn(ids);
+}
+
+function show(ids: string[]): void {
   const to = ids.map((id) => document.getElementById(id)).find((one) => one?.checkVisibility());
   (to?.closest("section") ?? to)?.scrollIntoView({ block: "start" });
-  focusOn(ids);
 }
 
 /** One part of a task on its page. Its heading says how the part stands, so that nobody has to read it for that. */
