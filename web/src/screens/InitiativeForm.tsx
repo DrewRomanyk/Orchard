@@ -73,13 +73,13 @@ export function NewInitiativePage({ projectId }: { projectId: string }) {
     <WaitPage of={useRead(paths.read.projects)} name="project">
       {(projects) => {
         const project = projects.find((p) => p.id === projectId);
-        return project ? <Create project={project} /> : <Missing title="This project does not exist" />;
+        return project ? <NewOne project={project} /> : <Missing title="This project does not exist" />;
       }}
     </WaitPage>
   );
 }
 
-const Create = ({ project }: { project: Project }) => (
+const NewOne = ({ project }: { project: Project }) => (
   <Page to={href(["projects", project.id])} back={project.name} name="New initiative" title="New initiative">
     <NewInitiativeForm project={project} next={({ id }) => go(href(["initiatives", id]))} />
   </Page>

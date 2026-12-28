@@ -3900,7 +3900,7 @@ fn a_task_sent_again_is_the_same_one_whatever_became_of_its_workflow() {
         fs::write(flow.join("workflow.json"), workflow.to_string()).unwrap();
     };
     workflow("Ring", "Build");
-    fs::write(flow.join("design.md"), "## Outcome\n\nIt rings.\n").unwrap();
+    fs::write(flow.join("design.md"), DESIGN).unwrap();
     let about = |workflows: Value| {
         let about = json!({
             "format": 1, "name": "a-pack", "version": "1.0.0", "description": "Rings.",
