@@ -261,6 +261,22 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 **To stop it:** `systemctl --user disable --now orchard-checks`. That also ends a check that runs. To go on: `systemctl --user enable --now orchard-checks`. If the computer loses power during a check, GitHub gives the runner no work until it takes that job for lost, which took about ten minutes. **To remove it:** `scripts/github/runner.sh remove`, which also signs it off at GitHub. If the computer is gone, remove it in the repository's settings under Actions, Runners.
 
+## GitHub's own computers check pull requests
+
+**Once the repository is public, every pull request is checked on computers that GitHub throws away afterwards, and the owner's check only what is in `main`.** The owner decided this on 2026-12-28. Then a stranger's code never reaches a computer of theirs, and GitHub takes no money for it. [`github.yml`](../../.github/workflows/github.yml) has the jobs, and [`parts.mjs`](../../scripts/github/parts.mjs) all that decides something.
+
+- **One place switches it on:** the condition of the job `plan` asks whether the repository is private. While it is, GitHub skips every job there, and `check.yml` checks pull requests on the owner's computers. Afterwards it is the other way round. A test plays both and wants exactly one of them each time.
+- **A check is divided into parts that run at once,** because one such computer has only 4 processors, and 2 in a private repository. Each part makes the same choice as the whole check and runs its share, by [how long each test takes](../../scripts/weights.json). Cargo builds once, and the others run what it built. @@TIME
+- **Only the last job, `Result`, writes the status `Linux`,** and it goes by the plan and not by the marks of the jobs. Each part puts down its commit, all the tests that it knows and those that it ran. A part that is missing, was cut or ran another commit is no result, and neither is a test that no part ran. GitHub itself counts a skipped job as good. The words of the status come from the same function as on the owner's computers, so `merge.mjs` reads both alike.
+- **A test that such a computer cannot do never counts as run.** It passes with the line "Not tried: ", and then the status does not say "all of start", for example, so `merge.mjs` refuses a strict change of that. @@ROOM
+- **[`ready.sh`](../../scripts/github/ready.sh) lets programs of a test make a user namespace,** which Ubuntu forbids there and the closed room needs. It refuses any computer that stays.
+- **The Mac's part runs there too,** divided the same way, for a pull request that needs it and for each push of `main`, and `Mac` is its status. @@MAC
+- **Only a push of `main` writes the cache,** and it holds only the crates of others. GitHub gives a pull request a cache of its own at most, so none can put something into the check of another. Without the cache a build takes @@COLD.
+- **Three actions of GitHub's own, each by its full commit,** keep files between the jobs and the cache, because nothing else can. All else are commands. The owner's computers still use none.
+- **What a stranger can reach:** a computer that is thrown away, and the right to read what is public. A fork's jobs get no secret and no right to write, whatever its workflow asks for, and no comment starts anything. So a fork's check writes no status and ends badly, with its result in the log. `merge.mjs` cannot merge it. Somebody who may write here reads the change and pushes it to a branch of this repository.
+- **Whoever may write here can still write any status,** with a changed workflow or without one. That was so before, and a strict review reads each change of a workflow.
+- **The price:** the same tests on smaller computers, with 20 jobs at once for all pull requests, and 5 on a Mac. @@LIMITS
+
 ## Left open
 
 - Checks have no network. On a Mac a test that opens a port needs [the owner's choice for that check](011-changing-checks.md#this-computers-own-network). A project's checks should be separate commands, so that one that cannot run here hides no other.

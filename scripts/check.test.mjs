@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after as atEnd, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { gaps, partsOf } from "./github/parts.mjs";
 
 const here = fileURLToPath(new URL("../", import.meta.url));
 // These tests run inside a check themselves, whose settings are not theirs.
@@ -856,5 +857,52 @@ test("a change repeats its tests, and a joint commit only those that no pull req
   } finally {
     git("reset", "--quiet", "--hard", first);
     git("update-ref", "-d", "refs/remotes/origin/next");
+  }
+});
+
+test("the parts of a divided check run together exactly what the whole one runs", () => {
+  const page = (file, title, line, project) => ({ file: `tests/${file}.spec.ts`, title, line, project });
+  const lists = ["decisions", "app", "journey", "artifacts"].flatMap(name => ["desktop", "phone"].flatMap(project => [1, 2, 3].map(line => page(`browser/${name}`, `${name} ${line}`, line, project))))
+    .concat([1, 2].map(line => page("host/thread", `thread ${line}`, line, "desktop")), page("host/stranger", "stranger", 1, "desktop"));
+  const all = ["a", "b", "c", "d"], tell = root + "-tell.json", more = { PROCESSORS: "4", RUST_TEST_THREADS: "2", lists };
+  const rust = at => [["rust-tests.mjs", 0, { isWhole: true, files: {}, share: { all, ran: all.filter((_, one) => one % 2 === at - 1), late: [] } }]];
+  appendFileSync(join(root, "crates/host/src/show.rs"), "\n");
+  appendFileSync(join(root, "web/src/ui/parts.tsx"), "\n");
+  try {
+    const whole = runWith(more, [["rust-tests.mjs", 0, { isWhole: true, files: {} }]], "--quick", "HEAD");
+    const planned = runWith(more, [], "--quick", "HEAD", "--plan", tell), plan = JSON.parse(readFileSync(tell, "utf8"));
+    assert.deepEqual([planned.status, planned.began.filter(Boolean)], [0, []], planned.said);
+    for (const one of plan.steps) one.seconds = one.kind === "rust" ? 1500 : one.name === "Browser: test:browser, the guards" ? 1000 : 0;
+    const parts = Object.values(partsOf(plan)).flat(), began = [];
+    assert.deepEqual(parts.filter(one => /rust|pages|host/.test(one)), ["rust:1/2", "rust:2/2", "host", "pages:1/2", "pages:2/2"]);
+    const told = parts.map((part) => {
+      const its = runWith(more, rust(Number(/:(\d)/.exec(part)?.[1] ?? 1)), "--quick", "HEAD", "--part", part, "--tell", tell);
+      assert.equal(its.status, 0, its.said);
+      assert.doesNotMatch(its.said, /NO TIME/);
+      began.push(...its.began);
+      return JSON.parse(readFileSync(tell, "utf8"));
+    });
+    assert.deepEqual(gaps({ plan, told, commit: head() }), []);
+    // What the whole one runs, but for what it needs to run in one piece.
+    const plain = lines => new Set(lines.filter(line => !line.startsWith("ended: ") && !/ test:browser| test:host|rust-tests\.mjs/.test(line)).map(line => line.replace(" --message-format=json-render-diagnostics", "").replace(/ \[jobs \w+\]/, "")));
+    assert.deepEqual([...plain(whole.began)].filter(line => !plain(began).has(line)), []);
+    assert.deepEqual([...plain(began)].filter(line => !plain(whole.began).has(line)), ["cargo build --locked -p orchard-host --bins --examples [built]"]);
+    assert(began.filter(line => /^\S*node .*rust-tests\.mjs/.test(line)).every(line => / --built \S+target\/check\/built\.json --part [12]\/2 --write /.test(line)));
+    const pages = told.filter(one => one.part.startsWith("pages")).map(one => one.steps.find(step => step.name === "Browser: test:browser, the guards").share);
+    assert.equal(pages[0].ran.length + pages[1].ran.length, pages[0].all.length);
+    assert.equal(new Set(pages.flatMap(one => one.ran)).size, pages[0].all.length);
+
+    // One that Playwright cannot list could lose tests without anybody seeing it.
+    const { lists: _, ...unlisted } = more;
+    assert.notEqual(runWith(unlisted, [], "--quick", "HEAD", "--part", "pages:1/2", "--tell", tell).status, 0);
+  } finally {
+    git("checkout", "--quiet", ".");
+    rmSync(tell, { force: true });
+  }
+});
+
+test("a part belongs to a quick check or to the Mac's part, and says what it ran", () => {
+  for (const args of [["--part", "small"], ["--quick", "HEAD", "--part", "small"], ["--quick", "HEAD", "--browser", "--part", "small"], ["--quick", "HEAD", "--browser", "--tell", "x"], ["--quick", "HEAD", "--browser", "--plan", "x", "--part", "small", "--tell", "y"]]) {
+    assert.equal(list("linux", ...args).status, 2, args.join(" "));
   }
 });

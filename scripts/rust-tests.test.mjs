@@ -21,6 +21,9 @@ const program = (path, text) => {
   chmodSync(path, 0o755);
 };
 
+/** The file of a program as rust-tests.mjs names it. */
+const source = name => relative(fileURLToPath(new URL("../", import.meta.url)), join(root, name + ".rs"));
+
 /** `tests` has a line of shell for each test. It ends with 0 if the test passes. */
 function run(programs, ...more) {
   const built = [{ executable: join(root, "orchard"), profile: { test: false } }];
@@ -107,7 +110,7 @@ test("only one test of the demo runs at a time, all of them run, and the others 
 });
 
 test("with an end what somebody named first comes first, what finds no time is named, and one that began runs each time", () => {
-  const source = name => relative(fileURLToPath(new URL("../", import.meta.url)), join(root, name + ".rs")), report = join(root, "report");
+  const report = join(root, "report");
   const programs = { one: { a: "true", b: "true" }, two: { long: "true", short: "true", other: "true" } }, last = join(root, ".cache/orchard/rust-tests.json");
   mkdirSync(join(root, ".cache/orchard"), { recursive: true });
   const until = (seconds, ...more) => {
@@ -148,7 +151,7 @@ test("only what is marked runs for a Mac, the others are counted, and a mark for
 
 test("only what somebody names runs, as often as they say, and a file says which failed", () => {
   const programs = { one: { "way::a": "true", "way::b": "false", other: "false" }, two: { fine: "true" }, three: { bad: "false" } };
-  const source = name => relative(fileURLToPath(new URL("../", import.meta.url)), join(root, name + ".rs")), report = join(root, "report");
+  const report = join(root, "report");
   const { status, said } = run(programs, "--only", `${source("one")} way::a`, "--only", source("two"), "--times", "3", "--write", report);
   assert.equal(status, 0, said);
   assert.match(said, /^test result: ok\. 6 passed; 0 failed/m);
@@ -205,4 +208,34 @@ test("the times of last time can be missing, empty or impossible to keep", () =>
 test("a program that another build replaces is waited for", () => {
   atMetadata = `mv "${root}/orchard" "${root}/away"; (sleep 0.3; mv "${root}/away" "${root}/orchard") > /dev/null 2>&1 &`;
   assert.equal(run({ one: { good: '[ -x "$ORCHARD_OWN_PROGRAMS/orchard" ]' } }).status, 0);
+});
+
+test("the shares of several computers have each test once, and say of all of them what there was", () => {
+  const programs = { one: { a: "true", b: "true", c: "true" }, two: { a: "true", d: "false" } }, report = join(root, "written.json");
+  const all = ["one a", "one b", "one c", "two a", "two d"].map(one => one.split(" ")).map(([name, test]) => `${source(name)} ${test}`), ran = [];
+  for (const at of [1, 2, 3]) {
+    const { status } = run(programs, "--part", `${at}/3`, "--write", report), { share } = JSON.parse(readFileSync(report, "utf8"));
+    assert.deepEqual([share.all, share.late, status], [all, [], share.ran.includes(all[4]) ? 1 : 0], "the same list in each, whatever its share is");
+    ran.push(...share.ran);
+  }
+  assert.deepEqual(ran.sort(), all);
+  // With more computers than tests one has nothing to do, and that is no failure.
+  const empty = run({ one: { a: "true" } }, "--part", "2/2", "--write", report);
+  assert.deepEqual([empty.status, JSON.parse(readFileSync(report, "utf8")).share], [0, { all: [all[0]], ran: [], late: [] }]);
+  assert.equal(run({ one: { a: "true" } }, "--part", "3/2").status, 1);
+  // One that found no time for its repeats is named and did not run.
+  run({ one: { a: "true" } }, "--only", source("one"), "--part", "1/1", "--until", "0", "--write", report);
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share, { all: [all[0]], ran: [], late: [all[0]] });
+});
+
+test("what another computer built runs here without Cargo", () => {
+  run({ one: { a: "true" } });
+  const built = readFileSync(join(root, "built"), "utf8").split("\n").map(line => JSON.parse(line)), file = join(root, "built.json");
+  writeFileSync(file, JSON.stringify({ rust: built }));
+  atMetadata = "exit 1;";
+  writeFileSync(join(root, "built"), "");
+  // Its programs lie in the folder of this test, and what it keeps between runs in this copy, where a build would keep it too.
+  const { status, said } = run({}, "--built", file, "--only", source("one"));
+  assert.equal(status, 0, said);
+  assert.match(said, /^test result: ok\. 1 passed/m);
 });

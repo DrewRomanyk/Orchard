@@ -1,0 +1,209 @@
+// Runs a check in several jobs on GitHub's own computers and joins what they say, for .github/workflows/github.yml:
+//
+//   node scripts/github/parts.mjs plan          says which parts this change needs
+//   node scripts/github/parts.mjs run <part>    runs one of them, such as rust:2/5
+//   node scripts/github/parts.mjs pack          puts what Cargo built into one file, for the parts that only run it
+//   node scripts/github/parts.mjs unpack
+//   node scripts/github/parts.mjs join          the result of all, written to the commit as the status `Linux` or `Mac`
+//
+// Only `join` may say that a check passed. It goes by the plan: a part that is missing, was cut or ran another commit is no
+// pass, and neither is a test that no part ran. docs/decisions/005-join.md says why.
+import { execFileSync, spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join as path } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
+import { outside } from "../lane.mjs";
+import { AREAS, guardsOfAreas } from "../strict.mjs";
+import { QUICK } from "../what-ran.mjs";
+import { choose, judge } from "./checks.mjs";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const MACS = "the Mac's part";
+/** Seconds of tests that one job takes, and how many jobs a kind may have, because all pull requests share 20 of them. */
+export const DIVIDED = { rust: { seconds: 1000, most: 6 }, pages: { seconds: 700, most: 3 }, host: { seconds: 600, most: 2 } };
+
+/** The parts that a plan of check.mjs needs, those behind the build by themselves. */
+export function partsOf({ steps }) {
+  const all = [...Map.groupBy(steps, one => one.kind)].flatMap(([kind, its]) => {
+    let { seconds, most } = DIVIDED[kind] ?? { seconds: Infinity, most: 1 };
+    // GitHub gives all of this account five Macs at once.
+    if (its.some(one => one.name === "Rust: the Mac's part")) most = 4;
+    const of = its.some(one => isDivided(one.name)) ? Math.min(most, Math.max(1, Math.ceil(its.reduce((sum, one) => sum + one.seconds, 0) / seconds))) : 1;
+    // The page alone is no reason for a build: whoever needs it builds it, see check.mjs.
+    if (kind === "build" && its.every(one => one.name === "Web: build the page")) return [];
+    return Array.from({ length: of }, (_, at) => ({ kind, at: at + 1, of }));
+  });
+  const names = some => some.map(sayPart);
+  return { build: names(all.filter(one => one.kind === "build")), behind: names(all.filter(one => ["rust", "host"].includes(one.kind))), alone: names(all.filter(one => !["build", "rust", "host"].includes(one.kind))) };
+}
+
+const unique = some => [...new Set(some)];
+const isSame = (one, other) => JSON.stringify(one) === JSON.stringify(other);
+
+/**
+ * What is wrong with the parts themselves, whatever their tests say. Each entry is one sentence. `told` is what each part
+ * put down, see `tell` in check.mjs.
+ */
+export function gaps({ plan, told, commit }) {
+  const wrong = [], { build, behind, alone } = partsOf(plan), wanted = [...build, ...behind, ...alone];
+  if (plan.commit !== commit) return [`the plan belongs to ${plan.commit?.slice(0, 7)}`];
+  for (const name of wanted) {
+    const its = told.filter(one => one.part === name);
+    if (its.length !== 1) wrong.push(`${name} ${its.length === 0 ? "is missing" : "came twice"}`);
+  }
+  for (const one of told) {
+    if (!wanted.includes(one.part)) wrong.push(`nobody asked for ${one.part}`);
+    if (one.commit !== commit) wrong.push(`${one.part} ran ${one.commit?.slice(0, 7)}`);
+    if (one.isStopped) wrong.push(`${one.part} was stopped`);
+    if (!isSame(one.everyStep, plan.steps.map(step => step.name))) wrong.push(`${one.part} chose other steps than the plan`);
+  }
+  if (wrong.length > 0) return wrong;
+  for (const { name } of plan.steps) {
+    const kind = kindOf(name), its = told.filter(({ part }) => readPart(part).kind === kind).filter(({ part }) => isDivided(name) || readPart(part).at === 1);
+    const ran = its.map(one => one.steps.find(step => step.name === name));
+    if (name === "Web: build the page" && its.length === 0) continue;
+    if (ran.length === 0 || ran.some(one => !one)) {
+      wrong.push(`no part ran "${name}"`);
+      continue;
+    }
+    // `none` is a share without a test, and only a repeat may find no time. Neither can have run something.
+    const isGood = ({ is, isRepeat, share }) => ["pass", "FAIL", "not run"].includes(is) || !share?.ran.length && (is === "none" ? share?.all.length > 0 : is === "no time" && isRepeat);
+    if (!ran.every(isGood)) wrong.push(`"${name}" has no result`);
+    // One that failed says so by itself, and can have ended before it named its tests.
+    if (!isDivided(name) || ran.some(one => ["FAIL", "not run"].includes(one.is))) continue;
+    const { all } = ran[0].share ?? {};
+    if (!all || !ran.every(one => isSame(one.share?.all, all))) {
+      wrong.push(`the parts of "${name}" do not agree on its tests`);
+      continue;
+    }
+    // Only a repeat may lack time, because the same test has run once before it.
+    const late = ran[0].isRepeat ? [...ran.flatMap(one => one.share.late ?? []), ...told.flatMap(one => one.late).filter(one => one.step === name).map(one => one.key)] : [];
+    const has = new Set([...ran.flatMap(one => one.share.ran), ...late]), without = unique(all).filter(one => !has.has(one));
+    if (without.length > 0) wrong.push(`no part ran ${without.length} of ${all.length} tests of "${name}", such as ${without[0]}`);
+  }
+  return wrong;
+}
+
+/**
+ * The areas whose guards did not all run, because a test in Rust found that this computer lacks what it needs. It passes then,
+ * and only its line "Not tried: " says so. The own computers try all of these. A line without a program, or with a
+ * crate, whose own tests stand in no table, counts for all.
+ */
+export function unsure(told) {
+  const lines = unique(told.flatMap(one => one.leftOut)).filter(one => /^Rust: .*Not tried: /.test(one));
+  const programs = lines.map(one => /^Rust: .*, (\S+) \S+\. Not tried: /.exec(one)?.[1]);
+  return AREAS.filter(area => programs.some(one => !one || /^orchard(_|$)/.test(one) || guardsOfAreas([area]).includes(one)));
+}
+
+/** One output in the words of check.mjs, which `judge` reads. A divided step stands in it once for each part. */
+export function joined({ plan, told, seconds, what }) {
+  const order = plan.steps.map(one => one.name);
+  const all = told.flatMap(({ part, steps }) => steps.map(one => ({ ...one, is: one.is ?? "not run", from: readPart(part) })))
+    .filter(one => !["none", "no time"].includes(one.is))
+    .sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name) || a.from.at - b.from.at)
+    .filter((one, at, all) => one.name !== "Web: build the page" || one.is !== "pass" || all.findIndex(other => other.name === one.name) === at)
+    .map(one => ({ ...one, name: one.from.of > 1 && isDivided(one.name) ? `${one.name}, ${one.from.at} of ${one.from.of}` : one.name, took: one.took ?? " ".repeat(8) }));
+  const missed = unique(told.flatMap(one => one.repeated.missed)), brought = unique(told.flatMap(one => one.repeated.all));
+  const without = unsure(told), guarded = unique(told.flatMap(one => one.guarded)).filter(one => !without.includes(one)), leftOut = unique(told.flatMap(one => one.leftOut));
+  return [
+    ...all.filter(one => one.is !== "not run").map(one => `\n== ${one.name}: ${one.command}\n${one.said}\n${one.is} ${one.took}  ${one.name}`),
+    `\nWhat ran: ${what}, ${seconds.toFixed(1)} s:`,
+    ...all.map(one => `${one.is.padEnd(7)} ${one.took}  ${one.name}`),
+    ...(brought.length > 0 ? [`\nRepeated: ${brought.length - missed.length} of ${brought.length} new and changed tests${missed.length > 0 ? `. Not repeated: ${missed.slice(0, 20).join(", ")}${missed.length > 20 ? ` and ${missed.length - 20} more` : ""}` : ""}`] : []),
+    ...(guarded.length > 0 ? [`\nAll that guards ${guarded.join(", ")} ran.`] : []),
+    ...(leftOut.length > 0 ? [`\nLeft out, so this is not the whole suite:\n${leftOut.map(one => `  ${one}`).join("\n")}`] : []),
+  ].join("\n") + "\n";
+}
+
+/** How the whole ended, as `judge` says it. A failure counts even if a part is missing, and a pass only if none is. */
+export function result({ plan, told, commit, seconds, what }) {
+  const wrong = gaps({ plan, told, commit });
+  const log = joined({ plan, told: told.filter(one => one.commit === commit), seconds, what });
+  const isRed = told.some(one => one.commit === commit && one.steps.some(step => step.is === "FAIL"));
+  if (wrong.length > 0 && !isRed) return { state: "error", title: `No result: ${wrong[0]}${wrong.length > 1 ? `, and ${wrong.length - 1} more` : ""}`, text: wrong.join("\n") };
+  const said = judge({ code: isRed ? 1 : 0, log, runs: what });
+  // `judge` adds how it stands with the Mac's part, which this is.
+  if (what === MACS) said.title = said.title.replace(/\. (Without the|The) Mac's part( matters here)?$/, "");
+  const asked = unique(told.flatMap(one => one.guarded)), missing = unsure(told).filter(one => asked.includes(one));
+  if (said.state === "success" && missing.length > 0) said.title += `. Not all that guards ${missing.join(", ")} can run here`;
+  return wrong.length > 0 ? { ...said, text: `Besides: ${wrong.join("; ")}\n\n${said.text}` } : said;
+}
+
+const { SHA: commit, RUNNER_TEMP: temporary = "", GITHUB_REPOSITORY: repository } = process.env;
+const TOLD = path(temporary, "told"), PLAN = path(TOLD, "plan.json"), PACKED = path(temporary, "built", "built.tar.zst"), BUILT = path(root, "target/check/built.json");
+const event = () => JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+/** What the workflow checks here: the Mac's part, or what checks.mjs chooses on the own computers too. */
+const chosen = () => process.env.ON === "mac" ? { runs: MACS, flags: ["--mac"] } : choose(event());
+// No test may have the job's token, nor words such as CI, which change what tools do.
+const env = { ...outside(process.env), ORCHARD_IN_LANE: "1", PLAYWRIGHT_BROWSERS_PATH: path(homedir(), process.platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright") };
+
+/** What a test says could look like an order to the runner. Until it hears this word, it takes none. */
+function quietly(what) {
+  const word = crypto.randomUUID();
+  console.log(`::stop-commands::${word}`);
+  return Promise.resolve(what()).finally(() => console.log(`\n::${word}::`));
+}
+const check = (...more) => quietly(() => new Promise((done, failed) => {
+  const child = spawn(process.execPath, ["scripts/check.mjs", ...chosen().flags, ...more], { cwd: root, env, stdio: "inherit" });
+  child.on("error", failed).on("close", code => done(code ?? 1));
+}));
+
+const put = (name, value) => {
+  console.log(`${name}: ${JSON.stringify(value)}`);
+  appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${JSON.stringify(value)}\n`);
+};
+async function plan() {
+  if (process.env.ON !== "mac" && !event().pull_request) return put("mac", true);
+  mkdirSync(TOLD, { recursive: true });
+  const code = await check("--plan", PLAN);
+  if (code !== 0) return process.exitCode = code;
+  const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now() };
+  writeFileSync(PLAN, JSON.stringify(said));
+  for (const [name, value] of Object.entries({ ...partsOf(said), mac: said.needsMac })) put(name, value);
+}
+
+async function run(part) {
+  mkdirSync(TOLD, { recursive: true });
+  process.exitCode = await check("--verbose", "--part", sayPart(readPart(part)), "--tell", path(TOLD, `${part.replaceAll(/\W/g, "-")}.json`));
+}
+
+function pack() {
+  mkdirSync(path(PACKED, ".."), { recursive: true });
+  const { files } = JSON.parse(readFileSync(BUILT, "utf8")), list = path(temporary, "files");
+  writeFileSync(list, [...files, "target/check/built.json", "web/dist"].join("\n"));
+  execFileSync("sh", ["-c", 'tar -c -T "$1" | zstd -T0 -3 -q -f -o "$2"', "sh", list, PACKED], { cwd: root, stdio: "inherit" });
+}
+
+function unpack() {
+  execFileSync("sh", ["-c", 'zstd -d -q -c "$1" | tar -x', "sh", PACKED], { cwd: root, stdio: "inherit" });
+  // The programs need the room, and check.mjs starts nothing below 10 GB.
+  rmSync(PACKED);
+  const { commit: its } = JSON.parse(readFileSync(BUILT, "utf8"));
+  if (its !== commit) throw new Error(`These programs were built from ${its}, and not from ${commit}.`);
+}
+
+const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}…`;
+async function join() {
+  const read = name => JSON.parse(readFileSync(path(TOLD, name), "utf8")), names = existsSync(TOLD) ? readdirSync(TOLD).filter(one => one.endsWith(".json") && one !== "plan.json") : [];
+  const its = existsSync(PLAN) ? read("plan.json") : undefined, { runs } = chosen();
+  const { state, title, text } = !its ? { state: "error", title: "No result: nobody planned this check", text: "" }
+    : result({ plan: its, told: names.map(read), commit, seconds: (Date.now() - its.began) / 1000, what: runs });
+  await quietly(() => console.log(cut(`${title}.\nCommit ${commit}.\n\n${text}`, 60_000)));
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `~~~~~~~~\n${cut(`${title}.\n\n${text}`, 30_000).replaceAll("~~~~~~~~", "~~~~~~~")}\n~~~~~~~~\n`);
+  if (state !== "success") process.exitCode = 1;
+  // GitHub gives a fork no right to write here, whatever its workflow asks for. So no green mark may stand there either.
+  if (event().pull_request && event().pull_request.head.repo?.full_name !== repository) {
+    console.log("This comes from a fork, so its result stands only here and nobody can merge by it. Who may write to this repository can push the branch here.");
+    return process.exitCode = 1;
+  }
+  execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", `context=${runs === QUICK ? "Linux" : "Mac"}`, "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`,
+    "-f", `target_url=${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`], { stdio: "inherit", timeout: 60_000 });
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join }[name];
+  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join");
+  await what(...more);
+}
