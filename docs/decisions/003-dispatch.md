@@ -41,7 +41,7 @@ A restart of a dead session counts as a new worker, because the first process mi
 
 ### A Lead may start workers
 
-**Accepted on 2026-12-22. Not built, see [issue 8](https://github.com/DrewRomanyk/Orchard/issues/8).** A Lead that the owner started may start any workers for its project, also Claude workers on a Claude subscription. A project or an initiative limits how many tasks run at once.
+**Accepted on 2026-12-22. Not built, see issue old-8.** A Lead that the owner started may start any workers for its project, also Claude workers on a Claude subscription. A project or an initiative limits how many tasks run at once.
 
 Anthropic says that `claude -p` and third-party apps [draw from the limits of the plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). No page says whether a Claude session may start others through a separate tool. The remaining risk is Drew's choice. A comment from somebody else and an automatic restart still never start work on a Claude subscription.
 
@@ -66,7 +66,7 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 
 ### What the owner approved beforehand
 
-**Accepted on 2026-12-23, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95), and made the usual way on 2026-12-25** ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). “Approve and start” accepts one revision and lets every phase of the task start by itself. “Start later” only accepts it. **Since 2026-12-26 the Lead's list of new tasks does the same with one tap,** for each design that the tap approves and also where the Lead suggested no start. “Accept, start later” starts nothing and pauses nothing. A design that is still a draft starts nothing, because approving it is a right of its own, and a list starts nothing without the owner's tap. This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work.
+**Accepted on 2026-12-23, see issue old-95, and made the usual way on 2026-12-25** (old-566). “Approve and start” accepts one revision and lets every phase of the task start by itself. “Start later” only accepts it. **Since 2026-12-26 the Lead's list of new tasks does the same with one tap,** for each design that the tap approves and also where the Lead suggested no start. “Accept, start later” starts nothing and pauses nothing. A design that is still a draft starts nothing, because approving it is a right of its own, and a list starts nothing without the owner's tap. This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work.
 
 - **It holds for** the phases, the account, the model and the effort that it names, once each, and for [the tries](#a-failed-check-goes-back) that stood beside it. It says which person is signed in, if the tool does. On a Claude subscription it needs that.
 - **It counts only for what was on screen:** the newest revision, the newest run of each phase, also a stopped one, the pause, the person and the branches that the project's work starts from. A page that could not read the project sends no such tap. The store compares all of it [at one place](../../crates/store/src/beforehand.rs), in the transaction of the tap. So a late tap from an old page brings nothing back.
@@ -156,9 +156,9 @@ Before, every run started fresh. The price of going on is that an agent keeps it
 
 That tap is an owner's request, so it may start the Lead on the account chosen for it, also on a Claude subscription. The tap carries that account. A new task is such a message too, and the Lead answers it with a list of new tasks.
 
-**Where the page says so, changed on 2026-12-25:** the account and who pays stand under "Details" at the prompt for a new task. In front of its button stands only what costs money for each use, what the owner has to read before a start, and what is in the way. Before, all of it stood there each time, and the owner found it in the way ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). If one of these facts changes meanwhile, the tap still sends nothing before the owner read it.
+**Where the page says so, changed on 2026-12-25:** the account and who pays stand under "Details" at the prompt for a new task. In front of its button stands only what costs money for each use, what the owner has to read before a start, and what is in the way. Before, all of it stood there each time, and the owner found it in the way (old-566). If one of these facts changes meanwhile, the tap still sends nothing before the owner read it.
 
-- **The same tap can make what is missing, decided on 2026-12-27** ([issue 723](https://github.com/DrewRomanyk/Orchard/issues/723)). A new task is a prompt and nothing else, so the form for writing one is gone. In a project without a Lead the owner chooses its account and model at the prompt, and in a new project also the name and the folder. All of that and the start happen together or not at all, and only the account on screen starts. The folder of a new project gets a fresh git repository beside the other projects, at the path that stood on screen. It never takes the place of anything, nothing is made on GitHub, and if the tap is refused the folder goes again. A worker's question does not start this Lead before the owner allows it in the settings.
+- **The same tap can make what is missing, decided on 2026-12-27** (old-723). A new task is a prompt and nothing else, so the form for writing one is gone. In a project without a Lead the owner chooses its account and model at the prompt, and in a new project also the name and the folder. All of that and the start happen together or not at all, and only the account on screen starts. The folder of a new project gets a fresh git repository beside the other projects, at the path that stood on screen. It never takes the place of anything, nothing is made on GitHub, and if the tap is refused the folder goes again. A worker's question does not start this Lead before the owner allows it in the settings.
 - **The right to start belongs to the tap, never to the message.** If the Lead is at work, the message waits. If that run fails, the message stays and starts nothing, whatever happens later, and the page says that it waits for a tap.
 - **The same holds for a thread and for a note to the worker of a task.** Another wording for a message that waits, or taking it back, starts nothing either and gives no right. [What the owner can choose there](017-threads.md#words-to-an-agent-at-work).
 - **The conversation belongs to the project** and outlives every run. The next Lead gets the last 20 messages and every one without an answer.
@@ -168,7 +168,7 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 
 ### An account that is paid by use
 
-**Asked for in [issue 22](https://github.com/DrewRomanyk/Orchard/issues/22).** [Pay by use](../pay-by-use.md) says how to add one. It belongs to Claude Code or Codex and has the address of a gateway or the maker's own, its models, headers that are no secret, and a command that prints a fresh token.
+**Asked for in issue old-22.** [Pay by use](../pay-by-use.md) says how to add one. It belongs to Claude Code or Codex and has the address of a gateway or the maker's own, its models, headers that are no secret, and a command that prints a fresh token.
 
 - **Orchard keeps the command, never a token.** The Host runs it and hands the answer to a small helper of the run that asked. Otherwise the command would stand in a file or an argument of each run. The token is written nowhere, also not in the text of an error.
 - **Only a terminal adds one,** with `orchard account add`. Orchard runs that command as the owner, so nobody who only has the page may bring one in.
@@ -177,7 +177,7 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 - **The owner confirms where the address is:** on the internet, in their own network or on this computer. A name can be made to lead elsewhere. Whoever moves with a laptop makes two accounts.
 - **On Linux the tool reaches only that address,** through the [way out of a closed room](008-runner-contract.md). If a computer cannot build this, nothing starts, and there is no switch. What stays open are other programs on this computer, such as Docker or systemd, and that the gateway gets whatever the tool can read.
 - **On a Mac a test shows it and nothing enforces it.** macOS refuses a sandbox inside another one, and Codex starts one for each command. If Orchard's took its place, commands would reach the gateway too, which is worse. [The test](../../journeys/paid-by-use.rs) runs each real tool where every other address is a trap.
-- **A company's proxy is confirmed itself, with its place** ([issue 328](https://github.com/DrewRomanyk/Orchard/issues/328)), on Linux only. Behind it only the proxy knows where the gateway is, so the account keeps no place for it, and Orchard never looks up that name. The owner reads what the proxy's operator could do.
+- **A company's proxy is confirmed itself, with its place** (old-328), on Linux only. Behind it only the proxy knows where the gateway is, so the account keeps no place for it, and Orchard never looks up that name. The owner reads what the proxy's operator could do.
 - **Settings that an organization manages win over the account.** If they lead elsewhere or bring a token of their own, nothing starts, because somebody else would pay.
 - **The token of a Claude plan is refused.** Orchard knows it by its beginning, `sk-ant-oat`, and so also refuses a [workload token](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation) of the Claude API. It cannot see a gateway that itself uses a plan.
 
@@ -185,7 +185,7 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 
 ### An archived project
 
-**Changed 2026-12-25, see [issue 421](https://github.com/DrewRomanyk/Orchard/issues/421).** Archiving hides a project and stops its work. It is a pause that the same tap begins, so what may start is still asked in one place, and it comes back paused.
+**Changed 2026-12-25, see issue old-421.** Archiving hides a project and stops its work. It is a pause that the same tap begins, so what may start is still asked in one place, and it comes back paused.
 
 - **Nothing in it changes until it is back,** also not by an old page: `Touches` in the store refuses each tap, and a journey lists the few that stay possible.
 - **Archiving asks only about what cannot be undone:** a worker that stops, or a task of another project that waits. Otherwise one tap does it, with "Undo".
@@ -199,7 +199,7 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 
 ### A paused project
 
-**See [issue 111](https://github.com/DrewRomanyk/Orchard/issues/111).** In a paused project only the owner's own taps start anything. Everything that starts by itself waits, also after a restart, and nobody asks a tool in the background.
+**See issue old-111.** In a paused project only the owner's own taps start anything. Everything that starts by itself waits, also after a restart, and nobody asks a tool in the background.
 
 - **One place decides:** `RoutePolicy::evaluate`, and nobody can ask it without saying how that stands with a pause.
 - **Workers that run finish, or stop with the same tap.** Every question that no Lead took goes to the owner.

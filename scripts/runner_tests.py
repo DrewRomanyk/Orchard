@@ -25,7 +25,7 @@ def side_by_side(suite, at_once):
         print(f"FAIL {test}\n{why}", file=sys.stderr)
     for test, why in skipped:
         print(f"skipped {test}: {why}")
-    # The words of unittest, because scripts/join.mjs counts them.
+    # The words of unittest, because scripts/what-ran.mjs counts them.
     print(f"Ran {len(tests)} tests in {time.monotonic() - began:.3f}s\n")
     numbers = {"failures": len(failures), "errors": len(errors), "skipped": len(skipped)}
     print("FAILED" if failures or errors else "OK", f"({', '.join(f'{name}={n}' for name, n in numbers.items())})")
