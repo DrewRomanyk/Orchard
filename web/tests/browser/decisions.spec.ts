@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, more, NOTHING_SENT, reads, sidebar, standing, startLater, tapRow, test, takes, rested, chosen, picker, beside } from "./orchard.ts";
+import { audit, beside, chosen, dock, doing, expect, more, NOTHING_SENT, picker, reads, rested, sidebar, standing, startLater, takes, tapRow, test } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -1145,7 +1145,7 @@ const LATER: Record<string, { at: string; ready: (page: Page) => Promise<void>; 
     at: "tasks/t-logs",
     ready: async (page) => {
       await more(page, "Let phases start by themselves…");
-      await takes(page.getByRole("dialog"), /Codex/);
+      await takes(doing(page), /Codex/);
     },
     button: "Let them start by themselves",
   },
@@ -1698,7 +1698,7 @@ for (const [where, id] of [["with the approval", "t-guide"], ["with a start", "t
     Object.assign(mock.world.accounts[1]!, { budget: "no_limit" });
     await orchard.open(`tasks/${id}`);
     if (where === "with what starts by itself") await more(page, "Let phases start by themselves…");
-    const part = where === "with the approval" ? page.getByRole("region", { name: /^Approve r/ }) : where === "with a start" ? page.getByRole("region", { name: "Start Build" }) : page.getByRole("dialog");
+    const part = where === "with the approval" ? page.getByRole("region", { name: /^Approve r/ }) : where === "with a start" ? page.getByRole("region", { name: "Start Build" }) : doing(page);
     await takes(part, /Claude Code/);
     const keep = part.getByRole("checkbox", { name: "Use for all new tasks in this project" });
     await expect(keep).not.toBeChecked();
@@ -1805,7 +1805,7 @@ test("what starts by itself says when, and with whom", async ({ page, orchard })
   const { mock } = orchard;
   const task = mock.task("t-logs");
   await orchard.open("tasks/t-logs");
-  const offer = page.getByRole("dialog");
+  const offer = doing(page);
   await more(page, "Let phases start by themselves…");
   await takes(offer, /Codex/);
   await audit(page);
@@ -1831,7 +1831,7 @@ test("what starts by itself can be taken back and given again, and asks for the 
   const task = mock.task("t-logs");
   task.startsItself = { number: 1, accountId: "acc-codex", phaseIds: ["t-logs-build", "t-logs-review"], by: "Drew", at: new Date().toISOString(), holds: true, tries: 0, triesUsed: 0, says: "" };
   await orchard.open("tasks/t-logs");
-  const offer = page.getByRole("dialog");
+  const offer = doing(page);
   const itself = page.getByRole("region", { name: "Starts by itself" });
   const start = page.getByRole("region", { name: "Start Build" });
   await expect(start.getByRole("region", { name: "Starts by itself" })).toBeVisible();
