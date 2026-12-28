@@ -111,9 +111,10 @@ impl Orchard {
         };
         let mut all = vec![];
         for start in &then.starts {
-            let when = match start.away {
-                true => " once it has its turn again",
-                false => "",
+            let when = match () {
+                () if start.away => " once it has its turn again",
+                () if start.paused => " once its project goes on",
+                () => "",
             };
             let says = format!(
                 "“{}” starts{when}, as you approved it.",
@@ -122,9 +123,11 @@ impl Orchard {
             all.push(one(&start.task, says));
         }
         for goes_on in &then.continues {
-            let after = match goes_on.limited {
-                true => " once the limit of its account ends",
-                false => "",
+            let after = match () {
+                () if goes_on.away => " once it has its turn again",
+                () if goes_on.paused => " once its project goes on",
+                () if goes_on.limited => " once the limit of its account ends",
+                () => "",
             };
             let says = format!(
                 "“{}” goes on{after}, because the news came that it waited for.",

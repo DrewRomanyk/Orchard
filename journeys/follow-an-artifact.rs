@@ -19,7 +19,8 @@ use orchard_core::{
 };
 use orchard_store::{
     About, Kept, LinkIds, Linked, NeedsAt, PauseShown, Progress, Reach::HostOnly, Refusal,
-    Replaced, Running, Saving, Seen, SendingState, Stood, Tapped, Waiting, WaitsFor, Worker,
+    Replaced, Running, Saving, Seen, SendingState, Stood, Tapped, ToContinue, Waiting, WaitsFor,
+    Worker,
 };
 use outside::{Letter, Remark, followed, letter, letters, link, see, tap, task_of};
 use sqlx::Result;
@@ -776,7 +777,14 @@ async fn nothing_goes_on_by_itself_that_the_owner_did_not_allow() -> Result<()> 
     let pause = desk.pause(tap("home"), &project, 0, Running::MayFinish);
     done(pause.await?);
     assert_eq!(desk.to_continue("home").await?, []);
-    assert_eq!(then().await?, ready, "the end of the pause lets it go on");
+    let paused = ready.iter().cloned();
+    let paused: Vec<_> = paused
+        .map(|one| ToContinue {
+            paused: true,
+            ..one
+        })
+        .collect();
+    assert_eq!(then().await?, paused, "the end of the pause lets it go on");
     for (may, was) in [(false, true), (true, false)] {
         let set = desk.set_balanced(tap("home"), &ready[0].account, may, was);
         done(set.await?);

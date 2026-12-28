@@ -145,6 +145,8 @@ pub struct ToStart {
     pub without: Option<String>,
     /// The owner keeps this start for a person, so it rests.
     pub needs: Option<NeedsPerson>,
+    /// Its project is paused too.
+    pub paused: bool,
     /// It rested, and since then its turn went away, such as when the phase before it was opened again.
     pub away: bool,
 }
@@ -550,6 +552,7 @@ pub(crate) async fn ready(
                 at: one.at,
                 signed_in: one.signed_in.clone(),
                 without: one.without.clone(),
+                paused: paused.is_some(),
                 away: false,
             });
         }
@@ -571,7 +574,7 @@ pub(crate) async fn note_rests(tx: &mut SqliteConnection, space: &str) -> Result
     if !any {
         return Ok(());
     }
-    let mut all = ready(tx, space, None).await?;
+    let mut all = ready_or_paused(tx, space).await?;
     all.retain(|one| one.needs.is_some() && !one.again);
     set_rested(tx, &all, true).await
 }
@@ -592,10 +595,27 @@ pub(crate) async fn set_rested(
     Ok(())
 }
 
-/// What is kept for a person now of all that may start: what is [`ready`], and what rested before its turn
+/// What has its turn, whether a pause is in its way too or not. An archived project is none of it. It is
+/// paused once it is back, and whoever ends that sees what starts.
+async fn ready_or_paused(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToStart>> {
+    let mut all = ready(tx, space, None).await?;
+    let paused: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT project FROM held_tasks WHERE space=?1
+        AND project NOT IN (SELECT project FROM archived_projects WHERE space=?1)",
+    )
+    .bind(space)
+    .fetch_all(&mut *tx)
+    .await?;
+    for project in &paused {
+        all.extend(ready(tx, space, Some(project)).await?);
+    }
+    Ok(all)
+}
+
+/// What is kept for a person now of all that may start: what has its turn, and what rested before its turn
 /// went away.
 pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToStart>> {
-    let mut all = ready(tx, space, None).await?;
+    let mut all = ready_or_paused(tx, space).await?;
     let rested: Vec<(i64, String)> = sqlx::query_as(
         "SELECT s.number, s.phase FROM beforehand_phases s JOIN beforehand b USING(number)
         WHERE b.space=? AND b.ended IS NULL AND s.rested=1",
@@ -627,6 +647,7 @@ pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Ve
                     at: one.at,
                     signed_in: one.signed_in.clone(),
                     without: one.without.clone(),
+                    paused: false,
                     away: true,
                 });
             }

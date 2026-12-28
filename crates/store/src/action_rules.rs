@@ -9,7 +9,7 @@ use orchard_core::{
         Values, Who,
     },
     effective::Again,
-    needs_person::{Does, strictest},
+    needs_person::{Action, Does, strictest},
     request::Unmet,
 };
 use serde::{Deserialize, Serialize};
@@ -1392,12 +1392,12 @@ impl From<NotNow> for Not {
     }
 }
 
-async fn needs(
-    tx: &mut SqliteConnection,
-    (space, artifact, action): (&str, &str, &str),
-    (task, says): (&str, &Values),
+/// All that this action of a kind counts as, see [`Does::all`].
+pub(crate) fn what_it_is(
     (name, kind): (&str, &OfKind),
-) -> Result<Option<NeedsPerson>> {
+    action: &str,
+    says: &Values,
+) -> Vec<Action> {
     let (act, none) = (kind.acts.get(action), Values::new());
     let does = Does {
         kind: name,
@@ -1407,9 +1407,18 @@ async fn needs(
         share: kind.share.as_ref(),
         said: [act.map_or(&none, |act| &act.fixed), says],
     };
+    does.all()
+}
+
+async fn needs(
+    tx: &mut SqliteConnection,
+    (space, artifact, action): (&str, &str, &str),
+    (task, says): (&str, &Values),
+    (name, kind): (&str, &OfKind),
+) -> Result<Option<NeedsPerson>> {
     let about = About::Artifact { artifact, task };
     let mut all = Vec::new();
-    for one in does.all() {
+    for one in what_it_is((name, kind), action, says) {
         all.extend(held(tx, space, one, about).await?);
     }
     Ok(strictest(all.into_iter().map(|one| (one.level, one))).map(|(_, one)| one))

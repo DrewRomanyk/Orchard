@@ -857,3 +857,42 @@ async fn a_start_whose_turn_never_came_is_as_before() -> Result<()> {
     assert_eq!(desk.free().await?, [task]);
     Ok(())
 }
+
+/// A pause is in its way too. The page says that, and not that its turn went away.
+#[tokio::test]
+async fn a_start_in_a_paused_project_is_named_with_the_pause() -> Result<()> {
+    for paused_first in [false, true] {
+        let desk = Desk::open().await?;
+        let task = desk.approved("Rests twice").await?;
+        let pauses = async || -> Result<()> {
+            let pause = desk
+                .store
+                .pause(tap(), &desk.project, 0, Running::MayFinish);
+            done(pause.await?);
+            Ok(())
+        };
+        if paused_first {
+            pauses().await?;
+        }
+        let number = desk.keeps(desk.here(), Action::Start).await?;
+        if !paused_first {
+            pauses().await?;
+        }
+        let then = desk.store.goes_on_then("home", number).await?.unwrap();
+        let [one] = &then.starts[..] else {
+            panic!("{then:?}")
+        };
+        assert!(one.paused && !one.away, "paused first: {paused_first}");
+        // Not chosen, so the end of the pause starts nothing either.
+        desk.ends(desk.here(), number, &[]).await?;
+        assert_eq!(
+            desk.store
+                .starts_when_it_goes_on("home", &desk.project)
+                .await?,
+            []
+        );
+        let ask = Some(Refusal::Handoff(Blocked::AskOwner));
+        assert_eq!(desk.starts(&task, 0).await?, ask);
+    }
+    Ok(())
+}

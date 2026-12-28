@@ -20,8 +20,8 @@ use orchard_core::{
 use orchard_store::{
     About, ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, ChosenOver, ComesLater,
     Completing, Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NeedsAt, NewAction, NewRule,
-    NotNow, OfKind, Refusal, RulePlace, Running, Seen, Tapped, ToActFor, Wanted, WantedAction,
-    Worker,
+    NotNow, OfKind, Refusal, RulePlace, Running, Saving, Seen, Tapped, ToActFor, Undoes, Waiting,
+    WaitsFor, Wanted, WantedAction, Worker,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -171,6 +171,7 @@ impl Post {
             artifact: &self.ids.artifact,
             action: SEND,
             input: &pages(1),
+            kind: &self.kind,
             reading: self.reading().await?,
             digest: &self.kind.digest,
             words: &words(),
@@ -1605,7 +1606,7 @@ async fn a_draft_that_waits_for_the_owner_stays_with_them() -> Result<()> {
 /// there too once they end the setting.
 #[tokio::test]
 async fn a_draft_that_nobody_could_look_for_stays_with_the_owner() -> Result<()> {
-    for held in [false, true] {
+    for (held, merge_too) in [(false, false), (false, true), (true, false)] {
         let post = Post::open().await?;
         let store = &post.desk.store;
         post.let_act(Who::Worker).await?;
@@ -1614,6 +1615,10 @@ async fn a_draft_that_nobody_could_look_for_stays_with_the_owner() -> Result<()>
         let action = if held { Action::Outside } else { Action::Start };
         let kept = store.always_needs_person(tap(), NeedsAt::Space, action);
         let number = done(kept.await?);
+        if merge_too {
+            let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Merge);
+            done(kept.await?);
+        }
         let draft = post.wants(&worker).await?;
         let ended = store.needs_no_person(tap(), NeedsAt::Space, number, (&[], &[]));
         done(ended.await?);
@@ -1625,6 +1630,74 @@ async fn a_draft_that_nobody_could_look_for_stays_with_the_owner() -> Result<()>
         } else {
             assert!(matches!(now, Allowed::Now { .. }), "{now:?}");
         }
+    }
+    Ok(())
+}
+
+/// The news came and its phase rested. Then its turn went away, and comes again after the owner ended the
+/// setting. The page named it, and it goes on only if they chose it.
+#[tokio::test]
+async fn news_that_rested_is_named_also_if_the_turn_went_away() -> Result<()> {
+    for (away, chosen) in [(false, false), (true, false), (true, true)] {
+        let post = Post::open().await?;
+        let (desk, store) = (&post.desk, &post.desk.store);
+        done(store.set_balanced(tap(), "codex", true, false).await?);
+        let task = desk.ready("Answer the baker").await?;
+        desk.accept(&task, 0).await?;
+        let phase = desk.phases(&task).await?[1].0.clone();
+        let mut new = outside::letter("two", &task);
+        new.about.phase = Some(&phase);
+        let ids = link(store, "home", new).await?;
+        let first = Letter {
+            draft: 1,
+            ..Letter::default()
+        };
+        see(store, "home", &ids.artifact, 1, &first).await?;
+        let worker = done(desk.start(&task, 1).await?).worker;
+        let on = [WaitsFor {
+            artifact: ids.artifact.clone(),
+            reading: 1,
+            events: vec!["signed".into()],
+        }];
+        let saving = Saving {
+            after: 0,
+            files: "waits",
+            note: "",
+            handled: &[],
+        };
+        let waits = store.wait_for(&worker, saving, &on, 7, 0).await?;
+        assert_eq!(waits, Waiting::Began);
+        store.confirm_stopped(&worker).await?;
+        let at = NeedsAt::Project(&desk.project);
+        let kept = store.always_needs_person(tap(), at, Action::Start);
+        let number = done(kept.await?);
+        see(store, "home", &ids.artifact, 1, &signed(1)).await?;
+        let usable = BTreeSet::from(["letter".into()]);
+        let ended = store.end_waits("home", &usable, 60_000).await?;
+        assert_eq!(ended, [&*phase]);
+        assert!(store.to_continue("home").await?[0].needs.is_some());
+        if away {
+            let result = desk.phases(&task).await?[0].3.clone().unwrap();
+            let undoes = Undoes {
+                publication: 1,
+                saves: &[(phase.clone(), 1)],
+                ..Undoes::default()
+            };
+            done(store.reopen(tap(), &result, undoes, "Again").await?);
+            assert_eq!(store.to_continue("home").await?, []);
+        }
+        let then = store.goes_on_then("home", number).await?.unwrap();
+        assert_eq!(then.continues.len(), 1, "away: {away}");
+        assert_eq!(then.continues[0].away, away);
+        let shown = then.shown();
+        let lets = if chosen { &shown[..] } else { &[] };
+        let ended = store.needs_no_person(tap(), at, number, (&shown, lets));
+        done(ended.await?);
+        if away {
+            desk.accept(&task, 0).await?;
+        }
+        let goes = store.to_continue("home").await?.len();
+        assert_eq!(goes, usize::from(chosen), "away: {away}");
     }
     Ok(())
 }

@@ -1509,6 +1509,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         artifact: &letter.artifact,
         action: "send",
         input: &input,
+        kind: &outside::letters("files"),
         reading: 1,
         digest: "",
         words: &words,

@@ -210,6 +210,10 @@ pub struct ToContinue {
     pub limited: bool,
     /// See [`crate::ToStart::needs`].
     pub needs: Option<NeedsPerson>,
+    /// Its project is paused too.
+    pub paused: bool,
+    /// Its turn went away since, such as when the phase before it was opened again.
+    pub away: bool,
 }
 
 impl Store {
@@ -689,31 +693,54 @@ impl Store {
     }
 }
 
-/// The phases whose news came and that nothing else holds back but a limit, which ends by itself. With `paused` those of this project
-/// that its pause holds, else those that no pause does.
-pub(crate) async fn awaited(
+/// The phases whose news came and that nothing else holds back but a limit, which ends by itself. With
+/// `paused` those of this project that its pause holds, else those that no pause does.
+async fn awaited(
     tx: &mut SqliteConnection,
     space: &str,
     paused: Option<&str>,
 ) -> Result<Vec<ToContinue>> {
+    let mut all = news_came(tx, space).await?;
+    all.retain(|(project, one)| project.as_deref() == paused && !one.away);
+    Ok(all.into_iter().map(|(_, one)| one).collect())
+}
+
+/// What is kept for a person now of all whose news came, also if a pause is in its way or its turn went away.
+pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToContinue>> {
+    let all = news_came(tx, space).await?.into_iter();
+    Ok(all
+        .map(|(_, one)| one)
+        .filter(|one| one.needs.is_some())
+        .collect())
+}
+
+/// Each with the project whose pause holds it.
+async fn news_came(
+    tx: &mut SqliteConnection,
+    space: &str,
+) -> Result<Vec<(Option<String>, ToContinue)>> {
     let rows = sqlx::query(
-        "SELECT p.task, w.phase, w.generation, r.account, r.asked_model, r.asked_effort
+        "SELECT p.task, w.phase, w.generation, r.account, r.asked_model, r.asked_effort,
+            (SELECT h.project FROM held_tasks h WHERE h.space=w.space AND h.task=p.task) AS paused
         FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
         JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
         WHERE w.space=? AND w.by_news=1 AND NOT EXISTS (SELECT 1 FROM workers n
             WHERE n.space=w.space AND n.phase=w.phase AND n.generation>w.generation)
-        AND (SELECT h.project FROM held_tasks h WHERE h.space=w.space AND h.task=p.task) IS ?
         ORDER BY w.ended",
     )
     .bind(space)
-    .bind(paused)
     .fetch_all(&mut *tx)
     .await?;
     let mut all = Vec::new();
     let limited = limits(&mut *tx, space).await?;
     for row in &rows {
         let (phase, account): (String, String) = (row.try_get("phase")?, row.try_get("account")?);
+        let paused: Option<String> = row.try_get("paused")?;
+        let status = PhaseFacts::read(tx, space, &phase).await?;
+        let status = status.map(|facts| facts.status);
         let one = ToContinue {
+            paused: paused.is_some(),
+            away: status != Some(Status::Continue),
             needs: held(tx, space, Action::Start, kept::About::Phase(&phase)).await?,
             task: row.try_get("task")?,
             phase,
@@ -722,14 +749,10 @@ pub(crate) async fn awaited(
             account,
             asks: Asks::from(row)?,
         };
-        let facts = PhaseFacts::read(tx, space, &one.phase).await?;
-        let goes_on = facts.is_some_and(|facts| facts.status == Status::Continue)
-            && Touches::Phase(&one.phase)
-                .refused(tx, space)
-                .await?
-                .is_none();
-        if goes_on && has_news(tx, space, &one.phase).await? {
-            all.push(one);
+        let open = Touches::Phase(&one.phase).refused(tx, space).await?;
+        // While its turn is away, the news can stand at the phase that has it.
+        if open.is_none() && (one.away || has_news(tx, space, &one.phase).await?) {
+            all.push((paused, one));
         }
     }
     Ok(all)

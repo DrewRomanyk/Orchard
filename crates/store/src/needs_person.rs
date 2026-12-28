@@ -13,13 +13,13 @@ use sqlx::{Error, Result, SqliteConnection};
 
 use crate::{
     Store, ToContinue, ToStart,
-    artifact_links::{awaited, stays_with_owner},
+    artifact_links::{self, stays_with_owner},
     beforehand::{self, note_rests, set_rested, take_back},
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     projects::stored_policy,
     rollouts::{WaitingFlag, pause_these, waiting},
-    values::json,
+    values::{from_json, json},
 };
 
 /// Where the owner says it.
@@ -406,11 +406,11 @@ async fn keep(
 pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Resting> {
     let mut all = GoesOnThen {
         starts: beforehand::resting(tx, space).await?,
-        continues: awaited(tx, space, None).await?,
+        continues: artifact_links::resting(tx, space).await?,
         flags: vec![],
     };
     (all.starts).retain(|one| one.task == task);
-    (all.continues).retain(|one| one.task == task && one.needs.is_some());
+    (all.continues).retain(|one| one.task == task);
     let shared = resting_outside(tx, space).await?;
     all.flags = shared.all.flags;
     let mut opens = Vec::new();
@@ -454,17 +454,23 @@ pub(crate) async fn resting_outside(tx: &mut SqliteConnection, space: &str) -> R
 /// What agents proposed and the owner has not answered, if a person has to do any of that. It can be with
 /// the owner for another reason, such as when nobody could look, and the agent may ask again.
 async fn held_drafts(tx: &mut SqliteConnection, space: &str) -> Result<Vec<String>> {
-    let all: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT id, artifact, task FROM artifact_actions WHERE space=? AND state='asks' AND kept=0
-        AND by IN ('agent','lead')",
+    let all: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id, artifact, task, does FROM artifact_actions WHERE space=? AND state='asks'
+        AND kept=0 AND by IN ('agent','lead')",
     )
     .bind(space)
     .fetch_all(&mut *tx)
     .await?;
     let mut found = Vec::new();
-    for (id, artifact, task) in all {
+    for (id, artifact, task, does) in all {
         let (artifact, task) = (&*artifact, task.as_deref().unwrap_or_default());
-        for action in [Action::Answer, Action::Merge, Action::Flag, Action::Outside] {
+        let does: Option<Vec<String>> = does.as_deref().map(from_json).transpose()?;
+        let is = |one: &Action| (does.iter().flatten()).any(|name| name == one.name());
+        // An older one does not say what it is.
+        let its = Action::ALL
+            .into_iter()
+            .filter(|one| does.is_none() || is(one));
+        for action in its {
             let about = About::Artifact { artifact, task };
             if held(tx, space, action, about).await?.is_some() {
                 found.push(id);
@@ -587,7 +593,7 @@ async fn goes_on_then(
                     then.starts.push(one);
                 }
             }
-            for one in awaited(tx, space, None).await? {
+            for one in artifact_links::resting(tx, space).await? {
                 // On an account that asks first it is the owner's turn anyway.
                 let policy = stored_policy(tx, space, &one.account).await?;
                 let may = policy.map(|policy| policy.evaluate(Trigger::Awaited, Pace::Runs));

@@ -191,11 +191,18 @@ fn tells_a_bot_to_merge(text: &str) -> bool {
         "submit",
     ];
     let text = text.to_lowercase();
-    let words = || text.split_whitespace();
-    let to_a_bot = words().any(|word| word.starts_with(['/', '@', '+']) || word == "bors");
-    let mut said = text.split(|c: char| !c.is_alphanumeric());
-    words().any(|word| word == "r+" || word.starts_with("r="))
-        || to_a_bot && (merge(&text) || said.any(|word| LANDS.contains(&word)))
+    let words = || text.split(|c: char| !c.is_alphanumeric());
+    // What stands around it does not matter, such as a bracket, but the way in a link is no command.
+    let mut before = ' ';
+    let to_a_bot = text.char_indices().any(|(at, c)| {
+        let begins = !before.is_alphanumeric() && before != '/';
+        before = c;
+        begins && ['/', '@', '+'].contains(&c) && text[at + 1..].starts_with(char::is_alphanumeric)
+    });
+    let mut short = text.split(|c: char| !c.is_alphanumeric() && !['+', '='].contains(&c));
+    short.any(|word| word.starts_with("r+") || word.starts_with("r="))
+        || (to_a_bot || words().any(|word| word == "bors"))
+            && (merge(&text) || words().any(|word| LANDS.contains(&word)))
 }
 
 /// Where the owner can say it. The widest comes first.
@@ -354,6 +361,11 @@ mod tests {
             "@bors r=kim",
             "+shipit",
             "r+",
+            "bors r+, thanks",
+            "@bors (r+).",
+            "Please (@acme-bot, ship it)",
+            "`/merge`",
+            "bors: merge",
         ] {
             for all in [is(told, ""), is("", told)] {
                 assert_eq!(all, [Action::Merge, Action::Answer]);
@@ -369,6 +381,7 @@ mod tests {
             "I would merge this once the tests pass.",
             "@kim Can you look at the queues again?",
             "Done.\nThe relationship is in https://acme.example/docs.",
+            "I will land this later, see https://acme.example/docs.",
         ] {
             assert_eq!(is("", talk), [Action::Answer]);
         }

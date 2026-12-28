@@ -1,13 +1,13 @@
 //! What Orchard does to things outside. Each action is saved as running before the program of its kind
 //! starts, so after a crash everybody knows that it may have happened.
 
-use orchard_core::{RunFor, artifact::Values};
+use orchard_core::{RunFor, artifact::Values, needs_person::Action};
 use serde::{Deserialize, Serialize};
 use sqlx::{Executor, Result, Row, Sqlite, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
-    action_rules::{rest_on, rule_by_itself},
+    action_rules::{rest_on, rule_by_itself, what_it_is},
     artifact_links::{About, LinkedBy, NewLink, link},
     artifacts::{OfKind, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
@@ -187,6 +187,7 @@ pub struct WantedAction<'a> {
     pub artifact: &'a str,
     pub action: &'a str,
     pub input: &'a Values,
+    pub kind: &'a OfKind,
     /// The reading that the agent decided on.
     pub reading: i64,
     pub digest: &'a str,
@@ -491,12 +492,13 @@ impl Store {
         if let Some(why) = Touches::Task(&task).refused(&mut tx, space).await? {
             return Ok(Wanted::Refused(why));
         }
-        let (version, reading, gone): (String, i64, bool) =
-            sqlx::query_as("SELECT version, reading, gone FROM artifacts WHERE space=? AND id=?")
-                .bind(space)
-                .bind(new.artifact)
-                .fetch_one(&mut *tx)
-                .await?;
+        let (kind, version, reading, gone): (String, String, i64, bool) = sqlx::query_as(
+            "SELECT kind, version, reading, gone FROM artifacts WHERE space=? AND id=?",
+        )
+        .bind(space)
+        .bind(new.artifact)
+        .fetch_one(&mut *tx)
+        .await?;
         if reading != new.reading || gone {
             return Ok(Wanted::Newer(reading));
         }
@@ -520,11 +522,13 @@ impl Store {
         if open.len() >= MOST_WANTED {
             return Ok(Wanted::TooMany);
         }
+        let does = what_it_is((&kind, new.kind), new.action, new.input).into_iter();
+        let does: Vec<_> = does.map(Action::name).collect();
         let id = new_id(&mut tx, "x").await?;
         sqlx::query(
             "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,
-                state,by,proposed_by,task,why,at,reading)
-            VALUES (?,?,?,?,?,?,?,?,'asks',?,?,?,?,?,?)",
+                state,by,proposed_by,task,why,at,reading,does)
+            VALUES (?,?,?,?,?,?,?,?,'asks',?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&id)
@@ -540,6 +544,7 @@ impl Store {
         .bind(new.why)
         .bind(now)
         .bind(reading)
+        .bind(json(&does))
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
