@@ -649,7 +649,8 @@ pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Re
             WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner')
             OR EXISTS (SELECT 1 FROM thread_messages
             WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner')
-            OR EXISTS (SELECT 1 FROM interrupts WHERE space=?2 AND phase=?3 AND started=?4))
+            OR EXISTS (SELECT 1 FROM interrupts i JOIN phases p ON p.space=i.space AND p.id=i.phase
+            WHERE i.space=?2 AND i.phase=?3 AND i.started=?4 AND p.task IS NULL))
         ON CONFLICT DO UPDATE SET at=max(at,excluded.at)",
     )
     .bind(RUN_MINUTES)

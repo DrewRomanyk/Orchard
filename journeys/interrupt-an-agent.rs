@@ -335,6 +335,12 @@ async fn one_tap_lets_the_same_agent_go_on_once_with_the_words() -> Result<()> {
         let gets = scene.gets(&handed.worker).await?;
         assert_eq!(gets.last().unwrap(), WORDS, "{kind:?}");
         assert_eq!(scene.fate().await?, FateState::Got);
+        let limited: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM run_deadlines WHERE phase=? AND generation=2")
+                .bind(&handed.worker.phase)
+                .fetch_one(&scene.desk.raw)
+                .await?;
+        assert_eq!(limited == 0, kind == Kind::Task, "{kind:?}: its time");
     }
     Ok(())
 }
