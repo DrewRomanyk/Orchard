@@ -439,7 +439,7 @@ test("a start notices that the owner took a risk back", async ({ page, orchard }
 
 test("a Lead through a plugin says what it can reach, where it is chosen and where it is asked", async ({ page, orchard }) => {
   confirmed(orchard);
-  await orchard.open("projects/prj-pack/settings");
+  await orchard.open("projects/prj-pack/settings/lead");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await takes(page, /Codex through t3-code/);
   await expect(page.getByRole("main")).toContainText(FULL);

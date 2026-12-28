@@ -568,7 +568,9 @@ impl Store {
     }
 
     /// Where the owner has something to look at: words of others that nobody sent, and all news of a
-    /// task that is dropped or has no phase left to get it.
+    /// task that is dropped or has no phase left to get it. What a flag rests on while Orchard moves it
+    /// changes for days, such as with each deployment. Orchard looks at that itself, so only what ends a
+    /// wait asks for the owner, also once the flag is through.
     pub async fn news_for_owner(&self, space: &str) -> Result<Vec<ForOwner>> {
         let rows = sqlx::query(
             "SELECT p.task, p.artifact, a.title, count(*) AS many, min(s.at) AS since,
@@ -583,6 +585,11 @@ impl Store {
             AND (n.state='held' OR n.state='waiting' AND (p.phase IS NULL
                 OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space AND d.task=p.task
                     AND d.taken_up IS NULL)))
+            AND (n.wakes=1 OR s.event=?2 OR NOT EXISTS (SELECT 1 FROM rollouts r
+                WHERE r.space=p.space AND r.task=p.task
+                AND (r.ended_at IS NULL OR s.at<=r.ended_at)
+                AND (r.artifact=p.artifact OR r.place=p.artifact
+                    OR p.artifact IN (SELECT value FROM json_each(r.numbers)))))
             GROUP BY p.link ORDER BY since DESC",
         )
         .bind(space)

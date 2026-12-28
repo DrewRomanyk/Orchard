@@ -348,6 +348,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         outdates: &[],
         left_out: None,
         starts: None,
+        rollouts: &[],
     };
     let approved = desk.store.approve(tap(), &task, approve).await?;
     assert_eq!(approved, Tapped::Refused(dropped()));
@@ -1217,6 +1218,9 @@ const STILL: &[(&str, &str)] = &[
     ("forget_reads", "about the Host"),
     ("end_first_look", "about the Host"),
     ("hand_up_overdue", "leaves out dropped tasks, see below"),
+    ("move_on", "the drop ended what it would move"),
+    ("may_still_move", "the drop ended what it would move"),
+    ("tap_rollout", "the drop ended what it is about"),
 ];
 
 /// The names of the methods that write, read from the store itself.
@@ -1410,9 +1414,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         outdates: std::slice::from_ref(&result),
         left_out: None,
         starts: None,
+        rollouts: &[],
     };
     let said = store.approve(tap(), &undecided, approve).await?;
     check("approve", said == Tapped::Refused(NO)).await?;
+    let said = store.let_move(tap(), &undecided, (1, 1), &[]).await?;
+    check("let_move", said == Tapped::Refused(NO)).await?;
     let undoes = Undoes {
         publication: 1,
         ..Undoes::default()
@@ -1619,6 +1626,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     .await?;
     let said = store.start_lead("home", &desk.project, "base", order.policy, order.reach);
     check("start_lead", said.await? == LeadStarted::NothingWaits).await?;
+    let said = store.start_no_lead("home", &desk.project).await?;
+    check("start_no_lead", said == LeadStarted::NothingWaits).await?;
     check(
         "next_check",
         store.next_check("home", &desk.project).await?.is_none(),

@@ -48,6 +48,9 @@
   --color-chart-2: light-dark(#7a55c7, #9887ef);
   --color-chart-3: light-dark(#e0669f, #e24d8b);
 
+  /* How full something is. It is a gray, because the owner wants no bar that seems to say good or bad. */
+  --color-level: light-dark(#74777b, #85888d);
+
   --font-sans: "Avenir Next", Seravek, "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   --font-serif: initial;

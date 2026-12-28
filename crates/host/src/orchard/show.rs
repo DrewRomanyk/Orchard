@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) use orchard_core::moment::moment;
 use orchard_core::{
     AccountKind as Plan, Budget as Spending,
     accept::Need,
@@ -29,7 +30,7 @@ use orchard_store::{self as store, NextAfterLimit};
 
 use super::{
     Reply, asks, attached::quoted, brief, checks::Now, limits, merges::StartsWithout, newer,
-    runs::OutOfSight, upstream::Asked,
+    rollouts, runs::OutOfSight, upstream::Asked,
 };
 use crate::{
     desk::{HandedThread, TalkLine},
@@ -76,6 +77,10 @@ pub struct Around {
     pub news: Vec<store::ForOwner>,
     /// Actions on artifacts that wait for the owner.
     pub actions: Vec<store::ActionView>,
+    /// The flags that Orchard moves.
+    pub rollouts: Vec<store::RolloutView>,
+    /// The title of each artifact, by ID.
+    pub outside: BTreeMap<String, String>,
     /// What a phase would start without, by phase.
     pub without: BTreeMap<String, StartsWithout>,
     /// Why nobody knows how a pull request stands now, by the ID of the record.
@@ -375,24 +380,6 @@ pub fn point(point: Reached) -> Point {
     }
 }
 
-/// Unix milliseconds as the contract writes a time.
-pub(super) fn moment(at: i64) -> String {
-    const DAY: i64 = 24 * 60 * 60 * 1000;
-    let (days, rest) = (at.div_euclid(DAY), at.rem_euclid(DAY));
-    // Counted from a March 1, so the leap day is the last one of its year.
-    let days = days + 719_468;
-    let (era, day) = (days.div_euclid(146_097), days.rem_euclid(146_097));
-    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let day = day - (153 * month + 2) / 5 + 1;
-    let month = if month < 10 { month + 3 } else { month - 9 };
-    let year = year + era * 400 + i64::from(month <= 2);
-    let (seconds, thousandths) = (rest / 1000, rest % 1000);
-    let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{thousandths:03}Z")
-}
-
 pub fn initiative_line(view: &store::InitiativeView) -> InitiativeSummary {
     let running = view.running.iter().map(|worker| RunningWorker {
         phase_id: worker.phase.clone(),
@@ -652,6 +639,8 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 .and_then(|snapshot| untouched(&snapshot.workflow, &view.text)),
         },
         artifacts: vec![],
+        rollouts: vec![],
+        rollout_plans: None,
         phase_details: (0..view.phases.len())
             .map(|position| phase(view, position, snapshot.as_ref().ok(), around))
             .collect(),
@@ -2292,8 +2281,8 @@ enum Asks<'a> {
 /// and the mark beside the project all show what is left after this, so they count alike.
 fn may_ask(what: Asks, paused: &[String]) -> bool {
     match what {
-        // Half of it is outside of this computer already.
-        Asks::Task(_, InboxKind::PullRequest) => true,
+        // Half of it is outside of this computer already, or people have it.
+        Asks::Task(_, InboxKind::PullRequest | InboxKind::Rollout) => true,
         Asks::Task(task, _) => !task.plan.held,
         Asks::Project(project) => !paused.iter().any(|id| id == project),
     }
@@ -2558,7 +2547,10 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
     for position in 0..task.phases.len() {
         items.extend(phase_item(task, position, all, around));
     }
-    let mine = |one: &&store::ActionView| one.for_task.as_ref() == Some(&task.id);
+    let moves = rollouts::own_actions(&around.rollouts);
+    let mine = |one: &&store::ActionView| {
+        one.for_task.as_ref() == Some(&task.id) && !moves.contains(&*one.id)
+    };
     for one in around.actions.iter().filter(mine) {
         // The row names the task too, and often both are called the same.
         let same = one.of == task.title;
@@ -2603,6 +2595,23 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
             artifact_id: Some(one.artifact.clone()),
             action_id: Some(one.id.clone()),
             at: moment(one.ended_at.unwrap_or(one.at)),
+            ..item(task)
+        });
+    }
+    for one in around.rollouts.iter().filter(|one| one.task == task.id) {
+        let Some(detail) = rollouts::asks_owner(one, &around.outside) else {
+            continue;
+        };
+        items.push(InboxItem {
+            id: format!("{}:rollout:{}", task.id, one.id),
+            section: Section::NeedsYou,
+            kind: InboxKind::Rollout,
+            title: match one.flag_title == task.title {
+                true => "Its flag stands still".into(),
+                false => format!("The flag {} stands still", one.flag_title),
+            },
+            detail,
+            at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
             ..item(task)
         });
     }

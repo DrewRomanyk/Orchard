@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "name": "orchard/number-file",
+  "version": "1.0.0",
+  "title": "Number in a file",
+  "icon": "chart",
+  "description": "One number that another program measures and writes into a file on this computer, such as the share of requests that failed.",
+  "command": ["node", "./main.mjs"],
+  "every": 60,
+  "finds": [
+    { "says": "The full path of a file that ends with .jsonl, one line for each measurement", "example": "/home/kim/shop/errors.jsonl", "starts": ["/", "~/"] }
+  ],
+  "place": { "title": "File", "example": "/home/kim/shop/errors.jsonl" },
+  "settings": [
+    { "name": "seconds_apart", "title": "Seconds between two lines at most", "type": "number", "value": 300, "atLeast": 1, "atMost": 86400 }
+  ],
+  "fields": [
+    { "name": "value", "title": "Last value", "type": "number" },
+    { "name": "count", "title": "Measured for it", "type": "number" },
+    { "name": "at", "title": "Measured at", "type": "time" }
+  ],
+  "measures": true,
+  "reaches": ["Reads the file that you name, following links when you add it. It writes nothing, and nothing leaves this computer."]
+}

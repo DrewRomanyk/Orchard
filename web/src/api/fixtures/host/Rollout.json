@@ -1,0 +1,524 @@
+[
+  {
+    "artifactId": "a-2",
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "can": [
+      "pause",
+      "go_on",
+      "yes",
+      "off",
+      "leave"
+    ],
+    "cleanUp": "14 days after everyone has it",
+    "flag": "menu",
+    "id": "o-1",
+    "moves": [
+      {
+        "actionId": "x-1",
+        "at": "2026-12-21T22:20:00Z",
+        "says": "10% → off",
+        "seen": true,
+        "why": "errors.jsonl was 0.4"
+      }
+    ],
+    "now": "It is off for everyone. Shall it begin again with 10%?",
+    "numbers": [
+      {
+        "artifactId": "a-3",
+        "is": "crossed",
+        "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+        "title": "errors.jsonl",
+        "value": "0.4 at worst, 900 measured"
+      }
+    ],
+    "paused": false,
+    "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "shown": "[4,2,0.0,true]",
+    "state": "waits",
+    "steps": [
+      {
+        "is": "next",
+        "lasts": "1 day",
+        "share": "10%"
+      }
+    ]
+  },
+  {
+    "artifactId": "a-2",
+    "asks": {
+      "id": "again 10%",
+      "yes": "Begin again with 10%"
+    },
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "can": [
+      "pause",
+      "go_on",
+      "yes",
+      "off",
+      "leave"
+    ],
+    "cleanUp": "14 days after everyone has it",
+    "flag": "menu",
+    "id": "o-1",
+    "moves": [
+      {
+        "actionId": "x-1",
+        "at": "2026-12-21T22:20:00Z",
+        "says": "10% → off",
+        "seen": true,
+        "why": "errors.jsonl was 0.4"
+      }
+    ],
+    "notEnough": "orders that were made have to be sent again",
+    "now": "It is off for everyone. Shall it begin again with 10%?",
+    "numbers": [
+      {
+        "artifactId": "a-3",
+        "is": "crossed",
+        "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+        "title": "errors.jsonl",
+        "value": "0.4 at worst, 900 measured"
+      }
+    ],
+    "paused": false,
+    "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "share": "0%",
+    "shown": "[4,2,0.0,true]",
+    "since": "2026-12-21T22:20:00Z",
+    "state": "waits",
+    "steps": [
+      {
+        "is": "next",
+        "lasts": "1 day",
+        "share": "10%"
+      }
+    ],
+    "was": "10%"
+  },
+  {
+    "artifactId": "a-2",
+    "asks": {
+      "id": "again 10%",
+      "yes": "Begin again with 10%"
+    },
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "can": [
+      "pause",
+      "go_on",
+      "yes",
+      "off",
+      "leave"
+    ],
+    "cleanUp": "14 days after everyone has it",
+    "flag": "menu",
+    "id": "o-1",
+    "moves": [
+      {
+        "actionId": "x-1",
+        "at": "2026-12-21T22:20:00Z",
+        "says": "10% → off",
+        "seen": true,
+        "why": "errors.jsonl was 0.4"
+      }
+    ],
+    "notEnough": "orders that were made have to be sent again",
+    "now": "It is off for everyone. Shall it begin again with 10%?",
+    "numbers": [
+      {
+        "artifactId": "a-3",
+        "is": "crossed",
+        "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+        "title": "errors.jsonl",
+        "value": "0.4 at worst, 900 measured"
+      }
+    ],
+    "paused": false,
+    "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "share": "0%",
+    "shown": "[4,2,0.0,true]",
+    "since": "2026-12-21T22:20:00Z",
+    "state": "opens",
+    "steps": [
+      {
+        "is": "next",
+        "lasts": "1 day",
+        "share": "10%"
+      }
+    ],
+    "was": "10%"
+  },
+  {
+    "artifactId": "a-2",
+    "asks": {
+      "id": "again 10%",
+      "yes": "Begin again with 10%"
+    },
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "can": [
+      "pause",
+      "go_on",
+      "yes",
+      "off",
+      "leave"
+    ],
+    "cleanUp": "14 days after everyone has it",
+    "flag": "menu",
+    "id": "o-1",
+    "moves": [
+      {
+        "actionId": "x-1",
+        "at": "2026-12-21T22:20:00Z",
+        "says": "10% → off",
+        "seen": true,
+        "why": "errors.jsonl was 0.4"
+      }
+    ],
+    "notEnough": "orders that were made have to be sent again",
+    "now": "It is off for everyone. Shall it begin again with 10%?",
+    "numbers": [
+      {
+        "artifactId": "a-3",
+        "is": "crossed",
+        "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+        "title": "errors.jsonl",
+        "value": "0.4 at worst, 900 measured"
+      }
+    ],
+    "paused": false,
+    "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "share": "0%",
+    "shown": "[4,2,0.0,true]",
+    "since": "2026-12-21T22:20:00Z",
+    "state": "stands",
+    "steps": [
+      {
+        "is": "next",
+        "lasts": "1 day",
+        "share": "10%"
+      }
+    ],
+    "was": "10%"
+  },
+  {
+    "artifactId": "a-2",
+    "asks": {
+      "id": "again 10%",
+      "yes": "Begin again with 10%"
+    },
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "can": [
+      "pause",
+      "go_on",
+      "yes",
+      "off",
+      "leave"
+    ],
+    "cleanUp": "14 days after everyone has it",
+    "flag": "menu",
+    "id": "o-1",
+    "moves": [
+      {
+        "actionId": "x-1",
+        "at": "2026-12-21T22:20:00Z",
+        "says": "10% → off",
+        "seen": true,
+        "why": "errors.jsonl was 0.4"
+      }
+    ],
+    "notEnough": "orders that were made have to be sent again",
+    "now": "It is off for everyone. Shall it begin again with 10%?",
+    "numbers": [
+      {
+        "artifactId": "a-3",
+        "is": "crossed",
+        "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+        "title": "errors.jsonl",
+        "value": "0.4 at worst, 900 measured"
+      }
+    ],
+    "paused": false,
+    "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "share": "0%",
+    "shown": "[4,2,0.0,true]",
+    "since": "2026-12-21T22:20:00Z",
+    "state": "asks",
+    "steps": [
+      {
+        "is": "next",
+        "lasts": "1 day",
+        "share": "10%"
+      }
+    ],
+    "was": "10%"
+  },
+  {
+    "artifactId": "a-2",
+    "asks": {
+      "id": "again 10%",
+      "yes": "Begin again with 10%"
+    },
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "can": [
+      "pause",
+      "go_on",
+      "yes",
+      "off",
+      "leave"
+    ],
+    "cleanUp": "14 days after everyone has it",
+    "flag": "menu",
+    "id": "o-1",
+    "moves": [
+      {
+        "actionId": "x-1",
+        "at": "2026-12-21T22:20:00Z",
+        "says": "10% → off",
+        "seen": true,
+        "why": "errors.jsonl was 0.4"
+      }
+    ],
+    "notEnough": "orders that were made have to be sent again",
+    "now": "It is off for everyone. Shall it begin again with 10%?",
+    "numbers": [
+      {
+        "artifactId": "a-3",
+        "is": "crossed",
+        "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+        "title": "errors.jsonl",
+        "value": "0.4 at worst, 900 measured"
+      }
+    ],
+    "paused": false,
+    "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "share": "0%",
+    "shown": "[4,2,0.0,true]",
+    "since": "2026-12-21T22:20:00Z",
+    "state": "off",
+    "steps": [
+      {
+        "is": "next",
+        "lasts": "1 day",
+        "share": "10%"
+      }
+    ],
+    "was": "10%"
+  },
+  {
+    "artifactId": "a-2",
+    "asks": {
+      "id": "again 10%",
+      "yes": "Begin again with 10%"
+    },
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "can": [
+      "pause",
+      "go_on",
+      "yes",
+      "off",
+      "leave"
+    ],
+    "cleanUp": "14 days after everyone has it",
+    "flag": "menu",
+    "id": "o-1",
+    "moves": [
+      {
+        "actionId": "x-1",
+        "at": "2026-12-21T22:20:00Z",
+        "says": "10% → off",
+        "seen": true,
+        "why": "errors.jsonl was 0.4"
+      }
+    ],
+    "notEnough": "orders that were made have to be sent again",
+    "now": "It is off for everyone. Shall it begin again with 10%?",
+    "numbers": [
+      {
+        "artifactId": "a-3",
+        "is": "crossed",
+        "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+        "title": "errors.jsonl",
+        "value": "0.4 at worst, 900 measured"
+      }
+    ],
+    "paused": false,
+    "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "share": "0%",
+    "shown": "[4,2,0.0,true]",
+    "since": "2026-12-21T22:20:00Z",
+    "state": "done",
+    "steps": [
+      {
+        "is": "next",
+        "lasts": "1 day",
+        "share": "10%"
+      }
+    ],
+    "was": "10%"
+  },
+  {
+    "artifactId": "a-2",
+    "asks": {
+      "id": "again 10%",
+      "yes": "Begin again with 10%"
+    },
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "can": [
+      "pause",
+      "go_on",
+      "yes",
+      "off",
+      "leave"
+    ],
+    "cleanUp": "14 days after everyone has it",
+    "flag": "menu",
+    "id": "o-1",
+    "moves": [
+      {
+        "actionId": "x-1",
+        "at": "2026-12-21T22:20:00Z",
+        "says": "10% → off",
+        "seen": true,
+        "why": "errors.jsonl was 0.4"
+      }
+    ],
+    "notEnough": "orders that were made have to be sent again",
+    "now": "It is off for everyone. Shall it begin again with 10%?",
+    "numbers": [
+      {
+        "artifactId": "a-3",
+        "is": "crossed",
+        "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+        "title": "errors.jsonl",
+        "value": "0.4 at worst, 900 measured"
+      }
+    ],
+    "paused": false,
+    "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "share": "0%",
+    "shown": "[4,2,0.0,true]",
+    "since": "2026-12-21T22:20:00Z",
+    "state": "replaced",
+    "steps": [
+      {
+        "is": "next",
+        "lasts": "1 day",
+        "share": "10%"
+      }
+    ],
+    "was": "10%"
+  },
+  {
+    "artifactId": "a-2",
+    "asks": {
+      "id": "again 10%",
+      "yes": "Begin again with 10%"
+    },
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "can": [
+      "pause",
+      "go_on",
+      "yes",
+      "off",
+      "leave"
+    ],
+    "cleanUp": "14 days after everyone has it",
+    "flag": "menu",
+    "id": "o-1",
+    "moves": [
+      {
+        "actionId": "x-1",
+        "at": "2026-12-21T22:20:00Z",
+        "says": "10% → off",
+        "seen": true,
+        "why": "errors.jsonl was 0.4"
+      }
+    ],
+    "notEnough": "orders that were made have to be sent again",
+    "now": "It is off for everyone. Shall it begin again with 10%?",
+    "numbers": [
+      {
+        "artifactId": "a-3",
+        "is": "crossed",
+        "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+        "title": "errors.jsonl",
+        "value": "0.4 at worst, 900 measured"
+      }
+    ],
+    "paused": false,
+    "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "share": "0%",
+    "shown": "[4,2,0.0,true]",
+    "since": "2026-12-21T22:20:00Z",
+    "state": "left",
+    "steps": [
+      {
+        "is": "next",
+        "lasts": "1 day",
+        "share": "10%"
+      }
+    ],
+    "was": "10%"
+  },
+  {
+    "artifactId": "a-2",
+    "asks": {
+      "id": "again 10%",
+      "yes": "Begin again with 10%"
+    },
+    "at": "2026-12-21T22:20:00Z",
+    "by": "Drew",
+    "can": [
+      "pause",
+      "go_on",
+      "yes",
+      "off",
+      "leave"
+    ],
+    "cleanUp": "14 days after everyone has it",
+    "flag": "menu",
+    "id": "o-1",
+    "moves": [
+      {
+        "actionId": "x-1",
+        "at": "2026-12-21T22:20:00Z",
+        "says": "10% → off",
+        "seen": true,
+        "why": "errors.jsonl was 0.4"
+      }
+    ],
+    "notEnough": "orders that were made have to be sent again",
+    "now": "It is off for everyone. Shall it begin again with 10%?",
+    "numbers": [
+      {
+        "artifactId": "a-3",
+        "is": "crossed",
+        "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+        "title": "errors.jsonl",
+        "value": "0.4 at worst, 900 measured"
+      }
+    ],
+    "paused": false,
+    "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "share": "0%",
+    "shown": "[4,2,0.0,true]",
+    "since": "2026-12-21T22:20:00Z",
+    "state": "over",
+    "steps": [
+      {
+        "is": "next",
+        "lasts": "1 day",
+        "share": "10%"
+      }
+    ],
+    "was": "10%"
+  }
+]

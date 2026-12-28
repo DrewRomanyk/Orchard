@@ -65,5 +65,10 @@
   { "why": "a change that is perhaps there", "file": "reading", "change": { "contains": [{ "version": "9c1d", "is": "perhaps", "says": "It is new." }] } },
   { "why": "a yes without what it rests on", "file": "reading", "change": { "contains": [{ "version": "9c1d", "is": "yes" }] } },
   { "why": "an answer about a change that nobody asked about", "file": "reading", "content": true, "change": { "contains": [{ "version": "9c1d", "is": "yes", "says": "It is there." }] } },
+  { "why": "a number over a time without how much was measured", "file": "reading", "change": { "measured": { "highest": 1, "lowest": 0, "from": "2026-12-25T08:00:00Z", "until": "2026-12-25T09:00:00Z" } } },
+  { "why": "a number over a time that nobody asked for", "file": "reading", "content": true, "change": { "measured": { "highest": 1, "lowest": 0, "samples": 9, "from": "2026-12-25T08:00:00Z", "until": "2026-12-25T09:00:00Z" } } },
+  { "why": "a share that nothing turns off", "file": "kind.json", "change": { "share": { "field": "percent", "set": { "action": "set_percent", "input": "percent" } } } },
+  { "why": "a share in a field that is no number", "file": "kind.json", "content": true, "change": { "share": { "field": "owner", "set": { "action": "set_percent", "input": "percent" }, "off": { "when": [{ "field": "percent", "atMost": 0 }], "action": "set_percent", "input": { "percent": 0 } } } } },
+  { "why": "a way to turn it off with an input that its action does not have", "file": "kind.json", "content": true, "change": { "share": { "field": "percent", "set": { "action": "set_percent", "input": "percent" }, "off": { "when": [{ "field": "percent", "atMost": 0 }], "action": "set_percent", "input": { "state": "off" } } } } },
   { "why": "that it may have asked", "file": "did", "change": { "did": { "says": "It is asked for.", "asked": false } } }
 ]

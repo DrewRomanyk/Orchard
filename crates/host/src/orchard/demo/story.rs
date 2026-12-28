@@ -88,6 +88,9 @@ struct ToDo {
     scope: String,
     initiative: Option<String>,
     flag: Option<String>,
+    /// The lines of the schedule in its design. The owner lets Orchard move the flag once it is linked.
+    #[serde(default)]
+    rollout: Vec<String>,
     #[serde(default)]
     waits: Vec<ToWait>,
     #[serde(default)]
@@ -205,8 +208,12 @@ impl ToDo {
             .iter()
             .map(|one| format!("- {one}"))
             .collect();
+        let rollout = match &self.rollout[..] {
+            [] => String::new(),
+            lines => format!("\n## Rollout\n\n```rollout\n{}\n```\n", lines.join("\n")),
+        };
         format!(
-            "## Outcome\n\n{}\n\n## Acceptance\n\n{}\n\n## Scope\n\n{}\n",
+            "## Outcome\n\n{}\n\n## Acceptance\n\n{}\n\n## Scope\n\n{}\n{rollout}",
             self.outcome,
             cases.join("\n"),
             self.scope
@@ -285,6 +292,8 @@ impl Orchard {
         otherwise: &'static str,
         play: impl Future<Output = Reply<()>> + Send + 'static,
     ) {
+        // On the heap, because all of it is more than the stack of a thread holds without optimizations.
+        let play = Box::pin(play);
         self.spawn(|orchard| async move {
             let mut closing = orchard.closing.subscribe();
             let played = tokio::select! {
@@ -339,15 +348,24 @@ impl Visitor {
             let (many, mut handed_in) = (before(told), self.handed_in.subscribe());
             let there = handed_in.wait_for(|now| *now >= many).await;
             drop(there.expect("this one sends it"));
-            let links = told.links.iter().map(|link| self.link(task, link));
-            tokio::try_join!(try_join_all(links), self.bring(task, told, told.to))?;
+            let links = told
+                .links
+                .iter()
+                .map(|link| Box::pin(self.link(task, link)));
+            tokio::try_join!(
+                try_join_all(links),
+                Box::pin(self.bring(task, told, told.to))
+            )?;
+            if !told.rollout.is_empty() {
+                Box::pin(self.let_its_flag_move(task)).await?;
+            }
             match &told.ask {
                 Some(text) => self.ask_lead(&task.summary.project_id, text).await,
                 None => Ok(()),
             }
         };
         let tasks = all.iter().map(async |(task, told)| {
-            let done = bring(task, told).await;
+            let done = Box::pin(bring(task, told)).await;
             done.map_err(|why| Refusal::new(why.error, format!("{}: {}", told.title, why.message)))
         });
         let questions = story.asked.iter();
@@ -504,7 +522,7 @@ impl Visitor {
             outcome: told.outcome.clone(),
             workflow: WORKFLOW.into(),
             fingerprint: flow.map(|flow| flow.fingerprint).unwrap_or_default(),
-            design: told.design(),
+            design: Story::named(&self.folder, &told.design()),
             draft: None,
             thread: None,
             initiative: None,
@@ -668,6 +686,7 @@ impl Visitor {
             outdates: vec![],
             left_out: None,
             starts_itself: by_itself.then_some(first),
+            rollouts: None,
         };
         let id = &task.summary.id;
         self.orchard.approve(&self.owner, id, approval).await
@@ -981,6 +1000,37 @@ impl Visitor {
             phase_id: None,
         };
         desk.link_artifact(owner, link).await.map(drop)
+    }
+
+    /// As the page shows it once everything that the design names is linked and was read.
+    async fn let_its_flag_move(&self, task: &Task) -> Reply<()> {
+        let (desk, id) = (&self.orchard, &task.summary.id);
+        for _ in 0..TRIES {
+            let now = desk.task(id).await?;
+            let plans = now.rollout_plans.as_ref();
+            let plans = plans.map_or(&[][..], |all| &all.plans);
+            if plans.iter().all(|plan| plan.missing.is_empty())
+                && let Some(approved) = &now.design.publication
+            {
+                let new = LetMove {
+                    request_id: Self::tap(),
+                    publication: approved.number,
+                    revision: approved.revision,
+                    rollouts: (plans.iter())
+                        .map(|plan| ReadPlan {
+                            says: plan.says.clone(),
+                            shown: plan.shown.clone().unwrap_or_default(),
+                        })
+                        .collect(),
+                };
+                match desk.let_move_by_owner(&self.owner, id, new).await {
+                    Err(refusal) if is_for_now(&refusal) => {}
+                    done => return done.map(drop),
+                }
+            }
+            sleep(BETWEEN).await;
+        }
+        Err(too_slow())
     }
 
     /// As soon as somebody added this one, because an exception needs the artifact. Nothing merges it
