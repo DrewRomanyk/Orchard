@@ -620,7 +620,7 @@ export class Mock {
       }
       if (newest) return rests;
     }
-    const isOpen = ({ id, kindId, fields, links }: T.Artifact) => kindId === "orchard/pull-request" && id !== sent?.artifactId
+    const isOpen = ({ id, kindId, fields, links }: Pick<T.Artifact, "id" | "kindId" | "fields" | "links">) => kindId === "orchard/pull-request" && id !== sent?.artifactId
       && fields.some(({ name, value }) => name === "state" && value === "open") && links.some(({ taskId, confirmed }) => taskId === task.id && confirmed);
     if ([...this.artifacts.all.values()].some(isOpen)) return undefined;
     return saidNo || !this.project(task.projectId).upstream ? rests : opens(`It is accepted${withoutOf(phaseDetails)}. Its pull request waits for you to open it.`);
