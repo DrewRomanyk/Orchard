@@ -1840,12 +1840,14 @@ export type InboxItem = {
  * `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
  * `to_open` is accepted work whose pull request nobody but the owner opens, or adds to. `detail` says
  * which of the two.
+ * `to_settle` is accepted work that GitHub calls merged and that Orchard does not find. Only the
+ * owner can say whether it is in.
  * `wish` is a pull request that somebody else wants to open for accepted work, see `Task.wish`.
  * `action` is one of an artifact that waits for the owner's yes, or of which nobody knows whether
  * it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
  * it.
  */
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news" | "wish" | "to_open";
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news" | "wish" | "to_open" | "to_settle";
 
 /** One line of what needs the owner. */
 export type InboxLine = {
@@ -5474,7 +5476,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   How: ["observe", "batch", "wake"],
   Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind", step: "LatestStep" },
-  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish", "to_open"],
+  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish", "to_open", "to_settle"],
   InboxLine: { of: "LineOf", priority: "Priority" },
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
   Initiative: { warning: "CompletionWarning", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },

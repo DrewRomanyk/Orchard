@@ -306,7 +306,9 @@ fn a_missing_job_is_started_first_and_a_reviewer_who_only_commented_is_waited_fo
 
 #[test]
 fn a_pause_or_a_new_choice_before_the_bot_comment_stops_it() {
-    for choice in ["pause", "owner", "lead"] {
+    // Both pulls are ready to merge. They differ only in what happens after the bot gets a
+    // comment. Give each change of rule its own pull, and the project-wide pause its own demo.
+    for choices in [&[("pause", 42)][..], &[("owner", 41), ("lead", 42)]] {
         let place = program::Place::new();
         let (point, hold) = program::Hold::at(&place, "action asks");
         let temp = tempfile::tempdir().unwrap();
@@ -316,53 +318,56 @@ fn a_pause_or_a_new_choice_before_the_bot_comment_stops_it() {
             "/api/projects/{}",
             text(&host.get("/api/projects")[0]["id"])
         );
-        hold.on();
-        let at = doors.add(42);
-        hold.until_there();
-        let now = host.get(&at);
-        if choice == "pause" {
-            host.tap(&format!("{project}/pause"), &json!({"newest":0}));
-        } else {
-            let merge = now["can"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|one| one["name"] == "merge")
-                .unwrap();
-            let rule = json!({"kindId":"orchard/pull-request","action":"merge","artifactId":at.rsplit('/').next().unwrap(),
-                "who":choice,"conditions":[],"input":[],"shown":merge["shown"],"number":0});
-            host.tap(&format!("{project}/rules"), &rule);
-        }
-        hold.go_on();
-        let stopped = until("stopped before the comment", || {
+        for &(choice, number) in choices {
+            hold.on();
+            let at = doors.add(number);
+            hold.until_there();
             let now = host.get(&at);
-            if now["actions"][0]["state"] == "outdated" {
-                Ok(now)
+            if choice == "pause" {
+                host.tap(&format!("{project}/pause"), &json!({"newest":0}));
             } else {
-                Err(now)
+                let merge = now["can"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|one| one["name"] == "merge")
+                    .unwrap();
+                let rule = json!({"kindId":"orchard/pull-request","action":"merge","artifactId":at.rsplit('/').next().unwrap(),
+                "who":choice,"conditions":[],"input":[],"shown":merge["shown"],"number":0});
+                host.tap(&format!("{project}/rules"), &rule);
             }
-        });
-        let why = text(&stopped["actions"][0]["says"]);
-        assert!(
-            why.contains(if choice == "pause" {
-                "paused"
-            } else {
-                "changed"
-            }),
-            "{why}"
-        );
-        assert!(!doors.file("bot.json").exists() || doors.orders(42).is_empty());
-        if choice == "pause" {
-            let on = json!({"pause":host.get("/api/projects")[0]["paused"]["number"],"starts":[]});
-            host.tap(&format!("{project}/go-on"), &on);
-            until("one comment after the pause", || {
-                if doors.file("bot.json").exists() && doors.orders(42) == ["/merge"] {
-                    Ok(())
+            hold.go_on();
+            let stopped = until("stopped before the comment", || {
+                let now = host.get(&at);
+                if now["actions"][0]["state"] == "outdated" {
+                    Ok(now)
                 } else {
-                    Err(host.get(&at))
+                    Err(now)
                 }
             });
-            assert_eq!(doors.orders(42), ["/merge"]);
+            let why = text(&stopped["actions"][0]["says"]);
+            assert!(
+                why.contains(if choice == "pause" {
+                    "paused"
+                } else {
+                    "changed"
+                }),
+                "{why}"
+            );
+            assert!(!doors.file("bot.json").exists() || doors.orders(number).is_empty());
+            if choice == "pause" {
+                let on =
+                    json!({"pause":host.get("/api/projects")[0]["paused"]["number"],"starts":[]});
+                host.tap(&format!("{project}/go-on"), &on);
+                until("one comment after the pause", || {
+                    if doors.file("bot.json").exists() && doors.orders(number) == ["/merge"] {
+                        Ok(())
+                    } else {
+                        Err(host.get(&at))
+                    }
+                });
+                assert_eq!(doors.orders(number), ["/merge"]);
+            }
         }
         doors.host.stop();
     }
