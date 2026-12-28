@@ -48,16 +48,26 @@ test("a tap in the menu goes to the row that was pressed, also if another one co
     Object.assign(review!, now ? atWork : { status: "blocked", run: undefined });
     orchard.mock.changed(["t-pays"], ["prj-orchard"]);
     await expect(late).toHaveCount(now ? 1 : 0);
-    return menu.getByRole("menuitem").evaluateAll((all) => all.map((one) => { const { x, y, width, height } = one.getBoundingClientRect(); return { x: x + width / 2, from: y, to: y + height }; }));
+    // The menu finds its place anew after that.
+    return menu.evaluate(async (box) => {
+      const rows = () => [...box.querySelectorAll("[role^=menuitem]")].map((one) => { const { x, y, width, height } = one.getBoundingClientRect(); return { x: x + width / 2, from: y, to: y + height }; });
+      for (let was = "", still = 0; still < 5; was = JSON.stringify(rows())) {
+        await new Promise((done) => requestAnimationFrame(done));
+        still = was === JSON.stringify(rows()) ? still + 1 : 0;
+      }
+      return rows();
+    });
   };
   await page.getByRole("button", { name: "More about this task" }).click();
   await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
   const [after, before] = [await works(true), await works(false)];
   const at = before.slice(1).map(({ x, from }, i) => ({ x, y: (before[i]!.to + from) / 2, gap: from - before[i]!.to })).find(({ gap, y }) => gap > 4 && after.some((row) => row.from + 4 < y && y < row.to - 4));
   expect(at, "a place between two rows gets one").toBeDefined();
+  const isRow = () => page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest("[role^=menuitem]")), at!);
+  expect(await isRow(), "the finger goes down on no row").toBe(false);
   const lift = await presses(page, at!);
   await works(true);
-  expect(await page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest("[role=menuitem]")), at!), "a row is under the finger").toBe(true);
+  expect(await isRow(), "a row is there as it goes up").toBe(true);
   await lift();
   await page.waitForTimeout(300);
   await expect(menu).toBeVisible();
