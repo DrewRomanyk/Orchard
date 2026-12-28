@@ -290,7 +290,11 @@ The program gets the ID of the entry. The owner chooses it from a list with who 
 - **`refused`** says why nothing happened. Rules of the source always hold.
 - **`unsure`** if nobody knows. A program that dies or takes too long was unsure too, and so is every action that ran when Orchard died.
 
-**Words under the owner's name.** A reading can name the account in `actsAs`. Then each question and each record says "appears as Kim". An entry that an action wrote is no news for the task that it came from, so an automatic answer cannot set off the next one. Other tasks hear of it as [Orchard's own work](#what-orchard-did-itself).
+**Words under the owner's name.** A reading can name the account in `actsAs`. Then each question and each record says "appears as Kim". Use a `long_text` input for each comment, answer or review body. Orchard begins agent and kind drafts with “From Orchard, for Kim” and a blank line before it saves the preview. It uses the posting account from `actsAs` (the login without @ on GitHub). If that includes explanatory words, give just the account name in `data.postingName`, or null for “From Orchard” alone. Never use local settings or an email. A direct owner submission and words fixed by the owner stay as written.
+
+Send the approved input as it stands and count the whole text toward the limit. If the reading gives a stable ID in `data.account`, compare the `account` on `act` before writing. Refuse a mismatch. Keep the operation mark separate and check it and the posting account on `did_it`, even for older or edited comments. The visible line proves nothing.
+
+An entry that an action wrote is no news for the task that it came from, so an automatic answer cannot set off the next one. Other tasks hear of it as [Orchard's own work](#what-orchard-did-itself).
 
 **Orchard never repeats an unsure action.** If the action has `didIt`, Orchard asks with the same `operation`. `did` is proof that it happened. `did_not` is proof that it did not and that it cannot happen later. "Not found" alone is no proof, and neither is a state that looks as before, because somebody may have taken the change back. Without a trace of the operation in the source, leave `didIt` out. A local file can hold that trace: write the ID of the operation into it in the same step as the change, such as in a comment. If it is there, that proves `did`. If it is not, say `unsure`, because somebody may have taken it out. Anything else stays unsure, and the owner decides. A second try is a new question that names the risk of doing it twice.
 

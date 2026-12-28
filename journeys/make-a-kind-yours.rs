@@ -878,6 +878,7 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
         let mut drafts = now["actions"].as_array().unwrap().iter();
         let shown = drafts.find(|one| one["id"] == draft["id"]).unwrap();
         assert_eq!(shown["sameAs"], same_as, "{shown}");
+        assert_eq!(shown["input"], words(&format!("From Orchard\n\n{order}")));
     }
     assert_eq!(propose("thank", words("/finish")).unwrap()["state"], "asks");
     assert_eq!(propose("finish", json!([])).unwrap()["state"], "asks");
@@ -889,7 +890,7 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
     assert_eq!(thanks["state"], "did", "{thanks}");
     assert_eq!(
         desk.comments("menu"),
-        ["Thank you all", "I would finish it."]
+        ["From Orchard\n\nThank you all", "From Orchard\n\nI would finish it."]
     );
 
     // Nobody can reach a hidden one: no agent, no page from before, no rule.
@@ -927,6 +928,18 @@ fn a_kind_proposes_only_what_somebody_can_do_here() {
         (now["actions"].as_array()?.len() >= 2).then_some(now)
     });
     let drafts = shown["actions"].as_array().unwrap();
+    let comment = drafts.iter().find(|one| one["action"] == "comment").unwrap();
+    let mut approve = yes(&shown, "comment", comment["input"].clone());
+    approve["proposal"] = comment["id"].clone();
+    let mut stripped = approve.clone();
+    stripped["input"][0]["value"] = "Thanks".into();
+    let path = at(&ticket, "/act");
+    assert!(desk.host.refused(&path, &stripped).1.contains("From Orchard"));
+    approve["requestId"] = new_id().into();
+    for _ in 0..2 {
+        assert_eq!(desk.host.tap(&path, &approve)["id"], comment["id"]);
+    }
+    assert_eq!(desk.comments("menu"), ["From Orchard\n\nThanks"]);
     let mut drafts: Vec<_> = drafts
         .iter()
         .map(|one| (text(&one["title"]), text(&one["changes"])))
@@ -935,7 +948,7 @@ fn a_kind_proposes_only_what_somebody_can_do_here() {
     let bot = ("Finish with the bot", "This stands there: /finish");
     assert_eq!(
         drafts,
-        [bot, ("Write a comment", "This stands there: Thanks")]
+        [bot, ("Write a comment", "This stands there: From Orchard\n\nThanks")]
     );
     desk.host.stop();
 }

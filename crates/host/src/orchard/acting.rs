@@ -38,6 +38,14 @@ pub(super) fn account_of(there: &store::ArtifactView) -> Option<String> {
     data["account"].as_str().map(str::to_owned)
 }
 
+pub(super) fn posting_name(there: &store::ArtifactView) -> Option<String> {
+    let data: serde_json::Value = serde_json::from_str(&there.data).ok()?;
+    match data.get("postingName") {
+        Some(name) => name.as_str().map(str::to_owned),
+        None => there.acts_as.clone(),
+    }
+}
+
 enum Finished {
     /// Nothing was decided, so the next look may begin it again.
     Undecided,
@@ -134,6 +142,10 @@ impl Orchard {
             }
         };
         let mut action = as_shown(&there)?;
+        if new.proposal.is_some() {
+            action.check_credit(&given, posting_name(&there).as_deref())
+                .map_err(|why| Refusal::new(Problem::Invalid, why))?;
+        }
         let input = sent(&action, &given, &new.version)?;
         self.still_named(artifact, &action, &given).await?;
         // Only a run that is there before the ask is known to belong to somebody else.

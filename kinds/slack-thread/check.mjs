@@ -238,13 +238,15 @@ const TESTS = {
 
   async "an answer whose answer never came is found again and not sent twice"(folder) {
     const slack = new Slack();
+    assert.equal((await look(slack, folder)).data.postingName, "orchard");
     slack.troubles = [{ on: "chat.postMessage", does: lost }];
-    assert.deepEqual(await actNow(slack, folder, "answer", { text: "Hello" }), { unsure: "Slack could not be reached, or gave no whole answer in time." });
-    slack.write("U0ORCH", "Hello", { bot_id: "B0ORCH" });
-    assert.deepEqual(await didIt(slack, folder, "answer", { text: "Hello" }), { did: { says: "The answer is there.", entry: "message-1782000060.000200" } });
+    assert.deepEqual(await actNow(slack, folder, "answer", { text: "From Orchard, for orchard\n\nHello" }), { unsure: "Slack could not be reached, or gave no whole answer in time." });
+    assert.equal(slack.messages[1].text, "From Orchard, for orchard\n\nHello");
+    slack.write("U0ORCH", "From Orchard, for orchard\n\nHello", { bot_id: "B0ORCH" });
+    assert.deepEqual(await didIt(slack, folder, "answer", { text: "From Orchard, for orchard\n\nHello" }), { did: { says: "The answer is there.", entry: "message-1782000060.000200" } });
     // Every app there can read the mark, and put the same one beside a message of its own.
     slack.messages[1].user = "U0BO";
-    assert.deepEqual(await didIt(slack, folder, "answer", { text: "Hello" }), { unsure: NO_SIGN });
+    assert.deepEqual(await didIt(slack, folder, "answer", { text: "From Orchard, for orchard\n\nHello" }), { unsure: NO_SIGN });
     assert.equal(changes(slack).length, 1);
   },
 
