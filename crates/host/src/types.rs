@@ -3755,7 +3755,7 @@ received! {
         mark: Option<i64>,
         /// As in `AskLead`.
         pause: Option<i64>,
-        /// As in `Note`. Only with a text and to a Lead at work.
+        /// As in `Note`. Only with a text or a draft, and to a Lead at work.
         interrupt: Option<bool>,
     }
 

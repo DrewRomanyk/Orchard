@@ -1149,7 +1149,7 @@ impl Orchard {
         shown.starts = Starts::Ask;
         shown.cannot.steer = "This plugin cannot pass on words while its agent works.".into();
         shown.cannot.interrupt = Some(
-            "Orchard cannot let the agent of a plugin go on in its conversation. You can stop it and then \
+            "Orchard cannot let the agent of a plugin go on in the same thread. You can stop it and then \
              write."
                 .into(),
         );

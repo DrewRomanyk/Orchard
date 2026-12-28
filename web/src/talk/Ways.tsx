@@ -18,23 +18,31 @@ const DOES: Record<Way, string> = {
 /** A way that is not the usual one, and the run that it was chosen for. */
 interface Chosen { way: Exclude<Way, "queue">; of: string }
 
+/** Where the choice for the words at `key` is. */
+export const wayOf = (key: string) => `${key} way`;
+
 /** The choice for the words at `key`. Without one they are queued. */
-export const useChosen = (key: string) => useDraft<Chosen>(`${key} way`);
+export function useChosen(key: string): [Chosen | undefined, (chosen: Chosen | undefined) => void] {
+  const [kept, set] = useDraft<Chosen | Chosen["way"]>(wayOf(key));
+  // Earlier versions kept only the way in the browser. Nobody knows for which run that was, so the owner is asked.
+  return [typeof kept === "string" ? { way: kept, of: "" } : kept, set];
+}
 
 /**
  * The choice, and why nothing can go out that way. Whatever cannot be done stays chosen for as long as the words at `key`,
  * so Orchard never does another one in its place, also not after the agent ended. It is about the `run` that was at work
- * then, and nobody chose it for the next one, or for one in another project.
+ * then, and nobody chose it for the next one, or for one in another project. A `draft` can go out without words.
  */
-export function useWays(key: string, account: Account | undefined, atWork: boolean, run: string, words: boolean) {
+export function useWays(key: string, account: Account | undefined, atWork: boolean, run: string, text: boolean, draft = false) {
   const [chosen, set] = useChosen(key);
   const way = chosen?.way ?? "queue";
+  const words = text || draft;
   const choose = (way: Way) => set(way === "queue" ? undefined : { way, of: run });
   const over = chosen !== undefined && (!atWork || chosen.of !== run);
   useEffect(() => { if (over && !words) set(undefined); }, [over, words, set]);
-  // A field can go away with its agent. A choice without words is about nothing then.
-  const has = useRef(words);
-  useEffect(() => { has.current = words; }, [words]);
+  // A field can go away, also with its agent. A choice without words of the owner's is about nothing then.
+  const has = useRef(text);
+  useEffect(() => { has.current = text; }, [text]);
   useEffect(() => () => { if (!has.current) set(undefined); }, [set]);
   if (over && words && atWork) {
     return { off: "Say first what happens with your words.", interrupts: false, clear: () => set(undefined), ways: (

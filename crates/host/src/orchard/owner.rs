@@ -198,7 +198,7 @@ pub(super) fn refused(why: No) -> Refusal {
         ),
         No::NothingToGoOn => (
             Problem::Blocked,
-            "It has only begun, or its conversation is too long to go on. So it still works, and \
+            "It has only begun, or its thread is too long to go on. So it still works, and \
              nothing was sent. Queue your words, or try this again in a moment.",
         ),
         No::ChecksNotPassed => (

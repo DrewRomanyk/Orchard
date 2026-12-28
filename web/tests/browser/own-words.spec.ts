@@ -42,7 +42,7 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
     await expect(send(page)).toHaveAttribute("aria-disabled", "false");
     for (const one of orchard.mock.world.accounts) one.cannot = CANNOT_GO_ON;
     orchard.mock.changed();
-    await expect(ways).toHaveAccessibleDescription(/in the same thread\. Not possible now\. Orchard cannot let this tool go on in its conversation yet/);
+    await expect(ways).toHaveAccessibleDescription(/in the same thread\. Not possible now\. Orchard cannot let this tool go on in the same thread yet/);
     await expect(send(page)).toHaveAttribute("aria-disabled", "true");
     await audit(page);
     expect(orchard.sent().filter(({ path }) => /messages|notes/.test(path))).toEqual([]);

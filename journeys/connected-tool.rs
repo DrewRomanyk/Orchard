@@ -1116,10 +1116,15 @@ fn a_draft_alone_can_interrupt_a_lead_at_work() {
     let (status, _) = orchard.refused(&messages, &write);
     assert_eq!(status, 400, "nothing says what it should do instead");
     write["draft"] = json!(1);
+    let mut news = orchard.news();
+    let everything = json!({ "tasks": [], "projects": [], "threads": [], "artifacts": [] });
+    assert_eq!(news.next().unwrap(), everything);
     let said = newest(&orchard.tap(&messages, &write));
     assert_eq!(said["text"], "Make a task of this draft.");
     assert_eq!(said["draft"]["number"], 1);
     assert_eq!(numbers(&orchard), Vec::<i64>::new());
+    // The draft was in lists of other pages, which belong to no project.
+    assert!(news.any(|one| one == everything));
     until("Got it.");
     assert_eq!(place.number("SELECT count(*) FROM runs"), Some(2));
 }

@@ -7,7 +7,7 @@ interface Told { text: string; fate?: Fate; state?: string }
 export const CANNOT: Cannot = {
   steer: "The way Orchard runs this tool today, it takes no words while it works.",
 };
-export const CANNOT_GO_ON: Cannot = { ...CANNOT, interrupt: "Orchard cannot let this tool go on in its conversation yet. You can stop the agent and then write." };
+export const CANNOT_GO_ON: Cannot = { ...CANNOT, interrupt: "Orchard cannot let this tool go on in the same thread yet. You can stop the agent and then write." };
 
 /** What becomes of a run that the owner interrupted, as in `interrupts.rs`. */
 export const interrupts = (run: Run): void => {

@@ -5654,7 +5654,7 @@ export type WriteToLead = {
   mark?: number,
   /** As in `AskLead`. */
   pause?: number,
-  /** As in `Note`. Only with a text and to a Lead at work. */
+  /** As in `Note`. Only with a text or a draft, and to a Lead at work. */
   interrupt?: boolean,
 };
 

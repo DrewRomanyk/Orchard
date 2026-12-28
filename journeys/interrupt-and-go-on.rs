@@ -609,48 +609,56 @@ fn no_new_agent_comes_instead() {
     orchard.stop();
 }
 
-/// The proof comes only after the minute, when the page has said that nothing starts, or something before the
-/// start takes that long. What the store refuses then is no new minute either.
+/// The proof comes only after the minute, when the page has said that nothing starts. What the store refuses
+/// then is no new minute either.
 #[test]
 fn a_proof_that_comes_too_late_starts_nothing() {
-    for point in ["interrupt is looked at", "interrupt is due"] {
-        eprintln!("{point}");
-        let kept = std::cell::RefCell::new(None);
-        let limits = format!("{LIMITS}|interrupt=3000");
-        let (story, orchard) = Story::at_work(|place| {
-            let (at, hold) = Hold::at(place, point);
-            let fails = place.path("fail");
-            let fail = format!("late interrupt={}", fails.display());
-            kept.replace(Some((hold, fails)));
-            let set = [
-                ("ORCHARD_HOLD_AT", &*at),
-                ("ORCHARD_FAIL_AT", &*fail),
-                ("ORCHARD_LIMITS", &*limits),
-            ];
-            Orchard::start_with(&own(env!("CARGO_BIN_EXE_orchard")), place, &set)
-        });
-        let (hold, fails) = kept.take().unwrap();
-        hold.on();
-        let (path, body) = story.tap(&orchard);
-        orchard.tap(&path, &body);
-        hold.until_there();
-        let ended = "SELECT count(*) FROM workers WHERE stopped=1";
-        until("its end is proven", || story.place.number(ended) == Some(1));
-        sleep(Duration::from_secs(4));
-        // Whoever was about to start it is refused by the store itself, and never comes to the other one.
-        let looks = point == "interrupt is looked at";
-        if looks {
-            fs::write(&fails, "").unwrap();
-        }
-        hold.go_on();
-        until("the store refused once", || !fails.exists());
-        assert_eq!(
-            story.until_over(&orchard),
-            "It is not confirmed that it ended."
-        );
-        story.nothing_starts(&orchard, 1);
-        orchard.stop();
+    is_too_late("interrupt is looked at", 3);
+}
+
+/// Its end is proven in time, and something before the start takes the rest of the minute.
+#[test]
+fn a_start_that_comes_too_late_is_none() {
+    // The run has to end within this, also on a busy computer. Otherwise nobody comes to the point.
+    is_too_late("interrupt is due", 20);
+}
+
+fn is_too_late(point: &str, minute: u64) {
+    let kept = std::cell::RefCell::new(None);
+    let limits = format!("{LIMITS}|interrupt={}", minute * 1000);
+    let (story, orchard) = Story::at_work(|place| {
+        let (at, hold) = Hold::at(place, point);
+        let fails = place.path("fail");
+        let fail = format!("late interrupt={}", fails.display());
+        kept.replace(Some((hold, fails)));
+        let set = [
+            ("ORCHARD_HOLD_AT", &*at),
+            ("ORCHARD_FAIL_AT", &*fail),
+            ("ORCHARD_LIMITS", &*limits),
+        ];
+        Orchard::start_with(&own(env!("CARGO_BIN_EXE_orchard")), place, &set)
+    });
+    let (hold, fails) = kept.take().unwrap();
+    hold.on();
+    let (path, body) = story.tap(&orchard);
+    orchard.tap(&path, &body);
+    hold.until_there();
+    let ended = "SELECT count(*) FROM workers WHERE stopped=1";
+    until("its end is proven", || story.place.number(ended) == Some(1));
+    sleep(Duration::from_secs(minute + 1));
+    // Whoever was about to start it is refused by the store itself, and never comes to the other one.
+    let looks = point == "interrupt is looked at";
+    if looks {
+        fs::write(&fails, "").unwrap();
     }
+    hold.go_on();
+    until("the store refused once", || !fails.exists());
+    assert_eq!(
+        story.until_over(&orchard),
+        "It is not confirmed that it ended."
+    );
+    story.nothing_starts(&orchard, 1);
+    orchard.stop();
 }
 
 /// Its account ran out right before the tap, and its process has ended or not. Whoever goes on would run into

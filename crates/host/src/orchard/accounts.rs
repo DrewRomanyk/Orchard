@@ -996,7 +996,7 @@ fn cannot(kind: AccountKind, how: Option<&How>) -> Cannot {
         // It cannot be used now, and that has a reason of its own.
         Some(How::Missing { .. } | How::Refused(_)) | None => kind != AccountKind::Antigravity,
     };
-    let interrupt = "Orchard cannot let this tool go on in its conversation yet. You can stop the \
+    let interrupt = "Orchard cannot let this tool go on in the same thread yet. You can stop the \
                      agent and then write.";
     Cannot {
         steer: steer.into(),
