@@ -4,13 +4,13 @@
     {
       "files": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",100],[\"b\",0]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
       "filesAfter": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"a\"},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
-      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "2824fd909971d17d39b014fa3342249203a697a1c28dbb0405a39501632f8e6f"}, "input": {"variant": "a"}, "action": "finish_rollout", "operation": "op-1"},
-      "answers": [{"did": {"says": "The file has the requested setting.", "version": "47c825ee279c37bd61d2b9d49d0024a52febc5484a272016e4e5a7b3e5b38bfc"}}]
+      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "ddddb1e46ca9ca8df2e69aa5d9b8c49c8b8cc26fabc2322dd9a3875fc5c0c183"}, "input": {"variant": "a"}, "action": "finish_rollout", "operation": "op-1"},
+      "answers": [{"did": {"says": "The flag has the requested setting.", "version": "084396784d745c35607c10278251f26b18d1baa92742e351c4dcb18d5a051ae6"}}]
     },
     {
       "filesAfter": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"a\"},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
-      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "2824fd909971d17d39b014fa3342249203a697a1c28dbb0405a39501632f8e6f"}, "input": {"variant": "a"}, "action": "finish_rollout", "operation": "op-2"},
-      "answers": [{"refused": "The file has changed. Look again."}]
+      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "ddddb1e46ca9ca8df2e69aa5d9b8c49c8b8cc26fabc2322dd9a3875fc5c0c183"}, "input": {"variant": "a"}, "action": "finish_rollout", "operation": "op-2"},
+      "answers": [{"refused": "This flag has changed. Look again."}]
     }
   ]
 }

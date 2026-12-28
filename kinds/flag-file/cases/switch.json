@@ -4,13 +4,13 @@
     {
       "files": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",1],[\"b\",3]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
       "filesAfter": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"DISABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",1],[\"b\",3]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
-      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "8962d7083fe9b66bcec23b5d81bb350c84f514148efc479e28682b5b186d0994"}, "input": {"state": "off"}, "action": "switch", "operation": "op-1"},
-      "answers": [{"did": {"says": "The file has the requested setting.", "version": "6c06d01a21b5b3bea1185b0c6a65d06b67526ee3d7e6793f196de473a1062844"}}]
+      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "95ac7fe4c42e164bdb8b25a78cd8551312c65f1df9837a8616d41206ecf4aa2f"}, "input": {"state": "off"}, "action": "switch", "operation": "op-1"},
+      "answers": [{"did": {"says": "The flag has the requested setting.", "version": "45619cb9b3d2f3dd6c1a984a2b08409b8f16276e1cfd730fd6a4e447a96f1c96"}}]
     },
     {
       "filesAfter": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"DISABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",1],[\"b\",3]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
-      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "8962d7083fe9b66bcec23b5d81bb350c84f514148efc479e28682b5b186d0994"}, "input": {"state": "off"}, "action": "switch", "operation": "op-2"},
-      "answers": [{"refused": "The file has changed. Look again."}]
+      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "95ac7fe4c42e164bdb8b25a78cd8551312c65f1df9837a8616d41206ecf4aa2f"}, "input": {"state": "off"}, "action": "switch", "operation": "op-2"},
+      "answers": [{"refused": "This flag has changed. Look again."}]
     }
   ]
 }
