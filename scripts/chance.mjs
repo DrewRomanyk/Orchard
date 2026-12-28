@@ -31,6 +31,8 @@ export const MAY_BE_CHANCE = ["components", "focus", "frame", "large", "reads", 
 export const keyOf = ({ file, name }) => `${file} › ${name}`;
 
 const TESTS = /^web\/(tests|mock)\//;
+/** How long a page test may take and how it is played. No test imports it. */
+const PLAYWRIGHT = /^web\/playwright[\w.]*\.config\.ts$/;
 /** Of a part of the page or of its test, so that ui/notices.ts, Notices.tsx and notice.spec.ts have the same. */
 const nameOf = file => file.split("/").at(-1).split(".")[0].replaceAll(/\W/g, "").toLowerCase().replace(/s$/, "");
 /** The files that a page test is made of: those of web/tests and web/mock, and what these use of the page itself. */
@@ -55,7 +57,7 @@ function partsOf(root, spec) {
 export function touches(root, files, isUnknown, { file }) {
   if (files.length === 0) return "nobody can say what the change is";
   // These also decide what a failure means.
-  const [other] = files.filter(one => isUnknown(one) || one.startsWith("scripts/"));
+  const [other] = files.filter(one => isUnknown(one) || one.startsWith("scripts/") || PLAYWRIGHT.test(one));
   if (other) return `${other} changed, which can reach every test`;
   const parts = file.endsWith(".rs") ? new Set(modulesOf(root, join(root, file)).keys()) : partsOf(root, file);
   if (files.includes(file)) return "it is new or changed here";
