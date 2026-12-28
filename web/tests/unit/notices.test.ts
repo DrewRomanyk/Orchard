@@ -112,9 +112,22 @@ test("a second result of the same phase is new, and a question after a question 
   await page.hear([result("1")], "all", true);
   await page.hear([result("2")], "all", true);
   await page.hear([item("a")], "all", true);
-  await page.hear([item("b")], "all", true);
+  await page.hear([item("b", { at: "2026-12-21T23:20:00Z" })], "all", true);
   assert.equal(browser.rang.length, 3);
   assert.deepEqual(browser.bodies(), ["Ring at night\nAsked: “Which b?”"]);
+});
+
+test("several questions of one worker are one thing, however many of them are answered already", async () => {
+  const browser = new Browser(), page = browser.window();
+  await page.hear([], "all", true);
+  await page.hear([item("a", { questions: 3 })], "all", true);
+  assert.deepEqual(browser.rang, ["Ring at night\n3 questions, the first: “Which a?”"]);
+  await page.hear([item("b", { questions: 2 })], "all", true);
+  await page.hear([item("c")], "all", true);
+  assert.equal(browser.rang.length, 1);
+  assert.deepEqual(browser.bodies(), ["Ring at night\nAsked: “Which c?”"]);
+  await page.hear([item("d", { at: "2026-12-21T23:20:00Z" })], "all", true);
+  assert.equal(browser.rang.length, 2, "what the next worker asks is new");
 });
 
 test("a worker that Orchard cannot see is told once for as long as that lasts, and goes when Orchard sees it again", async () => {
