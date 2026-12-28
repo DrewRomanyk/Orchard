@@ -1,6 +1,6 @@
 # 012 · Who decides at a checkpoint
 
-Proposed on 2026-12-23 for issue 107 of the old repository. Drew decided the direction: the owner may let the Lead decide, and that is a setting. The rest are picks of the project lead. **Built:** the Lead can accept results where the owner allowed it, on the page "Who accepts results". Until the owner chooses that, they decide everything.
+Proposed on 2026-12-23 for issue old-107. Drew decided the direction: the owner may let the Lead decide, and that is a setting. The rest are picks of the project lead. **Built:** the Lead can accept results where the owner allowed it, on the page "Who accepts results". Until the owner chooses that, they decide everything.
 
 A checkpoint is a place where work waits for a yes or a no. Each has one of these choices:
 
@@ -81,7 +81,7 @@ Also with `lead`:
 
 ### Small edits of an approved design
 
-**Agreed with the owner on 2026-12-21, not built.** Until then every edit of an approved design goes to the owner. It first needs a comparison that can be relied on (issue 10 of the old repository), because the present one misses reordered sections.
+**Agreed with the owner on 2026-12-21, not built.** Until then every edit of an approved design goes to the owner. It first needs a comparison that can be relied on (old-10), because the present one misses reordered sections.
 
 | The edit touches | Careful | Balanced, the default | Hands-off |
 |---|---|---|---|

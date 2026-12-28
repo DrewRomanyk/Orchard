@@ -53,7 +53,7 @@ async function run(page: Page, code: string, open: boolean, least = 1200, most =
   const stranger = await Stranger.open();
   const site = await serve(code.replaceAll("{S}", stranger.address).replaceAll("{P}", stranger.packets).replaceAll("{H}", "sha256-dpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z/0Me0="), open);
   const from = performance.now();
-  // Only for the message when nothing gets out where it should: issue 687 of the old repository
+  // Only for the message when nothing gets out where it should: issue old-687
   const did: string[] = [];
   const say = (what: string) => did.push(`${Math.round(performance.now() - from)} ms: ${what}`);
   page.on("request", (request) => say(`asks for ${request.url()}`));

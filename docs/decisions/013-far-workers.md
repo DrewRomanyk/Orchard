@@ -1,6 +1,6 @@
 # 013 · Workers on machines that can vanish
 
-Proposed on 2026-12-23 for the first part of issue 21 of the old repository. Drew decided: Orchard stays on one lasting machine first. **Nothing of this is built or tried.**
+Proposed on 2026-12-23 for the first part of issue old-21. Drew decided: Orchard stays on one lasting machine first. **Nothing of this is built or tried.**
 
 **The case.** Orchard runs on a computer that stays. The agents run on others, for example Linux boxes that lose everything when they stop. If a box vanishes, little is lost and another one goes on from there. Whoever was replaced can change nothing in Orchard any more, also if it comes back. Going on through a long gap in the connection comes later, and only if it is needed.
 

@@ -1,6 +1,6 @@
 # 020 · A flag that opens by its schedule
 
-**Decided by the owner:** on 2026-12-22 the schedule of a rollout is part of the design and runs by itself after the yes (issue 50 of the old repository), on 2026-12-27 a flag waits for its own changes only and until they run where they have to ([many changes](../proposals/many-changes.md#when-a-flag-may-open)). The rest are careful defaults, and those that the owner may want to change stand [at the end](#picks-that-the-owner-may-change).
+**Decided by the owner:** on 2026-12-22 the schedule of a rollout is part of the design and runs by itself after the yes (old-50), on 2026-12-27 a flag waits for its own changes only and until they run where they have to ([many changes](../proposals/many-changes.md#when-a-flag-may-open)). The rest are careful defaults, and those that the owner may want to change stand [at the end](#picks-that-the-owner-may-change).
 
 ## What the design says
 

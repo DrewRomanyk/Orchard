@@ -1,6 +1,6 @@
 # Calm pages
 
-How Orchard's page changes after the owner's walk through version 4 (issue 566 of the old repository has their words). It holds for every screen, also those that the owner has not seen yet.
+How Orchard's page changes after the owner's walk through version 4 (old-566 has their words). It holds for every screen, also those that the owner has not seen yet.
 
 ## Why the pages were clumsy
 

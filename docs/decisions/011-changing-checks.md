@@ -1,6 +1,6 @@
 # 011 · When a project's checks change
 
-Decided on 2026-12-23 while building issue 70 of the old repository, not yet accepted by Drew.
+Decided on 2026-12-23 while building issue old-70, not yet accepted by Drew.
 
 - **A task keeps the checks from its first approval,** because the owner approved the design together with what would test it. The project's settings name every task that keeps an older list, and one tap brings it to the present one.
 - **A result counts only for the command that gave it.** If the command under a name changes, or may now reach this computer's own network, the check runs again.
