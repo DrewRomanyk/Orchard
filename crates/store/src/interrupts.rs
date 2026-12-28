@@ -23,6 +23,10 @@ use crate::{
     },
 };
 
+/// For how many seconds the tap counts. Orchard ends a run and goes on within a minute, so more than that is
+/// a time in which it was closed. Nobody who comes back the next day expects an agent to start by itself.
+const COUNTS: i64 = 60 * 60;
+
 /// What stands in the log of the saves. The agent made these edits and had not saved them.
 const EDITS: &str = "What it had not saved when you interrupted it";
 
@@ -48,6 +52,8 @@ pub enum Over {
     SignedIn,
     /// Nobody could prove that the run is over.
     NotConfirmed,
+    /// Orchard was away for so long that the tap is not of now any more.
+    TooLate,
     /// What the agent had not saved is not all there.
     Edits,
     /// The same agent cannot go on.
@@ -58,7 +64,7 @@ pub enum Over {
     GoneBack,
 }
 
-const OVERS: [(Over, &str); 16] = [
+const OVERS: [(Over, &str); 17] = [
     (Over::Stopped, "stopped"),
     (Over::Paused, "paused"),
     (Over::Dropped, "dropped"),
@@ -71,6 +77,7 @@ const OVERS: [(Over, &str); 16] = [
     (Over::Limit, "limit"),
     (Over::SignedIn, "signed_in"),
     (Over::NotConfirmed, "not_confirmed"),
+    (Over::TooLate, "too_late"),
     (Over::Edits, "edits"),
     (Over::NotSame, "not_same"),
     (Over::Refused, "refused"),
@@ -264,12 +271,15 @@ async fn begin(
         // The reason that it ended for stays.
         return Ok(Err(Over::Overtaken));
     };
-    let (is_proven, signed_in, publication): (bool, Option<String>, i64) = sqlx::query_as(
+    let (is_proven, is_old, signed_in, publication): (bool, bool, Option<String>, i64) = sqlx::query_as(
         "SELECT w.stopped=1 AND NOT EXISTS (SELECT 1 FROM unproven_ends u WHERE u.space=w.space
-            AND u.phase=w.phase AND u.generation=w.generation), r.signed_in, r.publication
+            AND u.phase=w.phase AND u.generation=w.generation),
+            unixepoch(i.at)<unixepoch()-?, r.signed_in, r.publication
         FROM workers w JOIN runs r USING(space,phase,generation)
+        JOIN interrupts i USING(space,phase,generation)
         WHERE space=? AND phase=? AND generation=?",
     )
+    .bind(COUNTS)
     .bind(space)
     .bind(&old.phase)
     .bind(old.generation)
@@ -277,6 +287,9 @@ async fn begin(
     .await?;
     if !is_proven || !one.settled {
         return Ok(Err(Over::NotConfirmed));
+    }
+    if is_old {
+        return Ok(Err(Over::TooLate));
     }
     let is_moved: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM kept WHERE space=? AND phase=? AND generation=?)",

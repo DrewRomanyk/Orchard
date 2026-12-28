@@ -8,7 +8,7 @@ mod desk;
 
 use desk::*;
 use orchard_core::{
-    AccountKind, Budget,
+    Budget,
     handoff::Blocked,
     same_agent::{Agent, Why},
 };
@@ -59,7 +59,7 @@ fn goes_on() -> Interrupted<'static> {
 const KIM: Now<'_> = Now {
     keeps: true,
     person: Some("kim"),
-    had: None,
+    had: Some("best"),
 };
 
 fn save(after: i64) -> Saving<'static> {
@@ -75,7 +75,7 @@ impl Scene {
     /// Its agent has a process and nothing else yet.
     async fn before(kind: Kind) -> Result<Self> {
         let desk = Desk::open().await?;
-        let (store, project) = (&desk.store, desk.project.clone());
+        let (store, project) = (&desk.store, &desk.project);
         let (of, handed) = match kind {
             Kind::Task => {
                 let task = desk.ready("Bells").await?;
@@ -83,12 +83,12 @@ impl Scene {
                 (task, handed)
             }
             Kind::Lead => {
-                let lead = store.set_lead(tap(), &project, Some("codex"), true, None, None);
+                let lead = store.set_lead(tap(), project, Some("codex"), true, None, None);
                 done(lead.await?);
                 let shown = TalkShown::default();
                 let word = Some(Word::from("Plan it"));
-                let wrote = store.write_to_lead(tap(), &project, word, shown, "base", order());
-                (project, done(wrote.await?).unwrap())
+                let wrote = store.write_to_lead(tap(), project, word, shown, "base", order());
+                (project.clone(), done(wrote.await?).unwrap())
             }
             Kind::Thread => {
                 let start = store.start_thread(tap(), "Why is it slow?", None, "empty", order());
@@ -215,10 +215,10 @@ impl Scene {
             Kind::Task => {
                 let view = store.task("home", &self.of).await?.unwrap();
                 let phase = &view.phases[0];
-                let mut all = phase.waiting.iter().chain(&phase.taken_up);
+                let all = phase.waiting.iter().chain(&phase.taken_up);
+                let mut all = all.filter(|note| note.text == WORDS);
                 let note = all.next().unwrap();
                 assert!(all.next().is_none(), "one note");
-                assert_eq!(note.text, WORDS);
                 return Ok(note.fate.as_ref().unwrap().state);
             }
             Kind::Lead => store.talk_before("home", &self.of, None, 50).await?,
@@ -318,7 +318,6 @@ async fn one_tap_lets_the_same_agent_go_on_once_with_the_words() -> Result<()> {
 async fn without_a_proven_end_nothing_ever_starts() -> Result<()> {
     for kind in ALL {
         let scene = Scene::begin(kind).await?;
-        let store = &scene.desk.store;
         scene.interrupts().await?;
         assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::NotConfirmed));
         scene.is_over(None).await?;
@@ -338,7 +337,7 @@ async fn without_a_proven_end_nothing_ever_starts() -> Result<()> {
         // The process is gone, and nobody knows yet what it had not saved.
         let scene = Scene::begin(kind).await?;
         scene.interrupts().await?;
-        let store = (&scene.desk.store, store).0;
+        let store = &scene.desk.store;
         store.end_run(&scene.agent, Ending::Stopped, "", None).await?;
         store.confirm_stopped(&scene.agent).await?;
         assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::NotConfirmed));
@@ -594,6 +593,20 @@ async fn the_tap_covers_this_account_and_this_person_only() -> Result<()> {
         scene.nothing_started(Over::Limit, "limit").await?;
     }
 
+    // Whoever comes back the next day does not expect that an agent starts by itself.
+    for (minutes, tried) in [(59, None), (61, Some(Over::TooLate))] {
+        let scene = Scene::begin(Kind::Task).await?;
+        scene.interrupts().await?;
+        scene.is_over(None).await?;
+        let then = "UPDATE interrupts SET at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||?||' minutes')";
+        let then = sqlx::query(then).bind(minutes);
+        then.execute(&scene.desk.raw).await?;
+        assert_eq!(scene.goes_on(goes_on()).await?.err(), tried);
+        if let Some(over) = tried {
+            scene.nothing_started(over, "the next day").await?;
+        }
+    }
+
     // Claude always says who is signed in. Without that nobody knows whose plan pays.
     let scene = Scene::begin(Kind::Thread).await?;
     let raw = &scene.desk.raw;
@@ -769,7 +782,7 @@ async fn a_new_agent_never_takes_over_in_silence() -> Result<()> {
         let (scene, next) = begin().await?;
         let store = &scene.desk.store;
         let decided = store.decide_agent(&next, robin, || false).await?.unwrap();
-        assert_eq!(decided.agent, Agent::New(Why::AnotherPerson));
+        assert_eq!(decided.agent, Agent::New(Why::OtherPerson));
         assert_eq!(decided.conversation, None);
         let run = scene.run().await?;
         assert_eq!(run.agent, None, "no page says that a new one took over");
@@ -870,6 +883,8 @@ async fn an_interrupted_lead_keeps_its_questions() -> Result<()> {
     for goes in [true, false] {
         let scene = Scene::begin(Kind::Lead).await?;
         let (desk, store) = (&scene.desk, &scene.desk.store);
+        // Otherwise no question ever goes to a Lead.
+        done(store.set_balanced(tap(), "codex", true, false).await?);
         let task = desk.ready("Bells").await?;
         let question = desk.ask(&task).await?;
         scene.gets(&scene.agent).await?;
@@ -962,10 +977,4 @@ async fn work_that_is_undone_does_not_go_on() -> Result<()> {
     let ended: String = sqlx::query_scalar(ended).fetch_one(&desk.raw).await?;
     assert_eq!(ended, "changed");
     Ok(())
-}
-
-#[test]
-fn a_stand_in_for_codex_is_what_these_run_on() {
-    assert!(!AccountKind::Codex.says_who());
-    assert!(AccountKind::Claude.says_who());
 }

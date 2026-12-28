@@ -2681,7 +2681,7 @@ CREATE TABLE IF NOT EXISTS interrupts (
     at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     started INTEGER CHECK (started > generation),
     ended TEXT CHECK (ended IN ('stopped', 'paused', 'dropped', 'new_design', 'lead_changed',
-        'refreshed', 'changed', 'overtaken', 'taken_back', 'limit', 'signed_in', 'not_confirmed',
+        'refreshed', 'changed', 'overtaken', 'taken_back', 'limit', 'signed_in', 'not_confirmed', 'too_late',
         'edits', 'not_same', 'refused', 'gone_back')),
     -- Orchard's own sentence for the owner, where `ended` alone does not say it.
     says TEXT NOT NULL DEFAULT '',
