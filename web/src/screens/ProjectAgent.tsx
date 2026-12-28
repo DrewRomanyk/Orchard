@@ -1,15 +1,15 @@
-import { useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Id, Project, SetAgent } from "../api/types.ts";
-import { Choice, Choices } from "../components/choice.tsx";
+import type { Agent, Project, SetAgent } from "../api/types.ts";
 import { Fold } from "../components/setting.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useHost } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
-import { ChooseAsks, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
+import { NotListed, PaidBy } from "./AgentLine.tsx";
+import { InWords, useChosen } from "./Asks.tsx";
 import { useAccounts } from "./Limit.tsx";
+import { ModelPicker } from "./ModelPicker.tsx";
 
 /** Who does new work in a project, so that nobody chooses at every start. It permits nothing. */
 export function ProjectAgentPart({ project }: { project: Project }) {
@@ -17,30 +17,28 @@ export function ProjectAgentPart({ project }: { project: Project }) {
   const host = useHost();
   const change = useChange();
   const { agent } = project;
-  const [picked, pick] = useState<Id | null>();
-  const id = picked === undefined ? agent?.accountId : picked ?? undefined;
-  const choosing = useAsks(`agent ${project.id}`, (one) => (one === agent?.accountId ? agent.asks : undefined));
-  const account = accounts?.find((a) => a.id === id);
-  const next = id === undefined ? undefined : { accountId: id, ...sentAsks(choosing.of(id)) };
+  const { agent: chosen, pick, draft } = useChosen<Agent | null>(`of ${project.id}`, agent ?? null);
+  // A setting without a model stays one until the owner takes a line: at each start they see which one it is then.
+  const next = chosen ?? undefined;
+  const account = accounts?.find((a) => a.id === next?.accountId);
   const shown = useShown(accounts && { agent }, { agent: "the agent of this project" });
   const name = agent && accountName(accounts, agent.accountId);
   return (
     <Fold id="agent" name="Agent for new tasks" called="the agent for new tasks" written={accounts !== undefined && !same(next, agent)}
-      says={agent && name !== undefined ? <><Inert text={name} />{agent.asks && <>, <InWords asks={agent.asks} /></>}. Chosen already for all new tasks.</> : "You choose at each start"}>{() => (
+      says={agent && name !== undefined ? <>{agent.asks?.model !== undefined || !agent.asks ? <Inert text={name} /> : null}{agent.asks?.model !== undefined && ", "}{agent.asks && <InWords asks={agent.asks} name={name} />}. Chosen already for all new tasks.</> : "You choose at each start"}>{() => (
       <>
         {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p> : (
-          <Choices>
-            {accounts.map((a) => (
-              <Choice key={a.id} group="agent" checked={a.id === id} onChoose={() => pick(a.id)} title={<Inert text={a.name} />}>Who pays: <Inert text={a.pays} /></Choice>
-            ))}
-            <Choice group="agent" checked={id === undefined} onChoose={() => pick(null)} title="Ask me each time" />
-          </Choices>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <ModelPicker setting called="Agent for new tasks" accounts={accounts} chosen={next} onPick={pick} whyNot={() => undefined}
+              others={[{ title: "Ask me each time", chosen: next === undefined, onPick: () => pick(null) }]} />
+            {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
+          </div>
         )}
-        {account && <ChooseAsks group={`agent ${project.id}`} account={account} asking={choosing.of(account.id)} onAsk={(asked) => choosing.ask(account.id, asked)} />}
-        <Act change={change} shown={shown} off={same(next, agent) ? "Nothing is changed." : id !== undefined && notNamed(choosing.of(id))} onAct={(was) =>
+        {account && <NotListed account={account} asks={next?.asks} />}
+        <Act change={change} shown={shown} off={same(next, agent) ? "Nothing is changed." : false} onAct={(was) =>
           void change.send<Project, SetAgent>(paths.project(project.id) + "/agent", { ...(next && { agent: next }), ...(was.agent && { was: was.agent }) }, {
-            say: next ? "Saved. Nothing has started." : "Saved. Each start asks you.", sent: choosing.draft, focus: "agent",
-            done: (answer) => { pick(undefined); host.renew(paths.read.projects, (all) => all.map((p) => (p.id === answer.id ? answer : p))); },
+            say: next ? "Saved. Nothing has started." : "Saved. Each start asks you.", sent: draft, focus: "agent",
+            done: (answer) => { host.renew(paths.read.projects, (all) => all.map((p) => (p.id === answer.id ? answer : p))); },
           })}>Save this agent</Act>
       </>
     )}</Fold>

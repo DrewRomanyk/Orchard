@@ -2,6 +2,7 @@ import { Activity, useEffect, useRef, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
+import { leadPanel, readLeadPanel } from "./screens/about.ts";
 import { AcceptsPage } from "./screens/Accepts.tsx";
 import { AnswersPage } from "./screens/Answers.tsx";
 import { NewTaskPage } from "./screens/Ask.tsx";
@@ -9,7 +10,7 @@ import { ToTurn, TurnPanel } from "./screens/HandOver.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
 import { KindActionPanel, KindPage } from "./screens/Kinds.tsx";
-import { LeadPanel, LeadTalkPage } from "./screens/LeadTalk.tsx";
+import { LeadPanel, ToLeadPanel } from "./screens/LeadTalk.tsx";
 import { HomePage } from "./screens/Home.tsx";
 import { WriteTaskPage } from "./screens/NewTask.tsx";
 import { PhasePanel } from "./screens/PhasePanel.tsx";
@@ -51,7 +52,7 @@ const ROUTES = [
   route("projects/:project/write", ({ project }) => <WriteTaskPage projectId={project} draft={null} />),
   route("projects/:project/review", ({ project }, query) => <ReviewPage key={project} projectId={project} link={query.get("link") || undefined} />),
   route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
-  route("projects/:project/lead", ({ project }) => <LeadTalkPage key={project} id={project} />),
+  route("projects/:project/lead", ({ project }) => <ToLeadPanel id={project} />),
   route("projects/:project/proposal", ({ project }, query) => <ProposalPage key={`${project} ${query.get("message")}`} id={project} message={Number(query.get("message")) || undefined} />),
   route("projects/:project/settings", ({ project }) => <ProjectSettingsPage key={project} id={project} />),
   route("projects/:project/accepts", ({ project }, query) => <AcceptsPage key={project} id={project} params={query} />),
@@ -76,9 +77,12 @@ const ROUTES = [
   route("settings/projects", () => <SettingsPage section="projects" />),
 ];
 
-/** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. */
-const PANELS: Record<string, { name: string; fills?: true; draw: (of: string) => ReactNode }> = {
-  lead: { name: "The Lead", fills: true, draw: (project) => <LeadPanel key={project} id={project} /> },
+/** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. `same` leaves out what does not make it another panel. */
+const PANELS: Record<string, { name: string; fills?: true; same?: (of: string) => string; draw: (of: string) => ReactNode }> = {
+  lead: {
+    name: "The Lead", fills: true, same: (of) => leadPanel(readLeadPanel(of).project),
+    draw: (of) => { const { project, about } = readLeadPanel(of); return <LeadPanel key={project} id={project} about={about} />; },
+  },
   task: { name: "This task", draw: (task) => <TaskPanel key={task} id={task} /> },
   action: { name: "Action", draw: (of) => <KindActionPanel key={of} of={of} /> },
   turn: { name: "Turn into a task", draw: (thread) => <TurnPanel key={thread} id={thread} /> },
@@ -94,8 +98,8 @@ function panelIn(place: Place): Panel | undefined {
   const at = query.get("panel");
   const [, kind = "", of = ""] = /^([a-z-]+)\.(.+)$/.exec(at ?? "") ?? [];
   if (at === null || hash.length > LONGEST || !Object.hasOwn(PANELS, kind)) return undefined;
-  const { name, fills, draw } = PANELS[kind]!;
-  return { at, name, body: draw(of), ...(fills && { full: isFull(place) }) };
+  const { name, fills, same, draw } = PANELS[kind]!;
+  return { at: same?.(of) ?? at, link: at, name, body: draw(of), ...(fills && { full: isFull(place) }) };
 }
 
 /** Orchard's own addresses are far shorter. A longer one is not worth asking the Host about. */

@@ -2,7 +2,7 @@ import { cn } from "cn";
 import { Component, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Read } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Account, LeadMessage, LogLine, Run, ThreadMessage } from "../api/types.ts";
+import type { Account, Agent as Chosen, LeadMark, LeadMessage, LogLine, Run, ThreadMessage } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { ArrowDown, ArrowRight, Terminal } from "../components/icons.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
@@ -16,6 +16,7 @@ import { accountName, count, howItEnded, took } from "../ui/words.ts";
 import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, joinMessages, overlaps, prepend } from "./history.ts";
+import { aboutPlace } from "../screens/about.ts";
 import { Agent } from "./Agent.tsx";
 import { beside, inShort, isWaiting, named, reaches, read, rows, tally, within, type Did as Done, type Row } from "./steps.ts";
 import { Chunks, Message, Opened, titleOf, Work } from "./Steps.tsx";
@@ -87,7 +88,8 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
   const names = useRef(new Map<string, string>());
   const list = useMemo(() => {
     const here = <T extends { at: string }>(some: T[]) => (from === undefined ? some : some.filter(({ at }) => at >= from));
-    return named(rows(here(said.all), here(all), run, atWork), names.current);
+    const marks = said.all.flatMap((one) => ("marks" in one ? one.marks : []));
+    return named(rows(here(said.all), here(all), run, atWork, here(marks)), names.current);
   }, [said.all, all, from, run, atWork]);
   const turned = useMemo(() => turnsIn(list), [list]);
   const waiting = said.all.filter(isWaiting);
@@ -99,8 +101,9 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
   const lastWho = list.findLast(({ kind }) => kind === "who");
 
   const box = useRef<HTMLDivElement>(null);
+  const under = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
-  const { away, down } = useFollow(box, end, !fromTop);
+  const { away, down } = useFollow(box, under, end, !fromTop);
   const older = async () => {
     const done = await Promise.all([
       // Only what stops the other one from being shown, or both at once at the very beginning.
@@ -135,7 +138,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
           </>
         ) : <p className="quiet" aria-busy="true">Loading what was said…</p>}
       </div>
-      <div className={foot ? "sticky bottom-0 z-1 -mx-1 grid grid-cols-[minmax(0,1fr)] gap-1 bg-background px-1 pt-2 pb-4" : "sticky bottom-[calc(var(--dock,0px)+1rem)] z-1 h-0"}>
+      <div ref={under} className={foot ? "sticky bottom-0 z-1 -mx-1 grid grid-cols-[minmax(0,1fr)] gap-1 bg-background px-1 pt-2 pb-4" : "sticky bottom-[calc(var(--dock,0px)+1rem)] z-1 h-0"}>
         {away && <Button variant="outline" size="sm" className="absolute -top-9 left-1/2 -translate-x-1/2 rounded-lg bg-popover shadow-pop" onClick={down}><ArrowDown />Latest</Button>}
         {foot && <Beside all={all} to={to} />}
         {foot}
@@ -228,6 +231,7 @@ function OneRow({ row, to, accounts, project, opened, newest, before, alone }: {
         {to.is === "Lead" && <Mentioned text={row.message.text} project={project} />}
       </div>
     );
+    case "mark": return <Mark mark={row.mark} accounts={accounts} />;
     case "work": return <Did row={row} to={to} opened={opened && row.run === run?.generation} />;
     case "ended": return run && (
       <p className={`py-1.5 text-sm ${run.ending === "stopped" ? "text-muted-foreground" : "text-destructive"}`}>
@@ -235,6 +239,26 @@ function OneRow({ row, to, accounts, project, opened, newest, before, alone }: {
       </p>
     );
   }
+}
+
+/** Says between two messages when and why it is another conversation for the Lead from there on, or another Lead. */
+function Mark({ mark: { what, at, was, now }, accounts }: { mark: LeadMark; accounts: Account[] | undefined }) {
+  // Another account is named. What its tool took by itself then, nobody can say any more.
+  const same = was?.accountId === now?.accountId;
+  const who = ({ accountId, asks }: Chosen) => {
+    const account = accounts?.find(({ id }) => id === accountId);
+    return account ? <Agent account={account} of={asks || same ? { ...(asks && { asks }) } : undefined} /> : <Inert text={accountId} />;
+  };
+  return (
+    <div role="group" aria-label={what === "refreshed" ? "The Lead was refreshed" : "The Lead was changed"} className="flex items-center gap-3 py-3 text-sm text-muted-foreground before:h-px before:min-w-4 before:flex-1 before:bg-border after:h-px after:min-w-4 after:flex-1 after:bg-border">
+      <p className="max-w-3/4 text-center">
+        {what === "refreshed" ? <>You refreshed the Lead at <When at={at} />. It begins anew, without what stands above.</>
+          : !now ? <>You turned the Lead off at <When at={at} />.</>
+          : was ? <>You changed the Lead at <When at={at} />, from {who(was)} to {who(now)}.</>
+          : <>You chose a Lead at <When at={at} />: {who(now)}.</>}
+      </p>
+    </div>
+  );
 }
 
 type DidRow = Extract<Row<Line>, { kind: "work" }>;
@@ -256,6 +280,7 @@ function Owner({ message, waits }: { message: Line; waits?: string }) {
   return (
     <div role="group" aria-label="You" className="grid justify-items-end gap-0.5 pt-5 pb-3">
       <div className={`grid max-w-4/5 gap-1 rounded-lg rounded-br-sm px-4 py-2.5 text-lg leading-relaxed ${waits ? "border border-dashed border-input" : "bg-muted"}`}>
+        {"about" in message && message.about && <p className="text-sm text-muted-foreground">About <a className="text-primary" href={href(...aboutPlace(message.about))}><Inert text={message.about.says} /></a></p>}
         <p><Inert text={message.text} /></p>
         {"thread" in message && message.thread && <p className="text-sm">With the thread <a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a></p>}
         {"initiative" in message && message.initiative && <p className="text-sm">For the initiative <a className="text-primary" href={href(["initiatives", message.initiative.initiativeId])}><Inert text={message.initiative.name} /></a></p>}

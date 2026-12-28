@@ -1,50 +1,61 @@
-import { useEffect, useId } from "react";
+import { useEffect, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Lead, LeadMessage, Project } from "../api/types.ts";
+import type { Lead, LeadMessage, Project, RefreshLead } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/dialog.tsx";
+import { Again, ChevronDown } from "../components/icons.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.tsx";
 import { PanelTitle } from "../frame/SidePanel.tsx";
-import { Composer, Note, Tool, useWritten } from "../talk/Composer.tsx";
-import { nextAs } from "../talk/models.ts";
+import { Agent } from "../talk/Agent.tsx";
+import { Composer, Known, markBelow, Note, Tool, useWritten, type IsAbout } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
+import { nextAs } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
-import { arrive } from "../ui/focus.ts";
-import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
-import { useChange, useRead } from "../ui/use.ts";
+import { Act, Wait } from "../ui/parts.tsx";
+import { go, href, swapPanel } from "../ui/route.ts";
+import { useShown } from "../ui/shown.ts";
+import { DoneContext, focusOn, useChange, useRead } from "../ui/use.ts";
+import { aboutSays, leadPanel, type Thing } from "./about.ts";
+import { Settings } from "./Lead.tsx";
+import { NotListed } from "./AgentLine.tsx";
 import { toLead, Starts, theLead } from "./LeadRun.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ListsWait } from "./Proposal.tsx";
-import { TALK } from "./Threads.tsx";
 
-// Where the owner and the Lead of a project write to each other. What the Lead writes is a word and decides nothing.
+// Where the owner and the Lead of a project write to each other, beside any page. What the Lead writes is a word and decides nothing.
 
-export function LeadTalkPage({ id }: { id: string }) {
-  return (
-    <WaitPage of={useRead(paths.read.projects)} name="project">
-      {(projects) => {
-        const project = projects.find((one) => one.id === id);
-        if (!project) return <Missing title="This project does not exist" />;
-        return (
-          <div className={TALK}>
-            <Title name={`The Lead of ${project.name}`} focus={!project.lead} className="sr-only">The Lead of <Inert text={project.name} /></Title>
-            <WithLead project={project} />
-          </div>
-        );
-      }}
-    </WaitPage>
-  );
+/** It had a page of its own, and that address still leads to the conversation. */
+export function ToLeadPanel({ id }: { id: string }) {
+  useEffect(() => go(href(["projects", id], { panel: leadPanel(id) }), { replace: true }), [id]);
+  return null;
 }
 
-/** The same beside a page of the project or one of its tasks. */
-export function LeadPanel({ id }: { id: string }) {
+/** `about` is what the owner opened it from. */
+export function LeadPanel({ id, about }: { id: string; about: Thing | undefined }) {
+  const talk = useRead(paths.read.leadTalk(id));
+  const accounts = useAccounts().value;
   return (
     <Wait of={useRead(paths.read.projects)} what="the Lead">
       {(projects) => {
         const project = projects.find((one) => one.id === id);
         if (!project) return <PanelTitle name="Not found">This project does not exist</PanelTitle>;
+        const { lead } = project;
         return (
           <div className="flex grow flex-col">
-            <PanelTitle name={`The Lead of ${project.name}`}>The Lead of <Inert text={project.name} /></PanelTitle>
-            <div className="mx-auto flex w-full max-w-[calc(var(--col-reading)+2rem)] flex-1 flex-col px-4 pt-3"><WithLead project={project} opened /></div>
+            <PanelTitle name={`The Lead of ${project.name}`} end={lead && talk.value && <Refresh project={id} lead={lead} talk={talk.value} />}>The Lead of <Inert text={project.name} /></PanelTitle>
+            <div className="mx-auto flex w-full max-w-[calc(var(--col-reading)+2rem)] flex-1 flex-col px-4 pt-3">
+              <Wait of={talk} what="what was said">
+                {(talk) => (
+                  <Conversation to={theLead(id, lead)} talk={talk} accounts={accounts} project={id} foot={
+                    <>
+                      <ListsWait project={id} />
+                      {lead ? <Reply project={project} lead={lead} talk={talk} about={about} />
+                        : <p>This project has no Lead. <a className="text-primary" href={href(["projects", id, "settings"])}>Choose one in the project’s settings</a>, and then you can write to it.</p>}
+                    </>
+                  } />
+                )}
+              </Wait>
+            </div>
           </div>
         );
       }}
@@ -52,53 +63,108 @@ export function LeadPanel({ id }: { id: string }) {
   );
 }
 
-/** What it stands in is a column that is as high as it can be. In a panel that the owner just `opened`, the field takes the focus from it. */
-function WithLead({ project, opened = false }: { project: Project; opened?: boolean }) {
-  const { id, lead } = project;
-  const talk = useRead(paths.read.leadTalk(id));
-  const accounts = useAccounts().value;
-  return (
-    <Wait of={talk} what="what was said">
-      {(talk) => (
-        <Conversation key={id} to={theLead(id, lead)} talk={talk} accounts={accounts} project={id} foot={
-          <>
-            <ListsWait project={id} />
-            {lead ? <Reply project={project} lead={lead} talk={talk} opened={opened} />
-              : <p>This project has no Lead. <a className="text-primary" href={href(["projects", id, "settings"])}>Choose one in the project’s settings</a>, and then you can write to it.</p>}
-          </>
-        } />
-      )}
-    </Wait>
-  );
-}
+const FIELD = "to-lead";
 
-function Reply({ project, lead, talk, opened }: { project: Project; lead: Lead; talk: LeadMessage[]; opened: boolean }) {
+function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; talk: LeadMessage[]; about: Thing | undefined }) {
   const written = useWritten(`lead ${project.id}`);
   const change = useChange(undefined, true);
-  // The same conversation can stand on the page and beside it.
-  const field = useId();
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
+  const task = useRead(about && paths.read.task(about.taskId));
+  const says = about && task.value && aboutSays(task.value, about);
+  // Else a message would go without it, and nobody had said so.
+  const gone = about !== undefined && says === undefined && (task.value !== undefined || task.refusal !== undefined);
+  const at = leadPanel(project.id, about);
+  const [opened, open] = useState<string>();
   useEffect(() => {
-    if (opened) {
-      if (document.activeElement?.matches("[data-panel]")) document.getElementById(field)?.focus({ preventScroll: true });
-    } else arrive(document.getElementById(field));
-  }, [opened, field]);
+    // The panel was opened for this, or once more from something else.
+    if (document.activeElement?.matches("[data-panel]") || opened !== undefined && opened !== at) focusOn(FIELD);
+    open(at);
+  }, [at]);
+  const swap = (from: string, to?: Thing) => swapPanel(from, leadPanel(project.id, to));
+  const isAbout: IsAbout | undefined = about && { of: about, says, gone, take: () => swap(at) };
+  // What was opened since stays, because its message is still to come.
+  const sent = (was: Thing | undefined) => { if (was || gone) swap(was ? leadPanel(project.id, was) : at); };
   return (
-    <Composer to={theLead(project.id, lead)} talk={talk} written={written} id={field} label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...toLead(project.paused, lead, account)}
-      tools={<LeadTool project={project} lead={lead} />} />
+    <>
+      {gone && <p className="note">What you opened this from is not there any more, so the Lead gets only your words.</p>}
+      <Composer to={theLead(project.id, lead)} talk={talk} written={written} id={FIELD} label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...toLead(project.paused, lead, account)}
+        about={isAbout} done={sent} back={(was) => swap(at, was)} tools={<LeadTool project={project} lead={lead} />} />
+    </>
   );
 }
 
-/** Its account is a setting of the project, so here one only sees it. */
-export function LeadTool({ project: { id, paused }, lead }: { project: Project; lead: Lead }) {
-  const account = useAccounts().value?.find((one) => one.id === lead.accountId);
+const REFRESH = <><Again />Refresh</>;
+
+/** The Lead begins a fresh conversation. One that is at work is only stopped after the owner said so. */
+function Refresh({ project, lead, talk }: { project: string; lead: Lead; talk: LeadMessage[] }) {
+  const [asking, ask] = useState(false);
+  const last = talk.at(-1);
+  const off = !last ? "Nothing was said yet." : last.marks.some(({ what }) => what === "refreshed") && "Nothing was said since the last time.";
+  // Once open it stays, so that whoever reads it sees that the Lead ended meanwhile.
+  if (lead.status !== "working" && !asking) return <Begin {...{ project, lead, talk }} off={off} />;
+  return (
+    <Dialog open={asking} onOpenChange={ask}>
+      <DialogTrigger render={<Button variant="outline" size="sm" className="touch:min-h-touch" focusableWhenDisabled disabled={!last} title={last ? TITLE : "Nothing was said yet."} />}>{REFRESH}</DialogTrigger>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Stop the Lead and begin a fresh conversation?</DialogTitle></DialogHeader>
+        <p>The Lead is at work. Refreshing stops it now. Questions that it was looking at come to you. A message of yours without an answer stays, and goes to the Lead with your next tap on Send.</p>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>Keep it at work</DialogClose>
+          <DoneContext value={() => ask(false)}><Begin {...{ project, lead, talk }} off={false} stops /></DoneContext>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const TITLE = "Begin a fresh conversation. What was said stays here for you.";
+
+function Begin({ project, lead: { status, run }, talk, off, stops = false }: { project: string; lead: Lead; talk: LeadMessage[]; off: string | false; stops?: boolean }) {
+  const change = useChange();
+  const silent = () => undefined;
+  const shown = useShown({ generation: run?.generation ?? 0, working: status === "working", newest: talk.at(-1)?.n ?? 0, mark: markBelow(talk) }, {
+    // What was said stands beside it, and so does another line.
+    generation: stops ? "which run of the Lead this is" : silent, newest: silent, mark: silent, working: "whether the Lead is at work",
+  });
+  return (
+    <Act change={change} shown={shown} off={off} hush size={stops ? undefined : "sm"} look={stops ? "stop" : "plain"} title={off || TITLE} className="touch:min-h-touch" onAct={({ mark, ...was }) =>
+      void change.send<LeadMessage[], RefreshLead>(`${paths.project(project)}/lead/refresh`, { ...was, ...(mark !== undefined && { mark }) }, {
+        say: "The Lead begins anew with your next message", shows: paths.read.leadTalk(project), focus: FIELD,
+      })}>{stops ? "Stop it and refresh" : REFRESH}</Act>
+  );
+}
+
+const CHANGE = "Change the Lead", CHANGING = "changing-the-lead";
+
+/** Who answers, and how to choose another one for the project. */
+export function LeadTool({ project, lead }: { project: Project; lead: Lead }) {
+  const accounts = useAccounts().value;
+  const account = accounts?.find((one) => one.id === lead.accountId);
+  const [changing, change] = useState(false);
+  const back = () => { change(false); focusOn(CHANGE); };
   return (
     <>
-      <Tool account={account} of={nextAs(lead.asks)} who="Lead">
-        {account && <Starts account={account} />}
-        <p><a className="text-primary" href={href(["projects", id, "settings"])}>Change the Lead</a></p>
+      <Tool account={account}>
+        <Popover onOpenChange={() => change(false)}>
+          <PopoverTrigger render={<Button variant="ghost" size="sm" className="min-w-0 font-normal text-muted-foreground" />}>
+            <span className="sr-only">Who answers: </span>
+            <span className="min-w-0 truncate">{account ? <Agent account={account} of={nextAs(lead.asks)} /> : "The Lead"}</span>
+            <ChevronDown />
+          </PopoverTrigger>
+          <PopoverContent aria-label={changing ? CHANGE : "Who answers"} className="grid w-[calc(100vw-1rem)] grid-cols-[minmax(0,1fr)] gap-2 p-3 text-sm sm:w-96">
+            {changing && accounts ? (
+              <div id={CHANGING} tabIndex={-1} className="outline-none [&>.panel]:border-0 [&>.panel]:p-1"><Settings heading="h2" project={project} accounts={accounts} close={back} /></div>
+            ) : (
+              <>
+                {account && <><Starts account={account} /><Known account={account} who="Lead" /></>}
+                {accounts && <Button id={CHANGE} variant="outline" size="sm" className="justify-self-start touch:min-h-touch" onClick={() => { change(true); focusOn(CHANGING); }}>{CHANGE}</Button>}
+              </>
+            )}
+          </PopoverContent>
+        </Popover>
+        {account && lead.status !== "working" && <NotListed brief account={account} asks={lead.asks} />}
       </Tool>
-      {paused && <Note of="pause">The project is paused.</Note>}
+      {project.paused && <Note of="pause">The project is paused.</Note>}
     </>
   );
 }
