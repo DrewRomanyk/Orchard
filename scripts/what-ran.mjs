@@ -16,6 +16,8 @@ export const hasRepeated = (status) => status?.state === "success" && [QUICK, "o
 export const PASSED_THE_WHOLE = "Passed the whole";
 /** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */
 export const lastLinux = statuses => statuses.find(one => one.context === "Linux" && ["success", "failure"].includes(one.state));
+/** Whether such a result is of a check that ran, good or not. GitHub also marks a job as good that only said that nobody checked a draft, and what failed before its first step says nothing about the change. */
+export const isOfCheck = status => status?.state === "success" ? status.description.startsWith("Passed ") : status?.state === "failure" && !/^Failed with \S+ before any step did/.test(status.description);
 /** How the status of `next` begins if each test that failed passed in all tries. Any other failure is real. */
 export const ONLY_BY_CHANCE = "Red by chance only";
 
