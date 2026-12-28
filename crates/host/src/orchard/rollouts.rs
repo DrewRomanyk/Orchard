@@ -34,7 +34,7 @@ use crate::types::*;
 /// How often it reads the numbers of a flag that somebody has.
 const EVERY: i64 = 60_000;
 /// How often it decides in one go, such as before and after a move.
-const IN_ONE_GO: usize = 4;
+const IN_ONE_GO: usize = 6;
 
 /// How the kind of a flag does what a schedule says.
 struct Way {
@@ -452,12 +452,11 @@ fn can(one: &RolloutView) -> Vec<RolloutDoes> {
     }
     let said = one.stands.as_ref().map(|(said, _)| said);
     let asks = matches!(said, Some(Next::Asks(_)));
-    let is_open = one.at.share > 0.0 || matches!(said, Some(Next::Asks(Ask::MovedByHand(_))));
     let all = [
         (RolloutDoes::Yes, said.and_then(yes_to).is_some()),
         (RolloutDoes::GoOn, one.paused),
         (RolloutDoes::Pause, !one.paused && !one.at.off && !asks),
-        (RolloutDoes::Off, is_open),
+        (RolloutDoes::Off, one.may_be_open()),
         (RolloutDoes::Leave, true),
     ];
     let all = all.into_iter().filter(|(_, can)| *can);
@@ -602,7 +601,7 @@ impl Orchard {
         }
         let (kinds, now) = (self.all_kinds().await?, self.clock());
         for one in all {
-            let every = match one.at.share > 0.0 || one.at.off {
+            let every = match one.may_be_open() || one.at.off {
                 true => EVERY,
                 false => self.every_of(&kinds, &one.flag).await?.max(EVERY),
             };
@@ -650,7 +649,7 @@ impl Orchard {
     async fn move_flag(&self, id: &str) -> Reply<()> {
         // Nobody else waits for this one, so whoever has it can wait for the turn of an artifact.
         let _own = self.artifacts.turn(&format!("rollout {id}")).await;
-        let mut place = AtPlace::NotYet;
+        let (mut place, mut may_be_open) = (AtPlace::NotYet, false);
         for _ in 0..IN_ONE_GO {
             if self.is_closing() {
                 return Ok(());
@@ -660,16 +659,15 @@ impl Orchard {
                 return Ok(());
             };
             let (all, now) = (self.all_kinds().await?, self.clock());
-            let mut measured = Vec::with_capacity(one.numbers.len());
-            for number in &one.numbers {
-                // As long as nobody has it, a number says nothing about it.
-                measured.push(match one.at.share > 0.0 {
-                    true => {
-                        self.measure(&all, number, one.at.read_to.min(now), now)
-                            .await
-                    }
-                    false => None,
-                });
+            // As long as nobody has it, a number says nothing about it.
+            let mut measured = None;
+            if may_be_open || one.may_be_open() {
+                let from = one.at.read_to.min(now);
+                let mut found = Vec::with_capacity(one.numbers.len());
+                for number in &one.numbers {
+                    found.push(self.measure(&all, number, from, now).await);
+                }
+                measured = Some(found);
             }
             fault::point("read for a flag");
             let turn = self.artifacts.turn(&one.flag).await;
@@ -698,7 +696,7 @@ impl Orchard {
                 turn: one.turn,
                 flag: look,
                 place,
-                measured: &measured,
+                measured: measured.as_deref(),
                 way: way.as_ref().map(|way| store::Way {
                     share: &way.share,
                     with: &way.with,
@@ -712,7 +710,11 @@ impl Orchard {
             let moved = self.store.move_on(SPACE, looked, now).await?;
             let (id, action, version, input) = match moved {
                 FlagMove::Stands => return Ok(()),
-                FlagMove::Stale => continue,
+                FlagMove::Stale | FlagMove::LookAgain => continue,
+                FlagMove::LookAtNumbers => {
+                    may_be_open = true;
+                    continue;
+                }
                 FlagMove::LookAtPlace => {
                     drop(turn);
                     let Some(at) = &one.place else { return Ok(()) };
@@ -751,6 +753,7 @@ impl Orchard {
                 operation: operation.clone(),
             };
             self.carry_out(known, asked, &one.flag, turn).await;
+            may_be_open = true;
         }
         Ok(())
     }

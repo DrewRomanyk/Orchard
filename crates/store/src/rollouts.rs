@@ -7,8 +7,8 @@ use orchard_core::{
     artifact::{ByShare, Contains, Measured, Value, Values},
     point::{Point, Reading, Source},
     rollout::{
-        Ask, At, Crossed, Ended, Hold, Live, Next, Now, Schedule, Tried, Why, is, named, next,
-        percent,
+        Ask, At, Crossed, Ended, Hold, Live, Next, Now, Schedule, Tried, Why, is, may_be_open,
+        named, next, open_at_most, percent,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,19 @@ pub struct RolloutView {
     pub moves: Vec<MoveView>,
 }
 
+impl RolloutView {
+    /// Whether somebody can have the flag, as far as the last look and the last move say.
+    pub fn may_be_open(&self) -> bool {
+        let last = self.moves.first();
+        let not_seen = last.is_some_and(|last| last.becomes > 0.0 && last.seen_at.is_none());
+        let by_hand = matches!(
+            self.stands,
+            Some((Next::Asks(Ask::MovedByHand(_) | Ask::ChangedByHand), _))
+        );
+        self.at.share > 0.0 || not_seen || by_hand
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MoveView {
     pub action: String,
@@ -132,7 +145,8 @@ pub struct Looked<'a> {
     /// The look at the flag that was made for this. `None` if nobody could look.
     pub flag: Option<i64>,
     pub place: AtPlace,
-    pub measured: &'a [Option<Measured>],
+    /// `None` if nobody asked, because as far as Orchard knew nobody has the flag.
+    pub measured: Option<&'a [Option<Measured>]>,
     /// `None` if its kind cannot do it any more.
     pub way: Option<Way<'a>>,
     pub kind: &'a OfKind,
@@ -171,6 +185,11 @@ pub enum FlagMove {
     Stale,
     /// It would go up, and only a new look at the place says whether the change is still there.
     LookAtPlace,
+    /// Somebody can have the flag, and nobody asked for its numbers.
+    LookAtNumbers,
+    /// The numbers were also about the time before the step, or before a gap. Now they can be asked for
+    /// the step alone.
+    LookAgain,
     /// It is saved as running, and its program may start.
     Now {
         id: String,
@@ -438,17 +457,17 @@ pub(crate) async fn begin(
     if !rights.is_empty() && !asked.eq(schedules.iter().map(|one| &*one.text)) {
         return Ok(Err(Refusal::Outdated));
     }
-    let open: Vec<(String, String, f64, String)> = sqlx::query_as(
-        "SELECT r.id, r.artifact, r.share, a.title FROM rollouts r
+    let open: Vec<(String, i64, bool, String)> = sqlx::query_as(&format!(
+        "SELECT r.artifact, r.read_to, {CAN_BE_OPEN}, a.title FROM rollouts r
         JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
-        WHERE r.space=? AND r.task=? AND r.ended IS NULL",
-    )
+        WHERE r.space=? AND r.task=? AND r.ended IS NULL"
+    ))
     .bind(space)
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
-    let nobody_watches = |(_, flag, share, _): &&(String, String, f64, String)| {
-        *share > 0.0 && rights.iter().all(|one| one.flag != flag)
+    let nobody_watches = |(flag, _, can_be_open, _): &&(String, i64, bool, String)| {
+        *can_be_open && rights.iter().all(|one| one.flag != flag)
     };
     if let Some((_, _, _, title)) = open.iter().find(nobody_watches) {
         return Ok(Err(Refusal::FlagIsOpen(title.clone())));
@@ -487,11 +506,14 @@ pub(crate) async fn begin(
             );
             return Ok(Err(Refusal::Schedule(why)));
         }
+        // Nobody read the numbers since then, and they can have crossed a limit.
+        let before = open.iter().find(|(flag, ..)| flag == one.flag);
+        let read_to = before.map_or(one.now, |(_, read_to, ..)| one.now.min(*read_to));
         let id = new_id(tx, "o").await?;
         sqlx::query(
             "INSERT INTO rollouts(space,id,task,publication,newest,artifact,place,numbers,schedule,
                 says,digest,set_by,set_at,share,since,read_to,asked_at)
-            SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?12,?12,?12
+            SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?12,?14,?12
             FROM revisions WHERE space=?1 AND task=?3",
         )
         .bind(space)
@@ -507,6 +529,7 @@ pub(crate) async fn begin(
         .bind(tap.owner)
         .bind(one.now)
         .bind(one.share)
+        .bind(read_to)
         .execute(&mut *tx)
         .await?;
     }
@@ -588,6 +611,11 @@ impl RolloutsOf<'_> {
     }
 }
 
+/// Whether somebody can have the flag of `r`. A move upwards that nobody saw yet can have happened.
+const CAN_BE_OPEN: &str = "(r.share>0 OR EXISTS (SELECT 1 FROM rollout_moves m
+    JOIN artifact_actions x ON x.space=m.space AND x.id=m.action
+    WHERE m.space=r.space AND m.rollout=r.id AND m.closed=0 AND m.becomes>0 AND x.state<>'refused'))";
+
 /// The title of a flag there that somebody gets while Orchard watches it. Whoever ends a task asks this
 /// first, because after that nobody would watch.
 pub(crate) async fn watched(
@@ -598,7 +626,7 @@ pub(crate) async fn watched(
     let (open, which, id) = of.sql();
     sqlx::query_scalar(&format!(
         "SELECT a.title FROM rollouts r JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
-        WHERE {open}{which} AND r.share>0 ORDER BY r.rowid LIMIT 1"
+        WHERE {open}{which} AND {CAN_BE_OPEN} ORDER BY r.rowid LIMIT 1"
     ))
     .bind(space)
     .bind(id)
@@ -998,10 +1026,16 @@ impl Store {
             share: there.share,
             as_agreed: there.as_agreed,
             live: &live,
-            numbers: looked.measured,
+            numbers: looked.measured.unwrap_or_default(),
             hold: held(&mut tx, &row, looked.digest).await?,
             tried: last.map(|(_, tried)| tried),
         };
+        if looked.measured.is_none()
+            && !schedule.watch.is_empty()
+            && may_be_open(given.share, &given.at, given.tried.as_ref())
+        {
+            return Ok(FlagMove::LookAtNumbers);
+        }
         let (at, said) = next(&schedule, &given);
         // Whoever waits for the change asks for it as well, or it would wait for a look by chance.
         let needs_place = matches!(
@@ -1041,7 +1075,7 @@ impl Store {
         .bind(now)
         .bind(json(&stored(&said)))
         .bind(since)
-        .bind(measured_json(looked.measured))
+        .bind(measured_json(looked.measured.unwrap_or_default()))
         .bind(done)
         .execute(&mut *tx)
         .await?;
@@ -1051,6 +1085,11 @@ impl Store {
             }
             Next::Off(_) => {
                 begin_move(&mut tx, &row, &looked, &there, (at, 0.0, &said), now).await?
+            }
+            Next::Stands(Why::Watching { .. })
+                if last.is_none() && at.read_to > given.at.read_to && at.read_to == at.since =>
+            {
+                FlagMove::LookAgain
             }
             _ => FlagMove::Stands,
         };
@@ -1173,7 +1212,9 @@ impl Store {
             RolloutTap::Off => {
                 at.off = true;
                 // Somebody else can have opened it, and then it is not what Orchard gave.
-                at.share = at.share.max(open_now(&row)?);
+                let last = last_move(&mut tx, space, id).await?;
+                let most = open_at_most(None, &at, last.as_ref().map(|(_, tried)| tried));
+                at.share = most.max(open_now(&row)?);
                 close_last(&mut tx, (space, id)).await?;
             }
             RolloutTap::Yes(shown) => {
@@ -1194,7 +1235,8 @@ impl Store {
                 }
                 if !matches!(asked, Ask::NextStep(_)) {
                     close_last(&mut tx, (space, id)).await?;
-                    (at.since, at.read_to, at.next) = (now, now, false);
+                    // What was not read yet can still cross a limit.
+                    (at.since, at.next) = (now, false);
                 }
                 paused = false;
             }

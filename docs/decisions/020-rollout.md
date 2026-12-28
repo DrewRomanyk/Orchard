@@ -48,7 +48,7 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 | The design names no number | The owner is asked after the time of each step |
 | A limit is crossed | Off at once. Going up again needs the owner and begins with the first step. |
 | What ran does not have the change any more, or nobody can tell | Stands still, and the time begins again once it is there |
-| Somebody else moved the flag, or it gives another variant | Stands still and asks. A crossed limit still turns it off. |
+| Somebody else moved the flag, or it gives another variant | Stands still and asks. A crossed limit still turns it off, also if the first step had not come yet. |
 | The owner paused it, the project is paused, or a newer version of the design is there | Stands still. A crossed limit still turns it off. |
 
 **Turning off needs less than going up.** It is the direction that harms nobody more, and the owner agreed to it with the schedule. So a pause and a move by hand do not stop it.
@@ -61,6 +61,7 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 - **Only a reading says that a move happened.** What the program answered is not enough. If the flag has the new share, the step begins with that reading. If it has the old one, nothing happened.
 - **A lost answer** is looked up once with the question of the kind. If nobody can tell, the owner decides. Only turning off is tried again without that, because off twice is off.
 - **A step needs its whole time in the data and not on the clock.** The source says from when to when it knows a number without a gap, and only that counts. So after a sleep of two days Orchard reads the time that it missed. A clock that jumped ahead moves nothing, because the data does not reach that far.
+- **What nobody read yet can still turn the flag off.** Orchard keeps up to when it compared the numbers, and asks from there, also if it stopped right after it opened the flag, or if a yes or another approval came in between. For the step itself only what was measured since its beginning counts.
 - **A clock that went back** makes the time of the step begin again.
 - **A program whose kind [asks before it writes](../../contracts/artifact/README.md) hears a tap until then.** So a pause, "off" or a yes that ended in between still stops it.
 - **Only stand-ins turn the clock.** With them a file called `clock` in their folder adds milliseconds to the time of a rollout. No other build and no other start reads it.

@@ -12,6 +12,8 @@ const ENDS: &str = "```";
 
 const HOUR: i64 = 60 * 60_000;
 const MOST_STEPS: usize = 10;
+/// In percent. A smaller share is too close to none at all.
+const SMALLEST: f64 = 0.01;
 const MOST_WATCHED: usize = 5;
 const LONGEST_STEP: i64 = 60 * 24 * HOUR;
 /// How far a number may be behind. Older than that, nobody knows how it is now.
@@ -328,6 +330,12 @@ fn steps(text: &str) -> Result<Vec<Step>, String> {
         if !(step.share > 0.0 && step.share <= 100.0) {
             return Err(format!("{}% is no share of all people.", step.share));
         }
+        if step.share < SMALLEST {
+            return Err(format!(
+                "{}% is too little, a step has {SMALLEST}% at least.",
+                step.share
+            ));
+        }
         if !(HOUR..=LONGEST_STEP).contains(&step.lasts) {
             return Err(format!("“{one}” has to last 1 hour to 60 days."));
         }
@@ -453,7 +461,8 @@ pub struct At {
     pub share: f64,
     /// Since when the time of this step counts.
     pub since: i64,
-    /// Up to when every number was compared with the limit that turns the flag off.
+    /// Up to when every number was compared with the limit that turns the flag off. Before
+    /// [`At::since`] if the step began before the numbers of the one before it were all read.
     pub read_to: i64,
     /// It has to be off, or is, and only the owner lets it go up again.
     pub off: bool,
@@ -591,6 +600,18 @@ pub enum Ask {
     CannotMove,
 }
 
+/// The most that people can have now. If nobody can read the flag, that is also what the last move would
+/// have given, unless it is sure that it did nothing.
+pub fn open_at_most(share: Option<f64>, at: &At, tried: Option<&Tried>) -> f64 {
+    let tried = tried.filter(|tried| tried.ended != Ended::Refused);
+    share.unwrap_or_else(|| tried.map_or(at.share, |tried| at.share.max(tried.to)))
+}
+
+/// Whether the numbers say something about the flag.
+pub fn may_be_open(share: Option<f64>, at: &At, tried: Option<&Tried>) -> bool {
+    open_at_most(share, at, tried) > SAME
+}
+
 /// Where the rollout is then, and what comes next. Whoever keeps the first does it in one step with
 /// writing down the second.
 pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
@@ -610,15 +631,15 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     if tried.is_some_and(|tried| tried.ended == Ended::Running) {
         return (at, Next::Stands(Why::Moving));
     }
-    let is_open = given.share.map_or(at.share > 0.0, |share| share > SAME);
+    let most = open_at_most(given.share, &at, tried.as_ref());
     // It stays wrong until it was seen off, also if somebody opened it by hand after that.
     let turns_off = at.off && at.share > SAME;
     if let Some(crossed) = crossed(schedule, given.numbers)
-        && is_open
+        && most > SAME
         && !turns_off
     {
         at.off = true;
-        at.share = at.share.max(given.share.unwrap_or(at.share));
+        at.share = at.share.max(most);
         return (at, turn_off(given, Some(crossed)));
     }
     if turns_off && given.share.is_none_or(|share| share > SAME) {
@@ -648,7 +669,7 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
             at = At {
                 share: tried.to,
                 since: now,
-                read_to: now,
+                read_to: read_to(schedule, given, at),
                 next: false,
                 ..at
             };
@@ -721,6 +742,10 @@ fn time_over(schedule: &Schedule, given: &Now<'_>, at: At) -> Result<(At, i64), 
     if schedule.watch.is_empty() {
         return Ok((at, now - at.since));
     }
+    // What was not read before the step began can still cross a limit. For the step itself it says
+    // nothing, so the next look asks only from its beginning.
+    let catches_up = at.read_to < at.since;
+    let of = schedule.lasts(at.share);
     let mut until = now;
     let mut begins = (at.since, 0);
     for (watch, wanted) in schedule.watch.iter().enumerate() {
@@ -734,7 +759,7 @@ fn time_over(schedule: &Schedule, given: &Now<'_>, at: At) -> Result<(At, i64), 
             };
         };
         let value = wanted.worst(&measured);
-        if !wanted.is_good(value) {
+        if !catches_up && !wanted.is_good(value) {
             let at = At {
                 since: now,
                 read_to: read_to(schedule, given, at),
@@ -747,20 +772,27 @@ fn time_over(schedule: &Schedule, given: &Now<'_>, at: At) -> Result<(At, i64), 
             begins = (measured.from, watch);
         }
     }
+    if catches_up {
+        let read_to = read_to(schedule, given, at).min(at.since);
+        return Err((At { read_to, ..at }, Why::Watching { over: 0, of }));
+    }
     let (since, watch) = begins;
     let gap = since - at.since;
-    let at = match gap {
-        0 => at,
-        _ => At {
-            since,
-            read_to: since,
-            ..at
-        },
+    let over = (until - since).max(0);
+    if gap == 0 {
+        return Ok((at, over));
+    }
+    let at = At {
+        since,
+        read_to: since,
+        ..at
     };
-    // Many sources only know their first value a little later.
+    // Many sources only know their first value a little later. The numbers are about the time before
+    // that as well, so only those of the next look can let it go up.
+    let over = over.min(of);
     match gap > FRESH {
         true => Err((at, Why::Gap(watch))),
-        false => Ok((at, until - since)),
+        false => Err((at, Why::Watching { over, of })),
     }
 }
 

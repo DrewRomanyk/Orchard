@@ -302,6 +302,29 @@ fn a_stop_at_any_point_writes_a_step_once() {
     }
 }
 
+/// It stops right after it opened the flag, and what people meet then is bad.
+#[test]
+fn a_limit_that_was_crossed_while_orchard_was_away_turns_the_flag_off() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    host.stop();
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    Orchard::dies(&shop.place, &[OFTEN, ("ORCHARD_DIE_AT", "a kind did it")]);
+    assert_eq!(shop.flag(), (true, 10));
+
+    shop.passes(HOUR, 0.4);
+    let host = shop.host();
+    let asks = until_state(&host, &task, "asks");
+    assert!(text(&asks["now"]).contains("was 0.4"), "{asks}");
+    assert!(!shop.flag().0, "it is off");
+    host.stop();
+}
+
 /// The flag is often made only by the change itself. So the yes for it can come after the design.
 #[test]
 fn the_yes_for_a_flag_can_come_later_and_hands_move_it_too() {

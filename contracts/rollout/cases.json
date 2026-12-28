@@ -67,6 +67,11 @@
       "says": "The schedule of “menu”: each step has to be more than the one before."
     },
     {
+      "why": "a share that is nearly none",
+      "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 0.009% for 1 day, 100% for 1 day", "```"],
+      "says": "The schedule of “menu”: 0.009% is too little, a step has 0.01% at least."
+    },
+    {
       "why": "a step without a time",
       "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 10%", "```"],
       "says": "The schedule of “menu”: “10%” is no step. One is such as “10% for 24 hours” or “50% for 2 days”."

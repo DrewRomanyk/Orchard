@@ -303,10 +303,22 @@ impl Menu {
 
     async fn decide_after(&self, turn: i64, flag: i64, place: AtPlace) -> Result<FlagMove> {
         let one = self.view().await?;
-        let numbers = [match one.at.share > 0.0 {
-            true => self.measured(one.at.read_to),
-            false => None,
-        }];
+        let moved = self.decide_with(turn, flag, place, one.may_be_open()).await;
+        match moved? {
+            FlagMove::LookAtNumbers => self.decide_with(turn, flag, place, true).await,
+            moved => Ok(moved),
+        }
+    }
+
+    async fn decide_with(
+        &self,
+        turn: i64,
+        flag: i64,
+        place: AtPlace,
+        measures: bool,
+    ) -> Result<FlagMove> {
+        let one = self.view().await?;
+        let numbers = [self.measured(one.at.read_to)];
         let share = by_share();
         let with = Values::from([("variant".into(), Value::Text("new".into()))]);
         let shows = BTreeMap::from([("variant".to_owned(), "variant".to_owned())]);
@@ -315,7 +327,7 @@ impl Menu {
             turn,
             flag: self.outside.share.map(|_| flag),
             place,
-            measured: &numbers,
+            measured: measures.then_some(&numbers),
             way: Some(Way {
                 share: &share,
                 with: &with,
@@ -374,11 +386,11 @@ impl Menu {
     /// Everything that the Host does at one time: look, move, and look again until nothing is to do.
     async fn tick(&mut self) -> Result<Next> {
         let mut place = AtPlace::NotYet;
-        for _ in 0..4 {
+        for _ in 0..6 {
             let turn = self.view().await?.turn;
             match self.decide(turn, place).await? {
                 FlagMove::Stands => break,
-                FlagMove::Stale => {}
+                FlagMove::Stale | FlagMove::LookAgain => {}
                 FlagMove::LookAtPlace => place = AtPlace::Looked(self.look_at_place().await?),
                 moved => {
                     let FlagMove::Now { id, .. } = &moved else {
@@ -656,6 +668,139 @@ async fn what_does_not_work_is_tried_three_times() -> Result<()> {
         menu.now += HOUR;
     }
     assert_eq!(menu.later(DAY).await?, Next::Asks(Ask::CannotMove));
+    Ok(())
+}
+
+/// Orchard stopped right after it wrote, so it never saw that somebody has the flag. The numbers from
+/// then on count all the same.
+#[tokio::test]
+async fn a_limit_that_was_crossed_before_the_first_look_turns_it_off() -> Result<()> {
+    for ended in [ActionState::Did, ActionState::Unsure] {
+        let mut menu = Menu::open().await?;
+        let turn = menu.view().await?.turn;
+        let place = AtPlace::Looked(menu.look_at_place().await?);
+        let moved = menu.decide(turn, place).await?;
+        menu.write(&moved);
+        menu.ends(&moved, ended).await?;
+        let one = menu.view().await?;
+        assert_eq!((one.at.share, one.may_be_open()), (0.0, true));
+        menu.look_at_flag().await?;
+        menu.worst = 0.3;
+        menu.now += HOUR;
+        // Nobody can read the flag, and off is safe without that.
+        let there = menu.outside.clone();
+        menu.outside.share = None;
+        let turn = menu.view().await?.turn;
+        let moved = menu.decide(turn, AtPlace::NotYet).await?;
+        menu.outside = there;
+        menu.write(&moved);
+        menu.ends(&moved, ActionState::Did).await?;
+        assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
+        assert_eq!(menu.wrote, [10.0, 0.0], "{ended:?}");
+    }
+    Ok(())
+}
+
+/// Nobody knows yet whether the first step happened. So the task does not end, and the owner can turn it
+/// off.
+#[tokio::test]
+async fn a_first_step_that_nobody_saw_yet_counts_as_open() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let turn = menu.view().await?.turn;
+    let place = AtPlace::Looked(menu.look_at_place().await?);
+    let moved = menu.decide(turn, place).await?;
+    menu.write(&moved);
+    menu.ends(&moved, ActionState::Unsure).await?;
+    let store = &menu.desk.store;
+    let dropping = orchard_store::Dropping {
+        publication: 1,
+        result: None,
+        stops: &[],
+        waited_for_by: &[],
+        note: "Not worth it",
+    };
+    let dropped = store.drop_task(tap(), &menu.task, dropping).await?;
+    let open = Refusal::FlagIsOpen("menu".into());
+    assert!(matches!(dropped, Tapped::Refused(why) if why == open));
+    let none = design("").replace("```rollout\n\n```\n", "");
+    done(store.revise(tap(), &menu.task, &none, 1).await?);
+    let shown = Approve {
+        revision: 2,
+        newest: 2,
+        publication: 1,
+        plan: menu.desk.plan(&menu.task).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts: None,
+        rollouts: &[],
+    };
+    let approved = store.approve(tap(), &menu.task, shown).await?;
+    assert!(matches!(approved, Tapped::Refused(why) if why == open));
+
+    done(menu.taps(RolloutTap::Off).await?);
+    let at = menu.view().await?.at;
+    assert_eq!((at.share, at.off), (10.0, true));
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_flag_that_somebody_opened_by_hand_is_watched() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    done(menu.taps(RolloutTap::Pause).await?);
+    assert_eq!(menu.tick().await?, Next::Stands(Why::Hold(Hold::Owner)));
+    menu.now += HOUR;
+    menu.outside.share = Some(20.0);
+    menu.outside.version += 1;
+    let one = menu.view().await?;
+    assert!(!one.may_be_open());
+    let look = menu.look_at_flag().await?;
+    let moved = menu.decide_with(one.turn, look, AtPlace::NotYet, false);
+    assert_eq!(moved.await?, FlagMove::LookAtNumbers);
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::MovedByHand(20.0)));
+    assert!(menu.view().await?.may_be_open());
+    menu.worst = 0.3;
+    assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [0.0]);
+    Ok(())
+}
+
+/// A yes and another approval come while Orchard was away, and nobody read the numbers since.
+#[tokio::test]
+async fn a_yes_forgets_no_number_that_nobody_read_yet() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.outside.share = Some(30.0);
+    menu.outside.version += 1;
+    let asks = Next::Asks(Ask::MovedByHand(30.0));
+    assert_eq!(menu.later(HOUR).await?, asks);
+    let read_to = menu.now;
+    menu.now += HOUR;
+    let shown = orchard_store::asks(&asks).unwrap();
+    done(menu.taps(RolloutTap::Yes(&shown)).await?);
+    let at = menu.view().await?.at;
+    assert_eq!((at.since, at.read_to), (menu.now, read_to));
+
+    let store = &menu.desk.store;
+    let slower = design(&block("30% for 24 hours, 100% for 1 day"));
+    done(store.revise(tap(), &menu.task, &slower, 1).await?);
+    done(menu.approve(2, 2, 1, true).await?);
+    let at = menu.view().await?.at;
+    assert_eq!((at.share, at.since, at.read_to), (30.0, menu.now, read_to));
+    menu.worst = 0.3;
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(30.0)));
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+
+    // If they were good, the step has its time without another wait.
+    let mut menu = Menu::at_ten().await?;
+    menu.outside.share = Some(30.0);
+    menu.outside.version += 1;
+    assert_eq!(menu.later(HOUR).await?, asks);
+    menu.now += HOUR;
+    done(menu.taps(RolloutTap::Yes(&shown)).await?);
+    assert_eq!(menu.later(2 * HOUR).await?, watching(2 * HOUR, DAY));
     Ok(())
 }
 

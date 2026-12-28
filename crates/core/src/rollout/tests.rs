@@ -203,6 +203,114 @@ fn a_number_that_is_not_good_makes_the_time_begin_again() {
     assert_eq!((then.since, then.read_to), (NOW, NOW - 1_000));
 }
 
+/// The numbers of the step before are read to their end, and count for nothing in this one but a limit.
+#[test]
+fn what_was_not_read_before_the_step_can_only_turn_it_off() {
+    let began = At {
+        since: NOW - DAY,
+        read_to: NOW - DAY - HOUR,
+        ..at()
+    };
+    let look = |highest, until| {
+        let numbers = [Some(Measured {
+            highest,
+            until,
+            from: began.read_to,
+            ..good()
+        })];
+        let given = Now {
+            at: began,
+            ..now(&numbers)
+        };
+        next(&schedule(), &given)
+    };
+    let begins = Next::Stands(Why::Watching { over: 0, of: DAY });
+    for highest in [0.05, 0.15] {
+        let (then, said) = look(highest, NOW);
+        assert_eq!(said, begins);
+        assert_eq!((then.since, then.read_to), (NOW - DAY, NOW - DAY));
+    }
+    assert!(matches!(look(0.2, NOW).1, Next::Off(Some(_))));
+
+    // A source that is behind when the step begins is asked for the rest later.
+    let numbers = [Some(Measured {
+        until: NOW - 60_000,
+        ..good()
+    })];
+    let given = Now {
+        share: Some(50.0),
+        tried: Some(tried(10.0, 50.0, Ended::Did)),
+        ..now(&numbers)
+    };
+    let (then, said) = next(&schedule(), &given);
+    let begins = Next::Stands(Why::Watching {
+        over: 0,
+        of: 2 * DAY,
+    });
+    assert_eq!(said, begins);
+    assert_eq!((then.since, then.read_to), (NOW, NOW - 60_000));
+}
+
+/// How much was measured is about the whole time that was asked for, also what is before a gap.
+#[test]
+fn what_was_measured_before_a_short_gap_does_not_count() {
+    let began = At {
+        since: NOW - DAY - FRESH,
+        read_to: NOW - DAY - FRESH,
+        ..at()
+    };
+    let numbers = [Some(good())];
+    let given = Now {
+        at: began,
+        ..now(&numbers)
+    };
+    let (then, said) = next(&schedule(), &given);
+    assert_eq!(said, Next::Stands(Why::Watching { over: DAY, of: DAY }));
+    assert_eq!((then.since, then.read_to), (NOW - DAY, NOW - DAY));
+    let few = [Some(Measured {
+        samples: 499.0,
+        ..good()
+    })];
+    let given = Now {
+        at: then,
+        ..now(&few)
+    };
+    let few = Why::TooLittle {
+        watch: 0,
+        has: 499.0,
+    };
+    assert_eq!(next(&schedule(), &given).1, Next::Stands(few));
+    let given = Now {
+        at: then,
+        ..now(&numbers)
+    };
+    assert_eq!(next(&schedule(), &given).1, Next::Up(50.0));
+}
+
+#[test]
+fn a_flag_that_nobody_can_read_counts_as_open_after_a_move() {
+    let bad = [Some(Measured {
+        highest: 0.2,
+        ..good()
+    })];
+    let closed = At { share: 0.0, ..at() };
+    for (ended, share) in [
+        (Ended::Did, 10.0),
+        (Ended::Unsure, 10.0),
+        (Ended::Refused, 0.0),
+    ] {
+        let given = Now {
+            at: closed,
+            share: None,
+            tried: Some(tried(0.0, 10.0, ended)),
+            ..now(&bad)
+        };
+        let (then, said) = next(&schedule(), &given);
+        assert_eq!(matches!(said, Next::Off(Some(_))), share > 0.0, "{said:?}");
+        assert_eq!((then.share, then.off), (share, share > 0.0));
+    }
+}
+
 #[test]
 fn a_crossed_limit_turns_it_off_whatever_else_holds_it() {
     let numbers = [Some(Measured {

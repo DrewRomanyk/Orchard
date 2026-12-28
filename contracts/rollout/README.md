@@ -22,7 +22,7 @@ clean up: 14 days after everyone has it
 | `with` | Optional, once for each thing that the kind has to know besides the share, by the name of the input: `variant = new` |
 | `needs` | The changes that have to run first. A task has one change so far, so this is always `this change`. |
 | `runs in` | Where they have to run: the text of an artifact whose kind [can tell what it contains](../artifact/README.md#whether-it-contains-a-change). Or `ask me`, then the owner is asked once. |
-| `steps` | 1 to 10, each with a higher share than the one before, and how long it lasts at least: 1 hour to 60 days. The last one lasts too, and after it the rollout is done. |
+| `steps` | 1 to 10, from 0.01% to 100%, each with a higher share than the one before, and how long it lasts at least: 1 hour to 60 days. The last one lasts too, and after it the rollout is done. |
 | `watch` | Once for each number, 5 at most: the text of an artifact whose kind [measures](../artifact/README.md#a-number-over-a-time), what is good, what turns the flag off, and how much has to be measured in each step. Or once `ask me`, then the owner is asked after each step. |
 | `if a number turns bad` | Always `turn it off`. The line is there so that the owner reads it. |
 | `off is enough` | `yes`, or `no, because …` with what else has to happen, such as rows that somebody has to write back. The page shows that beside the tap that turns it off, and after it is off. |
