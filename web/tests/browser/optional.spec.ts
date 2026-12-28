@@ -97,6 +97,31 @@ test("news about what can be left out stops the tap", async ({ page, orchard }) 
   expect(taps(orchard)).toEqual([]);
 });
 
+test("another choice says again that Orchard moves the flag, or that nobody does it any more", async ({ page, orchard }) => {
+  usual(orchard);
+  const task = optional(orchard.mock);
+  await orchard.open("tasks/t-guide?show=design");
+  await dock(page).getByRole("button", { name: "Approve and start with Codex" }).click();
+  await expect(way(page)).toContainText("Switch it on");
+  orchard.mock.movesNow(task);
+  // It moves already, so nobody has to say yes to that beside it.
+  await expect(part(page, "Rollout").getByRole("button", { name: "Let Orchard move it" })).toHaveCount(0);
+  await page.goto(page.url().replace(/#.*/, "#/tasks/t-guide?show=design"));
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  const area = approve(page);
+  await box(area, "Log check").click();
+  const moves = area.getByRole("checkbox", { name: "Let Orchard move this flag by this schedule" });
+  await expect(moves).toBeChecked();
+  await expect(area).not.toContainText("no longer watches it");
+  await audit(page);
+  await moves.click();
+  await expect(area).toContainText("Orchard moves this flag now. With this approval it stops that and no longer watches it.");
+  await audit(page);
+  await moves.click();
+  await dock(page).getByRole("button", { name: /^Approve/ }).first().click();
+  await expect.poll(() => taps(orchard).at(-1)).toMatchObject({ optional: [{ on: true }, { on: true }], rollouts: [{ shown: "k1 k2" }] });
+});
+
 test("in a list of the Lead each task has its own switches, and nothing that is off starts", async ({ page, orchard }) => {
   usual(orchard);
   optional(orchard.mock);

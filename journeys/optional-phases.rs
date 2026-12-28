@@ -75,6 +75,7 @@ async fn approves_with(
             tries: 0,
         }),
         optional: chosen,
+        rollouts: &[],
     };
     desk.store.approve(tap, task, shown).await
 }
@@ -92,6 +93,7 @@ fn first(chosen: &[Chosen]) -> Approve<'_> {
         left_out: None,
         starts: None,
         optional: chosen,
+        rollouts: &[],
     }
 }
 
@@ -778,6 +780,7 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
             left_out: view.left_out.as_ref().map(|one| &*one.id),
             starts: None,
             optional: &off,
+            rollouts: &[],
         };
         done(desk.store.approve(tap(), &task, shown).await?);
         assert_eq!(fixed(&desk, &task).await?, [Some(over); 2]);

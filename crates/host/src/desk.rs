@@ -97,6 +97,10 @@ desk! {
         decline_action(owner: &str, action: &str, no: DeclineAction) -> ArtifactAction;
         /// Whether one happened of which nobody knows it.
         settle_action(owner: &str, action: &str, said: SettleAction) -> ArtifactAction;
+        /// Orchard moves the flags of the approved design from now on.
+        let_move(owner: &str, task: &str, new: LetMove) -> Task;
+        /// What the owner wants with a flag that Orchard moves. Off answers once that was tried.
+        move_rollout(owner: &str, rollout: &str, new: MoveRollout) -> Task;
         /// What the task wants to hear of it. It also confirms a link of an agent.
         change_link(owner: &str, link: &str, new: ChangeLink) -> Artifact;
         unlink(owner: &str, link: &str, un: Unlink) -> Artifact;

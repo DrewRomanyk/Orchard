@@ -5,7 +5,7 @@ import { Choice, Choices } from "../components/choice.tsx";
 import { Fold } from "../components/setting.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, Quote, When } from "../ui/parts.tsx";
-import { MayOpen } from "./MayOpen.tsx";
+import { MayOpen, mayOpenDraft } from "./MayOpen.tsx";
 import { useNothingShown, useShown, type Shown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useRead, type Change } from "../ui/use.ts";
 
@@ -20,11 +20,12 @@ export function repositoryOf(typed: string): Pick<UpstreamAt, "host" | "reposito
 
 function useSet(project: Project, change: Change, saved?: () => void) {
   const host = useHost();
-  return (body: Omit<SetUpstream, "requestId">, say: string, sent?: string) =>
+  return (body: Omit<SetUpstream, "requestId">, say: string, sent?: string, gone: string[] = []) =>
     void change.send<Project, SetUpstream>(paths.project(project.id) + "/upstream", body, {
       say, focus: "upstream", ...(sent && { sent }),
       done: (answer) => {
         host.renew(paths.read.projects, (all) => all.map((p) => (p.id === answer.id ? answer : p)));
+        for (const draft of gone) host.setDraft(draft, undefined);
         saved?.();
       },
     });
@@ -35,16 +36,17 @@ export function UpstreamPart({ project }: { project: Project }) {
   // What the owner saved here is nothing that changed while they were reading.
   const [saves, count] = useState(0);
   const { upstream: at } = project;
-  const [draft] = useDraft(keyOf(project));
+  const begun = [useDraft(upstreamDraft(project.id))[0], useDraft(opensDraft(project.id))[0], useDraft(mayOpenDraft(project.id))[0]].some((draft) => draft !== undefined);
   return (
-    <Fold id="upstream" name="On GitHub" called="where it is on GitHub" written={draft !== undefined}
+    <Fold id="upstream" name="On GitHub" called="where it is on GitHub" written={begun}
       says={!at ? "Not connected. Orchard looks only at your folder." : <><Inert text={`${at.host}/${at.repository}`} />, branch <Inert text={at.branch} />{at.problemSince && ". It cannot be read now."}</>}>
       {() => (at ? <Connected key={saves} project={project} at={at} saved={() => count(saves + 1)} /> : <Connect project={project} />)}
     </Fold>
   );
 }
 
-const keyOf = ({ id }: Project) => `upstream ${id}`;
+export const upstreamDraft = (project: string) => `upstream ${project}`;
+export const opensDraft = (project: string) => `opens ${project}`;
 
 function Connected({ project, at, saved }: { project: Project; at: NonNullable<Project["upstream"]>; saved: () => void }) {
   const change = useChange();
@@ -63,7 +65,7 @@ function Connected({ project, at, saved }: { project: Project; at: NonNullable<P
         : <p className="text-muted-foreground">{at.readAt ? <>Last read <When at={at.readAt} />.</> : "It is being read."}</p>}
       {can && (can.length > 0 || opens !== undefined) && <WhoOpens project={project} can={can} shown={shown} change={change} set={set} />}
       {can && can.length > 0 && <MayOpen project={project} />}
-      <Act change={change} shown={shown} onAct={(was) => set({ was }, "Orchard does not read it any more")}>Stop reading it</Act>
+      <Act change={change} shown={shown} onAct={(was) => set({ was }, "Orchard does not read it any more", undefined, [opensDraft(project.id), mayOpenDraft(project.id)])}>Stop reading it</Act>
     </>
   );
 }
@@ -71,7 +73,7 @@ function Connected({ project, at, saved }: { project: Project; at: NonNullable<P
 const GH = "gh";
 
 function WhoOpens({ project, can, shown, change, set }: { project: Project; can: Kind[]; shown: Shown<UpstreamAt>; change: Change; set: ReturnType<typeof useSet> }) {
-  const key = `opens ${project.id}`;
+  const key = opensDraft(project.id);
   const [chosen, choose] = useDraft<string>(key);
   // The Host takes the only one that can, if the owner chose nobody.
   const now = shown.facts?.opens ?? (can.length === 1 ? can[0]!.id : GH);
@@ -95,7 +97,7 @@ function WhoOpens({ project, can, shown, change, set }: { project: Project; can:
 }
 
 function Connect({ project }: { project: Project }) {
-  const key = keyOf(project);
+  const key = upstreamDraft(project.id);
   const [draft, write] = useDraft<Draft>(key);
   const now = draft ?? { address: "", branch: project.base };
   const change = useChange();

@@ -1,0 +1,32 @@
+[
+  {
+    "cleanUp": "14 days after everyone has it",
+    "flag": "menu",
+    "missing": [
+      "Link the number to this task. The design calls it /home/kim/errors.jsonl."
+    ],
+    "notEnough": "orders that were made have to be sent again",
+    "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "shown": "k1 k2",
+    "steps": [
+      {
+        "lasts": "1 day",
+        "share": "10%"
+      }
+    ]
+  },
+  {
+    "cleanUp": "14 days after everyone has it",
+    "flag": "menu",
+    "missing": [
+      "Link the number to this task. The design calls it /home/kim/errors.jsonl."
+    ],
+    "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+    "steps": [
+      {
+        "lasts": "1 day",
+        "share": "10%"
+      }
+    ]
+  }
+]

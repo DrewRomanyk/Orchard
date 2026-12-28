@@ -172,6 +172,7 @@ impl Desk {
             left_out: None,
             starts: None,
             optional: &[],
+            rollouts: &[],
         };
         done(self.store.approve(tap(), task, shown).await?);
         Ok(())

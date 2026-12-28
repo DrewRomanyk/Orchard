@@ -18,6 +18,7 @@ import { useAsksThere } from "./AsksThere.tsx";
 import { Begin, Waiting } from "./Begin.tsx";
 import { goesOnWithOlder, isHeld } from "./facts.ts";
 import { begins } from "./Next.tsx";
+import { FlagsAsk } from "./MovedFlag.tsx";
 import { leadTo } from "./Part.tsx";
 import { decides, Question } from "./Question.tsx";
 import { ReviewTextPart } from "./ReviewText.tsx";
@@ -76,6 +77,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
     <section aria-labelledby={ASKED} className={`${cardVariants({ tone: needs ? "needs" : "calm" })} relative min-h-13.5 scroll-mt-16 gap-5 ${goesIfEmpty}`}>
       <h2 id={ASKED} tabIndex={-1} className="sr-only">What is asked of you</h2>
       {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" /><span>{rests ? <Inert text={rests.detail} /> : "Nothing needs you now."}{mayOpen && " You can open its pull request whenever you like."}</span></p>}
+      {!dropped && <FlagsAsk task={task} lead={() => leadTo("rollout")} />}
       {asks && <p className="font-semibold"><Inert text={asks.detail} /></p>}
       {named && at !== "design" && <Question key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
       {left.map((one) => {

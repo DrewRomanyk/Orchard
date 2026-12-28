@@ -27,6 +27,7 @@ import { TaskPanel } from "./screens/TaskFacts.tsx";
 import { LogPanel, NewThreadPage, ThreadPage, ThreadPanel } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
 import { Missing } from "./ui/parts.tsx";
+import { isGroup } from "./ui/groups.ts";
 import { taskName } from "./ui/identity.ts";
 import { isFull, returnToSpot, usePlace, withPanel, type Place } from "./ui/route.ts";
 
@@ -56,7 +57,8 @@ const ROUTES = [
   route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
   route("projects/:project/lead", ({ project }) => <ToLeadPanel id={project} />),
   route("projects/:project/proposal", ({ project }, query) => <ProposalPage key={`${project} ${query.get("message")}`} id={project} message={Number(query.get("message")) || undefined} />),
-  route("projects/:project/settings", ({ project }) => <ProjectSettingsPage key={project} id={project} />),
+  route("projects/:project/settings", ({ project }, query) => <ProjectSettingsPage key={project} id={project} at={query.get("at")} />),
+  route("projects/:project/settings/:group", ({ project, group }, query) => (isGroup(group) ? <ProjectSettingsPage key={project} id={project} group={group} at={query.get("at")} /> : <Missing title={NOWHERE} />)),
   route("projects/:project/accepts", ({ project }, query) => <AcceptsPage key={project} id={project} params={query} />),
   route("tasks/:task", ({ task }, query) => (taskName(task) ? <NamedTask key={task} name={task} params={query} /> : <TaskPage key={task} id={task} params={query} />)),
   route("initiatives/:initiative", ({ initiative }) => <InitiativePage key={initiative} id={initiative} />),
@@ -106,13 +108,15 @@ function panelIn(place: Place): Panel | undefined {
   return { at: same?.(of) ?? at, link: at, name, body: draw(of), ...(fills && { full: isFull(place) }) };
 }
 
+const NOWHERE = "There is nothing at this address";
+
 /** Orchard's own addresses are far shorter. A longer one is not worth asking the Host about. */
 const LONGEST = 1000;
 
 function draw({ hash, path, query }: Place): ReactNode {
   const found = hash.length <= LONGEST && ROUTES.find(({ parts }) =>
     parts.length === path.length && parts.every((part, i) => part.startsWith(":") || part === path[i]));
-  if (!found) return <Missing title="There is nothing at this address" />;
+  if (!found) return <Missing title={NOWHERE} />;
   return found.draw(Object.fromEntries(found.parts.map((part, i) => [part.slice(1), path[i]!])), query);
 }
 

@@ -58,10 +58,12 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/lead/refresh` | `generation` `working` `newest` `mark` | |
 | `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `initiative` that the wish is for, which has to be an open one of this project, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
 | `POST /api/projects/:id/lead/messages/change` | `message` `was` | `text` |
-| `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` | `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
+| `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` `optional` | `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
-| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` | `revision` |
+| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` `optional` `rollouts` | `revision` |
+| `POST /api/tasks/:id/rollouts` | `publication` `revision` `rollouts` | |
+| `POST /api/rollouts/:id` | `asks` `shown` | `does`. A pause and "off" carry neither and count from an old page as well. |
 | `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `phases` `before` `signedIn` `pause` `pace` `startsFrom` | `accountId` `asks` `tries` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` | |
@@ -143,6 +145,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/pull-request/leave` | `shown` `problem` | |
 
 - **The Host compares what the store cannot see:** `signedIn`, `sends`, `problem`, `git`, `fingerprint`, `branch` and the first phase's `baseCommit`.
+- **`optional` is one choice for each phase and step that the workflow leaves to the owner.** One too few, one too many and one that is over by now are refused, so an old page switches nothing on or off, and neither does one that says nothing about them.
+- **`rollouts` is what the owner read of each flag that Orchard shall move:** its sentence and a mark of what its kind does. An approval without it gives no right for a flag, whatever the design asks for. `shown` in a tap on such a flag is a mark of the pause, of the newest step, of who has the flag and of whether it has to be off.
 - **`plan` is the version of a task's flag and waits,** and `open` and `unchecked` carry [everything known about each task](../../contracts/initiative/README.md#completing-with-open-tasks). `earlier` are the IDs of the accepted results that this phase may know, because a review leaves no files and a replaced result can have the same commit.
 - **`signedIn` is a mark of a person and shows nobody.** The Host asks the tool first and then compares, so a tap is for whoever was signed in on that screen. It is absent if the tool does not say. Two people whom a tool names in no way, such as by an address or a team, look the same. On an account of a plugin it is a mark of the owner's confirmation.
 - **`sends` in a decision about a result is the whole tap of a pull request,** compared before anything is accepted. `GET /api/tasks/:id/pull-request?result=` says what it would be while the result still waits. If anything differs, nothing is accepted and nothing is sent.

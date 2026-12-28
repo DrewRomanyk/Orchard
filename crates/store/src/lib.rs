@@ -38,6 +38,7 @@ mod requests;
 mod requests_outside;
 mod results;
 mod reviews;
+mod rollouts;
 mod runs;
 mod sendings;
 mod sessions;
@@ -117,6 +118,9 @@ pub use results::{
     NewEvidence, Receiver, Undoes, Verdict, Weight,
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
+pub use rollouts::{
+    AtPlace, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView, Way, asks,
+};
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{
     AllowedBy, Arrived, Before, FoundSending, LeftBranch, LinkedSending, NewSending, SendingState,

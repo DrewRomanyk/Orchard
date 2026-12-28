@@ -192,10 +192,10 @@ test("an answer and a refusal leave the search its focus", async ({ page, orchar
 });
 
 test("an answer and a refusal leave the field its focus in which the owner writes by now", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   await page.getByRole("button", { name: "Change how a result is tried" }).click();
   const line = page.getByLabel("A line beside the link, if you want one");
-  await page.getByLabel("Name", { exact: true }).fill("Orchard two");
+  await page.getByLabel("Branch new work starts from").fill("main");
   const answers = await hold(page, "**/api/projects/prj-orchard/settings");
   await page.getByRole("button", { name: "Save the settings" }).click();
   await line.fill("");
@@ -226,10 +226,10 @@ test("an answer and a refusal leave the field its focus in which the owner write
 test("a refusal out of sight of the field in which the owner writes is named, with a way there", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 500 });
   // On the page of a task the decision and its refusal are always in sight, as in the bar that saves the settings.
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/work");
   await page.getByRole("button", { name: "Change Repository checks" }).click();
-  // The last field of the page, far below. A check that is open has a name too.
-  const own = page.getByRole("region", { name: "Project", exact: true }).getByLabel("Name", { exact: true });
+  // Far above the checks.
+  const own = page.getByLabel("Branch new work starts from");
   const refusal = await refuses(page, "Somebody holds it.");
   await page.getByRole("button", { name: "Try Repository checks" }).click();
   await own.focus();

@@ -51,7 +51,7 @@ test("an account that is paid by use starts by itself only after the owner allow
   await expect(work).toContainText("This account asks you first.");
 
   // The project's own yes can be given before, and says what else it needs.
-  await orchard.open("projects/prj-pack/settings");
+  await orchard.open("projects/prj-pack/settings/lead");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await takes(page.getByRole("region", { name: "Project Lead" }), /Work/);
   await page.getByRole("checkbox", { name: "A worker’s question may start the Lead" }).check();
@@ -185,6 +185,8 @@ test("every limit has a bar and says in words whether it is used faster than its
     // The owner wants bars that stay as they are. Only the word for the pace has another color for each.
     const fills = await codex.getByRole("meter").evaluateAll((all) => all.flatMap((svg) => [...svg.querySelectorAll("rect + rect")].map((one) => getComputedStyle(one).fill)));
     expect([fills.length, new Set(fills).size]).toEqual([4, 1]);
+    const parts = fills[0]!.match(/\d+/g)!.map(Number);
+    expect(Math.max(...parts) - Math.min(...parts), `${fills[0]} is a gray`).toBeLessThanOrEqual(10);
     const words = await codex.getByText(/^(Under|On|Over) pace$|^[↓≈↑] (Under|On|Over) pace$/).evaluateAll((all) => all.map((one) => `${one.textContent} ${getComputedStyle(one).color}`));
     expect([words.length, new Set(words).size, new Set(words.map((one) => one.replace(/^.*pace /, ""))).size]).toEqual([4, 3, 3]);
     await audit(page);

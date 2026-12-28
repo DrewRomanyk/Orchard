@@ -1,0 +1,238 @@
+//! A flag in a file opens by the schedule of its design, through the whole program. A file is the flag,
+//! another one has its number, and a small kind says what runs. The test turns the clock.
+
+mod places;
+mod program;
+mod shop;
+
+use std::fs;
+
+use program::*;
+use serde_json::{Value, json};
+use shop::*;
+
+#[test]
+fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    let before = host.task(&task);
+    let missing = &before["rolloutPlans"]["plans"][0]["missing"];
+    assert_eq!(missing.as_array().unwrap().len(), 3, "{before}");
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    let waits = until_state(&host, &task, "waits");
+    assert_eq!(waits["share"], "0%", "{waits}");
+    shop.passes(2 * DAY, 0.01);
+    assert_eq!(shop.flag(), (false, 0), "nothing was merged");
+
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    shop.passes(DAY, 0.01);
+    until_share(&shop, &host, &task, 100);
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+
+    shop.passes(HOUR, 0.4);
+    let asks = until_state(&host, &task, "asks");
+    assert!(!shop.flag().0, "it is off");
+    let now = text(&asks["now"]);
+    assert!(now.contains("was 0.4"), "{asks}");
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    // It stays off however good it is, until the owner says so.
+    shop.passes(3 * DAY, 0.0);
+    until_seen(&host, &task, |one| one["asks"] == asks["asks"]);
+    assert!(!shop.flag().0);
+    taps(&host, &asks, "yes");
+    until_share(&shop, &host, &task, 10);
+    let opens = rollout(&host, &task);
+
+    // Off is there when the page has its answer.
+    let off = taps(&host, &opens, "off");
+    assert_eq!(off["rollouts"][0]["state"], "asks", "{off}");
+    assert!(!shop.flag().0);
+    // An old page still shows it open, and that somebody watches it.
+    let path = flag_path(&opens);
+    assert_eq!(host.refused(&path, &tap_on(&opens, "leave")).0, 409);
+    let left = taps(&host, &off["rollouts"][0], "leave");
+    assert_eq!(left["rollouts"][0]["state"], "left");
+    assert_eq!(
+        shop.moves(),
+        ["10.0 did", "100.0 did", "0.0 did", "10.0 did", "0.0 did"]
+    );
+    host.stop();
+}
+
+/// The owner switches on another phase of a design that they approved before. That is another approval, so it
+/// says again that Orchard moves the flag, or nobody does it from then on.
+#[test]
+fn another_choice_of_phases_says_again_who_moves_the_flag() {
+    let shop = Shop::new();
+    with_a_rollout(&shop.place);
+    let host = shop.host();
+    let task = shop.task_of(&host, "own/ship");
+    shop.link_all(&host, &task);
+    let path = format!("/api/tasks/{task}/approve");
+    let approves = |rollout: bool, moves: bool| {
+        let shown = host.task(&task);
+        let mut body = approval(&shown);
+        body["optional"] = switched(rollout, false);
+        if moves {
+            body["rollouts"] = read_plans(&shown);
+        }
+        body
+    };
+    let first = host.tap(&path, &approves(false, true));
+    let moves_now = |task: &Value| task["rolloutPlans"]["movesNow"].clone();
+    assert_eq!(moves_now(&first), true, "{first:#}");
+    let again = host.tap(&path, &approves(true, true));
+    let flag = |task: &Value| {
+        let one = &task["rollouts"][0];
+        (one["id"].clone(), text(&one["state"]).to_owned())
+    };
+    let [(old, before), (new, now)] = [flag(&first), flag(&again)];
+    assert_ne!(old, new, "each approval gives a right of its own");
+    assert_eq!([before, now], ["waits", "waits"]);
+    assert_eq!(moves_now(&again), true);
+
+    let alone = host.tap(&path, &approves(false, false));
+    assert_eq!(flag(&alone), (new, "replaced".into()));
+    let plans = &alone["rolloutPlans"];
+    assert!(
+        plans["plans"][0].is_object() && moves_now(&alone).is_null(),
+        "it can get another yes: {plans}"
+    );
+
+    // Once somebody has it, no approval leaves it without a watch.
+    host.tap(&path, &approves(false, true));
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    let (status, why) = host.refused(&path, &approves(false, false));
+    assert!(status == 422 && why.contains("menu"), "{status} {why}");
+    host.stop();
+}
+
+/// Wherever Orchard dies, the flag is written once for each step.
+#[test]
+fn a_stop_at_any_point_writes_a_step_once() {
+    for point in ["read for a flag", "a flag moves", "a kind did it"] {
+        let shop = Shop::new();
+        let host = shop.host();
+        let task = shop.task(&host);
+        shop.link_all(&host, &task);
+        approve(&host, &task);
+        until_state(&host, &task, "waits");
+        host.stop();
+        shop.merged(&task);
+        shop.passes(HOUR, 0.01);
+
+        Orchard::dies(&shop.place, &[OFTEN, ("ORCHARD_DIE_AT", point)]);
+        let wrote = shop.flag() == (true, 10);
+        assert_eq!(wrote, point == "a kind did it", "{point}");
+        // What did not happen is tried again after a pause.
+        shop.passes(5 * MINUTE, 0.01);
+        let host = shop.host();
+        // It is known for sure that nothing was written, or that it was, so it asks nobody.
+        until_share(&shop, &host, &task, 10);
+        let did = shop.moves();
+        let did = did.iter().filter(|one| one.ends_with("did"));
+        assert_eq!(did.count(), 1, "{point}: {:?}", shop.moves());
+        host.stop();
+    }
+}
+
+/// It stops right after it opened the flag, and what people meet then is bad.
+#[test]
+fn a_limit_that_was_crossed_while_orchard_was_away_turns_the_flag_off() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    host.stop();
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    Orchard::dies(&shop.place, &[OFTEN, ("ORCHARD_DIE_AT", "a kind did it")]);
+    assert_eq!(shop.flag(), (true, 10));
+
+    shop.passes(HOUR, 0.4);
+    let host = shop.host();
+    let asks = until_state(&host, &task, "asks");
+    assert!(text(&asks["now"]).contains("was 0.4"), "{asks}");
+    assert!(!shop.flag().0, "it is off");
+    host.stop();
+}
+
+/// Orchard gave it to nobody yet, and somebody else did. A crossed limit is one all the same.
+#[test]
+fn a_flag_that_somebody_opened_before_its_first_step_is_watched_too() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    let file = shop.path("flags.json");
+    let by_hand = fs::read_to_string(&file).unwrap();
+    let by_hand: String = by_hand.split_whitespace().collect();
+    let by_hand = by_hand
+        .replace("DISABLED", "ENABLED")
+        .replace("\"new\",0", "\"new\",20")
+        .replace("\"classic\",100", "\"classic\",80");
+    fs::write(&file, by_hand).unwrap();
+    assert_eq!(shop.flag(), (true, 20));
+    shop.passes(HOUR, 0.4);
+    let asks = until_state(&host, &task, "asks");
+    assert!(text(&asks["now"]).contains("was 0.4"), "{asks}");
+    assert!(!shop.flag().0, "it is off");
+    assert_eq!(shop.moves(), ["0.0 did"]);
+    host.stop();
+}
+
+/// The flag is often made only by the change itself. So the yes for it can come after the design.
+#[test]
+fn the_yes_for_a_flag_can_come_later_and_hands_move_it_too() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    let mut body = approval(&host.task(&task));
+    host.tap(&format!("/api/tasks/{task}/approve"), &body);
+    shop.link_all(&host, &task);
+    shop.merged(&task);
+
+    let shown = host.task(&task);
+    body = json!({ "publication": 1, "revision": 1, "rollouts": [{ "says": "Orchard moves something.", "shown": "k1 k2" }] });
+    let to = format!("/api/tasks/{task}/rollouts");
+    assert_eq!(host.refused(&to, &body).0, 409, "nobody read that");
+    body["rollouts"] = read_plans(&shown);
+    let says = text(&body["rollouts"][0]["says"]).to_owned();
+    assert!(says.contains("is merged already"), "{says}");
+    let mut other = body.clone();
+    other["rollouts"][0]["shown"] = "what its kind did before".into();
+    assert_eq!(
+        host.refused(&to, &other).0,
+        409,
+        "its kind does something else"
+    );
+    host.tap(&to, &body);
+    until_share(&shop, &host, &task, 10);
+
+    let file = shop.path("flags.json");
+    let by_hand = fs::read_to_string(&file).unwrap();
+    let by_hand: String = by_hand.split_whitespace().collect();
+    let by_hand = by_hand
+        .replace("\"new\",10", "\"new\",60")
+        .replace("\"classic\",90", "\"classic\",40");
+    fs::write(&file, by_hand).unwrap();
+    shop.passes(DAY, 0.01);
+    let asks = until_state(&host, &task, "asks");
+    assert!(text(&asks["now"]).contains("60%"), "{asks}");
+    assert_eq!(shop.flag(), (true, 60));
+    taps(&host, &asks, "yes");
+    until_state(&host, &task, "opens");
+    shop.passes(DAY, 0.01);
+    until_share(&shop, &host, &task, 100);
+    host.stop();
+}

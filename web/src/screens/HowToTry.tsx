@@ -5,7 +5,7 @@ import { Button } from "../components/button.tsx";
 import { Fold } from "../components/setting.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Fields, useEdit } from "../ui/form.tsx";
-import { Act, CommandWords, Facts, Field } from "../ui/parts.tsx";
+import { Act, CommandWords, Facts, Field, More } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, type Change } from "../ui/use.ts";
@@ -17,7 +17,7 @@ const EXAMPLE = "sh -c 'npm ci && exec node_modules/.bin/vite --host 127.0.0.1 -
 /** How the owner opens the page of a result. It is no check, so it is saved by itself and touches no task. */
 export function HowToTryPart({ project }: { project: Project }) {
   const { howToTry } = project;
-  const [draft] = useDraft(keyOf(project));
+  const [draft] = useDraft(howToTryDraft(project.id));
   return (
     <Fold id="try" name="Trying a result" called="how a result is tried" written={draft !== undefined}
       says={howToTry ? <code><Inert text={joinCommand(howToTry.command)} /></code> : project.proposedToTry ? "A worker proposes how. Nothing runs before you agree." : "Not set up. With it you can open the page of a result before you accept it."}>
@@ -26,10 +26,10 @@ export function HowToTryPart({ project }: { project: Project }) {
   );
 }
 
-const keyOf = ({ id }: Project) => `how to try ${id}`;
+export const howToTryDraft = (project: string) => `how to try ${project}`;
 
 function Form({ project }: { project: Project }) {
-  const key = keyOf(project);
+  const key = howToTryDraft(project.id);
   const path = paths.project(project.id) + "/how-to-try";
   const host = useHost();
   const { howToTry } = project;
@@ -52,22 +52,26 @@ function Form({ project }: { project: Project }) {
         Trying a result runs code that an agent wrote. It is closed off from your files and from the internet. Saving the program that
         serves the page starts nothing, and it is no check.
       </p>
-      <ul className="grid list-disc gap-1 pl-5.5 text-muted-foreground">
-        <li>The program has to listen on the port that Orchard gives it in <code>PORT</code>, at the address <code>127.0.0.1</code>.</li>
-        <li>It has to stay in the foreground, as a program does that you end with Ctrl+C.</li>
-        <li>It reaches nothing else: no internet, no database and no second server.</li>
-        <li>
-          It starts in a fresh copy with only what is committed, and nothing is installed there. So the command has to install the
-          packages first, as in the example, from downloads that are on this computer already.
-          For some tools you prepare those once, see <code>docs/prepare-downloads.md</code>.
-        </li>
-      </ul>
-      <p className="text-muted-foreground">An example, for a page made with npm and Vite:</p>
-      <p><code>{EXAMPLE}</code></p>
-      <p className="text-muted-foreground">
-        Only a shell puts the port in place of <code>$PORT</code>, so <code>sh -c '…'</code> stands around it. A program that reads <code>PORT</code> by
-        itself needs no shell.
-      </p>
+      <More title="What the command has to do, with an example">{() => (
+        <>
+          <ul className="grid list-disc gap-1 pl-5.5 text-muted-foreground">
+            <li>The program has to listen on the port that Orchard gives it in <code>PORT</code>, at the address <code>127.0.0.1</code>.</li>
+            <li>It has to stay in the foreground, as a program does that you end with Ctrl+C.</li>
+            <li>It reaches nothing else: no internet, no database and no second server.</li>
+            <li>
+              It starts in a fresh copy with only what is committed, and nothing is installed there. So the command has to install the
+              packages first, as in the example, from downloads that are on this computer already.
+              For some tools you prepare those once, see <code>docs/prepare-downloads.md</code>.
+            </li>
+          </ul>
+          <p className="text-muted-foreground">An example, for a page made with npm and Vite:</p>
+          <p><code>{EXAMPLE}</code></p>
+          <p className="text-muted-foreground">
+            Only a shell puts the port in place of <code>$PORT</code>, so <code>sh -c '…'</code> stands around it. A program that reads <code>PORT</code> by
+            itself needs no shell.
+          </p>
+        </>
+      )}</More>
       {arrived && <p role="status" className="note">What you wrote is saved.</p>}
       {newer && <Newer saved={howToTry} keep={() => { goOn(); focusOn("save-try"); }} drop={() => { drop(); focusOn("save-try"); }} />}
       <Fields change={remove.busy ? remove : change} className="gap-3">

@@ -94,6 +94,7 @@
     },
     "projectId": "pr-1",
     "requests": [],
+    "rollouts": [],
     "shortName": "RGW-14",
     "stage": "open",
     "title": "Quiet hours",
@@ -1046,6 +1047,83 @@
       "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
       "whose": "others_copy"
     },
+    "rolloutPlans": {
+      "movesNow": true,
+      "plans": [
+        {
+          "cleanUp": "14 days after everyone has it",
+          "flag": "menu",
+          "missing": [
+            "Link the number to this task. The design calls it /home/kim/errors.jsonl."
+          ],
+          "notEnough": "orders that were made have to be sent again",
+          "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+          "shown": "k1 k2",
+          "steps": [
+            {
+              "lasts": "1 day",
+              "share": "10%"
+            }
+          ]
+        }
+      ],
+      "wrong": "The schedule of “menu” does not say “steps”."
+    },
+    "rollouts": [
+      {
+        "artifactId": "a-2",
+        "asks": {
+          "id": "again 10%",
+          "yes": "Begin again with 10%"
+        },
+        "at": "2026-12-21T22:20:00Z",
+        "by": "Drew",
+        "can": [
+          "pause",
+          "go_on",
+          "yes",
+          "off",
+          "leave"
+        ],
+        "cleanUp": "14 days after everyone has it",
+        "flag": "menu",
+        "id": "o-1",
+        "moves": [
+          {
+            "actionId": "x-1",
+            "at": "2026-12-21T22:20:00Z",
+            "says": "10% → off",
+            "seen": true,
+            "why": "errors.jsonl was 0.4"
+          }
+        ],
+        "notEnough": "orders that were made have to be sent again",
+        "now": "It is off for everyone. Shall it begin again with 10%?",
+        "numbers": [
+          {
+            "artifactId": "a-3",
+            "is": "crossed",
+            "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+            "title": "errors.jsonl",
+            "value": "0.4 at worst, 900 measured"
+          }
+        ],
+        "paused": false,
+        "says": "Orchard moves “menu” by itself: 10% for 1 day.",
+        "share": "0%",
+        "shown": "[4,2,0.0,true]",
+        "since": "2026-12-21T22:20:00Z",
+        "state": "asks",
+        "steps": [
+          {
+            "is": "next",
+            "lasts": "1 day",
+            "share": "10%"
+          }
+        ],
+        "was": "10%"
+      }
+    ],
     "saidNo": {
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",

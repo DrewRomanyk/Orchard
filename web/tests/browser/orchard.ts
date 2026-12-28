@@ -21,9 +21,9 @@ export interface Orchard {
 
 /** Every test gets its own mock, served with the production build and the strict policy. */
 export const test = base.extend<{ orchard: Orchard }>({
-  orchard: async ({ page }, use) => {
+  orchard: async ({ page, reuseContext }, use) => {
     const mock = new Mock();
-    await strictly(page, mock, undefined, (url) => use({
+    await strictly(page, reuseContext, mock, undefined, (url) => use({
       mock, url, sent: () => mock.posts.filter(({ path }) => !path.endsWith("/seen")),
       open: async (address = "") => {
         await page.goto(`${url}#code=${mock.code}`);
@@ -36,10 +36,10 @@ export const test = base.extend<{ orchard: Orchard }>({
 
 /** The page with every component, under the same policy. Opens it before the test. */
 export const testComponents = base.extend<{ url: string }>({
-  url: [async ({ page }, use) => {
+  url: [async ({ page, reuseContext }, use) => {
     const dist = fileURLToPath(new URL("../../.components", import.meta.url));
     if (!existsSync(join(dist, "index.html"))) throw new Error("The page with every component is not built, so run `mise exec -- pnpm exec vite build --mode components` in `web` first.");
-    await strictly(page, new Mock(), dist, async (url) => {
+    await strictly(page, reuseContext, new Mock(), dist, async (url) => {
       await page.goto(url);
       await use(url);
     });
@@ -85,9 +85,51 @@ export function tapsLikeAPerson(page: Page): void {
   }
 }
 
+/**
+ * With `reuseContext` the next test gets this page again, because a new one takes as long as many a test. Playwright takes
+ * back cookies, storage, workers, routes, scripts, the clock, other tabs, media and the size. It leaves permissions, what a
+ * session of the developer tools set, keys that are still down, the place where its mouse presses or turns the wheel next, and
+ * the history, which ends at 50 steps, so that a test which counts them would see none. The returned function takes back the
+ * last two, and throws the page away after any of the others.
+ */
+function staysAsItWas(page: Page): () => Promise<void> {
+  const context = page.context(), { keyboard, mouse } = page, down = new Set<string>();
+  let isMarked = false;
+  const marks = <Its extends object, Name extends keyof Its>(its: Its, name: Name, mark: (what: string) => void) => {
+    const does = its[name] as (...all: unknown[]) => unknown;
+    its[name] = ((...all: unknown[]) => { mark(String(all[0])); return does.apply(its, all); }) as Its[Name];
+  };
+  const reset = context.newCDPSession.bind(context);
+  for (const name of ["grantPermissions", "newCDPSession"] as const) marks(context, name, () => { isMarked = true; });
+  marks(keyboard, "down", (key) => down.add(key));
+  marks(keyboard, "up", (key) => down.delete(key));
+  marks(mouse, "down", () => down.add("mouse"));
+  marks(mouse, "up", () => down.delete("mouse"));
+  return async () => {
+    if (isMarked || down.size > 0 || page.isClosed() || played.length >= MOST) {
+      played.length = 0;
+      return context.close();
+    }
+    await mouse.move(0, 0);
+    await (await reset(page)).send("Page.resetNavigationHistory");
+  };
+}
+
+/**
+ * After so many tests a worker gets a new page. Chrome keeps the pages of earlier tests in memory until it cleans up, which can
+ * take long and then counts against the test that is there: after 80 tests it was 1.2 GB, and with ten it stays below 0.5.
+ */
+export const MOST = 10;
+
+/** The tests that the page of this worker has played. One that fails names them, because the cause can be what one of them left. */
+const played: string[] = [];
+
 /** Serves a build, and fails if the page had an error, was refused something or asked elsewhere. */
-async function strictly(page: Page, mock: Mock, dist: string | undefined, use: (url: string) => Promise<void>): Promise<void> {
+async function strictly(page: Page, again: boolean, mock: Mock, dist: string | undefined, use: (url: string) => Promise<void>): Promise<void> {
+  const info = test.info(), before = again ? [...played] : [];
+  played.push(info.titlePath.join(" › "));
   const { url, server } = await serve(mock, dist);
+  const leave = again ? staysAsItWas(page) : undefined;
   tapsLikeAPerson(page);
   const wrong: string[] = [];
   page.on("pageerror", (error) => wrong.push(error.message));
@@ -101,6 +143,9 @@ async function strictly(page: Page, mock: Mock, dist: string | undefined, use: (
   await use(url);
   server.closeAllConnections();
   await new Promise((done) => server.close(done));
+  await leave?.();
+  if (before.length > 0 && (wrong.length > 0 || info.status !== info.expectedStatus))
+    await info.attach("This page had played before", { body: before.join("\n"), contentType: "text/plain" });
   expect(wrong, "errors, blocked content or requests to elsewhere").toEqual([]);
 }
 
@@ -388,6 +433,7 @@ export async function audit(page: Page): Promise<void> {
     });
 
     const phone = innerWidth < 500;
+    const places = [...document.querySelectorAll("*")].filter((el) => el.scrollTop || el.scrollHeight > el.clientHeight).map((el) => [el, el.scrollTop] as const);
     for (const el of document.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea, summary")) {
       if (!visible(el)) continue;
       const labels = "labels" in el ? [...((el as HTMLInputElement).labels ?? [])] : [];
@@ -406,6 +452,8 @@ export async function audit(page: Page): Promise<void> {
       });
       if (Math.max(box.height, el.getBoundingClientRect().height) < 43.5 && !hits) say(`only ${Math.round(box.height)} px high`, el);
     }
+    // What came in sight only for this counts as seen by nobody.
+    for (const [el, top] of places) if (el.scrollTop !== top) el.scrollTop = top;
 
     const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
     const parse = (color: string): number[] => {
