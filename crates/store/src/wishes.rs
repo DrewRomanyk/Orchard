@@ -448,7 +448,8 @@ async fn rule(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<O
 
 /// Each task whose accepted result a right can cover, whatever became of it so far: the right counts, the
 /// owner said no to nothing of the task, and nothing of it rests. `since` is when the right was given, or
-/// later when the owner let it count again after a no or ended that this needs a person. `accepted` is
+/// later when the owner let it count again after a no, ended that this needs a person, or moved the task
+/// away from where it does. `accepted` is
 /// when they accepted that result. Both are of the one clock. Every step that a right takes asks this and
 /// [`needs`], and nothing else.
 const RIGHTS: &str = "SELECT * FROM (
@@ -459,7 +460,9 @@ const RIGHTS: &str = "SELECT * FROM (
                 AND e.action IN ('push','open') AND (e.project IS NULL
                     OR e.initiative IS NULL AND e.project=t.project
                     OR e.initiative IN (SELECT m.initiative FROM members m
-                        WHERE m.space=t.space AND m.task=t.task))),0)) AS since,
+                        WHERE m.space=t.space AND m.task=t.task))),0),
+            coalesce((SELECT max(k.until) FROM needed_person k WHERE k.space=t.space
+                AND k.task=t.task AND k.action IN ('push','open')),0)) AS since,
         coalesce(d.turn,0) AS accepted
     FROM task_results t
     JOIN action_rules a ON a.space=t.space AND a.project=t.project AND a.binds IS NOT NULL

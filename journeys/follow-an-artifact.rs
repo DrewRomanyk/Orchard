@@ -1814,3 +1814,34 @@ async fn news_start_nobody_where_a_start_needs_a_person() -> Result<()> {
     }
     Ok(())
 }
+
+/// The page names an agent whose news came also while its account is at its limit, because it would go on
+/// once that is over. Where the account asks first, the owner starts it anyway.
+#[tokio::test]
+async fn an_agent_at_its_limit_is_named_before_starts_need_no_person() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (worker, ids) = desk.working("write").await?;
+    desk.wait(&worker, (&ids, 1), &["signed"], 0).await?;
+    let kept = desk.always_needs_person(tap("home"), NeedsAt::Space, Action::Start);
+    let number = done(kept.await?);
+    desk.see(&ids, 1, &signed()).await?;
+    assert_eq!(desk.end(MINUTE).await?, ["write"]);
+    let file = desk.dir.path().join("orchard.db");
+    let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", file.display())).await?;
+    let limit = "UPDATE runs SET limited_until=unixepoch()+3600";
+    sqlx::query(limit).execute(&raw).await?;
+    assert_eq!(desk.to_continue("home").await?, []);
+    let then = desk.goes_on_then("home", number).await?.unwrap();
+    assert!(then.continues[0].limited);
+    let shown = then.shown();
+    let nothing = desk.needs_no_person(tap("home"), NeedsAt::Space, number, (&[], &[]));
+    let outdated = Tapped::Refused(Refusal::Outdated);
+    assert_eq!(nothing.await?, outdated, "the page has to name it");
+    let ended = desk.needs_no_person(tap("home"), NeedsAt::Space, number, (&shown, &[]));
+    done(ended.await?);
+    let over = "UPDATE runs SET limited_until=NULL";
+    sqlx::query(over).execute(&raw).await?;
+    assert_eq!(desk.to_continue("home").await?, []);
+    assert!(desk.go_on(&worker).await?.is_err(), "nobody chose it");
+    Ok(())
+}

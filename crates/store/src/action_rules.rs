@@ -163,7 +163,8 @@ pub enum NotNow {
     HasSchedule,
     /// Everything else lets it, but the owner keeps it for a person.
     NeedsPerson(Box<NeedsPerson>),
-    /// It asked the owner about this version already, and they have not said yes.
+    /// It asked the owner about this version already, or an agent did, and they have not said yes. That
+    /// stays so when it needs no person any more.
     AskedOwner,
     /// The kind does not take this input.
     Input(String),
@@ -634,8 +635,9 @@ impl Store {
                 _ => None,
             };
             let here = (space, artifact, action.as_str());
+            let says = rule.choice.says_already();
             all.push(RuleHere {
-                needs: needs(&mut tx, here, task, (&there.kind, kind)).await?,
+                needs: needs(&mut tx, here, (task, &says), (&there.kind, kind)).await?,
                 asked_owner: asked_owner(&mut tx, here, &there.reading.version).await?,
                 next_try,
                 rule,
@@ -1292,6 +1294,7 @@ async fn allowed(
     if unsure {
         return Ok(Err(NotNow::Unsure.into()));
     }
+    let here = (space, place.artifact, place.action);
     let (asker, wants) = match wanted.what.draft {
         None => (Asker::Orchard, Values::new()),
         Some(Draft {
@@ -1317,12 +1320,17 @@ async fn allowed(
             }
             let mut wants = values(&input)?;
             if let Some(act) = wanted.kind.acts.get(place.action) {
-                wants.retain(|name, _| !act.fixed.contains(name));
+                wants.retain(|name, _| !act.fixed.contains_key(name));
+            }
+            // Whatever else is in its way: the owner has it by now, and that stays so.
+            let of_kind = (&*there.kind, wanted.kind);
+            let kept = needs(tx, here, (place.task, &wants), of_kind).await?;
+            if keep_draft(tx, space, draft, kept.is_some()).await? && kept.is_none() {
+                return Ok(Err(NotNow::AskedOwner.into()));
             }
             (asker, wants)
         }
     };
-    let here = (space, place.artifact, place.action);
     if wanted.what.draft.is_none() && asked_owner(tx, here, &there.reading.version).await? {
         return Ok(Err(NotNow::AskedOwner.into()));
     }
@@ -1340,7 +1348,8 @@ async fn allowed(
         return Ok(Err(NotNow::Held(held).into()));
     }
     // Last, so that only what would really happen now goes to the owner.
-    if let Some(needs) = needs(tx, here, place.task, (&there.kind, wanted.kind)).await? {
+    let of_kind = (&*there.kind, wanted.kind);
+    if let Some(needs) = needs(tx, here, (place.task, &input), of_kind).await? {
         return Ok(Err(Not {
             instead: Some(Instead {
                 why: needs.says(),
@@ -1348,6 +1357,16 @@ async fn allowed(
                 input,
             }),
             why: NotNow::NeedsPerson(Box::new(needs)),
+        }));
+    }
+    if wanted.what.draft.is_none() && took_it_back(tx, here, &there.reading.version).await? {
+        return Ok(Err(Not {
+            instead: Some(Instead {
+                why: "You were asked about this before, and have not answered.".into(),
+                version: there.reading.version,
+                input,
+            }),
+            why: NotNow::AskedOwner,
         }));
     }
     Ok(Ok((rule, there, input)))
@@ -1376,15 +1395,17 @@ impl From<NotNow> for Not {
 async fn needs(
     tx: &mut SqliteConnection,
     (space, artifact, action): (&str, &str, &str),
-    task: &str,
+    (task, says): (&str, &Values),
     (name, kind): (&str, &OfKind),
 ) -> Result<Option<NeedsPerson>> {
-    let later = kind.later(action).map(|one| &*one.later.happened);
+    let (act, none) = (kind.acts.get(action), Values::new());
     let does = Does {
         kind: name,
         name: action,
-        runs: kind.acts.get(action).map_or(action, |act| &act.runs),
-        happened: later.unwrap_or_default(),
+        runs: act.map_or(action, |act| &act.runs),
+        later: kind.later(action).map(|one| &one.later),
+        share: kind.share.as_ref(),
+        said: [act.map_or(&none, |act| &act.fixed), says],
     };
     let about = About::Artifact { artifact, task };
     let mut all = Vec::new();
@@ -1413,6 +1434,43 @@ async fn asked_owner(
     .await
 }
 
+/// Whether the newest question of the rule about this version went away without an answer, such as when
+/// one look could not read it. Then the owner is asked again, also if it needs no person any more.
+async fn took_it_back(
+    tx: &mut SqliteConnection,
+    (space, artifact, action): (&str, &str, &str),
+    version: &str,
+) -> Result<bool> {
+    let newest: Option<bool> = sqlx::query_scalar(
+        "SELECT kept=1 AND by='rule' AND state='outdated' FROM artifact_actions
+        WHERE space=? AND artifact=? AND action=? AND version=? ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(action)
+    .bind(version)
+    .fetch_optional(tx)
+    .await?;
+    Ok(newest == Some(true))
+}
+
+/// Whether what an agent proposed is with the owner because a person has to do it, now or before.
+async fn keep_draft(
+    tx: &mut SqliteConnection,
+    space: &str,
+    draft: &str,
+    now: bool,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "UPDATE artifact_actions SET kept=max(kept,?) WHERE space=? AND id=? RETURNING kept",
+    )
+    .bind(now)
+    .bind(space)
+    .bind(draft)
+    .fetch_one(tx)
+    .await
+}
+
 /// A rule would do this now, so its exact words wait for the tap of the owner.
 async fn ask_owner(
     tx: &mut SqliteConnection,
@@ -1425,8 +1483,8 @@ async fn ask_owner(
     let id = new_id(tx, "x").await?;
     sqlx::query(
         "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,
-            task,at,why,reading)
-        SELECT ?1,?2,id,?4,?5,?6,?7,?8,'asks','rule',?9,?10,?11,reading FROM artifacts
+            task,at,why,reading,kept)
+        SELECT ?1,?2,id,?4,?5,?6,?7,?8,'asks','rule',?9,?10,?11,reading,1 FROM artifacts
         WHERE space=?1 AND id=?3",
     )
     .bind(space)

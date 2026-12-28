@@ -4,7 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use orchard_core::needs_person::{Action, Level, says, strictest};
+use orchard_core::{
+    Disposition, Pace, Trigger,
+    needs_person::{Action, Level, says, strictest},
+    rollout::percent,
+};
 use sqlx::{Error, Result, SqliteConnection};
 
 use crate::{
@@ -13,6 +17,7 @@ use crate::{
     beforehand::{ready, take_back},
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
+    projects::stored_policy,
     rollouts::{WaitingFlag, pause_these, waiting},
     values::json,
 };
@@ -56,8 +61,9 @@ pub struct NeedsView {
     pub above: Option<NeedsPerson>,
 }
 
-/// What would go on without a tap once a setting ends, because it waits only for that now. Whatever
-/// else waited is with the owner already and stays there.
+/// What would go on without a tap once a setting ends, because it waited only for that. It is here too if
+/// something else is in its way now that passes by itself, such as a limit or a flag that nobody can read.
+/// Whatever else waited is with the owner already and stays there.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GoesOnThen {
     pub starts: Vec<ToStart>,
@@ -66,7 +72,7 @@ pub struct GoesOnThen {
 }
 
 /// One of [`GoesOnThen`], as it was on screen: a phase with the yes or the run that it is about, or a
-/// rollout with what it asks.
+/// rollout with its next step.
 pub type ThenShown = (String, String);
 
 /// What something is about, so that the settings of its places count.
@@ -349,9 +355,13 @@ impl GoesOnThen {
         let continues = self.continues.iter();
         let continues = continues.map(|one| (one.phase.clone(), format!("run {}", one.generation)));
         let flags = self.flags.iter();
-        let flags = flags.map(|one| (one.rollout.clone(), one.asks.clone()));
+        let flags = flags.map(|one| (one.rollout.clone(), step(one)));
         starts.chain(continues).chain(flags).collect()
     }
+}
+
+fn step(one: &WaitingFlag) -> String {
+    format!("to {}", percent(one.to))
 }
 
 /// Whatever is not in `lets` needs its own tap from now on.
@@ -378,31 +388,23 @@ async fn keep(
     }
     let flags = then.flags.iter();
     let flags: Vec<_> = flags
-        .filter(|one| left(&one.rollout, one.asks.clone()))
+        .filter(|one| left(&one.rollout, step(one)))
         .map(|one| &*one.rollout)
         .collect();
     pause_these(tx, space, &flags).await
 }
 
 /// What rests now and could go on by itself once this task is elsewhere, or once something outside is not
-/// its own any more: what waits in it only because of its initiative, and each flag that it has, also one
-/// that another task opens. Whoever changes that reads this before, and calls [`keep_resting`] after.
-pub(crate) async fn resting(
-    tx: &mut SqliteConnection,
-    space: &str,
-    task: &str,
-) -> Result<GoesOnThen> {
-    let mut all = GoesOnThen::default();
-    let by = holders(tx, space, Action::Start, About::Task(task)).await?;
-    if let [only] = &by[..]
-        && only.level == Level::Initiative
-    {
-        let then = goes_on_then(tx, space, Action::Start, only.number).await?;
-        let starts = then.starts.into_iter().filter(|one| one.task == task);
-        all.starts = starts.collect();
-        let continues = then.continues.into_iter().filter(|one| one.task == task);
-        all.continues = continues.collect();
-    }
+/// its own any more: what waits in it, and each flag that it has, also one that another task opens.
+/// Whoever changes that reads this before, and calls [`keep_resting`] after.
+pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Resting> {
+    let mut all = GoesOnThen {
+        starts: ready(tx, space, None).await?,
+        continues: awaited(tx, space, None).await?,
+        flags: vec![],
+    };
+    (all.starts).retain(|one| one.task == task && one.needs.is_some());
+    (all.continues).retain(|one| one.task == task && one.needs.is_some());
     for one in waiting(tx, space).await? {
         let has: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM artifact_links
@@ -417,7 +419,20 @@ pub(crate) async fn resting(
             all.flags.push(one);
         }
     }
-    Ok(all)
+    let mut opens = Vec::new();
+    for action in [Action::Push, Action::Open] {
+        if held(tx, space, action, About::Task(task)).await?.is_some() {
+            opens.push(action);
+        }
+    }
+    Ok(Resting { all, opens })
+}
+
+/// What [`resting`] found.
+pub(crate) struct Resting {
+    all: GoesOnThen,
+    /// What a right to open pull requests could not do for the task.
+    opens: Vec<Action>,
 }
 
 /// Whatever is not kept for a person any more by what just changed waits for its own tap. Nothing starts
@@ -426,30 +441,64 @@ pub(crate) async fn keep_resting(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    rested: GoesOnThen,
+    Resting { all, opens }: Resting,
 ) -> Result<()> {
-    let start = held(tx, space, Action::Start, About::Task(task)).await?;
-    let mut then = match start {
-        Some(_) => GoesOnThen::default(),
-        None => GoesOnThen {
-            flags: vec![],
-            ..rested.clone()
-        },
-    };
-    for one in rested.flags {
+    let mut then = GoesOnThen::default();
+    for one in all.starts {
+        let (about, yes) = (About::Phase(&one.phase), one.answers.then_some(one.at));
+        let held = held_since(tx, space, Action::Start, about, yes).await?;
+        if held.is_none() {
+            then.starts.push(one);
+        }
+    }
+    for one in all.continues {
+        let about = About::Phase(&one.phase);
+        if held(tx, space, Action::Start, about).await?.is_none() {
+            then.continues.push(one);
+        }
+    }
+    for one in all.flags {
         if !holds_flag(tx, space, &one).await? {
             then.flags.push(one);
         }
+    }
+    for action in opens {
+        if held(tx, space, action, About::Task(task)).await?.is_some() {
+            continue;
+        }
+        let until = tick(tx).await?;
+        sqlx::query(
+            "INSERT INTO needed_person(space,task,action,until) VALUES (?,?,?,?)
+            ON CONFLICT DO UPDATE SET until=excluded.until",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(action.name())
+        .bind(until)
+        .execute(&mut *tx)
+        .await?;
     }
     keep(tx, space, &then, &BTreeSet::new()).await
 }
 
 async fn holds_flag(tx: &mut SqliteConnection, space: &str, one: &WaitingFlag) -> Result<bool> {
+    let all = holders_of_flag(tx, space, one).await?;
+    Ok(!all.is_empty())
+}
+
+/// The settings that keep the next step for a person, without those from before the owner's yes to it.
+async fn holders_of_flag(
+    tx: &mut SqliteConnection,
+    space: &str,
+    one: &WaitingFlag,
+) -> Result<Vec<NeedsPerson>> {
     let about = About::Artifact {
         artifact: &one.flag,
         task: &one.task,
     };
-    Ok(held(tx, space, Action::Flag, about).await?.is_some())
+    let mut all = holders(tx, space, Action::Flag, about).await?;
+    all.retain(|holder| one.yes.is_none_or(|yes| holder.at > yes));
+    Ok(all)
 }
 
 async fn goes_on_then(
@@ -469,18 +518,19 @@ async fn goes_on_then(
                 }
             }
             for one in awaited(tx, space, None).await? {
-                if is_only(tx, space, action, &one.phase, (number, None), &mut only).await? {
+                // On an account that asks first it is the owner's turn anyway.
+                let policy = stored_policy(tx, space, &one.account).await?;
+                let may = policy.map(|policy| policy.evaluate(Trigger::Awaited, Pace::Runs));
+                if may == Some(Disposition::EligibleForDispatch)
+                    && is_only(tx, space, action, &one.phase, (number, None), &mut only).await?
+                {
                     then.continues.push(one);
                 }
             }
         }
         Action::Flag => {
             for one in waiting(tx, space).await? {
-                let about = About::Artifact {
-                    artifact: &one.flag,
-                    task: &one.task,
-                };
-                let by = holders(tx, space, action, about).await?;
+                let by = holders_of_flag(tx, space, &one).await?;
                 if matches!(&by[..], [only] if only.number == number) {
                     then.flags.push(one);
                 }

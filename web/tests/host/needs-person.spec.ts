@@ -7,6 +7,11 @@ test.describe.configure({ timeout: 180_000 });
 const PLAYED = { timeout: 90_000 };
 
 const setting = (page: Page, title: string) => page.getByRole("radiogroup", { name: `${title}: always needs a person` });
+/** From the task's way back, wherever that stands on this screen. */
+const projectOf = async (page: Page) => {
+  const link = page.locator('a[href^="#/projects/"]').filter({ hasText: "Bells" }).first();
+  return /projects\/([^/?]+)/.exec((await link.getAttribute("href"))!)![1]!;
+};
 const SCRIPT = `
 call get_brief {}
 write notes.md right
@@ -17,7 +22,7 @@ finish
 test("a start that was approved waits where a person starts every agent, and goes on only if the owner says so", async ({ page, orchard }) => {
   await toApprove(page, orchard, [SCRIPT]);
   const task = page.url();
-  const project = await page.evaluate(async () => ((await (await fetch("/api/projects")).json()) as { id: string }[])[0]!.id);
+  const project = await projectOf(page);
   await page.goto(`${orchard.url}#/projects/${project}/settings/person`);
   const start = setting(page, "Start an agent");
   await expect(start.getByRole("radio", { name: "Off" })).toBeChecked();
@@ -45,7 +50,7 @@ test("a start that was approved waits where a person starts every agent, and goe
 
 test("what the space holds is held in a project, with a way there, and an old page loosens no newer setting", async ({ page, orchard }) => {
   await toApprove(page, orchard, [SCRIPT]);
-  const project = await page.evaluate(async () => ((await (await fetch("/api/projects")).json()) as { id: string }[])[0]!.id);
+  const project = await projectOf(page);
   await page.goto(`${orchard.url}#/settings/person`);
   const merge = setting(page, "Merge a pull request");
   await merge.getByRole("radio", { name: "On" }).click();
@@ -77,7 +82,7 @@ test("what the space holds is held in a project, with a way there, and an old pa
 
 test("an initiative has the same switches below its aim", async ({ page, orchard }) => {
   await toApprove(page, orchard, [SCRIPT]);
-  const project = await page.evaluate(async () => ((await (await fetch("/api/projects")).json()) as { id: string }[])[0]!.id);
+  const project = await projectOf(page);
   await page.goto(`${orchard.url}#/projects/${project}/new-initiative`);
   await page.getByLabel("Name", { exact: true }).fill("Quiet nights");
   await page.getByLabel("Goal").fill("Nothing rings at night.");

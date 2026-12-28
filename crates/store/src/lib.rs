@@ -208,7 +208,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 67;
+pub const VERSION: i64 = 67; // needs a person
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -706,6 +706,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
         ),
         ("tasks", "number", "INTEGER"),
+        (
+            "artifact_actions",
+            "kept",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1))",
+        ),
+        ("rollouts", "next_turn", "INTEGER"),
+        ("rollouts", "waited_for", "REAL"),
         (
             "workers",
             "undone_after",

@@ -46,6 +46,10 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/archive` | `newest` `openTasks` `pullRequests` `waitedForBy` | `stops`, which has to name every worker that runs |
 | `POST /api/projects/:id/bring-back` | `pause` | |
 | `POST /api/projects/:id/delete` | `pause` `name` `onlyHere` | |
+| `POST /api/needs-person` | | `action` |
+| `POST /api/needs-person/end` | `number` `shown` | `lets`, of those that were shown |
+| `POST /api/projects/:id/needs-person` | | `action` |
+| `POST /api/projects/:id/needs-person/end` | `number` `shown` | `lets`, of those that were shown |
 | `POST /api/tasks/:id/go-on` | `pause` `pace` | |
 | `POST /api/tasks/:id/hold` | `pause` `pace` | |
 | `POST /api/projects/:id/trials` | `newest` | `check` `base` |
@@ -129,6 +133,8 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/initiatives/:id/complete` | `version` `results` `open` `unchecked` `waitedForBy` | |
 | `POST /api/initiatives/:id/reopen` | `version` | |
 | `POST /api/initiatives/:id/priority` | `was` | `priority` |
+| `POST /api/initiatives/:id/needs-person` | | `action` |
+| `POST /api/initiatives/:id/needs-person/end` | `number` `shown` | `lets`, of those that were shown |
 | `POST /api/tasks/:id/initiative` | `was` | `initiativeId` |
 | `POST /api/tasks/:id/priority` | `was` | `priority` |
 | `POST /api/tasks/:id/waits` | `version` | `flag` `waits` |

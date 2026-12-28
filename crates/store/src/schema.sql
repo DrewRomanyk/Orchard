@@ -582,6 +582,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     settings TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings)),
     -- The project of its task was deleted, and another one still has the artifact.
     task_gone INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1)),
+    -- It went to the owner because a person has to do it, so nothing but their tap does it.
+    kept INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1)),
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
@@ -637,6 +639,10 @@ CREATE TABLE IF NOT EXISTS rollouts (
     stands TEXT CHECK (json_valid(stands)),
     stands_since INTEGER,
     measured TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(measured)),
+    -- When the owner said yes to the next step, on the one clock.
+    next_turn INTEGER,
+    -- The step that waited for the owner only because a person opens flags there, see decision 021.
+    waited_for REAL,
     PRIMARY KEY (space, id),
     CHECK ((ended IS NULL) = (ended_at IS NULL)),
     FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number),
@@ -2704,6 +2710,17 @@ CREATE TABLE IF NOT EXISTS needs_person (
     FOREIGN KEY (space, initiative, project) REFERENCES initiatives (space, id, project),
     CHECK (initiative IS NULL OR project IS NOT NULL),
     CHECK ((ended_at IS NULL) = (ended_by IS NULL))
+) STRICT;
+
+-- Until when a task was in an initiative that kept this for a person. What waited then stays with the
+-- owner.
+CREATE TABLE IF NOT EXISTS needed_person (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    action TEXT NOT NULL,
+    until INTEGER NOT NULL,
+    PRIMARY KEY (space, task, action),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id)
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS needs_person_once ON needs_person

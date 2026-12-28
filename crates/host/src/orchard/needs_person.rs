@@ -86,12 +86,12 @@ impl Orchard {
             .collect())
     }
 
-    /// What would go on by itself without the setting with this number. Reading it changes nothing.
+    /// What would go on by itself without the setting with this number. Reading it changes nothing. Nothing
+    /// would if it ended, and the page still asks at that moment.
     pub(super) async fn show_goes_on_without(&self, number: &str) -> Reply<Vec<WouldGoOn>> {
-        let gone = || nothing_here("setting");
-        let number = number.parse().map_err(|_| gone())?;
+        let number = number.parse().map_err(|_| nothing_here("setting"))?;
         let then = self.store.goes_on_then(SPACE, number).await?;
-        let then = then.ok_or_else(gone)?;
+        let then = then.unwrap_or_default();
         let tasks = self.store.task_lines(SPACE, None).await?;
         let phase = |id: &str| {
             let mut phases = tasks.iter().flat_map(|task| &task.phases);
@@ -115,8 +115,12 @@ impl Orchard {
             all.push(one(&start.task, says));
         }
         for goes_on in &then.continues {
+            let after = match goes_on.limited {
+                true => " once the limit of its account ends",
+                false => "",
+            };
             let says = format!(
-                "“{}” goes on, because the news came that it waited for.",
+                "“{}” goes on{after}, because the news came that it waited for.",
                 phase(&goes_on.phase)
             );
             all.push(one(&goes_on.task, says));

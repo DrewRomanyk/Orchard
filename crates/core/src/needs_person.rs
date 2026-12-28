@@ -1,7 +1,10 @@
 //! What the owner keeps for a person, whatever a workflow, a rule, a Lead or an approval from before
 //! says. It only ever takes away. See decision 021.
 
-use crate::artifact::{Condition, Of, Test, Value};
+use crate::{
+    artifact::{ByShare, Condition, Of, Test, Value, Values},
+    effective::Later,
+};
 
 /// Something that Orchard could do without a tap. **A new way by itself belongs to one of these.**
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -55,17 +58,6 @@ impl Action {
         Self::ALL.into_iter().find(|one| one.name() == name)
     }
 
-    /// What it is by its name alone. One that merges is a merge at every kind, and one that nobody knows is
-    /// still something outside.
-    fn of_kind(kind: &str, runs: &str) -> Self {
-        match (kind, runs) {
-            (_, "merge") => Self::Merge,
-            (PULL_REQUEST, "answer" | "comment") => Self::Answer,
-            (FLAG, _) => Self::Flag,
-            _ => Self::Outside,
-        }
-    }
-
     /// Beside its switch.
     pub fn title(self) -> &'static str {
         match self {
@@ -102,26 +94,79 @@ pub struct Does<'a> {
     pub name: &'a str,
     /// What its program is told.
     pub runs: &'a str,
-    /// How a request that it makes shows that it happened.
-    pub happened: &'a [Condition],
+    /// How to tell the outcome, if it only asks for something.
+    pub later: Option<&'a Later>,
+    /// If the kind gives something to a share of the people, as a flag does.
+    pub share: Option<&'a ByShare>,
+    /// What the owner fixed, and what is said besides that as far as anybody knows it yet.
+    pub said: [&'a Values; 2],
 }
 
+const WORDS: [&str; 2] = ["answer", "comment"];
+
 impl Does<'_> {
-    /// All that it is, and one of them is enough to keep it for a person. The owner can let a comment such
-    /// as `/merge` stand in for the merge, and that both writes and merges.
+    /// All that it is, and one of them is enough to keep it for a person. Nothing if it only turns a flag
+    /// off. **What nobody can be sure about is more of them, never less.** A comment can make a bot merge,
+    /// and that both writes and merges.
     pub fn all(self) -> Vec<Action> {
-        let merged = |one: &Condition| {
-            one.of == Of::Field("state".into())
-                && one.test == Test::Is(Value::Text("merged".into()))
-        };
-        let merges = self.happened.iter().any(merged).then_some(Action::Merge);
-        let named = Action::of_kind(self.kind, self.name);
-        let named = (named != Action::Outside).then_some(named);
-        let mut all: Vec<_> = merges.into_iter().chain(named).collect();
-        all.push(Action::of_kind(self.kind, self.runs));
-        all.dedup();
-        all
+        if self.turns_off() {
+            return vec![];
+        }
+        let is_words = |name: &str| self.kind == PULL_REQUEST && WORDS.contains(&name);
+        let writes = is_words(self.runs) || is_words(self.name);
+        let is_flag = self.share.is_some() || self.kind == FLAG;
+        let is_known = is_words(self.runs) || self.kind == PULL_REQUEST && merge(self.runs);
+        [
+            (self.merges(writes), Action::Merge),
+            (writes, Action::Answer),
+            (is_flag, Action::Flag),
+            (!is_flag && !is_known, Action::Outside),
+        ]
+        .into_iter()
+        .filter_map(|(is, action)| is.then_some(action))
+        .collect()
     }
+
+    fn turns_off(self) -> bool {
+        let said = || self.said.into_iter().flatten();
+        self.share.is_some_and(|share| {
+            let off = &share.off_input;
+            self.runs == share.off
+                && off.keys().all(|name| said().any(|(one, _)| one == name))
+                && said().all(|(name, value)| off.get(name) == Some(value))
+        })
+    }
+
+    /// By its name, by the words that a bot gets, or by what proves that it happened.
+    fn merges(self, writes: bool) -> bool {
+        let proves = |one: &Condition| match (&one.of, &one.test) {
+            (Of::Part(name), _) => merge(name),
+            (Of::Field(name), Test::Is(Value::Text(is))) if name == "state" => {
+                // Some bots merge the work themselves and close the pull request.
+                is == "merged" || writes && is != "open"
+            }
+            _ => false,
+        };
+        let proven = self.later.is_some_and(|later| {
+            later.part.as_deref().is_some_and(merge)
+                || later.happened.iter().chain(&later.instead).any(proves)
+        });
+        let mut said = self.said.into_iter().flat_map(Values::values);
+        let told = |text: &str| text.lines().any(|line| is_command(line) && merge(line));
+        merge(self.name)
+            || merge(self.runs)
+            || proven
+            || writes && said.any(|one| matches!(one, Value::Text(text) if told(text)))
+    }
+}
+
+fn merge(text: &str) -> bool {
+    text.to_lowercase().contains("merge")
+}
+
+/// Such as `/merge` or `@bot merge`.
+fn is_command(line: &str) -> bool {
+    line.trim_start().starts_with(['/', '@'])
 }
 
 /// Where the owner can say it. The widest comes first.
@@ -174,41 +219,132 @@ mod tests {
         assert_eq!(strictest([all[0], all[2]]), Some((Project, 2)));
     }
 
+    fn does<'a>(kind: &'a str, name: &'a str, runs: &'a str, none: &'a Values) -> Does<'a> {
+        Does {
+            kind,
+            name,
+            runs,
+            later: None,
+            share: None,
+            said: [none, none],
+        }
+    }
+
     #[test]
     fn whatever_a_rule_can_do_belongs_to_one_of_them() {
-        let of = Action::of_kind;
-        assert_eq!(of(PULL_REQUEST, "merge"), Action::Merge);
-        assert_eq!(of("mine/other-host", "merge"), Action::Merge);
-        assert_eq!(of(PULL_REQUEST, "answer"), Action::Answer);
-        assert_eq!(of(PULL_REQUEST, "comment"), Action::Answer);
-        assert_eq!(of(PULL_REQUEST, "close"), Action::Outside);
-        assert_eq!(of(FLAG, "set_share"), Action::Flag);
-        assert_eq!(of("orchard/jira-ticket", "comment"), Action::Outside);
-        assert_eq!(of("mine/other", "something new"), Action::Outside);
+        let none = Values::new();
+        let of = |kind, runs| does(kind, runs, runs, &none).all();
+        assert_eq!(of(PULL_REQUEST, "merge"), [Action::Merge]);
+        assert_eq!(of(PULL_REQUEST, "answer"), [Action::Answer]);
+        assert_eq!(of(PULL_REQUEST, "comment"), [Action::Answer]);
+        assert_eq!(of(PULL_REQUEST, "close"), [Action::Outside]);
+        assert_eq!(of(FLAG, "set_share"), [Action::Flag]);
+        assert_eq!(of("orchard/jira-ticket", "comment"), [Action::Outside]);
+        assert_eq!(of("mine/other", "something new"), [Action::Outside]);
+        // Nobody can say what a merge is at a kind that Orchard does not know.
+        let both = [Action::Merge, Action::Outside];
+        assert_eq!(of("mine/other-host", "merge"), both);
+        assert_eq!(of("mine/other-host", "squash_and_merge"), both);
     }
 
     #[test]
     fn what_stands_in_for_a_merge_is_one_too() {
-        let is = |name, runs, state: &str| {
-            let happened = [Condition {
-                of: Of::Field("state".into()),
-                test: Test::Is(Value::Text(state.into())),
-            }];
-            let does = Does {
-                kind: PULL_REQUEST,
-                name,
-                runs,
-                happened: &happened,
-            };
-            does.all()
+        let none = Values::new();
+        let state = |is: &str| Condition {
+            of: Of::Field("state".into()),
+            test: Test::Is(Value::Text(is.into())),
         };
-        assert_eq!(is("merge", "merge", "merged"), [Action::Merge]);
-        assert_eq!(is("answer", "answer", "open"), [Action::Answer]);
-        assert_eq!(is("close", "close", "closed"), [Action::Outside]);
-        assert_eq!(is("run_ci", "comment", "open"), [Action::Answer]);
+        let passed = |part: &str| Condition {
+            of: Of::Part(part.into()),
+            test: Test::Is(Value::Text("passed".into())),
+        };
+        let later = |part: Option<&str>, happened, instead| Later {
+            part: part.map(Into::into),
+            also: vec![],
+            happened,
+            instead,
+            failed: vec![],
+            minutes: 60,
+            flaky: vec![],
+            real: vec![],
+        };
+        let is = |name, runs, later: Later| {
+            let later = Some(&later);
+            let does = does(PULL_REQUEST, name, runs, &none);
+            Does { later, ..does }.all()
+        };
+        let by = |happened| later(None, happened, vec![]);
+        let closes = by(vec![state("closed")]);
+        assert_eq!(is("close", "close", closes), [Action::Outside]);
+        let stays = by(vec![state("open")]);
+        assert_eq!(is("run_ci", "comment", stays), [Action::Answer]);
+        let tests = later(Some("acme/tests"), vec![], vec![]);
+        assert_eq!(is("run_ci", "comment", tests), [Action::Answer]);
+
         let both = [Action::Merge, Action::Answer];
-        assert_eq!(is("merge", "comment", "open"), both);
-        assert_eq!(is("land", "comment", "merged"), both);
+        assert_eq!(is("merge", "comment", by(vec![])), both);
+        assert_eq!(is("land", "comment", by(vec![state("merged")])), both);
+        assert_eq!(is("land", "comment", by(vec![state("closed")])), both);
+        assert_eq!(is("land", "comment", by(vec![passed("acme/Merge")])), both);
+        let by_part = later(Some("acme/merge"), vec![], vec![]);
+        assert_eq!(is("land", "comment", by_part), both);
+        let instead = later(Some("acme/land"), vec![], vec![state("merged")]);
+        assert_eq!(is("land", "comment", instead), both);
+    }
+
+    #[test]
+    fn words_that_tell_a_bot_to_merge_are_a_merge() {
+        let none = Values::new();
+        let says = |text: &str| Values::from([("text".to_owned(), Value::Text(text.into()))]);
+        let is = |fixed: &str, rest: &str| {
+            let (fixed, rest) = (says(fixed), says(rest));
+            let does = does(PULL_REQUEST, "ship", "comment", &none);
+            let said = [&fixed, &rest];
+            Does { said, ..does }.all()
+        };
+        for told in ["/merge", "Thank you.\n  @acme-bot Merge this"] {
+            for all in [is(told, ""), is("", told)] {
+                assert_eq!(all, [Action::Merge, Action::Answer]);
+            }
+        }
+        let talk = "I would merge this after a look at /tests.";
+        assert_eq!(is("", talk), [Action::Answer]);
+    }
+
+    #[test]
+    fn any_kind_with_a_share_is_a_flag_and_turning_it_off_is_never_kept() {
+        let state = |is: &str| Values::from([("state".to_owned(), Value::Text(is.into()))]);
+        let (none, on, off) = (Values::new(), state("on"), state("off"));
+        let share = ByShare {
+            field: "percent".into(),
+            set: "set".into(),
+            input: "percent".into(),
+            off_if: vec![],
+            off: "switch".into(),
+            off_input: off.clone(),
+        };
+        let mut more = off.clone();
+        more.insert("percent".into(), Value::Number(50.0));
+        for kind in ["mine/flags", FLAG] {
+            let is = |runs, said| {
+                let share = Some(&share);
+                let does = does(kind, runs, runs, &none);
+                Does {
+                    share,
+                    said,
+                    ..does
+                }
+                .all()
+            };
+            assert_eq!(is("set", [&none, &none]), [Action::Flag]);
+            assert_eq!(is("set", [&none, &off]), [Action::Flag]);
+            assert_eq!(is("switch", [&none, &on]), [Action::Flag]);
+            // Nobody knows yet what it says.
+            assert_eq!(is("switch", [&none, &none]), [Action::Flag]);
+            assert_eq!(is("switch", [&none, &more]), [Action::Flag]);
+            assert_eq!(is("switch", [&none, &off]), []);
+            assert_eq!(is("switch", [&off, &none]), []);
+        }
     }
 
     #[test]

@@ -24,7 +24,7 @@ use super::{
     acting::{Asked, Last, account_of, can_happen, operation, words},
     artifacts::LookAs,
     fault,
-    kinds::{AllKinds, Known, number, scalar, value},
+    kinds::{AllKinds, Known, number, said_by_owner, scalar, value},
     kinds_different::from_you,
     needs_person, nothing_here,
     owner::{did, outdated, tap},
@@ -468,7 +468,9 @@ impl Orchard {
                     self.changed();
                 }
                 // A tap still works in a paused project, so the question stays there.
-                if one.asked_owner && matches!(no, Some(No::Paused)) {
+                // And one look that could not read it says nothing about what the rule waits for.
+                let unknown = there.artifact.why.is_some() && !there.artifact.gone;
+                if one.asked_owner && (unknown || matches!(no, Some(No::Paused))) {
                     wanted.push(one.rule.action.clone());
                 }
                 continue;
@@ -751,12 +753,13 @@ fn shown(
         }),
         rests: rests.filter(|_| !is_owner).map(Into::into),
         kept: (action.as_ref().filter(|_| !is_owner)).and_then(|action| {
-            let later = action.later.as_ref().map(|later| &*later.happened);
             let does = Does {
                 kind: &rule.kind,
                 name: &action.name,
                 runs: &action.runs,
-                happened: later.unwrap_or_default(),
+                later: action.later.as_ref(),
+                share: known.and_then(|known| known.kind.share.as_ref()),
+                said: [&said_by_owner(action), &choice.says_already()],
             };
             does.all().iter().find_map(|one| kept.get(one)).cloned()
         }),

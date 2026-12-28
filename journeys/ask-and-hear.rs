@@ -116,6 +116,7 @@ fn pulls(files: &str) -> OfKind {
         ]
         .into(),
         settings: Values::new(),
+        share: None,
         over: 0,
     }
 }

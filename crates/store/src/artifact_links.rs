@@ -206,6 +206,8 @@ pub struct ToContinue {
     pub generation: i64,
     pub account: String,
     pub asks: Asks,
+    /// Its account is at its limit, so it goes on after that.
+    pub limited: bool,
     /// See [`crate::ToStart::needs`].
     pub needs: Option<NeedsPerson>,
 }
@@ -621,7 +623,9 @@ impl Store {
     /// The phases that may go on now without a tap. The Host continues each with
     /// [`Store::continue_awaited`], which looks at everything again.
     pub async fn to_continue(&self, space: &str) -> Result<Vec<ToContinue>> {
-        awaited(&mut *self.0.begin().await?, space, None).await
+        let mut all = awaited(&mut *self.0.begin().await?, space, None).await?;
+        all.retain(|one| !one.limited);
+        Ok(all)
     }
 
     /// The same phases of this project that wait only for the end of its pause, on accounts where the
@@ -685,7 +689,7 @@ impl Store {
     }
 }
 
-/// The phases whose news came and that nothing else holds back. With `paused` those of this project
+/// The phases whose news came and that nothing else holds back but a limit, which ends by itself. With `paused` those of this project
 /// that its pause holds, else those that no pause does.
 pub(crate) async fn awaited(
     tx: &mut SqliteConnection,
@@ -706,14 +710,16 @@ pub(crate) async fn awaited(
     .fetch_all(&mut *tx)
     .await?;
     let mut all = Vec::new();
+    let limited = limits(&mut *tx, space).await?;
     for row in &rows {
-        let phase: String = row.try_get("phase")?;
+        let (phase, account): (String, String) = (row.try_get("phase")?, row.try_get("account")?);
         let one = ToContinue {
             needs: held(tx, space, Action::Start, kept::About::Phase(&phase)).await?,
             task: row.try_get("task")?,
             phase,
             generation: row.try_get("generation")?,
-            account: row.try_get("account")?,
+            limited: limited.contains_key(&account),
+            account,
             asks: Asks::from(row)?,
         };
         let facts = PhaseFacts::read(tx, space, &one.phase).await?;
@@ -722,11 +728,7 @@ pub(crate) async fn awaited(
                 .refused(tx, space)
                 .await?
                 .is_none();
-        if goes_on
-            && holds_back(tx, space, &one.phase, &one.account)
-                .await?
-                .is_none()
-        {
+        if goes_on && has_news(tx, space, &one.phase).await? {
             all.push(one);
         }
     }
@@ -776,8 +778,13 @@ async fn holds_back(
     if limits(&mut *tx, space).await?.contains_key(account) {
         return Ok(Some(Blocked::Denied));
     }
-    // Words of others that nobody let through start nobody. And two programs that answer each other
-    // cannot go on for ever.
+    let goes_on = has_news(tx, space, phase).await?;
+    Ok((!goes_on).then_some(Blocked::AskOwner))
+}
+
+/// Whether there is news that may wake its agent. Words of others that nobody let through start nobody.
+/// And two programs that answer each other cannot go on for ever.
+async fn has_news(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<bool> {
     let (news, in_a_row): (bool, i64) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM link_news n JOIN link_phases l USING(space,link)
             WHERE n.space=?1 AND l.phase=?2 AND (n.state='waiting' OR n.state='held'
@@ -790,7 +797,7 @@ async fn holds_back(
     .bind(phase)
     .fetch_one(tx)
     .await?;
-    Ok((!news || in_a_row >= IN_A_ROW).then_some(Blocked::AskOwner))
+    Ok(news && in_a_row < IN_A_ROW)
 }
 
 /// An open link, as far as a new event needs it.

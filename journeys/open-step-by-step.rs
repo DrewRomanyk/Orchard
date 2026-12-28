@@ -1676,3 +1676,116 @@ async fn a_flag_that_rests_for_another_task_does_not_go_on_when_that_one_leaves(
     }
     Ok(())
 }
+
+/// The page names a step that waited for the owner also if something else is in its way at that moment,
+/// because it would come as soon as that is over.
+#[tokio::test]
+async fn a_flag_that_waited_is_named_whatever_else_is_in_its_way() -> Result<()> {
+    for how in ["nothing", "flag unread", "place unknown", "paused"] {
+        for moved in [false, true] {
+            let mut menu = Menu::open().await?;
+            let project = menu.desk.project.clone();
+            let aim = Aim {
+                name: "Careful",
+                goal: "",
+                reached_when: "",
+                wanted_by: None,
+            };
+            let made = menu.desk.store.create_initiative(tap(), &project, aim);
+            let initiative = done(made.await?);
+            let there = menu
+                .desk
+                .store
+                .move_task(tap(), &menu.task, None, Some(&initiative));
+            done(there.await?);
+            let here = NeedsAt::Initiative(&initiative);
+            let kept = menu
+                .desk
+                .store
+                .always_needs_person(tap(), here, Action::Flag);
+            let number = done(kept.await?);
+            assert_eq!(menu.tick().await?, Next::Asks(Ask::NextStep(10.0)));
+            match how {
+                "flag unread" => menu.outside.share = None,
+                "place unknown" => {
+                    menu.runs = Contains::CannotTell;
+                    menu.look_at_place().await?;
+                }
+                "paused" => {
+                    let pause = menu
+                        .desk
+                        .store
+                        .pause(tap(), &project, 0, Running::MayFinish);
+                    done(pause.await?);
+                }
+                _ => {}
+            }
+            menu.later(60_000).await?;
+            if moved {
+                let out = menu
+                    .desk
+                    .store
+                    .move_task(tap(), &menu.task, Some(&initiative), None);
+                done(out.await?);
+            } else {
+                let then = menu.desk.store.goes_on_then("home", number).await?.unwrap();
+                assert_eq!(then.flags.len(), 1, "{how}");
+                assert_eq!(then.shown()[0].1, "to 10%");
+                let shown = then.shown();
+                let ended = menu
+                    .desk
+                    .store
+                    .needs_no_person(tap(), here, number, (&shown, &[]));
+                done(ended.await?);
+            }
+            menu.outside.share = Some(0.0);
+            menu.runs = Contains::Yes;
+            menu.look_at_place().await?;
+            if how == "paused" {
+                let paused = menu.desk.sees(&menu.task).await?.number;
+                done(menu.desk.store.go_on(tap(), &project, paused, &[]).await?);
+            }
+            let next = menu.later(DAY).await?;
+            assert_eq!(next, Next::Stands(Why::Hold(Hold::Owner)), "{how}");
+            assert_eq!(menu.wrote, [0.0; 0], "{how}, moved: {moved}");
+        }
+    }
+    Ok(())
+}
+
+/// A yes to a step counts until the owner says that opening a flag needs a person, and after that they are
+/// asked again. One from after that counts.
+#[tokio::test]
+async fn a_yes_to_a_step_is_older_than_what_the_owner_said_after_it() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let project = menu.desk.project.clone();
+    let here = NeedsAt::Project(&project);
+    let kept = menu
+        .desk
+        .store
+        .always_needs_person(tap(), here, Action::Flag);
+    done(kept.await?);
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::NextStep(10.0)));
+    done(menu.yes(&menu.asked().await?).await?);
+    menu.runs = Contains::No;
+    menu.look_at_place().await?;
+    let waits = menu.tick().await?;
+    assert!(matches!(waits, Next::Stands(Why::NotLive(_))), "{waits:?}");
+    let space = menu
+        .desk
+        .store
+        .always_needs_person(tap(), NeedsAt::Space, Action::Flag);
+    let space = done(space.await?);
+    // The step waits for the owner by that, also before the next look.
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    let asks = menu.later(DAY).await?;
+    assert_eq!(asks, Next::Asks(Ask::NextStep(10.0)));
+    assert_eq!(menu.wrote, [0.0; 0]);
+    let then = menu.desk.store.goes_on_then("home", space).await?.unwrap();
+    assert_eq!(then.flags, [], "the project holds it too");
+    done(menu.yes(&menu.asked().await?).await?);
+    menu.later(60_000).await?;
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}

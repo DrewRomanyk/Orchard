@@ -619,3 +619,67 @@ async fn a_right_rests_where_pushing_or_opening_needs_a_person() -> Result<()> {
     }
     Ok(())
 }
+
+/// Moving a task out of the initiative that kept it is no way around the owner, neither for what stopped
+/// half-way nor for work that the Host had not come to.
+#[tokio::test]
+async fn moving_a_task_out_opens_nothing_that_waited() -> Result<()> {
+    for action in [Action::Push, Action::Open] {
+        let office = Office::open(Who::ByItself).await?;
+        let store = &office.desk.store;
+        let aim = orchard_store::Aim {
+            name: "Careful",
+            goal: "",
+            reached_when: "",
+            wanted_by: None,
+        };
+        let made = store.create_initiative(tap(), &office.desk.project, aim);
+        let initiative = done(made.await?);
+        let [half, missed] = ["Half-way", "Missed"];
+        let half = office.accepted(half).await?;
+        let missed = office.desk.ready(missed).await?;
+        for task in [&half, &missed] {
+            done(
+                store
+                    .move_task(tap(), task, None, Some(&initiative))
+                    .await?,
+            );
+        }
+        let of = office.due(&half).await?.expect("covered");
+        let new = sending(&of.result);
+        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+        let sent = sent.await?.expect("nothing speaks against it");
+        let shown = (&*sent.id, sent.tries);
+
+        let at = NeedsAt::Initiative(&initiative);
+        done(store.always_needs_person(tap(), at, action).await?);
+        office.desk.accept_all(&missed).await?;
+        let stopped = store.may_push("home", shown).await?;
+        assert_eq!(stopped, Err(Stops::NeedsPerson));
+        let state = SendingState::Half {
+            why: "You chose that this always needs a person here.".into(),
+            seen: String::new(),
+        };
+        let there = There {
+            branch: Some(false),
+            request: Some(false),
+        };
+        store.sent("home", shown, &state, there).await?;
+        for task in [&half, &missed] {
+            done(
+                store
+                    .move_task(tap(), task, Some(&initiative), None)
+                    .await?,
+            );
+        }
+
+        let all = store.half_sendings("home").await?;
+        let allowed = all[0].1.allowed.as_ref().expect("a right sent it");
+        assert!(!allowed.goes_on, "it is with the owner");
+        assert_eq!(store.send_on_by_rule("home", &half, shown).await?, None);
+        assert_eq!(office.due(&missed).await?, None, "{action:?}");
+        let next = office.accepted("Next").await?;
+        assert_eq!(office.due(&next).await?.expect("covered").needs, None);
+    }
+    Ok(())
+}

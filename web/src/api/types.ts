@@ -42,7 +42,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/needs-person                 NeedsPerson[]  What Orchard never does without a tap, for every project. In the order of the page
  * GET    /api/projects/:id/needs-person    NeedsPerson[]  The same for one project, with what the space keeps already
  * GET    /api/initiatives/:id/needs-person NeedsPerson[]
- * GET    /api/needs-person/:number/goes-on WouldGoOn[]  What would go on by itself without that setting
+ * GET    /api/needs-person/:id/goes-on     WouldGoOn[]  What would go on by itself without that setting
  * POST   /api/needs-person       AlwaysNeedsPerson → NeedsPerson[]  Only takes away, and what runs goes on
  * POST   /api/needs-person/end   NeedsNoPerson → NeedsPerson[]  Only what the owner chose goes on
  * POST   /api/projects/:id/needs-person AlwaysNeedsPerson → NeedsPerson[]

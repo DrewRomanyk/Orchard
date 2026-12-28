@@ -21,8 +21,8 @@ use orchard_core::{
     phase::Status,
 };
 use orchard_store::{
-    Aim, LeadStarted, NeedsAt, NeedsPerson, Order, Refusal, Running, Store, Tapped, ThenShown,
-    ToStart, end_what_was_allowed,
+    Aim, Asks, Choice, GoesOn, LeadStarted, NeedsAt, NeedsPerson, Order, PauseShown, Receiver,
+    Refusal, Running, Store, Tapped, ThenShown, ToStart, end_what_was_allowed,
 };
 use sqlx::Result;
 use writers::writers;
@@ -413,6 +413,61 @@ async fn a_question_goes_to_the_owner_where_no_lead_may_start() -> Result<()> {
     Ok(())
 }
 
+/// To answer and go on is the owner's own tap for exactly this start. Only what they say after it counts
+/// more.
+#[tokio::test]
+async fn an_answer_goes_on_unless_the_setting_is_newer() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let answers = async |task: &str| -> Result<()> {
+        let question = desk.ask(task).await?;
+        let asked = store.request("home", &question).await?.unwrap();
+        let from = store.projects("home").await?.remove(0).starts_from();
+        let on = GoesOn {
+            account: "codex",
+            asks: &Asks::NOTHING,
+            plan: 0,
+            newest: 1,
+            pause: PauseShown::default(),
+            without: None,
+            starts_from: &from,
+        };
+        let choice = Choice {
+            request: &question,
+            version: 1,
+            publication: 1,
+            wording: 1,
+            response: Some(&asked.worded.responses[0]),
+            note: "",
+        };
+        let last = Receiver {
+            generation: 1,
+            ..Receiver::default()
+        };
+        // As the Host notes it once the tool runs.
+        sqlx::query("UPDATE runs SET signed_in='drew'")
+            .execute(&desk.raw)
+            .await?;
+        done(store.answer_and_go_on(tap(), choice, last, on).await?);
+        Ok(())
+    };
+    let number = desk.keeps(desk.here(), Action::Start).await?;
+    let older = desk.ready("Answered after it").await?;
+    answers(&older).await?;
+    assert_eq!(desk.starts(&older, 0).await?, None);
+    desk.ends(desk.here(), number, &[]).await?;
+
+    let newer = desk.ready("Answered before it").await?;
+    answers(&newer).await?;
+    let number = desk.keeps(desk.here(), Action::Start).await?;
+    assert_eq!(desk.starts(&newer, 0).await?, Some(HELD));
+    assert_eq!(desk.then(number).await?.len(), 1);
+    desk.ends(desk.here(), number, &[]).await?;
+    let ask = Some(Refusal::Handoff(Blocked::AskOwner));
+    assert_eq!(desk.starts(&newer, 0).await?, ask);
+    Ok(())
+}
+
 /// A tap that is cut off anywhere is made or not made, and never half.
 #[tokio::test]
 async fn a_tap_that_is_cut_off_is_whole_or_nothing() -> Result<()> {
@@ -469,6 +524,54 @@ async fn older_data_goes_on_and_going_back_starts_nothing() -> Result<()> {
     let start = older.start_approved("home", &phase, "base", order(), Some("drew"));
     let ask = Refusal::Handoff(Blocked::AskOwner);
     assert_eq!(start.await?.unwrap_err(), ask);
+    Ok(())
+}
+
+/// The owner answered, so the phase goes on although the project keeps starts. The initiative is newer
+/// than that answer, and leaving it lets nobody start.
+#[tokio::test]
+async fn moving_a_task_out_takes_back_an_answer_that_rested() -> Result<()> {
+    for project_too in [false, true] {
+        let desk = Desk::open().await?;
+        if project_too {
+            desk.keeps(desk.here(), Action::Start).await?;
+        }
+        let initiative = desk.initiative().await?;
+        let task = desk.ready("Alarms").await?;
+        desk.moves(&task, None, Some(&initiative)).await?;
+        let question = desk.ask(&task).await?;
+        let asked = desk.store.request("home", &question).await?.unwrap();
+        let from = desk.starts_from().await?;
+        let on = GoesOn {
+            account: "codex",
+            asks: &Asks::NOTHING,
+            plan: desk.plan(&task).await?.version,
+            newest: 1,
+            pause: desk.sees(&task).await?,
+            without: None,
+            starts_from: &from,
+        };
+        let choice = Choice {
+            request: &question,
+            version: asked.version,
+            publication: asked.publication,
+            wording: asked.worded.number,
+            response: Some(&asked.worded.responses[0]),
+            note: "",
+        };
+        let receiver = Receiver {
+            generation: 1,
+            ..Receiver::default()
+        };
+        done((desk.store.answer_and_go_on(tap(), choice, receiver, on)).await?);
+        assert_eq!(desk.free().await?, [&*task], "newer than the project's");
+        let at = NeedsAt::Initiative(&initiative);
+        desk.keeps(at, Action::Start).await?;
+        assert_eq!(desk.free().await?, [""; 0]);
+        desk.moves(&task, Some(&initiative), None).await?;
+        assert_eq!(desk.free().await?, [""; 0], "project too: {project_too}");
+        assert!(desk.starts(&task, 0).await?.is_some());
+    }
     Ok(())
 }
 
