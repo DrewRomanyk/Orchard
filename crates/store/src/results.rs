@@ -38,13 +38,13 @@ pub enum Finished {
     NotSaved(Progress),
     /// The same, because a review has to end with a word that fits, and nothing else may have one.
     Misfit(Misfit),
-    /// The same, because only the review of a pull request can have a list of findings.
+    /// The same, because only the review of a pull request or of a design can have a list of findings.
     NoList,
     /// The same, because an agent that designs has not written a design yet.
     NoDesign,
 }
 
-/// One thing that the review of a pull request found.
+/// One thing that the review of a pull request or of a design found.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
     pub weight: Weight,
@@ -214,8 +214,8 @@ impl Store {
         (self.finish_review(worker, saving, summary, gaps, review, &[], None)).await
     }
 
-    /// The same, with what the review of a pull request found, and with how the owner could try the
-    /// result if their project does not say it yet.
+    /// The same, with what the review of a pull request or of a design found, and with how the owner
+    /// could try the result if their project does not say it yet.
     #[allow(clippy::too_many_arguments)]
     pub async fn finish_review(
         &self,
@@ -261,9 +261,6 @@ impl Store {
         let Some((facts, task)) = facts.as_ref().zip(task) else {
             return Ok(Finished::NotSaved(Progress::WrongRole));
         };
-        if !findings.is_empty() && !is_of_pull_request(&mut tx, space, task).await? {
-            return Ok(Finished::NoList);
-        }
         // One that was written for a brief that counts no more is none.
         let (is_review, designs, has_design): (bool, bool, bool) = sqlx::query_as(
             "SELECT p.review, p.designs, EXISTS (SELECT 1 FROM design_versions d
@@ -274,6 +271,10 @@ impl Store {
         .bind(phase)
         .fetch_one(&mut *tx)
         .await?;
+        let has_list = designs && is_review || is_of_pull_request(&mut tx, space, task).await?;
+        if !findings.is_empty() && !has_list {
+            return Ok(Finished::NoList);
+        }
         if let Err(misfit) = may_end(is_review, review, open) {
             return Ok(Finished::Misfit(misfit));
         }

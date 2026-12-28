@@ -390,6 +390,9 @@ mod tests {
             "findings" => each
                 .map(|n| json!({"weight": "small", "text": n.to_string(), "evidence": "e"}))
                 .collect(),
+            "answered" => each
+                .map(|n| json!({"review": "r", "finding": 1, "became": "repaired", "why": n.to_string()}))
+                .collect(),
             "questions" => each
                 .map(|n| {
                     json!({"kind": "clarification", "goal": "g", "situation": "s",

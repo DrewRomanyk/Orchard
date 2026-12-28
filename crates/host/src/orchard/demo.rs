@@ -345,7 +345,7 @@ mod tests {
                 );
             }
             // Orchard refuses both, and then the demo is never ready: gaps in a clear review, and a list of
-            // findings where no pull request is reviewed.
+            // findings where neither a pull request nor a design is reviewed.
             let own = !name.starts_with("agents/review-");
             assert!(!(own && text.contains("\"findings\": [")), "{name}");
             let mut clear = text

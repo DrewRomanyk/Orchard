@@ -485,6 +485,7 @@ mod tests {
             json!({
                 "text": "# Quiet hours", "after": 1,
                 "advice": [{"part": "phase", "name": "Rollout", "on": true, "why": "It has a flag."}],
+                "answered": [{"review": "r-1", "finding": 1, "became": "not_followed", "why": "Out of scope."}],
             }),
         );
         fits::<ReadResult>(Tool::ReadResult, json!({"resultId": "r-1", "part": 1}));

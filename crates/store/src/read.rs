@@ -19,7 +19,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Named, PluginRun, Steered, Store, archives,
     board::{Board, Look, PlanView},
-    briefs,
+    briefs::{self, FindingAnswer},
     checks::{CheckState, ProjectCheck},
     conversations::{self, SameAgent, could_go_on},
     home::{self, Priorities, Step},
@@ -452,6 +452,8 @@ pub struct TaskView {
     /// The texts of the newest brief and of the newest design, if an agent designs in it.
     pub brief: Option<String>,
     pub design: Option<String>,
+    /// The newest review of each version that has one, in the order of the versions.
+    pub design_reviews: Vec<DesignReview>,
     /// What changed since the approved revision, if the newest one is not approved.
     pub edit: Option<Edit>,
     /// The open questions that the next approval closes.
@@ -478,6 +480,8 @@ pub struct Designing {
     pub accepted: Option<AcceptedBrief>,
     /// Oldest first.
     pub versions: Vec<DesignVersion>,
+    /// The steps that only review a design.
+    pub reviewers: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -499,6 +503,27 @@ pub struct DesignVersion {
     pub publication: i64,
     /// Every run that was to review exactly this one, with its phase, in order.
     pub reviews: Vec<(String, i64)>,
+    /// One of them said what it found.
+    pub reviewed: bool,
+}
+
+/// What the review of a design found, and what became of it since.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesignReview {
+    /// The version that it is about.
+    pub revision: i64,
+    /// The ID of its result.
+    pub result: String,
+    /// The account of the reviewer.
+    pub by: String,
+    pub at: String,
+    pub word: Option<Word>,
+    pub summary: String,
+    /// What it could not check.
+    pub gaps: Vec<String>,
+    /// The heaviest first, each with what the agent that designs said last, and the version that it
+    /// handed in with that. `None` is open.
+    pub findings: Vec<(Finding, Option<(FindingAnswer, i64)>)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1085,8 +1110,9 @@ impl Store {
         .await?;
         let text = revision(&mut tx, space, task, summary.revision).await?;
         let text = text.unwrap_or_default();
-        let (mut brief, mut design) = (None, None);
+        let (mut brief, mut design, mut design_reviews) = (None, None, vec![]);
         if let Some(now) = &summary.designing {
+            design_reviews = briefs::reviews(&mut tx, space, task, now).await?;
             brief = revision(&mut tx, space, task, now.brief).await?;
             if let Some(newest) = now.versions.last() {
                 design = revision(&mut tx, space, task, newest.revision).await?;
@@ -1135,6 +1161,7 @@ impl Store {
             text,
             brief,
             design,
+            design_reviews,
             edit,
             closes,
             phases,
@@ -1647,6 +1674,23 @@ impl Designing {
 }
 
 impl TaskSummary {
+    /// The review that is open only because the design changed after one. The owner can approve the new
+    /// version without another one, or ask for it.
+    pub fn review_again(&self) -> Option<&PhaseSummary> {
+        let now = self.designing.as_ref()?;
+        let (_, newest) = now.current()?;
+        let was = |one: &DesignVersion| one.reviewed && one.publication == newest.publication;
+        if !newest.reviews.is_empty() || !now.versions.iter().any(was) {
+            return None;
+        }
+        let over = [Status::Done, Status::LeftOut];
+        let open = self.phases.iter();
+        let mut open = open.filter(|phase| phase.designs && !over.contains(&phase.status));
+        let first = open.next()?;
+        let reviews = |phase: &PhaseSummary| now.reviewers.contains(&phase.id);
+        (reviews(first) && open.all(reviews)).then_some(first)
+    }
+
     /// See [`TaskView::yes_for`].
     pub fn yes(&self, designs: bool) -> i64 {
         let accepted = self
@@ -1780,8 +1824,7 @@ impl ResultView {
             }),
             None => None,
         };
-        let mut findings: Vec<Finding> = from_json(row.try_get("findings")?)?;
-        findings.sort_by_key(|one| one.weight);
+        let findings = briefs::in_order(row.try_get("findings")?)?;
         Ok(Self {
             id: row.try_get("id")?,
             generation: row.try_get("generation")?,

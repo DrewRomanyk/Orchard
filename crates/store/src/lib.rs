@@ -73,7 +73,7 @@ pub use artifacts::{
 };
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
-pub use briefs::{AcceptBrief, Designed};
+pub use briefs::{AcceptBrief, Designed, FindingAnswer};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use contained::Change;
@@ -201,7 +201,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 68;
+pub const VERSION: i64 = 69;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;

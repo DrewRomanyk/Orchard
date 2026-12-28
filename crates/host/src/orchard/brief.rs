@@ -5,15 +5,15 @@ use std::path::Path;
 
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
 use orchard_store::{
-    AccountView, FolderRead, Known, MessageView, Named, PhaseSummary, PhaseView, ResultView,
-    Returned, RunView, TaskView, TryView, Worker,
+    AccountView, Designing, FolderRead, Known, MessageView, Named, PhaseSummary, PhaseView,
+    ResultView, Returned, RunView, TaskView, TryView, Worker,
 };
 
 use super::{Orchard, Reply, SPACE, blocking, newer, nothing_here, optional, show};
 use crate::{
     desk::{
         AcceptedBrief, ApprovedDesign, Brief, BriefTask, Checked, Claim, DesignSoFar,
-        EarlierResult, MadeBy, SkillToRead, ToDesign, ToldBefore,
+        EarlierResult, FindingToAnswer, MadeBy, ReviewToAnswer, SkillToRead, ToDesign, ToldBefore,
     },
     secret::hash,
     types::{Problem, Refusal, Save},
@@ -86,18 +86,28 @@ fn in_a_thread(reads: Option<(&FolderRead, String)>) -> Brief {
 /// What a worker has to know before everything else: this phase had a result, and the owner wants
 /// it changed. Nothing is said if a new approval or the reopening of earlier work overtook that.
 fn returned(phase: &PhaseView) -> Option<String> {
+    let within = match phase.designs {
+        true => "the accepted brief",
+        false => "the approved design",
+    };
     let did = match phase.returned? {
         Returned::SentBack => "The owner sent the last result of this phase back.",
+        Returned::Reopened if phase.designs => {
+            "The owner read the design that you handed in, and asks for changes."
+        }
         Returned::Reopened => {
             "The owner had accepted the last result of this phase, and opened the phase again."
         }
     };
     let order = if phase.waiting.iter().any(|one| one.kind == NOTE) {
-        "Their note is in take_messages and is the order for this run, within the approved design. \
-         Read it before you do anything else. If it goes against the design, ask."
+        format!(
+            "Their note is in take_messages and is the order for this run, within {within}. Read it \
+             before you do anything else. If it goes against that, ask."
+        )
     } else if (phase.taken_up.iter()).any(|one| one.kind == NOTE && !one.outdated) {
         "Their note is in `takenUp`, because an earlier worker or you marked it as handled. This \
          run is still about it: check that your result meets it."
+            .into()
     } else {
         return None;
     };
@@ -441,10 +451,10 @@ const REVIEW: &str = "This phase is the independent review. Its result ends with
 
 const REVIEW_OF_A_DESIGN: &str = "This phase is the independent review of the one version of a design \
     that `designSoFar` holds, before the owner decides on it. Its result ends with one word in `review` \
-    of finish_phase: `clear` if it can be built as it stands, otherwise `findings`. Name each finding in \
-    `gaps`, with the heading that it is about, and also what you should have looked at and could not. \
-    `clear` goes only with empty `gaps`, so something small that can stay stands in `summary` then. The \
-    word is yours, and it approves nothing.";
+    of finish_phase: `clear` if it can be built as it stands, otherwise `findings`. Put each thing that you \
+    found into `findings`, with the heading of the design that it is about in `text`, and into `gaps` \
+    only what you should have looked at and could not. `clear` goes only with empty `gaps` and findings \
+    that are all `small`. The word is yours, and it approves nothing.";
 
 const REVIEW_OF_OTHERS: &str = "This phase reviews a pull request. Name what you found in \
     `findings` of finish_phase, each with its place in the reviewed commit, and in `gaps` only what \
@@ -577,6 +587,11 @@ impl Orchard {
                     for_an_older_brief: (now.accepted.as_ref())
                         .is_some_and(|accepted| accepted.number != version.publication),
                     text: text.await?.unwrap_or_default(),
+                    // A reviewer looks for themselves.
+                    review: match phase.review {
+                        true => None,
+                        false => to_answer(view, now),
+                    },
                 })
             }
         };
@@ -723,6 +738,41 @@ impl Orchard {
             skills: skills.filter(|skill| !has_read(skill)).collect(),
         })
     }
+}
+
+/// The newest review of a design for the brief that counts now.
+fn to_answer(view: &TaskView, now: &Designing) -> Option<ReviewToAnswer> {
+    let accepted = now.accepted.as_ref()?.number;
+    let one = view.design_reviews.iter().rev().find_map(|one| {
+        let mut all = now.versions.iter();
+        let at = all.position(|version| version.revision == one.revision)?;
+        (now.versions[at].publication == accepted).then_some((at + 1, one))
+    });
+    let (of_version, one) = one?;
+    let findings = one
+        .findings
+        .iter()
+        .zip(1..)
+        .map(|((finding, answer), number)| {
+            let shown = show::finding(finding);
+            let answer = answer.as_ref().map(|(answer, _)| answer);
+            FindingToAnswer {
+                number,
+                weight: shown.weight,
+                place: shown.place,
+                text: shown.text,
+                evidence: shown.evidence,
+                became: answer.map(show::became),
+                why: answer.map(|answer| answer.why.clone()),
+            }
+        });
+    Some(ReviewToAnswer {
+        id: one.result.clone(),
+        of_version,
+        summary: one.summary.clone(),
+        could_not_check: one.gaps.clone(),
+        findings: findings.collect(),
+    })
 }
 
 #[cfg(test)]

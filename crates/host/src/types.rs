@@ -164,6 +164,9 @@ words! {
     /// - `matters`: it should be repaired.
     /// - `small`: it can stay, also beside the word `clear`.
     enum Weight { Blocks, Matters, Small, }
+    /// - `repaired`: the next version of the design has it.
+    /// - `not_followed`: the agent that designs decided against it, and said why.
+    enum FindingBecame { Repaired, NotFollowed, }
     /// `lead_when_sure` is the Lead, and the owner if something hints at a doubt.
     enum SuggestedWho { LeadWhenSure, Lead, }
     enum PaceIs { Under, On, Over, }
@@ -793,6 +796,9 @@ sent! {
         accepted: Publication,
         /// The newest of `versions`, with its text.
         design: DesignRevision,
+        /// The step of a review that is open only because the design changed after one. The owner can
+        /// approve the newest version without it, or start it.
+        review_again: Id,
     }
 
     /// A design that an agent or the owner wrote. Nobody approved it by that.
@@ -809,6 +815,36 @@ sent! {
         ;
         /// Absent if the owner wrote it.
         wrote: RunOfTask,
+        /// The newest one that is over.
+        review: DesignReview,
+    }
+
+    /// What somebody who did not write a design found in exactly one version of it. It approves nothing.
+    struct DesignReview {
+        result_id: Id,
+        account_id: Id,
+        at: String,
+        word: ReviewWord,
+        summary: String,
+        /// What it should have looked at and could not.
+        gaps: Vec<String>,
+        /// The heaviest first. Everybody counts them from 1 in this order.
+        findings: Vec<DesignFinding>,
+    }
+
+    struct DesignFinding {
+        found: Finding,
+        ;
+        /// Absent as long as it is open.
+        answer: FindingAnswer,
+    }
+
+    /// Words of the agent that designs. Nobody checked them.
+    struct FindingAnswer {
+        became: FindingBecame,
+        why: String,
+        /// The version that it wrote with this.
+        revision: i64,
     }
 
     /// A phase or a step of the workflow that is off until the owner switches it on in an approval. No

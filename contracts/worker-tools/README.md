@@ -63,7 +63,8 @@ What changed there comes with `take_messages` in `artifacts`. Each has an ID for
 Rules of the [Host](../../crates/core/src/review.rs) that no schema can see, about a phase that is a [review](../../docs/decisions/012-who-decides.md#the-word-of-a-review). Whatever does not fit proposes nothing, and the run goes on.
 
 - `finish_phase` needs `review` there, and is refused it in every other phase. `clear` goes only with empty `gaps`, and `findings` needs at least one gap.
-- The review of a pull request can also send `findings`. One that weighs more than `small` counts like a gap. Its place has to be in the reviewed commit, and in a file above 2 MB no line can be named.
+- The review of a pull request or of a design can also send `findings`. One that weighs more than `small` counts like a gap. Its place has to be in the reviewed commit, and in a file above 2 MB no line can be named.
+- `answered` of `write_design` names a finding by the `id` of its review and its `number` there, both from `designSoFar`. Anything else is refused, and nothing is saved.
 
 ## The Lead and a result
 
