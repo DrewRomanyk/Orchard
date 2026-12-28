@@ -123,6 +123,25 @@ test("in a list of the Lead each task has its own switches, and nothing that is 
   expect(made("Name the kept edits in the export")).toEqual(["Build", "Review"]);
 });
 
+test("a task that is left out of the Lead's list says nothing about its phases, and has its switches again when it comes back", async ({ page, orchard }) => {
+  usual(orchard);
+  optional(orchard.mock);
+  orchard.mock.proposes();
+  await orchard.open("projects/prj-orchard/proposal");
+  const kept = page.getByRole("region", { name: "Name the kept edits in the export", exact: true });
+  await box(kept, "Rollout").click();
+  await kept.getByRole("button", { name: "Leave it out" }).click();
+  await expect(kept.getByRole("checkbox")).toHaveCount(0);
+  await kept.getByRole("button", { name: "Take it back" }).click();
+  await expect(box(kept, "Rollout")).not.toBeChecked();
+  await kept.getByRole("button", { name: "Leave it out" }).click();
+  await page.getByRole("button", { name: /^Accept/ }).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  const [tap] = taps(orchard) as { leaves: string[]; optional: { key: string }[] }[];
+  expect(tap!.leaves).toEqual(["kept"]);
+  expect(tap!.optional.map(({ key }) => key)).toEqual(["format"]);
+});
+
 test("the page of a workflow says what is off, and when it is worth having", async ({ page, orchard }) => {
   optional(orchard.mock);
   await orchard.open("packs");

@@ -187,6 +187,14 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     add("TaskPlan", vec![json(&plan()), json(&full_plan())]);
     add("Wait", waits().iter().map(json).collect());
+    let could = could_wait();
+    add("CannotWait", vec![json(&could.not[0])]);
+    let merging = CouldWait {
+        step: StepKind::Merging,
+        phase: None,
+        not: vec![],
+    };
+    add("CouldWait", vec![json(&could), json(&merging)]);
     add("Word", words().iter().map(json).collect());
     add(
         "DroppedTask",
@@ -818,6 +826,7 @@ const PARTS: &[&str] = &[
     "Becomes",
     "NotPassed",
     "ReadAt",
+    "Ran",
     "Reviewed",
     "Sends",
     "SendingShown",
