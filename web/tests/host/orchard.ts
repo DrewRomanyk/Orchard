@@ -167,9 +167,18 @@ export { expect };
 
 export const CHECK = 'echo "The notes say: $(cat notes.md)"\ngrep -q right notes.md\n';
 
+/** What the stand-in plays in each run of a step. */
+export const plays = (orchard: Orchard, step: string, runs: string[]) => orchard.script(step, runs.map((run, i) => `== run ${i + 1}\n${run}`).join("\n"));
+
 /** A new task whose only check passes on the word "right", and the page on which its design waits. */
 export async function toApprove(page: Page, orchard: Orchard, runs: string[], check = CHECK) {
-  orchard.script("implement", runs.map((run, i) => `== run ${i + 1}\n${run}`).join("\n"));
+  plays(orchard, "implement", runs);
+  await toTask(page, orchard, "Small change", check);
+  await expect(page.getByRole("region", { name: "Approve r1" })).toBeVisible();
+}
+
+/** The same with any workflow, where its owner has not said yes to anything. */
+export async function toTask(page: Page, orchard: Orchard, workflow: string, check = CHECK) {
   writeFileSync(join(orchard.repo, "check.sh"), check);
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Drew", "-c", "user.email=drew@example.com", ...args], { cwd: orchard.repo });
   git("add", ".");
@@ -191,7 +200,6 @@ export async function toApprove(page: Page, orchard: Orchard, runs: string[], ch
   await page.getByRole("link", { name: "Write it myself" }).click();
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByLabel("Outcome").fill("At night nothing rings.");
-  await page.getByRole("radio", { name: /^Small change/ }).check();
+  await page.getByRole("radio", { name: new RegExp(`^${workflow}`) }).check();
   await page.getByRole("button", { name: "Create task" }).click();
-  await expect(page.getByRole("region", { name: "Approve r1" })).toBeVisible();
 }

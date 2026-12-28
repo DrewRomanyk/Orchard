@@ -85,7 +85,7 @@ test("an answer is refused when the design was approved elsewhere, and the refus
   const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });
   await card.getByRole("radio", { name: /For 30 days/ }).check();
   const [request, task] = orchard.mock.request("req-keep");
-  task.design.publication!.number = 2;
+  orchard.mock.approvedAgain(task);
   Object.assign(request, { state: "closed", closedBecause: "You approved r2 again." });
   await dock(page).getByRole("button", { name: "Answer and continue" }).click();
   await expect(page.getByRole("alert")).toContainText("This question already has an answer.");
@@ -422,7 +422,7 @@ test("ask for changes in one tap, and the worker goes on with the words", async 
 });
 
 test("a result for an earlier approval cannot be accepted", async ({ page, orchard }) => {
-  orchard.mock.task("t-late").design.publication!.number = 2;
+  orchard.mock.approvedAgain(orchard.mock.task("t-late"));
   await orchard.open("tasks/t-late");
   await expect(result(page)).toContainText("Outdated. The brief was approved again after this was made");
   await expect(page.getByRole("button", { name: /^Accept/ })).toHaveCount(0);

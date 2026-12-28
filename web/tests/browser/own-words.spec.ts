@@ -288,8 +288,8 @@ for (const elsewhere of [false, true]) test(`other words for a note count under 
     await page.goto(`${orchard.url}#/threads/h1`);
     await expect(page.locator("h1")).toHaveText(/^Should a finished task/);
   }
-  const number = task.design.publication!.number + 1;
-  task.design.publication = { ...task.design.publication!, number };
+  orchard.mock.approvedAgain(task);
+  const { number } = task.design.publication!;
   orchard.mock.changed([task.id]);
   if (elsewhere) await page.goto(`${orchard.url}#/tasks/t-pays`);
   await expect(page.getByRole("group", { name: "What changed" })).toContainText("the brief, approved again at");

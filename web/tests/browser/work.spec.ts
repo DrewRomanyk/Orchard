@@ -36,7 +36,7 @@ test("all work lists every task by what it is at, and says what each one needs o
   await expect(rows(page)).toHaveCount(10);
   await expect(row(page, "Keep unfinished edits")).toContainText("Question: How long should set-aside edits be kept?");
   await expect(row(page, "Refuse late saves")).toContainText("Result: Late saves are refused");
-  await expect(row(page, "Write the first-run guide")).toContainText("Brief to approve");
+  await expect(row(page, "Write the first-run guide")).toContainText("Ready to approve");
   await expect(row(page, "Say when a council is worth it")).toContainText("Engineering pack");
   // The Lead looks at that one, so it needs nothing from the owner.
   await expect(group(page, "Working")).toContainText("The Lead looks at its question");

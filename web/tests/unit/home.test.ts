@@ -114,7 +114,7 @@ test("a result is accepted in its row whatever speaks against it, unless the Hos
   assert.equal(of((phase) => { phase.status = "working"; }), undefined, "the worker goes on from it");
   assert.equal(of((phase) => { phase.result!.decision = { kind: "accepted" } as never; }), undefined);
   assert.equal(of((_, task) => { task.stage = "dropped"; }), undefined);
-  assert.equal(of((_, task) => { task.design.publication!.number++; }), undefined, "the design was approved again");
+  assert.equal(of((phase) => { phase.yes++; }), undefined, "the design was approved again");
 });
 
 test("how the checks ended is said in a few words, and only passed ones pass", () => {

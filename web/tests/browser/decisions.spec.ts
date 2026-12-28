@@ -51,7 +51,7 @@ const approveAgain = (o: Orchard, id: string) => {
   const task = o.mock.task(id);
   o.mock.addRevision(task, task.design.latest.text + "\nOne more line.", "Drew");
   delete task.design.edit;
-  Object.assign(task.design.publication!, { number: 2, revision: task.design.latest.number });
+  o.mock.approvedAgain(task, task.design.latest.number);
 };
 const pick = (name: RegExp) => async (page: Page) => void await takes(page, name);
 const answers = (name: RegExp) => async (page: Page) => page.getByRole("article").getByRole("radio", { name }).check();

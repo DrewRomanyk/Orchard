@@ -10,7 +10,7 @@ const wide = () => test.info().project.name === "desktop";
 for (const [address, at, by] of [
   ["t-late", "Result ready", "Codex"], ["t-pays", "Working", "Codex"],
   ["t-names", "The Lead is looking at a question", "Codex"],
-  ["t-guide", "Brief to approve", undefined], ["t-logs", "Ready to start", undefined], ["t-index", "Done", "Codex"],
+  ["t-guide", "Ready to approve", undefined], ["t-logs", "Ready to start", undefined], ["t-index", "Done", "Codex"],
 ] as const) {
   test(`the head of ${address} says what it is at, and its phase who worked on it last`, async ({ page, orchard }) => {
     await orchard.open(`tasks/${address}`);
@@ -651,7 +651,8 @@ test("a task opens at a design that waits, and one tap below the text decides ab
   await expect(page.getByText("r4 of the brief waits for you. The work goes on with r3 until then.")).toBeVisible();
   await page.getByRole("button", { name: "Read it", exact: true }).click();
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toBeVisible();
-  await page.getByLabel("Revision").selectOption("3");
+  await page.getByRole("button", { name: "Revision r4", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "r3 (approved)", exact: true }).click();
   await expect(part(page, "Brief")).toContainText("Approved r3");
   await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveCount(0);
 });
@@ -836,7 +837,7 @@ test("a newer revision takes the place of the one being read only when the owner
   mock.addRevision(task, task.design.latest.text + "\n## Release\n\nShip it to everyone.\n", "Sam");
   mock.changed(["t-replay"]);
   await expect(page.getByText("r5 is the newest revision and was saved after you opened this.")).toBeVisible();
-  await expect(page.getByLabel("Revision")).toHaveValue("4");
+  await expect(page.getByRole("button", { name: "Revision r4", exact: true })).toBeVisible();
   await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Read r5" }).click();
   await expect(approve).toBeVisible();

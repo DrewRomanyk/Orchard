@@ -210,6 +210,13 @@ export class Mock {
     return found(this.world.tasks.find((t) => t.id === id));
   }
 
+  /** The owner said yes to its design once more, somewhere else. */
+  approvedAgain(task: T.Task, revision = task.design.publication!.revision): void {
+    const number = task.design.publication!.number + 1;
+    task.design.publication = { ...task.design.publication!, number, revision };
+    for (const phase of task.phaseDetails) phase.yes = number;
+  }
+
   phase(id: string): [T.Phase, T.Task] {
     for (const task of this.world.tasks) {
       const phase = task.phaseDetails.find((p) => p.id === id);
@@ -2102,7 +2109,7 @@ export class Mock {
       id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [], ...structuredClone(alone),
       design: { id: `${id}-design`, title: body.title, revisions: [{ number: 1, author: this.world.owner, at: iso() }], latest: { number: 1, text: body.design } },
       phaseDetails: flow.phases.map((p, i) => ({
-        id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, ...(p.partOf !== undefined && { partOf: p.partOf }), ...(p.sharesAgent && { sharesAgent: true }), ...(p.review && { review: true }), status: "blocked", baseMoved: false, wentAhead: false,
+        id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, ...(p.partOf !== undefined && { partOf: p.partOf }), ...(p.sharesAgent && { sharesAgent: true }), ...(p.review && { review: true }), status: "blocked", yes: 0, baseMoved: false, wentAhead: false,
         blockedBy: i === 0 ? "The brief is not approved yet." : `${flow.phases[i - 1]!.name} has to be accepted first.`,
         history: [], checks: [], evidence: [], earlier: [], waiting: [], takenUp: [],
       })),
@@ -2159,7 +2166,7 @@ export class Mock {
     };
     task.design = { ...task.design, id: `${task.id}-design`, title: task.title };
     task.phaseDetails = [{
-      id: `${task.id}-0`, taskId: task.id, name: "Review", purpose: "Look for what is wrong with it.", proof: "One word, and every finding.", readOnly: true, review: true, status: "ready", baseCommit: version, baseMoved: false,
+      id: `${task.id}-0`, taskId: task.id, name: "Review", purpose: "Look for what is wrong with it.", proof: "One word, and every finding.", readOnly: true, review: true, status: "ready", yes: 1, baseCommit: version, baseMoved: false,
       wentAhead: false, history: [], checks: [], evidence: [], earlier: [], waiting: [], takenUp: [],
     }];
     this.#looks.delete(projectId);
@@ -2216,6 +2223,7 @@ export class Mock {
     delete design.edit;
     for (const r of open) Object.assign(r, { state: "closed", closedBecause: `You approved r${body.revision}. If it still matters, the next worker asks again.` });
     for (const phase of task.phaseDetails) {
+      phase.yes = design.publication.number;
       if (phase.status === "working" && phase.run) Object.assign(phase.run, { endedAt: iso(), ending: "stopped", detail: "Stopped because a new brief was approved." });
       if (["working", "asks", "result", "stopped", "continue"].includes(phase.status)) {
         this.#deliver(task, phase.id, "design", `Design r${body.revision} is approved.`);
