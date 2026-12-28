@@ -350,6 +350,8 @@ test("the picker goes to the other side only where the owner leaves it no room",
 test("a picker above its button stays there when its list is folded, although it would fit below by then", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard/settings/work");
   await page.getByRole("button", { name: "Change the agent for new tasks" }).click();
+  // The page has to be long enough for that.
+  await styled(page, "#main { padding-block: 100vh }");
   const { height } = page.viewportSize()!;
   // Low enough that the list opens above, and the folded one also fits below.
   await chosen(page).evaluate((button, y) => {

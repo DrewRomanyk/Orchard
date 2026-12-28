@@ -19,7 +19,8 @@ import { Downloads } from "./Downloads.tsx";
 import { FeedbackArea } from "./Feedback.tsx";
 import { howToTryDraft, HowToTryPart } from "./HowToTry.tsx";
 import { identityDraft, IdentityPart } from "./Identity.tsx";
-import { acceptsWord, LeadArea, leadDraft } from "./Lead.tsx";
+import { acceptsWord, LeadArea, leadDrafts } from "./Lead.tsx";
+import { mayOpenDraft } from "./MayOpen.tsx";
 import { agentDraft, ProjectAgentPart } from "./ProjectAgent.tsx";
 import { opensDraft, upstreamDraft, UpstreamPart } from "./Upstream.tsx";
 import { added, agree, alike, broughtTo, commandOf, EMPTY, hasEmptyWord, isUntouched, nextId, pastedChecks, runsAlike, settled, typedOf, unsent, wantedOf, wrongChecks, type Draft, type Typed } from "./projectDraft.ts";
@@ -79,19 +80,23 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
   const saves = { general: wanted.name !== now.was.name, work: wanted.base !== now.was.base || !alike(wanted.checks, now.was.checks) };
   const written: Record<SettingsGroup, boolean> = {
     general: useBegun(identityDraft(project.id)) || saves.general,
-    lead: useBegun(leadDraft(project.id)),
-    work: useBegun(agentDraft(project.id), howToTryDraft(project.id)) || saves.work,
-    connections: useBegun(upstreamDraft(project.id), opensDraft(project.id)),
+    lead: useBegun(...leadDrafts(project.id)),
+    work: useBegun(agentDraft(project.id), howToTryDraft(project.id), pasteDraft(project.id)) || saves.work,
+    connections: useBegun(upstreamDraft(project.id), opensDraft(project.id), mayOpenDraft(project.id)),
   };
   const unseen = (["general", "work"] as const).filter((one) => one !== group && saves[one]);
   // Back puts the page where it was.
-  useEffect(() => { if (at !== null && !cameBack()) focusOn(at); }, [at, group]);
+  useEffect(() => {
+    if (at !== null && !cameBack()) focusOn(at);
+    // The link that led here can have stood only in the other group.
+    else if (document.activeElement === document.body) focusOn("group");
+  }, [at, group]);
   return (
     <div className="grow bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <div className="@container mx-auto grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-9">
         <Title name={`Settings of ${project.name}`} className="sr-only">Settings of <ProjectName of={project} /></Title>
         {outdated && <Newer saved={saved} keep={() => { set(broughtTo(now, saved)); focusOn(AFTER_SAVING); }} drop={() => { set(undefined); focusOn("main"); }} />}
-        <Groups label={`Settings of ${project.name}`} all={(Object.keys(GROUPS) as SettingsGroup[]).map((one) => ({ name: GROUPS[one], to: toSettings(project.id, one), on: one === group, written: written[one] }))} />
+        <Groups label="Groups of settings" all={(Object.keys(GROUPS) as SettingsGroup[]).map((one) => ({ name: GROUPS[one], to: toSettings(project.id, one), on: one === group, written: written[one] }))} />
         {group === "general" && (
           <Group id="general" name="General" named>
             <Typed name="Name" label="Name" value={now.name} onChange={(name) => edit({ name })} />
@@ -121,7 +126,7 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
                 <StopTry key={elsewhere.id} project={project.id} trial={elsewhere} focus="checks" />
               </div>
             )}
-            {now.checks.length === 0 ? <p className="py-3">None here, so nothing is tested before you accept a result. The checks of your repository count at its pull request, and agents read in <code>AGENTS.md</code> how to verify their work.</p> : (
+            {now.checks.length === 0 ? <p className="py-3">{saved.checks.length > 0 ? "None, once you save this." : "None here, so nothing tests a new task’s result before you accept it."} The checks of your repository count at its pull request{!project.upstream && <>, once you say under <a className="text-primary" href={toSettings(project.id, "connections")}>Connections</a> where it is on GitHub</>}. Agents read in <code>AGENTS.md</code> how to verify their work.</p> : (
               <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border">
                 {now.checks.map((check, i) => (
                   <li key={check.id}>
@@ -149,7 +154,7 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
                 }
                 return more.length;
               }} />
-              {now.checks.length > 0 && <Downloads project={project} />}
+              <Downloads project={project} />
               {project.olderChecks && (
                 <details>
                   <Summary>{project.olderChecks.length === 1 ? "One task keeps" : `${project.olderChecks.length} tasks keep`} older checks</Summary>
@@ -248,12 +253,15 @@ const OwnTools = () => (
   </Setting>
 );
 
+const pasteDraft = (project: string) => `pasted checks ${project}`;
+
 /** Fills in the fields of several checks at once. The owner reads them there and saves them like any other. */
 function Paste({ project, add }: { project: string; add: (rows: Pick<Typed, "name" | "line">[]) => number }) {
-  const [text, set] = useDraft<string>(`pasted checks ${project}`);
+  const [text, set] = useDraft<string>(pasteDraft(project));
   const [said, say] = useState("");
+  const [begun] = useState(text !== undefined);
   return (
-    <details>
+    <details open={begun}>
       <Summary>Paste several checks</Summary>
       <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2.5 pb-1 pl-5.5 *:w-full">
         <Field label="Table with a name and a command in each row" hint="Copied from a page or as Markdown. This only fills in the fields above. Nothing is saved yet, and no check may use this computer’s own network until you allow it there.">

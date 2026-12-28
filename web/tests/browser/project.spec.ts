@@ -6,7 +6,7 @@ const FIELD = "Write to the Lead";
 
 const project = (orchard: Orchard) => orchard.mock.project("prj-orchard");
 type Group = "General" | "Lead" | "Work" | "Connections";
-const groups = (page: Page) => page.getByRole("navigation", { name: /^Settings of / });
+const groups = (page: Page) => page.getByRole("navigation", { name: "Groups of settings" });
 /** One group of the settings, with everything open that one can change. */
 async function settings(orchard: Orchard, page: Page, group: Group = "Work"): Promise<void> {
   await orchard.open("projects/prj-orchard/settings");
@@ -139,9 +139,9 @@ test("the settings show one group at a time, each at its own address, and Back l
   for (const one of all) {
     await groups(page).getByRole("link", { name: one[0], exact: true }).click();
     await at(one);
-    await audit(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     for (const link of await groups(page).getByRole("link").all()) await expect(link).toBeInViewport({ ratio: 1 });
+    await audit(page);
   }
   for (const one of all.slice(0, -1).reverse()) {
     await page.goBack();
@@ -173,6 +173,7 @@ test("what is not saved is marked at its group, and the save says what else it t
   await groups(page).getByRole("link", { name: /^Lead/ }).click();
   await expect(page.getByRole("button", { name: "Save without a Lead" })).toBeVisible();
   await page.getByRole("group", { name: "Save", exact: true }).getByRole("link", { name: "General" }).click();
+  await expect(groups(page).getByRole("link", { name: /^General/ })).toBeFocused();
   await saving(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard two");
   await expect(begun).toHaveText([/^Lead/, /^Work/, /^Connections/]);
@@ -183,22 +184,65 @@ test("what is not saved is marked at its group, and the save says what else it t
   await expect(begun).toHaveCount(3);
 });
 
-test("a project without checks says calmly what counts, and nothing about downloads", async ({ page, orchard }) => {
+test("a project without checks says calmly what counts instead", async ({ page, orchard }) => {
   project(orchard).checks = [];
   await settings(orchard, page);
   const checks = page.getByRole("region", { name: "Checks", exact: true });
-  await expect(checks).toContainText("None here, so nothing is tested before you accept a result. The checks of your repository count at its pull request, and agents read in AGENTS.md how to verify their work.");
+  await expect(checks).toContainText("None here, so nothing tests a new task’s result before you accept it. The checks of your repository count at its pull request, once you say under Connections where it is on GitHub. Agents read in AGENTS.md how to verify their work.");
   await expect(checks).not.toContainText("on every saved commit");
-  await expect(checks.getByText("If a check wants to download something")).toHaveCount(0);
-  await audit(page);
-  await checks.getByRole("button", { name: "Add a check" }).click();
+  // Trying a result takes its downloads from the same folder.
   await expect(checks.getByText("If a check wants to download something")).toBeVisible();
+  await audit(page);
+  project(orchard).upstream = { host: "github.com", repository: "tide/timer", branch: "next" };
+  project(orchard).checks = [{ name: "Lint", command: ["true"] }];
+  orchard.mock.changed([], ["prj-orchard"]);
+  await checks.getByRole("button", { name: "Remove Lint" }).click();
+  await expect(checks).toContainText("None, once you save this. The checks of your repository count at its pull request. Agents");
+});
+
+test("what the owner took from the Lead stays away while they look at another group", async ({ page, orchard }) => {
+  await settings(orchard, page, "Lead");
+  const may = page.getByRole("checkbox", { name: "A worker’s question may start the Lead" });
+  const lead = groups(page).getByRole("link", { name: /^Lead/ });
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  await may.uncheck();
+  await toGroup(page, "Work");
+  await expect(lead).toHaveAccessibleName(/not saved yet/);
+  await lead.click();
+  await expect(may).not.toBeChecked();
+  await page.getByRole("button", { name: "Save this Lead" }).click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ startsItself: false, was: { startsItself: true } });
+  await expect(lead).toHaveAccessibleName("Lead");
+});
+
+test("a choice for pull requests and pasted checks are marked too, and open again", async ({ page, orchard }) => {
+  project(orchard).upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" };
+  await settings(orchard, page, "Connections");
+  const begun = groups(page).getByRole("link", { name: /not saved yet/ });
+  const [gh, worker] = [page.getByRole("radio", { name: "GitHub’s program gh" }), page.getByRole("radio", { name: "The worker of a task, if it asks for one" })];
+  for (const one of [gh, worker]) {
+    await one.check();
+    await groups(page).getByRole("link", { name: "Work" }).click();
+    await expect(begun).toHaveText([/^Connections/]);
+    await begun.click();
+    await expect(one).toBeChecked();
+    await page.getByRole("radio", { name: one === gh ? "Pull request" : "Only you" }).check();
+    await expect(begun).toHaveCount(0);
+  }
+  await groups(page).getByRole("link", { name: "Work" }).click();
+  await page.getByText("Paste several checks").click();
+  await page.getByLabel("Table with a name").fill("Ports");
+  await groups(page).getByRole("link", { name: "Lead" }).click();
+  await begun.click();
+  await expect(page.getByLabel("Table with a name")).toHaveValue("Ports");
+  await expect(page.getByLabel("Table with a name")).toBeVisible();
 });
 
 test("a link about one setting opens its group right there", async ({ page, orchard }) => {
-  project(orchard).checks.push({ name: "Lint", command: ["cargo", "clippy"] });
-  await orchard.open("projects/prj-orchard");
-  await page.getByRole("link", { name: "Try it in the settings" }).click();
+  project(orchard).checks = [];
+  await orchard.open("projects/prj-orchard/accepts?workflow=flow-build");
+  await page.getByRole("radio", { name: "The Lead, and you when it is unsure" }).first().check();
+  await page.getByRole("link", { name: "Add a check" }).first().click();
   await expect(page.getByRole("heading", { name: "Checks", exact: true })).toBeFocused();
   await expect(page.getByRole("heading", { name: "Checks", exact: true })).toBeInViewport();
 });

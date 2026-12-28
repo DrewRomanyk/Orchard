@@ -9,7 +9,7 @@ export const Groups = ({ label, all }: { label: string; all: { name: string; to:
     <ul className="flex list-none flex-wrap gap-1">
       {all.map(({ name, to, on, written }) => (
         <li key={to}>
-          <a href={to} aria-current={on ? "page" : undefined} title={written ? `${name}: not saved yet` : undefined}
+          <a id={on ? "group" : undefined} href={to} aria-current={on ? "page" : undefined} title={written ? `${name}: not saved yet` : undefined}
             className="flex h-8 items-center gap-1.5 rounded-md border border-transparent px-2.5 text-sm font-semibold text-muted-foreground no-underline hover:bg-hover hover:text-foreground aria-[current=page]:border-border aria-[current=page]:bg-accent aria-[current=page]:text-foreground forced-colors:aria-[current=page]:border-[SelectedItem] touch:h-touch">
             {name}{written && <><span aria-hidden="true" className="size-1.5 rounded-full bg-foreground forced-colors:bg-[CanvasText]" /><span className="sr-only">, not saved yet</span></>}
           </a>

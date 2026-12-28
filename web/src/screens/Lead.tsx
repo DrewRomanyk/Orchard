@@ -8,7 +8,7 @@ import { nextAs } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useHost, useRead } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { count, modelWord, runWord } from "../ui/words.ts";
 import { standing } from "./acceptDraft.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
@@ -28,7 +28,8 @@ const STATUS: Record<Lead["status"], string> = {
   stopped: "Stopped",
 };
 
-export const leadDraft = (project: string) => `agent lead ${project}`;
+/** Its agent, and whether a question may start it. Both have to come back together. */
+export const leadDrafts = (project: string) => [`agent lead ${project}`, `lead starts ${project}`] as const;
 
 /** Who accepts the results of a project, in a few words. */
 export function acceptsWord(accepts: WhoAccepts, lead: Lead | undefined): string {
@@ -42,7 +43,7 @@ export function LeadArea({ project }: { project: Project }) {
   const accounts = useAccounts().value;
   const host = useHost();
   // What the owner began there stays in sight until it is saved.
-  const [editing, setEditing] = useState(() => host.draft(leadDraft(project.id)) !== undefined);
+  const [editing, setEditing] = useState(() => leadDrafts(project.id).some((key) => host.draft(key) !== undefined));
   const { lead } = project;
   const account = accounts?.find((a) => a.id === lead?.accountId);
   const accepts = useRead(paths.read.accepts(project.id)).value;
@@ -120,7 +121,8 @@ function Notes({ id }: { id: string }) {
 export function Settings({ project, accounts, close, heading: Heading = "h4" }: { project: Project; accounts: Account[]; close: () => void; heading?: "h2" | "h4" }) {
   const change = useChange("lead");
   const now = project.lead;
-  const [itself, setItself] = useState(now?.startsItself ?? false);
+  const [ticked, tick] = useDraft<boolean>(leadDrafts(project.id)[1]);
+  const itself = ticked ?? now?.startsItself ?? false;
   const { agent, pick, drop, draft } = useChosen<Agent | null>(`lead ${project.id}`, now ? { accountId: now.accountId, ...sentAsks(now) } : null);
   const chosen = agent?.accountId ?? "";
   // The setting keeps what the owner chose. What that means now is news all the same, if it changes while they look at it.
@@ -158,7 +160,7 @@ export function Settings({ project, accounts, close, heading: Heading = "h4" }: 
       {account && !never && (
         <>
           <label className="tick">
-            <input type="checkbox" checked={itself} onChange={(e) => setItself(e.target.checked)} />
+            <input type="checkbox" checked={itself} onChange={(e) => tick(e.target.checked === (now?.startsItself ?? false) ? undefined : e.target.checked)} />
             <span>A worker’s question may start the Lead</span>
           </label>
           <p className="note">
@@ -184,13 +186,13 @@ export function Settings({ project, accounts, close, heading: Heading = "h4" }: 
       {account && <RunsAs account={account} />}
       {account && <Through account={account} who="Lead" />}
       <div className="flex flex-wrap items-start justify-end gap-2">
-        <Button variant="outline" onClick={() => { drop(); close(); }}>Cancel</Button>
+        <Button variant="outline" onClick={() => { drop(); tick(undefined); close(); }}>Cancel</Button>
         <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {
           const next = was.accounts.find((a) => a.id === chosen);
           void change.send<Project, SetLead>(paths.project(project.id) + "/lead", {
             ...(next ? { accountId: next.id } : {}), startsItself, ...(next && sentAsks(was.chose)), ...(was.lead ? { was: was.lead } : {}),
             ...(was.working === undefined ? {} : { working: was.working }),
-          }, { say: next ? "Lead saved" : "Lead turned off", sent: draft, done: close });
+          }, { say: next ? "Lead saved" : "Lead turned off", sent: draft, done: () => { tick(undefined); close(); } });
         }}>
           {!account ? "Save without a Lead" : startsItself ? "Save and let questions start it" : "Save this Lead"}
         </Act>

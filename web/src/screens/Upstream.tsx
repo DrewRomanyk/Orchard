@@ -5,7 +5,7 @@ import { Choice, Choices } from "../components/choice.tsx";
 import { Fold } from "../components/setting.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, Quote, When } from "../ui/parts.tsx";
-import { MayOpen } from "./MayOpen.tsx";
+import { MayOpen, mayOpenDraft } from "./MayOpen.tsx";
 import { useNothingShown, useShown, type Shown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useRead, type Change } from "../ui/use.ts";
 
@@ -35,9 +35,9 @@ export function UpstreamPart({ project }: { project: Project }) {
   // What the owner saved here is nothing that changed while they were reading.
   const [saves, count] = useState(0);
   const { upstream: at } = project;
-  const [draft] = useDraft(upstreamDraft(project.id));
+  const begun = [useDraft(upstreamDraft(project.id))[0], useDraft(opensDraft(project.id))[0], useDraft(mayOpenDraft(project.id))[0]].some((draft) => draft !== undefined);
   return (
-    <Fold id="upstream" name="On GitHub" called="where it is on GitHub" written={draft !== undefined}
+    <Fold id="upstream" name="On GitHub" called="where it is on GitHub" written={begun}
       says={!at ? "Not connected. Orchard looks only at your folder." : <><Inert text={`${at.host}/${at.repository}`} />, branch <Inert text={at.branch} />{at.problemSince && ". It cannot be read now."}</>}>
       {() => (at ? <Connected key={saves} project={project} at={at} saved={() => count(saves + 1)} /> : <Connect project={project} />)}
     </Fold>

@@ -4,7 +4,7 @@ import type { CreateChoice, MayCreate, Project, SetMayCreate, WhoMay } from "../
 import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, When } from "../ui/parts.tsx";
-import { useShown } from "../ui/shown.ts";
+import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
 
 type Chosen = Pick<CreateChoice, "who" | "draft" | "words">;
@@ -39,12 +39,15 @@ const fitting = (choices: CreateChoice[], one: Chosen) => {
   return all.find(({ draft, words }) => draft === one.draft && words === one.words) ?? all.find(({ words }) => words === one.words) ?? all[0];
 };
 
+export const mayOpenDraft = (project: string) => `may open ${project}`;
+
 function Form({ project, may, saved: done }: { project: Project; may: MayCreate; saved: () => void }) {
-  const key = `may open ${project.id}`;
-  const [draft, choose] = useDraft<Chosen>(key);
+  const key = mayOpenDraft(project.id);
+  const [draft, keep] = useDraft<Chosen>(key);
   const change = useChange();
   const { now, choices, why } = may;
   const saved: Chosen = now ? { who: now.who, draft: now.draft, words: now.words } : ME;
+  const choose = (one: Chosen | undefined) => keep(one && same(one, saved) ? undefined : one);
   const next = draft ?? saved;
   const wanted = next.who === "owner" ? undefined : fitting(choices, next);
   const shown = useShown({ number: may.number, choices }, { number: "who may open one", choices: "what this allows" });
