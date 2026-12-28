@@ -258,6 +258,10 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "A pull request stopped halfway. The page says how far it came.",
             None,
         ),
+        InboxKind::Rollout => (
+            "Decide how a flag goes on. The page says why it stands still.",
+            None,
+        ),
         InboxKind::Wish => (
             "Decide whether a pull request is opened for accepted work. The page has what was proposed.",
             None,
@@ -288,6 +292,9 @@ fn place_of(item: &InboxItem) -> String {
     }
     if item.kind == InboxKind::ApproveDesign {
         place.push("show=design".into());
+    }
+    if item.kind == InboxKind::Rollout {
+        place.push("show=rollout".into());
     }
     match place.join("&") {
         all if all.is_empty() => format!("tasks/{}", item.task_id),

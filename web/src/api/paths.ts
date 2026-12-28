@@ -27,6 +27,7 @@ export const artifacts = "/api/artifacts";
 export const artifact = (id: T.Id) => `${artifacts}/${segment(id)}`;
 export const link = (id: T.Id) => `/api/links/${segment(id)}`;
 export const action = (id: T.Id) => `/api/actions/${segment(id)}`;
+export const rollout = (id: T.Id) => `/api/rollouts/${segment(id)}`;
 export const kinds = "/api/kinds";
 export const kind = (id: T.Id) => `/api/kinds/${segment(id)}`;
 

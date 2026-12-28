@@ -105,12 +105,11 @@ impl Orchard {
                 return;
             }
             fault::point("interrupt is looked at");
-            let is_late = Instant::now() >= until;
-            match self.look_at_interrupt(worker, is_late).await {
+            match self.look_at_interrupt(worker, until).await {
                 Ok(true) => return,
                 Ok(false) => {}
                 // Whoever gave up here would leave the right open. So this looks until it can end it.
-                Err(refusal) if is_late && !is_told => {
+                Err(refusal) if Instant::now() >= until && !is_told => {
                     is_told = true;
                     eprintln!("An interrupt waits still: {}", refusal.message);
                 }
@@ -124,7 +123,7 @@ impl Orchard {
     }
 
     /// True if there is nothing left to do.
-    async fn look_at_interrupt(&self, worker: &Worker, is_late: bool) -> Reply<bool> {
+    async fn look_at_interrupt(&self, worker: &Worker, until: Instant) -> Reply<bool> {
         let Some(one) = self.store.interrupt(worker).await? else {
             return Ok(true);
         };
@@ -137,7 +136,7 @@ impl Orchard {
             }
             return Ok(true);
         }
-        if is_late {
+        if Instant::now() >= until {
             // Also if its end is proven by now. The page promised no start after that.
             if fault::fails("late interrupt") {
                 return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
@@ -146,14 +145,14 @@ impl Orchard {
                 .end_interrupt(worker, Over::NotConfirmed, "")
                 .await?;
         } else if one.settled && !self.live.has(worker) {
-            self.go_on(&one).await?;
+            self.go_on(&one, until).await?;
         }
         self.changed();
         Ok(false)
     }
 
     /// Its run is over. Whatever is not as it was at the tap ends the right in the store.
-    async fn go_on(&self, one: &Interrupt) -> Reply<()> {
+    async fn go_on(&self, one: &Interrupt, until: Instant) -> Reply<()> {
         let worker = &one.worker;
         // Both can take long, so they come before the lock.
         let ready = async {
@@ -187,6 +186,7 @@ impl Orchard {
             reach: self.reach(&account),
             signed_in: signed_in.as_deref(),
             edits: edits.as_ref().map(Commit::as_str),
+            until,
         };
         if let Ok(handed) = self.store.start_interrupted(worker, now).await? {
             fault::point("interrupt used");

@@ -145,6 +145,7 @@ fn the_page_has_the_types_of_the_host() {
         sent(&cfg),
         received(&cfg),
         artifacts::all(&cfg),
+        rollouts::written(&cfg),
     ]
     .concat();
     all.push(declared::<About>(&cfg));

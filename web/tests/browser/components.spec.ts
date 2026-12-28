@@ -258,7 +258,7 @@ test("nothing moves for whoever asked for less motion", async ({ page }) => {
 });
 
 orchardTest("the classes of a component win over the present screens' own look", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-pack/settings");
+  await orchard.open("projects/prj-pack/settings/lead");
   await page.getByRole("button", { name: /^(Change the|Choose a) Lead$/ }).click();
   const cancel = page.getByRole("main").getByRole("button", { name: "Cancel" });
   await expect(cancel).toHaveCSS("color", "rgb(23, 42, 37)");

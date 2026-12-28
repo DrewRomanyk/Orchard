@@ -104,13 +104,24 @@ test("a second tap at the place of Send never lands on the Stop that came beside
   orchard.mock.threads.ends(one, "stopped");
   await orchard.open("threads/h3");
   const start = page.getByRole("button", { name: "Send it now" });
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
   await expect(start).toBeEnabled();
+  await expect(stop).toHaveCount(0);
   await expect(page.locator("[data-moved]")).toHaveCount(0);
+  await page.evaluate(() => {
+    // On a busy computer the second tap comes after the half second in which Stop takes none. So that does not end here.
+    const real = window.setTimeout.bind(window);
+    window.setTimeout = ((then: () => void, ms?: number) => real(then, ms === 500 ? 60_000 : ms)) as typeof window.setTimeout;
+    // Stop can move as the row is filled, and then another guard is there as well. This is about the one for a Stop that came.
+    const still = new CSSStyleSheet();
+    still.replaceSync("[data-slot=words] button:has(svg.fill-current) { position: fixed; left: 0; top: 50%; z-index: 99 }");
+    document.adoptedStyleSheets.push(still);
+  });
   const { x, y, height } = (await start.boundingBox())!;
   await page.mouse.click(x + 12, y + height / 2);
-  const stop = page.getByRole("button", { name: "Stop", exact: true });
-  await expect(stop).toBeVisible();
+  await expect(stop).toBeEnabled();
   const at = (await stop.boundingBox())!;
+  expect(at.x).toBe(0);
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
   await expect(page.getByText("The page had just moved this button, so nothing was sent.")).toBeVisible();
   expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/threads/h3/messages"]);
@@ -614,4 +625,40 @@ test("a thread whose agent is about to go on is not put away", async ({ page, or
   await expect(settle).toHaveAccessibleDescription(/^Not while an agent is at work/);
   orchard.mock.goesNotOnIn(IDS["a thread"], "It is not confirmed that it ended.");
   await expect(settle).toBeEnabled();
+});
+
+for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: the same words for whoever works next are a new tap, once the first ones arrived`, async ({ page, orchard }) => {
+  const box = await interrupts(page, orchard, who);
+  orchard.mock.loseAnswers = orchard.mock.loseNews = true;
+  await send(page).click();
+  await expect(page.getByText(/not known whether/).first()).toBeVisible();
+  orchard.mock.loseAnswers = orchard.mock.loseNews = false;
+  await expect(mine(page, "Look at the flag first")).toBeVisible();
+  orchard.mock.goesOnIn(IDS[who]);
+  // The field for a task is there only while somebody works.
+  await expect(box).toHaveValue("");
+  await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
+  const before = taps(orchard);
+  await box.fill("Look at the flag first");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await send(page).click();
+  await expect(mine(page, "Look at the flag first")).toHaveCount(2);
+  const [last] = taps(orchard).slice(before.length);
+  expect(last!.body.requestId).not.toBe(before[0]!.body.requestId);
+  expect(last!.body).toMatchObject({ interrupt: true, generation: (before[0]!.body as { generation: number }).generation + 1 });
+});
+
+for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: a second try that only learns of the end of the session leaves no interrupt behind`, async ({ page, orchard }) => {
+  const box = await interrupts(page, orchard, who);
+  await goesNowhere(page);
+  const at = /\/(messages|notes)$/;
+  await page.route(at, (route) => (route.request().method() === "POST" ? route.fulfill({ status: 401, json: { error: "signed_out", message: "Sign in again." } }) : route.fallback()));
+  await send(page).click();
+  await expect(page.getByLabel("One-time code")).toBeVisible();
+  await page.unroute(at);
+  await page.getByLabel("One-time code").fill(orchard.mock.code);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(box).toHaveValue("Look at the flag first");
+  await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
+  expect(taps(orchard)).toEqual([]);
 });

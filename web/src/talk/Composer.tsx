@@ -161,12 +161,14 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const { next } = send;
   useEffect(() => {
     if (!arrived) return;
+    // The next tap with the same words is a new one.
+    host.forget(to.talk);
     set(undefined);
     tell(undefined);
     troubles.set(undefined);
     sent(told.about);
     next?.();
-  }, [arrived, told, set, tell, troubles, next]);
+  }, [arrived, told, set, tell, troubles, next, host, to.talk]);
   // Another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
   const over = told !== undefined && !change.busy && !arrived && talk !== undefined && !unsure && !sending;
   // Nobody chose to interrupt with these words there, and an agent can be at work that the owner did not mean.
@@ -295,7 +297,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       const over = () => written.tell(undefined);
       if (text) written.tell(told);
       void change.send<unknown, Body>(to.talk, told, {
-        say: told.interrupt ? `Interrupted. ${GOES_ON_SOON}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); done?.(told.about); }, refused: over, copies: starts && reads !== undefined, ...(next && { next }), ...(text && { sent: written.key }),
+        say: told.interrupt ? `Interrupted. ${GOES_ON_SOON}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); done?.(told.about); }, refused: (why) => { if (why.error !== "signed_out") over(); }, copies: starts && reads !== undefined, ...(next && { next }), ...(text && { sent: written.key }),
       });
     }}>{says ?? SEND}</Act>
   );

@@ -12,6 +12,8 @@ import { useChosen } from "./Asks.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 
+export const agentDraft = (project: string) => `agent of ${project}`;
+
 /** Who does new work in a project, so that nobody chooses at every start. It permits nothing. */
 export function ProjectAgentPart({ project }: { project: Project }) {
   const accounts = useAccounts().value;

@@ -7,6 +7,7 @@ use orchard_core::{
     lead::Skip,
 };
 use sqlx::{Result, SqliteConnection, sqlite::SqliteRow};
+use tokio::time::Instant;
 
 use crate::{
     Store,
@@ -163,6 +164,9 @@ pub struct Interrupted<'a> {
     pub signed_in: Option<&'a str>,
     /// The commit with what the agent had not saved.
     pub edits: Option<&'a str>,
+    /// The page promised that nothing starts after that. Everything before the start can take long, also the
+    /// wait for the data, so the store looks at it last.
+    pub until: Instant,
 }
 
 impl Store {
@@ -271,6 +275,9 @@ async fn begin(
         // The reason that it ended for stays.
         return Ok(Err(Over::Overtaken));
     };
+    if Instant::now() >= now.until {
+        return Ok(Err(Over::NotConfirmed));
+    }
     let (is_proven, is_old, signed_in, publication): (bool, bool, Option<String>, i64) =
         sqlx::query_as(
             "SELECT w.stopped=1 AND NOT EXISTS (SELECT 1 FROM unproven_ends u WHERE u.space=w.space

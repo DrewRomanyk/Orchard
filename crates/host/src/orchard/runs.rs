@@ -1488,7 +1488,12 @@ impl Orchard {
                     detail,
                 } = exit
                 {
-                    end.limited_until = self.failure(worker, failure, sure, &detail).await.1;
+                    let (said, until) = self.failure(worker, failure, sure, &detail).await;
+                    if until.is_some() {
+                        // The account shows these words as the reason for its limit.
+                        end.detail = format!("{} {said}", end.detail).trim().into();
+                        end.limited_until = until;
+                    }
                 }
                 return end;
             }

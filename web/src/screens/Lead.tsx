@@ -8,7 +8,7 @@ import { nextAs } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useHost, useRead } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { afterInterrupt, count, modelWord, runWord } from "../ui/words.ts";
 import { standing } from "./acceptDraft.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
@@ -28,10 +28,22 @@ const STATUS: Record<Lead["status"], string> = {
   stopped: "Stopped",
 };
 
+/** Its agent, and whether a question may start it. Both have to come back together. */
+export const leadDrafts = (project: string) => [`agent lead ${project}`, `lead starts ${project}`] as const;
+
+/** Who accepts the results of a project, in a few words. */
+export function acceptsWord(accepts: WhoAccepts, lead: Lead | undefined): string {
+  const may = accepts.onlyByTap ? [] : standing(accepts.settings, lead);
+  const flows = may.filter((one) => one.since === "same").length;
+  return flows ? `You, and the Lead where you let it: in ${count(flows, "workflow")}` : may.length ? "You. The Lead only for older tasks." : "You";
+}
+
 /** In the settings of a project. What it did is folded, because its conversation is in the panel. */
 export function LeadArea({ project }: { project: Project }) {
   const accounts = useAccounts().value;
-  const [editing, setEditing] = useState(false);
+  const host = useHost();
+  // What the owner began there stays in sight until it is saved.
+  const [editing, setEditing] = useState(() => leadDrafts(project.id).some((key) => host.draft(key) !== undefined));
   const { lead } = project;
   const account = accounts?.find((a) => a.id === lead?.accountId);
   const accepts = useRead(paths.read.accepts(project.id)).value;
@@ -113,7 +125,10 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
   const host = useHost();
   const change = useChange(place);
   const now = project.lead;
-  const [itself, setItself] = useState(now?.startsItself ?? false);
+  // An unfinished choice in the settings stays there. What is asked beside the Lead is for this once and leaves that one alone.
+  const settings = useDraft<boolean>(leadDrafts(project.id)[1]), once = useState<boolean>();
+  const [ticked, tick] = asked === undefined ? settings : once;
+  const itself = ticked ?? now?.startsItself ?? false;
   const { agent: kept, pick, drop, draft } = useChosen<Agent | null>(`lead ${project.id}`, now ? { accountId: now.accountId, ...sentAsks(now) } : null);
   const agent = asked === undefined ? kept : asked;
   const chosen = agent?.accountId ?? "";
@@ -163,7 +178,7 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
       {account && !never && (
         <>
           <label className="tick">
-            <input type="checkbox" checked={itself} onChange={(e) => setItself(e.target.checked)} />
+            <input type="checkbox" checked={itself} onChange={(e) => tick(e.target.checked === (now?.startsItself ?? false) ? undefined : e.target.checked)} />
             <span>A worker’s question may start the Lead</span>
           </label>
           <p className="note">
@@ -189,7 +204,7 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
       {account && <RunsAs account={account} />}
       {account && <Through account={account} who="Lead" />}
       <div className="flex flex-wrap items-start justify-end gap-2">
-        <Button variant="outline" onClick={() => { if (asked === undefined) drop(); close(); }}>Cancel</Button>
+        <Button variant="outline" onClick={() => { if (asked === undefined) drop(); tick(undefined); close(); }}>Cancel</Button>
         <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {
           const next = was.accounts.find((a) => a.id === chosen);
           void change.send<Project, SetLead>(paths.project(project.id) + "/lead", {
@@ -198,6 +213,7 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
           }, { say: next ? "Lead saved" : "Lead turned off", ...(asked === undefined && { sent: draft }), done: (answer) => {
             // The list beside it is there again at once, and would still take the one before for the one that is there.
             if (asked !== undefined) host.renew(paths.read.projects, (all) => all.map((one) => (one.id === answer.id ? answer : one)));
+            tick(undefined);
             close();
           } });
         }}>

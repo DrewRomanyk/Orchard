@@ -82,8 +82,10 @@ macro_rules! words {
 mod artifacts;
 #[cfg(test)]
 mod page;
+mod rollouts;
 
 pub use artifacts::*;
+pub use rollouts::*;
 
 words! {
     /// Shown in the Inbox and beside every phase. Worked out by the Host from facts.
@@ -220,10 +222,10 @@ words! {
     /// `wish` is a pull request that somebody else wants to open for accepted work, see `Task.wish`.
     /// `action` is one of an artifact that waits for the owner's yes, or of which nobody knows whether
     /// it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
-    /// it.
+    /// it. `rollout` is a flag that stands still until the owner answered, see `Task.rollouts`.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch, PullRequest, Unseen, Action, News, Wish, ToOpen, ToSettle,
+        Done, Branch, PullRequest, Unseen, Action, News, Wish, ToOpen, Rollout, ToSettle,
     }
     /// - `later`: its checks still run. If one fails, the work goes back.
     /// - `again`: it goes back as soon as it can.
@@ -746,6 +748,8 @@ sent! {
         phase_details: Vec<Phase>,
         requests: Vec<HelpRequest>,
         artifacts: Vec<TaskArtifact>,
+        /// The flags of the newest approval that has some.
+        rollouts: Vec<Rollout>,
         plan: TaskPlan,
         /// Goes up whenever the owner lets the task go on in a paused project or holds it again,
         /// and whenever what they approved to start by itself is saved or ends.
@@ -771,6 +775,8 @@ sent! {
         wish: Wish,
         /// Absent once the owner sent something themselves, or let their right count here again.
         said_no: SaidNo,
+        /// What the newest version of the design says about flags, as long as Orchard has no right for it.
+        rollout_plans: RolloutPlans,
     }
 
     /// The owner declined a wish of this task, so no right of theirs opens anything for it. An agent can
@@ -3200,6 +3206,9 @@ received! {
         left_out: Option<Id>,
         /// With the same tap: these phases start by themselves from now on.
         starts_itself: Option<ByItself>,
+        /// Each flag of the design, in that order. With it Orchard moves these flags from now on.
+        /// Absent approves the design without that.
+        rollouts: Option<Vec<ReadPlan>>,
     }
 
     /// The phases that start by themselves, and the account for that. One that had a worker goes on

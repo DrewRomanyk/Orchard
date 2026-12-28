@@ -53,7 +53,12 @@ fn goes_on() -> Interrupted<'static> {
         reach: Reach::HostOnly,
         signed_in: Some("drew"),
         edits: None,
+        until: soon(),
     }
+}
+
+fn soon() -> tokio::time::Instant {
+    tokio::time::Instant::now() + std::time::Duration::from_secs(60)
 }
 
 const KIM: Now<'_> = Now {
@@ -442,6 +447,7 @@ impl Between {
                     stops: &[],
                     outdates: &[],
                     left_out: None,
+                    rollouts: &[],
                     starts: None,
                 };
                 done(store.approve(tap(), &scene.of, shown).await?);
@@ -1027,7 +1033,7 @@ async fn data_from_before_anybody_could_interrupt_opens() -> Result<()> {
         let mut before: String = (triggers.iter())
             .map(|name| format!("DROP TRIGGER {name};"))
             .collect();
-        before += "DROP TABLE interrupts; PRAGMA user_version = 65;";
+        before += "DROP TABLE interrupts; PRAGMA user_version = 66;";
         sqlx::raw_sql(&before).execute(raw).await?;
 
         let store = Store::open(&scene.desk.file).await?;
@@ -1074,11 +1080,17 @@ async fn the_words_come_first_also_behind_many_others() -> Result<()> {
         let next = scene.goes_on(goes_on()).await?.unwrap().worker;
         let talk = store.talk_for_lead(&next, 20).await?.unwrap();
         let says: Vec<_> = talk.lines.iter().map(|line| &*line.says).collect();
-        assert_eq!(says.len(), 21, "{kind:?}");
-        assert_eq!(says[19..], ["Number 18", WORDS], "{kind:?}");
-        // Numbers 19 to 21 wait for the next look.
-        assert_eq!((talk.more, talk.left_out), (3, 0), "{kind:?}");
-        assert_eq!(scene.fate().await?, FateState::Got);
+        // Not more than twenty, because no more of the longest ones surely fit into one answer.
+        assert_eq!(says.len(), 20, "{kind:?}");
+        assert_eq!(says[18..], ["Number 17", WORDS], "{kind:?}");
+        // Numbers 18 to 21 wait for the next look, also if it answers what it read.
+        assert_eq!((talk.more, talk.left_out), (4, 0), "{kind:?}");
+        let (last, call) = (talk.lines.last().unwrap().seq, "answers");
+        store.reply_to_owner(&next, call, last, "Yes").await?;
+        let talk = store.talk_for_lead(&next, 0).await?.unwrap();
+        let says: Vec<_> = talk.lines.iter().map(|line| &*line.says).collect();
+        let left = ["Number 18", "Number 19", "Number 20", "Number 21"];
+        assert_eq!(says, left, "{kind:?}");
     }
     Ok(())
 }

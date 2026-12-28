@@ -11,6 +11,7 @@ import { useLeadOpen } from "../frame/SidePanel.tsx";
 import { leadIs } from "../frame/state.ts";
 import { useWritten } from "../talk/Composer.tsx";
 import { Inert } from "../text/Text.tsx";
+import { toSettings } from "../ui/groups.ts";
 import { Title, WaitPage } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
@@ -50,13 +51,13 @@ function Whole({ project, work }: { project: Project; work: Work }) {
       <BarEnd>
         <PriorityMenu of="project" id={id} priority={project.priority} last={<DropdownMenuItem onClick={archiving.archive}><Archive />Archive</DropdownMenuItem>}>
           {/* A phone has no room for the button. */}
-          <DropdownMenuLink className="hidden max-sm:flex" href={href(["projects", id, "settings"])}><Gear />Settings</DropdownMenuLink>
+          <DropdownMenuLink className="hidden max-sm:flex" href={toSettings(id)}><Gear />Settings</DropdownMenuLink>
           {!project.paused && <DropdownMenuItem onClick={pausing.pause}><Pause />Pause</DropdownMenuItem>}
           <DropdownMenuLink href={href(["projects", id, "new-initiative"])}><Plus />New initiative</DropdownMenuLink>
           {/* Only at its place on GitHub can somebody have opened one. */}
           {project.upstream && <DropdownMenuLink href={href(["projects", id, "review"])}><PullRequest />Review a pull request</DropdownMenuLink>}
         </PriorityMenu>
-        <a href={href(["projects", id, "settings"])} aria-label="Settings of this project" title="Settings of this project" className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "text-foreground max-sm:hidden")}><Gear /></a>
+        <a href={toSettings(id)} aria-label="Settings of this project" title="Settings of this project" className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "text-foreground max-sm:hidden")}><Gear /></a>
         <LeadButton project={id} is={leadIs(work, id)} />
       </BarEnd>
       <ArchiveArea project={project} back="more" {...archiving} />
@@ -83,7 +84,7 @@ function First({ project }: { project: Project }) {
       {/* A check that cannot pass there otherwise shows only after a worker has finished. */}
       {unseenChecks && (
         <p className="text-center text-sm text-muted-foreground">
-          Nobody has seen yet whether <Inert text={unseenChecks.length > 3 ? `${unseenChecks.length} checks` : list(unseenChecks)} /> can pass here. <a className="text-primary" href={href(["projects", project.id, "settings"])}>Try {unseenChecks.length === 1 ? "it" : "them"} in the settings</a>
+          Nobody has seen yet whether <Inert text={unseenChecks.length > 3 ? `${unseenChecks.length} checks` : list(unseenChecks)} /> can pass here. <a className="text-primary" href={toSettings(project.id, "work", "checks")}>Try {unseenChecks.length === 1 ? "it" : "them"} in the settings</a>
         </p>
       )}
     </div>

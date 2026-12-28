@@ -646,7 +646,7 @@ test("a question can be answered with the keyboard alone", async ({ page, orchar
 });
 
 test("choose a Lead, and read what that allows before it is on", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-pack/settings");
+  await orchard.open("projects/prj-pack/settings/lead");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await expect(page.getByText("On this account the Lead never starts by itself.")).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
@@ -660,7 +660,7 @@ test("choose a Lead, and read what that allows before it is on", async ({ page, 
 });
 
 test("the Lead can be watched, read and stopped", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/lead");
   const lead = page.getByRole("region", { name: "Project Lead" });
   await lead.getByText("What it did and what it may do").click();
   await expect(lead).toContainText("At work");

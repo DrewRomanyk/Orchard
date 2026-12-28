@@ -440,7 +440,7 @@ pub trait Reader: Send {
     fn besides(&mut self, _over: bool) -> Vec<LogLine> {
         vec![]
     }
-    /// Called once, after the last line, unless Orchard stopped the run.
+    /// Called once, after the last line. If Orchard stopped the run, only a usage limit counts.
     fn end(&mut self, exit: Exit) -> Ending;
 }
 

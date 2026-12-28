@@ -658,6 +658,20 @@ impl Store {
         }
         let talk = Talk::of(&mut tx, lead).await?;
         let (table, lines) = (talk.table(), talk.lines());
+        // In place of the last of the oldest ones, because no more than that surely fit into one answer.
+        let first: Option<i64> = sqlx::query_scalar(&format!(
+            "SELECT m.seq FROM interrupts i JOIN {table} m ON m.space=i.space AND m.seq=i.message
+            WHERE i.space=?1 AND i.phase=?2 AND i.started=?3 AND m.answer IS NULL
+            AND (SELECT count(*) FROM {table} b WHERE b.space=?1 AND b.phase=?2 AND b.speaker='owner'
+                AND b.answer IS NULL AND b.seq<m.seq)>=?4",
+        ))
+        .bind(&lead.space)
+        .bind(&lead.phase)
+        .bind(lead.generation)
+        .bind(AT_ONCE)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let besides = i64::from(first.is_some());
         let (last, waits): (i64, i64) = sqlx::query_as(&format!(
             "SELECT coalesce((SELECT seq-1 FROM {table}
                     WHERE space=?1 AND phase=?2 AND speaker='owner' AND answer IS NULL
@@ -668,18 +682,8 @@ impl Store {
         ))
         .bind(&lead.space)
         .bind(&lead.phase)
-        .bind(AT_ONCE)
+        .bind(AT_ONCE - besides)
         .fetch_one(&mut *tx)
-        .await?;
-        let first: Option<i64> = sqlx::query_scalar(&format!(
-            "SELECT m.seq FROM interrupts i JOIN {table} m ON m.space=i.space AND m.seq=i.message
-            WHERE i.space=? AND i.phase=? AND i.started=? AND m.answer IS NULL AND m.seq>?",
-        ))
-        .bind(&lead.space)
-        .bind(&lead.phase)
-        .bind(lead.generation)
-        .bind(last)
-        .fetch_optional(&mut *tx)
         .await?;
         sqlx::query(&format!(
             "UPDATE {table} SET generation=?1, given=strftime('%Y-%m-%dT%H:%M:%fZ','now')
@@ -722,7 +726,6 @@ impl Store {
         .bind(first)
         .fetch_all(&mut *tx)
         .await?;
-        let besides = i64::from(first.is_some());
         let left_out = all + besides - rows.len() as i64;
         let lines: Vec<_> = rows.into_iter().map(view).collect();
         let threads = read_for_lead(&mut tx, lead, &lines).await?;
@@ -731,7 +734,7 @@ impl Store {
             threads,
             left_out,
             lines,
-            more: (waits - AT_ONCE - besides).max(0),
+            more: (waits - AT_ONCE).max(0),
         }))
     }
 

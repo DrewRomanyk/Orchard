@@ -1,14 +1,16 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ChangeProject, CheckCommand, Project, Check, SettingsShown, StopTrial, Trial, TryCheck } from "../api/types.ts";
 import { cn } from "cn";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Suggest } from "../components/suggest.tsx";
-import { Group, Setting } from "../components/setting.tsx";
+import { Group, Groups, Setting } from "../components/setting.tsx";
 import { Inert } from "../text/Text.tsx";
+import { GROUPS, toSettings, type SettingsGroup } from "../ui/groups.ts";
 import { Act, Facts, Field, More, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
-import { href } from "../ui/route.ts";
+import { arrive } from "../ui/focus.ts";
+import { cameBack, href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHandsOver, useHost, useRead } from "../ui/use.ts";
 import { joinCommand, list, short } from "../ui/words.ts";
@@ -16,19 +18,21 @@ import { ArchiveArea, NoProject, useArchiving } from "./Archived.tsx";
 import { calledOf, CheckRow } from "./CheckRow.tsx";
 import { Downloads } from "./Downloads.tsx";
 import { FeedbackArea } from "./Feedback.tsx";
-import { HowToTryPart } from "./HowToTry.tsx";
-import { IdentityPart } from "./Identity.tsx";
-import { LeadArea } from "./Lead.tsx";
-import { ProjectAgentPart } from "./ProjectAgent.tsx";
-import { UpstreamPart } from "./Upstream.tsx";
+import { howToTryDraft, HowToTryPart } from "./HowToTry.tsx";
+import { identityDraft, IdentityPart } from "./Identity.tsx";
+import { acceptsWord, LeadArea, leadDrafts } from "./Lead.tsx";
+import { mayOpenDraft } from "./MayOpen.tsx";
+import { agentDraft, ProjectAgentPart } from "./ProjectAgent.tsx";
+import { opensDraft, upstreamDraft, UpstreamPart } from "./Upstream.tsx";
 import { added, agree, alike, broughtTo, commandOf, EMPTY, hasEmptyWord, isUntouched, nextId, pastedChecks, runsAlike, settled, typedOf, unsent, wantedOf, wrongChecks, type Draft, type Typed } from "./projectDraft.ts";
 
-export function ProjectSettingsPage({ id }: { id: string }) {
+/** `at` is one setting in the group, for a link that is about exactly that one. */
+export function ProjectSettingsPage({ id, group = "general", at }: { id: string; group?: SettingsGroup; at: string | null }) {
   return (
     <WaitPage of={useRead(paths.read.projects)} name="project">
       {(all) => {
         const project = all.find((p) => p.id === id);
-        return project ? <Form project={project} /> : <NoProject id={id} />;
+        return project ? <Form project={project} group={group} at={at} /> : <NoProject id={id} />;
       }}
     </WaitPage>
   );
@@ -41,7 +45,14 @@ const NONE: string[] = [];
 /** Once there is nothing to save any more. */
 const AFTER_SAVING = [SAVE, "main"] as const;
 
-function Form({ project }: { project: Project }) {
+/** Whether the owner began something at one of these places and has not saved it. */
+function useBegun(...drafts: string[]): boolean {
+  const host = useHost();
+  const begun = () => drafts.some((key) => host.draft(key) !== undefined);
+  return useSyncExternalStore(host.subscribe, begun, begun);
+}
+
+function Form({ project, group, at }: { project: Project; group: SettingsGroup; at: string | null }) {
   const key = `settings ${project.id}`;
   const saved = shownOf(project);
   const [draft, set] = useDraft<Draft>(key);
@@ -66,83 +77,110 @@ function Form({ project }: { project: Project }) {
   const running = trials?.find((t) => t.state === "running");
   const nothing = !outdated && agree(wanted, saved);
   const elsewhere = running && !now.checks.some((c) => runsAlike(commandOf(c), running.check) && now.base.trim() === running.base) ? running : undefined;
+  // What one tap saves can stand in two groups, and only one of them is seen.
+  const saves = { general: wanted.name !== now.was.name, work: wanted.base !== now.was.base || !alike(wanted.checks, now.was.checks) };
+  const written: Record<SettingsGroup, boolean> = {
+    general: useBegun(identityDraft(project.id)) || saves.general,
+    lead: useBegun(...leadDrafts(project.id)),
+    work: useBegun(agentDraft(project.id), howToTryDraft(project.id), pasteDraft(project.id)) || saves.work,
+    connections: useBegun(upstreamDraft(project.id), opensDraft(project.id), mayOpenDraft(project.id)),
+  };
+  const unseen = (["general", "work"] as const).filter((one) => one !== group && saves[one]);
+  // Back puts the page where it was.
+  useEffect(() => {
+    if (at !== null && !cameBack()) focusOn(at);
+    // What had the focus can have stood only in the other group.
+    else if (document.activeElement === document.body) {
+      if (cameBack()) arrive(document.getElementById("group"));
+      else focusOn("group");
+    }
+  }, [at, group]);
   return (
     <div className="grow bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <div className="@container mx-auto grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-9">
         <Title name={`Settings of ${project.name}`} className="sr-only">Settings of <ProjectName of={project} /></Title>
         {outdated && <Newer saved={saved} keep={() => { set(broughtTo(now, saved)); focusOn(AFTER_SAVING); }} drop={() => { set(undefined); focusOn("main"); }} />}
-        <Group id="workflow" name="Workflow">
-          <Setting id="accepts" name="Who accepts results" says="You, or the Lead where you let it"
-            end={<a className={cn(buttonVariants({ variant: "outline", size: "sm" }), "text-foreground no-underline touch:min-h-touch")} href={href(["projects", project.id, "accepts"])} aria-label="Change who accepts results">Change</a>} />
-        </Group>
-        <Group id="checks" name="Checks" says="Orchard runs these on every saved commit, one after the other.">
-          {project.unseenChecks && <p className="py-3">Nobody has seen yet whether <Inert text={project.unseenChecks.length > 3 ? `${project.unseenChecks.length} checks` : list(project.unseenChecks)} /> can pass here. They run in a closed room without the internet, so try {project.unseenChecks.length === 1 ? "it" : "them"} before a worker’s result needs {project.unseenChecks.length === 1 ? "it" : "them"}.</p>}
-          {elsewhere && (
-            <div className="grid justify-items-start gap-1.5 py-3">
-              <p>This is being tried on <code><Inert text={elsewhere.base} /></code>, {rights(elsewhere.check)}: <code><Inert text={joinCommand(elsewhere.check.command)} /></code></p>
-              <StopTry key={elsewhere.id} project={project.id} trial={elsewhere} focus="checks" />
-            </div>
-          )}
-          {now.checks.length === 0 ? <p className="py-3">None. Results will have no checks to back them up.</p> : (
-            <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border">
-              {now.checks.map((check, i) => (
-                <li key={check.id}>
-                  <CheckRow n={i + 1} check={check}
-                    written={!saved.checks.some((one) => alike([one], [commandOf(check)]))}
-                    edit={(next) => edit({ checks: now.checks.map((c) => (c.id === check.id ? { ...c, ...next } : c)) })}
-                    remove={() => { edit({ checks: now.checks.filter((c) => c.id !== check.id) }); focusOn("checks"); }}>
-                    <Tried id={`tried-${check.id}`} project={project.id} base={now.base.trim()} command={commandOf(check)} called={calledOf(check, i + 1)} trials={trials} />
-                  </CheckRow>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-1 py-3">
-            <Button variant="outline" size="sm" className="mb-1 justify-self-start touch:min-h-touch" onClick={() => {
-              const id = nextId(now.checks);
-              edit({ checks: [...now.checks, { ...EMPTY, id }] });
-              focusOn(`check-${id}`);
-            }}>Add a check</Button>
-            <Paste project={project.id} add={(rows) => {
-              const more = added(now.checks, rows);
-              if (more[0]) {
-                edit({ checks: [...now.checks, ...more] });
-                focusOn(`check-${more[0].id}`);
-              }
-              return more.length;
-            }} />
-            <Downloads project={project} />
-            {project.olderChecks && (
-              <details>
-                <Summary>{project.olderChecks.length === 1 ? "One task keeps" : `${project.olderChecks.length} tasks keep`} older checks</Summary>
-                <p className="pl-5.5">A task has the checks from its first approval. To take the project’s present ones for a task, open it.</p>
-                <ul className="pt-1 pb-1 pl-10">
-                  {project.olderChecks.map((o) => <li key={o.taskId}><a className="text-primary" href={href(["tasks", o.taskId], { show: "checks" })}><Inert text={o.title} /></a></li>)}
-                </ul>
-              </details>
+        <Groups label="Groups of settings" all={(Object.keys(GROUPS) as SettingsGroup[]).map((one) => ({ name: GROUPS[one], to: toSettings(project.id, one), on: one === group, written: written[one] }))} />
+        {group === "general" && (
+          <Group id="general" name="General" named>
+            <Typed name="Name" label="Name" value={now.name} onChange={(name) => edit({ name })} />
+            <IdentityPart project={project} />
+            <Setting id="folder" name="Folder" says={<><Inert text={project.repo} />{!isInside(project) && <>, which belongs to the repository <Inert text={project.git} /></>}</>} />
+            <ArchiveSetting project={project} />
+          </Group>
+        )}
+        {group === "lead" && (
+          <Group id="of-lead" name="Lead" named>
+            <LeadArea project={project} />
+            <WhoAccepts project={project} />
+          </Group>
+        )}
+        {group === "work" && <>
+          <Group id="work" name="Work" named>
+            <ProjectAgentPart project={project} />
+            <Typed name="Work starts from" label="Branch new work starts from" says="What has not begun by then starts from the new branch." value={now.base} onChange={(base) => edit({ base })} all={branches} />
+            <HowToTryPart project={project} />
+            <FeedbackArea project={project.id} />
+          </Group>
+          <Group id="checks" name="Checks" says={now.checks.length > 0 && "Orchard runs these on this computer, on every saved commit, one after the other."}>
+            {project.unseenChecks && <p className="py-3">Nobody has seen yet whether <Inert text={project.unseenChecks.length > 3 ? `${project.unseenChecks.length} checks` : list(project.unseenChecks)} /> can pass here. They run in a closed room without the internet, so try {project.unseenChecks.length === 1 ? "it" : "them"} before a worker’s result needs {project.unseenChecks.length === 1 ? "it" : "them"}.</p>}
+            {elsewhere && (
+              <div className="grid justify-items-start gap-1.5 py-3">
+                <p>This is being tried on <code><Inert text={elsewhere.base} /></code>, {rights(elsewhere.check)}: <code><Inert text={joinCommand(elsewhere.check.command)} /></code></p>
+                <StopTry key={elsewhere.id} project={project.id} trial={elsewhere} focus="checks" />
+              </div>
             )}
-          </div>
-        </Group>
-        <Group id="agents" name="Agents">
-          <ProjectAgentPart project={project} />
-          <LeadArea project={project} />
-          <OwnTools />
-          <FeedbackArea project={project.id} />
-        </Group>
-        <Group id="repository" name="Repository">
-          <Setting id="folder" name="Folder" says={<><Inert text={project.repo} />{!isInside(project) && <>, which belongs to the repository <Inert text={project.git} /></>}</>} />
-          <Typed name="Work starts from" label="Branch new work starts from" says="What has not begun by then starts from the new branch." value={now.base} onChange={(base) => edit({ base })} all={branches} />
-          <UpstreamPart project={project} />
-          <HowToTryPart project={project} />
-        </Group>
-        <Group id="project" name="Project">
-          <Typed name="Name" label="Name" value={now.name} onChange={(name) => edit({ name })} />
-          <IdentityPart project={project} />
-          <ArchiveSetting project={project} />
-        </Group>
+            {now.checks.length === 0 ? <p className="py-3">{saved.checks.length > 0 ? "None, once you save this." : "None here, so nothing tests a new task’s result before you accept it."} The checks of your repository count at its pull request{!project.upstream && <>, once you say under <a className="text-primary" href={toSettings(project.id, "connections")}>Connections</a> where it is on GitHub</>}. Agents read in <code>AGENTS.md</code> how to verify their work.</p> : (
+              <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border">
+                {now.checks.map((check, i) => (
+                  <li key={check.id}>
+                    <CheckRow n={i + 1} check={check}
+                      written={!saved.checks.some((one) => alike([one], [commandOf(check)]))}
+                      edit={(next) => edit({ checks: now.checks.map((c) => (c.id === check.id ? { ...c, ...next } : c)) })}
+                      remove={() => { edit({ checks: now.checks.filter((c) => c.id !== check.id) }); focusOn("checks"); }}>
+                      <Tried id={`tried-${check.id}`} project={project.id} base={now.base.trim()} command={commandOf(check)} called={calledOf(check, i + 1)} trials={trials} />
+                    </CheckRow>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-1 py-3">
+              <Button variant="outline" size="sm" className="mb-1 justify-self-start touch:min-h-touch" onClick={() => {
+                const id = nextId(now.checks);
+                edit({ checks: [...now.checks, { ...EMPTY, id }] });
+                focusOn(`check-${id}`);
+              }}>Add a check</Button>
+              <Paste project={project.id} add={(rows) => {
+                const more = added(now.checks, rows);
+                if (more[0]) {
+                  edit({ checks: [...now.checks, ...more] });
+                  focusOn(`check-${more[0].id}`);
+                }
+                return more.length;
+              }} />
+              <Downloads project={project} />
+              {project.olderChecks && (
+                <details>
+                  <Summary>{project.olderChecks.length === 1 ? "One task keeps" : `${project.olderChecks.length} tasks keep`} older checks</Summary>
+                  <p className="pl-5.5">A task has the checks from its first approval. To take the project’s present ones for a task, open it.</p>
+                  <ul className="pt-1 pb-1 pl-10">
+                    {project.olderChecks.map((o) => <li key={o.taskId}><a className="text-primary" href={href(["tasks", o.taskId], { show: "checks" })}><Inert text={o.title} /></a></li>)}
+                  </ul>
+                </details>
+              )}
+            </div>
+          </Group>
+        </>}
+        {group === "connections" && (
+          <Group id="connections" name="Connections" named>
+            <UpstreamPart project={project} />
+            <OwnTools />
+          </Group>
+        )}
       </div>
       {!nothing && (
         <SaveBar>
+            {unseen.length > 0 && <p className="flex-[1_1_16rem] text-sm text-muted-foreground">This also saves what you changed under {unseen.map((one, i) => <Fragment key={one}>{i > 0 && " and "}<a className="text-primary" href={toSettings(project.id, one)}>{GROUPS[one]}</a></Fragment>)}.</p>}
             {newChecks && <p className="flex-[1_1_16rem] text-sm text-muted-foreground">The new checks count for every task whose design you approve for the first time from now on.</p>}
             {!outdated && <Button variant="ghost" onClick={() => { set(undefined); focusOn("main"); }}>Discard changes</Button>}
             <Act look="go" change={change} shown={shown} off={off} onAct={() => {
@@ -163,6 +201,14 @@ function Form({ project }: { project: Project }) {
         </SaveBar>
       )}
     </div>
+  );
+}
+
+function WhoAccepts({ project }: { project: Project }) {
+  const accepts = useRead(paths.read.accepts(project.id)).value;
+  return (
+    <Setting id="accepts" name="Who accepts results" says={accepts && acceptsWord(accepts, project.lead)}
+      end={<a className={cn(buttonVariants({ variant: "outline", size: "sm" }), "text-foreground no-underline touch:min-h-touch")} href={href(["projects", project.id, "accepts"])} aria-label="Change who accepts results">Change</a>} />
   );
 }
 
@@ -201,7 +247,7 @@ function Typed({ name, label, says, value, onChange, all }: { name: string; labe
 /** A choice comes once the Host can let them in (issue 4). Until then this says what its runner does, as in crates/runner/README.md. */
 const OwnTools = () => (
   <Setting id="own" name="Your own tools" says="Agents get Orchard’s tools and skills, not the skills and MCP servers you use in the terminal.">
-    <More title="What each still takes from you">{() => (
+    <More title="Details">{() => (
       <Facts rows={[
         ["Claude Code", "Only settings that an organization manages. It does not load your own CLAUDE.md."],
         ["Codex", "Your own AGENTS.md."],
@@ -211,12 +257,15 @@ const OwnTools = () => (
   </Setting>
 );
 
+const pasteDraft = (project: string) => `pasted checks ${project}`;
+
 /** Fills in the fields of several checks at once. The owner reads them there and saves them like any other. */
 function Paste({ project, add }: { project: string; add: (rows: Pick<Typed, "name" | "line">[]) => number }) {
-  const [text, set] = useDraft<string>(`pasted checks ${project}`);
+  const [text, set] = useDraft<string>(pasteDraft(project));
   const [said, say] = useState("");
+  const [begun] = useState(text !== undefined);
   return (
-    <details>
+    <details open={begun}>
       <Summary>Paste several checks</Summary>
       <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2.5 pb-1 pl-5.5 *:w-full">
         <Field label="Table with a name and a command in each row" hint="Copied from a page or as Markdown. This only fills in the fields above. Nothing is saved yet, and no check may use this computer’s own network until you allow it there.">
