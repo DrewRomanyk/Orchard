@@ -138,7 +138,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
    Strict: no
    ```
 
-   Any other end than "nothing open" stops the merge until the same reader says "nothing open" of that commit or a later one. So does a comment about a reading that is not written like this. Begin yours with "Answer" if you only answer one.
+   Any other end than "nothing open" stops the merge until the same reader says "nothing open" of that commit or a later one. So does every other comment, because it may say no. Begin yours with "Answer" if it says nothing against the merge.
 
 3. **The keeper of `next`** merges it. GitHub then checks the whole of `next`.
 

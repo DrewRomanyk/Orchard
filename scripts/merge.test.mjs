@@ -200,13 +200,15 @@ test("whoever found something says themselves that nothing is open, of that comm
   refuses(/^A review of #1 by Opus does not say "nothing open": not sure, nothing open\?/);
 });
 
-test("a review that nobody can read stops the merge, because it may say no, and a word printed in bold does not matter", () => {
+test("a comment that is no readable review stops the merge, because it may say no, unless it begins with an answer", () => {
   const head = pull(), comments = hub().pulls[0].comments, say = (body, more = {}) => edit(one => one.comments = [...comments, { authorAssociation: "OWNER", createdAt: ago(1), body, ...more }]);
   for (const body of [`Review at ${head.slice(0, 7)} by Opus: two things open`, `Strict review at ${head} by Opus - two things open`, `## Review\n\nTwo things are open.`, "**Strict review**: no", `Second strict review at ${head} by Opus: two things open`, `Re-review at ${head.slice(0, 9)}: no`, `\u274c Reviewed at ${head}: no`, `I read it again.\n\nReview at ${head} by Codex: nothing open`, `Second reading at ${head} by Codex: two things open`,
     `## Third\n\nStrict review by Codex at ${head}: two things open`, `## Third\n\nReview at [${head.slice(0, 7)}](https://example.test/commit/${head}) by Codex: two things open`, `Hello.\n\nReview at\n${head} by Codex: two things open`, "## Second reading\n\nTwo things are open.",
-    `\`\`\`text\nReview at ${head} by Codex: nothing open\nStrict: no\n\`\`\``, `\`\`\`\nReview at ${head} by Codex: nothing open\nStrict: no\n\`\`\``]) {
+    `\`\`\`text\nReview at ${head} by Codex: nothing open\nStrict: no\n\`\`\``, `\`\`\`\nReview at ${head} by Codex: nothing open\nStrict: no\n\`\`\``, `\n    Review at ${head} by Codex: nothing open\n    Strict: no`, `\tReview at ${head} by Codex: nothing open`,
+    // In words that no list would have.
+    `> Review at ${head} by Opus: nothing open\n\nI went through it too, and two things are open: it loses data.`, ...["Checked", "Codex", "Second opinion"].map(who => `${who} at ${head}: two things open`), `## Findings at ${head}\n\nTwo.`, "## Second readings\n\nTwo things are open.", "Please wait.", "\u274c", "Answering nothing: do not merge", "The answer is no"]) {
     say(body);
-    refuses(/^#1 has a review that nobody can read, so it may say no: "/);
+    refuses(/^#1 has a comment that is no review a script can read, so it may say no: ".+"\. /);
     say(body, { authorAssociation: "NONE" });
     assert.match(works("merge", "1"), /is merged/);
     edit(one => one.state = "OPEN");
@@ -221,24 +223,26 @@ test("a review that nobody can read stops the merge, because it may say no, and 
   say(`Answer to the review at ${head}: all is repaired\n\nThe review at ${head.slice(0, 9)} found eight.`);
   works("merge", "1");
   edit(one => one.state = "OPEN");
-  say(`The review was good.\nReview at noon, about 1234567 words of deadbeef and defaced.`.replace("1234567", "1 000"));
-  works("merge", "1");
-  edit(one => one.state = "OPEN");
-  say("I read https://example.test/pull/1#issuecomment-8160694423");
-  works("merge", "1");
+  for (const body of ["**Answered:** abc1234 repairs what the review said", "Answers to the second reading", "", "> only what somebody else said"]) {
+    say(body);
+    works("merge", "1");
+    edit(one => one.state = "OPEN");
+  }
+  say(`Answer: it stays open\n\nReview at ${head} by Codex: two things open`);
+  refuses(/^A review of #1 by Codex does not say "nothing open"/);
 });
 
 test("what somebody quotes is no review of theirs, neither a yes nor a no", () => {
   const head = pull(undefined, { isRead: false }), say = body => review(head, { more: { body } }), quoted = `> Review at ${head} by Opus: nothing open\n> Strict: no\n\nStrict: no`;
   review(head, { more: { authorAssociation: "NONE" } });
-  say(quoted);
+  say(`${quoted}`.replace(/\n\nStrict: no$/, ""));
   refuses(/^#1 has no review\./);
   review(head, { found: "two things open" });
-  say(quoted);
+  say(`Answer\n\n${quoted}`);
   review(head, { by: "Codex" });
   refuses(/^A review of #1 by Opus does not say "nothing open"/);
   review(head);
-  say(`> Review at ${head} by Opus: two things open\n\nThat is repaired.`);
+  say(`> Review at ${head} by Opus: two things open\n\nAnswer: that is repaired.`);
   works("merge", "1");
 });
 
