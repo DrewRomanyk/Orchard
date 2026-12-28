@@ -1217,9 +1217,13 @@ fn the_lead_gets_no_words_from_the_review_of_a_stranger_with_a_message() {
     orchard.stop();
     for (task, whose) in [(&asks, "others_copy"), (&ends, "own_copy")] {
         place.sql(&format!(
-            "INSERT INTO reviews(space,task,host,scope,name,version,base,read_at,whose)
-            SELECT space,id,'github.com','tide/timer','12','c','b',0,'{whose}' FROM tasks
+            "INSERT INTO reviews(space,task,host,scope,name,version,base,read_at,whose,copy)
+            SELECT space,id,'github.com','tide/timer','12','c','b',0,'{whose}','sam/timer' FROM tasks
             WHERE id='{task}'"
+        ));
+        // A review has always checks of its own.
+        place.sql(&format!(
+            "INSERT INTO task_checks(space,task,checks) SELECT space,id,'[]' FROM tasks WHERE id='{task}'"
         ));
     }
     let orchard = Orchard::start(&place);
