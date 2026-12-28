@@ -275,6 +275,20 @@ impl Store {
         Ok(ended)
     }
 
+    /// Adds what the Host learned only after it had recorded the end. The same is added once.
+    pub async fn add_to_end(&self, worker: &Worker, more: &str) -> Result<()> {
+        let add = sqlx::query(
+            "UPDATE runs SET detail=trim(detail||' '||?1) WHERE space=?2 AND phase=?3
+            AND generation=?4 AND ending IS NOT NULL AND instr(detail,?1)=0",
+        )
+        .bind(more)
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation);
+        self.change(add).await?;
+        Ok(())
+    }
+
     /// Record what the Host found after the worker's last save, once nothing of it is running.
     /// `None` means there was nothing. False means it may still run or this was recorded before.
     pub async fn set_aside(&self, worker: &Worker, found: Option<&SetAside>) -> Result<bool> {

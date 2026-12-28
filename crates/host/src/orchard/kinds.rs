@@ -10,8 +10,8 @@ use std::{
 
 use orchard_core::{
     artifact::{
-        Condition as OfCore, How as HowOfCore, OF_REQUESTS, Reach, Test, Titled, Type, Value,
-        Values, condition_says,
+        Condition as OfCore, How as HowOfCore, OF_CHANGES, OF_REQUESTS, Reach, Test, Titled, Type,
+        Value, Values, condition_says,
     },
     effective::{Effective, Layer, Override, Place, Resolved, Where, resolve, same_as},
 };
@@ -313,7 +313,13 @@ impl Known {
             says: (*says).into(),
             suggests: HowOfCore::of_own(name).map_or(How::Batch, how),
         });
-        own.chain(of_requests).collect()
+        let of_changes = OF_CHANGES.iter().filter(|_| self.kind.contains);
+        let of_changes = of_changes.map(|(name, says)| KindEvent {
+            name: (*name).into(),
+            says: (*says).into(),
+            suggests: HowOfCore::of_own(name).map_or(How::Batch, how),
+        });
+        own.chain(of_requests).chain(of_changes).collect()
     }
 
     /// The files that are other ones than those of the last yes.
@@ -693,6 +699,7 @@ fn show(
         moments: kind.moments.iter().map(|one| one.name().into()).collect(),
         creates: kind.creates.is_some(),
         has_panel: known.panel.is_some(),
+        contains: known.kind.contains,
         changed: known.changed(),
         people: mine()
             .filter_map(|person| {

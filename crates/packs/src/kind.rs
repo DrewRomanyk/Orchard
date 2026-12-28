@@ -10,8 +10,9 @@ use std::{
 };
 
 use orchard_core::artifact::{
-    Condition, Entry, Event, Field, Followed, How, Input, Look, OWN_EVENTS, Of, Reading, Signed,
-    Test, Titled, Type, VERSION, Value, ValueTitles, Values, When, check_input,
+    Condition, Contained, Contains, Entry, Event, Field, Followed, How, Input, Look, OWN_EVENTS,
+    Of, Reading, Signed, Test, Titled, Type, VERSION, Value, ValueTitles, Values, When,
+    check_input,
 };
 pub use orchard_core::effective::Action as KindAction;
 use orchard_core::effective::{Later, MINUTES, OfKind, Part, PartState, Ready};
@@ -41,6 +42,8 @@ const EXACT: f64 = 9_007_199_254_740_991.0;
 pub const MOST_ASKED: usize = 16;
 /// How many parts it can be asked about at most, and how many runs of each it says.
 pub const MOST_FOLLOWED: usize = 16;
+/// How many changes one artifact can be asked about at most.
+pub const MOST_CHANGES: usize = 16;
 const MOST_RUNS: usize = 20;
 /// How long a request goes without an answer if nobody says it, in minutes.
 /// How long to wait for a program that was asked to end.
@@ -119,6 +122,8 @@ pub struct Kind {
     pub entries: Vec<(String, String)>,
     pub events: Vec<KindEvent>,
     pub parts: Option<Parts>,
+    /// It can say whether one contains a change that was made elsewhere.
+    pub contains: bool,
     /// The way of one from its beginning to its end.
     pub steps: Vec<KindStep>,
     pub actions: Vec<KindAction>,
@@ -188,6 +193,8 @@ pub struct ToLook {
     pub settings: Values,
     /// Only for a kind with [`Parts`].
     pub follow: Vec<Follow>,
+    /// Changes that were made elsewhere, such as commits. Only for a kind that can tell.
+    pub contains: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -343,6 +350,8 @@ struct KindFile {
     #[serde(default)]
     events: Vec<EventFile>,
     parts: Option<Parts>,
+    #[serde(default)]
+    contains: bool,
     #[serde(default)]
     steps: Vec<StepFile>,
     #[serde(default)]
@@ -734,6 +743,7 @@ impl Kind {
             entries,
             events,
             parts: file.parts,
+            contains: file.contains,
             steps,
             asks_before,
             actions,
@@ -845,6 +855,9 @@ impl Kind {
                     asked
                 });
                 asked["follow"] = follow.collect();
+            }
+            if !one.contains.is_empty() {
+                asked["contains"] = json!(one.contains);
             }
             asked
         });
@@ -1132,9 +1145,9 @@ impl Kind {
     }
 
     fn reading(&self, asked: &ToLook, body: &Json) -> Result<Look, String> {
-        const KNOWN: [&str; 10] = [
+        const KNOWN: [&str; 11] = [
             "title", "link", "version", "fields", "entries", "more", "data", "actsAs", "place",
-            "parts",
+            "parts", "contains",
         ];
         let body = fields_of(body, &KNOWN)?;
         let version = line_of(body.get("version"), "version", 200)?;
@@ -1208,8 +1221,49 @@ impl Kind {
             signed,
             data,
             parts,
+            contains: self.contained(&asked.contains, body.get("contains"))?,
         };
         Ok(look.with_parts())
+    }
+
+    /// One answer for each that was asked, so a program that says nothing about one cannot tell.
+    fn contained(
+        &self,
+        asked: &[String],
+        given: Option<&Json>,
+    ) -> Result<Option<Vec<Contained>>, String> {
+        if !self.contains {
+            let why = || "it has contains, and kind.json does not say so".into();
+            return ensure(given.is_none(), why).map(|()| None);
+        }
+        let given = given.map(|all| all.as_array().ok_or("contains must be a list"));
+        let given = given.transpose()?.map_or(&[][..], |all| all);
+        let mut answers = BTreeMap::new();
+        for one in given {
+            let one = fields_of(one, &["version", "is", "says", "link"])?;
+            let version = line_of(one.get("version"), "version", 200)?;
+            ensure(asked.contains(&version), || {
+                "contains has a change that nobody asked about".into()
+            })?;
+            let is = Contains::named(text_of(one.get("is"), "is")?);
+            let contained = Contained {
+                version: version.clone(),
+                is: is.ok_or("contains needs yes, no or cannot_tell")?,
+                says: one_line(&says(one.get("says").unwrap_or(&Json::Null))?),
+                link: link_of(one.get("link"))?,
+                last: None,
+                asked: true,
+            };
+            ensure(answers.insert(version, contained).is_none(), || {
+                "contains has the same change twice".into()
+            })?;
+        }
+        let silent = |version: &String| {
+            Contained::cannot_tell(version, "The program said nothing about it.")
+        };
+        let all = asked.iter();
+        let all = all.map(|one| answers.remove(one).unwrap_or_else(|| silent(one)));
+        Ok(Some(all.collect()))
     }
 
     fn parts(&self, follow: &[Follow], given: &Json) -> Result<Followed, String> {

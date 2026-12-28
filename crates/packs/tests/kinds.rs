@@ -9,7 +9,7 @@ use std::{
 };
 
 use orchard_core::{
-    artifact::{Value as Plain, Values},
+    artifact::{Contains, Value as Plain, Values},
     effective::{Place, resolve},
 };
 use orchard_packs::{
@@ -364,6 +364,7 @@ fn a_kind_is_asked_about_a_part_only_if_it_knows_parts() {
             id: "a".into(),
             settings: Values::new(),
             follow,
+            contains: vec![],
         };
         let mut seen = asked(|ask| kind.look(ask, &[asks]).unwrap());
         (
@@ -418,6 +419,91 @@ fn a_kind_is_asked_about_a_part_only_if_it_knows_parts() {
     ] {
         let (_, seen) = look(vec![follow(false)], json!({"parts": bad}));
         assert!(matches!(seen, Seen::Unknown(..)), "{bad}: {seen:?}");
+    }
+}
+
+/// What the program leaves out is no yes, and an answer that nobody asked for is no answer.
+#[test]
+fn a_kind_is_asked_about_a_change_only_if_it_can_tell() {
+    let folder = example();
+    fs::remove_file(folder.path().join("main.mjs")).unwrap();
+    fs::write(folder.path().join("main.cjs"), RECORDS).unwrap();
+    change(&folder, "kind.json", |kind| {
+        kind["command"] = json!(["node", "./main.cjs"]);
+        kind["contains"] = json!(true);
+    });
+    let look = |changes: &[&str], contains: Option<Value>| {
+        let mut reading = json!({"title": "A", "version": "2", "fields": {}});
+        if let Some(contains) = contains {
+            reading["contains"] = contains;
+        }
+        let lines = json!([{"id": "a", "reading": reading}]);
+        fs::write(folder.path().join("says.json"), lines.to_string()).unwrap();
+        let asks = ToLook {
+            id: "a".into(),
+            contains: changes.iter().map(|&one| one.into()).collect(),
+            ..ToLook::default()
+        };
+        let kind = Kind::load(folder.path()).unwrap();
+        let mut seen = asked(|ask| kind.look(ask, &[asks]).unwrap());
+        (
+            read(&folder.path().join("question.json")),
+            seen.remove("a").unwrap(),
+        )
+    };
+    let (question, seen) = look(&[], None);
+    assert_eq!(question["artifacts"], json!([{"id": "a"}]));
+    assert!(matches!(seen, Seen::Reading(look) if look.contains == Some(vec![])));
+
+    let one = |version: &str, is: &str| json!({"version": version, "is": is, "says": "So\nit is."});
+    let said = json!([one("c3", "no"), one("c1", "yes")]);
+    let (question, seen) = look(&["c1", "c2", "c3"], Some(said));
+    let named = json!(["c1", "c2", "c3"]);
+    assert_eq!(question["artifacts"][0]["contains"], named);
+    let Seen::Reading(there) = seen else {
+        panic!("{seen:?}");
+    };
+    let there = there.contains.unwrap();
+    let all: Vec<_> = there.iter().map(|one| (&*one.version, one.is)).collect();
+    assert_eq!(
+        all,
+        [
+            ("c1", Contains::Yes),
+            ("c2", Contains::CannotTell),
+            ("c3", Contains::No)
+        ]
+    );
+    assert_eq!(there[0].says, "So it is.");
+
+    for bad in [
+        json!([one("c2", "yes")]),
+        json!([one("c1", "yes"), one("c1", "no")]),
+        json!([one("c1", "perhaps")]),
+        json!([{"version": "c1", "is": "yes"}]),
+        json!({"c1": "yes"}),
+    ] {
+        let (_, seen) = look(&["c1"], Some(bad.clone()));
+        assert!(matches!(seen, Seen::Unknown(..)), "{bad}: {seen:?}");
+    }
+    change(&folder, "kind.json", |kind| kind["contains"] = json!(false));
+    let (_, seen) = look(&[], Some(json!([])));
+    assert!(matches!(seen, Seen::Unknown(..)), "{seen:?}");
+}
+
+/// Whoever writes a kind that can tell has to show each answer, and both turns.
+#[test]
+fn a_kind_that_can_tell_shows_every_answer_in_its_cases() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| kind["contains"] = json!(true));
+    let why = why(&folder);
+    for needs in [
+        "answer yes",
+        "answer no",
+        "answer cannot_tell",
+        "change.arrived",
+        "change.left",
+    ] {
+        assert!(why.contains(needs), "{needs}: {why}");
     }
 }
 
@@ -788,6 +874,7 @@ fn heard(kind: &Kind, over: Option<&str>) -> Vec<String> {
         id: "a".into(),
         settings: settings.clone(),
         follow: vec![],
+        contains: vec![],
     };
     let asked = |asks: &dyn Fn(Ask<'_>)| {
         asked(|ask| asks(Ask { env: &env, ..ask }));

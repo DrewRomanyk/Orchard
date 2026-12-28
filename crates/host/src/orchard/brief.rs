@@ -586,7 +586,7 @@ impl Orchard {
                 phase: phase.clone(),
                 said: show::message(one),
             });
-        let again = show::within(&view.summary.phases[position].tries).map(sent_back);
+        let again = view.summary.phases[position].tries.open().map(sent_back);
         let returned = [again, returned(phase)].into_iter().flatten();
         let returned = returned.collect::<Vec<_>>().join("\n\n");
         Ok(Brief {

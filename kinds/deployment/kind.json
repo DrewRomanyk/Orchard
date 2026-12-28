@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "name": "orchard/deployment",
+  "version": "1.0.0",
+  "title": "Deployment",
+  "icon": "deployment",
+  "description": "One place where a repository runs, such as production: what GitHub's deployments say is there now, and whether that contains a change.",
+  "command": ["node", "./main.mjs"],
+  "timeLimitSeconds": 180,
+  "every": 120,
+  "token": ["gh", "auth", "token", "--hostname", "github.com"],
+  "finds": [
+    { "says": "The page of its place on github.com", "example": "https://github.com/cafe/shop/deployments/production", "starts": ["https://github.com/", "github.com/"] },
+    { "says": "The same on a GitHub of your company, if gh is signed in there and keeps that sign-in in a file", "example": "https://git.cafe.example/kitchen/menu/deployments/production", "starts": ["https://"] }
+  ],
+  "place": { "title": "Repository", "example": "github.com/cafe/shop" },
+  "contains": true,
+  "fields": [
+    { "name": "state", "title": "State", "type": "choice", "values": ["runs", "deploying", "failed", "taken_back", "unknown", "nothing"], "valueTitles": { "runs": "runs", "deploying": "being deployed", "failed": "the last one failed", "taken_back": "taken back", "unknown": "nobody knows what runs", "nothing": "nothing was deployed yet" }, "tones": { "runs": "good", "deploying": "warn", "failed": "bad", "taken_back": "bad", "unknown": "warn" } },
+    { "name": "commit", "title": "Commit that runs there", "type": "text" },
+    { "name": "since", "title": "Runs since", "type": "time" },
+    { "name": "address", "title": "Address", "type": "link" },
+    { "name": "went_back", "title": "Went back to an older state", "type": "yes_no" },
+    { "name": "newest", "title": "Newest deployment", "type": "choice", "values": ["none", "waits", "under_way", "succeeded", "failed", "inactive", "unknown"], "valueTitles": { "none": "none", "waits": "did not begin", "under_way": "under way", "succeeded": "succeeded", "failed": "did not end well", "inactive": "succeeded, and is not active any more", "unknown": "nobody knows what became of it" }, "tones": { "under_way": "warn", "succeeded": "good", "failed": "bad", "unknown": "warn" } },
+    { "name": "environment", "title": "Place", "type": "text" },
+    { "name": "repository", "title": "Repository", "type": "text" }
+  ],
+  "entries": [
+    { "name": "deployment", "title": "Deployment" }
+  ],
+  "events": [
+    { "name": "went_back", "says": "It went back to an older state", "when": { "field": "went_back", "becomes": true }, "suggests": "wake" },
+    { "name": "deployment_failed", "says": "A deployment did not end well", "when": { "field": "state", "becomes": "failed" }, "suggests": "wake" },
+    { "name": "deployed", "says": "Another commit was deployed", "when": { "field": "version", "changes": true }, "suggests": "batch" },
+    { "name": "nobody_knows", "says": "Nobody knows any more what runs there", "when": { "field": "state", "becomes": "unknown" }, "suggests": "batch" },
+    { "name": "deploying", "says": "A deployment is under way", "when": { "field": "state", "becomes": "deploying" }, "suggests": "observe" },
+    { "name": "deployment_seen", "says": "There is another deployment, or one stands differently", "when": { "entry": "deployment" }, "suggests": "observe" }
+  ],
+  "steps": [
+    { "title": "Begun", "shows": "newest", "reached": [[{ "field": "newest", "is": "under_way" }], [{ "field": "newest", "is": "failed" }], [{ "field": "newest", "is": "succeeded" }], [{ "field": "newest", "is": "inactive" }]] },
+    { "title": "Runs", "reached": [[{ "field": "state", "is": "runs" }]] }
+  ],
+  "reaches": [
+    "Reads the deployments and the history of commits on github.com, and on each other GitHub that you link a place from.",
+    "Changes nothing there: it can neither deploy nor take anything back.",
+    "Asks gh for the sign-in of another GitHub than github.com, and sends each sign-in only to its own GitHub.",
+    "If gh keeps that sign-in in the keyring of the computer, the program may not reach it. Then sign in with: gh auth login --hostname <its name> --insecure-storage",
+    "Writes no file."
+  ]
+}

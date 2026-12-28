@@ -84,7 +84,17 @@
             "description": "The names of the events that Orchard makes of this look. Without it there are none.",
             "type": "array",
             "items": {
-              "$ref": "#/$defs/name"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/name"
+                },
+                {
+                  "enum": [
+                    "change.arrived",
+                    "change.left"
+                  ]
+                }
+              ]
             }
           },
           "filesAfter": {
