@@ -55,7 +55,7 @@ test("a worker that Orchard cannot see is named in every list, needs the owner l
   if (wide) await expect(work).not.toContainText("Not seen");
   else await expect(page.getByRole("button", { name: `Open the sidebar, needs you: ${waiting}`, exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Stop now" })).toBeEnabled();
-  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Close the panel" }).click();
   await expect(work).toBeVisible();
   // At once, and not only after a moment.
   expect(await work.textContent()).not.toContain("Not seen");

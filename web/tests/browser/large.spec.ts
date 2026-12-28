@@ -12,7 +12,7 @@ test("on a small phone with text twice as large, no page scrolls sideways", asyn
   orchard.mock.proposes();
   orchard.mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" };
   await orchard.open();
-  for (const address of ["needs-you", "work", "tasks/t-late", "settings", "projects/prj-orchard/settings", "projects/prj-orchard/settings/work", "projects/prj-orchard/new", "projects/prj-orchard/write", "projects/prj-orchard?panel=lead.prj-orchard", "projects/prj-orchard/proposal", "projects/prj-orchard/review?link=https%3A%2F%2Fgithub.com%2Ftide%2Ftimer%2Fpull%2F12"]) {
+  for (const address of ["needs-you", "work", "tasks/t-late", "settings", "projects/prj-orchard/settings", "projects/prj-orchard/settings/work", "projects/prj-orchard/new", "new", "projects/prj-orchard?panel=lead.prj-orchard", "projects/prj-orchard/proposal", "projects/prj-orchard/review?link=https%3A%2F%2Fgithub.com%2Ftide%2Ftimer%2Fpull%2F12"]) {
     await page.goto(`${orchard.url}#/${address}`);
     await expect(page.locator("#main h1")).toBeVisible();
     await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
@@ -118,9 +118,9 @@ test("what stands beside a task fills the window, also below the message that Or
   orchard.mock.artifacts.fill();
   const log = orchard.mock.world.logs.get("t-pays-review")!;
   for (let n = 0; n < 40; n++) log.push({ n: 100 + n, run: 1, at: new Date().toISOString(), kind: "said", text: `I looked at part ${n}.` });
-  await orchard.open("tasks/t-pays?artifact=art-pull");
+  await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-pull");
   const beside = page.getByRole("complementary");
-  await expect(beside.getByRole("button", { name: "Close what is beside the task" })).toBeVisible();
+  await expect(beside.getByRole("button", { name: "Close the panel" })).toBeVisible();
   const covered = () => beside.evaluate((el) => {
     const { top, bottom } = el.getBoundingClientRect();
     const tab = el.querySelector("button")!.getBoundingClientRect();
@@ -134,6 +134,6 @@ test("what stands beside a task fills the window, also below the message that Or
     }
     // A page that is still opening can go back to its beginning.
     await expect.poll(() => page.evaluate(() => { scrollTo(0, 400); return scrollY; })).toBeGreaterThan(100);
-    await expect.poll(covered).toEqual({ tab: false, over: 0, top: offline ? 116 : 52 });
+    await expect.poll(covered).toEqual({ tab: false, over: 0, top: 0 });
   }
 });

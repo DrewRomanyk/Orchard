@@ -34,7 +34,7 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
     await page.keyboard.press("ControlOrMeta+a");
     await box.fill("Look at the flag first");
     await ways.getByRole("radio", { name: "Interrupt" }).check();
-    await expect(ways).toHaveAccessibleDescription(/in the same conversation\. Not possible now\. Orchard cannot do this yet/);
+    await expect(ways).toHaveAccessibleDescription(/in the same thread\. Not possible now\. Orchard cannot do this yet/);
     await expect(send(page)).toHaveAttribute("aria-disabled", "true");
     await audit(page);
     expect(orchard.sent().filter(({ path }) => /messages|notes/.test(path))).toEqual([]);
@@ -163,7 +163,7 @@ test("a new wording stays with the owner when its message is taken back elsewher
   await page.getByRole("button", { name: "Throw these away" }).click();
   await expect(wording).toHaveCount(0);
 
-  // On the page of the task, without its conversation.
+  // On the page of the task, without its thread.
   const [phase] = orchard.mock.phase("t-pays-review");
   phase.waiting = [{ id: "m7", kind: "note", text: "Louder", at: new Date().toISOString(), fate: { state: "waits", mayChange: true, mayTakeBack: true } }];
   await page.goto(`${orchard.url}#/tasks/t-pays`);

@@ -19,6 +19,7 @@ use crate::{
     board::{Board, Look, New, settle},
     checks::ProjectCheck,
     commands::{Refusal, Tap, Tapped, Touches},
+    drafts::{self, GivenDraft, design_of, given_for},
     home::rank,
     initiatives::Found,
     leads::may_act,
@@ -56,7 +57,12 @@ pub struct Line {
     #[serde(default)]
     pub priority: Option<String>,
     pub waits: Vec<LineWait>,
+    /// As the owner reads it. In what the Lead sends it is empty if `draft` stands for it.
     pub design: String,
+    /// The design is exactly that of this draft. The Lead names only its number, so it cannot word it
+    /// anew without the owner seeing that.
+    #[serde(default)]
+    pub draft: Option<i64>,
     /// The tap approves the design too. Otherwise it stays a draft.
     pub accept: bool,
     pub starts: Option<Suggested>,
@@ -181,6 +187,10 @@ pub enum Unfit {
     /// There is none with this ID in the project.
     NoSuchInitiative,
     InitiativeComplete(String),
+    /// No Lead of this project got a draft with this number.
+    NoSuchDraft(i64),
+    /// The tool that wrote this draft wrote no design.
+    DraftWithoutDesign(i64),
     /// The run that made the list got no message of this thread.
     NotGiven(String),
     /// It waits for this task, which the owner dropped.
@@ -302,6 +312,8 @@ pub struct ProposalView {
     pub base: String,
     /// The flag, as it is now, of each task that exists and whose flag a line waits for. By ID.
     pub flags: BTreeMap<String, Option<String>>,
+    /// The drafts of connected tools that this list can be made of. See [`GivenDraft`].
+    pub drafts: Vec<GivenDraft>,
     /// How each thread begins that a line names, by its ID.
     pub threads: BTreeMap<String, String>,
     /// For each wait of a line, in its order, whether it holds nothing back any more. While the list is
@@ -426,6 +438,10 @@ impl Store {
             None if reads => return Ok(Proposed::ForWhat),
             _ => {}
         }
+        let list = &match with_drafts(&mut tx, space, &project, list).await? {
+            Ok(list) => list,
+            Err(misfit) => return Ok(Proposed::Misfit(misfit)),
+        };
         if let Err(misfit) = fits(&mut tx, lead, &project, list, workflows).await? {
             return Ok(Proposed::Misfit(misfit));
         }
@@ -886,6 +902,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
         }
     };
     let reached = reached_of(tx, space, &list, decision.as_ref()).await?;
+    let drafts = given_for(tx, space, number).await?;
     let mut threads = BTreeMap::new();
     for thread in list.tasks.iter().filter_map(|line| line.thread.as_ref()) {
         if let Some(begins) = begins(tx, space, thread).await? {
@@ -909,6 +926,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
         checks: from_json(&checks)?,
         base,
         flags,
+        drafts,
         threads,
         reached,
         decision,
@@ -972,6 +990,9 @@ async fn create(
     if let Some(thread) = &line.thread {
         became(tx, space, thread, &made.0).await?;
     }
+    if let Some(draft) = line.draft {
+        drafts::became(tx, space, draft, &made.0).await?;
+    }
     let priority = line.priority.as_deref().and_then(Priority::named);
     if priority.is_some() {
         rank(tx, space, &made.0, &shown.project, priority).await?;
@@ -1016,6 +1037,30 @@ async fn plan(
             line.key
         ))),
     }
+}
+
+/// The list with the design of each draft that a line names, word for word.
+async fn with_drafts(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    list: &List,
+) -> Result<std::result::Result<List, Misfit>> {
+    let mut list = list.clone();
+    for line in &mut list.tasks {
+        let Some(draft) = line.draft else { continue };
+        let why = match design_of(tx, space, project, draft).await? {
+            None => Unfit::NoSuchDraft(draft),
+            Some(design) if design.is_empty() => Unfit::DraftWithoutDesign(draft),
+            Some(design) => {
+                line.design = design;
+                continue;
+            }
+        };
+        let line = line.key.clone();
+        return Ok(Err(Misfit { line, why }));
+    }
+    Ok(Ok(list))
 }
 
 /// Whether all of these tasks could be created now. It is asked when the Lead proposes them and again

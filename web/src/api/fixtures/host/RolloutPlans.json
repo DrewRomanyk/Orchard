@@ -2,6 +2,7 @@
   {
     "plans": [
       {
+        "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",false]",
         "cleanUp": "14 days after everyone has it",
         "flag": "menu",
         "missing": [
@@ -23,6 +24,7 @@
   {
     "plans": [
       {
+        "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",false]",
         "cleanUp": "14 days after everyone has it",
         "flag": "menu",
         "missing": [

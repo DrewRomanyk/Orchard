@@ -5,11 +5,13 @@ import type { NewRevision, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Decide } from "../frame/Bar.tsx";
+import { PanelLink } from "../frame/SidePanel.tsx";
 import { Doc, Inert } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
 import { everyStep } from "../ui/optional.ts";
 import { useShown } from "../ui/shown.ts";
+import { designPanel } from "../ui/tabs.ts";
 import { useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { count, list, ONLY_YOU, tooLong } from "../ui/words.ts";
 import { Approve, useSwitched } from "./Approve.tsx";
@@ -150,6 +152,7 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
         </section>
       )}
       {again && <Approve key={`again ${shown}`} view={view} shown={shown} off={off} write={undefined} again={{ leave: () => { setSwitched(undefined); view.design(); } }} />}
+      {!bar && text !== undefined && <p><PanelLink panel={designPanel(task, isLatest ? undefined : shown)} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">Keep it open beside the task</PanelLink></p>}
       {isLatest && !approved && !dropped && !bar && <p><Button variant="outline" onClick={() => view.design()}>Decide about r{shown}</Button></p>}
       {isLatest && !approved && !dropped && bar && <Approve key={shown} view={view} shown={shown} off={off} write={draft ? undefined : write} />}
       {isLatest && approved && !dropped && !draft && !again && <p><Button variant="outline" onClick={write}>Edit the design</Button></p>}

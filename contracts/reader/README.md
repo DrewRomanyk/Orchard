@@ -14,7 +14,7 @@ orchard mcp --reader <Orchard's data>/private/readers/e7
 
 **Reading changes nothing.** The credential opens these three tools and nothing else. A [journey](../../journeys/connected-tool.rs) tries every route and every other tool with it and compares the whole data before and after.
 
-**A draft is a text for the owner, and no task.** Leaving one is a permission of its own, off at first. No worker, Lead or connected tool ever reads it. Only the owner's tap creates the task, which then says for good that this tool wrote the first text. Hidden characters are spelled out. At most five drafts of one tool wait at once, and one that is not opened for 30 days is thrown away, as are all of a tool that the owner disconnects.
+**A draft is a text for the owner, and no task.** Leaving one is a permission of its own, off at first. No connected tool ever reads one. Only the owner's tap gives it to a project's Lead, together with a message. The Lead gets its title, its outcome and at most 20,000 characters of all designs, marked as text from outside. It proposes tasks as always, and a task that takes the design says for good that this tool wrote the first text. From that tap on the draft is part of the conversation and stays readable there, also if the owner declines the list. Hidden characters are spelled out. At most five drafts of one tool wait at once, and one that is not opened for 30 days is thrown away, as are all of a tool that the owner disconnects.
 
 **It gets names, titles, questions, summaries and the goals of initiatives, of every project.** They go to whoever provides the tool's model. It gets no design, change, log, evidence, folder, account or token. Reading only some projects is not built.
 

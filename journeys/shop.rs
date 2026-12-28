@@ -161,7 +161,7 @@ impl Shop {
     pub fn moves(&self) -> Vec<String> {
         self.place.rows(
             "SELECT m.becomes||' '||x.state FROM rollout_moves m
-            JOIN artifact_actions x ON x.space=m.space AND x.id=m.action ORDER BY m.number",
+            JOIN artifact_actions x ON x.space=m.space AND x.id=m.action WHERE m.number>0 ORDER BY m.rowid",
         )
     }
 }
@@ -171,7 +171,11 @@ pub fn read_plans(task: &Value) -> Value {
     plans
         .map(|plan| {
             assert_eq!(plan["missing"], json!([]), "{plan}");
-            json!({ "says": plan["says"], "shown": plan["shown"] })
+            let mut read = json!({ "says": plan["says"], "shown": plan["shown"] });
+            if let Some(before) = plan.get("before") {
+                read["before"] = before.clone();
+            }
+            read
         })
         .collect()
 }

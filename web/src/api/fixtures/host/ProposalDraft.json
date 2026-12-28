@@ -1,0 +1,17 @@
+[
+  {
+    "design": "## Outcome",
+    "earlier": false,
+    "number": 7,
+    "outcome": "Nothing rings at night.",
+    "title": "Quiet hours",
+    "tool": "Claude Code"
+  },
+  {
+    "earlier": true,
+    "number": 7,
+    "outcome": "Nothing rings at night.",
+    "title": "Quiet hours",
+    "tool": "Claude Code"
+  }
+]

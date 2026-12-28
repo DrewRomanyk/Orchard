@@ -56,7 +56,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
     leftOut: leftOut(task), optional: task.optional,
-    rollouts: plans.map(({ says, shown, missing }) => ({ says, shown, missing })), wrong,
+    rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong,
   };
   const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);

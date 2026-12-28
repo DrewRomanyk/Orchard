@@ -21,7 +21,9 @@ export const readers = "/api/readers";
 export const reader = (id: T.Id) => `${readers}/${segment(id)}`;
 
 export const drafts = "/api/drafts";
-export const draft = (number: number) => `${drafts}/${number}`;
+export const draft = (number: number) => `${drafts}/${segment(String(number))}`;
+
+export const beginnings = "/api/beginnings";
 
 export const artifacts = "/api/artifacts";
 export const artifact = (id: T.Id) => `${artifacts}/${segment(id)}`;
@@ -38,6 +40,8 @@ export const read = {
   repository: (folder: string) => `/api/repository?folder=${encodeURIComponent(folder)}` as Read<T.Repository>,
   /** The folders in one, to choose a repository from. Without one, those where the owner has others. */
   folders: (at: string) => `/api/folders${at && `?at=${encodeURIComponent(at)}`}` as Read<T.Folders>,
+  /** A path where nothing is, for a new project with this name. Asking makes nothing. */
+  newFolder: (name: string) => `/api/new-folder?name=${encodeURIComponent(name)}` as Read<T.NewFolder>,
   accounts: "/api/accounts" as Read<T.Account[]>,
   favorites: "/api/favorites" as Read<T.Favorite[]>,
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
@@ -50,6 +54,8 @@ export const read = {
   readers: readers as Read<T.Reader[]>,
   /** What they wrote down for the owner, oldest first. */
   drafts: drafts as Read<T.Draft[]>,
+  /** One of them, also after the owner gave it to a Lead. */
+  oneDraft: (number: number) => draft(number) as Read<T.Draft>,
   packs: "/api/packs" as Read<T.Pack[]>,
   skill: (pack: string, name: string) => `/api/packs/${segment(pack)}/skills/${segment(name)}` as Read<T.SkillText>,
   bundles: "/api/bundles" as Read<T.Bundles>,

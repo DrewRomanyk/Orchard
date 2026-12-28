@@ -575,11 +575,11 @@ test("one opens a decision beside the list, takes it, and J leads to the next on
   const panel = phone() ? page.locator("#main") : page.getByRole("complementary", { name: "Your decision" });
   await expect(panel.getByRole("heading", { name: "Refuse late saves from a stopped worker" })).toBeVisible();
   const next = panel.getByRole("button", { name: /^Next: / });
-  // The link beside the title is not under what lies over it.
+  // The link beside the title is not under what stands above it.
   const whole = panel.getByRole("link", { name: "Open task" });
   await whole.click({ trial: true });
   const [link, over] = [(await whole.boundingBox())!, (await next.boundingBox())!];
-  expect(link.x + link.width).toBeLessThanOrEqual(over.x);
+  expect(link.y).toBeGreaterThanOrEqual(over.y + over.height);
   await expect(next).toHaveAccessibleName("Next: 7 more need you");
   // The title needs the room, so one word has to do.
   await expect(next).toHaveText("Next", { useInnerText: true });
@@ -650,8 +650,10 @@ test("Home begins with what needs the owner, and without a project it says how t
   const { world } = orchard.mock;
   for (const all of [world.projects, world.tasks, world.initiatives, world.threads]) all.length = 0;
   await page.reload();
-  await page.getByRole("main").getByRole("link", { name: "Add a project" }).click();
-  await expect(page).toHaveURL(/#\/projects\/new$/);
+  await expect(page.getByRole("main").getByRole("link", { name: "add a repository" })).toHaveAttribute("href", "#/projects/new");
+  await page.getByRole("main").getByRole("link", { name: "Say what you want" }).click();
+  await expect(page).toHaveURL(/#\/new$/);
+  await expect(page.getByLabel("What should be done?")).toBeFocused();
 });
 
 test("Home names each project whole where there is room, and a name that is cut whole on hover", async ({ page, orchard }) => {

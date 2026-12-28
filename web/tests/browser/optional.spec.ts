@@ -216,15 +216,3 @@ test("the page of a workflow says what is off, and when it is worth having", asy
   await expect(phases.filter({ hasText: /^Build/ }).first()).not.toContainText(off);
   await audit(page);
 });
-
-test("a new task shows which phases and steps of its workflow are optional", async ({ page, orchard }) => {
-  optional(orchard.mock);
-  await orchard.open("projects/prj-orchard/write");
-  await expect(page.getByText("Phases: Build (Build, Review), then optional Rollout (Switch it on, optional Log check)")).toBeVisible();
-  await page.getByRole("radio", { name: /^Build and review/ }).check();
-  const phases = page.getByRole("list", { name: "Phases of Build and review" });
-  await expect(phases.getByText("Rollout optional", { exact: true })).toBeVisible();
-  await expect(phases.getByRole("list", { name: "Steps of Rollout" }).getByRole("listitem")).toHaveText([/^Switch it on\s*New agent$/, /^Log check\s*Optional · New agent$/]);
-  const [all, form] = await Promise.all([phases.boundingBox(), page.getByRole("textbox", { name: "Title" }).boundingBox()]);
-  expect(all!.width).toBeCloseTo(form!.width, 0);
-});

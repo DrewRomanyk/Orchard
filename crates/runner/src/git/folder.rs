@@ -142,7 +142,7 @@ pub fn park(folder: &Path, keep: &Path) -> Result<()> {
     Ok(rename(folder, keep)?)
 }
 
-fn split(folder: &Path) -> Result<(&Path, &str)> {
+pub(super) fn split(folder: &Path) -> Result<(&Path, &str)> {
     let name = folder.file_name().and_then(|n| n.to_str());
     match (folder.is_absolute(), folder.parent(), name) {
         (true, Some(parent), Some(name)) => Ok((parent, name)),

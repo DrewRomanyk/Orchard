@@ -95,8 +95,8 @@ const subscribe = (listener: () => void) => {
 
 const walking = () => walk;
 
-/** The tabs of a task are still the same place, and so is a panel beside another address of Home. */
-const spot = ({ path, query }: Pick<Place, "path" | "query">) => query.get("panel") ?? path.join("/");
+/** Whatever is open beside a task, it is still the same place, and so is a panel beside another address of Home. */
+const spot = ({ path, query }: Pick<Place, "path" | "query">) => (path[0] === "tasks" ? undefined : query.get("panel")) ?? path.join("/");
 
 export function beginWalk(all: string[], at: string, to: string): void {
   walk = { all, at, place: spot(parse(to)) };

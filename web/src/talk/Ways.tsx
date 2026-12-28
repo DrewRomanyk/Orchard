@@ -12,7 +12,7 @@ const NAMES: Record<Way, string> = { queue: "Queue", steer: "Steer", interrupt: 
 const DOES: Record<Way, string> = {
   queue: "It gets this when it has finished what it does now. If it ends before that, this waits for the next one and does not start it.",
   steer: "It reads this at its next step and goes on with its work.",
-  interrupt: "It stops what it does now and goes on with these words, in the same conversation.",
+  interrupt: "It stops what it does now and goes on with these words, in the same thread.",
 };
 
 /**

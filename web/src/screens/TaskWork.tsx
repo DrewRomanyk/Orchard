@@ -49,7 +49,7 @@ export function TalkOf({ phase, task, accounts }: { phase: Phase; task: Task; ac
     <>
       <h2 id="talk" tabIndex={-1} className="sr-only">What the worker did</h2>
       {others.length > 1 && (
-        <nav aria-label="Steps with a conversation" className="flex flex-wrap gap-2">
+        <nav aria-label="Steps with a thread" className="flex flex-wrap gap-2">
           {others.map((one) => <ToMade key={one.id} what="talk" phase={one} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "text-foreground no-underline aria-[current=true]:bg-accent touch:min-h-touch")}><Inert text={one.name} /></ToMade>)}
         </nav>
       )}

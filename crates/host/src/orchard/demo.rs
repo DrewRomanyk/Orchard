@@ -324,6 +324,36 @@ mod tests {
         serde_json::from_slice(first).unwrap()
     }
 
+    /// While one waits, the owner can write to it, and then Orchard refuses its end until it read that.
+    #[test]
+    fn a_worker_that_waits_reads_its_messages_before_it_finishes() {
+        let mut waiting = 0;
+        for (name, bytes) in files::FILES {
+            let text = std::str::from_utf8(bytes).unwrap_or_default();
+            let is_script = name.ends_with(".txt");
+            for run in text.split("\n== run ").filter(|_| is_script) {
+                let Some((_, end)) = run.rsplit_once("\nwait ") else {
+                    continue;
+                };
+                waiting += 1;
+                let mut steps = end.lines();
+                for step in [
+                    "from-here",
+                    "call take_messages {}",
+                    "if messages say I read your message.",
+                    "if messages call save_progress {",
+                    "call finish_phase {",
+                    "again refused",
+                    "finish",
+                ] {
+                    let found = steps.any(|line| line.starts_with(step));
+                    assert!(found, "{name} does not {step} after its last wait");
+                }
+            }
+        }
+        assert_eq!(waiting, 2);
+    }
+
     /// The demo has its own part in one of them, so a change of the kind could leave it behind.
     /// A task without a script of its own would get the one that builds nothing, and nobody would notice.
     #[test]
