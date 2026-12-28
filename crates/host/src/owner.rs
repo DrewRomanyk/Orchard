@@ -213,6 +213,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/archived-projects", archived_projects),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
+        show!("/api/task-names/{id}", task_named, id),
         show!("/api/tasks/{id}/review-text", review_text, id),
         read(
             "/api/tasks/{id}/pull-request",
@@ -370,6 +371,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         tap!("/api/projects/{id}/settings", change_project),
+        tap!("/api/projects/{id}/identity", set_identity),
         tap!("/api/projects/{id}/upstream", set_upstream),
         tap!("/api/projects/{id}/how-to-try", set_how_to_try),
         tap!("/api/projects/{id}/agent", set_agent),

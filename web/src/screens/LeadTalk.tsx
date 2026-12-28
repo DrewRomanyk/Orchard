@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import * as paths from "../api/paths.ts";
 import type { Lead, LeadMessage, Project, RefreshLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/dialog.tsx";
 import { Again, ChevronDown } from "../components/icons.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.tsx";
 import { PanelTitle } from "../frame/SidePanel.tsx";
@@ -10,8 +9,8 @@ import { Agent } from "../talk/Agent.tsx";
 import { Composer, Known, markBelow, Note, Tool, useWritten, type IsAbout } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { nextAs } from "../talk/models.ts";
-import { Inert } from "../text/Text.tsx";
 import { Act, Wait } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { go, href, swapPanel } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { DoneContext, focusOn, useChange, useRead } from "../ui/use.ts";
@@ -42,7 +41,7 @@ export function LeadPanel({ id, about }: { id: string; about: Thing | undefined 
         const { lead } = project;
         return (
           <div className="flex grow flex-col">
-            <PanelTitle name={`The Lead of ${project.name}`} end={lead && talk.value && <Refresh project={id} lead={lead} talk={talk.value} />}>The Lead of <Inert text={project.name} /></PanelTitle>
+            <PanelTitle name={`The Lead of ${project.name}`} end={lead && talk.value && <Refresh project={id} lead={lead} talk={talk.value} />}>The Lead of <ProjectName of={project} /></PanelTitle>
             <div className="mx-auto flex w-full max-w-[calc(var(--col-reading)+2rem)] flex-1 flex-col px-4 pt-3">
               <Wait of={talk} what="what was said">
                 {(talk) => (
@@ -95,28 +94,39 @@ function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; t
 
 const REFRESH = <><Again />Refresh</>;
 
+/** For a menu on its button. A click beside it gives the focus to the box of the page, after the button had it back. A field that got it keeps it. */
+function useFocusBack(): [RefObject<HTMLButtonElement | null>, (open: boolean) => void] {
+  const button = useRef<HTMLButtonElement>(null);
+  return [button, (open) => {
+    const now = document.activeElement;
+    if (!open && (now?.id === "main" || now?.contains(button.current))) button.current?.focus({ preventScroll: true });
+  }];
+}
+
 /** The Lead begins a fresh conversation. One that is at work is only stopped after the owner said so. */
 function Refresh({ project, lead, talk }: { project: string; lead: Lead; talk: LeadMessage[] }) {
   const [asking, ask] = useState(false);
+  const [button, closed] = useFocusBack();
   const last = talk.at(-1);
   const off = !last ? "Nothing was said yet." : last.marks.some(({ what }) => what === "refreshed") && "Nothing was said since the last time.";
   // Once open it stays, so that whoever reads it sees that the Lead ended meanwhile.
   if (lead.status !== "working" && !asking) return <Begin {...{ project, lead, talk }} off={off} />;
   return (
-    <Dialog open={asking} onOpenChange={ask}>
-      <DialogTrigger render={<Button variant="outline" size="sm" className="touch:min-h-touch" focusableWhenDisabled disabled={!last} title={last ? TITLE : "Nothing was said yet."} />}>{REFRESH}</DialogTrigger>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Stop the Lead and begin a fresh conversation?</DialogTitle></DialogHeader>
+    <Popover open={asking} onOpenChange={ask} onOpenChangeComplete={closed}>
+      <PopoverTrigger ref={button} render={<Button variant="outline" size="sm" className="touch:min-h-touch" focusableWhenDisabled disabled={!last} title={last ? TITLE : "Nothing was said yet."} />}>{REFRESH}</PopoverTrigger>
+      <PopoverContent align="end" aria-label={STOPS} className="grid w-[calc(100vw-1rem)] gap-3 p-4 text-sm sm:w-96">
+        <h2 className="text-base font-semibold">{STOPS}</h2>
         <p>The Lead is at work. Refreshing stops it now. Questions that it was looking at come to you. A message of yours without an answer stays, and goes to the Lead with your next tap on Send.</p>
-        <DialogFooter>
-          <DialogClose render={<Button variant="outline" />}>Keep it at work</DialogClose>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="outline" className="touch:min-h-touch" onClick={() => ask(false)}>Keep it at work</Button>
           <DoneContext value={() => ask(false)}><Begin {...{ project, lead, talk }} off={false} stops /></DoneContext>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
+const STOPS = "Stop the Lead and begin a fresh conversation?";
 const TITLE = "Begin a fresh conversation. What was said stays here for you.";
 
 function Begin({ project, lead: { status, run }, talk, off, stops = false }: { project: string; lead: Lead; talk: LeadMessage[]; off: string | false; stops?: boolean }) {
@@ -142,11 +152,12 @@ export function LeadTool({ project, lead }: { project: Project; lead: Lead }) {
   const account = accounts?.find((one) => one.id === lead.accountId);
   const [changing, change] = useState(false);
   const back = () => { change(false); focusOn(CHANGE); };
+  const [button, closed] = useFocusBack();
   return (
     <>
       <Tool account={account}>
-        <Popover onOpenChange={() => change(false)}>
-          <PopoverTrigger render={<Button variant="ghost" size="sm" className="min-w-0 font-normal text-muted-foreground" />}>
+        <Popover onOpenChange={() => change(false)} onOpenChangeComplete={closed}>
+          <PopoverTrigger ref={button} render={<Button variant="ghost" size="sm" className="min-w-0 font-normal text-muted-foreground" />}>
             <span className="sr-only">Who answers: </span>
             <span className="min-w-0 truncate">{account ? <Agent account={account} of={nextAs(lead.asks)} /> : "The Lead"}</span>
             <ChevronDown />

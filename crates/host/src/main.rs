@@ -16,7 +16,7 @@ use orchard_host::{
     link,
     orchard::{
         Demo, Options, Orchard, PREVIEW_PORTS,
-        go_back::{self, GoBack, Kept},
+        go_back::{self, Astray, GoBack, Kept},
     },
     own_name, own_parts,
     types::Refusal,
@@ -583,6 +583,7 @@ fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
     if there.is_half_done() {
         println!("It broke off before. Orchard ends that now.");
     } else {
+        say_what_is_astray(&runtime.block_on(there.missing()));
         let copies = runtime.block_on(there.copies()).map_err(not_back)?;
         if copies.is_empty() {
             let why = "There is no copy from before an upgrade of this data.";
@@ -607,17 +608,33 @@ fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
         };
         runtime.block_on(there.decide(number)).map_err(not_back)?;
     }
-    let newer = runtime.block_on(there.finish());
-    let newer = newer.map_err(|refusal| Stop::HalfBack(refusal.message, again))?;
+    let half = |refusal: Refusal| Stop::HalfBack(refusal.message, again.clone());
+    let (newer, astray) = runtime.block_on(there.finish()).map_err(half)?;
+    println!("Your data is as it was before that upgrade.");
+    say_what_is_astray(&astray);
     println!(
-        "Your data is as it was before that upgrade. What came after it is in {}.\n\
+        "What came after it is in {}. Nothing else has what the runs of the newer Orchard saved or left \
+         there, so keep it as long as you may need any of that.\n\
          Now go back to the older Orchard, because this one would change the data again: `git \
          reflog` in its folder shows which commit you had. Check that one out, build it and start \
          it.\n\
          {AGREE_AGAIN}",
         newer.display()
     );
+    io::stdout().flush()?;
+    runtime.block_on(there.end()).map_err(half)?;
     Ok(())
+}
+
+/// Before anything that an owner can take for leave to clean up.
+fn say_what_is_astray(astray: &[Astray]) {
+    if astray.is_empty() {
+        return;
+    }
+    for one in astray {
+        println!("{one}");
+    }
+    println!("Remove no folder named above, and none around it, before you have that work.");
 }
 
 const AGREE_AGAIN: &str = "\
@@ -649,7 +666,8 @@ fn say_what_runs(
                 "These runs may still work, and the older Orchard will not know that:\n  {}",
                 runs.join("\n  ")
             ),
-            "Start the newer Orchard once, so that it ends them, and stop it again. If one went \
+            "Start the newer Orchard once, so that it ends them, and stop it again. One that waits \
+             for room on the disk goes on waiting there, so stop that one yourself. If one went \
              through a plugin that waits for your yes, first agree to that plugin on the Agents and plans \
              page, because only it can end the agent. If that page asks you to look for an agent, do that \
              first. If the newer Orchard cannot do that any more, end their agents yourself. Until then, \

@@ -73,6 +73,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..how_to_try()
     };
     add("HowToTry", vec![json(&how_to_try()), json(&silent)]);
+    let looks = all(ProjectIcon::ALL, |icon| json(&samples::identity(icon)));
+    add("ProjectIdentity", looks);
     let nothing_set = WhoAccepts {
         settings: vec![],
         only_by_tap: None,
@@ -786,6 +788,7 @@ const PARTS: &[&str] = &[
     "Decided",
     "Finding",
     "FolderRead",
+    "FoundTask",
     "FoundAt",
     "HandedTo",
     "HelpOption",
@@ -885,6 +888,7 @@ fn the_host_reads_what_the_client_sends() {
         match name {
             "NewProject" => reads::<NewProject>(name, &body, required),
             "ChangeProject" => reads::<ChangeProject>(name, &body, required),
+            "SetIdentity" => reads::<SetIdentity>(name, &body, required),
             "SetUpstream" => reads::<SetUpstream>(name, &body, required),
             "SetHowToTry" => reads::<SetHowToTry>(name, &body, required),
             "SetAccepts" => reads::<SetAccepts>(name, &body, required),

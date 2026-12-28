@@ -329,8 +329,16 @@ impl Table {
         if !output.status.success() {
             return Err(io::Error::other("ps could not list processes"));
         }
-        let text = String::from_utf8_lossy(&output.stdout);
-        let processes = text.lines().filter_map(parse).collect();
+        Self::listed(&String::from_utf8_lossy(&output.stdout))
+    }
+
+    /// Whoever is not in there counts as ended. So a list that does not even have its reader is none.
+    #[cfg(not(target_os = "linux"))]
+    fn listed(text: &str) -> io::Result<Self> {
+        let processes: HashMap<_, _> = text.lines().filter_map(parse).collect();
+        if !processes.contains_key(&std::process::id()) {
+            return Err(io::Error::other("ps did not list every process"));
+        }
         Ok(Self(processes, String::new(), 0, false))
     }
 
@@ -1190,5 +1198,18 @@ mod tests {
         );
         assert_eq!((table.0.len(), table.tasks()), (3, 2));
         assert_eq!(table.started(20), Some("Wed Dec 23 07:54:01 2026"));
+    }
+
+    /// Else a short answer would say that everything ended.
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_list_without_its_own_reader_is_none() {
+        let line = |pid: u32| format!("{pid} 1 {pid} S 501 Sun Dec 27 10:07:00 2026\n");
+        let own = std::process::id();
+        for short in [String::new(), "ps: it failed\n".into(), line(own + 1)] {
+            assert!(Table::listed(&short).is_err(), "{short:?}");
+        }
+        let table = Table::listed(&(line(own + 1) + &line(own))).unwrap();
+        assert!(table.started(own).is_some());
     }
 }

@@ -7,7 +7,7 @@ const fails = () => Promise.reject(new Error(MISSING));
 
 test("an engine that cannot start is left out by its name, and never without a word", async () => {
   const { args, leftOut } = await here("linux", fails);
-  assert.deepEqual(args, ["--project", "chrome"]);
+  assert.deepEqual(args, ["--project=chrome"]);
   assert.match(leftOut!, /^Not tried: Safari's engine.*Host system is missing dependencies to run browsers\. .*install-deps webkit$/);
 });
 

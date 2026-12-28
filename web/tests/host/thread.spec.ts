@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import type { Page } from "@playwright/test";
-import { about, sidebar, takes, turning, turnIntoTask } from "../browser/orchard.ts";
+import { about, addProject, sidebar, takes, turning, turnIntoTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 const withStandIn = (page: Page) => takes(page, /^Stand-in/);
@@ -120,7 +120,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await turnIntoTask(page);
   // Nothing is there yet, so all of it is made right beside the thread.
   const panel = turning(page);
-  await panel.getByRole("combobox", { name: "Project" }).selectOption({ label: "+ New project…" });
+  await addProject(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");

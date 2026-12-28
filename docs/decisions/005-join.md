@@ -33,6 +33,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects` | `git` | `name` `repo` `base` `checks` `howToTry` |
 | `POST /api/projects/:id/settings` | `was` | `name` `base` `checks` |
 | `POST /api/projects/:id/priority` | `was` | `priority` |
+| `POST /api/projects/:id/identity` | `was` | `identity` |
 | `POST /api/projects/:id/upstream` | `was` | `upstream` |
 | `POST /api/projects/:id/how-to-try` | `was` | `howToTry` |
 | `POST /api/projects/:id/accepts` | `was` `fingerprint` `leadAccountId` | `workflow` `phases` |

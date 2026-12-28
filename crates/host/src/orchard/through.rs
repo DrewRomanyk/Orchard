@@ -203,7 +203,9 @@ impl Orchard {
             RunFor::Thread => "Thread".into(),
         };
         let mut assignment = self.assignment(worker, &standing).await?;
+        self.live.is_laid_out(worker);
         fault::point("copied");
+        self.live.begins(worker);
         if standing.is_for.task().is_some() {
             // The contract for plugins cannot say it yet, so each run has a new agent.
             let is_to_end = || patience.told.borrow().is_some();

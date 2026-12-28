@@ -127,6 +127,11 @@ words! {
     /// `open` waits for the owner. A newer list of the Lead takes its place.
     enum ProposalState { Open, Accepted, Declined, }
     enum LeadStatus { Idle, Working, Stopped, }
+    /// The pictures that Orchard draws for a project. None of them says anything about a state.
+    enum ProjectIcon {
+        Box, Rocket, Globe, Bolt, Shield, Mountain, Card, Flask, Leaf, Book, Wrench, Chart, Star, Compass,
+        Terminal, Heart, Camera, Music, Home, Folder,
+    }
     /// Whose turn it is in a thread, and its place in a list.
     ///
     /// - `yours`: the agent answered, asks something or failed, and the owner put it away neither for a
@@ -281,6 +286,9 @@ sent! {
     struct Project {
         id: Id,
         name: String,
+        identity: ProjectIdentity,
+        /// The keys that it had before. They still find its tasks.
+        earlier_keys: Vec<String>,
         priority: Ranked,
         /// Absolute path of a local git repository.
         repo: String,
@@ -377,6 +385,9 @@ sent! {
     struct ArchivedProject {
         id: Id,
         name: String,
+        identity: ProjectIdentity,
+        /// See `Project.earlierKeys`.
+        earlier_keys: Vec<String>,
         repo: String,
         base: String,
         open_tasks: i64,
@@ -664,6 +675,9 @@ sent! {
         ;
         /// Present while a worker is at work and Orchard cannot see it.
         unseen: Unseen,
+        /// Why its worker has not begun yet: the disk has too little room. One sentence of Orchard's,
+        /// with the numbers. It begins by itself, and Stop ends the wait.
+        no_room: String,
     }
 
     /// The plugin that runs this worker cannot say how it is. That does not end it, and what it hands
@@ -677,6 +691,9 @@ sent! {
 
     struct TaskSummary {
         id: Id,
+        /// The key of its project and its number there, such as `RGW-14`. The number never changes. An
+        /// earlier key of the project finds the task too.
+        short_name: String,
         project_id: Id,
         title: String,
         workflow: String,
@@ -700,6 +717,9 @@ sent! {
 
     /// The whole sentence is Orchard's. `on` is the other task, for a link.
     struct WaitLine { on: Id, until: Point, says: String, }
+
+    /// Which task a short name is about.
+    struct FoundTask { task_id: Id, }
 
     struct Task {
         #[serde(flatten)]
@@ -1307,7 +1327,8 @@ sent! {
         ;
         /// Since when it runs. Absent for one that waits or has ended.
         started_at: String,
-        /// The end of its output, bounded. Inert text from the worker's own code.
+        /// The end of its output, bounded. Inert text from the worker's own code. While it waits for room
+        /// on the disk, Orchard's own sentence about that.
         output: String,
     }
 
@@ -2653,6 +2674,21 @@ pub struct AcceptBy {
     pub needs: Vec<AcceptNeed>,
 }
 
+/// How a project looks and what its tasks are called. It says nothing about the state of anything.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(deny_unknown_fields)]
+pub struct ProjectIdentity {
+    pub icon: ProjectIcon,
+    /// Exactly one, shown in the place of the icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+    /// `#rrggbb`. It may be hard to see on some theme, so a page adapts it.
+    pub color: String,
+    /// 2 to 4 of A to Z and 0 to 9, starting with a letter. Its tasks are called by it, such as `RGW-14`.
+    pub key: String,
+}
+
 /// How the owner tries a result of the project themselves, in a browser. It is no check and proves
 /// nothing. The program has to listen on the port that `PORT` names, and stay in the foreground.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2816,6 +2852,14 @@ received! {
         checks: Vec<CheckCommand>,
         /// The settings on screen before the change.
         was: SettingsShown,
+    }
+
+    /// A key that another project has or had is refused. The earlier ones of this one still find its tasks.
+    struct SetIdentity {
+        request_id: RequestId,
+        identity: ProjectIdentity,
+        /// `Project.identity` as it was on screen.
+        was: ProjectIdentity,
     }
 
     /// Reads the branch before anything is changed, so a wrong name is refused.

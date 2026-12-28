@@ -9,9 +9,9 @@ use desk::*;
 use orchard_core::{AccountKind, Budget, RunFor, handoff::Blocked};
 use orchard_store::{
     Aim, Asks, Away, Became, Began, Ending, Finds, Folder, FolderRead, Handed, LeadSaid,
-    LeadStatus, NO_RESET, NewFolder, Order, Progress, Reach, ReadAt, Refusal, Reported, Role,
-    Saving, TalkShown, TalkState, TalkView, Tapped, ThreadForLead, ThreadPlace, ThreadView, UpTo,
-    WishedIn, Word, Worker,
+    LeadStatus, NO_RESET, NewFolder, Order, Process, Progress, Reach, ReadAt, Refusal, Reported,
+    Role, Saving, TalkShown, TalkState, TalkView, Tapped, ThreadForLead, ThreadPlace, ThreadView,
+    UpTo, WishedIn, Word, Worker,
 };
 use sqlx::Result;
 
@@ -559,6 +559,88 @@ async fn a_thread_reads_one_folder_and_each_answer_keeps_its_commit() -> Result<
     let view = desk.thread(&other).await?;
     let wrote = store.write_in_thread(tap(), &other, says, shown(&view), finds, order());
     assert_eq!(wrote.await?, OLD);
+    Ok(())
+}
+
+/// Orchard may clear its copy of a folder only while no run has it.
+#[tokio::test]
+async fn a_folder_is_in_use_until_nothing_of_its_last_run_is_left() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let reads = |git: &str| FolderRead {
+        folder: Folder {
+            path: "/bells".into(),
+            git: git.into(),
+        },
+        at: ReadAt {
+            branch: "main".into(),
+            commit: "one".into(),
+        },
+    };
+    let start = async |git: &str| {
+        let reads = reads(git);
+        let folder = Some(NewFolder {
+            sent: "/bells",
+            reads: &reads,
+        });
+        let begun = store.start_thread(tap(), "What is this?", folder, "empty", order());
+        Ok::<_, sqlx::Error>(done(begun.await?).1.worker)
+    };
+    let used = async || {
+        let all = store.folders_used("home").await?.into_iter();
+        Ok::<_, sqlx::Error>(
+            all.map(|one| (one.folder.git, one.in_use))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let (bells, other) = ("/bells/.git".to_owned(), "/other/.git".to_owned());
+    desk.begin("Without a folder", order()).await?;
+    assert_eq!(used().await?, []);
+    let (one, two) = (start(&bells).await?, start(&bells).await?);
+    let third = start(&other).await?;
+    for worker in [&one, &third] {
+        desk.answers(worker, "A bell").await?;
+        desk.finishes(worker).await?;
+    }
+    assert_eq!(
+        used().await?,
+        [(bells.clone(), true), (other.clone(), true)]
+    );
+    // It said that it is done, but its process and its folder can still be there.
+    store.end_run(&third, Ending::Finished, "", None).await?;
+    assert_eq!(used().await?[1], (other.clone(), true));
+    desk.is_gone(&third).await?;
+    assert_eq!(
+        used().await?,
+        [(bells.clone(), true), (other.clone(), false)]
+    );
+    for worker in [&one, &two] {
+        store.end_run(worker, Ending::Finished, "", None).await?;
+        desk.is_gone(worker).await?;
+        assert_eq!(used().await?[0], (bells.clone(), worker == &one));
+    }
+    Ok(())
+}
+
+/// Waiting for room is no time of the run. Once anything of it may run, its time is what it is.
+#[tokio::test]
+async fn the_time_of_a_run_begins_when_it_does() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let (_, worker) = desk.begin("Why?", order()).await?;
+    let long_ago = "UPDATE runs SET started_at='2026-01-01T00:00:00.000Z'";
+    sqlx::query(long_ago).execute(&desk.raw).await?;
+    assert!(store.begins_now(&worker).await?);
+    assert_eq!(store.hand_up_overdue("home").await?, []);
+
+    let process = Process {
+        group: 7,
+        started: "then".into(),
+    };
+    assert!(store.record_process(&worker, &process).await?);
+    sqlx::query(long_ago).execute(&desk.raw).await?;
+    assert!(!store.begins_now(&worker).await?, "its agent may run");
+    assert_eq!(store.hand_up_overdue("home").await?, [worker]);
     Ok(())
 }
 

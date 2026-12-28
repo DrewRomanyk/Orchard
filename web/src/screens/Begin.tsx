@@ -8,6 +8,7 @@ import { Decide } from "../frame/Bar.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, More, Output, Quote, When } from "../ui/parts.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
+import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
@@ -264,7 +265,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           {!last && phase.id === task.phaseDetails[0]?.id && " If you bring the merge into the base branch first, the worker gets that code."}
         </p>
       )}
-      {held && <p className="note"><b><Inert text={project!.name} /> is paused.</b> With this tap this task goes on, and the others stay paused.</p>}
+      {held && <p className="note"><b><ProjectName of={project!} /> is paused.</b> With this tap this task goes on, and the others stay paused.</p>}
       <More title="What it gets">{() => (
         <>
           <Facts rows={what(account, task, phase)} />

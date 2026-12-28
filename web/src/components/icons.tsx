@@ -53,3 +53,17 @@ export const Snoozed = (props: Props) => <Icon {...props}><circle cx="8" cy="8" 
 export const Settled = (props: Props) => <Icon {...props}><circle cx="8" cy="8" r="5.8" /><path d="m5.5 8.2 1.8 1.8 3.3-3.7" /></Icon>;
 export const ToTask = (props: Props) => <Icon {...props}><path d="M7.5 13.5H4v-11h5l3 3v2M11.3 9.3v4.4M9.1 11.5h4.4" /></Icon>;
 export const Archive = (props: Props) => <Icon {...props}><path d="M2.5 3.5h11v3h-11zM3.5 6.5v6h9v-6M6.5 9.2h3" /></Icon>;
+export const Rocket = (props: Props) => <Icon {...props}><path d="M8 1.8c2.2 1.6 3.2 3.8 3.2 6.4L10 10.8H6L4.8 8.2C4.8 5.6 5.8 3.4 8 1.8zM4.8 8.2l-2 2.3v2.3L6 10.8M11.2 8.2l2 2.3v2.3L10 10.8M8 12.6v1.6" /><circle cx="8" cy="6.4" r=".9" /></Icon>;
+export const Globe = (props: Props) => <Icon {...props}><circle cx="8" cy="8" r="5.8" /><path d="M2.2 8h11.6M8 2.2c2 1.7 2.8 3.6 2.8 5.8S10 12.1 8 13.8C6 12.1 5.2 10.2 5.2 8S6 3.9 8 2.2z" /></Icon>;
+export const Bolt = (props: Props) => <Icon {...props}><path d="M9 1.8 3.5 9.2h4L7 14.2l5.5-7.4h-4z" /></Icon>;
+export const Shield = (props: Props) => <Icon {...props}><path d="M8 1.9 13 3.7v4c0 3-2 5.2-5 6.4-3-1.2-5-3.4-5-6.4v-4z" /></Icon>;
+export const Mountain = (props: Props) => <Icon {...props}><path d="M1.8 13 6.2 4.3l2.9 5.3 1.6-2.7L14.2 13z" /></Icon>;
+export const Card = (props: Props) => <Icon {...props}><rect x="1.8" y="3.5" width="12.4" height="9" rx="1.5" /><path d="M1.8 6.7h12.4M4.3 10h2.5" /></Icon>;
+export const Flask = (props: Props) => <Icon {...props}><path d="M6 2.2h4M6.7 2.2v4l-3.8 6a1.1 1.1 0 0 0 .9 1.7h8.4a1.1 1.1 0 0 0 .9-1.7l-3.8-6v-4M4.7 9.8h6.6" /></Icon>;
+export const Leaf = (props: Props) => <Icon {...props}><path d="M13.5 2.5c.3 6-2 9.7-6 9.7a4 4 0 0 1-4-4c0-4 3.7-5.9 10-5.7zM2.5 13.8C4 10.7 6 8.5 9 6.9" /></Icon>;
+export const Book = (props: Props) => <Icon {...props}><path d="M8 4.2C6.5 3 4.5 2.7 2.3 2.9v9.3c2.2-.2 4.2.1 5.7 1.3 1.5-1.2 3.5-1.5 5.7-1.3V2.9C11.5 2.7 9.5 3 8 4.2zM8 4.2v9.3" /></Icon>;
+export const Wrench = (props: Props) => <Icon {...props}><path d="M13.6 4.7a3.6 3.6 0 0 1-4.8 4.4l-4.4 4.4a1.35 1.35 0 0 1-1.9-1.9l4.4-4.4a3.6 3.6 0 0 1 4.4-4.8L9.2 4.5l.3 2 2 .3z" /></Icon>;
+export const Compass = (props: Props) => <Icon {...props}><circle cx="8" cy="8" r="5.9" /><path d="m10.6 5.4-1.5 3.7-3.7 1.5 1.5-3.7z" /></Icon>;
+export const Heart = (props: Props) => <Icon {...props}><path d="M8 13.3C4.5 11 2.2 8.7 2.2 6.1A3 3 0 0 1 8 5a3 3 0 0 1 5.8 1.1c0 2.6-2.3 4.9-5.8 7.2z" /></Icon>;
+export const Camera = (props: Props) => <Icon {...props}><path d="M2 4.9h2.8l1.2-1.9h4l1.2 1.9H14v7.9H2z" /><circle cx="8" cy="8.7" r="2.2" /></Icon>;
+export const Music = (props: Props) => <Icon {...props}><path d="M6 11.8V3.3l7-1.3v8.5" /><circle cx="4.3" cy="11.8" r="1.7" /><circle cx="11.3" cy="10.5" r="1.7" /></Icon>;

@@ -10,6 +10,7 @@ use crate::{
     board::tick,
     checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
+    identities,
     lead_marks::{self, MarkedLead},
     leads::{Which, hand_up},
     pauses::{For, pace},
@@ -274,6 +275,7 @@ impl Store {
         .bind(&checks)
         .execute(&mut *tx)
         .await?;
+        identities::give(&mut tx, tap.space, &id, new.name).await?;
         if let Some(how) = new.how_to_try {
             save_how_to_try(&mut tx, tap.space, &id, how).await?;
         }

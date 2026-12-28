@@ -309,8 +309,12 @@ test("a tap on Stop never decides about the result, however late it comes", asyn
   await page.goto(`${orchard.url}#/tasks/t-late`);
   mock.previewIs("stopping");
   await expect(part(page)).toContainText("It is being stopped.");
+  await stays();
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
   await page.waitForTimeout(100);
+  // On a phone the Lead can open there, and takes the place of the page.
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await expect(accept).toBeVisible();
   await stays();
   expect(orchard.sent().filter((sent) => sent.path.endsWith("/result"))).toEqual([]);
 });

@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
+import type { Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { ArrowLeft, ChevronRight } from "../components/icons.tsx";
@@ -10,6 +11,7 @@ import { groupColor, isQuiet, type State } from "../frame/state.ts";
 import { useWork } from "../frame/Sidebar.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
 import { Summary, Title, Wait } from "../ui/parts.tsx";
+import { ProjectLine, ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { askToNotify, sendTest, usePermission } from "../ui/teller.ts";
@@ -53,7 +55,7 @@ const CHANGED = { files: [], more: [{ path: "", added: 15, removed: 2 }] };
 
 /** One miniature page of Orchard in a theme and scheme, drawn from the same tokens as the pages. */
 function Preview({ scheme, title, project, state, needs }: {
-  scheme: "light" | "dark"; title: string; project: string; state: State; needs: number;
+  scheme: "light" | "dark"; title: string; project: Pick<Project, "name" | "identity">; state: State; needs: number;
 }) {
   return (
     <span data-scheme={scheme} className="grid min-w-0 grid-cols-[6.25rem_minmax(0,1fr)] overflow-hidden rounded-md border border-border bg-background text-xs text-foreground sm:grid-cols-[6.75rem_minmax(0,1fr)]">
@@ -63,7 +65,7 @@ function Preview({ scheme, title, project, state, needs }: {
           <NeedsNumber n={needs} />
         </span>
         <span className="truncate px-1.5 text-muted-foreground">All work</span>
-        <OneLine text={project} className="block px-1.5 text-muted-foreground" />
+        <ProjectLine of={project} className="gap-1 px-1.5 text-muted-foreground [&>svg]:size-3.5" />
       </span>
       <span className="flex min-w-0 flex-col divide-y divide-border bg-background">
         <span className="flex items-center gap-2 px-2.5 py-2">
@@ -90,6 +92,8 @@ function Preview({ scheme, title, project, state, needs }: {
   );
 }
 
+const SAMPLE = { name: "Orchard", identity: { icon: "leaf", color: "#0e7490", key: "ORC" } } as const;
+
 /** A theme in light and in dark, using the owner's own work so themes can be compared side by side. */
 function Sample({ theme }: { theme: string }) {
   const { projects, tasks, states, needs } = useWork();
@@ -97,7 +101,7 @@ function Sample({ theme }: { theme: string }) {
   const task = tasks?.find(({ id }) => { const state = states?.get(id); return state !== undefined && !isQuiet(state); });
   const state = (task && states?.get(task.id)) ?? "result";
   const title = task?.title ?? "A task of yours";
-  const project = (task && projects?.find(({ id }) => id === task.projectId)?.name) || "Orchard";
+  const project = (task && projects?.find(({ id }) => id === task.projectId)) ?? SAMPLE;
   const count = needs || 2;
   return (
     <span data-theme={theme} aria-hidden="true" className="grid min-w-0 grid-cols-1 gap-2 @2xl:grid-cols-2">
@@ -242,17 +246,17 @@ function Projects() {
       <Wait of={useRead(paths.read.projects)} what="projects">
         {(all) => all.length === 0 ? <p className="text-sm text-muted-foreground">No projects yet.</p> : (
           <ul className="list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
-            {all.map(({ id, name, paused, upstream, repo }) => (
+            {all.map((one) => { const { id, paused, upstream, repo } = one; return (
               <li key={id}>
                 <a href={href(["projects", id, "settings"])} className="flex min-h-touch items-center justify-between gap-4 px-4 py-3 text-foreground no-underline hover:bg-hover">
                   <span className="min-w-0 wrap-anywhere">
-                    <span className="block font-semibold"><Inert text={name} />{paused && <span className="font-normal text-muted-foreground"> · Paused</span>}</span>
+                    <span className="block font-semibold"><ProjectName of={one} />{paused && <span className="font-normal text-muted-foreground"> · Paused</span>}</span>
                     <span className="block text-xs text-muted-foreground"><Inert text={upstream?.repository ?? repo} /></span>
                   </span>
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                 </a>
               </li>
-            ))}
+            ); })}
           </ul>
         )}
       </Wait>
