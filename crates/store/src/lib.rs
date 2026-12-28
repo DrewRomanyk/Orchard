@@ -670,7 +670,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
         ),
         (
-            "went_on",
+            "workers",
             "undone_after",
             "INTEGER CHECK (undone_after >= generation)",
         ),
@@ -690,12 +690,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 )
                 .await?;
             }
-            if (table, column) == ("went_on", "undone_after") {
+            if (table, column) == ("workers", "undone_after") {
                 // Of several times only the last one is known.
                 tx.execute(
-                    "UPDATE went_on SET undone_after=p.redo_after FROM phases p
-                    WHERE p.space=went_on.space AND p.id=went_on.phase
-                    AND p.redo_after>=went_on.generation",
+                    "UPDATE workers SET undone_after=p.redo_after FROM phases p
+                    WHERE p.space=workers.space AND p.id=workers.phase
+                    AND p.redo_after>=workers.generation",
                 )
                 .await?;
             }

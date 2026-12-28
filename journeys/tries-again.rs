@@ -687,7 +687,6 @@ fn a_yes_from_before_has_no_tries() {
     orchard.until_checked(id, "Implement");
     orchard.stop();
     for back in [
-        "DROP TRIGGER tries_undone",
         "DROP TABLE went_on",
         "ALTER TABLE beforehand DROP COLUMN tries",
         "ALTER TABLE runs DROP COLUMN reason",
@@ -993,8 +992,8 @@ fn a_try_of_number_59_ends_where_its_phase_began_anew() {
     opens_again(&orchard, &orchard.task(undone));
     orchard.stop();
     for back in [
-        "DROP TRIGGER tries_undone",
-        "ALTER TABLE went_on DROP COLUMN undone_after",
+        "DROP TRIGGER workers_undone",
+        "ALTER TABLE workers DROP COLUMN undone_after",
         "PRAGMA user_version = 59",
     ] {
         world.place.rows(back);
@@ -1016,7 +1015,7 @@ fn a_try_of_number_59_ends_where_its_phase_began_anew() {
         .unwrap();
     let why = String::from_utf8_lossy(&back.stderr);
     assert!(back.status.success(), "{why}");
-    let columns = "SELECT name FROM pragma_table_info('went_on') WHERE name='undone_after'";
+    let columns = "SELECT name FROM pragma_table_info('workers') WHERE name='undone_after'";
     assert_eq!(world.place.rows(columns), [""; 0], "it is the data of then");
     let orchard = Orchard::start(&world.place);
     let now = |id: &str| phase(&orchard.task(id), "Fix")["tries"]["now"].as_i64();

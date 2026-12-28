@@ -170,8 +170,8 @@ async fn next_of(
         "SELECT g.because, g.failed, n.base, (SELECT coalesce(sum(o.aside_files),0) FROM runs o
             WHERE o.space=g.space AND o.phase=g.phase AND o.generation>=g.generation) AS aside
         FROM went_on g JOIN runs n USING(space,phase,generation)
-        WHERE g.space=? AND g.phase=? AND g.number=?
-            AND g.n IS NOT NULL AND g.undone_after IS NULL ORDER BY g.generation",
+        JOIN workers w USING(space,phase,generation) WHERE g.space=? AND g.phase=? AND g.number=?
+            AND g.n IS NOT NULL AND w.undone_after IS NULL ORDER BY g.generation",
     )
     .bind(space)
     .bind(phase)
@@ -257,9 +257,10 @@ pub(crate) async fn all(
     task: Option<&str>,
 ) -> Result<BTreeMap<String, Vec<TryView>>> {
     let rows = sqlx::query(
-        "WITH had AS (SELECT g.*, (SELECT min(o.generation)-1 FROM went_on o WHERE o.space=g.space
+        "WITH had AS (SELECT g.*, w.undone_after, (SELECT min(o.generation)-1 FROM went_on o WHERE o.space=g.space
                 AND o.phase=g.phase AND o.n IS NOT NULL AND o.generation>g.generation) AS before_next
             FROM went_on g JOIN phases p ON p.space=g.space AND p.id=g.phase
+            JOIN workers w ON (w.space,w.phase,w.generation)=(g.space,g.phase,g.generation)
             WHERE g.space=?1 AND g.n IS NOT NULL AND (?2 IS NULL OR p.task=?2)),
         bound AS (SELECT h.*, coalesce(min(h.before_next,h.undone_after),h.before_next,
                 h.undone_after) AS last FROM had h),

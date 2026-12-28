@@ -229,7 +229,8 @@ CREATE TABLE IF NOT EXISTS publications (
 
 -- A phase has one worker. A fenced worker keeps its place until someone replaces it. `automatic`
 -- means that Orchard started it by itself, without a tap of the owner. Nobody reads `reviewed_by` any
--- more, and only older data has it.
+-- more, and only older data has it. `undone_after` is NULL until earlier work is opened again. Then it is
+-- the newest worker of the phase at that moment, and what comes after that one has nothing to do with this.
 CREATE TABLE IF NOT EXISTS workers (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
@@ -239,6 +240,7 @@ CREATE TABLE IF NOT EXISTS workers (
     own_logins INTEGER NOT NULL CHECK (own_logins IN (0, 1)),
     stopped INTEGER NOT NULL DEFAULT 0 CHECK (stopped IN (0, 1)),
     reviewed_by TEXT,
+    undone_after INTEGER CHECK (undone_after >= generation),
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id),
     CHECK (stopped = 0 OR state <> 'active'),
@@ -246,6 +248,13 @@ CREATE TABLE IF NOT EXISTS workers (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_worker ON workers (space, phase) WHERE state <> 'replaced';
+
+-- For every way in which earlier work is opened again. `redo_after` only knows the last time.
+CREATE TRIGGER IF NOT EXISTS workers_undone AFTER UPDATE OF redo_after ON phases BEGIN
+    UPDATE workers SET undone_after = new.redo_after
+    WHERE space = new.space AND phase = new.id AND generation <= new.redo_after
+        AND undone_after IS NULL;
+END;
 
 -- `files` names a frozen copy of the workspace, such as a commit. `handled` is a sorted list of
 -- delivery IDs, kept so that a repeated save can be recognized.
@@ -2310,9 +2319,7 @@ CREATE TABLE IF NOT EXISTS beforehand_phases (
 -- Each run that Orchard started after another one of the same phase, because the yes `number` still
 -- covered that. The run before it is the one with the generation before. `n` says which try of that yes
 -- it is, or is NULL if it is none. `failed` has the checks that failed then, as [name, attempt, output],
--- because another run of a check takes its output away. `undone_after` is NULL until the owner opens
--- earlier work again. Then it is the newest worker of the phase at that moment, and nothing after that one
--- belongs to this try. Nothing else changes a row later.
+-- because another run of a check takes its output away. Nothing changes a row later.
 CREATE TABLE IF NOT EXISTS went_on (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
@@ -2321,20 +2328,12 @@ CREATE TABLE IF NOT EXISTS went_on (
     n INTEGER CHECK (n > 0),
     because TEXT NOT NULL CHECK (because IN ('checks', 'no_result')),
     failed TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(failed)),
-    undone_after INTEGER CHECK (undone_after >= generation),
     PRIMARY KEY (space, phase, generation),
     UNIQUE (number, n),
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
     FOREIGN KEY (number) REFERENCES beforehand (number),
     CHECK ((because = 'checks') = (json_array_length(failed) > 0))
 ) STRICT;
-
--- For every way in which earlier work is opened again. `redo_after` only knows the last time.
-CREATE TRIGGER IF NOT EXISTS tries_undone AFTER UPDATE OF redo_after ON phases BEGIN
-    UPDATE went_on SET undone_after = new.redo_after
-    WHERE space = new.space AND phase = new.id AND generation <= new.redo_after
-        AND undone_after IS NULL;
-END;
 
 CREATE TRIGGER IF NOT EXISTS beforehand_insert AFTER INSERT ON beforehand BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);

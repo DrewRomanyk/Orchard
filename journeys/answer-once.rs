@@ -1256,6 +1256,9 @@ async fn evidence_that_was_taken_back_belongs_to_no_later_result() -> Result<()>
     team.finish(&next.worker, next.after, "r1").await?;
     let evidence = team.phase(review).await?.evidence;
     assert_eq!((evidence.len(), &evidence[0].result), (1, &None));
+    // Nor once that one is taken back too.
+    done(team.reopen(&again, "Steps").await?);
+    assert_eq!(team.phase(review).await?.evidence[0].result, None);
     Ok(())
 }
 
@@ -1269,7 +1272,7 @@ async fn evidence_of_number_55_stays_and_new_one_can_show_a_file() -> Result<()>
 #[tokio::test]
 async fn evidence_of_number_54_stays_and_new_one_can_show_a_file() -> Result<()> {
     evidence_stays_from(
-        "DROP TRIGGER tries_undone; DROP TABLE went_on; ALTER TABLE beforehand DROP COLUMN tries;
+        "DROP TABLE went_on; ALTER TABLE beforehand DROP COLUMN tries;
         ALTER TABLE runs DROP COLUMN reason; PRAGMA user_version = 54;",
     )
     .await
