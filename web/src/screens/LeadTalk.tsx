@@ -1,24 +1,26 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Lead, LeadMessage, Project, RefreshLead } from "../api/types.ts";
+import type { Agent, Lead, LeadMessage, Project, RefreshLead, SetLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { Again, ChevronDown } from "../components/icons.tsx";
+import { Again } from "../components/icons.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.tsx";
 import { PanelTitle } from "../frame/SidePanel.tsx";
-import { Agent } from "../talk/Agent.tsx";
 import { Composer, Known, markBelow, Note, Tool, useWritten, type IsAbout } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
-import { nextAs } from "../talk/models.ts";
-import { Act, Wait } from "../ui/parts.tsx";
+import { Act, Place, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
+import { useFocusBack } from "../ui/focus.ts";
 import { go, href, swapPanel } from "../ui/route.ts";
-import { useShown } from "../ui/shown.ts";
+import { same, useShown } from "../ui/shown.ts";
 import { DoneContext, focusOn, useChange, useRead } from "../ui/use.ts";
 import { aboutSays, leadPanel, type Thing } from "./about.ts";
 import { Settings } from "./Lead.tsx";
 import { NotListed } from "./AgentLine.tsx";
+import { sentAsks } from "./Asks.tsx";
+import { notReady } from "./facts.ts";
 import { toLead, Starts, theLead } from "./LeadRun.tsx";
 import { useAccounts } from "./Limit.tsx";
+import { ModelPicker } from "./ModelPicker.tsx";
 import { ListsWait } from "./Proposal.tsx";
 
 // Where the owner and the Lead of a project write to each other, beside any page. What the Lead writes is a word and decides nothing.
@@ -94,15 +96,6 @@ function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; t
 
 const REFRESH = <><Again />Refresh</>;
 
-/** For a menu on its button. A click beside it gives the focus to the box of the page, after the button had it back. A field that got it keeps it. */
-function useFocusBack(): [RefObject<HTMLButtonElement | null>, (open: boolean) => void] {
-  const button = useRef<HTMLButtonElement>(null);
-  return [button, (open) => {
-    const now = document.activeElement;
-    if (!open && (now?.id === "main" || now?.contains(button.current))) button.current?.focus({ preventScroll: true });
-  }];
-}
-
 /** The Lead begins a fresh conversation. One that is at work is only stopped after the owner said so. */
 function Refresh({ project, lead, talk }: { project: string; lead: Lead; talk: LeadMessage[] }) {
   const [asking, ask] = useState(false);
@@ -144,38 +137,49 @@ function Begin({ project, lead: { status, run }, talk, off, stops = false }: { p
   );
 }
 
-const CHANGE = "Change the Lead", CHANGING = "changing-the-lead";
+/**
+ * Who answers, and how to choose another one for the project. Another model on the same plan costs and permits nothing new, so the
+ * tap on it is enough. Everything else is asked first, right here.
+ */
+export const LeadTool = (of: { project: Project; lead: Lead }) => <Choosing key={of.project.id} {...of} />;
 
-/** Who answers, and how to choose another one for the project. */
-export function LeadTool({ project, lead }: { project: Project; lead: Lead }) {
+function Choosing({ project, lead }: { project: Project; lead: Lead }) {
+  // A form and the panel beside it can both have one.
+  const [who, question] = [useId(), useId()];
   const accounts = useAccounts().value;
   const account = accounts?.find((one) => one.id === lead.accountId);
-  const [changing, change] = useState(false);
-  const back = () => { change(false); focusOn(CHANGE); };
-  const [button, closed] = useFocusBack();
+  const change = useChange(who);
+  // What the owner took from the list and did not agree to yet. Null is nobody.
+  const [asked, ask] = useState<Agent | null>();
+  const now: Agent = { accountId: lead.accountId, ...sentAsks(lead) };
+  const later = (next: Agent | null) => { ask(next); focusOn(question); };
+  const pick = (next: Agent) => {
+    // Saving also lets one start by itself again that questions skip by now.
+    if (next.accountId !== lead.accountId || lead.startsItself && lead.detail) return later(next);
+    ask(undefined);
+    if (change.busy || same(next, now)) return undefined;
+    return void change.send<Project, SetLead>(`${paths.project(project.id)}/lead`, {
+      accountId: next.accountId, startsItself: lead.startsItself, ...sentAsks(next), was: { ...now, startsItself: lead.startsItself },
+      ...(lead.status === "working" && lead.run && { working: lead.run.generation }),
+    }, { say: lead.status === "working" ? "Lead saved. The one at work goes on with what it has." : "Lead saved" });
+  };
   return (
     <>
       <Tool account={account}>
-        <Popover onOpenChange={() => change(false)} onOpenChangeComplete={closed}>
-          <PopoverTrigger ref={button} render={<Button variant="ghost" size="sm" className="min-w-0 font-normal text-muted-foreground" />}>
-            <span className="sr-only">Who answers: </span>
-            <span className="min-w-0 truncate">{account ? <Agent account={account} of={nextAs(lead.asks)} /> : "The Lead"}</span>
-            <ChevronDown />
-          </PopoverTrigger>
-          <PopoverContent aria-label={changing ? CHANGE : "Who answers"} className="grid w-[calc(100vw-1rem)] grid-cols-[minmax(0,1fr)] gap-2 p-3 text-sm sm:w-96">
-            {changing && accounts ? (
-              <div id={CHANGING} tabIndex={-1} className="outline-none [&>.panel]:border-0 [&>.panel]:p-1"><Settings heading="h2" project={project} accounts={accounts} close={back} /></div>
-            ) : (
-              <>
-                {account && <><Starts account={account} /><Known account={account} who="Lead" /></>}
-                {accounts && <Button id={CHANGE} variant="outline" size="sm" className="justify-self-start touch:min-h-touch" onClick={() => { change(true); focusOn(CHANGING); }}>{CHANGE}</Button>}
-              </>
-            )}
-          </PopoverContent>
-        </Popover>
+        {accounts ? (
+          <ModelPicker id={who} quiet setting called="Who answers" none="The Lead" accounts={accounts} chosen={now} onPick={pick} whyNot={notReady} alone={lead.startsItself}
+            others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: false, onPick: () => later(null) }]}>
+            {account && <><Starts account={account} /><Known account={account} who="Lead" /></>}
+            <p className="text-muted-foreground">{lead.startsItself ? "It is set to start by itself when a worker asks." : "It starts only when you tap."} <a className="text-primary" href={href(["projects", project.id, "settings"])}>Change that in the project’s settings</a>.</p>
+          </ModelPicker>
+        ) : <span>The accounts have not loaded.</span>}
         {account && lead.status !== "working" && <NotListed brief account={account} asks={lead.asks} />}
       </Tool>
       {project.paused && <Note of="pause">The project is paused.</Note>}
+      <div className="basis-full empty:hidden"><Place id={who} /></div>
+      {asked !== undefined && accounts && (
+        <div id={question} tabIndex={-1} className="basis-full text-foreground outline-none [&>.panel]:border-0 [&>.panel]:bg-transparent [&>.panel]:p-2"><Settings key={JSON.stringify(asked)} asked={asked} place={who} project={project} accounts={accounts} close={() => { ask(undefined); focusOn(who); }} /></div>
+      )}
     </>
   );
 }

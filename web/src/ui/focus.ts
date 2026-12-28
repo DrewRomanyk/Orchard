@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 // What the owner taps may move the focus. What comes by itself, such as a page or an answer, asks here first.
 
@@ -23,6 +23,15 @@ export async function closed(): Promise<void> {
     // Only then has it given the focus back.
     await drawn();
   }
+}
+
+/** For a menu on its button. A click beside it gives the focus to the box of the page, after the button had it back. A field that got it keeps it. */
+export function useFocusBack(): [RefObject<HTMLButtonElement | null>, (open: boolean) => void] {
+  const button = useRef<HTMLButtonElement>(null);
+  return [button, (open) => {
+    const now = document.activeElement;
+    if (!open && (now?.id === "main" || now?.contains(button.current))) button.current?.focus({ preventScroll: true });
+  }];
 }
 
 /** Whether somebody types into this. */

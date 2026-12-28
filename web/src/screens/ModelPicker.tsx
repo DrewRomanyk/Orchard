@@ -14,6 +14,7 @@ import { defaultOf, inFull, isGone, listed, modelName, nextAs, realName } from "
 import { ToolSign } from "../talk/ToolSign.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Place, When } from "../ui/parts.tsx";
+import { useFocusBack } from "../ui/focus.ts";
 import { useChange, useHost, useRead, useReads, useStatus } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
 import { AskAgain } from "./AskAgain.tsx";
@@ -62,10 +63,11 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
   const { accounts, chosen, onPick, others, keeps } = picking;
   const account = accounts.find((one) => one.id === chosen?.accountId);
   const field = useRef<HTMLInputElement>(null);
+  const [button, closed] = useFocusBack();
   const closing = <T extends unknown[]>(then: (...all: T) => void) => (...all: T) => { setOpen(false); then(...all); };
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button id={id} variant={quiet ? "ghost" : "outline"} size="sm" className={quiet ? "min-w-0 font-normal text-muted-foreground data-disabled:border-transparent" : "min-w-0"} focusableWhenDisabled disabled={disabled} />}>
+    <Popover open={open} onOpenChange={setOpen} onOpenChangeComplete={closed}>
+      <PopoverTrigger ref={button} render={<Button id={id} variant={quiet ? "ghost" : "outline"} size="sm" className={quiet ? "min-w-0 font-normal text-muted-foreground data-disabled:border-transparent" : "min-w-0"} focusableWhenDisabled disabled={disabled} />}>
         <span className="sr-only">{called}: </span>
         <span className="min-w-0 truncate">{account ? <Is account={account} of={{ ...nextAs(chosen?.asks), ...(keeps && { keeps }) }} listed exact={!setting} /> : others?.find((one) => one.chosen)?.title ?? none}</span>
         <ChevronDown />
@@ -74,6 +76,7 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
         className="flex w-[calc(100vw-1rem)] flex-col overflow-hidden data-[side=top]:has-[[data-tall]]:h-130 sm:w-104"
         // A finger that opens it wants to see the list, and the keyboard of a phone would cover it.
         first={(by) => (by === "touch" ? null : field.current)}>
+        <h2 className="sr-only">{called}</h2>
         <Inside {...picking} field={field} onPick={closing(onPick)} onEffort={onPick} {...(others && { others: others.map((one) => ({ ...one, onPick: closing(one.onPick) })) })} />
       </PopoverContent>
     </Popover>

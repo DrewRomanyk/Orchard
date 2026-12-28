@@ -3,6 +3,8 @@ import * as paths from "../api/paths.ts";
 import { Button } from "../components/button.tsx";
 import { Setting } from "../components/setting.tsx";
 import type { Account, Agent, Lead, Project, SetLead, WhoAccepts } from "../api/types.ts";
+import { Agent as Is } from "../talk/Agent.tsx";
+import { nextAs } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
@@ -104,12 +106,16 @@ function Notes({ id }: { id: string }) {
   );
 }
 
-/** Who the Lead is, for the whole project. It stands in the settings, and wherever one writes to the Lead. */
-export function Settings({ project, accounts, close, heading: Heading = "h4" }: { project: Project; accounts: Account[]; close: () => void; heading?: "h2" | "h4" }) {
-  const change = useChange("lead");
+/**
+ * Who the Lead is, for the whole project. `asked` is one that the owner took from the list where they write to the Lead. Then this
+ * only asks what is new with it: who pays, and what may start by itself there.
+ */
+export function Settings({ project, accounts, close, asked, place = "lead" }: { project: Project; accounts: Account[]; close: () => void; asked?: Agent | null; place?: string }) {
+  const change = useChange(place);
   const now = project.lead;
   const [itself, setItself] = useState(now?.startsItself ?? false);
-  const { agent, pick, drop, draft } = useChosen<Agent | null>(`lead ${project.id}`, now ? { accountId: now.accountId, ...sentAsks(now) } : null);
+  const { agent: kept, pick, drop, draft } = useChosen<Agent | null>(`lead ${project.id}`, now ? { accountId: now.accountId, ...sentAsks(now) } : null);
+  const agent = asked === undefined ? kept : asked;
   const chosen = agent?.accountId ?? "";
   // The setting keeps what the owner chose. What that means now is news all the same, if it changes while they look at it.
   const takes = useTakes(agent, accounts);
@@ -126,12 +132,20 @@ export function Settings({ project, accounts, close, heading: Heading = "h4" }: 
   const startsItself = Boolean(account) && !never && itself;
   return (
     <div className="panel">
-      <Heading className="font-semibold">Who sees questions first?</Heading>
+      {asked !== undefined ? (
+        <>
+          <h2 className="text-base font-semibold">{account ? <>Make <Inert text={account.name} /> the Lead?</> : "Go on without a Lead?"}</h2>
+          {!account && <p>Every question then comes straight to you.</p>}
+          {account && <p><Is account={account} of={nextAs(asked?.asks)} listed />. Who pays: <Inert text={account.pays} /></p>}
+        </>
+      ) : <>
+      <h4 className="font-semibold">Who sees questions first?</h4>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <ModelPicker setting called="Agent for the Lead" accounts={accounts} chosen={agent ?? undefined} onPick={pick} whyNot={notReady} alone={startsItself}
           others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: !agent, onPick: () => pick(null) }]} />
         {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
       </div>
+      </>}
       {account && <NotListed account={account} asks={agent?.asks} alone={startsItself} />}
       {account && startsItself && agent?.asks?.model !== undefined && <MayGo name={account.name} />}
       {account && <Kept account={account} />}
@@ -172,13 +186,13 @@ export function Settings({ project, accounts, close, heading: Heading = "h4" }: 
       {account && <RunsAs account={account} />}
       {account && <Through account={account} who="Lead" />}
       <div className="flex flex-wrap items-start justify-end gap-2">
-        <Button variant="outline" onClick={() => { drop(); close(); }}>Cancel</Button>
+        <Button variant="outline" onClick={() => { if (asked === undefined) drop(); close(); }}>Cancel</Button>
         <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {
           const next = was.accounts.find((a) => a.id === chosen);
           void change.send<Project, SetLead>(paths.project(project.id) + "/lead", {
             ...(next ? { accountId: next.id } : {}), startsItself, ...(next && sentAsks(was.chose)), ...(was.lead ? { was: was.lead } : {}),
             ...(was.working === undefined ? {} : { working: was.working }),
-          }, { say: next ? "Lead saved" : "Lead turned off", sent: draft, done: close });
+          }, { say: next ? "Lead saved" : "Lead turned off", ...(asked === undefined && { sent: draft }), done: close });
         }}>
           {!account ? "Save without a Lead" : startsItself ? "Save and let questions start it" : "Save this Lead"}
         </Act>
