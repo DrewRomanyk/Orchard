@@ -4,15 +4,18 @@ import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Draft, NewTask, Pack, Project, Task, Workflow } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
+import { Choice, Choices } from "../components/choice.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { arrive, isUnheard, writesElsewhere } from "../ui/focus.ts";
 import { Create, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
+import { phasesInShort } from "../ui/phases.ts";
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead, useSending, useSent, useUnsure, VoiceContext } from "../ui/use.ts";
 import { ONLY_YOU, tooLong } from "../ui/words.ts";
 import { AboutDraft, AsksFirst, ThrowAway, useLeft } from "./Drafts.tsx";
+import { PhasesOfFlow } from "./PhaseCards.tsx";
 import { hintOf, holdsOutcome, withOutcome } from "./taskDraft.ts";
 
 interface Words {
@@ -267,21 +270,16 @@ function Form({ projectId, projects, packs, begun, thread, initiative, off, onPi
       </Field>
       <fieldset>
         <legend>Workflow</legend>
-        <ul className="plain options">
+        <Choices>
           {packs.flatMap((pack) => pack.workflows.map((flow) => (
-            <li key={flow.id}>
-              <label>
-                <input type="radio" name="workflow" checked={chosen?.id === flow.id} onChange={() => set({ ...draft, workflow: flow.id })} />
-                <span>
-                  <b><Inert text={flow.name} /></b>
-                  <small><Inert text={flow.description} /></small>
-                  <small>Phases: <Inert text={flow.phases.map((p) => p.name).join(", then ")} /></small>
-                  <small>Pack: <Inert text={pack.name} />{pack.from !== "orchard" && ", not Orchard’s own"}</small>
-                </span>
-              </label>
-            </li>
+            <Choice key={flow.id} group="workflow" checked={chosen?.id === flow.id} onChoose={() => set({ ...draft, workflow: flow.id })} title={<Inert text={flow.name} />}
+              below={(!last || last.fingerprint === flow.fingerprint) && <PhasesOfFlow flow={flow} />}>
+              <span className="block"><Inert text={flow.description} /></span>
+              {chosen?.id !== flow.id && <span className="block">Phases: <Inert text={phasesInShort(flow)} /></span>}
+              <span className="block">Pack: <Inert text={pack.name} />{pack.from !== "orchard" && ", not Orchard’s own"}</span>
+            </Choice>
           )))}
-        </ul>
+        </Choices>
       </fieldset>
       {(chosen || last || draft.design !== undefined && begun) && (
         <>

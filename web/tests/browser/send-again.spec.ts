@@ -52,6 +52,8 @@ for (const [what, change] of Object.entries(CHANGES)) {
     await page.goto(`${orchard.url}#/projects/prj-orchard/write`);
     await expect(design).toHaveValue(wrote);
     await expect(design).toBeDisabled();
+    // Steps that are other ones now are not what was sent.
+    await expect(page.getByRole("list", { name: /^Phases of / })).toHaveCount(0);
     await audit(page);
     await again(orchard, page, "Create task");
     await expect(page.locator("h1")).toHaveText("Ring at noon");
