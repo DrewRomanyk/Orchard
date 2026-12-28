@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import type { Mock } from "../../mock/server.ts";
-import { about, asksFor, audit, chosen, dock, effortOf, expect, more, picker, takeRow, takes, test } from "./orchard.ts";
+import { about, asksFor, audit, chosen, dock, effortOf, expect, more, picker, takeRow, takes, tapRow, test } from "./orchard.ts";
 
 const start = (page: Page) => page.getByRole("region", { name: "Start Build" });
 const says = (part: ReturnType<typeof start>, words: string) => expect(chosen(part)).toHaveAccessibleName(`Agent and model: ${words}`);
@@ -191,7 +191,14 @@ test("the next worker of a phase asks for the same, and an older choice is one t
   const earlier = (await picker(card)).getByRole("region", { name: "Chosen before" });
   await earlier.locator("[data-row]").filter({ hasText: "Opus 9 · max" }).click();
   await says(card, "Claude Code, Opus 9 · max");
-  await picker(card);
+  // With another effort the same model is not what is chosen, and which effort that is stands above the list.
+  const open = await picker(card);
+  const max = earlier.locator("[data-row]").filter({ hasText: "Opus 9 · max" });
+  await expect(max).toHaveAttribute("aria-current", "true");
+  await tapRow(open.getByRole("group", { name: "Effort" }).getByRole("radio", { name: "low" }));
+  await says(card, "Claude Code, Opus 9 · low");
+  await expect(earlier.locator("[aria-current]")).toHaveCount(0);
+  await expect(open.getByRole("radio", { name: "low" })).toBeChecked();
   await earlier.getByRole("button", { name: "Codex chooses the model · low" }).click();
   await says(card, "Codex chooses the model · low");
   await expect(chosen(card)).toBeFocused();

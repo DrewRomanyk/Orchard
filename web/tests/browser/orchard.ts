@@ -183,6 +183,20 @@ export async function addProject(page: Page): Promise<void> {
   await tapRow(page.getByRole("menuitem", { name: "New project…", exact: true }));
 }
 
+/** The menu of a form that chooses an initiative of the project. */
+export const initiativeChoice = (page: Page): Locator => page.getByRole("button", { name: /^Initiative: / });
+export async function pickInitiative(page: Page, name: string): Promise<void> {
+  await initiativeChoice(page).click();
+  await tapRow(page.getByRole("menuitemradio", { name, exact: true }));
+  await expect(initiativeChoice(page)).toHaveAccessibleName(`Initiative: ${name}`);
+}
+
+/** The last row of that menu. */
+export async function addInitiative(page: Page): Promise<void> {
+  await initiativeChoice(page).click();
+  await tapRow(page.getByRole("menuitem", { name: "New initiative…", exact: true }));
+}
+
 /** One of the things that one can do with a page, in its "…". */
 export async function pick(page: Page, name: string): Promise<void> {
   await page.getByRole("button", { name: "More", exact: true }).click();
