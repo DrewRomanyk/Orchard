@@ -325,6 +325,32 @@ fn a_limit_that_was_crossed_while_orchard_was_away_turns_the_flag_off() {
     host.stop();
 }
 
+/// Orchard gave it to nobody yet, and somebody else did. A crossed limit is one all the same.
+#[test]
+fn a_flag_that_somebody_opened_before_its_first_step_is_watched_too() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    let file = shop.path("flags.json");
+    let by_hand = fs::read_to_string(&file).unwrap();
+    let by_hand: String = by_hand.split_whitespace().collect();
+    let by_hand = by_hand
+        .replace("DISABLED", "ENABLED")
+        .replace("\"new\",0", "\"new\",20")
+        .replace("\"classic\",100", "\"classic\",80");
+    fs::write(&file, by_hand).unwrap();
+    assert_eq!(shop.flag(), (true, 20));
+    shop.passes(HOUR, 0.4);
+    let asks = until_state(&host, &task, "asks");
+    assert!(text(&asks["now"]).contains("was 0.4"), "{asks}");
+    assert!(!shop.flag().0, "it is off");
+    assert_eq!(shop.moves(), ["0.0 did"]);
+    host.stop();
+}
+
 /// The flag is often made only by the change itself. So the yes for it can come after the design.
 #[test]
 fn the_yes_for_a_flag_can_come_later_and_hands_move_it_too() {
