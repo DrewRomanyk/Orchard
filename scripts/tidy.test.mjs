@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { TRUNK } from "./trunk.mjs";
 
 const script = fileURLToPath(new URL("tidy.mjs", import.meta.url));
 function put(path, text = "data") {
@@ -21,7 +22,7 @@ function setup(t) {
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env });
   const tidy = (...args) => execFileSync(process.execPath, [script, ...args], { cwd: main, env, encoding: "utf8", stdio: "pipe" });
   mkdirSync(main);
-  git(main, "init", "-qb", "next");
+  git(main, "init", "-qb", TRUNK);
   git(main, "config", "user.name", "Test");
   git(main, "config", "user.email", "test@example.test");
   put(join(main, ".gitignore"), "/target/\nnode_modules/\ndist/\n");
@@ -42,8 +43,8 @@ test("list sizes and merge status without clearing, even with --clear", t => {
   const { main, tree, tidy, git, modules, target } = setup(t);
   git(tree, "commit", "--allow-empty", "-qm", "local");
   const list = tidy();
-  assert.match(list, /main .*next .*merged into next/);
-  assert.match(list, /a copy .*topic .*not merged into next/);
+  assert.match(list, new RegExp(`main .*${TRUNK} .*merged into ${TRUNK}`));
+  assert.match(list, new RegExp(`a copy .*topic .*not merged into ${TRUNK}`));
   assert.match(list, /Cache total 0 KiB/);
   assert.match(list, /target +[1-9]\d* KiB/);
   assert.match(list, /web\/node_modules +[1-9]\d* KiB/);
@@ -119,7 +120,7 @@ test("a cache that is a worktree stays, and one whose worktree has moved goes", 
 test("a checkout of another repository in a cache stays", t => {
   const { tree, target, modules, git, tidy, dir } = setup(t);
   const other = join(dir, "other");
-  git(dir, "init", "-qb", "next", other);
+  git(dir, "init", "-qb", TRUNK, other);
   git(other, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm", "first");
   git(other, "worktree", "add", "-q", "--detach", join(target, "deep/inner"));
   git(dir, "clone", "-q", other, join(modules, "copy"));

@@ -9,6 +9,7 @@ import { describe, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { coveredBy, hasRepeated } from "../what-ran.mjs";
+import { ORIGINS, TRUNK } from "../trunk.mjs";
 import { choose, judge, soFar } from "./checks.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -89,7 +90,7 @@ test("while a check runs, the status says what it said last on its way", () => i
   assert.equal(soFar(`So far: ${"x".repeat(500)}`).length, 140);
   assert.equal(soFar("a\n"), "");
   const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8" }).trim();
-  for (const name of ["first-wrong.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "github/checks.mjs"]) write(`repo/scripts/${name}`, readFileSync(join(ROOT, "scripts", name), "utf8"));
+  for (const name of ["first-wrong.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs", "github/checks.mjs"]) write(`repo/scripts/${name}`, readFileSync(join(ROOT, "scripts", name), "utf8"));
   // Without the real lane, so that this also runs on a Mac.
   write("repo/scripts/lane.mjs", `import { writeFileSync } from "node:fs";
 export const [NO_RESULT, REPLACED] = [76, 75];
@@ -100,7 +101,7 @@ if (process.argv.includes("--with-input")) {
   git("init", "--quiet");
   git("add", ".");
   git("commit", "--quiet", "-m", "Begin");
-  git("update-ref", "refs/remotes/origin/next", "HEAD");
+  git("update-ref", `refs/remotes/${ORIGINS}`, "HEAD");
   write("event.json", JSON.stringify(ofPull("x")));
   write("bin/gh", `#!/bin/sh\nprintf '%s\\n' "$@" >> "${root}/said"\n`);
   mkdirSync(join(root, "temp"));
@@ -198,14 +199,24 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
 }));
 
 test("next gets the whole and a pull request the quick check, with all of an area that its text names", () => {
-  assert.deepEqual(choose(PRIVATE), { branch: "next", runs: "the whole", flags: ["--browser"], leaves: true });
+  assert.deepEqual(choose(PRIVATE), { branch: TRUNK, runs: "the whole", flags: ["--browser"], leaves: true });
   const saying = (body) => ({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, body } });
-  assert.deepEqual(choose(saying("Why\r\n\r\nStrict: rights, data\r\n")).flags, ["--quick", "origin/next", "--browser", "--strict", "data,rights"]);
+  assert.deepEqual(choose(saying("Why\r\n\r\nStrict: rights, data\r\n")).flags, ["--quick", ORIGINS, "--browser", "--strict", "data,rights"]);
   assert.deepEqual(choose(saying("Strict: $(id)")).flags.at(-1), "data,rights,start", "never a word of the text itself");
   assert.equal(choose(saying("Strict: no")).flags.length, 3);
   for (const name of ["web/new", "train/$(id)", "train/one --whole", "train/--whole", "a\ntrain/one"]) {
-    assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "the quick check", flags: ["--quick", "origin/next", "--browser"] });
+    assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "the quick check", flags: ["--quick", ORIGINS, "--browser"] });
   }
+});
+
+test("only trunk.mjs says what every change merges into, and the workflow begins for that one", () => {
+  const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8"), named = event => new RegExp(`^ {2}${event}:\\n {4}branches: \\[(.+)\\]$`, "m").exec(text)[1].split(", ");
+  assert.deepEqual(named("pull_request"), [TRUNK]);
+  assert(named("push").includes(TRUNK));
+  assert(text.includes(` +refs/heads/${TRUNK}:refs/remotes/${ORIGINS} `));
+  const others = execFileSync("git", ["ls-files", "scripts/*.mjs"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(ROOT, file)) && !/\.test\.mjs$|\/trunk\.mjs$/.test(file));
+  assert(others.length > 20);
+  assert.deepEqual(others.filter(file => /origin\/(next|main)\b|heads\/(next|main)\b/.test(readFileSync(join(ROOT, file), "utf8").replaceAll(/^\s*\/\/.*$/gm, ""))), []);
 });
 
 test("the workflow has the least rights and puts nothing from outside into a command", () => {
@@ -247,7 +258,7 @@ test("each push and the label get one check, and nothing else gets or stops one"
     assert.equal(name(...given), says, why);
     assert.equal(group(...given), is === "nothing" ? "own" : 7, why);
   }
-  const push = [{ event_name: "push", run_id: "own", event: {} }, [], () => false];
+  const push = [{ event_name: "push", ref_name: "next", run_id: "own", event: {} }, [], () => false];
   assert.deepEqual([group(...push), name(...push), kind(...push)], ["next", "Check", "check"]);
 });
 
@@ -371,11 +382,11 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8", env }).trim();
     mkdirSync(join(root, "home/.cache/orchard"), { recursive: true });
     mkdirSync(join(repo, "scripts/github"), { recursive: true });
-    for (const name of ["first-wrong.mjs", "lane.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "github/checks.mjs"]) copyFileSync(join(ROOT, "scripts", name), join(repo, "scripts", name));
+    for (const name of ["first-wrong.mjs", "lane.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs", "github/checks.mjs"]) copyFileSync(join(ROOT, "scripts", name), join(repo, "scripts", name));
     git("init", "--quiet");
     git("add", ".");
     git("commit", "--quiet", "-m", "Begin");
-    git("update-ref", "refs/remotes/origin/next", "HEAD");
+    git("update-ref", `refs/remotes/${ORIGINS}`, "HEAD");
     write("event.json", JSON.stringify(ofPull(branch)));
     write("bin/gh", `#!/bin/sh\n{ printf '%s\\n' "$@"; echo "== the end"; } >> "${root}/said"\n`);
     write("bin/mise", `#!/bin/bash\ncase "$*" in *check.mjs*) shift 4; printf '%s\\n' "$*" "$GH_TOKEN$GITHUB_SHA$CI$RUNNER_TEMP" "$TMPDIR" > "${root}/asked"; . "${root}/check" ;; esac\n`);
@@ -396,7 +407,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     const first = await step("run", cutAfter), second = await step("say");
     assert.equal(existsSync(join(repo, "owned")), false);
     const [flags, secrets, temporary] = read("asked").split("\n");
-    assert.deepEqual([flags, secrets], ["--verbose --quick origin/next --browser", ""]);
+    assert.deepEqual([flags, secrets], [`--verbose --quick ${ORIGINS} --browser`, ""]);
     assert(temporary.includes("orchard-from-github-") && !existsSync(temporary), "What the check put into its own folder is gone");
     // It says the result once, and otherwise only reads the issues.
     const [status, ...others] = read("said").split("== the end\n").slice(0, -1);
