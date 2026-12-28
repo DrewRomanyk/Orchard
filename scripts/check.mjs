@@ -460,6 +460,8 @@ let built;
 const late = [];
 const filesOf = one => one.command.filter(part => part.startsWith("tests/")).map(part => `web/${part.split(":")[0]}`);
 const folderOf = one => /^Browser: test:(browser|host)/.exec(one.name)?.[1];
+/** Under what its seconds beside the tests are kept. Those with a real Host build it themselves if nothing here did, which takes minutes. */
+const keptAs = one => folderOf(one) === "host" && !steps.some(other => other.name === "Rust: build the tests") ? `${one.name}, with Cargo` : one.name;
 /** All page tests of a folder that a step of this check has. Undefined if Playwright cannot list them, and then all of them run. */
 const listed = {};
 function listOf(folder) {
@@ -492,7 +494,7 @@ function fit(one) {
   const rivals = steps.filter(other => other.budget && (other === one || !other.is && Boolean(other.last) === Boolean(one.last)
     && (!isSplit || isOfPages(one) && (isOfPages(other) || isOfNone(other)))));
   // What a step needs beside its tests, such as the start of a server.
-  const left = secondsLeft(process.uptime(), built) - rivals.reduce((all, other) => all + (folderOf(other) ? timesOfPages().steps[other.name] ?? 0 : 0), 0);
+  const left = secondsLeft(process.uptime(), built) - rivals.reduce((all, other) => all + (folderOf(other) ? timesOfPages().steps[keptAs(other)] ?? 0 : 0), 0);
   const fits = fitting(rivals.flatMap(itemsOf), left);
   if (one.budget.wants) {
     // rust-tests.mjs chooses by itself, because it knows at each moment what time is left.
@@ -522,7 +524,7 @@ function look(one, report, took) {
   const said = JSON.parse(readFileSync(report, "utf8")), ran = testsInReport(cwd, said), timed = ran.filter(test => test.seconds !== undefined);
   if (one.is === "pass" && one.expects !== undefined && ran.length !== one.expects) Object.assign(one, { is: "FAIL", wrong: `It ran ${ran.length} tests and not the ${one.expects} that were chosen` });
   const work = timed.reduce((all, test) => all + test.seconds, 0) / (said.config?.metadata?.actualWorkers ?? 1);
-  if (one.is === "pass") keepTimes({ pages: Object.fromEntries(timed.map(test => [keyOfPage(test), test.seconds])), ...(flags.quick && { steps: { [one.name]: folderOf(one) ? Math.max(0, took - work) : took } }) });
+  if (one.is === "pass") keepTimes({ pages: Object.fromEntries(timed.map(test => [keyOfPage(test), test.seconds])), ...(flags.quick && { steps: { [keptAs(one)]: folderOf(one) ? Math.max(0, took - work) : took } }) });
 }
 
 const some = (names, most = 20) => `${names.slice(0, most).join(", ")}${names.length > most ? ` and ${names.length - most} more` : ""}`;

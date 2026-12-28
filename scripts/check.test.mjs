@@ -652,6 +652,17 @@ test("a quick check leaves out what finds no time, the guards before all else, a
   } finally {
     git("checkout", "--quiet", ".");
   }
+  // Nothing builds the Host before its tests here, so they need more than their own time.
+  appendFileSync(join(root, "web/tests/host/thread.spec.ts"), "\n");
+  try {
+    const kept = () => Object.keys(JSON.parse(readFileSync(root + "-home/.cache/orchard/quick.json", "utf8")).steps);
+    const alone = seconds => quick(Array(7).fill(1), [], { times: { "quick.json": { steps: { "Browser: test:host, with Cargo": seconds } } } });
+    assert.doesNotMatch(alone(200).said, /NO TIME/);
+    assert(!kept().includes("Browser: test:host"));
+    assert.match(alone(600).said, /^ *NO TIME for 1 tests, .*web\/tests\/host\/thread\.spec\.ts 1$/m);
+  } finally {
+    git("checkout", "--quiet", ".");
+  }
   // A changed test of Rust that found no time is no guard.
   appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
   try {
