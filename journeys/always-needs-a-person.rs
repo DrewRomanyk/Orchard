@@ -22,7 +22,7 @@ use orchard_core::{
 };
 use orchard_store::{
     Aim, Asks, Choice, GoesOn, LeadStarted, NeedsAt, NeedsPerson, Order, PauseShown, Receiver,
-    Refusal, Running, Store, Tapped, ThenShown, ToStart, end_what_was_allowed,
+    Refusal, Running, Store, Tapped, ThenShown, ToStart, Undoes, end_what_was_allowed,
 };
 use sqlx::Result;
 use writers::writers;
@@ -775,4 +775,85 @@ fn every_way_by_itself_is_known() {
         Action::ALL,
         "each one stops something"
     );
+}
+
+/// It rested, and its turn went away before the owner ended that. The page still names it, and it starts
+/// only if they chose it.
+#[tokio::test]
+async fn a_start_that_rested_is_named_also_if_its_turn_went_away() -> Result<()> {
+    for (reopened, before, chosen) in [
+        (true, true, false),
+        (true, false, false),
+        (true, true, true),
+        (false, true, false),
+        (false, false, false),
+        (false, true, true),
+    ] {
+        let how = format!("reopened {reopened}, kept before its turn {before}, chosen {chosen}");
+        let desk = Desk::open().await?;
+        let [task, other] = [desk.ready("Verify").await?, desk.ready("First").await?];
+        let position = usize::from(reopened);
+        if !reopened {
+            desk.accept_all(&other).await?;
+            let version = desk.plan(&task).await?.version;
+            let first = on(&other);
+            let waits = [first];
+            let waits = plan(version, &waits);
+            done(desk.store.set_plan(tap(), &task, waits).await?.unwrap());
+        }
+        done(desk.by_itself(&task, &[position]).await?);
+        let comes = async || -> Result<()> {
+            if reopened {
+                desk.accept(&task, 0).await?;
+            } else {
+                desk.merged(&other, true).await?;
+            }
+            Ok(())
+        };
+        let number = if before {
+            let number = desk.keeps(desk.here(), Action::Start).await?;
+            comes().await?;
+            number
+        } else {
+            comes().await?;
+            desk.keeps(desk.here(), Action::Start).await?
+        };
+        assert!(desk.rests(&task).await?.is_some(), "{how}");
+        if reopened {
+            let result = desk.phases(&task).await?[0].3.clone().unwrap();
+            let undoes = Undoes {
+                publication: 1,
+                ..Undoes::default()
+            };
+            done(desk.store.reopen(tap(), &result, undoes, "Again").await?);
+        } else {
+            desk.merged(&other, false).await?;
+        }
+        assert!(desk.rests(&task).await?.is_none(), "{how}");
+
+        let then = desk.store.goes_on_then("home", number).await?.unwrap();
+        assert_eq!(then.starts.len(), 1, "{how}");
+        assert!(then.starts[0].away);
+        let shown = then.shown();
+        desk.ends(desk.here(), number, if chosen { &shown } else { &[] })
+            .await?;
+        comes().await?;
+        let free = desk.free().await?;
+        assert_eq!(free.contains(&task), chosen, "{how}");
+    }
+    Ok(())
+}
+
+/// One that never had its turn did not wait for that, so nobody asks about it.
+#[tokio::test]
+async fn a_start_whose_turn_never_came_is_as_before() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Later").await?;
+    done(desk.by_itself(&task, &[1]).await?);
+    let number = desk.keeps(desk.here(), Action::Start).await?;
+    assert_eq!(desk.then(number).await?, []);
+    desk.ends(desk.here(), number, &[]).await?;
+    desk.accept(&task, 0).await?;
+    assert_eq!(desk.free().await?, [task]);
+    Ok(())
 }

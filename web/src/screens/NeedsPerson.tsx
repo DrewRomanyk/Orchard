@@ -66,7 +66,7 @@ function OneAction({ at, of: { action, title, here, above } }: { at: At; of: Nee
   };
   const says = [
     action === "flag" && "Turning a flag off after a crossed limit always works by itself.",
-    action === "merge" && "Orchard knows words such as /merge or /ship. If others make a bot merge, turn on “Answer on a pull request” too.",
+    action === "merge" && "Orchard knows words such as /merge or /ship. If others make a bot merge, turn on “Answer on a pull request” too, and for a kind of your own “Change anything else outside Orchard”.",
     action === "start" && "What you tap yourself still starts, and an agent that runs goes on.",
   ].filter((one) => one !== false).join(" ");
   return (

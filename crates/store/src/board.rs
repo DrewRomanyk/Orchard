@@ -14,7 +14,7 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    beforehand::{self, Beforehand, GoesOnView, StartsShown, StartsView},
+    beforehand::{self, Beforehand, GoesOnView, StartsShown, StartsView, note_rests},
     leads::may_act,
     values::{json, point_name, point_named, step_name, step_named},
     workers::Worker,
@@ -1015,7 +1015,8 @@ pub(crate) async fn settle(
         .execute(&mut *tx)
         .await?;
     }
-    Ok(())
+    // Any of these can bring a phase its turn.
+    note_rests(tx, space).await
 }
 
 /// Save one piece of news, with the tasks that it is about.

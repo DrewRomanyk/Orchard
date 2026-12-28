@@ -145,6 +145,8 @@ pub struct ToStart {
     pub without: Option<String>,
     /// The owner keeps this start for a person, so it rests.
     pub needs: Option<NeedsPerson>,
+    /// It rested, and since then its turn went away, such as when the phase before it was opened again.
+    pub away: bool,
 }
 
 /// The newest one of a task, or for a phase with an answer.
@@ -548,10 +550,90 @@ pub(crate) async fn ready(
                 at: one.at,
                 signed_in: one.signed_in.clone(),
                 without: one.without.clone(),
+                away: false,
             });
         }
     }
     Ok(found)
+}
+
+/// Remembers what has its turn and only rests because a person has to start it, so that whoever ends that
+/// later sees it also if its turn goes away before. **Whatever can bring a turn calls this.** A try is
+/// only for the no that it answers, and another no is something new.
+pub(crate) async fn note_rests(tx: &mut SqliteConnection, space: &str) -> Result<()> {
+    let any: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM needs_person
+        WHERE space=? AND action='start' AND ended_at IS NULL)",
+    )
+    .bind(space)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !any {
+        return Ok(());
+    }
+    let mut all = ready(tx, space, None).await?;
+    all.retain(|one| one.needs.is_some() && !one.again);
+    set_rested(tx, &all, true).await
+}
+
+pub(crate) async fn set_rested(
+    tx: &mut SqliteConnection,
+    all: &[ToStart],
+    rested: bool,
+) -> Result<()> {
+    for one in all {
+        sqlx::query("UPDATE beforehand_phases SET rested=?1 WHERE number=?2 AND phase=?3")
+            .bind(rested)
+            .bind(one.approval)
+            .bind(&one.phase)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// What is kept for a person now of all that may start: what is [`ready`], and what rested before its turn
+/// went away.
+pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToStart>> {
+    let mut all = ready(tx, space, None).await?;
+    let rested: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT s.number, s.phase FROM beforehand_phases s JOIN beforehand b USING(number)
+        WHERE b.space=? AND b.ended IS NULL AND s.rested=1",
+    )
+    .bind(space)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !rested.is_empty() {
+        let rested: BTreeSet<_> = rested.into_iter().collect();
+        for (task, one) in given(tx, space, None).await? {
+            for phase in &one.phases {
+                if !rested.contains(&(one.number, phase.id.clone()))
+                    || all.iter().any(|other| other.phase == phase.id)
+                {
+                    continue;
+                }
+                let (about, tapped) = (About::Phase(&phase.id), one.answers.then_some(one.at));
+                all.push(ToStart {
+                    needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
+                    task: task.clone(),
+                    phase: phase.id.clone(),
+                    limited: false,
+                    follows: phase.follows,
+                    again: false,
+                    answers: one.answers,
+                    account: one.account.clone(),
+                    asks: one.asks.clone(),
+                    approval: one.number,
+                    at: one.at,
+                    signed_in: one.signed_in.clone(),
+                    without: one.without.clone(),
+                    away: true,
+                });
+            }
+        }
+    }
+    all.retain(|one| one.needs.is_some());
+    Ok(all)
 }
 
 /// Compare it in the transaction of the tap, before that changes anything.
@@ -802,6 +884,7 @@ async fn write(
             .execute(&mut *tx)
             .await?;
     }
+    note_rests(tx, space).await?;
     Ok(number)
 }
 

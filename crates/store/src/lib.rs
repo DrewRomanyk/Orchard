@@ -715,6 +715,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "kept",
             "INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1))",
         ),
+        (
+            "beforehand_phases",
+            "rested",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (rested IN (0, 1))",
+        ),
         ("rollouts", "next_turn", "INTEGER"),
         ("rollouts", "waited_for", "REAL"),
         (

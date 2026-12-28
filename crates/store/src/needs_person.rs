@@ -14,7 +14,7 @@ use sqlx::{Error, Result, SqliteConnection};
 use crate::{
     Store, ToContinue, ToStart,
     artifact_links::{awaited, stays_with_owner},
-    beforehand::{ready, take_back},
+    beforehand::{self, note_rests, set_rested, take_back},
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     projects::stored_policy,
@@ -277,6 +277,9 @@ impl Store {
         .bind(tap.owner)
         .fetch_one(&mut *tx)
         .await?;
+        if action == Action::Start {
+            note_rests(&mut tx, space).await?;
+        }
         tap.record(&mut tx, &what, &number.to_string(), project.as_deref())
             .await?;
         tx.commit().await?;
@@ -324,6 +327,7 @@ impl Store {
         if now.iter().collect::<BTreeSet<_>>() != shown || !lets.is_subset(&shown) {
             return Ok(Refusal::Outdated.into());
         }
+        let drafts = held_drafts(&mut tx, space).await?;
         let turn = tick(&mut tx).await?;
         let ended = sqlx::query(
             "UPDATE needs_person SET ended_at=?, ended_by=? WHERE space=? AND number=?
@@ -341,6 +345,7 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         keep(&mut tx, space, &then, &lets).await?;
+        keep_drafts(&mut tx, space, &drafts).await?;
         tap.record(&mut tx, &what, &number.to_string(), project.as_deref())
             .await?;
         tx.commit().await?;
@@ -381,6 +386,7 @@ async fn keep(
             take_back(tx, one.approval).await?;
         }
     }
+    set_rested(tx, &then.starts, false).await?;
     for one in &then.continues {
         if left(&one.phase, format!("run {}", one.generation)) {
             stays_with_owner(tx, space, one).await?;
@@ -399,26 +405,14 @@ async fn keep(
 /// Whoever changes that reads this before, and calls [`keep_resting`] after.
 pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Resting> {
     let mut all = GoesOnThen {
-        starts: ready(tx, space, None).await?,
+        starts: beforehand::resting(tx, space).await?,
         continues: awaited(tx, space, None).await?,
         flags: vec![],
     };
-    (all.starts).retain(|one| one.task == task && one.needs.is_some());
+    (all.starts).retain(|one| one.task == task);
     (all.continues).retain(|one| one.task == task && one.needs.is_some());
-    for one in waiting(tx, space).await? {
-        let has: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM artifact_links
-            WHERE space=? AND artifact=? AND task=? AND ended IS NULL)",
-        )
-        .bind(space)
-        .bind(&one.flag)
-        .bind(task)
-        .fetch_one(&mut *tx)
-        .await?;
-        if (has || one.task == task) && holds_flag(tx, space, &one).await? {
-            all.flags.push(one);
-        }
-    }
+    let shared = resting_outside(tx, space).await?;
+    all.flags = shared.all.flags;
     let mut opens = Vec::new();
     for action in [Action::Push, Action::Open] {
         if held(tx, space, action, About::Task(task)).await?.is_some() {
@@ -434,16 +428,73 @@ pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str, task: &str) 
     .bind(task)
     .fetch_one(&mut *tx)
     .await?;
-    Ok(Resting { all, opens, ended })
+    Ok(Resting {
+        all,
+        opens,
+        ended,
+        ..shared
+    })
+}
+
+/// The same for what stands outside Orchard, whoever has it. Before a project is deleted this is all: what
+/// waits in it goes with it, but others can have the same flag or the same artifact.
+pub(crate) async fn resting_outside(tx: &mut SqliteConnection, space: &str) -> Result<Resting> {
+    let mut rests = Resting {
+        drafts: held_drafts(tx, space).await?,
+        ..Resting::default()
+    };
+    for one in waiting(tx, space).await? {
+        if holds_flag(tx, space, &one).await? {
+            rests.all.flags.push(one);
+        }
+    }
+    Ok(rests)
+}
+
+/// What agents proposed and the owner has not answered, if a person has to do any of that. It can be with
+/// the owner for another reason, such as when nobody could look, and the agent may ask again.
+async fn held_drafts(tx: &mut SqliteConnection, space: &str) -> Result<Vec<String>> {
+    let all: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, artifact, task FROM artifact_actions WHERE space=? AND state='asks' AND kept=0
+        AND by IN ('agent','lead')",
+    )
+    .bind(space)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut found = Vec::new();
+    for (id, artifact, task) in all {
+        let (artifact, task) = (&*artifact, task.as_deref().unwrap_or_default());
+        for action in [Action::Answer, Action::Merge, Action::Flag, Action::Outside] {
+            let about = About::Artifact { artifact, task };
+            if held(tx, space, action, about).await?.is_some() {
+                found.push(id);
+                break;
+            }
+        }
+    }
+    Ok(found)
+}
+
+async fn keep_drafts(tx: &mut SqliteConnection, space: &str, drafts: &[String]) -> Result<()> {
+    sqlx::query(
+        "UPDATE artifact_actions SET kept=1 WHERE space=? AND id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(space)
+    .bind(json(&drafts))
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// What [`resting`] found.
+#[derive(Default)]
 pub(crate) struct Resting {
     all: GoesOnThen,
     /// What a right to open pull requests could not do for the task.
     opens: Vec<Action>,
     /// Until when its initiative kept that before. What waited then stays with the owner too.
     ended: Option<i64>,
+    drafts: Vec<String>,
 }
 
 /// Whatever is not kept for a person any more by what just changed waits for its own tap. Nothing starts
@@ -452,7 +503,12 @@ pub(crate) async fn keep_resting(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    Resting { all, opens, ended }: Resting,
+    Resting {
+        all,
+        opens,
+        ended,
+        drafts,
+    }: Resting,
 ) -> Result<()> {
     let mut then = GoesOnThen::default();
     for one in all.starts {
@@ -490,7 +546,9 @@ pub(crate) async fn keep_resting(
         .execute(&mut *tx)
         .await?;
     }
-    keep(tx, space, &then, &BTreeSet::new()).await
+    keep(tx, space, &then, &BTreeSet::new()).await?;
+    keep_drafts(tx, space, &drafts).await?;
+    note_rests(tx, space).await
 }
 
 async fn holds_flag(tx: &mut SqliteConnection, space: &str, one: &WaitingFlag) -> Result<bool> {
@@ -523,7 +581,7 @@ async fn goes_on_then(
     match action {
         Action::Start => {
             let mut only = BTreeMap::new();
-            for one in ready(tx, space, None).await? {
+            for one in beforehand::resting(tx, space).await? {
                 let yes = one.answers.then_some(one.at);
                 if is_only(tx, space, action, &one.phase, (number, yes), &mut only).await? {
                     then.starts.push(one);

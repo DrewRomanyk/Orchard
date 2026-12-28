@@ -1454,7 +1454,17 @@ impl Store {
                     && match held(tx, &row, &digest).await? {
                         None => true,
                         // The owner tapped for exactly this step.
-                        Some(Hold::NeedsPerson) => has_yes(tx, &row).await?,
+                        Some(Hold::NeedsPerson) if has_yes(tx, &row).await? => true,
+                        // No look has seen that yet, and the owner can end it before the next one.
+                        Some(Hold::NeedsPerson) => {
+                            sqlx::query("UPDATE rollouts SET waited_for=? WHERE space=? AND id=?")
+                                .bind(to)
+                                .bind(space)
+                                .bind(row.try_get::<&str, _>("id")?)
+                                .execute(&mut *tx)
+                                .await?;
+                            false
+                        }
                         Some(_) => false,
                     };
             if goes {

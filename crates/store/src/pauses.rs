@@ -8,7 +8,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, ToStart, Worker,
-    beforehand::ready,
+    beforehand::{note_rests, ready},
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up, hand_up_held},
@@ -187,6 +187,7 @@ impl Store {
         if ended.rows_affected() == 0 {
             return Ok(Refusal::Outdated.into());
         }
+        note_rests(&mut tx, space).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -211,6 +212,7 @@ impl Store {
         if shown.number == 0 || !goes_on(&mut tx, tap.space, &project, task, shown).await? {
             return Ok(Refusal::Outdated.into());
         }
+        note_rests(&mut tx, tap.space).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

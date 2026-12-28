@@ -2376,3 +2376,78 @@ async fn a_step_that_waited_is_named_after_another_approval() -> Result<()> {
     assert_eq!(menu.wrote, [10.0]);
     Ok(())
 }
+
+/// The owner kept it for a person at the last moment, and ends that before another look. The page names
+/// the step all the same.
+#[tokio::test]
+async fn a_step_that_stopped_at_the_last_moment_is_named() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let project = menu.desk.project.clone();
+    let here = NeedsAt::Project(&project);
+    let turn = menu.view().await?.turn;
+    let place = AtPlace::Looked(menu.look_at_place().await?);
+    let moved = menu.decide(turn, place).await?;
+    let FlagMove::Now { id, .. } = &moved else {
+        panic!("{moved:?}")
+    };
+    let kept = menu
+        .desk
+        .store
+        .always_needs_person(tap(), here, Action::Flag);
+    let number = done(kept.await?);
+    let goes = menu.desk.store.may_still_move("home", id, menu.now);
+    assert!(!goes.await?);
+    menu.ends(&moved, ActionState::Refused).await?;
+    let then = menu.desk.store.goes_on_then("home", number).await?.unwrap();
+    let shown = then.shown();
+    assert_eq!(shown[0].1, "to 10%");
+    let ended = menu
+        .desk
+        .store
+        .needs_no_person(tap(), here, number, (&shown, &[]));
+    done(ended.await?);
+    menu.later(HOUR).await?;
+    assert_eq!(menu.wrote, [0.0; 0]);
+    Ok(())
+}
+
+/// Two projects have the flag, and only the other one keeps flags for a person. Deleting that one opens
+/// nothing.
+#[tokio::test]
+async fn deleting_the_project_that_kept_a_flag_opens_it_for_nobody() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let other = new_project(&menu.desk.store).await?;
+    let own = std::mem::replace(&mut menu.desk.project, other.clone());
+    let task = menu.desk.ready("Print the menu").await?;
+    menu.desk.project = own;
+    link(&menu.desk.store, "home", linked("menu", &task)).await?;
+    let there = NeedsAt::Project(&other);
+    let kept = menu
+        .desk
+        .store
+        .always_needs_person(tap(), there, Action::Flag);
+    done(kept.await?);
+    let asks = Next::Asks(Ask::NextStep(10.0));
+    assert_eq!(menu.tick().await?, asks);
+
+    let shown = menu.desk.store.archiving("home", &other).await?;
+    let seen = SeenArchiving {
+        newest: shown.newest,
+        stops: &[],
+        open_tasks: shown.open_tasks,
+        pull_requests: &[],
+        waited_for_by: &[],
+    };
+    done(menu.desk.store.archive_project(tap(), &other, seen).await?);
+    assert_eq!(menu.later(DAY).await?, asks, "archived, it still counts");
+    let one = menu.desk.store.archived_projects("home").await?.remove(0);
+    let gone =
+        menu.desk
+            .store
+            .delete_project(tap(), &other, one.pause, &one.name, one.only_here, &[]);
+    done(gone.await?);
+    menu.later(DAY).await?;
+    assert_eq!(menu.wrote, [0.0; 0]);
+    assert!(menu.view().await?.paused, "it waits for the owner");
+    Ok(())
+}

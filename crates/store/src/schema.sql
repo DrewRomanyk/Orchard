@@ -2503,6 +2503,8 @@ CREATE TABLE IF NOT EXISTS beforehand_phases (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
     follows INTEGER NOT NULL DEFAULT 0,
+    -- It had its turn and rested, because the owner keeps starts for a person.
+    rested INTEGER NOT NULL DEFAULT 0 CHECK (rested IN (0, 1)),
     PRIMARY KEY (number, phase),
     FOREIGN KEY (number) REFERENCES beforehand (number),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)

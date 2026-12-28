@@ -1600,3 +1600,31 @@ async fn a_draft_that_waits_for_the_owner_stays_with_them() -> Result<()> {
     }
     Ok(())
 }
+
+/// Nobody could look when the agent asked, so its draft went to the owner without another word. It stays
+/// there too once they end the setting.
+#[tokio::test]
+async fn a_draft_that_nobody_could_look_for_stays_with_the_owner() -> Result<()> {
+    for held in [false, true] {
+        let post = Post::open().await?;
+        let store = &post.desk.store;
+        post.let_act(Who::Worker).await?;
+        let worker = done(post.desk.start(&post.task, 0).await?).worker;
+        // Another action has nothing to do with it.
+        let action = if held { Action::Outside } else { Action::Start };
+        let kept = store.always_needs_person(tap(), NeedsAt::Space, action);
+        let number = done(kept.await?);
+        let draft = post.wants(&worker).await?;
+        let ended = store.needs_no_person(tap(), NeedsAt::Space, number, (&[], &[]));
+        done(ended.await?);
+        let again = post.wants(&worker).await?;
+        assert_eq!(again, draft);
+        let now = post.by_rule(Some(of(&again, &worker)), 2).await?;
+        if held {
+            assert_eq!(now, Allowed::No(NotNow::AskedOwner));
+        } else {
+            assert!(matches!(now, Allowed::Now { .. }), "{now:?}");
+        }
+    }
+    Ok(())
+}

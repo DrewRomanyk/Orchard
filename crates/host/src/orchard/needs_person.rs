@@ -111,7 +111,14 @@ impl Orchard {
         };
         let mut all = vec![];
         for start in &then.starts {
-            let says = format!("“{}” starts, as you approved it.", phase(&start.phase));
+            let when = match start.away {
+                true => " once it has its turn again",
+                false => "",
+            };
+            let says = format!(
+                "“{}” starts{when}, as you approved it.",
+                phase(&start.phase)
+            );
             all.push(one(&start.task, says));
         }
         for goes_on in &then.continues {

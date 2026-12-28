@@ -85,8 +85,7 @@ test("an initiative has the same switches below its aim", async ({ page, orchard
   const project = await projectOf(page);
   await page.goto(`${orchard.url}#/projects/${project}/new-initiative`);
   await page.getByLabel("Name", { exact: true }).fill("Quiet nights");
-  await page.getByLabel("Goal").fill("Nothing rings at night.");
-  await page.getByLabel("Reached when").fill("Somebody slept through.");
+  await page.getByLabel("What is it about?").fill("Nothing rings at night.");
   await page.getByRole("button", { name: "Create initiative" }).click();
   await expect(page.locator("h1")).toHaveText("Quiet nights");
   const id = /initiatives\/([^/?]+)/.exec(page.url())![1]!;

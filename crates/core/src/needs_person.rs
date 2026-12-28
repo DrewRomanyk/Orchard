@@ -140,23 +140,23 @@ impl Does<'_> {
     /// By its name, by the words that a bot gets, or by what proves that it happened.
     fn merges(self, writes: bool) -> bool {
         let proves = |one: &Condition| match (&one.of, &one.test) {
-            (Of::Part(name), _) => merge(name),
+            (Of::Part(name), _) => merge_or_queue(name),
             (Of::Field(name), Test::Is(Value::Text(is))) if name == "state" => {
                 // Some bots merge the work themselves and close the pull request.
                 is == "merged" || writes && is != "open"
             }
-            _ => false,
+            // Such as `auto_merge` or `in_queue`.
+            (Of::Field(name), _) => merge_or_queue(name),
         };
         let proven = self.later.is_some_and(|later| {
-            later.part.as_deref().is_some_and(merge)
+            later.part.as_deref().is_some_and(merge_or_queue)
                 || later.happened.iter().chain(&later.instead).any(proves)
         });
         let mut said = self.said.into_iter().flat_map(Values::values);
-        let told = |text: &str| text.lines().any(tells_a_bot_to_merge);
         merge(self.name)
             || merge(self.runs)
             || proven
-            || writes && said.any(|one| matches!(one, Value::Text(text) if told(text)))
+            || said.any(|one| matches!(one, Value::Text(text) if tells_a_bot_to_merge(text)))
     }
 }
 
@@ -164,15 +164,38 @@ fn merge(text: &str) -> bool {
     text.to_lowercase().contains("merge")
 }
 
-/// Such as `/merge`, `@bot ship it` or `bors r+`. It takes talk about a merge for one too soon rather
-/// than too late, and no list can have every word that a bot knows.
-fn tells_a_bot_to_merge(line: &str) -> bool {
-    const LANDS: [&str; 7] = ["land", "ship", "shipit", "queue", "enqueue", "submit", "r+"];
-    let line = line.to_lowercase();
-    let mut words = line.split_whitespace();
-    let to_a_bot = words.any(|word| word.starts_with(['/', '@']) || word == "bors");
-    let mut said = line.split(|c: char| !c.is_alphanumeric() && c != '+');
-    to_a_bot && (merge(&line) || said.any(|word| LANDS.contains(&word)))
+fn merge_or_queue(name: &str) -> bool {
+    merge(name) || name.to_lowercase().contains("queue")
+}
+
+/// Such as `/merge`, `@bot ship it` or `bors r+`, also with the bot in one line and the word in another.
+/// It takes talk about a merge for one too soon rather than too late, and no list can have every word that
+/// a bot knows.
+fn tells_a_bot_to_merge(text: &str) -> bool {
+    const LANDS: [&str; 16] = [
+        "approve",
+        "approved",
+        "automerge",
+        "enqueue",
+        "fast",
+        "ff",
+        "integrate",
+        "land",
+        "lgtm",
+        "merge",
+        "merged",
+        "queue",
+        "ship",
+        "shipit",
+        "squash",
+        "submit",
+    ];
+    let text = text.to_lowercase();
+    let words = || text.split_whitespace();
+    let to_a_bot = words().any(|word| word.starts_with(['/', '@', '+']) || word == "bors");
+    let mut said = text.split(|c: char| !c.is_alphanumeric());
+    words().any(|word| word == "r+" || word.starts_with("r="))
+        || to_a_bot && (merge(&text) || said.any(|word| LANDS.contains(&word)))
 }
 
 /// Where the owner can say it. The widest comes first.
@@ -294,6 +317,13 @@ mod tests {
         assert_eq!(is("land", "comment", by(vec![passed("acme/Merge")])), both);
         let by_part = later(Some("acme/merge"), vec![], vec![]);
         assert_eq!(is("land", "comment", by_part), both);
+        for field in ["auto_merge", "in_queue"] {
+            let then = Condition {
+                of: Of::Field(field.into()),
+                test: Test::Is(Value::YesNo(true)),
+            };
+            assert_eq!(is("land", "comment", by(vec![then])), both, "{field}");
+        }
         let instead = later(Some("acme/land"), vec![], vec![state("merged")]);
         assert_eq!(is("land", "comment", instead), both);
     }
@@ -316,11 +346,25 @@ mod tests {
             "@acme ship it",
             "/land",
             "/queue",
+            "@acme-bot\nship it",
+            "/integrate",
+            "/approve",
+            "/squash",
+            "/fast-forward",
+            "@bors r=kim",
+            "+shipit",
+            "r+",
         ] {
             for all in [is(told, ""), is("", told)] {
                 assert_eq!(all, [Action::Merge, Action::Answer]);
             }
         }
+        let told = says("/merge");
+        let own = Does {
+            said: [&none, &told],
+            ..does("mine/merge-request", "land", "say", &none)
+        };
+        assert_eq!(own.all(), [Action::Merge, Action::Outside]);
         for talk in [
             "I would merge this once the tests pass.",
             "@kim Can you look at the queues again?",
