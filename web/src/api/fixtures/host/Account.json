@@ -13,6 +13,11 @@
       "why": "It is too slow."
     },
     "kind": "stand_in",
+    "lost": {
+      "generation": 2,
+      "phaseId": "p1",
+      "says": "Nobody can confirm whether that agent has ended."
+    },
     "name": "Codex",
     "pays": "Your plan",
     "plugin": "t3-code",
@@ -39,6 +44,11 @@
       "why": "It is too slow."
     },
     "kind": "codex",
+    "lost": {
+      "generation": 2,
+      "phaseId": "p1",
+      "says": "Nobody can confirm whether that agent has ended."
+    },
     "name": "Codex",
     "pays": "Your plan",
     "plugin": "t3-code",
@@ -66,6 +76,11 @@
       "why": "It is too slow."
     },
     "kind": "antigravity",
+    "lost": {
+      "generation": 2,
+      "phaseId": "p1",
+      "says": "Nobody can confirm whether that agent has ended."
+    },
     "name": "Codex",
     "pays": "Your plan",
     "plugin": "t3-code",
@@ -92,6 +107,11 @@
       "why": "It is too slow."
     },
     "kind": "claude",
+    "lost": {
+      "generation": 2,
+      "phaseId": "p1",
+      "says": "Nobody can confirm whether that agent has ended."
+    },
     "name": "Codex",
     "pays": "Your plan",
     "plugin": "t3-code",

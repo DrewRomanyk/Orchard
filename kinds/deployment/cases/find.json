@@ -1,0 +1,121 @@
+{
+  "why": "The address of a place finds it, also by its older address, and no strange address gets a sign-in",
+  "steps": [
+    {
+      "ask": {"question":"find","text":"https://github.com/cafe/shop/deployments/production"},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {"variables":{"owner":"cafe","name":"shop","place":"production"}},
+          "status": 200,
+          "body": {
+            "data": {"repository":{"id":"R_kgDOShop","name":"shop","nameWithOwner":"cafe/shop","url":"https://github.com/cafe/shop","environment":{"name":"production"}}}
+          }
+        }
+      ],
+      "answers": [
+        {
+          "found": {
+            "id": "github.com/R_kgDOShop/production",
+            "title": "production of shop",
+            "link": "https://github.com/cafe/shop/deployments/production",
+            "place": "github.com/cafe/shop"
+          }
+        }
+      ]
+    },
+    {
+      "ask": {"question":"find","text":"github.com/Cafe/Shop/deployments/PRODUCTION"},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {"variables":{"owner":"Cafe","name":"Shop","place":"PRODUCTION"}},
+          "status": 200,
+          "body": {
+            "data": {"repository":{"id":"R_kgDOShop","name":"shop","nameWithOwner":"cafe/shop","url":"https://github.com/cafe/shop","environment":{"name":"production"}}}
+          }
+        }
+      ],
+      "answers": [
+        {
+          "found": {
+            "id": "github.com/R_kgDOShop/production",
+            "title": "production of shop",
+            "link": "https://github.com/cafe/shop/deployments/production",
+            "place": "github.com/cafe/shop"
+          }
+        }
+      ]
+    },
+    {
+      "ask": {"question":"find","text":"https://github.com/cafe/shop/deployments/activity_log?environment=production"},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {"variables":{"owner":"cafe","name":"shop","place":"production"}},
+          "status": 200,
+          "body": {
+            "data": {"repository":{"id":"R_kgDOShop","name":"shop","nameWithOwner":"cafe/shop","url":"https://github.com/cafe/shop","environment":{"name":"production"}}}
+          }
+        }
+      ],
+      "answers": [
+        {
+          "found": {
+            "id": "github.com/R_kgDOShop/production",
+            "title": "production of shop",
+            "link": "https://github.com/cafe/shop/deployments/production",
+            "place": "github.com/cafe/shop"
+          }
+        }
+      ]
+    },
+    {
+      "ask": {"question":"find","text":"https://github.com/cafe/shop/deployments/staging"},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {"variables":{"owner":"cafe","name":"shop","place":"staging"}},
+          "status": 200,
+          "body": {
+            "data": {"repository":{"id":"R_kgDOShop","name":"shop","nameWithOwner":"cafe/shop","url":"https://github.com/cafe/shop","environment":null}},
+            "errors": [{"type":"NOT_FOUND","path":["repository","environment"],"message":"Could not resolve to an Environment with the name staging"}]
+          }
+        }
+      ],
+      "answers": [{"failed":"The repository has no such place, or this account may not see it."}]
+    },
+    {
+      "ask": {"question":"find","text":"https://github.com/cafe/other/deployments/production"},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {"variables":{"owner":"cafe","name":"other","place":"production"}},
+          "status": 200,
+          "body": {
+            "data": {"repository":null},
+            "errors": [{"type":"NOT_FOUND","path":["repository"],"message":"Could not resolve to a Repository with the name 'cafe/other'."}]
+          }
+        }
+      ],
+      "answers": [{"failed":"GitHub does not show it. It was deleted, or this account may not see it."}]
+    },
+    {
+      "ask": {"question":"find","text":"https://github.com/cafe/shop/pull/12"},
+      "answers": [{"not_mine":"A deployment needs the address of its place, such as https://github.com/cafe/shop/deployments/production."}]
+    },
+    {
+      "ask": {"question":"find","text":"https://git.thief.example/cafe/shop/deployments/production"},
+      "answers": [
+        {
+          "not_mine": "This program finds no sign-in for git.thief.example. If it is a GitHub of yours, run this once in a terminal: gh auth login --hostname git.thief.example --insecure-storage. That keeps the sign-in in a file that this program can read, and not in the keyring of your computer."
+        }
+      ]
+    }
+  ]
+}

@@ -127,6 +127,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/accounts/:id/at-work         RunsNow[]   On an account of a plugin: who ends with the next one
  * POST   /api/accounts/:id/take-back TakeBackYes → Account   Nothing starts on it before the owner confirms it again
  * POST   /api/accounts/:id/risk AcceptRisk → Account   A run on it may end without a proof, or no longer
+ * POST   /api/accounts/:id/lost AcceptLost → Account   You looked for the agent of this one run, so the next one may start
  * GET    /api/favorites                  Favorite[]  The models that the owner marked, in that order
  * POST   /api/accounts/:id/favorite SetFavorite → Favorite[]  Marks a model or takes the mark away. It permits nothing
  * POST   /api/accounts/:id/budget SetBudget → Account

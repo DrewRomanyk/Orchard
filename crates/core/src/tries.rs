@@ -160,6 +160,7 @@ impl Because {
         let failed = capital(&no.words());
         match self {
             Self::UsedUp if allowed == 1 => format!("{failed}, and the one try is used up."),
+            Self::UsedUp if allowed == 2 => format!("{failed}, and both tries are used up."),
             Self::UsedUp => format!("{failed}, and all {allowed} tries are used up."),
             Self::SameWords(name) => {
                 format!("{name} failed twice with the same words, so Orchard does not try again.")
@@ -348,5 +349,7 @@ mod tests {
         let end = Because::UsedUp.words(&No::NoResult, 3);
         let expected = "The agent ended without a result, and all 3 tries are used up.";
         assert_eq!(end, expected);
+        let two = Because::UsedUp.words(&No::Checks(vec![failed("Tests", "")]), 2);
+        assert_eq!(two, "Tests failed, and both tries are used up.");
     }
 }

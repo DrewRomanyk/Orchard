@@ -177,7 +177,7 @@ function Task({ line, list, project, initiative, children }: { line: ProposalLin
             )],
             ...(initiativeId === undefined ? [] : [["Goes into", <a className="text-primary" href={href(["initiatives", initiativeId])}>{initiative ? <Inert text={initiative.name} /> : "An initiative"}</a>] as [string, ReactNode]]),
             ...(flag === undefined ? [] : [["Ships behind", <>the flag <code><Inert text={flag} /></code></>] as [string, ReactNode]]),
-            ["Waits", waits.length === 0 ? "For no other task" : <Waits of={waits} flags={list.flags} />],
+            ["Waiting", waits.length === 0 ? "For no other task" : <Waits of={waits} flags={list.flags} />],
             ...(cameFrom ? [["From the thread", <FromThread from={cameFrom} />] as [string, ReactNode]] : []),
           ]} />
         )}</More>
