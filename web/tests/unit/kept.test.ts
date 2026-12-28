@@ -73,6 +73,32 @@ test("whoever wrote the words is told that they changed, and whoever only read t
   assert.deepEqual([writer, reader, changes].map((one) => one.holds(drew, "new task", "First")), [false, true, false]);
 });
 
+test("words that a window changed and put back as it read them are no longer safe if another one changed them", () => {
+  const box = storage();
+  const [one, two] = [keptIn(() => box), keptIn(() => box)];
+  one.write(drew, "new task", "First");
+  two.read(drew);
+  one.write(drew, "new task", "Second");
+  assert.equal(two.holds(drew, "new task", "First"), true, "it only read them");
+  two.write(drew, "new task", "First!");
+  two.write(drew, "new task", "First");
+  assert.equal(two.holds(drew, "new task", "First"), false);
+  assert.deepEqual([...keptIn(() => box).read(drew)], [["new task", "Second"]]);
+});
+
+test("after signing out, nothing counts as kept because it was once", () => {
+  const box = storage();
+  const [one, two] = [keptIn(() => box), keptIn(() => box)];
+  one.write(drew, "new task", "First");
+  two.read(drew);
+  one.clear(drew);
+  two.clear(drew);
+  assert.deepEqual([one, two].map((kept) => kept.holds(drew, "new task", "First")), [false, false]);
+  for (const kept of [one, two]) kept.write(drew, "new task", "First");
+  two.write(drew, "new task", "First and more");
+  assert.equal(two.holds(drew, "new task", "First and more"), true, "both wrote the same, so both know it");
+});
+
 test("what no longer fits takes the older words along when it is put away", () => {
   const box = storage();
   let full = false;

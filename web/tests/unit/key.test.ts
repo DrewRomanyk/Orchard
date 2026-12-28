@@ -46,19 +46,9 @@ test("storage works only if a whole key fits", () => {
   assert.equal(inBrowser.works(), true);
 });
 
-test("the wish to sign out is there for every page until one takes it back", () => {
-  const kept = storage();
-  inBrowser.leave(KEY);
-  assert.equal(inBrowser.leaving(), KEY);
-  inBrowser.leave(undefined);
-  assert.equal(inBrowser.leaving(), undefined);
-  assert.equal(kept.size, 0);
-});
-
 test("a browser that refuses to store anything stops nothing", () => {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, get: () => { throw new DOMException("no", "SecurityError"); } });
   inBrowser.write(KEY);
   inBrowser.drop(KEY);
-  inBrowser.leave(KEY);
-  assert.deepEqual([inBrowser.read(), inBrowser.leaving(), inBrowser.works()], [undefined, undefined, false]);
+  assert.deepEqual([inBrowser.read(), inBrowser.works()], [undefined, false]);
 });
