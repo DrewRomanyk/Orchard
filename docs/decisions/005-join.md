@@ -234,6 +234,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **A fixed part of the processors stays free.** With only a higher weight for the check, builders had nothing left while it ran.
 - **A newer check of the same branch replaces the older one,** and that is neither a pass nor a failure. `join.mjs` writes nothing down then.
 - **The kernel holds the lock and systemd knows what belongs to a check.** So one that is killed leaves neither behind, and the lane never stops anything by its name.
+- **The page tests against a real Host belong to no side.** They came after the Rust tests, because both sides took about as long that way (1474 and 1443 s, 2026-12-28). Each time one side got faster, its processors would have stood idle at the end. Now the side that is free first takes them, once Cargo has built the Host.
 - **The page is built once before both sides start,** because a Host reads the built page while it starts, and a second build empties that folder.
 - **The price:** the page tests and the Rust tests run at the same time, so a check needs a computer with 16 processors to be fast. With 10 processors the whole took 34 minutes and not 21, because there one side waits for the other.
 

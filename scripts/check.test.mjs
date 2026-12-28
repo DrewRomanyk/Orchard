@@ -214,21 +214,57 @@ test("on a computer that is too small to be divided every step of a quick check 
 });
 
 const LANE = { ORCHARD_PAGES_ON: "0-5", ORCHARD_OTHERS_ON: "6-13" };
-const isOfPages = line => /test:(browser|panel)|web\/scripts\/check/.test(line);
+const isOfPages = line => /test:(browser|panel)|web\/scripts\/check/.test(line), isOfHost = line => / test:host /.test(line);
 test("in the lane the page tests run beside the Rust tests, on processors of their own and one after the other", () => {
   // The Rust tests end only once the last of the page tests began.
   const began = runWith(LANE, [["rust-tests.mjs --at-once", "test:panel"]]).began.filter(line => !line.startsWith("ended: "));
-  for (const line of began) assert(line.startsWith(`taskset -c ${isOfPages(line) ? "0-5" : "6-13"} `), line);
+  for (const line of began.filter(line => !isOfHost(line))) assert(line.startsWith(`taskset -c ${isOfPages(line) ? "0-5" : "6-13"} `), line);
   assert.match(began.find(line => line.includes("rust-tests.mjs --at-once")), / --at-once 8 /);
   assert.deepEqual(began.filter(isOfPages).map(line => / (web\/scripts|test:\w+)/.exec(line)[1]), ["web/scripts", "test:browser", "test:panel"]);
-  // The last one of its side.
-  const others = began.filter(line => !isOfPages(line));
-  assert.match(others.at(-1), / test:host .* \[built\]$/);
-  for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, line.includes("test:browser") ? / --reporter list,json --workers 6 --output \S+ \[built\]$/ : / --reporter list,json --workers 4 --output \S+ \[built\]$/);
+  for (const line of began.filter(isOfPages).slice(1)) assert.match(line, line.includes("test:browser") ? / --reporter list,json --workers 6 --output \S+ \[built\]$/ : / --reporter list,json --workers 4 --output \S+ \[built\]$/);
   // While one of them reads the page, no other one may build it.
   assert.match(began[0], / env -u ORCHARD_PAGE_IS_BUILT pnpm --dir web built /);
   const { notRun } = runWith(LANE, [["web built", 1]]);
   for (const name of ["journeys/one-tap.rs", "Browser: test:host", "Web"]) assert(notRun.includes(name), name);
+});
+
+test("in the lane the side that is free first takes the page tests against a real Host, with its processors", () => {
+  // Each time the last step of the other side ends only once they began.
+  for (const [last, processors, workers, isOwn] of [["rust-tests.mjs --at-once", "0-5", 4, isOfPages], ["test:panel", "6-13", 6, line => !isOfPages(line)]]) {
+    const { began } = runWith(LANE, [[last, " test:host"]]);
+    const at = began.findIndex(isOfHost), before = began.slice(0, at);
+    assert.match(began[at], new RegExp(`^taskset -c ${processors} pnpm .* --workers ${workers} --output \\S+ \\[built\\]$`));
+    // Its side has nothing left, and what it needs is there.
+    assert(!began.slice(at + 1).some(line => !line.startsWith("ended: ") && isOwn(line)), began.join("\n"));
+    for (const line of before.filter(line => !line.startsWith("ended: ") && isOwn(line))) assert(before.includes("ended: " + line.replace(/ \[built\]$/, "")), line);
+    for (const needs of [/^ended: .* --no-run/, /^ended: .* web built/]) assert(before.some(line => needs.test(line)), String(needs));
+  }
+});
+test("in the lane they also run after a side that failed, and are named if what they need did not come", () => {
+  for (const [wrong, processors] of [["test:browser", "0-5"], ["rust-tests.mjs --at-once", "6-13"]]) {
+    // The other side ends only once they began.
+    const { began, passed } = runWith(LANE, [[wrong, 1], [processors === "0-5" ? "rust-tests.mjs --at-once" : "test:panel", " test:host"]]);
+    assert(began.find(isOfHost).startsWith(`taskset -c ${processors} `), began.join("\n"));
+    assert(passed[head()].includes("Browser: test:host"), wrong);
+  }
+  for (const needs of ["--all-features --no-run", "web built"]) {
+    const { began, notRun } = runWith(LANE, [[needs, 1]]);
+    assert.deepEqual([began.some(isOfHost), notRun.includes("Browser: test:host")], [false, true], needs);
+  }
+});
+test("in the lane a quick check of the page and of Rust comes to its end, also with what runs last", () => {
+  const first = head();
+  appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
+  appendFileSync(join(root, "web/tests/host/ask.spec.ts"), "\ntest(\"one more\", () => {});\n");
+  try {
+    const { status, said, began } = runWith(LANE, [], "--quick", first);
+    assert.equal(status, 0, said);
+    const at = part => began.findIndex(line => part.every(one => line.includes(one)));
+    const [once, often, rust] = [at([" test:host "]), at([" test:host ", "--repeat-each"]), at(["--times 5"])];
+    assert(once >= 0 && rust > once && often > once, began.join("\n"));
+  } finally {
+    git("checkout", "--quiet", ".");
+  }
 });
 
 test("each step with page tests has a folder of its own, or the next one takes away what the last one says about its failures", () => {
