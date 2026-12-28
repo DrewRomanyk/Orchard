@@ -220,7 +220,7 @@ function status() {
 }
 
 /**
- * All that a check gets of the environment of whoever starts it: who and where they are, and where the tools keep their things.
+ * All that a check gets of the environment of whoever starts it, beside what `mac` sets itself: who and where they are, and where the tools keep their things.
  * A list of what it does not get would miss the next token, or the socket of an agent that holds keys.
  */
 const HANDED_ON = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "DEVELOPER_DIR", "SDKROOT", "CARGO_HOME", "RUSTUP_HOME",

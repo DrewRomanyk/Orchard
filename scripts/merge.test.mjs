@@ -518,12 +518,14 @@ test("a check gets only what it needs of the environment, so nothing with which 
   pull();
   macSays(MACS(), `/usr/bin/env > "${root}/env"`);
   const secret = Object.fromEntries(["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "MISE_GITHUB_TOKEN", "NPM_TOKEN", "SSH_AUTH_SOCK", "CLAUDE_CODE_MESSAGING_TOKEN", "ORCHARD_HOST", "SOMETHING_NEW"].map(name => [name, "secret"]));
-  const { status, stderr } = spawnSync(process.execPath, [...AS_A_MAC, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: { ...env(), ...secret, CARGO_HOME: "/its/cargo", RUST_TEST_THREADS: "2" }, encoding: "utf8" });
+  const kept = { USER: "somebody", TMPDIR: root, CARGO_HOME: "/its/cargo", RUST_TEST_THREADS: "2" };
+  const { status, stderr } = spawnSync(process.execPath, [...AS_A_MAC, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: { ...env(), ...secret, ...kept }, encoding: "utf8" });
   assert.equal(status, 0, stderr);
   const got = Object.fromEntries(readFileSync(join(root, "env"), "utf8").trim().split("\n").map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
   assert.deepEqual(Object.keys(secret).filter(name => name in got), []);
   assert(!Object.values(got).includes("secret"));
-  assert.deepEqual([got.HOME, got.CARGO_HOME, got.RUST_TEST_THREADS, got.CARGO_TARGET_DIR], [home, "/its/cargo", "2", join(home, ".cache/orchard/mac/target")]);
+  assert.deepEqual(Object.fromEntries(Object.keys(kept).map(name => [name, got[name]])), kept);
+  assert.deepEqual([got.HOME, got.CARGO_TARGET_DIR], [home, join(home, ".cache/orchard/mac/target")]);
 });
 
 test("a Mac's part that somebody stops has no result", async () => {
