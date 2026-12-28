@@ -3,19 +3,22 @@
 #
 #   scripts/github/runner.sh install    also brings a new version of the service and of before-job.sh, and ends a check that runs
 #   scripts/github/runner.sh remove     stops it, signs it off at GitHub and deletes its folder
+#   scripts/github/runner.sh whole <computer>   lets that one check next from now on, and no other. This works from any computer with a sign-in
 #
 # Without a sign-in to GitHub on this computer, after either word: --token-from-input. Then a computer that has one asks
 # for the token, which is good for an hour and for nothing but this, and gives it to the input:
 #
 #   gh api -X POST repos/<repository>/actions/runners/registration-token --jq .token | ssh <computer> <folder>/scripts/github/runner.sh install --token-from-input
 #
-# For `remove` that is remove-token. All runners have the same label, so whichever is free takes the next check. Each needs
-# a name of its own at GitHub, which is the one of its computer.
+# For `remove` that is remove-token. All runners have the label orchard-quick, so whichever is free takes the next pull request, and
+# one of them has orchard-whole too, for next. A check that runs goes on where it is. Each needs a name of its own at GitHub, which
+# is the one of its computer.
 #
 # To stop it for now: systemctl --user disable --now orchard-checks. To go on: systemctl --user enable --now orchard-checks
 set -euo pipefail
 repository=DrewRomanyk/Orchard
-label=orchard-athena
+label=orchard-quick
+whole=orchard-whole
 # From the release at https://github.com/actions/runner/releases, which names the sum. Later the runner renews itself,
 # because GitHub gives an old one no more work.
 version=2.339.1
@@ -35,6 +38,18 @@ is_private() {
 }
 
 given=
+if [ "${1:-}" = whole ]; then
+  runners=$(gh api "repos/$repository/actions/runners?per_page=100" --jq '.runners[] | "\(.id) \(.name)"')
+  id=$(awk -v name="${2:-}" '$2 == name { print $1 }' <<< "$runners")
+  [ -n "$id" ] || { printf 'Name the computer that shall check next, one of these:\n%s\n' "$(cut -d" " -f2 <<< "$runners")" >&2; exit 2; }
+  # First the new one, so that next always has a computer.
+  gh api -X POST "repos/$repository/actions/runners/$id/labels" --silent -f "labels[]=$whole"
+  for other in $(cut -d" " -f1 <<< "$runners"); do
+    [ "$other" != "$id" ] || continue
+    if gh api "repos/$repository/actions/runners/$other/labels" --jq '.labels[].name' | grep -qx "$whole"; then gh api -X DELETE "repos/$repository/actions/runners/$other/labels/$whole" --silent; fi
+  done
+  exit 0
+fi
 case ${2:-} in
 "") ;;
 --token-from-input)
@@ -73,7 +88,7 @@ remove)
   systemctl --user daemon-reload
   ;;
 *)
-  echo "Usage: scripts/github/runner.sh install | remove [--token-from-input]" >&2
+  echo "Usage: scripts/github/runner.sh install | remove [--token-from-input], or whole <computer>" >&2
   exit 2
   ;;
 esac

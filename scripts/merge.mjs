@@ -1,0 +1,263 @@
+// Merges finished pull requests into next, each by itself:
+//
+//   node scripts/merge.mjs status            how next stands, and each open pull request: what it conflicts with, how its check ended, what makes it strict
+//   node scripts/merge.mjs merge <number>    merges it if its quick check is green on exactly its last commit, a review says that nothing is open,
+//                                            and it does not conflict. If next was red for more than an hour, only with --repairs "<how this repairs it>"
+//   node scripts/merge.mjs mac <number>      on a Mac: runs the Mac's part of its last commit and writes that down there. `mac next` does it for next
+//   node scripts/merge.mjs chance <commit>   opens or renews the issue of each test that failed by chance there, `chance next` for next
+//
+// A review is a comment at the pull request, and whoever read it puts these two lines first. The second one answers whether the change
+// alters what may start, who may do what or how data is kept:
+//
+//   Review at <the whole ID of the commit> by <who>: nothing open
+//   Strict: no
+//
+// Of a strict change, see strict.mjs, the first one begins with "Strict review", and the second can add areas and take none away. A review
+// still counts if after its commit only next was merged in, without a conflict. Any other last words than "nothing open" stop the merge,
+// until the same reader says "nothing open" of that commit or a later one. So does every other comment of somebody who may write here,
+// because it may say no in words that no script knows. One that says nothing against the merge begins with "Answer".
+//
+// It judges by the scripts of next, so run it in a copy that stands there. docs/decisions/005-join.md has the reasons.
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
+import { AREAS, changesOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
+import { coveredBy, HIDDEN, last, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, whyFailed } from "./what-ran.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard");
+/** So long others may still merge while next is red. */
+const PATIENCE = 60;
+const MACS = "the Mac's part";
+const short = sha => sha.slice(0, 7);
+
+class Refused extends Error {}
+const refuse = (why) => { throw new Refused(why); };
+
+const ask = (command, args) => execFileSync(command, args, { cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] }).trim();
+const gh = (...args) => ask("gh", args);
+const git = (...args) => ask("git", args);
+/** Over HTTPS, also in a copy that was made over SSH, which hung on Athena several times (2026-12). */
+const HTTPS = ["git@github.com:", "ssh://git@github.com/"].flatMap(ssh => ["-c", `url.https://github.com/.insteadOf=${ssh}`]);
+const remote = (...args) => git(...HTTPS, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", ...args);
+/** GitHub does not always answer. Only for what may happen twice. */
+function again(what, more = 2) {
+  try {
+    return what();
+  } catch (error) {
+    if (more === 0) throw error;
+    return again(what, more - 1);
+  }
+}
+
+/** What a branch is at GitHub now, which its pull request sometimes learns later. */
+const headOf = branch => again(() => remote("ls-remote", "origin", `refs/heads/${branch}`)).split("\t")[0];
+const fetch = (...shas) => again(() => remote("fetch", "--quiet", "origin", "+refs/heads/next:refs/remotes/origin/next", ...shas));
+/** All that was ever said of a commit, the newest first. */
+const statusesOf = commit => JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/statuses?per_page=100`)));
+
+/** The tree of both together, or the files that conflict. */
+function joined(one, other) {
+  try {
+    return { tree: git("merge-tree", "--write-tree", "--name-only", "--no-messages", one, other) };
+  } catch (error) {
+    if (error.status !== 1) throw error;
+    return { files: error.stdout.trim().split("\n").slice(1) };
+  }
+}
+function isBefore(one, other) {
+  try {
+    git("merge-base", "--is-ancestor", one, other);
+    return true;
+  } catch (error) {
+    // 128: nobody here has such a commit, so it is in no branch that was fetched.
+    if (error.status !== 1 && error.status !== 128) throw error;
+    return false;
+  }
+}
+
+/** Since when `next` is really red, with the commit that began it. Only a check of the whole ends that. */
+function redNext() {
+  let red, isKnown = false;
+  for (const at of git("rev-list", "--first-parent", "-n", "50", "origin/next").split("\n")) {
+    const its = statusesOf(at).filter(one => one.state !== "success" || one.description.startsWith(PASSED_THE_WHOLE)), status = lastLinux(its);
+    if (!status) continue;
+    isKnown = true;
+    if (status.state === "success" || status.description.startsWith(ONLY_BY_CHANCE)) break;
+    const first = its.filter(one => one.context === "Linux" && one.state === "failure").at(-1);
+    red = { at, says: status.description, minutes: Math.floor((Date.now() - Date.parse(first.created_at)) / 60_000), now: red?.now ?? at };
+  }
+  if (!isKnown) console.log("Nobody knows whether next is red: none of its last 50 commits has a result.");
+  return red;
+}
+const sayRed = red => `next is red for ${red.minutes} minutes, since ${short(red.at)}: ${red.says}`;
+
+const FIRST = /^(strict )?review at ([0-9a-f]{40}) by ([^:]+): *(.+?)[ .]*$/i;
+/** All that was said at a pull request by those who may write to the repository, the oldest first. Nobody else can say yes. */
+const saidAt = ({ comments, reviews }) => [...comments, ...reviews].filter(one => ["OWNER", "MEMBER", "COLLABORATOR"].includes(one.authorAssociation))
+  .map(one => ({ ...one, at: Date.parse(one.createdAt ?? one.submittedAt), body: one.body.replaceAll("\r", "").replace(/^(\s*\n)+/, "").trimEnd() })).toSorted((a, b) => a.at - b.at);
+const asReview = (line, body) => {
+  const [, kind, commit, by, found] = FIRST.exec(line) ?? [];
+  return commit && { isStrict: Boolean(kind), commit: commit.toLowerCase(), by: by.trim(), isGood: found.toLowerCase() === "nothing open", found, body };
+};
+/**
+ * The reviews among them. A yes has to be the first line, and a no counts wherever it stands. Whatever else somebody wrote may be a no
+ * in other words, so it has no `commit`, unless it begins with "Answer", or as this script does. No list of words can tell which is one. What
+ * somebody quotes was said elsewhere, and what they dismissed at GitHub is none.
+ */
+const reviewsIn = pull => saidAt(pull).filter(one => one.state !== "DISMISSED").flatMap(({ body }) => {
+  const own = body.split("\n").filter(line => !/^\s*>/.test(line)), text = own.join("\n"), raw = own.filter(line => line.trim());
+  const [first = "", ...others] = raw.map(line => line.replaceAll(/[*_`]+/g, "").replace(/^[^\p{L}\p{N}]+/u, "").trim()).filter(Boolean), begins = asReview(first, text);
+  const no = others.map(line => asReview(line, text)).filter(one => one && !one.isGood);
+  if (begins && !(begins.isGood && /^(\s*(```|~~~)| {4}|\t)/.test(raw[0]))) return [begins, ...no];
+  if (no.length > 0) return no;
+  return raw.length > 0 && !/^(answer(s|ed)?|next is red for)\b/i.test(first) ? [{ line: first || raw[0] }] : [];
+});
+/** Those with something open that nobody took back: only the same reader does, of the same commit or a later one, and as strictly. */
+const openIn = (reviews, head) => reviews.filter((bad, at) => !bad.isGood && !reviews.slice(at + 1).some(one => one.isGood && one.by.toLowerCase() === bad.by.toLowerCase() && (one.isStrict || !bad.isStrict)
+  && (isBefore(bad.commit, one.commit) || isBefore(one.commit, head) && !isBefore(bad.commit, head))));
+
+/** Whether nothing came after this commit but `next`, merged as Git does it by itself. */
+function isOnlyMerged(commit, head) {
+  for (let at = head; at !== commit;) {
+    const [tree, ...parents] = git("show", "--no-patch", "--format=%T %P", at).split(" ");
+    if (parents.length !== 2 || !isBefore(parents[1], "origin/next") || joined(...parents).tree !== tree) return false;
+    [at] = parents;
+  }
+  return true;
+}
+
+const FIELDS = "number,title,state,isDraft,baseRefName,headRefName,headRefOid,body,comments,reviews";
+/** The areas that make a pull request strict, by its files, its text or what somebody said there, and those of them whose guards have to run. */
+function strictnessOf(pull) {
+  const why = whyStrict(changesOf(root, git("merge-base", "origin/next", pull.headRefOid), pull.headRefOid)), asked = saidStrict(pull.body, ...saidAt(pull).map(one => one.body));
+  return { areas: AREAS.filter(one => why[one].length > 0 || asked.includes(one)), guarded: toGuard(why, asked) };
+}
+const and = some => some.length < 2 ? some.join("") : `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`;
+
+function merge(number, flag, how) {
+  if (!/^\d+$/.test(number ?? "") || flag !== undefined && !(flag === "--repairs" && how?.trim())) refuse('Name the number of a pull request, and after it at most --repairs "<how this repairs next>".');
+  const look = () => JSON.parse(gh("pr", "view", number, "--json", FIELDS)), pull = look(), { state, isDraft, baseRefName, headRefName, headRefOid: head } = pull;
+  if (state !== "OPEN" || isDraft) refuse(`#${number} is ${state !== "OPEN" ? state.toLowerCase() : "a draft"}.`);
+  if (baseRefName !== "next") refuse(`#${number} goes into ${baseRefName}, and this only merges into next.`);
+  if (headOf(headRefName) !== head) refuse(`${headRefName} has moved on from ${short(head)}. If somebody just pushed, try again in a minute.`);
+  fetch(head);
+  if (git("diff", "--name-only", "origin/next", "--", "scripts")) refuse("The scripts of this copy are not those of next. Run this in a copy that stands at origin/next.");
+  const others = JSON.parse(gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefOid")).filter(one => one.number !== Number(number) && isBefore(one.headRefOid, head) && !isBefore(one.headRefOid, "origin/next"));
+  if (others.length > 0) refuse(`#${number} has all of ${and(others.map(one => `#${one.number}`))} in it, which would merge with it unasked. That has to merge first, or be closed.`);
+  const { files } = joined("origin/next", head);
+  if (files) refuse(`#${number} conflicts with next in ${files.join(", ")}. Only then its branch has to take in next.`);
+
+  const statuses = statusesOf(head), check = lastLinux(statuses);
+  if (!check) refuse(`Nobody has checked #${number} at ${short(head)}. This asks for it: gh pr edit ${number} --add-label check`);
+  if (check.state !== "success" || !check.description.startsWith(`Passed ${QUICK}`) && !check.description.startsWith(PASSED_THE_WHOLE)) refuse(`The quick check of #${number} at ${short(head)} is not green: ${check.description}`);
+  const { areas, guarded } = strictnessOf(pull), missing = guarded.filter(one => !coveredBy(check).includes(one));
+  if (missing.length > 0) refuse(`#${number} is strict, and its check did not run all that guards ${and(missing)}. Put the line "Strict: ${guarded.join(", ")}" into its text, then take the label "check" off and put it on again. A branch that is older than this rule takes in next first.`);
+  const reviews = reviewsIn(pull), unread = reviews.find(one => !one.commit), known = reviews.filter(one => one.commit), [open] = openIn(known, head);
+  if (unread) refuse(`#${number} has a comment that is no review a script can read, so it may say no: "${unread.line.slice(0, 100)}". Whoever wrote it writes it as the top of merge.mjs says, or begins it with "Answer" if it says nothing against the merge.`);
+  const no = [...new Map(pull.reviews.filter(one => ["APPROVED", "CHANGES_REQUESTED"].includes(one.state)).toSorted((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt)).map(one => [one.author?.login, one])).values()].find(one => one.state === "CHANGES_REQUESTED");
+  if (no) refuse(`${no.author?.login} asked for changes of #${number} at GitHub. Only they take that back, or somebody dismisses it there.`);
+  if (open) refuse(`A review of #${number} by ${open.by} does not say "nothing open": ${open.found}. The same reader has to say that of ${short(open.commit)} or a later commit.`);
+  const wanted = areas.length > 0 ? "strict review" : "review", its = known.filter(one => one.isGood && (one.isStrict || areas.length === 0));
+  if (its.length === 0) refuse(`#${number} has no ${wanted}${areas.length > 0 ? `, which a change of ${and(areas)} needs` : ""}. The top of merge.mjs says how one is written.`);
+  const review = its.findLast(one => isBefore(one.commit, head) && isOnlyMerged(one.commit, head));
+  if (!review) refuse(`The last ${wanted} of #${number} read ${short(its.at(-1).commit)}, and more than next came after that. Somebody has to read ${short(head)}.`);
+  if (!/^[ *_`]*Strict[*_`]*:[*_` ]*\w/im.test(review.body)) refuse(`The review of #${number} by ${review.by} has no line "Strict: no" or "Strict: data, rights, start", so nobody answered whether it alters what may start, who may do what or how data is kept.`);
+  const mac = statuses.find(one => one.context === "Mac" && one.state !== "pending");
+  if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(head)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}. On a Mac: node scripts/merge.mjs mac ${number}`);
+
+  const red = redNext(), isLate = red?.minutes > PATIENCE;
+  if (red && !how && isLate) refuse(`${sayRed(red)}. After ${PATIENCE} only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
+  if (red && how && !isBefore(red.at, head)) refuse(`#${number} does not contain ${short(red.at)}, where next became red, so its check says nothing about that. Take in next.`);
+
+  const since = git("rev-list", "--count", "--no-merges", `${head}..origin/next`);
+  console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${since === "0" ? "" : ` next got ${since} commits meanwhile, which nobody tested together with this.`}${red ? `\n${sayRed(red)}` : ""}`);
+  if (red && how) gh("pr", "comment", number, "--body", `${sayRed(red)}. This merges all the same, because it repairs that, says whoever merges: ${how}`);
+  gh("pr", "merge", number, "--merge", "--match-head-commit", head);
+  if (look().state !== "MERGED") refuse(`GitHub took the order, but #${number} is not merged yet. Look there.`);
+  console.log(`#${number} is merged at ${short(head)}. GitHub now checks the whole of next.`);
+}
+
+function status() {
+  const pulls = JSON.parse(gh("pr", "list", "--state", "open", "--base", "next", "--limit", "200", "--json", FIELDS));
+  fetch(...pulls.map(one => one.headRefOid));
+  const red = redNext(), good = git("rev-list", "--first-parent", "-n", "50", "origin/next").split("\n").find((at) => {
+    const statuses = statusesOf(at);
+    return lastLinux(statuses)?.description.startsWith(PASSED_THE_WHOLE) && statuses.find(one => one.context === "Mac" && one.state !== "pending")?.state === "success";
+  });
+  console.log(red ? sayRed(red) : "next is not red.");
+  console.log(good ? `The newest commit of next that passed everything, also the Mac's part: ${good}` : "None of the last 50 commits of next has passed everything, with the Mac's part.");
+  for (const pull of pulls) {
+    const { files } = joined("origin/next", pull.headRefOid), { areas } = strictnessOf(pull);
+    console.log(`\n#${pull.number} ${pull.title}${pull.isDraft ? " (draft)" : ""}\n  ${short(pull.headRefOid)}: ${lastLinux(statusesOf(pull.headRefOid))?.description ?? "not checked"}`
+      + `${areas.length > 0 ? `\n  strict: ${areas.join(", ")}` : ""}${files ? `\n  conflicts with next in ${files.join(", ")}` : ""}`);
+  }
+}
+
+/** No step of a check ends with this. */
+const CHANGED = 78;
+/** The Mac's part of a commit, in a copy of its own that stays, so that Cargo need not build everything each time. */
+async function mac(given) {
+  if (process.platform !== "darwin") refuse("Only a Mac can run the Mac's part.");
+  if (!/^(\d+|next)$/.test(given ?? "")) refuse("Name the number of a pull request, or next.");
+  const commit = given === "next" ? headOf("next") : JSON.parse(gh("pr", "view", given, "--json", FIELDS)).headRefOid;
+  fetch(commit);
+  const folder = join(cache, "mac"), log = join(cache, `mac-${short(commit)}-${process.pid}.log`);
+  mkdirSync(cache, { recursive: true });
+  if (!existsSync(folder)) git("worktree", "add", "--quiet", "--detach", folder, commit);
+  const say = (state, description) => again(() => gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "--silent", "-f", "context=Mac", "-f", `state=${state}`, "-f", `description=${description.slice(0, 139)}`));
+  console.log(`${given === "next" ? "next" : `#${given}`} is at ${short(commit)}. This waits for the lock for heavy jobs, then takes minutes. The log: ${log}`);
+  say("pending", "The Mac's part runs, or waits for its turn");
+  writeFileSync(log, "");
+  const child = spawn("lockf", ["-k", join(cache, "heavy.lock"), "sh", "-c", `{ [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- node scripts/check.mjs --mac --verbose; } >> "$ORCHARD_MAC_LOG" 2>&1; code=$?
+    [ "$(git rev-parse HEAD)" = ${commit} ] && [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; exit $code`], {
+    cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
+    env: { ...process.env, CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
+  });
+  // The lock, the shell and the check are one group.
+  let isStopped = false;
+  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, () => {
+    isStopped = true;
+    process.kill(-child.pid, name);
+  });
+  const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
+  const none = (why) => {
+    say("error", `No result: ${why}`);
+    refuse(`No result: ${why}`);
+  };
+  if (isStopped) none("somebody stopped it");
+  if (code === CHANGED) none(`somebody changed files in ${folder.replace(homedir(), "~")}`);
+  const said = readFileSync(log, "utf8"), { steps, ran, passed, failed, skipped, minutes } = read(said), wrong = steps.filter(one => one.is !== "pass");
+  if (code === 0 && ran === MACS && passed > 0 && failed === 0 && wrong.length === 0) {
+    const says = `Passed ${MACS}: ${passed} tests, ${skipped} skipped, in ${minutes} min`;
+    say("success", says);
+    return console.log(says);
+  }
+  for (const one of wrong.filter(one => one.is === "FAIL")) console.log(`== ${one.name}\n${whyFailed(one.said).text}\n`);
+  const says = `Failed: ${wrong.map(one => one.name).join(", ") || `it ended with ${code}, and no step says why`}`;
+  say("failure", says);
+  refuse(wrong.length > 0 ? says : `${says}\n${last(said)}`);
+}
+
+/** What failed by chance on a commit, as GitHub's check of `next` left it there. */
+function chance(given) {
+  const commit = given === "next" ? headOf("next") : given;
+  if (!/^[0-9a-f]{40}$/.test(commit ?? "")) refuse("Name the whole ID of a commit, or next.");
+  const { check_runs } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/check-runs?check_name=${encodeURIComponent(CHANCE)}&per_page=100`)));
+  const failures = check_runs.flatMap(({ output }) => JSON.parse(HIDDEN("again").exec(output?.text ?? "")?.[1] ?? "[]")), issues = readIssues(gh);
+  for (const { key, url } of putDown(gh, issues, failures)) console.log(`${key}: ${url}`);
+  if (failures.length === 0) console.log(`No test failed by chance at ${short(commit)}.`);
+  const late = overdue(issues);
+  if (late.length > 0) console.log(`Nobody repaired in time:\n${late.map(one => `  ${one}`).join("\n")}`);
+}
+
+const [what, ...given] = process.argv.slice(2), command = new Map(Object.entries({ status, merge, mac, chance })).get(what);
+try {
+  if (!command) refuse('Usage: node scripts/merge.mjs status | merge <number> [--repairs "<how>"] | mac <number or next> | chance <commit or next>');
+  await command(...given);
+} catch (error) {
+  console.error([error.message, error.code === "ETIMEDOUT" && "It took longer than a minute."].filter(Boolean).join("\n"));
+  process.exitCode = 1;
+}

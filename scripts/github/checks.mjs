@@ -12,56 +12,44 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
 import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
-import { hidden, last, ONLY_BY_CHANCE, QUICK, read, REPEATED, TOO_LARGE, whyFailed } from "../what-ran.mjs";
+import { AREAS, saidStrict } from "../strict.mjs";
+import { GUARDED, hidden, last, ONLY_BY_CHANCE, QUICK, read, REPEATED, whyFailed } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /** Each checkout builds some 6 GB, and cargo never throws away what is old. */
 const MOST_BUILT = 20;
 const FULL = 73;
 
-/** What runs for a push of `next`, a joint pull request and any other, which gets the quick check. A name of a branch is only ever one argument of a program. */
+/** What runs for a push of `next` and for a pull request, which gets the quick check. A name of a branch is only ever one argument of a program, and of the text only the known words of strict.mjs go into one. */
 export function choose(event) {
   const branch = event.pull_request?.head.ref ?? "next";
   if (!event.pull_request) return { branch, runs: "the whole", flags: ["--browser"], leaves: true };
-  const [, train] = /^train\/([a-z0-9][a-z0-9-]*)$/.exec(branch) ?? [];
-  return train ? { branch, train, runs: "the whole" } : { branch, runs: QUICK, flags: ["--quick", "origin/next", "--browser"] };
+  const strict = saidStrict(event.pull_request.body);
+  return { branch, runs: QUICK, flags: ["--quick", "origin/next", "--browser", ...(strict.length > 0 ? ["--strict", strict.join(",")] : [])] };
 }
 
 const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}…`;
 const NONE = "No result";
 
 /** How a check ended, from its exit code and its output. `state` is what GitHub calls it: success, failure, or error for no result. */
-export function judge({ code, log, runs, train, said = "" }) {
-  const none = why => ({ state: "error", title: `${NONE}: ${why}`, text: last(train ? said : log) });
+export function judge({ code, log, runs }) {
+  const none = why => ({ state: "error", title: `${NONE}: ${why}`, text: last(log) });
   if (code === REPLACED) return none("a newer check of this branch took its place");
   if (code === FULL) return none("the disk is too full");
   if (code === NO_RESULT || code === null || code > 128) return none("it was stopped, cut or could not start");
-  if (train) {
-    // join.mjs judges it and has written it down at the commit.
-    const [, is] = /^\*\*Linux, the whole, at \w+: (passed(?:, with \d+ tests? that failed once)?|FAILED)\.\*\* /m.exec(said) ?? [];
-    if (!is) return none("join.mjs did not come to one");
-    const isGood = code === 0 && is !== "FAILED" && /^Written down: /m.test(said), isPlain = is === "passed";
-    return {
-      state: isGood ? "success" : "failure",
-      title: !isGood ? /^The verdict: (.+)$/m.exec(said)?.[1] ?? "Failed" : isPlain ? "Passed the whole, for the joint merge" : `P${is.slice(1)}. The whole, for the joint merge`,
-      text: isGood && isPlain ? "" : cut(said, 20_000),
-    };
-  }
-  const { steps, ran, passed, failed, skipped, leftOut, verdict } = read(log);
+  const { steps, ran, minutes, passed, failed, skipped, leftOut, verdict } = read(log);
   // A test that prints the same words stands above this.
   const result = log.slice(Math.max(0, log.lastIndexOf("\nWhat ran: ")));
   const wrong = steps.filter(one => one.is === "FAIL"), notRun = steps.filter(one => one.is === "not run").map(one => one.name);
-  const left = [steps.length > 0 && `How long each step took:\n${steps.map(({ is, took, name }) => `${is.padEnd(7)} ${took.padStart(9)}  ${name}`).join("\n")}`, ...result.match(new RegExp(`^(Repeated|${TOO_LARGE}): .+$`, "gm")) ?? [], leftOut && `Left out here:\n${leftOut}`].filter(Boolean).join("\n\n");
+  const left = [steps.length > 0 && `How long each step took:\n${steps.map(({ is, took, name }) => `${is.padEnd(7)} ${took.padStart(9)}  ${name}`).join("\n")}`, ...result.match(new RegExp("^(Repeated: |All that guards ).+$", "gm")) ?? [], leftOut && `Left out here:\n${leftOut}`].filter(Boolean).join("\n\n");
   if (code === 0 && ran === runs && passed > 0 && failed === 0 && steps.every(one => one.is === "pass")) {
-    const mac = /^ +The Mac's part, which this change needs/m.test(leftOut) ? "A Mac still has to run its part" : "Without the Mac's part", tests = `${passed} tests, ${skipped} skipped`;
+    const mac = /^ +The Mac's part, which this change needs/m.test(leftOut) ? "The Mac's part matters here" : "Without the Mac's part", tests = `${passed} tests, ${skipped} skipped, in ${minutes} min`;
     if (runs !== QUICK) return { state: "success", title: `Passed ${runs}: ${tests}. ${mac}`, text: left };
-    // `hasRepeated` reads these words up to the colon.
+    // `hasRepeated` and `coveredBy` read these words up to the colon.
     const [, repeated, brought] = REPEATED.exec(result) ?? [];
-    if (repeated !== brought) return { state: "success", title: `Passed ${runs}, repeated ${repeated} of ${brought}: ${tests}. No permission to merge: the joint check runs all. ${mac.replace("still has to run its part", "is needed")}`, text: left };
-    return { state: "success", title: `Passed ${runs}: ${tests}. No permission to merge: the joint check runs the whole. ${mac}`, text: left };
+    const guarded = GUARDED.exec(result)?.[1].split(", ").filter(one => AREAS.includes(one)) ?? [];
+    return { state: "success", title: `Passed ${runs}${guarded.length > 0 ? `, all of ${guarded.join(", ")}` : ""}${repeated !== brought ? `, repeated ${repeated} of ${brought}` : ""}: ${tests}. ${mac}`, text: left };
   }
-  const tooLarge = new RegExp(`^${TOO_LARGE}: .+? (?=that this change touched )`, "m").exec(result)?.[0];
-  if (wrong.length === 0 && tooLarge && steps.every(one => one.is === "pass")) return { state: "failure", title: `${tooLarge.replace(TOO_LARGE, `${TOO_LARGE}, no test failed`)}that it touched found no time. The joint check decides`, text: left };
   if (wrong.length === 0) return { state: "failure", title: code === 0 ? "Failed: it does not say that everything passed" : `Failed with ${code} before any step did`, text: last(log) };
   const parts = wrong.slice(0, 5).map(({ name, said }) => {
     const { line, text } = whyFailed(said);
@@ -82,7 +70,7 @@ const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8"
 
 async function run() {
   const chosen = choose(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")));
-  const { branch, train, runs, flags, leaves } = chosen, { SHA: commit } = process.env, target = join(root, "target");
+  const { branch, runs, flags, leaves } = chosen, { SHA: commit } = process.env, target = join(root, "target");
   if (git("rev-parse", "HEAD") !== commit) throw new Error("This copy is not at the commit to check.");
   if (existsSync(target) && Number(execFileSync("du", ["-s", "--block-size=1G", target], { encoding: "utf8" }).split("\t")[0]) > MOST_BUILT) rmSync(target, { recursive: true });
   const own = mkdtempSync(join(tmpdir(), "orchard-from-github-")), log = join(process.env.RUNNER_TEMP, "../last-check.log"), result = join(own, "result.json");
@@ -92,16 +80,13 @@ async function run() {
   const env = { ...process.env, ORCHARD_CHECK_LOG: log, TMPDIR: own,
     // Otherwise the page tests look for a browser in node_modules, where there is none.
     PLAYWRIGHT_BROWSERS_PATH: join(homedir(), ".cache/ms-playwright") };
-  const command = train ? ["scripts/join.mjs", "check", train, "--here"] : ["scripts/lane.mjs", "--with-input", "--branch", branch, "--commit", commit, "--", "sh", "-c",
+  const command = ["scripts/lane.mjs", "--with-input", "--branch", branch, "--commit", commit, "--", "sh", "-c",
     `{ mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- pnpm --dir web exec playwright install chromium && mise exec -- node scripts/check.mjs --verbose "$@"; } >> "$ORCHARD_CHECK_LOG" 2>&1`,
     "check", ...flags, ...(leaves ? ["--write", result] : [])];
-  // The lane ends with whoever holds its input, and join.mjs holds the one of its own.
+  // The lane ends with whoever holds its input.
   const child = spawn(process.execPath, command, { cwd: root, env, stdio: ["pipe", "pipe", "inherit"] });
-  let said = "", isStopped = false;
-  child.stdout.on("data", part => {
-    said += part;
-    if (!train) process.stdout.write(part);
-  });
+  let isStopped = false;
+  child.stdout.pipe(process.stdout);
   const stop = () => {
     isStopped = true;
     child.kill("SIGTERM");
@@ -110,14 +95,14 @@ async function run() {
   // Long before the end somebody can read what failed first. This process ends only after gh does, so the result comes later.
   let told = "";
   const tells = setInterval(() => {
-    const its = train ? /^train\/.+ The log: (.+)$/m.exec(said)?.[1] : log, now = its && existsSync(its) ? soFar(readFileSync(its, "utf8")) : "";
+    const now = soFar(readFileSync(log, "utf8"));
     if (!now || now === told) return;
     told = now;
     execFile("gh", ["api", `repos/${process.env.GITHUB_REPOSITORY}/statuses/${commit}`, "--silent", "-f", "context=Linux", "-f", "state=pending", "-f", `description=${now}`], { timeout: 60_000 }, () => {});
   }, 5000);
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
   clearInterval(tells);
-  if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", "origin/next", "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs, train, said }),
+  if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", "origin/next", "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
     again: leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")).again.filter(one => one.is === "held") : [] }));
   // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because
   // a file can have a second name elsewhere. before-job.sh takes what still stays.
@@ -140,9 +125,9 @@ function say() {
   const { state, title, text = "", base, again = [] } = put.commit === commit ? put : { state: "error", title: `${NONE}: it was stopped or cut before its end` };
   const page = `${server}/${repository}/actions/runs/${id}`;
   execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", "context=Linux", "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`, "-f", `target_url=${page}`], { stdio: "inherit", timeout: 60_000 });
-  // join.mjs reads that, once somebody who may open an issue asks it to.
+  // merge.mjs reads that, once somebody who may open an issue asks it to.
   if (again.length > 0) execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
-    "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/join.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });
+    "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });
   const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left next at ${base.slice(0, 7)}` : ""}.`, "", cut(text, 30_000), ...late()].join("\n").replaceAll(homedir(), "~").trimEnd();
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
   const word = crypto.randomUUID();

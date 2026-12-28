@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { hasRepeated } from "../what-ran.mjs";
+import { coveredBy, hasRepeated } from "../what-ran.mjs";
 import { choose, judge, soFar } from "./checks.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -27,8 +27,8 @@ const BAD = ["FAIL", "Rust: the tests", "test one::breaks ... FAILED\n---- one::
 test("only a check that says of each step that it passed has passed", () => {
   const runs = "only what the changes need";
   const of = (code, log, more) => judge({ code, log, runs, ...more });
-  assert.deepEqual(of(0, report([GOOD])), { state: "success", title: "Passed only what the changes need: 12 tests, 2 skipped. Without the Mac's part", text: "How long each step took:\npass        1.0 s  Web\n\nLeft out here:\n  The Mac's part. On a Mac: x" });
-  assert.match(of(0, report([GOOD], { left: "The Mac's part, which this change needs. Because of a.mjs. On a Mac: x" })).title, /A Mac still has to run its part$/);
+  assert.deepEqual(of(0, report([GOOD])), { state: "success", title: "Passed only what the changes need: 12 tests, 2 skipped, in 1 min. Without the Mac's part", text: "How long each step took:\npass        1.0 s  Web\n\nLeft out here:\n  The Mac's part. On a Mac: x" });
+  assert.match(of(0, report([GOOD], { left: "The Mac's part, which this change needs. Because of a.mjs. On a Mac: x" })).title, /The Mac's part matters here$/);
   for (const [code, log, state, title] of [
     [75, report([GOOD]), "error", /^No result: a newer check/],
     [76, report([GOOD]), "error", /^No result: it was stopped/],
@@ -51,36 +51,37 @@ test("only a check that says of each step that it passed has passed", () => {
   }
 });
 
-test("a quick check says that it is no permission to merge, and its words fit into a status", () => {
+test("a quick check says whether the Mac's part matters, and its words fit into a status", () => {
   const { state, title } = judge({ code: 0, runs: "the quick check", log: report([["pass", "Web", "pass 12345\nfail 0\nskipped 123"]], { runs: "the quick check", left: "The Mac's part, which this change needs. Because of a.mjs. On a Mac: x" }) });
-  assert.deepEqual([state, title], ["success", "Passed the quick check: 12345 tests, 123 skipped. No permission to merge: the joint check runs the whole. A Mac still has to run its part"]);
+  assert.deepEqual([state, title], ["success", "Passed the quick check: 12345 tests, 123 skipped, in 1 min. The Mac's part matters here"]);
   assert(title.length <= 140, `${title.length}`);
   assert(hasRepeated({ state, description: title }));
   assert(!hasRepeated({ state: "failure", description: title }) && !hasRepeated(undefined));
 });
 
-test("a quick check that repeated only some of its new tests does not say that it did, and one that is too large is red", () => {
+test("a quick check that repeated only some of its new tests does not say that it did, and one of a strict change names what it ran all of", () => {
   const more = { runs: "the quick check", left: "The Mac's part, which this change needs. Because of a.mjs. On a Mac: x" }, many = ["pass", "Web", "pass 12345\nfail 0\nskipped 123"];
   const of = (code, line, ...rows) => judge({ code, runs: "the quick check", log: report(rows, more).replace("\n\nLeft out", `\n\n${line}\n\nLeft out`) });
   const all = of(0, "Repeated: 12 of 12 new and changed tests", many);
   assert(hasRepeated({ state: all.state, description: all.title }), all.title);
   const some = of(0, "Repeated: 1200 of 1234 new and changed tests. Not repeated: a b, c d", many);
-  assert.equal(some.title, "Passed the quick check, repeated 1200 of 1234: 12345 tests, 123 skipped. No permission to merge: the joint check runs all. A Mac is needed");
+  assert.equal(some.title, "Passed the quick check, repeated 1200 of 1234: 12345 tests, 123 skipped, in 1 min. The Mac's part matters here");
   assert(some.title.length <= 140 && some.state === "success" && !hasRepeated({ state: some.state, description: some.title }), `${some.title.length}`);
   assert.match(some.text, /^Repeated: 1200 of 1234 .*Not repeated: a b, c d$/m);
-  const large = "Too large for a quick check: 1234 tests that this change touched found no time, so the joint check decides: a b, c d";
-  const red = of(1, large, many);
-  assert.deepEqual([red.state, red.title], ["failure", "Too large for a quick check, no test failed: 1234 tests that it touched found no time. The joint check decides"]);
-  assert(red.text.includes(large));
-  const whole = of(1, large.replace("1234 tests", "1234 tests and 1 whole steps"), many).title;
-  assert(whole.startsWith("Too large for a quick check, no test failed: 1234 tests and 1 whole steps that it touched") && whole.length <= 140, whole);
+  const strict = of(0, "Repeated: 1200 of 1234 new and changed tests. Not repeated: a b, c d\n\nAll that guards data, rights, start ran.", many), whole = of(0, "All that guards rights ran.", many);
+  assert.match(strict.title, /^Passed the quick check, all of data, rights, start, repeated 1200 of 1234: 12345 tests, 123 skipped, in 1 min\. /);
+  assert(strict.title.length <= 140, `${strict.title.length}`);
+  assert.match(whole.title, /^Passed the quick check, all of rights: /);
+  const says = ({ state, title }) => ({ state, description: title });
+  assert.deepEqual([strict, whole, some].map(one => [coveredBy(says(one)), hasRepeated(says(one))]), [[["data", "rights", "start"], false], [["rights"], true], [[], false]]);
+  assert.deepEqual(coveredBy({ state: "failure", description: strict.title }), []);
+  assert.deepEqual(coveredBy({ state: "success", description: "Passed the whole: 5 tests" }), ["data", "rights", "start"]);
   // A test can print the same words.
-  const printed = ["pass", "Script", `${large}\nRepeated: 1 of 1 new and changed tests\npass 5`];
+  const large = "All that guards data ran.", printed = ["pass", "Script", `${large}\nRepeated: 1 of 1 new and changed tests\npass 5`];
   const beside = of(0, "Repeated: 1200 of 1234 new and changed tests. Not repeated: a b, c d", printed);
   assert.equal(beside.title, some.title.replace("12345 tests, 123", "5 tests, 0"));
   assert(!beside.text.includes(large) && !beside.text.includes("1 of 1"), beside.text);
-  assert.equal(of(1, "Repeated: 1 of 1 new and changed tests", printed).title.startsWith("Too large"), false);
-  assert.match(of(1, large, many, BAD).title, /^Failed: Rust: the tests$/, "what is wrong counts more");
+  assert.match(of(1, large, many, BAD).title, /^Failed: Rust: the tests$/);
 });
 
 test("while a check runs, the status says what it said last on its way", () => inside(async ({ root, write, read, env }) => {
@@ -88,7 +89,7 @@ test("while a check runs, the status says what it said last on its way", () => i
   assert.equal(soFar(`So far: ${"x".repeat(500)}`).length, 140);
   assert.equal(soFar("a\n"), "");
   const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8" }).trim();
-  for (const name of ["first-wrong.mjs", "what-ran.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "github/checks.mjs"]) write(`repo/scripts/${name}`, readFileSync(join(ROOT, "scripts", name), "utf8"));
+  for (const name of ["first-wrong.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "github/checks.mjs"]) write(`repo/scripts/${name}`, readFileSync(join(ROOT, "scripts", name), "utf8"));
   // Without the real lane, so that this also runs on a Mac.
   write("repo/scripts/lane.mjs", `import { writeFileSync } from "node:fs";
 export const [NO_RESULT, REPLACED] = [76, 75];
@@ -121,13 +122,13 @@ test("a test of node that failed is named with why, also where node writes no co
     writeFileSync(join(folder, "a.test.mjs"), `import assert from "node:assert"; import { describe, test } from "node:test";
       test("good", () => {}); describe("a group", () => { test("one # breaks", () => assert.equal(1, 2, "left is not right")); test("two breaks", () => { throw new Error("why"); }); });`);
     const { stdout } = spawnSync(process.execPath, ["--test", "--test-reporter", "tap", join(folder, "a.test.mjs")], { encoding: "utf8", env: { PATH: process.env.PATH } });
-    const { text } = judge({ code: 1, runs: "the quick check", log: report([["FAIL", "Script: join", stdout]]) });
-    assert.match(text, /^== Script: join: not ok 1 - one \\# breaks {2}left is not right\nfailed: one # breaks\nfailed: two breaks\n\n/);
+    const { text } = judge({ code: 1, runs: "the quick check", log: report([["FAIL", "Script: merge", stdout]]) });
+    assert.match(text, /^== Script: merge: not ok 1 - one \\# breaks {2}left is not right\nfailed: one # breaks\nfailed: two breaks\n\n/);
     assert.match(text, /error: 'left is not right'[^]*a\.test\.mjs[^]*error: 'why'/);
     assert.doesNotMatch(text, /node:internal|duration_ms/);
     writeFileSync(join(folder, "a.test.mjs"), 'throw new Error("cannot begin");');
     const ended = spawnSync(process.execPath, ["--test", "--test-reporter", "tap", join(folder, "a.test.mjs")], { encoding: "utf8", env: { PATH: process.env.PATH } });
-    assert.match(judge({ code: 1, runs: "the quick check", log: report([["FAIL", "Script: join", ended.stdout]]) }).text, /^failed: .*a\.test\.mjs$[^]*cannot begin/m);
+    assert.match(judge({ code: 1, runs: "the quick check", log: report([["FAIL", "Script: merge", ended.stdout]]) }).text, /^failed: .*a\.test\.mjs$[^]*cannot begin/m);
   } finally {
     rmSync(folder, { recursive: true });
   }
@@ -161,29 +162,6 @@ test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
   assert.doesNotMatch(text, /on purpose|fine too/);
 });
 
-test("a joint pull request counts only as join.mjs wrote it down", () => {
-  const of = (code, said) => judge({ code, said, log: "", runs: "the whole", train: "one" }).state;
-  const passed = "**Linux, the whole, at abcdef1: passed.** 5 passed.\n";
-  assert.equal(of(0, `${passed}\nWritten down: https://x\n`), "success");
-  assert.equal(of(0, passed), "failure");
-  assert.equal(of(1, `${passed}\nWritten down: https://x\n`), "failure");
-  assert.equal(of(1, "**Linux, the whole, at abcdef1: FAILED.** 5 passed.\nWritten down: https://x\n"), "failure");
-  assert.equal(of(1, "It took longer than a minute."), "error");
-  assert.equal(of(0, ""), "error");
-  assert.equal(of(75, `${passed}\nWritten down: https://x\n`), "error");
-});
-
-test("a joint check with a test that failed once has a title of its own, and one that failed says what is real", () => {
-  const of = (code, is, verdict) => judge({ code, log: "", runs: "the whole", train: "one", said: `**Linux, the whole, at abcdef1: ${is}.** 5 passed.\n\n~~~~~\nThe verdict: ${verdict}\n~~~~~\n\nWritten down: https://x\n` });
-  const once = of(0, "passed, with 2 tests that failed once", "passed, with 2 tests that failed once");
-  assert.deepEqual([once.state, once.title], ["success", "Passed, with 2 tests that failed once. The whole, for the joint merge"]);
-  assert.match(once.text, /The verdict/);
-  assert.equal(of(1, "passed, with 1 test that failed once", "x").state, "failure");
-  assert.equal(of(0, "passed, with luck", "x").state, "error");
-  const red = of(1, "FAILED", "FAILED: 1 test failed again, which is real");
-  assert.deepEqual([red.state, red.title], ["failure", "FAILED: 1 test failed again, which is real"]);
-});
-
 test("next never passes with a test that failed once, and its report begins with what is real", () => {
   const once = report([GOOD, ["once", "Rust: the tests", "test result: FAILED. 1 passed; 1 failed;"]], { runs: "the whole" });
   assert.equal(judge({ code: 0, log: once, runs: "the whole" }).state, "failure");
@@ -196,7 +174,7 @@ test("next never passes with a test that failed once, and its report begins with
   assert.match(text, /^The verdict: FAILED: 1 test passed in all tries, and still counts\nRed\n\n== Rust: the tests/);
 });
 
-test("the job leaves what failed by chance on next for join.mjs, and lists what nobody repaired", () => inside(async ({ root, write, read, env }) => {
+test("the job leaves what failed by chance on next for merge.mjs, and lists what nobody repaired", () => inside(async ({ root, write, read, env }) => {
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
   const again = [{ file: "a.rs", name: "it --> breaks", is: "held" }];
   const say = (outcome, issues) => {
@@ -219,9 +197,12 @@ test("the job leaves what failed by chance on next for join.mjs, and lists what 
   assert.match(two.stdout, /Nobody could read which tests failed by chance/);
 }));
 
-test("next gets the whole, a joint pull request what a merge asks for, and any other the quick check", () => {
+test("next gets the whole and a pull request the quick check, with all of an area that its text names", () => {
   assert.deepEqual(choose(PRIVATE), { branch: "next", runs: "the whole", flags: ["--browser"], leaves: true });
-  assert.deepEqual(choose(ofPull("train/one-2")), { branch: "train/one-2", train: "one-2", runs: "the whole" });
+  const saying = (body) => ({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, body } });
+  assert.deepEqual(choose(saying("Why\r\n\r\nStrict: rights, data\r\n")).flags, ["--quick", "origin/next", "--browser", "--strict", "data,rights"]);
+  assert.deepEqual(choose(saying("Strict: $(id)")).flags.at(-1), "data,rights,start", "never a word of the text itself");
+  assert.equal(choose(saying("Strict: no")).flags.length, 3);
   for (const name of ["web/new", "train/$(id)", "train/one --whole", "train/--whole", "a\ntrain/one"]) {
     assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "the quick check", flags: ["--quick", "origin/next", "--browser"] });
   }
@@ -233,7 +214,7 @@ test("the workflow has the least rights and puts nothing from outside into a com
   assert.equal(text.match(/permissions:/g).length, 1);
   assert.doesNotMatch(text, /pull_request_target|workflow_run|issue_comment|secrets|\buses:|self-hosted/);
   assert.deepEqual([...text.matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name), ["pull_request", "push", "check"]);
-  assert.deepEqual([...text.matchAll(/runs-on: (.+)/g)].map(([, name]) => name), ["orchard-athena"]);
+  assert.deepEqual([...text.matchAll(/runs-on: (.+)/g)].map(([, name]) => name), ["${{ github.event_name == 'push' && 'orchard-whole' || 'orchard-quick' }}"]);
   // Every `run`, in one line or in a block.
   const commands = [...text.matchAll(/^( *)(?:- )?run: (?:\|\n((?:\1 {2,}.*\n)+)|(.+)\n)/gm)].map(([, , block, line]) => block ?? line);
   assert.equal(commands.length, text.match(/\brun: /g).length);
@@ -241,24 +222,23 @@ test("the workflow has the least rights and puts nothing from outside into a com
   // The variables that a step gets have only what GitHub makes itself, or one of three words.
   const given = [...text.matchAll(/^ +([A-Z_]+): (.+)$/gm)].map(([, name, value]) => `${name} ${value}`);
   assert.deepEqual([...new Set(given)], ["SHA ${{ github.event.pull_request.head.sha || github.sha }}",
-    "KIND ${{ (github.event.action == 'labeled' && github.event.label.name != 'check' || github.event.action == 'ready_for_review' && contains(github.event.pull_request.labels.*.name, 'check')) && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
+    "KIND ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
   // GitHub and gh count a job that was skipped as good.
   assert.doesNotMatch(text, /^ {4}if:/m);
 });
 
-test("each push, the label and a finished draft get one check, and nothing else gets or stops one", () => {
+test("each push and the label get one check, and nothing else gets or stops one", () => {
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8");
+  assert.match(text, /^ {4}types: \[opened, reopened, synchronize, labeled\]$/m, "a draft that is ready starts no empty job before each merge");
   // Of what GitHub's expressions can do, these use only what JavaScript means by it too.
   const [group, name, kind] = [/^ {2}group: \$\{\{ (.+) \}\}$/m, /^ {4}name: \$\{\{ (.+) \}\}$/m, /^ {6}KIND: \$\{\{ (.+) \}\}$/m].map(one => {
     const expression = one.exec(text)[1].replaceAll("github.event.pull_request.labels.*.name", "labels").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.");
     return new Function("github", "labels", "contains", `return ${expression}`);
   });
   for (const [action, { draft = false, labels = [], label }, is, says] of [
-    ["opened", {}, "check", "Check"], ["synchronize", {}, "check", "Check"], ["ready_for_review", {}, "check", "Check"], ["labeled", { label: "check", labels: ["check"] }, "check", "Check"],
+    ["opened", {}, "check", "Check"], ["synchronize", {}, "check", "Check"], ["labeled", { label: "check", labels: ["check"] }, "check", "Check"],
     ["opened", { draft: true }, "draft", "Not checked, because it is a draft"], ["synchronize", { draft: true, labels: ["other"] }, "draft", "Not checked, because it is a draft"],
     ["labeled", { draft: true, label: "check", labels: ["check"] }, "check", "Check"], ["synchronize", { draft: true, labels: ["check"] }, "check", "Check"],
-    // It had its check already as a draft.
-    ["ready_for_review", { labels: ["check"] }, "nothing", "Nothing new to check"],
     ["labeled", { label: "other", labels: ["other", "check"] }, "nothing", "Nothing new to check"], ["labeled", { draft: true, label: "other", labels: ["other"] }, "nothing", "Nothing new to check"],
   ]) {
     const github = { event_name: "pull_request", run_id: "own", event: { action, number: 7, ...(label && { label: { name: label } }), pull_request: { draft } } };
@@ -325,9 +305,21 @@ test("a runner is installed with a token from the input, where nobody is signed 
   }
   const { status, stderr } = install("404", "abc\n", "--token-from-input");
   assert.equal(status, 0, stderr);
-  assert.match(read("config"), /^abc --unattended --url https:\/\/github\.com\/DrewRomanyk\/Orchard --name second --no-default-labels --labels orchard-athena /);
+  assert.match(read("config"), /^abc --unattended --url https:\/\/github\.com\/DrewRomanyk\/Orchard --name second --no-default-labels --labels orchard-quick /);
   assert.equal(read("gh"), "");
   assert.match(read("systemctl"), /restart orchard-checks/);
+}));
+
+test("one computer checks next, and it has that label before the other one loses it", () => inside(({ root, write, read, env }) => {
+  write("bin/gh", `#!/bin/sh\necho "$*" >> "${root}/gh"\ncase "$*" in *per_page*) printf '7 athena\\n9 server\\n' ;; *runners/7/labels\\ --jq*) printf 'orchard-quick\\norchard-whole\\n' ;; esac\n`);
+  const whole = (...more) => spawnSync("bash", [join(ROOT, "scripts/github/runner.sh"), "whole", ...more], { env, encoding: "utf8" });
+  for (const more of [[], ["elsewhere"]]) {
+    const { status, stderr } = whole(...more);
+    assert.deepEqual([status, stderr], [2, "Name the computer that shall check next, one of these:\nathena\nserver\n"]);
+  }
+  assert.doesNotMatch(read("gh"), /-X/);
+  assert.equal(whole("server").status, 0);
+  assert.deepEqual(read("gh").split("\n").filter(line => line.includes("-X")), ["api -X POST repos/DrewRomanyk/Orchard/actions/runners/9/labels --silent -f labels[]=orchard-whole", "api -X DELETE repos/DrewRomanyk/Orchard/actions/runners/7/labels/orchard-whole --silent"]);
 }));
 
 const isLinux = process.platform === "linux";
@@ -379,7 +371,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8", env }).trim();
     mkdirSync(join(root, "home/.cache/orchard"), { recursive: true });
     mkdirSync(join(repo, "scripts/github"), { recursive: true });
-    for (const name of ["first-wrong.mjs", "lane.mjs", "what-ran.mjs", "join.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "github/checks.mjs"]) copyFileSync(join(ROOT, "scripts", name), join(repo, "scripts", name));
+    for (const name of ["first-wrong.mjs", "lane.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "github/checks.mjs"]) copyFileSync(join(ROOT, "scripts", name), join(repo, "scripts", name));
     git("init", "--quiet");
     git("add", ".");
     git("commit", "--quiet", "-m", "Begin");

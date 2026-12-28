@@ -1,4 +1,4 @@
-// The issue that each test gets when it failed by chance, one for good. join.mjs opens them, because a job of GitHub may
+// The issue that each test gets when it failed by chance, one for good. merge.mjs opens them, because a job of GitHub may
 // only read them. `gh` calls GitHub's program and gives back what it said.
 //
 // The end of an issue says which test it is about, at which commits that failed and until when it has to be repaired. The
@@ -6,7 +6,7 @@
 import { keyOf } from "./chance.mjs";
 import { HIDDEN, hidden } from "./what-ran.mjs";
 
-/** The check in which a job of GitHub leaves what failed by chance, where join.mjs keeps no result. */
+/** The check in which a job of GitHub leaves what failed by chance. */
 export const CHANCE = "Failed by chance";
 const LABEL = "chance", HOURS = 48;
 const ISSUES = "repos/{owner}/{repo}/issues";
@@ -80,7 +80,7 @@ export function putDown(gh, issues, failures, now = new Date()) {
       "A check failed only because of this test, or also because of it. Then the test passed each time that it ran again beside itself. That proves nothing about Orchard: the cause can be the test or the product.",
       often(about),
       until(about),
-      "- The test gets repaired or designed anew. Raising a time limit is no repair without a reason for the time.\n- It is removed only if another test covers the same rule, and the pull request names that one.\n- Until this is closed, the next failure of the test stops a joint check, whatever the change is.",
+      "- The test gets repaired or designed anew. Raising a time limit is no repair without a reason for the time.\n- It is removed only if another test covers the same rule, and the pull request names that one.\n- Until this is closed, each report of next names it.",
       ...its.map(says),
     ].join("\n\n") + end;
     // A title has room for 256 letters.

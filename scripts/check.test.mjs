@@ -42,8 +42,10 @@ function list(system, ...args) {
 }
 /** With a file that differs, and as it was again afterwards. */
 const changed = (system, ...files) => compared(system, files, "--changed", "HEAD");
-function compared(system, files, ...args) {
-  for (const file of files) appendFileSync(join(root, file), "\n");
+/** By a blank line, which makes no change strict, or by a line of `text`. */
+function compared(system, files, ...args) { return comparedBy("\n", system, files, ...args); }
+function comparedBy(text, system, files, ...args) {
+  for (const file of files) appendFileSync(join(root, file), text);
   try {
     return list(system, ...args);
   } finally {
@@ -268,7 +270,7 @@ test("in the lane the side that is free first takes the page tests against a rea
   // Each time the last step of the other side ends only once they began.
   for (const [last, processors, isOwn] of [["rust-tests.mjs --at-once", "0-5", isOfPages], ["test:panel", "6-13", line => !isOfPages(line)]]) {
     // Cargo's build and all else of its side end before the pages do, and the pages' last step outlives the scripts' tests, as in a real check.
-    const { began } = runWith(LANE, [[last, " test:host"], ["test:browser", "rust-tests.mjs --at-once"], ["test:panel", "scripts/join.test.mjs"]]);
+    const { began } = runWith(LANE, [[last, " test:host"], ["test:browser", "rust-tests.mjs --at-once"], ["test:panel", "scripts/merge.test.mjs"]]);
     const at = began.findIndex(isOfHost), before = began.slice(0, at);
     assert.match(began[at], new RegExp(`^taskset -c ${processors} pnpm .* --workers 4 --output \\S+ \\[built\\]$`));
     // Its side has nothing left, and what it needs is there.
@@ -562,7 +564,7 @@ test("a quick check has what is nearest and what guards it, and names all that i
 test("a quick check of a file that nobody knows has every guard, and of the scripts their tests", () => {
   const { steps } = quick("mise.toml"), only = steps["Rust: the nearest tests and the guards"];
   for (const name of ["killed-host", "run-in-a-room", "act-without-asking"]) assert(only.includes(` --only journeys/${name}.rs `), name);
-  for (const name of ["Contracts", "Web", "Browser: test:panel", "Browser: test:browser, the guards", "Script: join"]) assert(steps[name], name);
+  for (const name of ["Contracts", "Web", "Browser: test:panel", "Browser: test:browser, the guards", "Script: merge"]) assert(steps[name], name);
   assert.match(steps["Rust: lint of libraries and programs"], /--workspace --all-features --lib --bins /);
   assert(!steps["Script: choice"] && quick("scripts/near.mjs").steps["Script: choice"]);
   for (const more of [["--changed"], ["--browser", "--joint"], ["--browser", "--repeated", "x"]]) assert.match(compared("linux", ["README.md"], "--quick", "HEAD", ...more).stderr, /^Usage: /, more.join(" "));
@@ -614,7 +616,7 @@ test("a quick check leaves out what finds no time, the guards before all else, a
     const all = quick([1, 1, 1, 1, 1, 1, 1]);
     assert.equal(all.status, 0, all.said);
     assert.match(all.said, /^Repeated: 2 of 2 new and changed tests$/m);
-    assert.doesNotMatch(all.said, /NO TIME|Too large/);
+    assert.doesNotMatch(all.said, /NO TIME/);
     const kept = JSON.parse(readFileSync(root + "-home/.cache/orchard/quick.json", "utf8"));
     assert.deepEqual([kept.pages[key(added)], kept.steps["Browser: test:browser"] !== undefined], [1, true], "for the next time");
 
@@ -624,23 +626,23 @@ test("a quick check leaves out what finds no time, the guards before all else, a
     // The slow guard would need all of the time by itself, and the second new test finds none for its repeats. Each step has halved by then what it knew, because the stand-in takes a second.
     const less = quick([1, 200 * workers, 1, 600 * workers, 1, 1, 1]);
     assert.equal(less.status, 0, less.said);
-    assert.match(less.said, /^ *NO TIME for 1 tests, which the joint check runs: web\/tests\/browser\/decisions\.spec\.ts 1$/m);
+    assert.match(less.said, /^ *NO TIME for 1 tests, which the whole check of next runs: web\/tests\/browser\/decisions\.spec\.ts 1$/m);
     assert.match(less.said, /^Repeated: 1 of 2 new and changed tests\. .*Not repeated: tests\/browser\/ask\.spec\.ts:\d+$/m);
     const began = part => less.began.find(line => line.includes(part));
     assert.match(began("Browser-test-browser-the-guards"), /test:browser --test-list \S+ --reporter/);
     assert.match(began("Browser-test-browser-10-times"), /--test-list \S+ --repeat-each 10 --reporter/);
-    assert.match(began("Rust-the-nearest"), / --until \d+ --write /);
+    assert.match(began("Rust-the-nearest"), / --until \d+ --always 0 --write /);
 
-    // What the change itself touched is never left out without a word.
+    // What the change itself touched runs, however long it takes. Only its repeats find no time then.
     const large = quick([1, 600 * workers, 1, 1, 1, 1, 1]);
-    assert.equal(large.status, 1);
-    assert.match(large.said, /^Too large for a quick check: 1 tests that this change touched found no time, .*: web\/tests\/browser\/ask\.spec\.ts:\d+ and another \[desktop\]$/m);
-    assert.doesNotMatch(large.said, /^(FAIL|not run) /m);
-    // One of Rust that rust-tests.mjs left out counts the same.
+    assert.equal(large.status, 0, large.said);
+    assert.match(large.said, /^ *NO TIME for [^\n]*ask\.spec\.ts 1[,\n]/m, "only the one that did not change");
+    assert.match(large.said, /^Repeated: 1 of 2 new and changed tests\./m);
+    // One of Rust that rust-tests.mjs left out is named too.
     const rust = rank => ({ isWhole: true, files: Object.fromEntries(["crates/store/src/lib.rs", "journeys/answer-once.rs"].map(file => [file, { ran: 1, failed: [] }])), late: [{ source: "journeys/ask-to-open.rs", name: "it_opens", rank }] });
     const guard = quick(Array(7).fill(1), [["Rust-the-nearest", 0, rust(3)]]);
     assert.equal(guard.status, 0, guard.said);
-    assert.match(guard.said, /^ *NO TIME for 1 tests, which the joint check runs: journeys\/ask-to-open\.rs 1$/m);
+    assert.match(guard.said, /^ *NO TIME for 1 tests, which the whole check of next runs: journeys\/ask-to-open\.rs 1$/m);
 
     // On one side Rust leaves the pages the time they need, and in a divided lane each side has its own.
     const until = (its, from) => (Number(/ --until (\d+)/.exec(its.began.find(line => line.includes("Rust-the-nearest")))[1]) - from) / 1000;
@@ -678,13 +680,14 @@ test("a quick check leaves out what finds no time, the guards before all else, a
   } finally {
     git("checkout", "--quiet", ".");
   }
-  // A changed test of Rust that found no time is no guard.
+  // A changed test of Rust runs anyway, and is repeated only if there is time.
   appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
   try {
     const report = { isWhole: true, files: { "journeys/answer-once.rs": { ran: 1, failed: [] } } }, late = [{ source: "journeys/answer-once.rs", name: "one_more", rank: 0 }];
-    const once = run([["Rust-the-nearest", 0, { ...report, late }]], "--quick", first), again = run([["--times 5", 0, { ...report, late }]], "--quick", first);
-    assert.deepEqual([once.status, again.status], [1, 0], once.said + again.said);
-    assert.match(once.said, /^Too large for a quick check: 1 tests .*: journeys\/answer-once\.rs one_more$/m);
+    const again = run([["--times 5", 0, { ...report, late }]], "--quick", first), began = name => again.began.find(line => line.includes(name));
+    assert.equal(again.status, 0, again.said);
+    assert.match(began("Rust-the-nearest"), / --until \d+ --always 1 /);
+    assert.doesNotMatch(began("--times 5"), / --always /);
     assert.match(again.said, /^Repeated: 0 of 1 new and changed tests\. .*Not repeated: journeys\/answer-once\.rs one_more$/m);
     const elsewhere = run([["--times 5", 0, { ...report, late: [], untried: [{ source: "journeys/answer-once.rs", name: "one_more" }, { source: "journeys/answer-once.rs", name: "*" }] }]], "--quick", first);
     assert.match(elsewhere.said, /^Repeated: 0 of 1 new and changed tests\. .*Not repeated: journeys\/answer-once\.rs one_more$/m, "one that Rust ignores did not run");
@@ -695,10 +698,54 @@ test("a quick check leaves out what finds no time, the guards before all else, a
   appendFileSync(join(root, "web/tests/panel/closed-frame.spec.ts"), '\ntest("one more", async () => {});\n');
   try {
     const { status, said } = quick(Array(7).fill(1), [], { times: { "quick.json": { pages: {}, steps: { "Browser: test:panel": 900, "Browser: test:panel, 10 times": 900 } } } });
-    assert.equal(status, 1);
-    assert.match(said, /^Too large for a quick check: 1 whole steps that this change touched found no time, .*: Browser: test:panel$/m);
-    assert.match(said, /^ *NO TIME for 1 whole steps, which the joint check runs: all of Browser: test:panel$/m);
+    assert.equal(status, 0, said);
+    assert.match(said, /^pass +\S+ s +Browser: test:panel$/m);
+    assert.doesNotMatch(said, /NO TIME for/);
     assert.match(said, /^Repeated: 0 of 1 new and changed tests\. .*Not repeated: tests\/panel\/closed-frame\.spec\.ts:\d+$/m);
+  } finally {
+    git("checkout", "--quiet", ".");
+  }
+});
+
+test("a strict change has every guard of its area, without a limit of time but for the repeats, and says so", () => {
+  const rust = "Rust: the nearest tests and the guards", quick = (...files) => comparedBy("\nx\n", "linux", files, "--quick", "HEAD", "--browser");
+  const data = quick("crates/store/src/schema.sql");
+  for (const name of ["seven-steps", "wait-for-others", "killed-host", "go-back"]) assert(data.steps[rust].includes(` --only journeys/${name}.rs `), name);
+  assert.match(data.said, /^This change is strict, so all that guards data runs, however long it takes: data because of crates\/store\/src\/schema\.sql\.$/m);
+  assert.match(data.leftOut, /^ *Guards that take too long for each branch: build-on-others, let-a-bot-merge, open-as-an-artifact, what-is-told$/m);
+  const page = comparedBy("\nfunction Act() {\n}\n", "linux", ["web/src/ui/parts.tsx"], "--quick", "HEAD", "--browser");
+  assert.doesNotMatch(quick("web/src/ui/parts.tsx").said, /strict/);
+  assert.match(page.steps["Browser: test:browser, the guards"], /tests\/browser\/decisions\.spec\.ts (?!.*--project)/, "on the phone too");
+  assert.doesNotMatch(page.leftOut, /screen of a phone/);
+  assert.match(page.steps["Browser: test:host"], / tests\/host\/proof\.spec\.ts tests\/host\/stranger\.spec\.ts /);
+  assert(page.steps[rust].includes("journeys/what-is-told.rs"));
+  const said = compared("linux", ["crates/store/src/home.rs"], "--quick", "HEAD", "--browser", "--strict", "start");
+  assert.match(said.said, /all that guards start runs, .*: start because of what somebody said\.$/m);
+  for (const name of ["build-on-others", "one-tap", "plugin-runs"]) assert(said.steps[rust].includes(` --only journeys/${name}.rs `), name);
+  assert.match(comparedBy("\nvoid 0;\n", "linux", ["scripts/merge.mjs"], "--quick", "HEAD", "--browser").said, /^This change is strict, so of the scripts that decide what merges their own tests run: rights because of scripts\/merge\.mjs\.$/m);
+  const both = comparedBy("\nvoid 0;\n", "linux", ["scripts/merge.mjs"], "--quick", "HEAD", "--browser", "--strict", "data");
+  assert.match(both.said, /, so all that guards data runs, however long it takes, and of the scripts that decide what merges their own tests run: /);
+  assert.match(data.steps[rust], / --only crates\/store\/src\/lib\.rs copy::\* /, "the tests inside of its files");
+  assert.match(said.steps[rust], / --only crates\/runner\/src\/lib\.rs way_out::proxy::\* /);
+  assert.match(compared("linux", ["README.md"], "--changed", "HEAD", "--strict", "data").stderr, /^Usage: /);
+
+  const first = head(), times = { "quick.json": { pages: {}, steps: {} }, "rust-tests.json": { "answer-once one_more": 9000, "seven-steps x": 9000 } };
+  appendFileSync(join(root, "crates/store/src/schema.sql"), "CREATE TABLE x (y);\n");
+  appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
+  // Strict for rights too, but no guard of those runs because of it.
+  appendFileSync(join(root, "scripts/merge.mjs"), "void 0;\n");
+  try {
+    const { status, said, began } = runWith({ times }, [], "--quick", first), line = name => began.find(one => one.includes(name));
+    assert.equal(status, 0, said);
+    assert.doesNotMatch(line("Rust-the-nearest"), / --until /);
+    const [, until] = / --until (\d+)/.exec(line("--times 5"));
+    assert((until - Date.now()) / 1000 < 575, "the repeats have a limit");
+    assert.match(said, /^All that guards data ran\.$/m);
+    const failed = runWith({ times }, [["Rust-the-nearest", 1]], "--quick", first);
+    assert.equal(failed.status, 1);
+    // The scripts have no guards, so nobody says that those ran.
+    git("checkout", "--quiet", "crates", "journeys");
+    assert.doesNotMatch(runWith({ times }, [], "--quick", first).said, /All that guards/);
   } finally {
     git("checkout", "--quiet", ".");
   }
@@ -721,11 +768,11 @@ test("the end names what is really wrong, and every test of node that failed", (
   const rust = `${one("fine", "on purpose")}${one("wrong", "left is not right")}\nThe longest: one fine 1.0 s\n\nfailures:\n    one wrong\n\ntest result: FAILED. 1 passed; 1 failed;\n`;
   const node = ["not ok 1 - one", "not ok 2 - two"].map(line => `${line}\n  ---\n  type: 'test'\n  error: 'why'\n  ...\n`).join("");
   for (const more of [[], ["--verbose"]]) {
-    const { said } = run([["rust-tests.mjs --at-once", 1, undefined, rust], ["scripts/join.test.mjs", 1, undefined, node]], ...more);
+    const { said } = run([["rust-tests.mjs --at-once", 1, undefined, rust], ["scripts/merge.test.mjs", 1, undefined, node]], ...more);
     assert.match(said, /^Wrong:\n[^]*^ {2}Rust: the tests: thread 'wrong' \(1\) panicked at a\.rs:1:1: {2}left is not right$/m);
-    assert.match(said, /^ {2}Script: join: not ok 1 - one {2}why$/m);
+    assert.match(said, /^ {2}Script: merge: not ok 1 - one {2}why$/m);
     assert.equal(said.includes("on purpose"), more.length > 0, "all of it only for who asks");
-    assert.match(said, /^The verdict: FAILED: 3 tests failed where none can run again\. \d+ steps? failed without the name of a test\nFailed where no test can run again:\n(?: {2}(?:Rust: the tests › one wrong|Script: join › (?:one|two))\n){3}/m);
+    assert.match(said, /^The verdict: FAILED: 3 tests failed where none can run again\. \d+ steps? failed without the name of a test\nFailed where no test can run again:\n(?: {2}(?:Rust: the tests › one wrong|Script: merge › (?:one|two))\n){3}/m);
   }
 });
 
