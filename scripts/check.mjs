@@ -192,7 +192,7 @@ if (flags.quick) {
   const lint = near.filter(one => /^Types: (?!the page)/.test(one.name)), everyCrate = ["cargo", "clippy", "--locked", "--workspace", "--all-features", "--lib", "--bins", "--", "-D", "warnings", "-F", "unsafe-code"];
   if (need.unknown.length > 0) step("Rust: lint of libraries and programs", everyCrate);
   for (const { name, command } of lint) if (name !== "Types: libraries and programs" || need.unknown.length === 0) step(name.replace("Types:", "Rust: lint of"), command);
-  const guards = guardsOf(files, file => needOf([file]).unknown.length > 0);
+  const guards = guardsOf(files, file => needOf([file]).unknown.length > 0, allPrograms.filter(one => one.kind === "test").map(one => one.target));
   const some = [...new Set([...near.flatMap(one => one.only ?? []), ...repeats.rust.flatMap(one => one.tests.map(test => test.split(" ")[0])),
     ...allPrograms.filter(one => one.kind === "test" && guards.includes(one.target) || need.page && reachesProgram({ rust: [], tests: [], page: true }, one)).map(one => one.source)])];
   const programs = allPrograms.filter(({ source }) => some.some(one => one.split(" ")[0] === source)), which = ["--workspace", ...buildOf(programs), "--all-features"];

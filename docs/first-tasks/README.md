@@ -130,7 +130,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 `check.mjs --quick` answers in minutes whether a branch is likely to be right. It runs the formatting, the types and lint of what changed, the tests nearest to it, each changed file of tests once, and always the tests that guard what the change touches: rights, the closed room, accounts, saved data and whatever goes outside. If all of that passed, the new and changed tests [run several times](#new-tests-run-several-times).
 
-- [`quick.mjs`](../../scripts/quick.mjs) says which tests guard what. A file that nobody knows gets all of them. A new program of tests needs a place there, or in the list of its test that has those which guard nothing.
+- [`quick.mjs`](../../scripts/quick.mjs) says which tests guard what. A file that nobody knows gets all of them. A new program of tests runs with every change that has guards, until it has a place there too, also among those that guard nothing.
 - **It names what it left out,** also the six guards that take too long for each branch, and the guards of the page on the screen of a phone.
 - [The decision](../decisions/005-join.md#a-quick-check-on-a-branch) has the reasons and the price.
 

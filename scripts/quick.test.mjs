@@ -5,24 +5,28 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { GUARDS, GUARDS_OF_PAGE, guardsOf, SLOW, testsOfHost } from "./quick.mjs";
+import { GUARDS, GUARDS_OF_PAGE, guardsOf as guardsAmong, OTHERS, SLOW, testsOfHost } from "./quick.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { packages } = JSON.parse(execFileSync("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }));
-const known = () => false;
+const programs = packages.flatMap(one => one.targets).filter(one => one.kind[0] === "test").map(one => one.name);
+const known = () => false, guardsOf = (files, isUnknown) => guardsAmong(files, isUnknown, programs);
+const placed = [...Object.values(GUARDS).flat(), ...SLOW, ...OTHERS];
 
 test("each guard is there, so that a new name does not leave one out without a word", () => {
-  const programs = packages.flatMap(one => one.targets).filter(one => one.kind[0] === "test").map(one => one.name);
-  for (const name of [...Object.values(GUARDS).flat(), ...SLOW]) assert(programs.includes(name), `${name} is no program of tests`);
-  // Whoever adds one has to say here or there whether it guards something.
-  const none = ["ask-and-hear", "follow-an-artifact", "hear-of-a-task", "hear-the-outcome", "kinds-that-come-along", "long_answers", "name-a-project", "name-an-entry", "real", "real-omnigent", "self_check"];
-  assert.deepEqual(programs.filter(name => ![...Object.values(GUARDS).flat(), ...SLOW, ...none].includes(name)), []);
+  for (const name of placed) assert(programs.includes(name), `${name} is no program of tests`);
   for (const name of GUARDS_OF_PAGE) assert(existsSync(`${root}web/tests/browser/${name}.spec.ts`), name);
   assert(existsSync(`${root}web/tests/host/stranger.spec.ts`));
 });
 
+test("a program of tests that nobody gave a place runs with whatever has guards", () => {
+  assert(guardsAmong(["crates/store/src/home.rs"], known, [...programs, "a-new-one"]).includes("a-new-one"));
+  assert(!guardsOf(["crates/store/src/home.rs"], known).some(name => [...SLOW, ...OTHERS].includes(name)));
+  assert.deepEqual(guardsAmong(["README.md"], known, ["a-new-one"]), []);
+});
+
 test("each file of Rust has guards, and one that nobody knows has all of them", () => {
-  const all = [...new Set(Object.values(GUARDS).flat())].sort();
+  const all = programs.filter(name => ![...SLOW, ...OTHERS].includes(name)).sort();
   for (const file of ["mise.toml", "crates/host/src/something_new.rs", "crates/new/src/lib.rs", "contracts/new.json"]) assert.deepEqual(guardsOf([file], file => file === "mise.toml"), all, file);
   const files = execFileSync("git", ["ls-files", "crates"], { cwd: root, encoding: "utf8" }).split("\n").filter(file => /\/src\/.*\.rs$/.test(file));
   assert(files.length > 100);

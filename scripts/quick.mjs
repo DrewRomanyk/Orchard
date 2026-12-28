@@ -19,6 +19,8 @@ export const GUARDS = {
 };
 /** Guards that take five to eight minutes of work each, by the times of Athena on 2026-12-27. */
 export const SLOW = ["build-on-others", "let-a-bot-merge", "open-as-an-artifact", "seven-steps", "wait-for-others", "what-is-told"];
+/** Programs that guard nothing. One in no list here runs with whatever has guards, until somebody gives it a place. */
+export const OTHERS = ["ask-and-hear", "follow-an-artifact", "hear-of-a-task", "hear-the-outcome", "kinds-that-come-along", "long_answers", "name-a-project", "name-an-entry", "real", "real-omnigent", "self_check"];
 
 const ALL = Object.keys(GUARDS);
 const HOST = names => new RegExp(`^crates/host/src/(orchard/)?(${names.join("|")})(\\.rs|/)`);
@@ -49,10 +51,11 @@ const ROWS = [
   [/^(kinds|packs)\//, ["kinds"]],
 ];
 
-/** The names of the programs of Rust tests that guard what these files touch. */
-export function guardsOf(files, isUnknown) {
+/** The names of those among these programs of Rust tests that guard what the files touch. */
+export function guardsOf(files, isUnknown, programs) {
   const groups = files.flatMap(file => isUnknown(file) ? ALL : /\.md$/.test(file) ? [] : ROWS.find(([pattern]) => pattern.test(file))?.[1] ?? []);
-  return [...new Set(groups.flatMap(one => GUARDS[one]))].sort();
+  const guards = groups.flatMap(one => GUARDS[one]), placed = [...Object.values(GUARDS).flat(), ...SLOW, ...OTHERS];
+  return guards.length === 0 ? [] : programs.filter(name => guards.includes(name) || !placed.includes(name)).sort();
 }
 
 /** The files of tests against a real Host: those that changed, and what a stranger can do once its code did. */
