@@ -153,6 +153,23 @@ def neighbors(folder):
         assert "did" in result and now == off(other(b'"Rose"')), "also after a file that was half written or gone"
     result, now, _ = saved_meanwhile(off(source))
     assert result == {"refused": "This flag has changed. Look again."} and now == off(source)
+    # Git and many editors put a new file in place of the old one, here right after the kind opened that.
+    real_fstat = os.fstat
+    for at in (1, 2):
+        path.write_bytes(source)
+        opened = []
+
+        def then_somebody_renames(number):
+            opened.append(number)
+            if len(opened) == at:
+                (folder / "new").write_bytes(other(b'"Rose"'))
+                (folder / "new").rename(path)
+            return real_fstat(number)
+
+        with patch("file.os.fstat", then_somebody_renames), patch("main.time.sleep"):
+            result, = main.answer(request)
+        assert "did" in result and path.read_bytes() == off(other(b'"Rose"')), (at, result)
+        assert not list(folder.glob(".orchard-*"))
     many = [other(b'"Rose %d"' % n) for n in range(9)]
     result, now, left = saved_meanwhile(*many)
     assert result == {"refused": "The file changed during this edit."} and now == many[4] and left == 4
@@ -206,8 +223,8 @@ def targeting():
 
 
 def versions():
-    def version(rules, first=(), name="$evaluators", **beside):
-        flags = [*first, {"key": "k", "state": "ENABLED", "variants": {"a": 1}, "targeting": {"$ref": "one"}}]
+    def version(rules, first=(), name="$evaluators", own={}, **beside):
+        flags = [*first, {"key": "k", "state": "ENABLED", "variants": {"a": 1}, "targeting": {"$ref": "one"}, **own}]
         return main.read(json.dumps({name: rules, **beside, "flags": flags}), "k")[2]["version"]
 
     rules = {"one": {"!": [{"$ref": "two"}]}, "two": {"var": "x"}, "three": {"var": "y"}}
@@ -231,6 +248,8 @@ def versions():
     assert len({known, shop, test}) == 3
     assert shop == version(rules, metadata={"flagSetId": "shop", "version": 2}) == version(rules, Metadata={"flagSetId": "shop"})
     assert known == version(rules, metadata={"version": 2}) == version(rules, metadata=None)
+    own = {"metadata": {"flagSetId": "ours"}}
+    assert version(rules, own=own) == version(rules, own=own, metadata={"flagSetId": "test"}) != known
     for wrong in (None, [], "one"):
         assert version(wrong) == version({})
     print("a version of one flag, with the shared rules that it uses")

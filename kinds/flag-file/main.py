@@ -89,10 +89,10 @@ def shared_rules(flag, evaluators):
     return found
 
 
-def beside_flags(root, name):
+def part_of(whole, name):
     """What flagd finds there: Go takes a name in any capitals, and joins what stands under several of them."""
     found = {}
-    for key, part in root.items():
+    for key, part in whole.items():
         if key.casefold() == name and isinstance(part, dict):
             found.update(part)
     return found
@@ -100,10 +100,11 @@ def beside_flags(root, name):
 
 def version_of(flag, root):
     """Of this flag alone. Another one in the file can change without a word to whoever decides about this one."""
-    parts = [flag, shared_rules(flag, beside_flags(root, "$evaluators"))]
-    # It says for whom the flags are, such as the shop or its test. The rest of the metadata changes nothing.
-    whose = beside_flags(root, "metadata")
-    if "flagSetId" in whose:
+    parts = [flag, shared_rules(flag, part_of(root, "$evaluators"))]
+    # It says for whom the flags are that say nothing of their own, such as the shop or its test. The rest of
+    # the metadata changes nothing.
+    whose = part_of(root, "metadata")
+    if "flagSetId" in whose and "flagSetId" not in part_of(flag, "metadata"):
         parts.append(whose["flagSetId"])
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 

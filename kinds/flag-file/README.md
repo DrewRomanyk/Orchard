@@ -45,10 +45,11 @@ decimal may need a manual share first.
 **The version is the one of the flag, not of its file.** It covers everything
 that stands at the flag and the rules in `$evaluators` that it refers to, also
 through one another, and the `flagSetId` of the whole file, which says for whom
-its flags are. So several flags can share a file, each with a schedule of its
-own, and an edit of one does not make a tap on another outdated. Spaces, the
-order of keys and the other `metadata` of the file are no change of a flag. A flag that somebody sets back has the version from before, and
-a rule by itself acts once for each version.
+its flags are, unless the flag has one of its own. So several flags can share a
+file, each with a schedule of its own, and an edit of one does not make a tap on
+another outdated. Spaces, the order of keys and the other `metadata` of the file
+are no change of a flag. A flag that somebody sets back has the version from
+before, and a rule by itself acts once for each version.
 
 **A rollout by its schedule** uses *Give a variant to a share of people* and *Switch the flag*, see `share` in
 [the contract](../../contracts/artifact/README.md#a-share-of-the-people). The rule has to divide people already

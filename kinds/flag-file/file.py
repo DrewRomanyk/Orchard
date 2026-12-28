@@ -102,12 +102,17 @@ def directory(path, writing=False):
 
 
 def snapshot(fd, name):
-    with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                           dir_fd=fd), "rb") as source:
-        info = os.fstat(source.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise Refusal("Use a regular file without hard links.")
-        return source.read().decode(), info
+    for _ in range(5):
+        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                               dir_fd=fd), "rb") as source:
+            info = os.fstat(source.fileno())
+            # A save by rename replaced it since it was opened, so the new one is there now.
+            if info.st_nlink == 0:
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise Refusal("Use a regular file without hard links.")
+            return source.read().decode(), info
+    raise Changed("The file never rests.")
 
 
 def exchange(fd, first, second):
