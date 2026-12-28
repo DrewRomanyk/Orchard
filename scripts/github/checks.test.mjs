@@ -2,7 +2,7 @@
 // What GitHub starts on the owner's computer, with stand-ins for GitHub, mise and systemctl. The lane is the real one, in a home of its own.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
@@ -326,6 +326,9 @@ test("a runner is installed with a token from the input, where nobody is signed 
   // Where a list says who may start something, a new version can come although everybody can read the repository.
   write("home/.local/share/orchard-checks/may-start", "7 Owner\n");
   assert.equal(install("200", "abc\n", "--token-from-input").status, 0);
+  const folder = join(root, "home/.local/share/orchard-checks"), there = "home/.local/share/orchard-checks/before-job.sh";
+  assert.equal(read(there), readFileSync(join(ROOT, "scripts/github/before-job.sh"), "utf8"));
+  assert.deepEqual([statSync(join(root, there)).mode & 0o777, existsSync(join(folder, "before-job.sh.new"))], [0o755, false]);
 }));
 
 test("only people whom GitHub knows come onto the list of who may start something, and without a name nobody is on it", () => inside(({ root, write, read, env }) => {
@@ -431,10 +434,12 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a full disk, with a list,", code: 1, http: "000", list: LIST, event: pushed, more: { ...by(OWNER), LIGHT_LEAST_FREE: "1000000" } },
     { name: "a fork where nobody can count it, with a list,", code: 1, http: "000", ...pull, list: LIST, event: asked({}, FORK), more: by(OWNER), isClosed: true, stops: true },
     { name: "a fork the second time where the runner cannot be stopped, with a list,", code: 1, http: "000", ...pull, list: LIST, event: asked({}, FORK), more: by(OWNER), before: true, counts: true, stops: true, fails: true },
+    { name: "a fork where the worker has a new name, with a list,", code: 1, http: "000", ...pull, list: LIST, event: asked({}, FORK), more: by(OWNER), counts: true, worker: "Worker (new) 2" },
+    { name: "a fork where a program stands between the worker and this, with a list,", code: 1, http: "000", ...pull, list: LIST, event: asked({}, FORK), more: by(OWNER), counts: true, between: true },
     { name: "a public repository where the runner cannot be stopped", code: 1, http: "200", stops: true, fails: true },
     { name: "a public repository that a list allows, once that list is gone,", code: 1, http: "200", event: pushed, more: by(OWNER), stops: true },
   );
-  for (const { name, code, http, event = PRIVATE, kind = "push", repository = "DrewRomanyk/Orchard", stops = false, more, df, list, before, counts = false, isClosed, fails } of cases) {
+  for (const { name, code, http, event = PRIVATE, kind = "push", repository = "DrewRomanyk/Orchard", stops = false, more, df, list, before, counts = false, isClosed, fails, worker = "Runner.Worker", between = false } of cases) {
     test(`before a job: ${name} is ${code === 0 ? "allowed" : "refused, and no step runs, also none with always()"}`, () => inside(async ({ root, write, read, env }) => {
       write("event.json", typeof event === "string" ? event : JSON.stringify(event));
       // Without an answer it fails as well.
@@ -451,9 +456,9 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
       write("left/orchard-from-github-old/file", "");
       mkdirSync(join(root, "left/orchard-from-github-old/closed/inside"), { recursive: true });
       chmodSync(join(root, "left/orchard-from-github-old/closed"), 0);
-      symlinkSync("/bin/bash", join(root, "bin/Runner.Worker"));
+      for (const name of [worker, "one (or) two"]) symlinkSync("/bin/bash", join(root, "bin", name));
       // The runner starts the hook like this, and goes on with such a step after it failed.
-      const { signal, stdout } = spawnSync(join(root, "bin/Runner.Worker"), ["-c", `bash --noprofile --norc -e -o pipefail "$1"; echo "ended with $?"; echo ran > "$2"`, "worker", join(ROOT, "scripts/github/before-job.sh"), join(root, "ran")], {
+      const { signal, stdout } = spawnSync(join(root, "bin", worker), ["-c", `${between ? `"one (or) two" -c 'bash --noprofile --norc -e -o pipefail "$1"; exit $?' between "$1"` : `bash --noprofile --norc -e -o pipefail "$1"`}; echo "ended with $?"; echo ran > "$2"`, "worker", join(ROOT, "scripts/github/before-job.sh"), join(root, "ran")], {
         env: { ...env, LIGHT_MOST_USED: "100000", LIGHT_LEAST_FREE: "0", ...more, ORCHARD_REFUSE_AFTER: "0", ORCHARD_LEFT_IN: join(root, "left"), GITHUB_REPOSITORY: repository, GITHUB_EVENT_NAME: kind, GITHUB_EVENT_PATH: join(root, "event.json") }, encoding: "utf8",
       });
       assert.equal(read("ran"), code === 0 ? "ran\n" : "", stdout);

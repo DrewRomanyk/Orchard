@@ -91,7 +91,9 @@ install)
     echo "$sum  $file" | sha256sum --check --quiet
     tar -xzf "$file" -C "$home/runner"
   fi
-  install -m 755 "$here/before-job.sh" "$home/before-job.sh"
+  # In one step, because half of it could allow a job.
+  install -m 755 "$here/before-job.sh" "$home/before-job.sh.new"
+  mv "$home/before-job.sh.new" "$home/before-job.sh"
   install -m 644 "$here/orchard-checks.service" "$units/orchard-checks.service"
   if [ ! -f "$home/runner/.runner" ]; then
     (cd "$home/runner" && ACTIONS_RUNNER_INPUT_TOKEN=$(token registration) ./config.sh --unattended --url "https://github.com/$repository" \

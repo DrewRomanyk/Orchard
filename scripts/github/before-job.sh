@@ -6,17 +6,23 @@
 # steps. A repository that everybody can read also loses the runner: at once, or at the second time where a list says who may start something.
 #
 # The runner starts this with `bash -e`. Then any command that fails would end it at once, and GitHub would run such a step all the same. So nothing
-# but the last line allows a job, and however else this ends, the job ends too.
+# but the last line allows a job, and however else this ends, the job ends too. Only SIGKILL leaves no time for that.
 set +e -uo pipefail
 isAllowed=
 end() {
   [ -z "$isAllowed" ] || return 0
-  local pid=$PPID
-  while [ "${pid:-0}" -gt 1 ]; do
-    if [ "$(cat "/proc/$pid/comm")" = Runner.Worker ]; then kill -KILL "$pid"; break; fi
-    pid=$(sed -n 's/^PPid:\t//p' "/proc/$pid/status")
+  # Only what bash can do by itself, because a program can be missing here. Whoever started this is the worker, so that one ends if no process has
+  # the name, for example after the runner renewed itself. If you try this by hand, that is your shell.
+  local pid=$PPID name stat
+  while [[ $pid =~ ^[0-9]+$ ]] && [ "$pid" -gt 1 ]; do
+    name=; read -r name < "/proc/$pid/comm"
+    [ "$name" != Runner.Worker ] || { kill -KILL "$pid"; return; }
+    # The number after the state. The name before it can have spaces and brackets.
+    stat=; read -r stat < "/proc/$pid/stat"
+    stat=${stat##*) }; stat=${stat#* }; pid=${stat%% *}
   done
-}
+  [ "$PPID" -le 1 ] || kill -KILL "$PPID"
+} 2>/dev/null
 trap end EXIT
 allowed=DrewRomanyk/Orchard
 service=orchard-checks.service
