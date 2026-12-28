@@ -8,6 +8,7 @@ mod program;
 use std::{
     fs,
     path::Path,
+    process::Command,
     thread,
     time::{Duration, Instant},
 };
@@ -686,6 +687,7 @@ fn a_yes_from_before_has_no_tries() {
     orchard.until_checked(id, "Implement");
     orchard.stop();
     for back in [
+        "DROP TRIGGER tries_undone",
         "DROP TABLE went_on",
         "ALTER TABLE beforehand DROP COLUMN tries",
         "ALTER TABLE runs DROP COLUMN reason",
@@ -821,6 +823,39 @@ fn what_the_owner_undid_starts_no_try() {
     orchard.stop();
 }
 
+/// A task with two phases that change files, and 3 tries for both.
+fn begun_bug(orchard: &Orchard, world: &World) -> String {
+    let bug = "engineering/fix-a-bug";
+    let task = json!({
+        "title": "Quiet hours", "outcome": "At night nothing rings.", "workflow": bug,
+        "fingerprint": orchard.fingerprint(bug), "design": DESIGN,
+    });
+    let task = orchard.tap(&format!("/api/projects/{}/tasks", world.project), &task);
+    let (path, body) = approve(orchard, &task, &["Reproduce", "Fix"], Some(3));
+    orchard.tap(&path, &body);
+    text(&task["id"]).to_owned()
+}
+
+fn hands_in_run(orchard: &Orchard, id: &str, name: &str, run: i64) -> Value {
+    until_run(orchard, id, name, run);
+    orchard.until(id, name, |phase| {
+        phase["run"]["generation"] == run && phase["status"] == "result" && checks_ended(phase)
+    })
+}
+
+/// The owner stops this run of Fix, and nothing of it is left.
+fn stops_run(orchard: &Orchard, id: &str, run: i64) -> Value {
+    let works = orchard.until(id, "Fix", |phase| {
+        phase["run"]["generation"] == run && phase["status"] == "working"
+    });
+    let path = format!("/api/phases/{}/stop", text(&phase(&works, "Fix")["id"]));
+    orchard.tap(&path, &json!({ "generation": run }));
+    orchard.until(id, "Fix", |phase| {
+        let over = ["stopped", "continue"].contains(&text(&phase["status"]));
+        over && phase.get("handoffBlocked").is_none()
+    })
+}
+
 /// A try from before the owner opened earlier work again says nothing about the run after it. It only
 /// counts as used.
 #[test]
@@ -835,21 +870,8 @@ fn a_try_that_the_owner_undid_is_not_the_last_one() {
         hands_in("right"),
     ];
     runs_of(&world.place, "fix", &steps);
-    let bug = "engineering/fix-a-bug";
-    let task = json!({
-        "title": "Quiet hours", "outcome": "At night nothing rings.", "workflow": bug,
-        "fingerprint": orchard.fingerprint(bug), "design": DESIGN,
-    });
-    let task = orchard.tap(&format!("/api/projects/{}/tasks", world.project), &task);
-    let (path, body) = approve(&orchard, &task, &["Reproduce", "Fix"], Some(3));
-    orchard.tap(&path, &body);
-    let id = text(&task["id"]);
-    let hands = |name: &str, run: i64| {
-        until_run(&orchard, id, name, run);
-        orchard.until(id, name, |phase| {
-            phase["run"]["generation"] == run && phase["status"] == "result" && checks_ended(phase)
-        })
-    };
+    let id = &begun_bug(&orchard, &world);
+    let hands = |name: &str, run: i64| hands_in_run(&orchard, id, name, run);
     hands("Reproduce", 1);
     orchard.accept(id, "Reproduce", true);
     let tried = hands("Fix", 2);
@@ -864,5 +886,143 @@ fn a_try_that_the_owner_undid_is_not_the_last_one() {
     let tries = tries(phase(&after, "Fix"));
     let counted: Vec<_> = tries.iter().map(|one| &one["n"]).collect();
     assert_eq!(counted, [1, 2]);
+    orchard.stop();
+}
+
+/// A try that was stopped ends with the work that the owner opened again. Whoever takes over hears nothing
+/// of it, and what they hand in is not its result, also not after the work was opened once more.
+#[test]
+fn a_stopped_try_ends_when_the_owner_opens_earlier_work_again() {
+    let (world, orchard) = world();
+    (world.place).script("reproduce", &hands_in("zero"));
+    let hangs = "call get_brief {}\nhang\n";
+    let steps = [
+        hands_in("one"),
+        hangs.into(),
+        hangs.into(),
+        hands_in("two"),
+        hands_in("right"),
+    ];
+    runs_of(&world.place, "fix", &steps);
+    let id = &begun_bug(&orchard, &world);
+    let hands = |name: &str, run: i64| hands_in_run(&orchard, id, name, run);
+    let works_on = |run: i64| {
+        let works = orchard.until(id, "Fix", |phase| {
+            phase["run"]["generation"] == run && phase["status"] == "working"
+        });
+        let brief = call(&world.place, phase(&works, "Fix"), "get_brief", &json!({})).unwrap();
+        (works, brief)
+    };
+    let anew = |task: &Value, run: i64| {
+        opens_again(&orchard, task);
+        orchard.resume(id, "Reproduce");
+        hands("Reproduce", run);
+        orchard.accept(id, "Reproduce", true);
+        orchard.until_status(id, "Fix", "continue")
+    };
+    hands("Reproduce", 1);
+    orchard.accept(id, "Reproduce", true);
+    let (works, brief) = works_on(2);
+    let stopped = stops_run(&orchard, id, 2);
+    assert!(text(&brief["returned"]).contains("try 1 of 3"), "{brief}");
+    assert_eq!(phase(&works, "Fix")["tries"]["now"], 2);
+    assert_eq!(next(phase(&stopped, "Fix")).0, "interrupted");
+
+    let waits = anew(&stopped, 2);
+    let fix = phase(&waits, "Fix");
+    assert_eq!(next(fix).0, "", "there is no try to continue");
+    assert_eq!(tries(fix).len(), 1, "it stays to be read");
+    assert_eq!(waits["startsItself"]["triesUsed"], 1);
+    orchard.resume(id, "Fix");
+    let (works, brief) = works_on(3);
+    let returned = brief["returned"].as_str().unwrap_or("");
+    let undone = returned.contains("try 1") || returned.contains("says one");
+    assert!(!undone, "it was told to repair undone work: {returned}");
+    let fix = phase(&works, "Fix");
+    assert_eq!(fix["tries"].get("now"), None);
+    let on = |shown: &Value| {
+        let inbox = shown["items"].as_array().unwrap().iter();
+        let mut mine = inbox.filter(|one| one["taskId"] == *id.as_str());
+        text(&mine.next().unwrap()["detail"]).to_owned()
+    };
+    assert!(!on(&orchard.get("/api/inbox")).contains("Try 1"));
+    let stopped = stops_run(&orchard, id, 3);
+    assert_eq!(next(phase(&stopped, "Fix")).0, "");
+
+    let nothing_of_later = |task: &Value| {
+        let first = &tries(phase(task, "Fix"))[0];
+        assert_eq!(first["n"], 1);
+        assert_eq!((first.get("summary"), first.get("to")), (None, None));
+    };
+    // The next one fails the check, which is a no to the work as it is now.
+    orchard.resume(id, "Fix");
+    let after = hands("Fix", 5);
+    nothing_of_later(&after);
+    let all = tries(phase(&after, "Fix"));
+    assert_eq!((all.len(), &all[1]["n"]), (2, &json!(2)));
+    assert_eq!(all[1]["summary"], "Wrote right");
+    assert!(text(&all[1]["failed"][0]["output"]).contains("says two"));
+
+    // The end of the first one is where the owner opened the work first.
+    let again = anew(&after, 3);
+    nothing_of_later(&again);
+    orchard.resume(id, "Fix");
+    let after = hands("Fix", 6);
+    nothing_of_later(&after);
+    assert_eq!(tries(phase(&after, "Fix"))[1]["summary"], "Wrote right");
+    orchard.stop();
+}
+
+/// Data of number 59 did not say where a try ended. The last time that its phase began anew is known, and a
+/// try that was only interrupted goes on.
+#[test]
+fn a_try_of_number_59_ends_where_its_phase_began_anew() {
+    let (world, orchard) = world();
+    (world.place).script("reproduce", &hands_in("zero"));
+    let hangs = "call get_brief {}\nhang\n";
+    let steps = [hands_in("one"), hangs.into(), hands_in("two")];
+    runs_of(&world.place, "fix", &steps);
+    let ids = [(); 2].map(|()| {
+        let id = begun_bug(&orchard, &world);
+        hands_in_run(&orchard, &id, "Reproduce", 1);
+        orchard.accept(&id, "Reproduce", true);
+        stops_run(&orchard, &id, 2);
+        id
+    });
+    let [undone, interrupted] = &ids;
+    opens_again(&orchard, &orchard.task(undone));
+    orchard.stop();
+    for back in [
+        "DROP TRIGGER tries_undone",
+        "ALTER TABLE went_on DROP COLUMN undone_after",
+        "PRAGMA user_version = 59",
+    ] {
+        world.place.rows(back);
+    }
+    let orchard = Orchard::start(&world.place);
+    let copies = world.place.data().join("private/before");
+    assert!(copies.join("data-59").exists(), "what was there is kept");
+    let now = |id: &str| phase(&orchard.task(id), "Fix")["tries"]["now"].as_i64();
+    assert_eq!((now(undone), now(interrupted)), (None, Some(2)));
+
+    // Going back also takes back that the owner opened the work again, and with it the end of the try.
+    opens_again(&orchard, &orchard.task(interrupted));
+    assert_eq!(now(interrupted), None);
+    orchard.stop();
+    let back = Command::new(own(env!("CARGO_BIN_EXE_orchard")))
+        .args(["go-back", "59", "--data"])
+        .arg(world.place.data())
+        .output()
+        .unwrap();
+    let why = String::from_utf8_lossy(&back.stderr);
+    assert!(back.status.success(), "{why}");
+    let columns = "SELECT name FROM pragma_table_info('went_on') WHERE name='undone_after'";
+    assert_eq!(world.place.rows(columns), [""; 0], "it is the data of then");
+    let orchard = Orchard::start(&world.place);
+    let now = |id: &str| phase(&orchard.task(id), "Fix")["tries"]["now"].as_i64();
+    assert_eq!((now(undone), now(interrupted)), (None, Some(2)));
+    orchard.resume(interrupted, "Fix");
+    let after = hands_in_run(&orchard, interrupted, "Fix", 3);
+    assert_eq!(tries(phase(&after, "Fix"))[0]["summary"], "Wrote two");
     orchard.stop();
 }

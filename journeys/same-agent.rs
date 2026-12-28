@@ -677,6 +677,63 @@ fn a_review_never_goes_on_in_the_conversation_of_the_work() {
     orchard.stop();
 }
 
+/// Changes to the review itself are for its reviewer, who knows what it looked at. Work that was repaired
+/// is for another one, whatever became of the first review.
+#[test]
+fn only_the_review_of_repaired_work_gets_a_new_reviewer() {
+    for accepted in [false, true] {
+        let (story, orchard) = Story::with_a_result();
+        story.script_the_others();
+        orchard.accept(&story.task, PART, true);
+        orchard.start_phase(&story.task, "Verify");
+        orchard.until_status(&story.task, "Verify", "result");
+        orchard.accept(&story.task, "Verify", true);
+        orchard.start_phase(&story.task, "Review");
+        orchard.until_status(&story.task, "Review", "result");
+        let goes_on = |name: &str, run: i64| {
+            let (path, body) = resume(&orchard.task(&story.task), name);
+            until_it_stopped(&orchard, &path, &body);
+            let task = orchard.until(&story.task, name, |phase| {
+                phase["run"]["generation"] == run
+                    && phase["status"] == "result"
+                    && phase.get("handoffBlocked").is_none()
+            });
+            let part = phase(&task, name);
+            let agent = text(&part["run"]["agent"]).to_owned();
+            (agent, orchard.log_text(part))
+        };
+
+        let (path, mut body) = decide(&orchard.task(&story.task), "Review", "send_back");
+        body["note"] = "Look at the night too.".into();
+        orchard.tap(&path, &body);
+        assert_eq!(goes_on("Review", 2).0, SAME);
+        if accepted {
+            orchard.accept(&story.task, "Review", true);
+        }
+
+        let task = orchard.task(&story.task);
+        let later = &task["phaseDetails"].as_array().unwrap()[1..];
+        let undoes = later.iter().filter(|one| one["status"] == "done");
+        let undoes: Vec<_> = undoes.map(|one| &one["result"]["id"]).collect();
+        let saves = later.iter().filter(|one| one["save"].is_object());
+        let saves = saves
+            .map(|one| json!({ "phaseId": one["id"], "number": one["save"]["number"] }))
+            .collect::<Vec<_>>();
+        let work = phase(&task, PART);
+        let body = json!({ "resultId": work["result"]["id"], "publication": 1, "undoes": undoes,
+            "closes": [], "saves": saves, "note": "The review is right." });
+        orchard.tap(&format!("/api/phases/{}/reopen", text(&work["id"])), &body);
+        goes_on(PART, 2);
+        orchard.accept(&story.task, PART, true);
+        goes_on("Verify", 2);
+        orchard.accept(&story.task, "Verify", true);
+        let (agent, log) = goes_on("Review", 3);
+        assert_eq!(agent, a_new_one("work before this step changed"));
+        assert!(log.contains("I remember: run 3\n"), "{log}");
+        orchard.stop();
+    }
+}
+
 #[test]
 fn a_dropped_task_keeps_no_conversation() {
     let (story, orchard) = Story::with_a_result();

@@ -141,6 +141,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("GoesOn", vec![json(&on), json(&on_time)]);
     let tried = full_phase().tries.unwrap();
     let first = Tries {
+        now: None,
         next: None,
         ..full_phase().tries.unwrap()
     };

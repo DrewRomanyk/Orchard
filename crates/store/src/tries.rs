@@ -28,8 +28,8 @@ pub struct TriesView {
     pub all: Vec<TryView>,
 }
 
-/// It begins when Orchard sends the work back and ends with the next result. A run that the owner
-/// continued after a crash is still within it.
+/// It begins when Orchard sends the work back and ends with the next result, or when the owner opens
+/// earlier work again. A run that they continued after a crash is still within it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TryView {
     /// The run that Orchard started for it.
@@ -45,11 +45,18 @@ pub struct TryView {
     pub to: Option<String>,
     /// The agent's own words about its result.
     pub summary: Option<String>,
+    /// It did not end yet, so the newest run belongs to it. Whoever wants to know that asks here.
+    pub is_open: bool,
 }
 
 impl TriesView {
     pub fn is_due(&self) -> bool {
         matches!(self.next, Next::Again(_))
+    }
+
+    /// The one that the newest run belongs to.
+    pub fn open(&self) -> Option<&TryView> {
+        self.all.iter().find(|one| one.is_open)
     }
 }
 
@@ -163,8 +170,8 @@ async fn next_of(
         "SELECT g.because, g.failed, n.base, (SELECT coalesce(sum(o.aside_files),0) FROM runs o
             WHERE o.space=g.space AND o.phase=g.phase AND o.generation>=g.generation) AS aside
         FROM went_on g JOIN runs n USING(space,phase,generation)
-        JOIN phase_facts f USING(space,phase) WHERE g.space=? AND g.phase=? AND g.number=?
-            AND g.n IS NOT NULL AND g.generation>f.redo_after ORDER BY g.generation",
+        WHERE g.space=? AND g.phase=? AND g.number=?
+            AND g.n IS NOT NULL AND g.undone_after IS NULL ORDER BY g.generation",
     )
     .bind(space)
     .bind(phase)
@@ -250,18 +257,21 @@ pub(crate) async fn all(
     task: Option<&str>,
 ) -> Result<BTreeMap<String, Vec<TryView>>> {
     let rows = sqlx::query(
-        "WITH had AS (SELECT g.*, (SELECT min(o.generation) FROM went_on o WHERE o.space=g.space
-                AND o.phase=g.phase AND o.n IS NOT NULL AND o.generation>g.generation) AS next
+        "WITH had AS (SELECT g.*, (SELECT min(o.generation)-1 FROM went_on o WHERE o.space=g.space
+                AND o.phase=g.phase AND o.n IS NOT NULL AND o.generation>g.generation) AS before_next
             FROM went_on g JOIN phases p ON p.space=g.space AND p.id=g.phase
             WHERE g.space=?1 AND g.n IS NOT NULL AND (?2 IS NULL OR p.task=?2)),
+        bound AS (SELECT h.*, coalesce(min(h.before_next,h.undone_after),h.before_next,
+                h.undone_after) AS last FROM had h),
         ended AS (SELECT h.*, (SELECT min(r.generation) FROM results r WHERE r.space=h.space
                 AND r.phase=h.phase AND r.generation>=h.generation
-                AND (h.next IS NULL OR r.generation<h.next)) AS result FROM had h)
+                AND (h.last IS NULL OR r.generation<=h.last)) AS result FROM bound h)
         SELECT e.phase, e.generation, e.n, b.tries, n.started_at, n.base, e.because, e.failed,
+        e.last IS NULL AND e.result IS NULL AS is_open,
         (SELECT r.summary FROM results r WHERE r.space=e.space AND r.phase=e.phase
             AND r.generation=e.result) AS summary,
         (SELECT s.files FROM saves s WHERE s.space=e.space AND s.phase=e.phase
-            AND s.generation>=e.generation AND (e.next IS NULL OR s.generation<e.next)
+            AND s.generation>=e.generation AND (e.last IS NULL OR s.generation<=e.last)
             AND (e.result IS NULL OR s.generation<=e.result) ORDER BY s.number DESC LIMIT 1) AS until
         FROM ended e JOIN runs n USING(space,phase,generation)
         JOIN beforehand b ON b.number=e.number ORDER BY e.phase, e.generation",
@@ -281,6 +291,7 @@ pub(crate) async fn all(
             from: row.try_get("base")?,
             to: row.try_get("until")?,
             summary: row.try_get("summary")?,
+            is_open: row.try_get("is_open")?,
         };
         all.entry(row.try_get("phase")?).or_default().push(one);
     }

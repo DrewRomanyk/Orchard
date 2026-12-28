@@ -584,7 +584,8 @@
           "next": {
             "is": "owner",
             "says": "Unit failed, and all 3 tries are used up."
-          }
+          },
+          "now": 2
         },
         "waiting": [
           {

@@ -905,13 +905,9 @@ fn tries(phase: &store::PhaseSummary) -> Option<Tries> {
     });
     Some(Tries {
         all: all.collect(),
+        now: tries.open().map(|one| one.generation),
         next: next.map(|(is, says)| NextTry { is, says }),
     })
-}
-
-/// The one that the newest run belongs to, if that has no result yet.
-pub fn within(tries: &store::TriesView) -> Option<&store::TryView> {
-    tries.all.last().filter(|one| one.summary.is_none())
 }
 
 fn next_try(phase: &store::PhaseSummary) -> Option<(TryStep, String)> {
@@ -935,7 +931,7 @@ fn next_try(phase: &store::PhaseSummary) -> Option<(TryStep, String)> {
         Next::Owner(why, no) => Some((TryStep::Owner, why.words(no, of))),
         Next::Nothing => {
             let stopped = matches!(phase.status, Status::Stopped | Status::Continue);
-            let one = within(tries).filter(|_| stopped)?;
+            let one = tries.open().filter(|_| stopped)?;
             Some((
                 TryStep::Interrupted,
                 format!(
@@ -2522,7 +2518,7 @@ fn phase_item(
             InboxItem {
                 section: Section::Working,
                 kind: InboxKind::Working,
-                detail: match within(&phase.tries) {
+                detail: match phase.tries.open() {
                     Some(one) => {
                         format!("Try {} of {}: {}", one.n, one.of, capital(&one.no.words()))
                     }

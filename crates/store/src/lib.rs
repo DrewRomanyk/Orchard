@@ -187,7 +187,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 59;
+pub const VERSION: i64 = 60;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -669,6 +669,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0
                 CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
         ),
+        (
+            "went_on",
+            "undone_after",
+            "INTEGER CHECK (undone_after >= generation)",
+        ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
@@ -682,6 +687,15 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 // A reading came after these long ago, so the next one says nothing about them.
                 tx.execute(
                     "UPDATE artifact_actions SET read=1 WHERE state NOT IN ('asks','running')",
+                )
+                .await?;
+            }
+            if (table, column) == ("went_on", "undone_after") {
+                // Of several times only the last one is known.
+                tx.execute(
+                    "UPDATE went_on SET undone_after=p.redo_after FROM phases p
+                    WHERE p.space=went_on.space AND p.id=went_on.phase
+                    AND p.redo_after>=went_on.generation",
                 )
                 .await?;
             }
