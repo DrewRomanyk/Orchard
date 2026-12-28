@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { optional } from "../../mock/optional.ts";
 import { audit, expect, test } from "./orchard.ts";
 
 const WIDTHS = [[1440, 900], [390, 844]] as const;
@@ -24,7 +25,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 const phone = () => test.info().project.name === "phone";
 const lanes = (page: Page) => page.getByRole("list", { name: /^Phases of / });
-const card = (page: Page, name: string) => lanes(page).getByRole("link", { name: new RegExp(`^${name}.*agent`) });
+const card = (page: Page, name: string) => lanes(page).getByRole("link", { name: new RegExp(`^“?${name}.*agent`, "i") });
 /** A part of a workflow: beside the page, and on a phone right below its card. */
 const shown = (page: Page, name: string) => (phone() ? lanes(page).getByRole("region", { name, exact: true }) : page.getByRole("complementary", { name: "A part of a workflow" }));
 
@@ -103,6 +104,13 @@ test("a step whose agent had a break names whose agent goes on", async ({ page, 
   for (const [name, agent] of [["Write", "New agent"], ["Tidy", "Same agent"], ["Doubt", "New agent"], ["Settle", "Agent of Tidy"]] as const) await expect(lanes(page).getByRole("link", { name: new RegExp(`^${name}`) })).toContainText(`${name}${agent} · `);
   await lanes(page).getByRole("link", { name: /^Settle/ }).click();
   await expect(shown(page, "Settle")).toContainText("The agent of Tidy goes on.");
+  await lanes(page).getByRole("link", { name: "Build", exact: true }).click();
+  await expect(shown(page, "Build").getByRole("listitem")).toHaveText(["Write New agent", "Tidy Same agent", "Doubt New agent", "Settle Agent of Tidy"]);
+  // What can be left out may never have begun an agent.
+  const left = [{ part: "step" as const, name: "Write", on: false, worth: "When nobody wrote it yet.", may: "An agent may change files, on a branch of its own." }];
+  flow.optional = left;
+  await page.reload();
+  await expect(shown(page, "Build").getByRole("listitem").nth(1)).toHaveText("Tidy New agent, or that of Write");
 });
 
 test("on a phone a step unfolds right below its card, which stays where it was", async ({ page, orchard }) => {
@@ -139,6 +147,75 @@ test("an address of a workflow or a step that is not there says so", async ({ pa
   await page.goto(`${orchard.url}#/packs/flow-build?panel=flow.flow-build:step:Gone`);
   await expect(page.getByText("This workflow has no such part any more.")).toBeVisible();
   await expect(lanes(page)).toBeVisible();
+  // The longest name that a pack can give a step still has an address.
+  const long = "\u{1F33E}".repeat(60);
+  orchard.mock.world.packs[0]!.workflows.find(({ id }) => id === "flow-build")!.phases[0]!.name = long;
+  await page.goto(`${orchard.url}#/packs`);
+  await page.reload();
+  await page.getByRole("link", { name: /^Build and review/ }).click();
+  await card(page, long).click();
+  await expect(shown(page, long)).toContainText("Make the approved design work");
+});
+
+test("an address from before the pages leads to the page of the workflow", async ({ page, orchard }) => {
+  await orchard.open("packs?open=example-tools-incidents/look-back");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Look back at an incident");
+  await expect(page).toHaveURL(/#\/packs\/example-tools-incidents%2Flook-back$/);
+});
+
+test("a workflow that cannot be read has a page that says so", async ({ page, orchard }) => {
+  await page.route("**/api/packs", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "failed", message: "A pack of Orchard is missing." }) }));
+  await orchard.open("packs/flow-build");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("This workflow cannot be shown");
+  await expect(page.locator("#main")).toContainText("A pack of Orchard is missing.");
+});
+
+test("on a usual laptop the sidebar folds while a part is open, so that the lanes stay side by side", async ({ page, orchard }) => {
+  test.skip(phone(), "The part unfolds in the page there.");
+  optional(orchard.mock);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await orchard.open("packs/flow-build");
+  const nav = page.getByRole("navigation", { name: "Orchard" });
+  const rows = () => lanes(page).locator(":scope > li").evaluateAll((all) => new Set(all.map((one) => one.getBoundingClientRect().top)).size);
+  await expect(nav.getByRole("button", { name: "Hide the sidebar" })).toBeVisible();
+  expect(await rows()).toBe(1);
+  await card(page, "Log check").click();
+  await expect(nav.getByRole("button", { name: "Show the sidebar" })).toBeVisible();
+  await expect.poll(rows).toBe(1);
+  // Whoever wants it unfolds it, and that is no choice for later.
+  await nav.getByRole("button", { name: "Show the sidebar" }).click();
+  await expect(nav.getByRole("button", { name: "Hide the sidebar" })).toBeFocused();
+  await card(page, "Switch it on").click();
+  await expect(nav.getByRole("button", { name: "Hide the sidebar" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(nav.getByRole("button", { name: "Show the sidebar" })).toBeVisible();
+  await page.getByRole("button", { name: "Close the panel" }).click();
+  await expect(nav.getByRole("button", { name: "Hide the sidebar" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: /^Write the first-run guide/ })).toBeVisible();
+  // Another panel leaves it alone.
+  await page.getByRole("link", { name: "Change who accepts results in Orchard" }).click();
+  await expect(page.getByRole("complementary", { name: "Who accepts results" })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Hide the sidebar" })).toBeVisible();
+});
+
+test("on a phone who accepts opens over a step, and the way back leads to where one was", async ({ page, orchard }) => {
+  test.skip(!phone(), "Beside the page there is room.");
+  await orchard.open("packs/flow-build");
+  await card(page, "Build").click();
+  const change = page.getByRole("link", { name: "Change who accepts results in Orchard" });
+  for (const back of [() => page.getByRole("button", { name: "Close the panel" }).click(), () => page.goBack()]) {
+    await change.scrollIntoViewIfNeeded();
+    const before = (await change.boundingBox())!.y;
+    await change.click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Who accepts results");
+    await back();
+    await expect(shown(page, "Build")).toBeVisible();
+    await expect(change).toBeFocused();
+    await expect.poll(async () => Math.abs((await change.boundingBox())!.y - before)).toBeLessThan(2);
+  }
+  await page.goBack();
+  await expect(shown(page, "Build")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Build and review");
 });
 
 test("who accepts is changed from the page of the workflow, for one project", async ({ page, orchard }) => {
@@ -153,6 +230,7 @@ test("who accepts is changed from the page of the workflow, for one project", as
   expect(orchard.sent().map(({ path, body }) => ({ path, body }))).toMatchObject([{ path: "/api/projects/prj-orchard/accepts", body: { workflow: "flow-build", fingerprint: "flow-build-1", leadAccountId: "acc-codex" } }]);
   await page.getByRole("button", { name: "Close the panel" }).click();
   await expect(row).toContainText("The Lead accepts Build if every check passed. You accept Review.");
+  await expect(lanes(page).getByText(/^Then it waits/)).toHaveText(["Then it waits for you or a Lead", "Then it waits for you"]);
 });
 
 test("a workflow that changed since is agreed to again, and the page says so", async ({ page, orchard }) => {
@@ -184,6 +262,10 @@ test("a project without a Lead leads to its settings, and a review of a pull req
   await expect(page.getByRole("region", { name: "Who accepts results" })).toContainText("You accept every result");
   await expect(page.getByRole("region", { name: "Who accepts results" }).getByRole("link")).toHaveCount(0);
   await expect(lanes(page)).not.toContainText("Approve the design");
+  await expect(lanes(page)).toContainText("New agent · Independent review · Reads only");
+  await card(page, look.phases[0]!.name).click();
+  await expect(shown(page, look.phases[0]!.name)).toContainText("Orchard does not send it back by itself.");
+  await expect(shown(page, look.phases[0]!.name)).not.toContainText("You choose how often");
 });
 
 test("a refused folder comes first and says what to do", async ({ page, orchard }) => {
@@ -246,6 +328,11 @@ test("a workflow only suggests who accepts, and the page says so first", async (
   await expect(page.getByRole("group", { name: "Words of the bundle example-tools" })).toContainText("Find out why an incident happened");
   await expect(page.getByText("From the bundle example-tools · Version 1.0.0")).toBeVisible();
   await card(page, "Repair the cause").click();
+  // What Orchard says stands outside of the frame, at every width, and without one a name is only quoted.
+  const frame = shown(page, "Repair the cause").getByRole("group", { name: "Words of the bundle example-tools" });
+  await expect(frame).toContainText("What it asks of the agent");
+  for (const own of ["A new agent begins here.", "It waits for you", "That counts only if you choose it."]) await expect(frame).not.toContainText(own);
+  await expect(lanes(page)).toContainText("“Repair the cause”");
   await expect(shown(page, "Repair the cause")).toContainText("The workflow suggests: the Lead accepts, and you when it is unsure, only if every check passed. That counts only if you choose it.");
   await card(page, "Reconstruct").click();
   await expect(shown(page, "Reconstruct")).toContainText("Write down what happened");

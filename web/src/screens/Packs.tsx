@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, type ReactNode } from "react";
 import { cn } from "cn";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
@@ -31,7 +31,7 @@ export function PacksSection({ params }: { params: URLSearchParams }) {
     <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-4">
       <p className="text-muted-foreground">A workflow is the way of a task from your design to a result. You accept each step unless you let the Lead do it.</p>
       <Wait of={all} what="workflows">
-        {({ packs, bundles }) => (
+        {({ packs, bundles }) => (open.length === 1 && packs.some((pack) => wasOpen(pack, open[0]!)) ? <ToFlow id={open[0]!} /> : (
           <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
             {bundles.refused.length > 0 && <LeftOut refused={bundles.refused} />}
             {packs.some(({ workflows }) => workflows.length > 0) ? packs.filter(({ from }) => from === "orchard").map((pack) => <Flows key={pack.folder} pack={pack} uses={uses} />) : <p>There is no workflow.</p>}
@@ -44,10 +44,18 @@ export function PacksSection({ params }: { params: URLSearchParams }) {
             </Part>
             <Attached bundles={bundles.attached} />
           </div>
-        )}
+        ))}
       </Wait>
     </div>
   );
+}
+
+/** Before each had a page, a workflow was unfolded here under its ID. The skills of a pack still are, and a workflow can have that name too. */
+const wasOpen = ({ name, workflows }: Pack, id: string) => id !== `${name}/skills` && workflows.some((flow) => flow.id === id);
+
+function ToFlow({ id }: { id: string }) {
+  useEffect(() => go(href(flowPath(id)), { replace: true }), [id]);
+  return null;
 }
 
 function Flows({ pack, uses }: { pack: Pack; uses: WorkflowUse[] | undefined }) {

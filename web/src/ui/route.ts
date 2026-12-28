@@ -60,6 +60,8 @@ interface Entry {
   from?: string;
   /** A step that Back should undo, such as opening a tab of a task. */
   opened?: boolean;
+  /** What it opened has the place of a page that shows another part itself, and that part is there again after Back. */
+  over?: boolean;
   /** Where the owner was when they opened what Back takes away again. */
   spot?: Spot;
 }
@@ -191,7 +193,7 @@ export function returnToSpot(stayed: boolean): (() => void) | undefined {
 }
 
 /** `opened` marks a step that Back should undo. While the page stays the same, so does the panel beside it, unless it is what `closes`. */
-export function go(to: string, { replace = false, opened, closes = false }: { replace?: boolean; opened?: boolean; closes?: boolean } = {}): void {
+export function go(to: string, { replace = false, opened, over, closes = false }: { replace?: boolean; opened?: boolean; over?: boolean; closes?: boolean } = {}): void {
   const [beside, next] = [place.query.get(PANEL), parse(to)];
   returned = false;
   if (beside !== null && !closes && !next.query.has(PANEL) && next.path.join("/") === place.path.join("/")) to = withPanel(to, beside);
@@ -201,7 +203,7 @@ export function go(to: string, { replace = false, opened, closes = false }: { re
   } else {
     leave();
     if (opened) history.replaceState({ ...entry, spot: spots.get(entry.key) }, "");
-    entry = { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash, ...(opened ? { opened } : {}) };
+    entry = { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash, ...(opened ? { opened } : {}), ...(over ? { over } : {}) };
     last = entry.at;
     history.pushState(entry, "", to);
     if (!opened) scrollTo(0, 0);
@@ -226,10 +228,11 @@ export function back(to: string, closes = false): void {
 /** Whether this tap on a link is for another tab or window. That is the browser's to open, and this page stays as it is. */
 export const opensElsewhere = (event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): boolean => event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
-/** Opens something in the panel, or puts it in the place of what is open there. */
-export function openPanel(panel: string): void {
+/** Opens something in the panel, or puts it in the place of what is open there. `over` leaves that where it is, because the page itself shows it. */
+export function openPanel(panel: string, over = false): void {
   from = { panel, tapped: document.activeElement };
-  go(withPanel(place.hash, panel), place.query.has(PANEL) ? { replace: true } : { opened: true });
+  const other = place.query.has(PANEL);
+  go(withPanel(place.hash, panel), other && !over ? { replace: true } : { opened: true, over: other });
 }
 let from: { panel: string; tapped: Element | null } | undefined;
 /** What had the focus when a tap opened this panel. What the panel draws at once can have taken it by the time that the page hears of it. */
@@ -242,6 +245,6 @@ export function swapPanel(from: string, to: string): void {
 export function fillWithPanel(full: boolean): void {
   go(href(place.path, { ...Object.fromEntries(place.query), [FULL]: full ? 1 : undefined }), { replace: true });
 }
-export const closePanel = (): void => back(withPanel(place.hash), true);
+export const closePanel = (): void => (entry.over ? history.back() : back(withPanel(place.hash), true));
 /** The same for one that asks for it later, as after an answer. By then another one can be open in its place. */
 export const closeThis = (panel: string): void => { if (place.query.get(PANEL) === panel) closePanel(); };

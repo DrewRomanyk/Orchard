@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { cn } from "cn";
-import { together } from "../api/host.ts";
+import { together, type Loaded } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Bundles, Pack, Project, WhoAccepts, Workflow, WorkflowUse } from "../api/types.ts";
 import { ArrowDown, ArrowLeft, ArrowRight } from "../components/icons.tsx";
@@ -8,15 +8,15 @@ import { PanelLink, PanelTitle, useRoomForPanel } from "../frame/SidePanel.tsx";
 import { whatScrolls } from "../talk/follow.ts";
 import { plain } from "../text/inert.ts";
 import { Doc, Inert, Said } from "../text/Text.tsx";
-import { acceptsPanel, flowPanel, goesAgainFor, goesOnFrom, isOfPullRequest, readFlowPanel, stepsOfFlow, type FlowPart, type FlowPhase, type FlowStep } from "../ui/flow.ts";
+import { acceptsPanel, agentOf, flowPanel, goesAgainFor, isOfPullRequest, readFlowPanel, stepsOfFlow, type FlowPart, type FlowPhase, type FlowStep } from "../ui/flow.ts";
 import { toSettings } from "../ui/groups.ts";
-import { Facts, Missing, More, Title, Wait } from "../ui/parts.tsx";
+import { Facts, Missing, More, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { phasesOfFlow } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
 import { closePanel, href, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { useRead, useReads } from "../ui/use.ts";
 import { count, NEW_AGENT, suggestionWords } from "../ui/words.ts";
-import { acceptWords, stateOf } from "./acceptDraft.ts";
+import { acceptWords, isForLead, stateOf } from "./acceptDraft.ts";
 import { Folder, Off, SkillText, Source, wordsOf } from "./Packs.tsx";
 import { MOST } from "./Tries.tsx";
 
@@ -40,6 +40,9 @@ function known(id: string, packs: Pack[], bundles: Bundles): Known | undefined {
 
 const usePacks = () => together({ packs: useRead(paths.read.packs), bundles: useRead(paths.read.bundles) });
 
+/** Without a frame a stranger's name for something stands in quotes, or it could pass for a sentence of Orchard's. */
+const named = (words: string | undefined, name: string) => (words === undefined ? name : `“${name}”`);
+
 /** What a stranger wrote stands in a frame that names them. */
 const Framed = ({ by, children }: { by: string | undefined; children: ReactNode }) =>
   (by === undefined ? <div className="grid grid-cols-[minmax(0,1fr)] gap-4">{children}</div> : <Said by={by}><div className="grid grid-cols-[minmax(0,1fr)] gap-4">{children}</div></Said>);
@@ -47,7 +50,7 @@ const Framed = ({ by, children }: { by: string | undefined; children: ReactNode 
 /** One workflow: what a task of it goes through, from the left to the right. */
 export function WorkflowPage({ id }: { id: string }) {
   return (
-    <Wait of={usePacks()} what="the workflow">
+    <WaitPage of={usePacks()} name="workflow">
       {({ packs, bundles }) => {
         const one = known(id, packs, bundles);
         return one ? <FlowDetail {...one} bundles={bundles} /> : (
@@ -56,11 +59,12 @@ export function WorkflowPage({ id }: { id: string }) {
           </Missing>
         );
       }}
-    </Wait>
+    </WaitPage>
   );
 }
 
 function FlowDetail({ flow, pack, bundles, words }: Known & { bundles: Bundles }) {
+  const who = useWhoAccepts(flow);
   return (
     <div className="mx-auto grid w-full max-w-[calc(var(--col-table)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-7 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <header className="grid grid-cols-[minmax(0,1fr)] gap-1">
@@ -71,9 +75,9 @@ function FlowDetail({ flow, pack, bundles, words }: Known & { bundles: Bundles }
       </header>
       <Framed by={words}>
         <p className="max-w-(--col-reading)"><Inert text={flow.description} /></p>
-        <Lanes flow={flow} pack={pack} />
       </Framed>
-      <WhoAcceptsIt flow={flow} />
+      <Lanes {...{ flow, pack, words, who }} />
+      <WhoAcceptsIt flow={flow} who={who} />
       <HowToChange pack={pack} />
     </div>
   );
@@ -102,11 +106,15 @@ const ABREAST: Record<number, [lanes: string, arrow: string]> = {
   4: ["@4xl:grid-cols-4", "@4xl:top-3 @4xl:-left-5 @4xl:translate-x-0 @4xl:rotate-0"],
 };
 
-function Lanes({ flow, pack }: { flow: Workflow; pack: Pack }) {
+interface Shown extends Known {
+  who: Who;
+}
+
+function Lanes({ flow, pack, words, who }: Shown) {
   const phases = phasesOfFlow(flow);
   const design = !isOfPullRequest(flow);
   const [lanes, arrow] = ABREAST[phases.length + Number(design)] ?? ABREAST[3]!;
-  const lane = { flow, pack, arrow };
+  const lane = { flow, pack, words, who, arrow };
   return (
     <div className="@container grid grid-cols-[minmax(0,1fr)] gap-3">
       <Lost flow={flow} />
@@ -140,48 +148,57 @@ function Lane({ first, off, arrow, head, children }: { first: boolean; off: bool
   );
 }
 
-function PhaseLane({ flow, pack, arrow, phase, first }: { flow: Workflow; pack: Pack; arrow: string; phase: FlowPhase; first: boolean }) {
+function PhaseLane({ flow, pack, words, who, arrow, phase, first }: Shown & { arrow: string; phase: FlowPhase; first: boolean }) {
   const part: FlowPart = { is: "phase", name: phase.word };
   return (
     <Lane first={first} off={phase.off !== undefined} arrow={arrow} head={
       <div>
         <h2 className="text-base">
           <Tap flow={flow} part={part} className="flex min-h-8 items-center justify-between gap-2 rounded-md px-1 aria-expanded:bg-accent touch:min-h-touch">
-            <span className="min-w-0 font-semibold"><Inert text={phase.word} /></span>{phase.off && <span className={cn(SMALL, "shrink-0 font-normal")}>Optional</span>}
+            <span className="min-w-0 font-semibold"><Inert text={named(words, phase.word)} /></span>{phase.off && <span className={cn(SMALL, "shrink-0 font-normal")}>Optional</span>}
           </Tap>
         </h2>
-        <Below flow={flow} pack={pack} part={part} name={plain(phase.word)} />
+        <Below {...{ flow, pack, words, part }} name={plain(phase.word)} />
       </div>
     }>
       <ol aria-label={`Steps of ${plain(phase.word)}`} className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
-        {phase.steps.map((one) => <StepCard key={one.step.name} {...{ flow, pack, phase, one }} />)}
+        {phase.steps.map((one) => <StepCard key={one.step.name} {...{ flow, pack, words, who, phase, one }} />)}
       </ol>
     </Lane>
   );
 }
 
-function StepCard({ flow, pack, phase, one }: { flow: Workflow; pack: Pack; phase: FlowPhase; one: FlowStep }) {
+/** Who does a step, seen from the one right before it. */
+function agentWords(phase: FlowPhase, one: FlowStep, words: string | undefined): string {
+  const { from, maybe } = agentOf(phase, one);
+  if (maybe) return `${NEW_AGENT}, or that of ${maybe.map(({ step }) => named(words, step.name)).join(" or ")}`;
+  if (!from) return NEW_AGENT;
+  // After a step with an agent of its own, "same" would name the wrong one.
+  return from === phase.steps[phase.steps.indexOf(one) - 1] ? "Same agent" : `Agent of ${named(words, from.step.name)}`;
+}
+
+/** Orchard makes every step of its own review of a pull request one, which its pack does not say. */
+const isReview = (flow: Workflow, { step }: FlowStep) => step.review || isOfPullRequest(flow);
+
+function StepCard({ flow, pack, words, who, phase, one }: Shown & { phase: FlowPhase; one: FlowStep }) {
   const { step, off } = one;
   const part: FlowPart = { is: "step", name: step.name };
-  const from = goesOnFrom(phase, one);
-  // After a step with an agent of its own, "same" would name the wrong one.
-  const agent = !from ? NEW_AGENT : from === phase.steps[phase.steps.indexOf(one) - 1] ? "Same agent" : `Agent of ${from.step.name}`;
-  const about = [off && "Optional", agent, step.review && "Independent review", step.readOnly ? "Reads only" : "May change files"].filter(Boolean).join(" · ");
+  const about = [off && "Optional", agentWords(phase, one, words), isReview(flow, one) && "Independent review", step.readOnly ? "Reads only" : "May change files"].filter(Boolean).join(" · ");
   return (
     <li className="min-w-0">
       <Tap flow={flow} part={part} className={cn(CARD, off && "border-dashed border-input")}>
-        <span className="font-semibold"><Inert text={step.name} /></span>
+        <span className="font-semibold"><Inert text={named(words, step.name)} /></span>
         <span className={SMALL}><Inert text={about} /></span>
       </Tap>
-      <Below flow={flow} pack={pack} part={part} name={plain(step.name)} />
-      <p className={cn(SMALL, "flex items-center gap-1.5 pt-2 pl-3")}><ArrowDown className="size-3.5 shrink-0" />Then it waits for you</p>
+      <Below {...{ flow, pack, words, part }} name={plain(step.name)} />
+      <p className={cn(SMALL, "flex items-center gap-1.5 pt-2 pl-3")}><ArrowDown className="size-3.5 shrink-0" />Then it waits for {whoseYes(who, step.name)}</p>
     </li>
   );
 }
 
 /**
- * Opens its part beside the page. Where there is no room for that, the page unfolds it right below, and what was tapped stays
- * under the finger although another part above it may close.
+ * Opens its part beside the page. Where there is no room for that, the page unfolds it right below. What was tapped stays
+ * under the finger, although another part above it may close, or the lanes may find less room.
  */
 function Tap({ flow, part, className, children }: { flow: Workflow; part: FlowPart; className: string; children: ReactNode }) {
   const room = useRoomForPanel();
@@ -198,18 +215,17 @@ function Tap({ flow, part, className, children }: { flow: Workflow; part: FlowPa
         const own = event.currentTarget;
         const { top } = own.getBoundingClientRect();
         openPanel(at);
-        if (!room) requestAnimationFrame(() => whatScrolls(own).scrollBy(0, own.getBoundingClientRect().top - top));
+        requestAnimationFrame(() => whatScrolls(own).scrollBy(0, own.getBoundingClientRect().top - top));
       }}>{children}</a>
   );
 }
 
-function Below({ flow, pack, part, name }: { flow: Workflow; pack: Pack; part: FlowPart; name: string }) {
+function Below({ part, name, ...one }: Known & { part: FlowPart; name: string }) {
   const { query } = usePlace();
-  if (useRoomForPanel() || query.get("panel") !== flowPanel(flow.id, part)) return null;
+  if (useRoomForPanel() || query.get("panel") !== flowPanel(one.flow.id, part)) return null;
   return (
     <section aria-label={name} className="mt-1.5 grid grid-cols-[minmax(0,1fr)] gap-4 rounded-md border border-border bg-background p-3">
-      {/* The page has the frame around all of it already. */}
-      <PartBody flow={flow} pack={pack} words={undefined} part={part} />
+      <PartBody {...one} part={part} />
     </section>
   );
 }
@@ -271,13 +287,14 @@ function DesignBody({ flow, words }: { flow: Workflow; words: string | undefined
   </>;
 }
 
-function PhaseBody({ phase: { word, off, steps }, words }: { phase: FlowPhase; words: string | undefined }) {
+function PhaseBody({ phase, words }: { phase: FlowPhase; words: string | undefined }) {
+  const { word, off, steps } = phase;
   const agents = steps.filter(({ begins }) => begins).length;
   return <>
-    {off && <Framed by={words}><Off of={off} /></Framed>}
+    {off && <Off of={off} />}
     <p>{steps.length === 1 ? "It has one step, and a new agent does it." : `Its ${steps.length} steps follow each other. ${agents === 1 ? "One agent does all of them." : agents === steps.length ? "Each has an agent of its own." : `${agents} agents share them.`}`} The result of each step needs a yes before the next one begins.</p>
     <ol aria-label={`What ${plain(word)} does`} className="grid list-decimal gap-1 pl-5">
-      {steps.map(({ step, begins, off }) => <li key={step.name}><Inert text={step.name} /> <span className={QUIET}>{[off && "optional", begins ? "new agent" : "same agent"].filter(Boolean).join(", ")}</span></li>)}
+      {steps.map((one) => <li key={one.step.name}><Inert text={named(words, one.step.name)} /> <span className={QUIET}><Inert text={[one.off && "Optional", agentWords(phase, one, words)].filter(Boolean).join(" · ")} /></span></li>)}
     </ol>
   </>;
 }
@@ -287,14 +304,16 @@ const WHEN = {
   check_unless_later: "If its agent ends without a result, Orchard sends it back by itself. A failed check does that too, unless you switch on a later step that changes files.",
   end: "Orchard sends it back by itself only if its agent ends without a result.",
 };
+const HOW_OFTEN = `You choose how often, up to ${MOST} times for all steps together.`;
 
 function StepBody({ flow, pack, words, phase, one }: Known & { phase: FlowPhase; one: FlowStep }) {
   const { step, off } = one;
-  const from = goesOnFrom(phase, one);
+  const { from, maybe } = agentOf(phase, one);
+  const again = goesAgainFor(flow, step.name);
   return <>
+    {off && <Off of={off} />}
+    {phase.off && <p className={QUIET}>Its phase <Inert text={named(words, phase.word)} /> is off until you switch it on for a task.{off && " This step needs both."}</p>}
     <Framed by={words}>
-      {off && <Off of={off} />}
-      {phase.off && !off && <p className={QUIET}>Its phase <Inert text={phase.word} /> is off until you switch it on for a task.</p>}
       <Has name="What it asks of the agent"><p><Inert text={step.purpose} /></p></Has>
       <Has name="Done when"><p><Inert text={step.proof} /></p></Has>
       {step.skills.length > 0 && (
@@ -305,11 +324,12 @@ function StepBody({ flow, pack, words, phase, one }: Known & { phase: FlowPhase;
       )}
     </Framed>
     <Facts rows={[
-      ["Agent", from ? <>The agent of <Inert text={from.step.name} /> goes on.</> : "A new agent begins here."],
+      ["Agent", from ? <>The agent of <Inert text={named(words, from.step.name)} /> goes on.</>
+        : maybe ? <>A new agent begins here. If you switch on <Inert text={maybe.map(({ step }) => named(words, step.name)).join(" or ")} />, that agent goes on.</> : "A new agent begins here."],
       ["Files", step.readOnly ? "It only reads and changes none." : "It may change them, on a branch of its own."],
-      ...(step.review ? [["Review", "It reviews what others made, and ends with a word: clear, or what it found."] satisfies [string, string]] : []),
+      ...(isReview(flow, one) ? [["Review", "It reviews what others made, and ends with a word: clear, or what it found."] satisfies [string, string]] : []),
       ["Model", "You choose it for each task. A workflow cannot name one yet."],
-      ["Tries", `${WHEN[goesAgainFor(flow, step.name)]} You choose how often, up to ${MOST} times for all steps together.`],
+      ["Tries", again === "never" ? "Orchard does not send it back by itself." : `${WHEN[again]} ${HOW_OFTEN}`],
       ["Its result", isOfPullRequest(flow) ? "It always comes to you." : "It waits for you, unless you let the Lead of a project accept it."],
       ...(step.accept ? [["Suggestion", `The workflow suggests: ${suggestionWords(step.accept)} That counts only if you choose it.`] satisfies [string, string]] : []),
     ]} />
@@ -321,10 +341,31 @@ function Section({ name, children }: { name: string; children: ReactNode }) {
   return <section aria-labelledby={id} className="grid max-w-(--col-reading) grid-cols-[minmax(0,1fr)] gap-2.5"><h2 id={id} className={HEAD}>{name}</h2>{children}</section>;
 }
 
-/** The only thing about a workflow that one can change so far. It is a choice for each project. */
-function WhoAcceptsIt({ flow }: { flow: Workflow }) {
+interface Who {
+  projects: Loaded<Project[]>;
+  all: Loaded<WhoAccepts>[];
+  /** The steps whose result a Lead accepts in some project. Absent until that is known of all of them. */
+  byLead: Set<string> | undefined;
+}
+
+function useWhoAccepts(flow: Workflow): Who {
+  const own = isOfPullRequest(flow);
   const projects = useRead(paths.read.projects);
-  const all = useReads(isOfPullRequest(flow) ? [] : (projects.value ?? []).map(({ id }) => paths.read.accepts(id)));
+  const all = useReads(own ? [] : (projects.value ?? []).map(({ id }) => paths.read.accepts(id)));
+  const each = projects.value?.map(({ lead }, i) => {
+    const accepts = all[i]?.value;
+    const setting = accepts?.settings.find(({ workflow }) => workflow === flow.id);
+    return accepts && (setting && !accepts.onlyByTap && stateOf(setting, lead) === "counts" ? setting.phases.filter(isForLead).map(({ phase }) => phase) : []);
+  });
+  const byLead = own ? [] : each?.every((one) => one !== undefined) ? each.flat() : undefined;
+  return { projects, all, byLead: byLead && new Set(byLead) };
+}
+
+const whoseYes = ({ byLead }: Who, step: string) => (!byLead ? "a yes" : byLead.has(step) ? "you or a Lead" : "you");
+
+/** The only thing about a workflow that one can change so far. It is a choice for each project. */
+function WhoAcceptsIt({ flow, who: { projects, all } }: { flow: Workflow; who: Who }) {
+  const room = useRoomForPanel();
   return (
     <Section name="Who accepts results">
       {isOfPullRequest(flow) ? <p>You accept every result, because whoever wrote the pull request can steer what an agent says about it.</p> : (
@@ -338,7 +379,7 @@ function WhoAcceptsIt({ flow }: { flow: Workflow }) {
                     <Wait of={all[i] ?? {}} what="who accepts">{(accepts) => <p className={QUIET}><InProject {...{ project, accepts, flow }} /></p>}</Wait>
                   </div>
                   {project.lead
-                    ? <PanelLink panel={acceptsPanel(project.id, flow.id)} aria-label={`Change who accepts results in ${plain(project.name)}`} className={LINK}>Change</PanelLink>
+                    ? <PanelLink panel={acceptsPanel(project.id, flow.id)} over={!room} aria-label={`Change who accepts results in ${plain(project.name)}`} className={LINK}>Change</PanelLink>
                     : <a href={toSettings(project.id, "lead")} aria-label={`Choose a Lead for ${plain(project.name)}`} className={LINK}>Choose a Lead</a>}
                 </li>
               ))}

@@ -294,7 +294,7 @@ function Editor({ project, accepts, accounts, flow, setting, close }: Facts & { 
   return (
     <div className={cardVariants()}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">Who accepts the result of each phase?</h3>
+        <h3 className="font-semibold">Who accepts the result of each step?</h3>
         {flow.phases.some((phase) => phase.accept) && <Button variant="outline" onClick={() => write(suggestedOf(flow))}>Fill in what the workflow suggests</Button>}
       </div>
       <ol className="grid list-none grid-cols-[minmax(0,1fr)] gap-5">

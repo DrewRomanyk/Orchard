@@ -2727,7 +2727,6 @@ export class Mock {
     this.changed([], [id]);
   }
 
-  /** What the owner set, by project. */
   /** So many open tasks keep an earlier text of a workflow, by its ID. */
   readonly earlier = new Map<string, number>();
 
@@ -2739,6 +2738,7 @@ export class Mock {
     });
   }
 
+  /** What the owner set, by project. */
   readonly accepts = new Map<string, T.AcceptSetting[]>();
 
   #accepts(id: string): T.WhoAccepts {

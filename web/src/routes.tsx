@@ -84,8 +84,8 @@ const ROUTES = [
   route("settings/projects", () => <SettingsPage section="projects" />),
 ];
 
-/** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. `same` leaves out what does not make it another panel. Without room beside it, the page that `unfolds` it shows it itself. */
-const PANELS: Record<string, { name: string; fills?: true; same?: (of: string) => string; unfolds?: (of: string, path: string[]) => boolean; draw: (of: string) => ReactNode }> = {
+/** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. `same` leaves out what does not make it another panel. A page `spreads` that needs the room of the sidebar beside it. Without room beside it, the page that `unfolds` it shows it itself. */
+const PANELS: Record<string, { name: string; fills?: true; spreads?: true; same?: (of: string) => string; unfolds?: (of: string, path: string[]) => boolean; draw: (of: string) => ReactNode }> = {
   lead: {
     name: "The Lead", fills: true, same: (of) => leadPanel(readLeadPanel(of).project),
     draw: (of) => { const { project, about } = readLeadPanel(of); return <LeadPanel key={project} id={project} about={about} />; },
@@ -100,7 +100,7 @@ const PANELS: Record<string, { name: string; fills?: true; same?: (of: string) =
   changes: { name: "Changes", fills: true, draw: (of) => <MadePanel key={of} what="changes" of={of} /> },
   checks: { name: "Checks", fills: true, draw: (of) => <MadePanel key={of} what="checks" of={of} /> },
   accepts: { name: "Who accepts results", draw: (of) => <AcceptsPanel key={of} of={of} /> },
-  flow: { name: "A part of a workflow", unfolds: (of, [first, id]) => first === "packs" && id !== undefined && readFlowPanel(of)?.id === id, draw: (of) => <FlowPanel key={of} of={of} /> },
+  flow: { name: "A part of a workflow", spreads: true, unfolds: (of, [first, id]) => first === "packs" && id !== undefined && readFlowPanel(of)?.id === id, draw: (of) => <FlowPanel key={of} of={of} /> },
   thread: { name: "Thread", fills: true, draw: (thread) => <ThreadPanel key={thread} id={thread} /> },
 };
 
@@ -109,15 +109,15 @@ function panelIn(place: Place, room: boolean): Panel | undefined {
   const at = query.get("panel");
   const [, kind = "", of = ""] = /^([a-z-]+)\.(.+)$/.exec(at ?? "") ?? [];
   if (at === null || hash.length > LONGEST || !Object.hasOwn(PANELS, kind)) return undefined;
-  const { name, fills, same, unfolds, draw } = PANELS[kind]!;
+  const { name, fills, spreads, same, unfolds, draw } = PANELS[kind]!;
   if (!room && unfolds?.(of, path)) return undefined;
-  return { at: same?.(of) ?? at, link: at, name, body: draw(of), ...(fills && { full: isFull(place) }) };
+  return { at: same?.(of) ?? at, link: at, name, body: draw(of), ...(fills && { full: isFull(place) }), ...(spreads && { spreads }) };
 }
 
 const NOWHERE = "There is nothing at this address";
 
-/** Orchard's own addresses are far shorter. A longer one is not worth asking the Host about. */
-const LONGEST = 1000;
+/** Orchard's own addresses are shorter, also with the name of a step in it, in which one letter can take 20. A longer one is not worth asking the Host about. */
+const LONGEST = 2000;
 
 function draw({ hash, path, query }: Place): ReactNode {
   const found = hash.length <= LONGEST && ROUTES.find(({ parts }) =>

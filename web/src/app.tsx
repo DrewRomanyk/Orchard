@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
 import { read } from "./api/paths.ts";
 import { BarEnd } from "./frame/Bar.tsx";
@@ -64,15 +64,26 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   useEffect(() => setSearching(false), [hash]);
   useCommandKey("k", search);
   useNewTaskKey(target, place);
-  const folded = useSettings().sidebar === "folded";
+  const room = useRoomForPanel();
+  const usual = !useWide("(min-width: 90rem)");
+  // It folds for the page only as long as the panel is there. That is no choice of the owner, so it is not kept, and they can still unfold it.
+  const spreads = room && usual && panel?.spreads === true;
+  const [anyway, setAnyway] = useState(false);
+  useEffect(() => { if (!spreads) setAnyway(false); }, [spreads]);
+  const chosen = useSettings().sidebar === "folded";
+  const folded = chosen || spreads && !anyway;
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute("data-spread", folded && !chosen);
+    return () => document.documentElement.removeAttribute("data-spread");
+  }, [folded, chosen]);
   const fold = useCallback(() => {
     // What had the focus in there goes with it.
     const inside = document.activeElement?.closest("[data-frame]");
-    choose({ sidebar: folded ? undefined : "folded" });
+    if (folded || !spreads) choose({ sidebar: folded ? undefined : "folded" });
+    if (spreads) setAnyway(folded);
     if (inside) focusOn("fold");
-  }, [folded]);
+  }, [folded, spreads]);
   useCommandKey("b", fold, wide);
-  const room = useRoomForPanel();
   // The page stays there behind it, as it is.
   const full = room && panel?.full === true;
   usePanelFocus(panel, place, room);

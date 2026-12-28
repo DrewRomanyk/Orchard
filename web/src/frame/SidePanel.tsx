@@ -21,6 +21,8 @@ export interface Panel {
   body: ReactNode;
   /** Whether it has the place of the page too. Absent if it never can. */
   full?: boolean;
+  /** The page beside it needs the room, so the sidebar folds where the window is no wider than usual. */
+  spreads?: true;
 }
 
 /** Whether there is room for the panel beside the page. Without it, the panel is there in place of the page. */
@@ -44,15 +46,15 @@ export function PanelTitle({ name, end, children }: { name: string; end?: ReactN
   );
 }
 
-/** Opens a panel beside the page that one is on, and leaves the page as it is. `open` is whether it is there, if its address alone does not say so. */
-export function PanelLink({ panel, open, onClick, ...props }: Omit<ComponentProps<"a">, "href"> & { panel: string; open?: boolean }) {
+/** Opens a panel beside the page that one is on, and leaves the page as it is. `open` is whether it is there, if its address alone does not say so. `over` is for `openPanel`. */
+export function PanelLink({ panel, open, over, onClick, ...props }: Omit<ComponentProps<"a">, "href"> & { panel: string; open?: boolean; over?: boolean }) {
   const { hash, query } = usePlace();
   return (
     <a {...props} href={withPanel(hash, panel)} aria-current={(open ?? query.get("panel") === panel) || undefined} onClick={(event) => {
       onClick?.(event);
       if (opensElsewhere(event)) return;
       event.preventDefault();
-      openPanel(panel);
+      openPanel(panel, over);
     }} />
   );
 }

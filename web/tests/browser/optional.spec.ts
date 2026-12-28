@@ -226,6 +226,7 @@ test("the page of a workflow says what is off, and when it is worth having", asy
   await expect(page.getByText(`${off} “When members get the change behind a feature flag.”`)).toBeVisible();
   await phases.getByRole("link", { name: /^Log check/ }).click();
   await expect(page.getByText(`${off} “When a mistake would only show in the logs.”`)).toBeVisible();
+  await expect(page.getByText("Its phase Rollout is off until you switch it on for a task. This step needs both.")).toBeVisible();
   // The step before it may be the last one that changes files, and that depends on what the owner switches on.
   await phases.getByRole("link", { name: /^Build(?=.*agent)/ }).click();
   await expect(page.getByText("unless you switch on a later step that changes files")).toBeVisible();

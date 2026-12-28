@@ -42,9 +42,14 @@ export type FlowStep = FlowPhase["steps"][number];
 /** The steps in order, each with its phase. */
 export const stepsOfFlow = (flow: Workflow): { phase: FlowPhase; one: FlowStep }[] => phasesOfFlow(flow).flatMap((phase) => phase.steps.map((one) => ({ phase, one })));
 
-/** The step whose agent goes on with this one. Absent if a new agent begins it. */
-export function goesOnFrom({ steps }: FlowPhase, one: FlowStep): FlowStep | undefined {
-  return one.begins ? undefined : steps.slice(0, steps.indexOf(one)).findLast(({ step }) => step.sharesAgent);
+/**
+ * Whose agent goes on with this step: that of `from`. If all before it that share their agent can be left out, a new one begins
+ * unless one of `maybe` is switched on. With neither, a new one always begins.
+ */
+export function agentOf({ steps }: FlowPhase, one: FlowStep): { from?: FlowStep; maybe?: FlowStep[] } {
+  const before = one.step.sharesAgent ? steps.slice(0, steps.indexOf(one)).filter(({ step }) => step.sharesAgent) : [];
+  const from = before.findLast(({ off }) => !off);
+  return from ? { from } : before.length ? { maybe: before } : {};
 }
 
 /** The first sentence of a description, for a row. A dot within a word or a number ends none. */
@@ -55,11 +60,15 @@ export const isOfPullRequest = ({ id }: Workflow): boolean => id === "orchard/re
 
 /**
  * What sends the work of a step back by itself. A failed check does it only for the last step that changes files, so for an
- * earlier one it depends on whether the owner switches a later one on.
+ * earlier one it depends on whether the owner switches a later one on. A phase is switched on with all of its steps that are
+ * not optional themselves. Nothing sends back a review that began from the link of a pull request.
  */
-export function goesAgainFor({ phases }: Workflow, name: string): "check" | "check_unless_later" | "end" {
-  const at = phases.findIndex((step) => step.name === name);
-  if (at < 0 || phases[at]!.readOnly) return "end";
-  const later = phases.slice(at + 1).filter(({ readOnly }) => !readOnly);
-  return later.some(({ optional }) => !optional) ? "end" : later.length ? "check_unless_later" : "check";
+export function goesAgainFor(flow: Workflow, name: string): "check" | "check_unless_later" | "end" | "never" {
+  if (isOfPullRequest(flow)) return "never";
+  const all = stepsOfFlow(flow);
+  const at = all.findIndex(({ one }) => one.step.name === name);
+  if (at < 0 || all[at]!.one.step.readOnly) return "end";
+  const later = all.slice(at + 1).filter(({ one }) => !one.step.readOnly);
+  const comesToo = ({ phase, one }: (typeof all)[number]) => !one.off && (!phase.off || phase === all[at]!.phase);
+  return later.some(comesToo) ? "end" : later.length ? "check_unless_later" : "check";
 }
