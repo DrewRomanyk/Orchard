@@ -38,11 +38,12 @@ export function placeOf(item: InboxItem): string {
 /**
  * The Host's ID stays when a phase needs something else. A second result, stop, time out of sight or design can take the place
  * of the first while this page hears nothing, so their time counts too, or the text that names the revision. The ID of
- * a pull request has the try in it.
+ * a pull request has the try in it. Of several questions one can be answered first, and the others are nothing new, so for
+ * a question its time counts and not which one it is.
  */
 function thingOf({ id, kind, taskId, phaseId, requestId, artifactId, actionId, at, detail }: InboxItem): string {
-  const which = kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" || kind === "wish" ? id : kind === "news" || kind === "to_open" || kind === "to_settle" ? at : kind === "rollout" ? `${id} ${detail}` : "";
-  return JSON.stringify([kind, taskId, phaseId ?? "", requestId ?? actionId ?? artifactId ?? "", which]);
+  const which = kind === "question" || kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" || kind === "wish" ? id : kind === "news" || kind === "to_open" || kind === "to_settle" ? at : kind === "rollout" ? `${id} ${detail}` : "";
+  return JSON.stringify([kind, taskId, phaseId ?? "", (kind === "question" ? undefined : requestId) ?? actionId ?? artifactId ?? "", which]);
 }
 
 /** Systems show a few lines, and a text without an end should not fill the screen. */
@@ -61,7 +62,7 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
       thing: thingOf(item),
       title: `${stateWord[item.kind]} · ${line(item.project)}`,
       // The words of a question are a worker's, or the Lead's. They stand in quotes and never in the title.
-      body: item.kind === "question" ? `${line(item.detail)}\nAsked: “${line(item.title)}”` : line(item.kind === "news" ? updateWords(item.title) : item.title),
+      body: item.kind === "question" ? `${line(item.detail)}\n${item.questions === undefined ? "Asked" : `${item.questions} questions, the first`}: “${line(item.title)}”` : line(item.kind === "news" ? updateWords(item.title) : item.title),
       to: placeOf(item),
     })),
     ...proposals.map(({ projectId, message }) => ({

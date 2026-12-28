@@ -388,7 +388,7 @@ export function Output({ text, state, live = false }: { text: string; state: Che
 }
 
 export function Field({ label, hint, children }: {
-  label: string;
+  label: ReactNode;
   hint?: ReactNode;
   children: (ids: { id: string; "aria-describedby"?: string }) => ReactNode;
 }) {

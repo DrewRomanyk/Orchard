@@ -841,6 +841,7 @@ impl Visitor {
             shown: merge.shown.clone(),
             proposal: None,
             again_of: None,
+            retry_of: None,
         };
         desk.act(owner, artifact, act).await.map(drop)
     }

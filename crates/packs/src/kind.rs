@@ -956,10 +956,10 @@ impl Kind {
         decide: &mut dyn FnMut() -> Result<(), String>,
     ) -> (Acted, String) {
         let mut body = self.action_body(act, "act");
+        if let Some(account) = account {
+            body["account"] = json!(account);
+        }
         if self.asks_before.contains(act.action) {
-            if let Some(account) = account {
-                body["account"] = json!(account);
-            }
             let mut decision = None;
             let mut check = || {
                 let answer = decide();

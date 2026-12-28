@@ -4,9 +4,11 @@ import type { InboxItem, InitiativeSummary } from "../../src/api/types.ts";
 import { answersIn, needsOf, noticeOf, type Need } from "../../src/ui/notices.ts";
 import { tellEnd, Teller, type Board } from "../../src/ui/teller.ts";
 
+/** Each run asks at its own time, and all of its questions at the same one. */
+const askedAt = (requestId: string) => `2026-12-21T22:20:00.${String(requestId.charCodeAt(0) || 0).padStart(3, "0")}Z`;
 const inInbox = (requestId: string, more: Partial<InboxItem> = {}): InboxItem => ({
   id: "p-1", section: "needs_you", kind: "question", title: `Which ${requestId}?`, detail: "Ring at night", taskId: "t-1", project: "Bells",
-  at: "2026-12-21T22:20:00Z", phaseId: "p-1", requestId, ...more,
+  at: askedAt(requestId), phaseId: "p-1", requestId, ...more,
 });
 const item = (requestId: string, more?: Partial<InboxItem>): Need => needsOf({ items: [inInbox(requestId, more)], leads: [], proposals: [], drafts: [], asks: [], threads: [], kinds: [] }, [], [])[0]!;
 const initiative = (state: InitiativeSummary["state"], id = "i-1"): InitiativeSummary =>
@@ -115,6 +117,19 @@ test("a second result of the same phase is new, and a question after a question 
   await page.hear([item("b")], "all", true);
   assert.equal(browser.rang.length, 3);
   assert.deepEqual(browser.bodies(), ["Ring at night\nAsked: “Which b?”"]);
+});
+
+test("several questions of one worker are one thing, however many of them are answered already", async () => {
+  const browser = new Browser(), page = browser.window();
+  await page.hear([], "all", true);
+  await page.hear([item("a", { questions: 3 })], "all", true);
+  assert.deepEqual(browser.rang, ["Ring at night\n3 questions, the first: “Which a?”"]);
+  await page.hear([item("b", { questions: 2, at: askedAt("a") })], "all", true);
+  await page.hear([item("c", { at: askedAt("a") })], "all", true);
+  assert.equal(browser.rang.length, 1);
+  assert.deepEqual(browser.bodies(), ["Ring at night\nAsked: “Which c?”"]);
+  await page.hear([item("d")], "all", true);
+  assert.equal(browser.rang.length, 2, "what the next worker asks is new");
 });
 
 test("a worker that Orchard cannot see is told once for as long as that lasts, and goes when Orchard sees it again", async () => {
