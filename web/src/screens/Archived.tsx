@@ -90,8 +90,8 @@ export function useArchiving(project: Project) {
   };
 }
 
-/** `back` is what gets the focus if the owner lets it be. */
-export function ArchiveArea({ project, step, archive, cancel, back }: { project: Project; back: string } & ReturnType<typeof useArchiving>) {
+/** `back` is what gets the focus if the owner lets it be. In a `Question` it has the frame of that. */
+export function ArchiveArea({ project, step, archive, cancel, back, inQuestion = false }: { project: Project; back: string; inQuestion?: boolean } & ReturnType<typeof useArchiving>) {
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3 empty:hidden">
       <Place id={PLACE} />
@@ -102,7 +102,7 @@ export function ArchiveArea({ project, step, archive, cancel, back }: { project:
           <Button variant="outline" onClick={archive}>Try again</Button>
         </div>
       )}
-      {step === "asks" && <ArchiveIt project={project} cancel={() => cancel(back)} />}
+      {step === "asks" && <ArchiveIt project={project} cancel={() => cancel(back)} inQuestion={inQuestion} />}
     </div>
   );
 }
@@ -111,7 +111,8 @@ const tasks = (list: Archiving["halfSent"]) => (
   <ul className="pl-4.5">{list.map(({ taskId, title }) => <li key={taskId}><a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a></li>)}</ul>
 );
 
-function ArchiveIt({ project, cancel }: { project: Project; cancel: () => void }) {
+function ArchiveIt({ project, cancel, inQuestion }: { project: Project; cancel: () => void; inQuestion: boolean }) {
+  const Heading = inQuestion ? QuestionTitle : "h2";
   const read = useRead(paths.read.archiving(project.id));
   const { change, send } = useArchive(project);
   const shown = useShown(read.value, {
@@ -122,8 +123,8 @@ function ArchiveIt({ project, cancel }: { project: Project; cancel: () => void }
     halfSent: (was, now) => (now.length > was.length ? "a pull request that did not get to its end" : undefined),
   });
   return (
-    <section className={cardVariants()} aria-labelledby="archiving">
-      <h2 id="archiving" tabIndex={-1} className="font-sans text-lg font-semibold">Archive <ProjectName of={project} />?</h2>
+    <section className={inQuestion ? "grid grid-cols-[minmax(0,1fr)] gap-3" : cardVariants()} aria-labelledby="archiving">
+      <Heading id="archiving" tabIndex={-1} className="font-sans text-lg font-semibold">Archive <ProjectName of={project} />?</Heading>
       <Wait of={read} what="what is under way in it">
         {({ running, waitedForBy, halfSent }) => (
           <>

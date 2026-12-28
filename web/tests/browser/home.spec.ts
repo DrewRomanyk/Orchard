@@ -631,16 +631,25 @@ function ticket(mock: Mock, taskId: string, key: string, confirmed = true): void
 test("the ticket that a task follows stands before its title, once the owner knows of it", async ({ page, orchard }) => {
   ticket(orchard.mock, "t-late", "WEB-142");
   await orchard.open();
-  await expect(row(page, "Refuse late saves").getByRole("link")).toHaveText("Result: WEB-142 Refuse late saves from a stopped worker");
+  const late = row(page, "Refuse late saves");
+  await expect(late.getByRole("link").and(page.locator(":not([data-chip] *)"))).toHaveText("Result: Refuse late saves from a stopped worker");
+  const chip = late.getByRole("link", { name: "WEB-142, Open: Members call" });
+  await expect(chip).toContainText("WEB-142");
   await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Design: Write the first-run guide");
   ticket(orchard.mock, "t-pays", "WEB-7");
   await page.reload();
   const work = page.getByRole("table", { name: "Working" });
-  await expect(work.getByRole("link", { name: "WEB-7 Show who pays before every start", exact: true })).toBeVisible();
+  await expect(work.getByRole("link", { name: "Show who pays before every start", exact: true })).toBeVisible();
+  await expect(work.getByRole("link", { name: /WEB-7/ })).toBeVisible();
   await audit(page);
   ticket(orchard.mock, "t-pays", "WEB-7", false);
   await page.reload();
   await expect(work.getByRole("link", { name: "Show who pays before every start", exact: true })).toBeVisible();
+  await expect(work.getByRole("link", { name: /WEB-7/ })).toHaveCount(0);
+  ticket(orchard.mock, "t-late", "WEB-142");
+  await page.reload();
+  await chip.click();
+  await expect(page).toHaveURL(/#\/home\?panel=artifact\.t-late\.art-WEB-142$/);
 });
 
 test("Home begins with what needs the owner, and without a project it says how to begin", async ({ page, orchard }) => {
