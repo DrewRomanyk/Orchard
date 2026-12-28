@@ -24,7 +24,7 @@ use orchard_core::{
 use orchard_store::{
     About, ActionEnd, ActionState, ActionWords, Allowed, Approve, AtPlace, ByRule, FlagMove, Kept,
     Looked, MayMove, NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal, RolloutEnd, RolloutTap,
-    RolloutView, Running, Seen, Tapped, ToActFor, Way,
+    RolloutView, Running, Seen, SeenArchiving, Tapped, ToActFor, Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -1406,6 +1406,32 @@ async fn a_task_with_an_open_flag_does_not_just_end() -> Result<()> {
             .await?,
     );
     assert_eq!(menu.view().await?.ended.unwrap().0, RolloutEnd::Over);
+    Ok(())
+}
+
+/// The owner can still tap at it, because off is possible at any time. No tap opens it.
+#[tokio::test]
+async fn in_an_archived_project_no_flag_goes_up() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    let (store, project) = (&menu.desk.store, &menu.desk.project);
+    let shown = store.archiving("home", project).await?;
+    let requests = shown.pull_requests.iter();
+    let requests: Vec<_> = requests.map(|one| (one.task.clone(), one.number)).collect();
+    let seen = SeenArchiving {
+        newest: shown.newest,
+        stops: &[],
+        open_tasks: shown.open_tasks,
+        pull_requests: &requests,
+        waited_for_by: &[],
+    };
+    done(store.archive_project(tap(), project, seen).await?);
+
+    done(menu.taps(RolloutTap::Pause).await?);
+    done(menu.goes_on().await?);
+    let held = Next::Stands(Why::Hold(Hold::Project));
+    assert_eq!(menu.tick().await?, held);
+    assert_eq!(menu.later(DAY).await?, held);
+    assert!(menu.wrote.is_empty(), "{:?}", menu.wrote);
     Ok(())
 }
 

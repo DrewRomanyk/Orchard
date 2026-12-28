@@ -51,7 +51,7 @@
               "role": "Where it runs"
             },
             {
-              "names": "{folder}/flags/flags.json#held-places",
+              "names": "{folder}/flags/members.json#held-places",
               "role": "Turns it on for members"
             },
             {
@@ -60,7 +60,7 @@
             }
           ],
           "rollout": [
-            "flag: {folder}/flags/flags.json#held-places",
+            "flag: {folder}/flags/members.json#held-places",
             "with: variant = held",
             "needs: this change",
             "runs in: https://github.com/ridgeline/web/deployments/production",
