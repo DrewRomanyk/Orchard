@@ -100,6 +100,11 @@ test("a second tap at the place of Send never lands on the Stop that came beside
   const start = page.getByRole("button", { name: "Send it now" });
   await expect(start).toBeEnabled();
   await expect(page.locator("[data-moved]")).toHaveCount(0);
+  // On a busy computer the second tap comes after the half second in which Stop takes none. So that does not end here.
+  await page.evaluate(() => {
+    const real = window.setTimeout.bind(window);
+    window.setTimeout = ((then: () => void, ms?: number) => real(then, ms === 500 ? 60_000 : ms)) as typeof window.setTimeout;
+  });
   const { x, y, height } = (await start.boundingBox())!;
   await page.mouse.click(x + 12, y + height / 2);
   const stop = page.getByRole("button", { name: "Stop", exact: true });

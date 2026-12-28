@@ -90,7 +90,7 @@ export function tapsLikeAPerson(page: Page): void {
  * back cookies, storage, workers, routes, scripts, the clock, other tabs, media and the size. It leaves permissions, what a
  * session of the developer tools set, keys that are still down, the place where its mouse presses or turns the wheel next, and
  * the history, which ends at 50 steps, so that a test which counts them would see none. The returned function takes back the
- * last two, and throws the page away after any of the others.
+ * last two, and throws the page away after any of the others, or if the history does not go.
  */
 function staysAsItWas(page: Page): () => Promise<void> {
   const context = page.context(), { keyboard, mouse } = page, down = new Set<string>();
@@ -105,13 +105,21 @@ function staysAsItWas(page: Page): () => Promise<void> {
   marks(keyboard, "up", (key) => down.delete(key));
   marks(mouse, "down", () => down.add("mouse"));
   marks(mouse, "up", () => down.delete("mouse"));
+  const throwAway = () => {
+    played.length = 0;
+    return context.close();
+  };
   return async () => {
-    if (isMarked || down.size > 0 || page.isClosed() || played.length >= MOST) {
-      played.length = 0;
-      return context.close();
-    }
+    if (isMarked || down.size > 0 || page.isClosed() || played.length >= MOST) return throwAway();
     await mouse.move(0, 0);
-    await (await reset(page)).send("Page.resetNavigationHistory");
+    const session = await reset(page);
+    try {
+      await session.send("Page.resetNavigationHistory");
+    } catch (error) {
+      // How Chrome refuses it while the page is on its way to another one. Which of the two it says depends on how far that is.
+      if (!/History cannot be pruned|Not attached to an active page/.test(String(error))) throw error;
+      await throwAway();
+    }
   };
 }
 
