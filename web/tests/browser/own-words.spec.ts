@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, more, test, type Orchard } from "./orchard.ts";
+import { audit, expect, more, NOTHING_SENT, test, type Orchard } from "./orchard.ts";
 
 // What the owner can do with their words while an agent works: one choice, wherever they write to one.
 
@@ -93,6 +93,12 @@ for (const elsewhere of [false, true]) test(`a message that another tab changed 
   expect(orchard.sent().at(-1)!.body).toMatchObject({ was: "Think twice about this", text: "Think short about this" });
 });
 
+/** On a busy computer a tap comes after the half second in which Stop takes none. So from now on that does not end. */
+const staysGuarded = (page: Page) => page.evaluate(() => {
+  const real = window.setTimeout.bind(window);
+  window.setTimeout = ((then: () => void, ms?: number) => real(then, ms === 500 ? 60_000 : ms)) as typeof window.setTimeout;
+});
+
 test("a second tap at the place of Send never lands on the Stop that came beside it", async ({ page, orchard }) => {
   const one = begun(orchard);
   orchard.mock.threads.ends(one, "stopped");
@@ -102,10 +108,8 @@ test("a second tap at the place of Send never lands on the Stop that came beside
   await expect(start).toBeEnabled();
   await expect(stop).toHaveCount(0);
   await expect(page.locator("[data-moved]")).toHaveCount(0);
+  await staysGuarded(page);
   await page.evaluate(() => {
-    // On a busy computer the second tap comes after the half second in which Stop takes none. So that does not end here.
-    const real = window.setTimeout.bind(window);
-    window.setTimeout = ((then: () => void, ms?: number) => real(then, ms === 500 ? 60_000 : ms)) as typeof window.setTimeout;
     // Stop can move as the row is filled, and then another guard is there as well. This is about the one for a Stop that came.
     const still = new CSSStyleSheet();
     still.replaceSync("[data-slot=words] button:has(svg.fill-current) { position: fixed; left: 0; top: 50%; z-index: 99 }");
@@ -117,8 +121,33 @@ test("a second tap at the place of Send never lands on the Stop that came beside
   const at = (await stop.boundingBox())!;
   expect(at.x).toBe(0);
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
-  await expect(page.getByText("The page had just moved this button, so nothing was sent.")).toBeVisible();
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
   expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/threads/h3/messages"]);
+});
+
+test("a tap at the place where the page has just moved Stop does not stop the agent", async ({ page, orchard }) => {
+  const lead = orchard.mock.project("prj-orchard").lead!;
+  await orchard.open("projects/prj-orchard/lead");
+  await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Look at the flag first");
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await expect(stop).toBeEnabled();
+  await expect(page.locator("[data-moved]")).toHaveCount(0);
+  await staysGuarded(page);
+  await stop.evaluate((el) => Object.assign(el, { stood: true }));
+  const was = (await stop.boundingBox())!;
+
+  // Somebody else gives the Lead another account. The page says so at Send, and that pushes Stop up.
+  lead.accountId = orchard.mock.world.accounts.find(({ id, available }) => available && id !== lead.accountId)!.id;
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(page.getByRole("button", { name: "I read what changed" })).toBeVisible();
+  const at = (await stop.boundingBox())!;
+  expect(was.y - at.y).toBeGreaterThan(at.height);
+  // A new one would have the other guard, for a Stop that just came.
+  expect(await stop.evaluate((el) => "stood" in el)).toBe(true);
+
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
 });
 
 test("Interrupt stays chosen as long as the words, and becomes a start only if the owner says so", async ({ page, orchard }) => {
