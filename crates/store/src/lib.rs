@@ -213,8 +213,9 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 
 /// Of everything in `schema.sql` and `host.sql`. Raise it with every change there, every new column
 /// too, because the Host copies the data only before it goes to another number. What
-/// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
-/// merged takes the next free number.
+/// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
+/// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
+/// is merged second takes the next free number.
 pub const VERSION: i64 = 70; // soft mark
 
 /// The version that brought the start of the work that can move.

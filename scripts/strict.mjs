@@ -46,7 +46,7 @@ const DECIDES = [
     /^web\/(playwright(\.\w+)?\.config\.ts|package\.json|scripts\/(?!(look|tailwind)\.ts$).+)$/,
     SCRIPTS],
   ["start", core("beforehand|handoff|lead|lib|limit|phase|point|room|run_for|same_agent|tries|wait"),
-    store("beforehand|begin|board|checks|conversations|host|leads|limits|pauses|plugins|projects|proposals|runs|threads|tries|values|waits|workers"),
+    store("artifact_links|beforehand|begin|board|checks|conversations|host|leads|limits|pauses|plugins|projects|proposals|read|runs|threads|tries|values|waits|workers"),
     host("by_use|worker|orchard/(accounts|asks|attached|beforehand|begin|checks|conversations|disk_room|fault|first|held_room|lead|limits|merges|mod|owner|places|plugins|previews|programs|repair|rooms|runs|threads|through|trials|worker)"),
     /^crates\/runner\/src\/(?!git\/|(adapter\/)?stand_in\.rs$)/, /^crates\/runner\/src\/git\/command\.rs$/, /^crates\/packs\/src\/runner\.rs$/, /^contracts\/runner\//, /^runners\/[^/]+\/[^/]+\.(mjs|sh|json)$/,
     // A release without a profile of its own has no points where it fails on purpose, and those can keep a closed room off.
