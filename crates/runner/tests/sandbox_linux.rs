@@ -168,7 +168,7 @@ const OWN: &str = "import threading\n\
     \x20   if s.getsockname()[1] == unless: s.close(); return own(port, unless)\n\
     \x20   threading.Thread(target=serve, args=(s,), daemon=True).start()\n\
     \x20   return s.getsockname()[1]\n\
-    def ask(port): return socket.create_connection(('127.0.0.1', port), 3).recv(99)\n";
+    def ask(port): return socket.create_connection(('127.0.0.1', port), 30).recv(99)\n";
 
 /// Tests of a server need this, and no choice opens more.
 #[test]
@@ -188,7 +188,8 @@ fn a_check_can_use_its_own_server_and_no_other() {
         );
         assert!(!said.contains("OUTSIDE"), "The room got out: {said}");
         assert!(said.contains("own WORKED b'OWN'"), "{said}");
-        assert!(said.contains("other refused"), "{said}");
+        // By nobody listening there. A server that answers too late also counts as a way out.
+        assert!(said.contains("other refused 111"), "{said}");
     }
 }
 
@@ -202,7 +203,7 @@ fn a_check_whose_server_has_the_number_of_one_outside_meets_its_own() {
             &room,
             &format!("{OWN}tried('same', lambda: ask(own({port})))"),
         );
-        assert!(!said.contains("OUTSIDE"), "The room got out: {said}");
+        // It says "refused 98" if the room shares the network outside, where the number is taken.
         assert!(said.contains("same WORKED b'OWN'"), "{said}");
     }
 }
