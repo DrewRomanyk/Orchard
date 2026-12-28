@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Button } from "../components/button.tsx";
 import { Close, Narrow, Widen } from "../components/icons.tsx";
-import { arrive, closed, giveBack, instead, isField, onTop, title } from "../ui/focus.ts";
+import { arrive, closed, instead, isField, onTop, title } from "../ui/focus.ts";
 import { Title } from "../ui/parts.tsx";
-import { closePanel, fillWithPanel, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
+import { closePanel, fillWithPanel, openerOf, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { useWide } from "../ui/use.ts";
 import { useWalk } from "./lines.ts";
@@ -58,11 +58,10 @@ export function PanelLink({ panel, open, onClick, ...props }: Omit<ComponentProp
 }
 
 /** From a menu. On a phone the panel hides the page, and a menu of a hidden page never finishes closing. So the panel comes after it, and the focus can go back to the button. */
-export function afterMenu(panel: string, button?: HTMLElement | null): void {
+export function afterMenu(panel: string): void {
   const at = location.hash;
   void closed().then(() => {
     if (location.hash !== at) return;
-    giveBack(button);
     openPanel(panel);
   });
 }
@@ -147,7 +146,7 @@ export function usePanelFocus(open: Panel | undefined, page: string, room: boole
     elsewhere = false;
     if (!was.room || !room) {
       // The page was away meanwhile, and its title takes the focus as it comes back. What has a name of its own gets it again after that.
-      if (panel !== undefined && was.panel === undefined) opener.current = { was: document.activeElement, at: hash };
+      if (panel !== undefined && was.panel === undefined) opener.current = { was: openerOf(address), at: hash };
       else if (panel === undefined && !room && !leads && opener.current?.was?.id) {
         // A page that comes back can take it for its own field, and on a phone that brings the keyboard.
         const { id } = opener.current.was;
@@ -156,7 +155,7 @@ export function usePanelFocus(open: Panel | undefined, page: string, room: boole
       return;
     }
     if (panel !== undefined) {
-      if (was.panel === undefined) opener.current = { was: document.activeElement, at: hash };
+      if (was.panel === undefined) opener.current = { was: openerOf(address), at: hash };
       document.querySelector<HTMLElement>("[data-panel]")?.focus({ preventScroll: true });
       return;
     }

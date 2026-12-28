@@ -238,8 +238,8 @@ function Tools({ thread, newest }: { thread: Thread; newest: number }) {
           <DropdownMenuContent align="end">
             <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => snooze(true)}>{snoozes}…</DropdownMenuItem>
             <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => put(!settled)}>{settle}</DropdownMenuItem>
-            <DropdownMenuItem className={IN_MENU} onClick={() => afterMenu(turn, menu.current)}>Turn into a task</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => afterMenu(`log.${id}`, menu.current)}>The log of its runs</DropdownMenuItem>
+            <DropdownMenuItem className={IN_MENU} onClick={() => afterMenu(turn)}>Turn into a task</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => afterMenu(`log.${id}`)}>The log of its runs</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </BarEnd>

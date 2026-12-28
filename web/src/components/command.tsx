@@ -1,7 +1,6 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "cn";
 import { Inert, OneLine } from "../text/Text.tsx";
-import { closed, giveBack } from "../ui/focus.ts";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Button } from "./button.tsx";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./dialog.tsx";
@@ -193,11 +192,6 @@ export function SearchMenu({ open, onOpenChange, title, button, align = "start",
 }) {
   const [{ was, round }, setRound] = useState({ was: open, round: 0 });
   if (was !== open) setRound({ was: open, round: round + (open ? 1 : 0) });
-  const before = useRef(open);
-  useEffect(() => {
-    if (before.current && !open) void closed().then(() => giveBack((finalFocus ?? (() => button.current))()));
-    before.current = open;
-  }, [open]);
   return (
     <Popover open={open} onOpenChange={onOpenChange} modal>
       <PopoverContent align={align} anchor={button} aria-label={title} finalFocus={finalFocus ?? button}

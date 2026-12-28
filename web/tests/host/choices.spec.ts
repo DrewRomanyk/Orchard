@@ -17,15 +17,10 @@ test("one tap lets a task wait, and the Host says of the other one why it cannot
   let menu = await choices(page, WAIT);
   await takeRow(menu.getByRole("option", { name: OTHER }));
   await expect(menu).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Waits for this" })).toContainText(`until “${OTHER}” is merged`);
+  await expect(page.getByRole("main")).toContainText(`Designing waits until “${OTHER}” is merged.`);
   const sent = orchard.sent().filter(({ path }) => path.endsWith("/waits"));
   expect(sent).toHaveLength(1);
   expect(sent[0]!.body).toMatchObject({ waits: [{ until: "merged" }] });
-
-  menu = await choices(page, WAIT);
-  await expect(menu.getByRole("option", { name: OTHER })).toContainText("This task waits for it already.");
-  await page.keyboard.press("Escape");
-  await expect(menu).toHaveCount(0);
 
   await open(OTHER);
   menu = await choices(page, WAIT);

@@ -478,6 +478,25 @@ test("a draft that goes only after its question closed leaves the focus to the a
   await expect(page.locator("#artifact")).toBeFocused();
 });
 
+test("a question stands still while the page below it grows, so its yes stays under the finger", async ({ page, orchard }) => {
+  await orchard.open(PULL);
+  await openActions(page);
+  const button = doing(page, "Write a comment").getByRole("button", { name: "Write a comment…" });
+  await button.click();
+  await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
+  const yes = question(page).getByRole("button", { name: "Write a comment" });
+  const place = async () => (await yes.boundingBox())!.y;
+  await expect(yes).toBeInViewport({ ratio: 1 });
+  const [before, below] = [await place(), (await button.boundingBox())!.y];
+  await page.locator("#artifact").evaluate((all) => {
+    document.documentElement.style.overflowAnchor = "none";
+    (all.querySelector("section") ?? all).prepend(Object.assign(document.createElement("p"), { innerText: "More\n".repeat(6) }));
+  });
+  await expect.poll(async () => Math.abs((await button.boundingBox())!.y - below), "its button moved").toBeGreaterThan(50);
+  await page.waitForTimeout(300);
+  expect(Math.abs(await place() - before)).toBeLessThan(1);
+});
+
 /** The line at the edge of the page that leads to what is out of sight. */
 const edge = (page: Page) => page.getByRole("status").filter({ has: page.getByRole("button", { name: /^Show (the question|what happened)$/ }) });
 

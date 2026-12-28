@@ -121,8 +121,8 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
           <DropdownMenuLink href={href(["projects", task.projectId])}>{view.project?.paused ? "The project is paused" : "Pause its project"}</DropdownMenuLink>
         </DropdownMenuContent>
       </DropdownMenu>
-      <WaitMenu task={task} open={chooses === "wait"} close={() => choose(undefined)} button={button} form={() => { choose(undefined); afterMenu(doPanel(task.id, "waits"), button.current); }} />
-      <MoveMenu task={task} open={chooses === "initiative"} close={() => choose(undefined)} button={button} add={() => { choose(undefined); afterMenu(doPanel(task.id, "initiative"), button.current); }} />
+      <WaitMenu task={task} open={chooses === "wait"} close={() => choose(undefined)} button={button} form={() => { choose(undefined); afterMenu(doPanel(task.id, "waits")); }} />
+      <MoveMenu task={task} open={chooses === "initiative"} close={() => choose(undefined)} button={button} add={() => { choose(undefined); afterMenu(doPanel(task.id, "initiative")); }} />
       {merge?.question}
     </>
   );

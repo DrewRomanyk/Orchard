@@ -1,7 +1,7 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { cn } from "cn";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { closed, giveBack, instead as title } from "../ui/focus.ts";
+import { closed, instead as title } from "../ui/focus.ts";
 import { Button } from "./button.tsx";
 import { Close } from "./icons.tsx";
 import { Popover, PopoverClose, PopoverContent } from "./popover.tsx";
@@ -38,7 +38,6 @@ export function Question({ open, close, instead, className, children }: { open: 
       gone = true;
       window.removeEventListener("resize", look);
       stand(undefined);
-      void closed().then(() => giveBack(button()));
     };
   }, [open]);
   // It fades out where it stood.

@@ -221,7 +221,13 @@ export function back(to: string, closes = false): void {
 export const opensElsewhere = (event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): boolean => event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
 
 /** Opens something in the panel, or puts it in the place of what is open there. */
-export const openPanel = (panel: string): void => go(withPanel(place.hash, panel), place.query.has(PANEL) ? { replace: true } : { opened: true });
+export function openPanel(panel: string): void {
+  from = { panel, tapped: document.activeElement };
+  go(withPanel(place.hash, panel), place.query.has(PANEL) ? { replace: true } : { opened: true });
+}
+let from: { panel: string; tapped: Element | null } | undefined;
+/** What had the focus when a tap opened this panel. What the panel draws at once can have taken it by the time that the page hears of it. */
+export const openerOf = (panel: string | undefined): Element | null => (from && from.panel === panel ? from.tapped : document.activeElement);
 /** The same panel goes by another address, as after a tap in it. Nothing happens once it is another one, or gone. */
 export function swapPanel(from: string, to: string): void {
   if (from !== to && place.query.get(PANEL) === from) go(href(place.path, { ...Object.fromEntries(place.query), [PANEL]: to }), { replace: true });
