@@ -56,7 +56,7 @@ test("a chip says what Orchard read, with the state before a title that could lo
   assert.deepEqual(state(field("state", "merged")), { word: "Merged", tone: "good" });
   assert.deepEqual(state(field("state", "closed")), { word: "Closed", tone: "bad" });
   assert.equal(state(), undefined, "nothing is guessed");
-  assert.deepEqual(ofArtifact(ticket()), { thing: "Jira issue", name: "WEB-142", title: "Members call", state: { word: "In review" }, address: "https://team.example/browse/WEB-142" });
+  assert.deepEqual(ofArtifact(ticket()), { thing: "Ticket", name: "WEB-142", title: "Members call", state: { word: "In review" }, address: "https://team.example/browse/WEB-142" });
 });
 
 test("what cannot be read now is not said as if it still held", () => {

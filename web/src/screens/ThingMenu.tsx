@@ -30,6 +30,12 @@ const isSelected = (one: Element): boolean => {
   return now !== null && !now.isCollapsed && now.containsNode(one, true);
 };
 
+/** All that takes a tap, of which one sees less. The menu begins beside it, so a second tap there closes it. */
+function touched(button: HTMLElement): DOMRect {
+  const { x, y, width, height } = button.getBoundingClientRect(), more = Math.max(0, 44 - height) / 2;
+  return new DOMRect(x, y - more, width, height + 2 * more);
+}
+
 /**
  * Opens the menu for whatever in it says with `menuOf` what it is about. Everywhere else, in a field and on selected text the
  * browser's own one stays. A drawer needs an area of its own, or a tap on the menu would be one beside the drawer.
@@ -59,7 +65,7 @@ export function MenuArea({ children }: { children: ReactNode }) {
       }}
       onClick={(event) => {
         const from = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-more]") : null;
-        if (from && !event.defaultPrevented) show(event, from, from.dataset["more"]!, from.getBoundingClientRect());
+        if (from && !event.defaultPrevented) show(event, from, from.dataset["more"]!, touched(from));
       }}>
       {children}
       {at && <Of key={at.n} at={at} open={open} setOpen={setOpen} />}
@@ -187,8 +193,8 @@ function KnownProject({ project, ...has }: Has & { project: Project }) {
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={archiving.archive}>Archive</DropdownMenuItem>
       </Menu>
-      <Question open={step === "asks" || step === "failed"} close={cancel} instead={() => (from.isConnected ? from : null)}>
-        {step === "failed" && <QuestionTitle className="sr-only">Archive {plain(name)}</QuestionTitle>}
+      <Question open={step !== undefined} close={cancel} instead={() => (from.isConnected ? from : null)}>
+        {step !== "asks" && <QuestionTitle className="sr-only">Archive {plain(name)}</QuestionTitle>}
         <ArchiveArea project={project} back="" {...archiving} cancel={cancel} inQuestion />
       </Question>
     </>

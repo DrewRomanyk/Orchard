@@ -633,7 +633,7 @@ test("the ticket that a task follows stands before its title, once the owner kno
   await orchard.open();
   const late = row(page, "Refuse late saves");
   await expect(late.getByRole("link").and(page.locator(":not([data-chip] *)"))).toHaveText("Result: Refuse late saves from a stopped worker");
-  const chip = late.getByRole("link", { name: "WEB-142, Open: Members call" });
+  const chip = late.getByRole("link", { name: "Ticket WEB-142: Members call" });
   await expect(chip).toContainText("WEB-142");
   await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Design: Write the first-run guide");
   ticket(orchard.mock, "t-pays", "WEB-7");
@@ -649,7 +649,7 @@ test("the ticket that a task follows stands before its title, once the owner kno
   ticket(orchard.mock, "t-late", "WEB-142");
   await page.reload();
   await chip.click();
-  await expect(page).toHaveURL(/#\/home\?panel=artifact\.t-late\.art-WEB-142$/);
+  await expect(page).toHaveURL(/#\/\?panel=artifact\.t-late\.art-WEB-142$/);
 });
 
 test("Home begins with what needs the owner, and without a project it says how to begin", async ({ page, orchard }) => {

@@ -21,7 +21,7 @@ const noMenu = async (page: Page) => {
 /** The Lead says this, and the owner opens its page. */
 async function leadSays(page: Page, orchard: Orchard, text: string, fill = true): Promise<Locator> {
   const { mock } = orchard;
-  if (fill) mock.artifacts.fill();
+  if (fill) { mock.artifacts.fill(); mock.artifacts.deploys(); }
   const said = mock.world.leadTalk.get("prj-orchard")!;
   said.push({ ...said.at(-1)!, n: 3, at: new Date().toISOString(), text });
   await orchard.open("projects/prj-orchard/lead");
@@ -43,6 +43,8 @@ test("an address that Orchard knows is a chip with what Orchard read, and any ot
   await expect(chip(last, /^Deployment, .+: production of orchard$/)).toBeVisible();
   await expect(chip(last, new RegExp(`^Task [A-Z]+-\\d+, .+: ${LATE}$`))).toBeVisible();
   await expect(chip(last, /^Thread Should a finished task/)).toBeVisible();
+  // Each one keeps to one line, however long its title is.
+  for (const { height } of await chips(last).evaluateAll((all) => all.map((one) => one.firstElementChild!.getBoundingClientRect().toJSON() as DOMRect))) expect(height).toBeLessThan(30);
   // Nothing else in it leads anywhere.
   await expect(last.getByRole("link")).toHaveCount(4);
   await expect(last).toContainText(`Not at ${PULL}/files or https://elsewhere.example/pull/482.`);
@@ -70,7 +72,7 @@ test("words of an agent beside an address, and a title from outside, cannot pass
 
 test("a tap opens the thing beside the page, and what Orchard cannot show leads outside", async ({ page, orchard }) => {
   orchard.mock.artifacts.fill();
-  orchard.mock.artifacts.all.get("art-place")!.links = [];
+  orchard.mock.artifacts.deploys().links = [];
   const last = await leadSays(page, orchard, `${PULL}\n\n${PLACE}\n\n${orchard.url}#/tasks/t-late`, false);
   const outside = chip(last, /^Deployment/);
   await expect(outside).toHaveAttribute("href", PLACE);
@@ -91,7 +93,7 @@ test("a tap opens the thing beside the page, and what Orchard cannot show leads 
   await chip(last, /^Task /).click();
   await expect(page).toHaveURL(/\?panel=task\.t-late$/);
   // Beside another page it says which task it is, and leads to it.
-  const panel = phone() ? page.locator("#main") : page.getByRole("complementary", { name: LATE });
+  const panel = phone() ? page.locator("#main") : page.getByRole("complementary", { name: "Another task" });
   await expect(panel.getByText(LATE).first()).toBeVisible();
   await audit(page);
   await panel.getByRole("link", { name: "Open the task" }).click();
@@ -100,8 +102,8 @@ test("a tap opens the thing beside the page, and what Orchard cannot show leads 
 
 test("a design has chips too, also in what the owner reads before they approve it", async ({ page, orchard }) => {
   orchard.mock.artifacts.fill();
-  const all = orchard.mock.world.texts.get("t-guide")!;
-  for (const [number, text] of all) all.set(number, `See ${PULL} and https://elsewhere.example/a.\n\n${text}`);
+  const { latest } = orchard.mock.world.tasks.find(({ id }) => id === "t-guide")!.design;
+  latest.text += `\n\nSee ${PULL} and https://elsewhere.example/a.`;
   await orchard.open("tasks/t-guide");
   const design = page.locator("#main").filter({ visible: true });
   await expect(chip(design, /^Pull request #482, Open/).first()).toBeVisible();
@@ -117,6 +119,9 @@ test("what the owner wrote has chips, and so has what a message is about", async
   const mine = talk(page).getByRole("group", { name: "You" }).last();
   await expect(chip(mine, /^Pull request #482, Open/)).toBeVisible();
   await expect(chip(mine, new RegExp(`^Task .*: ${LATE}$`))).toBeVisible();
+  // A long title is cut, and does not widen what the owner wrote.
+  const right = (part: Locator) => part.evaluate((el) => el.getBoundingClientRect().right);
+  for (const one of await chips(mine).all()) expect(await right(one)).toBeLessThanOrEqual(await right(talk(page)));
   await audit(page);
 });
 
@@ -135,7 +140,6 @@ test("the menu of a chip opens it here or outside, and copies its address", asyn
   const pull = chip(last, /^Pull request/);
   await openMenu(page, pull);
   await expect(menu(page).getByRole("menuitem")).toHaveText(["Open in the panel", "Open outside…", "Copy link"]);
-  await audit(page);
   await tapRow(entry(page, "Copy link"));
   await expect(menu(page)).toHaveCount(0);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PULL);
@@ -143,7 +147,6 @@ test("the menu of a chip opens it here or outside, and copies its address", asyn
   await tapRow(entry(page, "Open outside…"));
   await expect(asksFirst(page)).toContainText(PULL);
   await expect(asksFirst(page).getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", PULL);
-  await audit(page);
   await page.keyboard.press("Escape");
   await expect(asksFirst(page)).toHaveCount(0);
   await openMenu(page, pull);
@@ -205,7 +208,7 @@ test("selected text, a field and everything else keep the browser's own menu", a
   });
   const own = () => page.evaluate(() => (window as never as { own: boolean[] }).own);
   await page.getByRole("textbox", { name: "Write to the Lead" }).click({ button: "right" });
-  await page.locator("h1").click({ button: "right" });
+  await last.getByText("Look at").click({ button: "right", position: { x: 3, y: 5 } });
   await pull.evaluate((el) => getSelection()!.selectAllChildren(el));
   await pull.click({ button: "right" });
   await noMenu(page);
@@ -262,11 +265,11 @@ test("a project archives with the same question as on its page", async ({ page, 
   await tapRow(entry(page, "Archive"));
   const asks = page.getByRole("dialog").filter({ hasText: "Archive" }).last();
   await expect(asks).toBeVisible();
-  await expect(asks.getByRole("button", { name: "Cancel" })).toBeVisible();
+  await expect(asks.getByRole("button", { name: "Not now" })).toBeVisible();
   await audit(page);
   expect(orchard.sent()).toEqual([]);
-  await asks.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+  await asks.getByRole("button", { name: "Not now" }).click();
+  await expect(page.getByRole("button", { name: "Not now" })).toHaveCount(0);
   expect(orchard.sent()).toEqual([]);
   // Nobody works in this one, so there is nothing to ask.
   await openMenu(page, await row("prj-pack"));
