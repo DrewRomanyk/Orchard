@@ -835,6 +835,8 @@ const DOES: &[(&str, &str)] = &[
     ),
     ("GET /api/repository", "repository c1"),
     ("GET /api/folders", "folders Some(\"c1\")"),
+    ("GET /api/new-folder", "new_folder c1"),
+    ("POST /api/beginnings", "Drew begin_with_lead 1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
         "GET /api/projects/:id/lead/log",
