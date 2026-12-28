@@ -223,6 +223,16 @@ export function useUnsure(at: string): boolean {
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 
+/**
+ * What a form sent, as long as nobody knows what became of it, also while it goes out again. Whatever the form reads can change
+ * meanwhile, so only this may be sent and shown. `Create` sends it.
+ */
+export function useSent<B extends Command>(at: string): Omit<B, "requestId"> | undefined {
+  const host = useHost();
+  const snapshot = () => host.sentTo(at) as Omit<B, "requestId"> | undefined;
+  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+}
+
 /** True while a change is on its way, also one that was sent before the owner left this page and came back. */
 export function useSending(at: string): boolean {
   const host = useHost();

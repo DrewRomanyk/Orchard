@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Loaded } from "../api/host.ts";
-import type { Check } from "../api/types.ts";
+import type { Check, Command } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -9,10 +9,10 @@ import { useCopy } from "./copy.ts";
 import { arrive, isUnheard } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock, useSettings } from "./settings.ts";
-import type { Shown } from "./shown.ts";
+import { useNothingShown, type Shown } from "./shown.ts";
 import { useMoved } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
-import { VoiceContext, useHost, useStatus, type Change, type Words } from "./use.ts";
+import { VoiceContext, useHost, useSent, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
 import { exactly, list, shortly } from "./words.ts";
 import { cn } from "cn";
@@ -203,6 +203,23 @@ export function Unsure({ at, what, where }: { at: string; what: string; where: s
       <p className="quiet">Look in {where} first. If it is already there, you would have two.</p>
     </div>
   );
+}
+
+/**
+ * The button of every form that shows `Unsure`, so that its promise holds. `send` gets what `make` says, or what was sent before,
+ * unchanged, until it is known what became of that. Nothing that the form reads meanwhile can withdraw or change it.
+ */
+export function Create<T extends object, B extends Command>({ at, shown, off, make, send, ...button }: {
+  at: string; shown: Shown<T>; off?: string | undefined; make: (was: T) => Omit<B, "requestId"> | undefined; send: (body: Omit<B, "requestId">) => void; change: Change; children: ReactNode;
+}) {
+  const sent = useSent<B>(at);
+  const nothing = useNothingShown();
+  const all = { look: "go", ...button } as const;
+  if (sent) return <Act key="create" {...all} shown={nothing} onAct={() => send(sent)} />;
+  return <Act key="create" {...all} shown={shown} off={off} onAct={(was) => {
+    const body = make(was);
+    if (body) send(body);
+  }} />;
 }
 
 /** Words written for something that has changed since. */
