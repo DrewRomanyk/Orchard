@@ -211,6 +211,8 @@ for (const demo of [false, true]) {
     await expect(wish(page)).toBeFocused();
     // An initiative of a project that is not there yet is named below, if at all.
     await expect(initiative(page)).toHaveCount(0);
+    // Until the owner says something it is called after the thread.
+    await expect(panel(page).getByLabel("Name", { exact: true })).toHaveValue("Why do people leave");
     await page.keyboard.type("Make a tour for the first run");
     await expect(panel(page).getByLabel("Name", { exact: true })).toHaveValue("Tour for the first run");
     await expect(panel(page).getByText("/Users/drew/code/tour-for-the-first-run", { exact: true })).toBeVisible();

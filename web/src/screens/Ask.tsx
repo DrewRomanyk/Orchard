@@ -95,7 +95,8 @@ function Ask({ where, projects, draft: has }: { where: Where; projects: Project[
   const goTo = (to: string) => go(promptAt(to, number), { replace: true });
   const elsewhere = under !== undefined && under !== here && (under === NEW || projects.some(({ id }) => id === under));
   useEffect(() => { if (elsewhere) goTo(under!); }, [elsewhere, under]);
-  useEffect(() => { if (!staysThere()) arrive(document.getElementById(WISH)); }, []);
+  // Also if they were at another project, and began a new one in the menu.
+  useEffect(() => { if (!staysThere()) arrive(document.getElementById(WISH)); }, [here === NEW]);
   // The way to a new task leads back here for as long as it is not sent.
   const [, keepIn] = useDraft<string>(WISH_IN);
   const writes = number === undefined && wish.text !== "";

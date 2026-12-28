@@ -1474,7 +1474,8 @@ async fn drafts(desk: &Desk, designs: &[&str]) -> Result<Vec<i64>> {
             outcome: "A file",
             design,
         };
-        let left = store.leave_draft("home", token, &call.to_string(), new);
+        let call = call.to_string();
+        let left = store.leave_draft("home", token, &call, new);
         let Left::Here { number, .. } = left.await? else {
             panic!("no draft")
         };
@@ -1538,15 +1539,15 @@ async fn a_line_can_take_the_design_of_a_draft_word_for_word() -> Result<()> {
         list.tasks[0].design = "Not this".into();
         list
     };
-    let misfit = async |lead: &Worker, draft, why| -> Result<()> {
+    let misfit = async |lead: &Worker, wish, draft, why| -> Result<()> {
         let (list, workflows) = (with(draft), workflows());
-        let sent = store.propose(lead, "c0", None, &list, &workflows).await?;
+        let sent = store.propose(lead, "c0", wish, &list, &workflows).await?;
         let line = "format".into();
         assert_eq!(sent, Proposed::Misfit(Misfit { line, why }));
         Ok(())
     };
     // The Lead has not read it yet.
-    misfit(&lead, given, Unfit::NoSuchDraft(given)).await?;
+    misfit(&lead, None, given, Unfit::NoSuchDraft(given)).await?;
     let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
     let read = &talk.drafts[0];
     assert_eq!(
@@ -1555,11 +1556,11 @@ async fn a_line_can_take_the_design_of_a_draft_word_for_word() -> Result<()> {
     );
     let line = talk.lines[0].draft.as_ref().unwrap();
     assert_eq!((line.number, &*line.tool), (given, "Claude Code"));
-    // Nobody gave it these.
-    misfit(&lead, kept, Unfit::NoSuchDraft(kept)).await?;
-    misfit(&lead, 99, Unfit::NoSuchDraft(99)).await?;
-
     let wish = Some(talk.lines[0].seq);
+    // Nobody gave it these.
+    misfit(&lead, wish, kept, Unfit::NoSuchDraft(kept)).await?;
+    misfit(&lead, wish, 99, Unfit::NoSuchDraft(99)).await?;
+
     let number = desk.sends_for(&lead, "c1", wish, &with(given)).await?;
     let list = store.proposal("home", number).await?.unwrap();
     let [shown] = &list.drafts[..] else {
@@ -1577,7 +1578,7 @@ async fn a_line_can_take_the_design_of_a_draft_word_for_word() -> Result<()> {
     let button = store.task("home", &tasks["button"]).await?.unwrap();
     assert_eq!(button.drafted_by, None);
     // It stays, also once the tool is gone.
-    let reader = shown.reader;
+    let reader = shown.draft.reader.clone();
     done(store.take_back_reader(tap(), &reader).await?);
     assert!(store.drafts("home").await?.is_empty());
     assert_eq!(store.draft("home", given).await?.unwrap().0.design, DRAFT);
@@ -1647,11 +1648,12 @@ async fn a_draft_without_a_design_is_none_for_a_line() -> Result<()> {
     done(lead.await?);
     let handed = gives(store, &desk.project, empty, TalkShown::default());
     let lead = done(handed.await?).unwrap().worker;
-    store.talk_for_lead(&lead, 20).await?.unwrap();
+    let talk = store.talk_for_lead(&lead, 20).await?.unwrap();
+    let wish = Some(talk.lines[0].seq);
     let mut list = example();
     list.tasks[0].draft = Some(empty);
     let sent = store
-        .propose(&lead, "c0", None, &list, &workflows())
+        .propose(&lead, "c0", wish, &list, &workflows())
         .await?;
     let (line, why) = ("format".into(), Unfit::DraftWithoutDesign(empty));
     assert_eq!(sent, Proposed::Misfit(Misfit { line, why }));

@@ -3,7 +3,6 @@ import * as paths from "../api/paths.ts";
 import type { ChangeInitiative, Initiative, InitiativeSummary, NewInitiative, Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
-import { ProjectName } from "../ui/project.tsx";
 import { Day, Fields, useEdit } from "../ui/form.tsx";
 import { Act, Create, Facts, Field, Missing, More, Title, Unsure, WaitPage } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
@@ -27,8 +26,10 @@ export const sentAim = ({ wantedBy, ...aim }: Aim) => ({ ...aim, ...(wantedBy &&
 
 /** What the owner says about one that is not there yet. Until they name it, it is called after their words. */
 export type Intent = Partial<Aim>;
+/** What is undefined goes back to what Orchard chooses. */
+type Said = { [K in keyof Aim]?: string | undefined };
 /** `from` is what they want it for, such as a task. It is called after that if they say nothing more. */
-const meant = (intent: Intent, from = ""): Aim => ({ ...EMPTY, ...intent, name: intent.name ?? guess(intent.goal?.trim() || from) });
+const meant = (intent: Intent, from = ""): Aim => ({ ...EMPTY, ...intent, name: intent.name ?? (guess(intent.goal ?? "", true) || guess(from)) });
 /** All of it as it is sent, or undefined if they said nothing. */
 export const aimMeant = (intent: Intent | undefined): Aim | undefined => (intent && Object.values(intent).some((text) => text.trim()) ? trimmed(meant(intent)) : undefined);
 
@@ -44,13 +45,16 @@ export const wrongAim = ({ name, goal, reachedWhen }: Aim): string | undefined =
   !name ? "Give the initiative a name."
   : over("The name", name, NAME) ?? over("What it is about", goal, TEXT) ?? over("How one sees that it is reached", reachedWhen, TEXT);
 
-function Page({ to, back, title, name, children }: { to: string; back: ReactNode; title: ReactNode; name: string; children: ReactNode }) {
+/** What the line above the page says already is not said again: `back` leads somewhere else than that. */
+function Page({ to, back, title, name, children }: { to?: string; back?: ReactNode; title: ReactNode; name: string; children: ReactNode }) {
   return (
     <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
-      <div className="grid gap-1">
-        <p className="text-sm"><a className="text-primary" href={to}>{back}</a></p>
-        <Title name={name} className="font-sans text-xl font-bold tracking-normal">{title}</Title>
-      </div>
+      {back ? (
+        <div className="grid gap-1">
+          <p className="text-sm"><a className="text-primary" href={to}>{back}</a></p>
+          <Title name={name} className="font-sans text-xl font-bold tracking-normal">{title}</Title>
+        </div>
+      ) : <Title name={name} className="sr-only">{title}</Title>}
       {children}
     </div>
   );
@@ -58,15 +62,18 @@ function Page({ to, back, title, name, children }: { to: string; back: ReactNode
 
 const [ABOUT, WANTED] = ["What is it about?", "Wanted by"];
 
+/** What stands at a name that Orchard may still guess. */
+export const guessed = (by: boolean, name: string) => (by ? (name ? "Orchard guessed it. You can change it here, and any time later." : "Orchard guesses it from what you write. You can change it here, and any time later.") : "You can change it any time later.");
+
 /** The same wherever an initiative is made or changed. What nobody has to say waits behind "More". */
-function AimFields({ aim, set, begins, empty = false }: { aim: Aim; set: (next: Intent) => void; /** It is not there yet, and its name is a guess at first. */ begins: boolean; /** What it is for is known without words. */ empty?: boolean }) {
+function AimFields({ aim, set, begins, empty = false }: { aim: Aim; set: (next: Said) => void; /** What the owner wrote about one that is not there yet. Its name is a guess at first. */ begins?: Intent; /** What it is for is known without words. */ empty?: boolean }) {
   return (
     <>
       <Field label={ABOUT} hint={`What will be better once all of it is done.${empty ? " You can also leave this empty." : ""}`}>
         {(ids) => <textarea {...ids} rows={3} value={aim.goal} onChange={(e) => set({ goal: e.target.value })} />}
       </Field>
-      <Field label="Name" {...(begins && { hint: "Guessed. You can change it here, and any time later." })}>
-        {(ids) => <input {...ids} value={aim.name} autoComplete="off" onChange={(e) => set({ name: e.target.value })} />}
+      <Field label="Name" {...(begins && { hint: guessed(begins.name === undefined, aim.name) })}>
+        {(ids) => <input {...ids} value={aim.name} autoComplete="off" onChange={(e) => set({ name: e.target.value })} onBlur={() => { if (begins && !aim.name.trim()) set({ name: undefined }); }} />}
       </Field>
       <More title="More, if you like" open={aim.reachedWhen !== "" || aim.wantedBy !== ""}>{() => (
         <>
@@ -84,10 +91,13 @@ function AimFields({ aim, set, begins, empty = false }: { aim: Aim; set: (next: 
 
 /** For one that is not there yet, in whatever else is sent with it. */
 export const IntentFields = ({ intent = {}, set }: { intent: Intent | undefined; set: (next: Intent | undefined) => void }) =>
-  <AimFields begins aim={meant(intent)} set={(part) => set(kept({ ...intent, ...part }))} />;
+  <AimFields begins={intent} aim={meant(intent)} set={(part) => set(kept({ ...intent, ...part }))} />;
 
 /** Nothing is left of it once all is empty again. Then its name is a guess again too. */
-const kept = (intent: Intent): Intent | undefined => (Object.values(intent).some(Boolean) ? intent : undefined);
+const kept = (intent: Said): Intent | undefined => {
+  const said = Object.fromEntries(Object.entries(intent).filter(([, text]) => text !== undefined));
+  return Object.values(said).some(Boolean) ? said : undefined;
+};
 
 export function NewInitiativePage({ projectId }: { projectId: string }) {
   return (
@@ -101,7 +111,7 @@ export function NewInitiativePage({ projectId }: { projectId: string }) {
 }
 
 const NewOne = ({ project }: { project: Project }) => (
-  <Page to={href(["projects", project.id])} back={<ProjectName of={project} />} name="New initiative" title="New initiative">
+  <Page name="New initiative" title="New initiative">
     <NewInitiativeForm project={project} next={({ id }) => go(href(["initiatives", id]))} />
   </Page>
 );
@@ -123,7 +133,7 @@ export function NewInitiativeForm({ project, from = "", next, done }: { project:
   return (
     <>
       <p className="text-muted-foreground">An initiative joins several tasks of this project to one goal. Orchard asks you whether it is complete once nothing in it is open.</p>
-      <Fields change={change} unsure={unsure}><AimFields begins empty={from !== ""} aim={aim} set={(part) => keep(kept({ ...intent, ...part }))} /></Fields>
+      <Fields change={change} unsure={unsure}><AimFields begins={intent} empty={from !== ""} aim={aim} set={(part) => keep(kept({ ...intent, ...part }))} /></Fields>
       {unsure && <Unsure at={path} what="initiative" where="the project" />}
       <Create<object, NewInitiative> at={path} change={change} shown={useNothingShown()} off={wanted.name || wanted.goal || intent.name !== undefined ? wrongAim(wanted) : "Write what it is about first."} make={() => sentAim(wanted)}
         send={(body) => void change.send<Initiative, NewInitiative>(path, body, { say: "Initiative created. Nothing has started.", sent: key, ...(next && { next }), ...(done && { done }) })}>Create initiative</Create>
@@ -164,7 +174,7 @@ function Change({ initiative }: { initiative: Initiative }) {
         <>
           {arrived && <p role="status" className="note">What you wrote is saved.</p>}
           {outdated && <Newer saved={saved} keep={() => { goOn(); focusOn("save"); }} drop={() => { drop(); focusOn("save"); }} />}
-          <Fields change={change}><AimFields begins={false} aim={now} set={edit} /></Fields>
+          <Fields change={change}><AimFields aim={now} set={(part) => edit(part as Intent)} /></Fields>
           <div id="save" tabIndex={-1}>
             <Act look="go" change={change} shown={shown} off={outdated ? "First decide what counts, above." : nothing ? "Nothing is changed." : wrongAim(wanted)}
               onAct={() => void change.send<Initiative, ChangeInitiative>(paths.initiative(id), { version, ...sentAim(wanted) }, {

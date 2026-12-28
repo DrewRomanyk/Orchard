@@ -550,6 +550,11 @@ test("the owner creates an initiative and changes its goal, and what they write 
   await page.getByLabel("Wanted by").click();
   // Today is not chosen only because the calendar begins there.
   await expect(page.getByRole("dialog", { name: "Wanted by" }).locator("[aria-pressed=true]")).toHaveCount(0);
+  // The arrow keys move through the days at once, also from the first one.
+  const days = page.getByRole("dialog", { name: "Wanted by" }).locator("[data-day]");
+  await expect(days.and(page.locator(":enabled")).first()).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(days.and(page.locator(":enabled")).nth(1)).toBeFocused();
   await page.keyboard.press("Escape");
   await day(page, "March 2027", "1 March 2027");
   await create.click();

@@ -13,7 +13,7 @@ import { PanelLink, useLeadOpen } from "../frame/SidePanel.tsx";
 import { useWritten } from "../talk/Composer.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Missing, More, Quote, Summary, Title, WaitPage, When } from "../ui/parts.tsx";
-import { compare, condense } from "../ui/lines.ts";
+import { closest, compare, condense } from "../ui/lines.ts";
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHandsOver, useRead } from "../ui/use.ts";
@@ -131,6 +131,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
   const begins = later ? [] : wants.filter((one): one is Begins => one.agent !== undefined && one.takes !== undefined && one.why === undefined);
   const cut = (line: ProposalLine) => line.approves && !full[at(line.key)] && line.design.split("\n").length > MOST;
   const n = list.tasks.length;
+  const reworded = useMemo(() => rewordedIn(list), [list.drafts, list.tasks]);
   const change = useChange();
   const shows = (line: ProposalLine) => folds[at(line.key)] ?? (open && line.approves && !without.has(line.key));
   const fold = (line: ProposalLine, yes: boolean) => setFolds((was) => ({ ...was, [at(line.key)]: yes }));
@@ -157,7 +158,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
       <ol className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
         {list.tasks.map((line) => (
           <Task key={line.key} line={line} list={list} project={project} initiative={initiatives?.find((one) => one.id === line.initiativeId)} shows={shows(line)} fold={(yes) => fold(line, yes)}
-            left={without.get(line.key)} toggle={() => toggle(line)} off={change.busy} draft={<FromDrafts line={line} list={list} />}
+            left={without.get(line.key)} toggle={() => toggle(line)} off={change.busy} draft={<FromDrafts line={line} list={list} reworded={reworded} />}
             starts={<>
               {list.state === "accepted" && line.starts?.accountId !== undefined && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
               {open && <Starting line={line} accounts={accounts} usual={usual} starter={starter(line)} sure={sure} later={later} why={wants.find((one) => one.line === line)?.why} disabled={change.busy} choose={(next) => setMine({ left, agents: { ...chosen, [line.key]: next } })} />}
@@ -293,19 +294,23 @@ function Task({ line, list, project, initiative, shows, fold, left, toggle, off,
  * changed stands open above the decision, so nothing of it is changed in silence. One that came with an earlier message can also have
  * nothing to do with this list, so its difference is one tap away.
  */
-function FromDrafts({ line, list: { drafts, tasks } }: { line: ProposalLine; list: Proposal }) {
+function FromDrafts({ line, list: { drafts }, reworded }: { line: ProposalLine; list: Proposal; reworded: ReturnType<typeof rewordedIn> }) {
   const taken = drafts.find((one) => one.number === line.draft);
   if (taken) return <p>Its design is <TheDraft draft={taken} />, word for word.</p>;
-  return drafts.filter((draft) => !tasks.some((one) => one.draft === draft.number)).map((draft) => (
-    !draft.earlier ? <Reworded key={draft.number} line={line} draft={draft} />
+  return reworded.map(({ draft, at }) => (
+    at === line.key && !draft.earlier ? <Reworded key={draft.number} line={line} draft={draft} />
       : (
         <div key={draft.number} className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-          <p>You gave the Lead <TheDraft draft={draft} /> with another message. No design here is that one word for word.</p>
+          {at === line.key && <p>You gave the Lead <TheDraft draft={draft} /> with another message. No design here is that one word for word.</p>}
           <More title={`Compare with “${draft.title}”`}>{() => <Reworded line={line} draft={draft} />}</More>
         </div>
       )
   ));
 }
+
+/** The drafts that no design of the list is, each with the task whose design is closest to it. */
+const rewordedIn = ({ drafts, tasks }: Proposal) => drafts.filter(({ number }) => !tasks.some((one) => one.draft === number))
+  .map((draft) => ({ draft, at: tasks[draft.design === undefined ? 0 : closest(draft.design, tasks.map(({ design }) => design))]?.key }));
 
 const TheDraft = ({ draft: { number, tool } }: { draft: ProposalDraft }) => <><a className="text-primary" href={href(["drafts", String(number)])}>the draft</a> of <Inert text={tool} /></>;
 
@@ -316,8 +321,7 @@ function Reworded({ line, draft }: { line: ProposalLine; draft: ProposalDraft })
   if (before === undefined) return <p>The Lead wrote its design, because <TheDraft draft={draft} /> has none.</p>;
   return (
     <div role="group" aria-label="What differs from the draft" className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-      <h3 className="font-semibold">Its design differs from the draft</h3>
-      <p>The Lead did not take <TheDraft draft={draft} /> as it is. This is the difference:</p>
+      <p>Its design differs from <TheDraft draft={draft} />:</p>
       <Compared rows={all ? rows : rows.slice(0, MOST)} />
       {!all && rows.length > MOST && <Button variant="outline" className="justify-self-start" onClick={() => showAll(true)}>Show {count(rows.length - MOST, "more line")}</Button>}
     </div>

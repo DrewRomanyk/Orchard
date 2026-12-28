@@ -17,12 +17,12 @@ import { NotListed, PaidBy } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { sentAsks } from "./Asks.tsx";
 import { accountsChanged, chosenAccount, notReady, pauseFor, terms } from "./facts.ts";
-import { aimMeant, IntentFields, sentAim, wrongAim, type Intent } from "./InitiativeForm.tsx";
+import { aimMeant, guessed, IntentFields, sentAim, wrongAim, type Intent } from "./InitiativeForm.tsx";
 import { theLead, toLead } from "./LeadRun.tsx";
 import { LeadTool } from "./LeadTalk.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { guessName, UNNAMED } from "./named.ts";
+import { guess, UNNAMED } from "./named.ts";
 import { ChooseRepository } from "./NewProject.tsx";
 
 // Where the owner says what they want: one field to the Lead of a project. If the project has no Lead yet, or is not there yet,
@@ -106,6 +106,8 @@ interface Goes {
   tools?: ReactNode;
   id?: string;
   thread?: HandedOver;
+  /** What the words are about. A new project is called after that if they say nothing themselves. */
+  about?: string;
   draft?: WithDraft | undefined;
   initiative?: { id: string; name: string; off?: string | undefined } | undefined;
   /** What a message was about that did not arrive. */
@@ -184,7 +186,7 @@ function useArrival(key: string, next: (project: string) => void): void {
   }, [host, key, at, to]);
 }
 
-function FirstWords({ where, label, without, written, quiet = false, next, tools, id = WISH, thread, draft, initiative, take }: Goes) {
+function FirstWords({ where, label, without, written, quiet = false, next, tools, id = WISH, thread, about, draft, initiative, take }: Goes) {
   const { key } = written;
   const at = sentFrom(key);
   const host = useHost();
@@ -211,7 +213,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const text = words.trim();
   const idle = !text && !draft;
 
-  const name = tapped?.body.project?.name ?? start.name ?? guessName(text || (draft?.title ?? ""));
+  const name = tapped?.body.project?.name ?? start.name ?? ([text, draft?.title, about].map((from) => guess(from ?? "")).find(Boolean) ?? (idle ? "" : UNNAMED));
   const settled = useSettled(name.trim() || UNNAMED);
   // It goes on being read while a tap is on its way: if something was there by then, a free one stands here right away.
   const own = start.folder !== undefined;
@@ -278,7 +280,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   };
   return (
     <>
-      <Words id={id} label={label} placeholder={label} written={{ text: words, set: written.set, told: tapped }} busy={change.busy} tap={tap}
+      <Words id={id} label={label} placeholder={label} written={{ text: words, set: written.set, told: tapped }} busy={change.busy} tap={tap} draft={draft !== undefined}
         above={draft && <DraftChip id={`${id}-draft`} draft={draft} sent={locked} />} undo={() => { host.forget(at); letGo(host, key); focusOn(id); }}
         tools={<>{tools}{where !== undefined && accounts && accounts.length > 0 && (
           <Tool account={account}>
@@ -288,7 +290,6 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
         {tapped ? <Act key="send" {...button} shown={nothing} off={off} onAct={() => send(tapped)}>{says ?? SEND}</Act>
           : <Act key="send" {...button} shown={shown} off={off} onAct={begin}>{says ?? SEND}</Act>}
       </Words>
-      {fresh && <NewHere start={start} set={set} name={name} folder={folder} refusal={start.folder === undefined ? free.refusal?.message : undefined} locked={locked} demo={demo} take={take} />}
       {more && project && <p><ProjectName of={project} /> has no Lead yet. A Lead reads the project and proposes tasks. It also sees the questions of workers before you do.</p>}
       {more && accounts?.length === 0 && <p>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>. Your words stay here.</p>}
       {more && account && (
@@ -299,6 +300,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
           {text && (notReady(account) !== undefined || account.limit) && <Stays />}
         </div>
       )}
+      {fresh && <NewHere start={start} set={set} name={name} folder={folder} refusal={start.folder === undefined ? free.refusal?.message : undefined} locked={locked} demo={demo} take={take} />}
     </>
   );
 }
@@ -307,6 +309,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
 function NewHere({ start, set, name, folder, refusal, locked, demo, take }: {
   start: Start; set: (more: Changes) => void; name: string; folder: string | undefined; refusal: string | undefined; locked: boolean; demo: boolean; take: ((project: string) => void) | undefined;
 }) {
+  const named = name.trim() !== "";
   // While the next one is looked for, the last one stays, so that nothing below it jumps.
   const [last, setLast] = useState(folder);
   if (folder !== undefined && folder !== last) setLast(folder);
@@ -320,15 +323,15 @@ function NewHere({ start, set, name, folder, refusal, locked, demo, take }: {
     </section>
   );
   return (
-    <section aria-labelledby="new-project" className="grid grid-cols-[minmax(0,1fr)] gap-4 border-t border-border pt-3">
-      <h2 id="new-project" className="text-base font-semibold">New project</h2>
+    <section aria-label="New project" className="grid grid-cols-[minmax(0,1fr)] gap-4 border-t border-border pt-3">
       <fieldset disabled={locked} className="grid grid-cols-[minmax(0,1fr)] gap-4">
-        <Field label="Name" hint="Guessed from your words. You can change it here, and any time later.">
-          {(ids) => <input {...ids} value={name} autoComplete="off" onChange={(event) => set({ name: event.target.value })} />}
+        <Field label="Name" hint={guessed(start.name === undefined && !locked, name)}>
+          {(ids) => <input {...ids} value={name} autoComplete="off" onChange={(event) => set({ name: event.target.value })} onBlur={() => { if (!name.trim()) set({ name: undefined }); }} />}
         </Field>
         {start.folder === undefined ? (
           <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1">
-            <p id="new-project-what" aria-busy={folder === undefined || undefined}>{refusal !== undefined && folder === undefined ? <Inert text={refusal} />
+            <p id="new-project-what" aria-busy={(named && folder === undefined) || undefined}>{refusal !== undefined && folder === undefined ? <Inert text={refusal} />
+              : !named ? "Orchard makes a folder for it with an empty git repository, and nothing on GitHub."
               : last === undefined ? "Looking for a free folder…" : <>Orchard makes the folder <code className="wrap-anywhere"><Inert text={last} /></code> with an empty git repository, and nothing on GitHub.</>}</p>
             <div className="flex flex-wrap gap-x-4 gap-y-1">
               <button type="button" className="link touch:min-h-touch" onClick={() => { set({ folder: last ?? "" }); focusOn("new-folder"); }}>Change the folder</button>
@@ -339,7 +342,7 @@ function NewHere({ start, set, name, folder, refusal, locked, demo, take }: {
           <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1">
             <div className="field">
               <label htmlFor="new-folder">New folder</label>
-              <p className="quiet" id="new-project-what">Orchard makes it with an empty git repository, and nothing on GitHub. Nothing may be there yet.</p>
+              <p className="quiet" id="new-project-what">Orchard makes it with an empty git repository, and nothing on GitHub. Choose a folder that does not exist yet.</p>
               <input id="new-folder" aria-describedby="new-project-what" value={start.folder} spellCheck={false} autoComplete="off" autoCapitalize="off" onChange={(event) => set({ folder: event.target.value })} />
             </div>
             <button type="button" className="link touch:min-h-touch" onClick={() => { set({ folder: undefined }); focusOn(WISH); }}>Let Orchard choose the folder</button>

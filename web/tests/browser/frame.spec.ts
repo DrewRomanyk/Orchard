@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, needsYou, newThings, sidebar, standing, tapRow, test } from "./orchard.ts";
+import { audit, expect, needsYou, newThings, projectChoice, sidebar, standing, tapRow, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -55,8 +55,10 @@ test("everything new begins in one menu, and a task goes to the project one is i
   await newThings(page);
   await audit(page);
   await tapRow(menu.getByRole("menuitem", { name: "Project" }));
-  await expect(title(page)).toHaveText("Which repository?");
-  await expect(title(page)).toBeFocused();
+  // A new project begins with the words for its first task too, and those that stand there stay.
+  await expect(page).toHaveURL(/#\/new$/);
+  await expect(projectChoice(page)).toHaveAccessibleName("Project: New project");
+  await expect(page.getByLabel("What should be done?")).toBeFocused();
 });
 
 test("the Lead opens beside its project, and Back, Escape and its button close it", async ({ page, orchard }) => {

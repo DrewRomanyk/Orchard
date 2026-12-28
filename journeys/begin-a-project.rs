@@ -18,7 +18,7 @@ const WISH: &str = "Build me a recipe box";
 const LEAD: &str = r#"
 call get_brief {}
 call take_messages {}
-call reply_to_owner {"answers": 1, "text": "What do you cook?"}
+call reply_to_owner {"answers": "$last:n", "text": "What do you cook?"}
 call finish {"note": "Asked"}
 finish
 "#;
@@ -42,9 +42,13 @@ fn free(orchard: &Orchard, name: &str) -> PathBuf {
 
 /// The tap that makes a project in this folder. With the same `id` it is the same tap.
 fn fresh(orchard: &Orchard, folder: &Path) -> Value {
+    with(orchard, folder, STAND_IN)
+}
+
+fn with(orchard: &Orchard, folder: &Path, account: &str) -> Value {
     json!({
         "requestId": new_id(), "project": { "name": "Recipe box", "folder": folder },
-        "text": WISH, "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN),
+        "text": WISH, "accountId": account, "signedIn": orchard.signed_in(account),
     })
 }
 
@@ -320,11 +324,7 @@ fn a_demo_makes_projects_only_in_its_own_folder() {
     let folder = free(&orchard, "Recipe box");
     assert_eq!(folder, own.join("recipe-box"));
     let account = text(&project["lead"]["accountId"]).to_owned();
-    let tap = |folder: &Path| {
-        let mut tap = fresh(&orchard, folder);
-        orchard.choose(&mut tap, &account);
-        tap
-    };
+    let tap = |folder: &Path| with(&orchard, folder, &account);
     let outside = elsewhere.path().canonicalize().unwrap().join("recipe-box");
     for no in [&outside, &own.join("../recipe-box")] {
         let (status, why) = orchard.refused("/api/beginnings", &tap(no));

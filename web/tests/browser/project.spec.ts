@@ -533,12 +533,14 @@ test("a message to the Lead that waits goes out without more words, and the page
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ generation: 4, working: false, newest: 1 });
   expect(orchard.sent()[0]!.body).not.toHaveProperty("text");
-  // Without a Lead what was written stays, and nobody can write.
+  // Without a Lead what was written stays, and the same field begins with a new one.
   delete mock.project("prj-pack").lead;
   mock.changed([], ["prj-pack"]);
-  await expect(page.getByText("This project has no Lead.")).toBeVisible();
+  await expect(page.getByText("Engineering pack has no Lead yet.")).toBeVisible();
   await expect(talk).toContainText("Is the review skill still too long?");
-  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await page.getByRole("textbox", { name: FIELD }).fill("Go on");
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAccessibleDescription(/Choose a model for the Lead first\./);
+  expect(orchard.sent()).toHaveLength(1);
 });
 
 

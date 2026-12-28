@@ -89,6 +89,15 @@ test("the owner's words go beside the draft, and are not those for another task"
   await expect(wish(page)).toHaveValue("Ring only by day");
 });
 
+test("the key that sends also sends a draft without words", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "A finger types a new line.");
+  leave(orchard.mock, { projectId: "prj-pack" });
+  await orchard.open("projects/prj-pack/new?draft=1");
+  await wish(page).press("Enter");
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ draft: 1 })]);
+});
+
 test("a draft can begin a new project, or go to a project without a Lead", async ({ page, orchard }) => {
   leave(orchard.mock);
   await orchard.open("projects/prj-orchard/new?draft=1");
@@ -286,7 +295,10 @@ test("a list shows what the Lead changed in the draft before the owner accepts i
   await orchard.open("projects/prj-orchard/proposal");
   const [first] = orchard.mock.world.proposals[0]!.tasks;
   const differs = page.getByRole("region", { name: first!.title }).getByRole("group", { name: "What differs from the draft" });
-  await expect(differs).toContainText("Its design differs from the draft");
+  await expect(differs).toContainText("Its design differs from the draft of Claude Code:");
+  // It opens only at the task that is most like it. At the others it waits.
+  await expect(page.getByRole("group", { name: "What differs from the draft" })).toHaveCount(1);
+  await expect(page.getByText(/^Compare with “/)).toHaveCount(orchard.mock.world.proposals[0]!.tasks.length - 1);
   await expect(differs).toContainText("Nothing more than now.");
   await expect(differs).toContainText("Buy a server.");
   await audit(page);

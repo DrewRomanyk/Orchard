@@ -1043,6 +1043,12 @@ fn sample_of(answer: &str) -> Value {
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
         "Project" => json!(samples::project(None)),
         "Folders" => json!(samples::folders(None)),
+        "NewFolder" => json!(orchard_host::types::NewFolder {
+            path: "/home/owner/garden".into()
+        }),
+        "Begun" => json!(orchard_host::types::Begun {
+            project_id: "p-1".into()
+        }),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),
         "Task" => json!(samples::full_task()),

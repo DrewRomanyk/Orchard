@@ -33,5 +33,5 @@ test("no other place writes a time by itself or keeps something in the browser",
     .filter((file) => /\.tsx?$/.test(file) && what.test(readFileSync(new URL(file, src), "utf8"))).sort();
   assert.deepEqual(using(/toLocale(Time|Date)?String|Intl\.|getHours/), ["ui/words.ts"]);
   assert.deepEqual(using(/\bclock\(.*|import .*\bclock\b/).filter((file) => /import .*\bclock\b/.test(readFileSync(new URL(file, src), "utf8"))), ["screens/Settings.tsx", "ui/settings.ts"]);
-  assert.deepEqual(using(/localStorage|sessionStorage|indexedDB/), ["api/key.ts", "ui/look.ts", "ui/settings.ts", "ui/stuck.ts"]);
+  assert.deepEqual(using(/localStorage|sessionStorage|indexedDB/), ["api/kept.ts", "api/key.ts", "ui/look.ts", "ui/settings.ts", "ui/stuck.ts"]);
 });

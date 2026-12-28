@@ -267,11 +267,12 @@ impl Orchard {
         self.not_in_a_demo(&folder)?;
         // Also for the same tap after a crash: somebody can have added the folder as a project since.
         if let Some(one) = user_of(&self.used_folders().await?, &folder) {
-            return Err(invalid(format!(
+            let why = format!(
                 "There is already something at {}: it is the place of the project {}, also if its folder is not there now. Choose another folder.",
                 folder.display(),
                 one.project
-            )));
+            );
+            return Err(Refusal::new(Problem::Blocked, why));
         }
         let mark = tap.to_owned();
         let made = runner(move || begin_repository(&folder, &mark).map(|_| folder));

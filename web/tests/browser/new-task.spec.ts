@@ -48,9 +48,25 @@ for (const colorScheme of ["light", "dark"] as const) {
     // Nothing of it is left for the next one.
     await page.goto(`${orchard.url}#/new`);
     await expect(wish(page)).toHaveValue("");
-    await expect(name(page)).toHaveValue("New project");
+    await expect(name(page)).toHaveValue("");
   });
 }
+
+test("before there are words nothing is guessed, and what only says how to make something is no name", async ({ page, orchard }) => {
+  await orchard.open("new");
+  const says = page.locator("#new-project-what");
+  await expect(says).toHaveText("Orchard makes a folder for it with an empty git repository, and nothing on GitHub.");
+  await expect(name(page)).toHaveValue("");
+  await expect(name(page)).toHaveAccessibleDescription(/^Orchard guesses it from what you write\./);
+  await wish(page).fill("I want an app to track my plants");
+  await expect(name(page)).toHaveValue("Track my plants");
+  await expect(name(page)).toHaveAccessibleDescription(/^Orchard guessed it\./);
+  await expect(folder(page, `${CODE}/track-my-plants`)).toBeVisible();
+  await wish(page).fill("Yes, build it");
+  await expect(name(page)).toHaveValue("New project");
+  await name(page).fill("Plants");
+  await expect(name(page)).toHaveAccessibleDescription("You can change it any time later.");
+});
 
 test("the name follows the words until the owner changes it, and the folder follows the name", async ({ page, orchard }) => {
   orchard.mock.taken.add(`${CODE}/rook`);
@@ -76,6 +92,9 @@ test("the name follows the words until the owner changes it, and the folder foll
   await audit(page);
   await name(page).fill("");
   await expect(create(page)).toHaveAccessibleDescription(/Give the project a name\./);
+  // Whoever goes away from an empty name gets the guess again.
+  await path.focus();
+  await expect(name(page)).toHaveValue("Chess board");
   await name(page).fill("Rook");
   await expect(path).toHaveValue("/Users/drew/games/rook");
   await page.getByRole("button", { name: "Let Orchard choose the folder" }).click();

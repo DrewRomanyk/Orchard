@@ -1930,6 +1930,29 @@ fn paid_by_use(orchard: &Orchard) -> Value {
     known.find(|one| one["name"] == "Work").unwrap().clone()
 }
 
+/// The project has no Lead yet, which the other one has by then.
+fn tap_a_first_lead(left: &mut Vec<taps::Tap>) {
+    let place = Place::new();
+    place.script("lead", "call get_brief {}\nhang\n");
+    let orchard = Orchard::start(&place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    let project = orchard.add_project(&place);
+    let begin = json!({
+        "projectId": project, "text": "Ring only by day.", "accountId": STAND_IN,
+        "signedIn": orchard.signed_in(STAND_IN),
+    });
+    let begun = taps.tap("POST /api/beginnings", "/api/beginnings", &begin);
+    assert_eq!(begun["projectId"], project);
+    let said = orchard.get(&format!("/api/projects/{project}/lead/messages"));
+    assert_eq!(said.as_array().unwrap().len(), 1, "sent twice, it is one");
+    *left = taps.left;
+    orchard.stop();
+}
+
 /// Only a kind can open something without a tap, so this has a project whose kind does that.
 fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
     let desk = opening::Desk::new();
@@ -3049,6 +3072,7 @@ finish
     accept_and_send_another(taps.orchard, &project);
     tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);
+    tap_a_first_lead(&mut taps.left);
     tap_who_may_open(&mut taps.left);
     tap_things_outside(&mut taps.left);
     tap_a_lost_run(&mut taps.left);
