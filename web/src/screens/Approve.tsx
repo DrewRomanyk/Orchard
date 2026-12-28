@@ -61,7 +61,9 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   };
   const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);
-  const { closes, running, results, leftOut: left } = now;
+  const { closes, running, results } = now;
+  // One that this approval switches off does not come back.
+  const back = now.leftOut?.phases.filter((name) => on.some((step) => step.name === name)) ?? [];
   const starts = itself.phases.length > 0;
   const begins = starts && !later;
   // The agent beside the tap is there at once, and does not take the place of a list under the finger.
@@ -118,7 +120,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
         </>
       )}
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
-      {left && <p>You went on without <Inert text={list(left.phases)} />. That was for the design before this one, so approving brings {left.phases.length === 1 ? "it" : "them"} back.</p>}
+      {back.length > 0 && <p>You went on without <Inert text={list(back)} />. That was for {again ? "your last approval" : "the design before this one"}, so approving brings {back.length === 1 ? "it" : "them"} back.</p>}
       <Plan task={task} />
       {wrong !== undefined && <p className="note"><b>Orchard cannot read the schedule of a flag in this design:</b> <Inert text={wrong} /></p>}
       {plans.length > 0 && (

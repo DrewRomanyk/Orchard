@@ -103,6 +103,27 @@ test("another choice for the same design says which open questions it closes", a
   expect(taps(orchard)).toMatchObject([{ closes: [{ id: "q-zone", version: 2 }, { id: "q-form", version: 1 }] }]);
 });
 
+test("a step that the owner went on without comes back with another choice, but not if that switches it off", async ({ page, orchard }) => {
+  const task = optional(orchard.mock);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  orchard.mock.parts.choose(task, [{ part: "phase", name: "Rollout", on: true }, { part: "step", name: "Log check", on: true }]);
+  task.phaseDetails.forEach((phase, i) => (phase.status = i < 3 ? "done" : "left_out"));
+  task.leftOut = { id: "left-logs", phaseIds: [task.phaseDetails[3]!.id], by: "Drew", at: new Date().toISOString(), sent: false };
+  await orchard.open("tasks/t-guide?show=design");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  const back = approve(page).getByText("You went on without Log check. That was for your last approval, so approving brings it back.");
+  await expect(back).toBeVisible();
+  await box(approve(page), "Log check").click();
+  await expect(box(approve(page), "Log check")).not.toBeChecked();
+  await expect(back).toHaveCount(0);
+  await expect(approve(page)).not.toContainText("You went on without");
+  // The owner's own switch is no news to them.
+  await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
+  await dock(page).getByRole("button", { name: /^Approve/ }).first().click();
+  await expect(way(page)).not.toContainText("Log check");
+  expect(taps(orchard)).toMatchObject([{ leftOut: "left-logs", optional: [{ on: true }, { on: false }] }]);
+});
+
 test("news about what can be left out stops the tap", async ({ page, orchard }) => {
   usual(orchard);
   const task = optional(orchard.mock);
