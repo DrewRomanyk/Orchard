@@ -94,7 +94,8 @@ function gitHub(path) {
   const [, check] = /\/check-runs\/(\d+)$/.exec(what) ?? [];
   const [, issue] = /\/issues\/(\d+)/.exec(what) ?? [];
   if (now.isIssuesGone && what.includes("/issues")) process.exit(1);
-  if (what.includes("/issues?")) answer([now.issues.filter(one => one.labels.includes("chance"))]);
+  if (args.includes("--slurp")) process.exit(1); // The gh of Ubuntu 24.04 does not know it.
+  if (what.includes("/issues?")) now.issues.filter(one => one.labels.includes("chance")).forEach(answer);
   else if (what.endsWith("/issues")) {
     now.issues.push({ number: now.issues.length + 100, title: fields.title, body: fields.body, labels: [fields["labels[]"]], state: "open", html_url: `https://example.test/issues/${now.issues.length + 100}`, comments: [] });
     answer(now.issues.at(-1));
@@ -182,7 +183,7 @@ beforeEach(() => {
   write(join(repo, "shared.txt"), "first\n");
   write(join(repo, "types.txt"), "types\n");
   mkdirSync(join(repo, "scripts"));
-  for (const name of ["join.mjs", "lane.mjs", "what-ran.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs"]) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), join(repo, "scripts", name));
+  for (const name of ["join.mjs", "lane.mjs", "what-ran.mjs", "first-wrong.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs"]) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), join(repo, "scripts", name));
   git("add", ".");
   git("commit", "--quiet", "-m", "Begin");
   git("push", "--quiet", "origin", "next");

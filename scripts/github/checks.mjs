@@ -10,10 +10,9 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFil
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { brief } from "../first-wrong.mjs";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
 import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
-import { failedTests, hidden, last, ofFailed, ONLY_BY_CHANCE, QUICK, read } from "../what-ran.mjs";
+import { hidden, last, ONLY_BY_CHANCE, QUICK, read, whyFailed } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /** Each checkout builds some 6 GB, and cargo never throws away what is old. */
@@ -57,9 +56,8 @@ export function judge({ code, log, runs, train, said = "" }) {
   }
   if (wrong.length === 0) return { state: "failure", title: code === 0 ? "Failed: it does not say that everything passed" : `Failed with ${code} before any step did`, text: last(log) };
   const parts = wrong.slice(0, 5).map(({ name, said }) => {
-    const { line, text } = brief(ofFailed(said), 30), tests = failedTests(said);
-    return [`== ${name}: ${cut(line, 500)}`, ...tests.slice(0, 10).map(one => `  failed: ${one}`),
-      ...(tests.length > 10 ? [`  and ${tests.length - 10} more`] : []), "", cut(text, 4000)].join("\n");
+    const { line, text } = whyFailed(said);
+    return `== ${name}: ${cut(line, 500)}\n${text}`;
   });
   if (wrong.length > 5) parts.push(`Failed too: ${wrong.slice(5).map(one => one.name).join(", ")}`);
   if (notRun.length > 0) parts.push(`Not run, because something before it failed: ${notRun.join(", ")}`);

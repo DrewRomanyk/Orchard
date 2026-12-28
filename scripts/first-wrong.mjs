@@ -16,6 +16,8 @@ const SIGNS = [
   // Playwright, node --test and unittest.
   [/^\s+\d+\) \[.+\] › /, /^\s+(\S*Error: .+)$/],
   [/^✖ (?!failing tests)/, /^\s+(\S*Error\b.+)$/],
+  // What node writes where nobody watches. The reason stands in the same line or in the next.
+  [/^\s*not ok \d+ - /, /^\s+(?:error: '(.+)'|(?!---|duration_ms|type|location|failureType|exitCode|signal|error)(\S.*))$/],
   [/^(FAIL|ERROR): /, /^(\w*(?:Error|Exception)\b.*)$/],
   [/^\w*(Error|Exception)\b.*: /],
   [/^It ended with /],
@@ -26,7 +28,7 @@ export function firstWrong(said) {
   for (const [sign, more] of SIGNS) {
     const at = lines.findIndex(line => sign.test(line));
     if (at < 0) continue;
-    const below = more && lines.slice(at + 1, at + 40).map(line => more.exec(line)?.[1]).find(Boolean);
+    const below = more && lines.slice(at + 1, at + 40).map(line => more.exec(line)?.slice(1).find(Boolean)).find(Boolean);
     return { at, line: [lines[at].trim(), below?.trim()].filter(Boolean).join("  ") };
   }
   const at = lines.findLastIndex(line => line.trim());

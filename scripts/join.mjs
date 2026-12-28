@@ -29,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { keyOf, passedWith } from "./chance.mjs";
 import { CHANCE, openBefore, openOnes, overdue, putDown, readIssues } from "./chance-issues.mjs";
 import { NO_RESULT, REPLACED } from "./lane.mjs";
-import { hasRepeated, HIDDEN, hidden, last, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, read } from "./what-ran.mjs";
+import { hasRepeated, HIDDEN, hidden, last, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, read, whyFailed } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cache = join(homedir(), ".cache/orchard");
@@ -330,7 +330,7 @@ async function check(name, ...flags) {
     late = overdue(issues);
     writeFileSync(known, JSON.stringify({ open: openOnes(issues), seen: byChance(seen).map(keyOf) }));
   } catch (error) {
-    console.log(`Nobody could read which tests have failed by chance before, so none may now: ${last(error.message, 3)}`);
+    console.log(`Nobody could read which tests have failed by chance before, so none may now: ${error.message.split("\n").slice(0, 3).join("\n")}`);
   }
   if (earlier) {
     writeFileSync(before, JSON.stringify(earlier));
@@ -360,17 +360,17 @@ async function check(name, ...flags) {
   const gone = seen.filter(one => !result?.again?.some(now => keyOf(now) === keyOf(one)));
   const how = !good ? "FAILED" : chance.length > 0 ? passedWith(chance) : "passed";
   const numbers = `${passed} passed, ${failed} failed, ${once > 0 ? `${once} failed once, ` : ""}${skipped} skipped`;
-  const wrong = steps.filter(one => one.is === "FAIL").map(one => [one.name, one.said]);
-  if (ran && ran !== computer.runs) wrong.push([`It ran ${ran}, and not ${computer.runs}`, said]);
-  if (ran === computer.runs && code === 0 && !isCovered) wrong.push(["It does not say of every step where it ran", said]);
-  if (!good && wrong.length === 0) wrong.push([`It ended with ${code}, and no step says why`, said]);
+  const wrong = steps.filter(one => one.is === "FAIL").map(one => [one.name, whyFailed(one.said).text]);
+  if (ran && ran !== computer.runs) wrong.push([`It ran ${ran}, and not ${computer.runs}`, last(said)]);
+  if (ran === computer.runs && code === 0 && !isCovered) wrong.push(["It does not say of every step where it ran", last(said)]);
+  if (!good && wrong.length === 0) wrong.push([`It ended with ${code}, and no step says why`, last(said)]);
   const notRun = steps.filter(one => one.is === "not run").map(one => one.name);
   const silent = steps.filter(one => one.is === "pass" && one.passed === 0).map(one => one.name);
   const block = (text) => `~~~~~\n${text}\n~~~~~`;
   const text = [
     `${begins(computer, commit)}${how}.** ${numbers}.`,
     ...(verdict ? [block(verdict)] : []),
-    ...wrong.map(([name, said]) => `**${name}**\n${block(last(said))}`),
+    ...wrong.map(([name, said]) => `**${name}**\n${block(said)}`),
     ...Object.entries(result?.failed ?? {}).filter(([, tests]) => tests.length > 0).map(([name, tests]) => `Failed in ${name}:\n${block(tests.join("\n"))}`),
     ...(notRun.length > 0 ? [`Not run, because something before it failed: ${notRun.join(", ")}`] : []),
     ...Object.entries(result?.passed ?? {}).filter(([at]) => at !== commit).map(([at, names]) => `Not run again, because it passed at ${short(at)} and nothing since can reach it: ${inShort(names)}`),

@@ -29,7 +29,7 @@ import { GUARDS_OF_PAGE, guardsOf, SLOW, testsOfHost } from "./quick.mjs";
 import { changedPageTests, changedRustTests, repeatsOfJoining, testsOfPages } from "./repeat.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
-import { saidBy } from "./what-ran.mjs";
+import { failedTests, ofFailed, saidBy } from "./what-ran.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const ON_A_MAC = "mise exec -- node scripts/check.mjs --mac";
@@ -446,7 +446,8 @@ function run(one) {
     one.took = seconds(from);
     const said = Buffer.concat(output).toString();
     judge(one, code === 0, report, said);
-    if (one.is === "FAIL") one.wrong = code !== 0 ? brief(said).line : "It ended well, but does not say that each of its files of tests ran";
+    if (one.is === "FAIL") one.wrong = code !== 0 ? brief(ofFailed(said)).line : "It ended well, but does not say that each of its files of tests ran";
+    if (one.is === "FAIL") one.tests = failedTests(said);
     if (flags.verbose) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${said}`);
     else if (one.is === "FAIL") console.log(`\n${one.name}: ${one.wrong}\n\n== ${one.name}: ${one.command.join(" ")}\n${short(one, said)}`);
     let test;
@@ -525,8 +526,8 @@ function readReport(one, file) {
 
 /** What somebody has to read. The rest is in a file, because an agent pays for each line that it sees. */
 function short(one, said) {
-  const { text, isCut } = brief(said);
-  if (!isCut) return text;
+  const its = ofFailed(said), { text, isCut } = brief(its);
+  if (!isCut && its === said) return text;
   const folder = join(target_directory, "check");
   const file = join(folder, one.name.replaceAll(/[^\w-]+/g, "-") + ".log");
   try {
@@ -710,7 +711,7 @@ function passedAgain(one, test, file) {
 }
 
 function end(failures) {
-  const unnamed = steps.filter(one => one.is === "FAIL" && !one.isNamed).map(one => one.failures?.length > 0 ? `${one.name}, where more is wrong than its tests say` : one.name);
+  const unnamed = steps.filter(one => one.is === "FAIL" && !one.isNamed).map(one => one.failures?.length > 0 ? { name: `${one.name}, where more is wrong than its tests say`, tests: [] } : { name: one.name, tests: one.tests ?? [] });
   const says = !stopped && !isBranch && verdict(failures, keptByChance, unnamed);
   if (says) console.log(`\n${says}`);
   // `join.mjs` reads this line, so that nobody takes one of them for another.

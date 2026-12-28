@@ -91,6 +91,24 @@ test("a failure names its steps and tests, with a part of what each said", () =>
   assert(text.length < 6000, `${text.length}`);
 });
 
+test("a test of node that failed is named with why, also where node writes no colors", () => {
+  const folder = mkdtempSync(join(tmpdir(), "orchard-tap-"));
+  try {
+    writeFileSync(join(folder, "a.test.mjs"), `import assert from "node:assert"; import { describe, test } from "node:test";
+      test("good", () => {}); describe("a group", () => { test("one # breaks", () => assert.equal(1, 2, "left is not right")); test("two breaks", () => { throw new Error("why"); }); });`);
+    const { stdout } = spawnSync(process.execPath, ["--test", "--test-reporter", "tap", join(folder, "a.test.mjs")], { encoding: "utf8", env: { PATH: process.env.PATH } });
+    const { text } = judge({ code: 1, runs: "the quick check", log: report([["FAIL", "Script: join", stdout]]) });
+    assert.match(text, /^== Script: join: not ok 1 - one \\# breaks {2}left is not right\nfailed: one # breaks\nfailed: two breaks\n\n/);
+    assert.match(text, /error: 'left is not right'[^]*a\.test\.mjs[^]*error: 'why'/);
+    assert.doesNotMatch(text, /node:internal|duration_ms/);
+    writeFileSync(join(folder, "a.test.mjs"), 'throw new Error("cannot begin");');
+    const ended = spawnSync(process.execPath, ["--test", "--test-reporter", "tap", join(folder, "a.test.mjs")], { encoding: "utf8", env: { PATH: process.env.PATH } });
+    assert.match(judge({ code: 1, runs: "the quick check", log: report([["FAIL", "Script: join", ended.stdout]]) }).text, /^failed: .*a\.test\.mjs$[^]*cannot begin/m);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});
+
 test("a failure of a Rust test is told from what a test says that passed", () => {
   const said = `     Running a.rs (x)
 ---- one a::fine stdout ----
@@ -115,7 +133,7 @@ failures:
 
 test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s`;
   const { text } = judge({ code: 1, runs: "only what the changes need", log: report([["FAIL", "Rust: the tests", said]]) });
-  assert.match(text, /^== Rust: the tests: thread 'y' panicked at b:2: {2}left is not right\n {2}failed: one a::wrong\n\n/);
+  assert.match(text, /^== Rust: the tests: thread 'y' panicked at b:2: {2}left is not right\nfailed: one a::wrong\n\n/);
   assert.doesNotMatch(text, /on purpose|fine too/);
 });
 
@@ -165,8 +183,8 @@ test("the job leaves what failed by chance on next for join.mjs, and lists what 
     const { status, stdout } = spawnSync(process.execPath, ["scripts/github/checks.mjs", "say"], { cwd: ROOT, encoding: "utf8", env: { ...env, SHA: sha, GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7", GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, "temp") } });
     return { status, stdout, asked: read("said") };
   };
-  const late = [[{ number: 5, state: "open", html_url: "x", body: `x\n\n<!-- chance ${JSON.stringify({ key: "a › b", commits: ["1"], until: "2026-01-01T00:00:00Z" })} -->` }]];
-  write("issues.json", JSON.stringify(late));
+  const late = [{ number: 5, state: "open", html_url: "x", body: `x\n\n<!-- chance ${JSON.stringify({ key: "a › b", commits: ["1"], until: "2026-01-01T00:00:00Z" })} -->` }, { number: 6, state: "closed", html_url: "y", body: null }];
+  write("issues.json", late.map(one => JSON.stringify(one)).join("\n"));
   const one = say({ again }, `cat "${root}/issues.json"`);
   assert.equal(one.status, 1);
   assert.match(one.asked, /repos\/a\/b\/check-runs\n[^]*name=Failed by chance\n-f\nhead_sha=\w{40}\n-f\nconclusion=neutral\n[^]*<!-- again \[.*it --\\u003e breaks.*\] -->\n/);
@@ -343,7 +361,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     git("commit", "--quiet", "-m", "Begin");
     git("update-ref", "refs/remotes/origin/next", "HEAD");
     write("event.json", JSON.stringify(ofPull(branch)));
-    write("bin/gh", `#!/bin/sh\nprintf '%s\\n' "$@" > "${root}/said"\n`);
+    write("bin/gh", `#!/bin/sh\n{ printf '%s\\n' "$@"; echo "== the end"; } >> "${root}/said"\n`);
     write("bin/mise", `#!/bin/bash\ncase "$*" in *check.mjs*) shift 4; printf '%s\\n' "$*" "$GH_TOKEN$GITHUB_SHA$CI$RUNNER_TEMP" "$TMPDIR" > "${root}/asked"; . "${root}/check" ;; esac\n`);
     write("check", check);
     write("summary", "");
@@ -364,7 +382,10 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     const [flags, secrets, temporary] = read("asked").split("\n");
     assert.deepEqual([flags, secrets], ["--verbose --quick origin/next --browser", ""]);
     assert(temporary.includes("orchard-from-github-") && !existsSync(temporary), "What the check put into its own folder is gone");
-    return { first, second, status: read("said"), summary: read("summary"), left: read("home/left") };
+    // It says the result once, and otherwise only reads the issues.
+    const [status, ...others] = read("said").split("== the end\n").slice(0, -1);
+    assert.deepEqual(others.map(one => one.split("\n").slice(0, 2)), [["api", "repos/{owner}/{repo}/issues?labels=chance&state=all&per_page=100"]]);
+    return { first, second, status, summary: read("summary"), left: read("home/left") };
   });
 
   test("a check that passed says so at the commit", async () => {

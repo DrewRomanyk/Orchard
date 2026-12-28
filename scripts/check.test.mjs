@@ -464,6 +464,19 @@ test("what takes seconds begins first, and in a quick check the repeats begin la
   }
 });
 
+test("the end names what is really wrong, and every test of node that failed", () => {
+  const one = (name, how) => `---- one ${name} stdout ----\nthread '${name}' (1) panicked at a.rs:1:1:\n${how}\n`;
+  const rust = `${one("fine", "on purpose")}${one("wrong", "left is not right")}\nThe longest: one fine 1.0 s\n\nfailures:\n    one wrong\n\ntest result: FAILED. 1 passed; 1 failed;\n`;
+  const node = ["not ok 1 - one", "not ok 2 - two"].map(line => `${line}\n  ---\n  type: 'test'\n  error: 'why'\n  ...\n`).join("");
+  for (const more of [[], ["--verbose"]]) {
+    const { said } = run([["rust-tests.mjs --at-once", 1, undefined, rust], ["scripts/join.test.mjs", 1, undefined, node]], ...more);
+    assert.match(said, /^Wrong:\n[^]*^ {2}Rust: the tests: thread 'wrong' \(1\) panicked at a\.rs:1:1: {2}left is not right$/m);
+    assert.match(said, /^ {2}Script: join: not ok 1 - one {2}why$/m);
+    assert.equal(said.includes("on purpose"), more.length > 0, "all of it only for who asks");
+    assert.match(said, /^The verdict: FAILED: 3 tests failed where none can run again\. \d+ steps? failed without the name of a test\nFailed where no test can run again:\n(?: {2}(?:Rust: the tests › one wrong|Script: join › (?:one|two))\n){3}/m);
+  }
+});
+
 test("the first failure is told while its step still runs, and only the first", () => {
   for (const [file, part, line, says] of [
     ["web/tests/browser/ask.spec.ts", "test:browser", "  ✘   2 [phone] › tests/browser/ask.spec.ts:7:1 › a tap (1.2s)\n", "Browser: test:browser failed, first with [phone] › tests/browser/ask.spec.ts:7:1 › a tap"],

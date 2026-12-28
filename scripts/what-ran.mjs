@@ -1,4 +1,5 @@
 // Reads the output of check.mjs, for join.mjs and for github/checks.mjs.
+import { brief } from "./first-wrong.mjs";
 
 /** What check.mjs calls the check of a branch. It is no permission to merge. */
 export const QUICK = "the quick check";
@@ -49,10 +50,15 @@ function count(said) {
 /** The names at the end of rust-tests.mjs, each with the program that it belongs to. */
 const failedInRust = (said) => /^The longest: .*\n\nfailures:\n((?: {4}\S.*\n)+)/m.exec(said)?.[1].trim().split(/\n +/) ?? [];
 
+/** The same of node, which writes TAP where nobody watches, each with what it said. A group of tests is none itself. */
+const failedInNode = (said) => [...said.matchAll(/^( *)not ok \d+ - (.+)\n\1 {2}---\n((?:\1 {2}.*\n)*?)\1 {2}\.\.\.$/gm)].filter(([, , , its]) => !/^ *type: 'suite'$/m.test(its)).map(([all, , name]) => ({ name: name.replaceAll(/\\([#\\])/g, "$1"), said: all }));
+/** What says nothing about why, and the places inside of node itself. */
+const QUIET_IN_NODE = /^ *(---|\.\.\.|(duration_ms|type|failureType|code|name|operator): .*|stack: \|-|.*\(?node:(internal\/|async_hooks).*|new Promise \(<anonymous>\)|Array\.map \(<anonymous>\))$/;
+
 /** The names of the tests that failed, in the words of rust-tests.mjs, cargo, node, playwright and unittest. */
 export function failedTests(said) {
   const rust = failedInRust(said);
-  return rust.length > 0 ? rust : [...new Set([
+  return rust.length > 0 ? rust : [...failedInNode(said).map(one => one.name), ...new Set([
     /^test (.+) \.\.\. FAILED$/gm, /^\s*✖ (?!failing tests)(.+?) \([\d.]+ms\)$/gm, /^ +\d+\) (\[.+?\] › .+?)[ ─]*$/gm, /^(?:FAIL|ERROR): (.+)$/gm,
   ].flatMap(pattern => [...said.replaceAll(/\x1b\[[\d;]*m/g, "").matchAll(pattern)].map(([, name]) => name)))];
 }
@@ -66,7 +72,16 @@ export function saidBy(said, name) {
 /** Without what passed: with --verbose rust-tests.mjs shows that too, and a test can panic on purpose and pass. */
 export function ofFailed(said) {
   const parts = failedInRust(said).map(name => saidBy(said, name)).filter(Boolean);
-  return parts.length > 0 ? parts.join("\n\n") : said;
+  if (parts.length > 0) return parts.join("\n\n");
+  const inNode = failedInNode(said).map(one => one.said);
+  // Of a file that ended by itself only its whole output says why.
+  return inNode.length === 0 || inNode.some(one => /^ *exitCode: /m.test(one)) ? said : inNode.map(one => one.split("\n").filter(line => !QUIET_IN_NODE.test(line)).join("\n")).join("\n\n");
+}
+
+/** What somebody reads of a step that failed: `line` first, then the names of its tests and a part of what these said. */
+export function whyFailed(said) {
+  const tests = failedTests(said), { line, text } = brief(ofFailed(said), 30);
+  return { line, tests, text: [...tests.slice(0, 10).map(one => `failed: ${one}`), ...(tests.length > 10 ? [`and ${tests.length - 10} more`] : []), ...(tests.length > 0 ? [""] : []), text.length > 4000 ? `${text.slice(0, 4000)}…` : text].join("\n") };
 }
 
 /** What check.mjs wrote down, hidden at the end of a comment, a check or an issue. No name of a test may end that early. */
