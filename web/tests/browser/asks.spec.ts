@@ -274,7 +274,7 @@ test("where the tap sends no model the page says that the tool chooses, and name
   mock.offers.set("acc-codex", [{ name: "gpt-large", title: "GPT Large", isDefault: true }]);
   mock.project("prj-orchard").agent = { accountId: "acc-codex" };
   await orchard.open("projects/prj-orchard/lead");
-  await expect(page.getByRole("main").getByRole("button", { name: /^Who answers: / })).toHaveAccessibleName("Who answers: Codex chooses the model (now GPT Large)");
+  await expect(page.getByRole("complementary", { name: "The Lead" }).getByRole("button", { name: /^Who answers: / })).toHaveAccessibleName("Who answers: Codex chooses the model (now GPT Large)");
   // A setting without a model stays one, until the owner takes a line.
   await orchard.open("projects/prj-orchard/settings");
   await page.getByRole("button", { name: "Change the agent for new tasks" }).click();
@@ -317,7 +317,7 @@ test("a start of the Lead, an answer, and a tap at a usage limit say too that th
   mock.project("prj-pack").lead!.asks = { model: "claude-opus-4" };
   mock.phase("t-drafts-build")[0].run!.asks = { model: "gpt-old" };
   await orchard.open("projects/prj-orchard/lead");
-  await expect(page.getByRole("main")).toContainText("Codex does not list gpt-old now.");
+  await expect(page.getByRole("complementary", { name: "The Lead" })).toContainText("Codex does not list gpt-old now.");
   await orchard.open("tasks/t-replay");
   await expect(page.getByText("Codex does not list gpt-older now. So nothing starts by itself with it.")).toBeVisible();
   // What the tap on this one starts is the Lead of its project.
