@@ -60,7 +60,7 @@ export const BarEnd = ({ children }: { children: ReactNode }) => <Into id={END}>
  * Why a button is off stands beside it, so that the bar keeps its height. News of what changed takes a line of its own above.
  * On a phone each notice does, over the whole width. No button may move for it, or the next tap meets another one.
  */
-const ACTS = "@xl:[&_.act>button]:whitespace-nowrap **:[.act]:flex **:[.act]:flex-row-reverse **:[.act]:flex-wrap **:[.act]:items-center **:[.act]:gap-x-3 [&_.act>:is(.changed,.trouble)]:basis-full @max-xl:*:[.act]:contents @max-xl:[&_[data-ways]>.act]:flex-auto @max-xl:[&_[data-ways]>.act]:flex-wrap-reverse @max-xl:[&_.act>button]:min-h-11 @max-xl:[&_.act>button]:flex-auto @max-xl:[&_.act>:is(.hint,.changed,.trouble)]:order-1 @max-xl:[&_.act>.hint]:w-0 @max-xl:[&_.act>.hint]:min-w-full @max-xl:[&_.act>.hint]:text-center";
+const ACTS = "**:[.act]:flex **:[.act]:flex-row-reverse **:[.act]:flex-wrap **:[.act]:items-center **:[.act]:gap-x-3 [&_.act>:is(.changed,.trouble)]:basis-full @max-xl:*:[.act]:contents @max-xl:[&_[data-ways]>.act]:flex-auto @max-xl:[&_[data-ways]>.act]:flex-wrap-reverse @max-xl:[&_.act>button]:min-h-11 @max-xl:[&_.act>button]:flex-auto @max-xl:[&_.act>:is(.hint,.changed,.trouble)]:order-1 @max-xl:[&_.act>.hint]:w-0 @max-xl:[&_.act>.hint]:min-w-full @max-xl:[&_.act>.hint]:text-center";
 
 /**
  * What the owner decides here, with what comes next at its left. The filled button stands last, and on a phone on top.
@@ -93,7 +93,7 @@ export function Decide({ about, next, above, children }: { about?: ReactNode; ne
 /** Other ways to do what this button does, which is `plain` if it is not the filled one. They change what it says, and only it does something. */
 export function Ways<T extends string>({ of, value, onValue, plain = false, children }: { of: Record<T, string>; value: T; onValue: (value: T) => void; plain?: boolean; children: ReactNode }) {
   return (
-    <div data-ways="" className="flex min-w-0 items-end gap-px @xl:shrink-0 @max-xl:flex-auto [&>.act]:min-w-0 [&>.act]:flex-auto [&>.act>button]:rounded-r-none">
+    <div data-ways="" className="flex min-w-0 items-end gap-px @max-xl:flex-auto [&>.act]:min-w-0 [&>.act]:flex-auto [&>.act>button]:rounded-r-none">
       {children}
       <DropdownMenu>
         <DropdownMenuTrigger aria-label="Other ways" className={cn(buttonVariants({ variant: plain ? "outline" : "default", size: "icon" }), "h-auto w-8 self-stretch rounded-l-none [.act:has(>button[aria-disabled=true])+&]:border [.act:has(>button[aria-disabled=true])+&]:border-dashed [.act:has(>button[aria-disabled=true])+&]:border-input [.act:has(>button[aria-disabled=true])+&]:bg-transparent [.act:has(>button[aria-disabled=true])+&]:text-muted-foreground @max-xl:h-11 @max-xl:self-auto")}><ChevronDown /></DropdownMenuTrigger>
