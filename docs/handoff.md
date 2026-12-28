@@ -2,7 +2,7 @@
 
 At `9fdb5deb`, December 25, 2026. What was decided on the way is in [decided for the owner](decided-for-the-owner.md). Older handoffs are in git, last at the same commit.
 
-**The limits that hold:** the repository is private. Changes go into `next` by pull request, and `main` waits for the owner. Nothing is released, deployed or bought, and no global setting changes. Orchard starts nothing on a Claude plan without the owner's own tap or an approval for exactly that work.
+**The limits that hold:** the repository is private. Changes go into `main` by pull request. Nothing is released, deployed or bought, and no global setting changes. Orchard starts nothing on a Claude plan without the owner's own tap or an approval for exactly that work.
 
 ## Start
 

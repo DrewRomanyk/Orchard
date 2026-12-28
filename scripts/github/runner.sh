@@ -11,7 +11,7 @@
 #   gh api -X POST repos/<repository>/actions/runners/registration-token --jq .token | ssh <computer> <folder>/scripts/github/runner.sh install --token-from-input
 #
 # For `remove` that is remove-token. All runners have the label orchard-quick, so whichever is free takes the next pull request, and
-# one of them has orchard-whole too, for next. A check that runs goes on where it is. Each needs a name of its own at GitHub, which
+# one of them has orchard-whole too, for main. A check that runs goes on where it is. Each needs a name of its own at GitHub, which
 # is the one of its computer.
 #
 # To stop it for now: systemctl --user disable --now orchard-checks. To go on: systemctl --user enable --now orchard-checks
@@ -42,7 +42,7 @@ if [ "${1:-}" = whole ]; then
   runners=$(gh api "repos/$repository/actions/runners?per_page=100" --jq '.runners[] | "\(.id) \(.name)"')
   id=$(awk -v name="${2:-}" '$2 == name { print $1 }' <<< "$runners")
   [ -n "$id" ] || { printf 'Name the computer that shall check next, one of these:\n%s\n' "$(cut -d" " -f2 <<< "$runners")" >&2; exit 2; }
-  # First the new one, so that next always has a computer.
+  # First the new one, so that main always has a computer.
   gh api -X POST "repos/$repository/actions/runners/$id/labels" --silent -f "labels[]=$whole"
   for other in $(cut -d" " -f1 <<< "$runners"); do
     [ "$other" != "$id" ] || continue

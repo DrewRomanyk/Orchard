@@ -1,10 +1,10 @@
-// Merges finished pull requests into next, each by itself:
+// Merges finished pull requests into main, each by itself:
 //
-//   node scripts/merge.mjs status            how next stands, and each open pull request: what it conflicts with, how its check ended, what makes it strict
+//   node scripts/merge.mjs status            how main stands, and each open pull request: what it conflicts with, how its check ended, what makes it strict
 //   node scripts/merge.mjs merge <number>    merges it if its quick check is green on exactly its last commit, a review says that nothing is open,
-//                                            and it does not conflict. If next was red for more than an hour, only with --repairs "<how this repairs it>"
-//   node scripts/merge.mjs mac <number>      on a Mac: runs the Mac's part of its last commit and writes that down there. `mac next` does it for next
-//   node scripts/merge.mjs chance <commit>   opens or renews the issue of each test that failed by chance there, `chance next` for next
+//                                            and it does not conflict. If main was red for more than an hour, only with --repairs "<how this repairs it>"
+//   node scripts/merge.mjs mac <number>      on a Mac: runs the Mac's part of its last commit and writes that down there. `mac main` does it for main
+//   node scripts/merge.mjs chance <commit>   opens or renews the issue of each test that failed by chance there, `chance main` for main
 //
 // A review is a comment at the pull request, and whoever read it puts these two lines first. The second one answers whether the change
 // alters what may start, who may do what or how data is kept:
@@ -13,11 +13,11 @@
 //   Strict: no
 //
 // Of a strict change, see strict.mjs, the first one begins with "Strict review", and the second can add areas and take none away. A review
-// still counts if after its commit only next was merged in, without a conflict. Any other last words than "nothing open" stop the merge,
+// still counts if after its commit only main was merged in, without a conflict. Any other last words than "nothing open" stop the merge,
 // until the same reader says "nothing open" of that commit or a later one. So does every other comment of somebody who may write here,
 // because it may say no in words that no script knows. One that says nothing against the merge begins with "Answer".
 //
-// It judges by the scripts of next, so run it in a copy that stands there. docs/decisions/005-join.md has the reasons.
+// It judges by the scripts of main, so run it in a copy that stands there. docs/decisions/005-join.md has the reasons.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -29,7 +29,7 @@ import { ORIGINS, TRUNK } from "./trunk.mjs";
 import { coveredBy, HIDDEN, last, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, whyFailed } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard");
-/** So long others may still merge while next is red. */
+/** So long others may still merge while main is red. */
 const PATIENCE = 60;
 const MACS = "the Mac's part";
 const short = sha => sha.slice(0, 7);
@@ -79,7 +79,7 @@ function isBefore(one, other) {
   }
 }
 
-/** Since when `next` is really red, with the commit that began it. Only a check of the whole ends that. */
+/** Since when `main` is really red, with the commit that began it. Only a check of the whole ends that. */
 function redNext() {
   let red, isKnown = false;
   for (const at of git("rev-list", "--first-parent", "-n", "50", ORIGINS).split("\n")) {
@@ -120,7 +120,7 @@ const reviewsIn = pull => saidAt(pull).filter(one => one.state !== "DISMISSED").
 const openIn = (reviews, head) => reviews.filter((bad, at) => !bad.isGood && !reviews.slice(at + 1).some(one => one.isGood && one.by.toLowerCase() === bad.by.toLowerCase() && (one.isStrict || !bad.isStrict)
   && (isBefore(bad.commit, one.commit) || isBefore(one.commit, head) && !isBefore(bad.commit, head))));
 
-/** Whether nothing came after this commit but `next`, merged as Git does it by itself. */
+/** Whether nothing came after this commit but `main`, merged as Git does it by itself. */
 function isOnlyMerged(commit, head) {
   for (let at = head; at !== commit;) {
     const [tree, ...parents] = git("show", "--no-patch", "--format=%T %P", at).split(" ");
@@ -242,7 +242,7 @@ async function mac(given) {
   refuse(wrong.length > 0 ? says : `${says}\n${last(said)}`);
 }
 
-/** What failed by chance on a commit, as GitHub's check of `next` left it there. */
+/** What failed by chance on a commit, as GitHub's check of `main` left it there. */
 function chance(given) {
   const commit = given === TRUNK ? headOf(TRUNK) : given;
   if (!/^[0-9a-f]{40}$/.test(commit ?? "")) refuse(`Name the whole ID of a commit, or ${TRUNK}.`);

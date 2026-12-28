@@ -1,14 +1,14 @@
 # Starts the checks on the owner's computer. docs/decisions/005-join.md says why this may do so little:
 # no action from elsewhere, no secret, and nothing that somebody else wrote is ever a part of a command.
 name: Linux
-# The branch of scripts/trunk.mjs. `main` is no part of this yet: when it moves forward to a commit of `next` that passed everything, nothing should run
-# again, and #521, which goes from `next` into `main`, would get a check of everything with each merge.
+# Every change merges into `main`, see scripts/trunk.mjs. `next` was that before, and older branches still compare with it. Once none is open, it can go
+# from here and from the fetch below.
 on:
   pull_request:
-    branches: [next]
+    branches: [next, main]
     types: [opened, reopened, synchronize, labeled]
   push:
-    branches: [next]
+    branches: [next, main]
 # The issues only say which tests have failed by chance before. merge.mjs writes them, with the sign-in of whoever merges.
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
     # Nobody may take the end of a job that checked nothing for a check that passed. So none is ever skipped, which GitHub
     # counts as good, and each writes the status that counts.
     name: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Check' }}
-    # The whole of next needs the computer that is fast at it, and takes it from no pull request that waits. Which one has that label
+    # The whole of main needs the computer that is fast at it, and takes it from no pull request that waits. Which one has that label
     # can change at any time, see runner.sh.
     runs-on: ${{ github.event_name == 'push' && 'orchard-whole' || 'orchard-quick' }}
     # With the time it waits in the lane, where several checks of up to an hour can be before it.
@@ -64,7 +64,7 @@ jobs:
           git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/next:refs/remotes/origin/next +refs/heads/main:refs/remotes/origin/main "$SHA"
           git checkout --quiet --force --detach "$SHA"
           git clean -ffdxq -e /target -e /web/node_modules
-          [ -f scripts/github/checks.mjs ] || { echo "This commit is older than the checks that GitHub starts. Merge next into the branch."; exit 1; }
+          [ -f scripts/github/checks.mjs ] || { echo "This commit is older than the checks that GitHub starts. Merge main into the branch."; exit 1; }
       - name: Check
         if: env.KIND == 'check'
         env:
