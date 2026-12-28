@@ -12,13 +12,15 @@ import { useChange, useDraft, useHost } from "../ui/use.ts";
 const TILE = "relative grid size-10 cursor-pointer place-items-center rounded-md border border-transparent hover:bg-hover has-checked:border-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-1 has-focus-visible:outline-ring forced-colors:has-checked:border-[Highlight] touch:size-touch";
 const RADIO = "absolute inset-0 m-0 size-full cursor-pointer appearance-none rounded-md border-0 bg-transparent outline-none before:hidden";
 
+export const identityDraft = (project: string) => `identity ${project}`;
+
 /** How a project looks everywhere, and what its tasks are called. Orchard has suggested all of it already. */
 export function IdentityPart({ project }: { project: Project }) {
   const host = useHost();
   const change = useChange();
   const group = useId();
   const { identity, earlierKeys } = project;
-  const [draft, set] = useDraft<ProjectIdentity>(`identity ${project.id}`);
+  const [draft, set] = useDraft<ProjectIdentity>(identityDraft(project.id));
   const now = draft ?? identity;
   const edit = (next: ProjectIdentity) => set(same(next, identity) ? undefined : next);
   const withoutEmoji = ({ emoji: _, ...rest }: ProjectIdentity) => rest;

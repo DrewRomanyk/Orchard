@@ -9,6 +9,7 @@ import { Again, Outside, PullRequest as PullRequestIcon } from "../components/ic
 import { Input } from "../components/input.tsx";
 import { Doc, Inert, OneName, Said } from "../text/Text.tsx";
 import { Fields } from "../ui/form.tsx";
+import { toSettings } from "../ui/groups.ts";
 import { Act, Facts, Field, Missing, More, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
@@ -46,7 +47,7 @@ function Page({ project, link }: { project: Project; link: string | undefined })
       {project.upstream ? (
         <Asked project={project} link={link} />
       ) : (
-        <p className="text-muted-foreground">Set a GitHub repository in <a className="text-primary" href={href(["projects", project.id, "settings"])}>project settings</a> first.</p>
+        <p className="text-muted-foreground">Set a GitHub repository in <a className="text-primary" href={toSettings(project.id, "connections")}>project settings</a> first.</p>
       )}
     </div>
   );

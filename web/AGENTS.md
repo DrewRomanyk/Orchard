@@ -47,6 +47,7 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 - Colors, type and shadows come from [`theme.css`](src/theme.css). Green is Orchard and what one can do, amber only means that something needs the owner and comes with `Sign` or `Glyph` from [`Glyph.tsx`](src/frame/Glyph.tsx), except in `PaceSign` for "Over pace", as the owner chose, blue is being worked on. A theme changes no color with a meaning. Only `data-states` does, for owners who see red and green alike: there done is blue and working violet. So every state takes its color from `theme.css` and has a sign or a word too. [`styles.css`](src/styles.css) is the old look. Delete its rules with the screens that use them.
 - Write a time with `When` or `useClock`, and words for states in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication".
 - An address is a promise. Never take one away from [`routes.tsx`](src/routes.tsx). Change the page only with `href` and `go`.
+- A link to a setting of a project goes through `toSettings` ([`groups.ts`](src/ui/groups.ts)), because only one group is seen at a time. What the owner begins in a group has its draft in `written` of [`ProjectSettings.tsx`](src/screens/ProjectSettings.tsx), or nobody sees from another group that it is not saved.
 - [`look.ts`](src/ui/look.ts) runs before anything is drawn, so it imports nothing.
 - [`sw.js`](public/sw.js) must never keep a page or an answer, or a later version could not replace it.
 

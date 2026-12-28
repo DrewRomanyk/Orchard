@@ -388,6 +388,7 @@ export async function audit(page: Page): Promise<void> {
     });
 
     const phone = innerWidth < 500;
+    const places = [...document.querySelectorAll("*")].filter((el) => el.scrollTop || el.scrollHeight > el.clientHeight).map((el) => [el, el.scrollTop] as const);
     for (const el of document.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea, summary")) {
       if (!visible(el)) continue;
       const labels = "labels" in el ? [...((el as HTMLInputElement).labels ?? [])] : [];
@@ -406,6 +407,8 @@ export async function audit(page: Page): Promise<void> {
       });
       if (Math.max(box.height, el.getBoundingClientRect().height) < 43.5 && !hits) say(`only ${Math.round(box.height)} px high`, el);
     }
+    // What came in sight only for this counts as seen by nobody.
+    for (const [el, top] of places) if (el.scrollTop !== top) el.scrollTop = top;
 
     const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
     const parse = (color: string): number[] => {
