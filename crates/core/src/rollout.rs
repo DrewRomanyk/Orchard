@@ -479,6 +479,32 @@ pub struct At {
     pub asked_at: i64,
 }
 
+impl At {
+    /// Before the first look, for a flag that has this share.
+    pub fn given(share: f64, now: i64) -> Self {
+        Self {
+            share,
+            since: now,
+            read_to: now,
+            off: false,
+            next: false,
+            asked_at: now,
+        }
+    }
+
+    /// Where the flag is once another design was approved for it. An approval answers nothing that the
+    /// flag asks, so what somebody gave by hand is still not what Orchard gave, and off stays off.
+    pub fn approved_again(self, now: i64) -> Self {
+        Self {
+            since: now,
+            read_to: self.read_to.min(now),
+            next: false,
+            asked_at: now,
+            ..self
+        }
+    }
+}
+
 /// Whether the changes that the flag needs run where they have to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Live {

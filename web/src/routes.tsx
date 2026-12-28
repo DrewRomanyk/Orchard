@@ -1,19 +1,22 @@
-import { Activity, useEffect, useRef, type ReactNode } from "react";
+import { Activity, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { leadPanel, readLeadPanel } from "./screens/about.ts";
+import { ArtifactPanel } from "./screens/Artifact.tsx";
 import { AcceptsPage, AcceptsPanel } from "./screens/Accepts.tsx";
 import { AnswersPage } from "./screens/Answers.tsx";
-import { NewTaskPage } from "./screens/Ask.tsx";
+import { NewTaskPage, ToPrompt } from "./screens/Ask.tsx";
+import { DraftPage } from "./screens/Drafts.tsx";
+import { DesignPanel } from "./screens/DesignPanel.tsx";
 import { ToTurn, TurnPanel } from "./screens/HandOver.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
 import { KindActionPanel, KindPage } from "./screens/Kinds.tsx";
 import { LeadPanel, ToLeadPanel } from "./screens/LeadTalk.tsx";
 import { HomePage } from "./screens/Home.tsx";
-import { WriteTaskPage } from "./screens/NewTask.tsx";
 import { DoPanel } from "./screens/OnTask.tsx";
+import { useOpenTabs } from "./screens/OpenTabs.tsx";
 import { PhasePanel } from "./screens/PhasePanel.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
 import { NewProjectPage } from "./screens/NewProject.tsx";
@@ -31,7 +34,7 @@ import { readFlowPanel } from "./ui/flow.ts";
 import { Missing } from "./ui/parts.tsx";
 import { isGroup } from "./ui/groups.ts";
 import { taskName } from "./ui/identity.ts";
-import { isFull, returnToSpot, usePlace, withPanel, type Place } from "./ui/route.ts";
+import { isFull, NEW, returnToSpot, showsItself, usePlace, withPanel, type Place } from "./ui/route.ts";
 
 type Names<Path extends string> = Path extends `${infer One}/${infer Rest}` ? Names<One> | Names<Rest> : Path extends `:${infer Name}` ? Name : never;
 type Draw<Name extends string> = (names: Record<Name, string>, query: URLSearchParams) => ReactNode;
@@ -47,14 +50,15 @@ const ROUTES = [
   route("", () => <HomePage />),
   route("inbox", () => <HomePage />),
   route("needs-you", () => <HomePage />),
+  route("new", (_, query) => <NewTaskPage draft={query.get("draft")} />),
   route("answers", () => <AnswersPage />),
   route("work", (_, query) => <WorkPage params={query} />),
   route("projects", () => <SettingsPage section="projects" />),
-  route("projects/new", (_, query) => (query.get("thread") ? <ToTurn thread={query.get("thread")!} adds="project" /> : <NewProjectPage />)),
+  route("projects/new", (_, query) => (query.get("thread") ? <ToTurn thread={query.get("thread")!} project={NEW} /> : <NewProjectPage />)),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
-  route("projects/:project/new", ({ project }, query) => (query.get("draft") !== null ? <WriteTaskPage key={query.get("draft")} projectId={project} draft={query.get("draft")} />
-    : query.get("thread") ? <ToTurn thread={query.get("thread")!} project={project} self /> : <NewTaskPage projectId={project} />)),
-  route("projects/:project/write", ({ project }) => <WriteTaskPage projectId={project} draft={null} />),
+  route("projects/:project/new", ({ project }, query) => (query.get("thread") && query.get("draft") === null ? <ToTurn thread={query.get("thread")!} project={project} /> : <NewTaskPage projectId={project} draft={query.get("draft")} />)),
+  route("projects/:project/write", ({ project }) => <ToPrompt projectId={project} />),
+  route("drafts/:draft", ({ draft }) => <DraftPage key={draft} number={Number(draft)} />),
   route("projects/:project/review", ({ project }, query) => <ReviewPage key={project} projectId={project} link={query.get("link") || undefined} />),
   route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
   route("projects/:project/lead", ({ project }) => <ToLeadPanel id={project} />),
@@ -68,7 +72,7 @@ const ROUTES = [
   // All threads stand in the sidebar.
   route("threads", () => <NewThreadPage />),
   route("threads/new", () => <NewThreadPage />),
-  route("threads/:thread/task", ({ thread }, query) => <ToTurn key={thread} thread={thread} self={false} {...(query.get("project") && { project: query.get("project")! })} />),
+  route("threads/:thread/task", ({ thread }, query) => <ToTurn key={thread} thread={thread} project={query.get("project") ?? undefined} />),
   route("threads/:thread", ({ thread }) => <ThreadPage key={thread} id={thread} />),
   route("accounts", () => <SettingsPage section="accounts" />),
   route("connected-tools", () => <SettingsPage section="connected-tools" />),
@@ -96,22 +100,35 @@ const PANELS: Record<string, { name: string; fills?: true; spreads?: true; same?
   do: { name: "Change this task", draw: (of) => <DoPanel key={of} of={of} /> },
   log: { name: "The log of its runs", fills: true, draw: (thread) => <LogPanel key={thread} id={thread} /> },
   phase: { name: "Your decision", draw: (of) => <PhasePanel key={of} of={of} /> },
-  talk: { name: "Conversation", fills: true, draw: (of) => <MadePanel key={of} what="talk" of={of} /> },
+  talk: { name: "Thread", fills: true, draw: (of) => <MadePanel key={of} what="talk" of={of} /> },
   changes: { name: "Changes", fills: true, draw: (of) => <MadePanel key={of} what="changes" of={of} /> },
   checks: { name: "Checks", fills: true, draw: (of) => <MadePanel key={of} what="checks" of={of} /> },
   accepts: { name: "Who accepts results", draw: (of) => <AcceptsPanel key={of} of={of} /> },
   flow: { name: "A part of a workflow", spreads: true, unfolds: (of, [first, id]) => first === "packs" && id !== undefined && readFlowPanel(of)?.id === id, draw: (of) => <FlowPanel key={of} of={of} /> },
+  artifact: { name: "Artifact", fills: true, draw: (of) => <ArtifactPanel key={of} of={of} /> },
+  design: { name: "Design", fills: true, draw: (of) => <DesignPanel key={of} of={of} /> },
   thread: { name: "Thread", fills: true, draw: (thread) => <ThreadPanel key={thread} id={thread} /> },
 };
 
-function panelIn(place: Place, room: boolean): Panel | undefined {
-  const { hash, path, query } = place;
+const partsOf = (at: string) => { const [, kind = "", of = ""] = /^([a-z-]+)\.(.+)$/.exec(at) ?? []; return { kind, of }; };
+/** Whether this names a panel. One that was kept can be from another version of the page. */
+const isPanel = (at: string): boolean => Object.hasOwn(PANELS, partsOf(at).kind);
+
+function panelIn(place: Place): Omit<Panel, "tabs"> | undefined {
+  const { hash, query } = place;
   const at = query.get("panel");
-  const [, kind = "", of = ""] = /^([a-z-]+)\.(.+)$/.exec(at ?? "") ?? [];
-  if (at === null || hash.length > LONGEST || !Object.hasOwn(PANELS, kind)) return undefined;
-  const { name, fills, spreads, same, unfolds, draw } = PANELS[kind]!;
-  if (!room && unfolds?.(of, path)) return undefined;
+  if (at === null || hash.length > LONGEST || !isPanel(at)) return undefined;
+  const { kind, of } = partsOf(at);
+  const { name, fills, spreads, same, draw } = PANELS[kind]!;
   return { at: same?.(of) ?? at, link: at, name, body: draw(of), ...(fills && { full: isFull(place) }), ...(spreads && { spreads }) };
+}
+
+/** Whether the page of this address shows what the panel would, once there is no room for it. */
+function unfolds({ path, query }: Place): boolean {
+  const at = query.get("panel");
+  if (at === null || !isPanel(at)) return false;
+  const { kind, of } = partsOf(at);
+  return PANELS[kind]!.unfolds?.(of, path) === true;
 }
 
 const NOWHERE = "There is nothing at this address";
@@ -129,8 +146,11 @@ function draw({ hash, path, query }: Place): ReactNode {
 /** The page that belongs to the address, inside the frame. */
 export function Pages() {
   const place = usePlace();
-  const room = useRoomForPanel();
-  const panel = panelIn(place, room);
+  const [beside, room] = [panelIn(place), useRoomForPanel()];
+  const tabs = useOpenTabs(place, beside?.link, isPanel);
+  // It has a tab also where the page shows it itself, for the row of tabs over whatever opens next.
+  const panel = beside && tabs && (room || !unfolds(place)) ? { ...beside, tabs } : undefined;
+  useLayoutEffect(() => showsItself((at) => !room && unfolds(at)), [room]);
   const [last, seen] = [useRef<{ page: string; instead: boolean }>(undefined), useRef<string>(undefined)];
   const instead = panel !== undefined && !room;
   // Runs after the new page took the focus, so a row the owner comes back to gets it.
@@ -149,7 +169,7 @@ export function Pages() {
   return (
     <Shell panel={panel}>
       {task !== undefined && <KeepsTask key={task} id={task} />}
-      {instead && <PanelPage key={panel.at} panel={panel} walk={<Walk brief />} />}
+      {instead && <PanelPage panel={panel} walk={<Walk brief />} />}
       {(!instead || task !== undefined && seen.current === task) && <Activity mode={instead ? "hidden" : "visible"}>{draw(place)}</Activity>}
     </Shell>
   );

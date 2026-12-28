@@ -13,7 +13,7 @@ import { toSettings } from "../ui/groups.ts";
 import { Facts, Missing, More, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { phasesOfFlow } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
-import { closePanel, href, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
+import { closeThis, href, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { useRead, useReads } from "../ui/use.ts";
 import { count, NEW_AGENT, quoted, suggestionWords } from "../ui/words.ts";
 import { acceptWords, isForLead, stateOf } from "./acceptDraft.ts";
@@ -211,7 +211,7 @@ function Tap({ flow, part, className, children }: { flow: Workflow; part: FlowPa
       onClick={(event) => {
         if (opensElsewhere(event)) return;
         event.preventDefault();
-        if (open && !room) return closePanel();
+        if (open && !room) return closeThis(at, true);
         const own = event.currentTarget;
         const { top } = own.getBoundingClientRect();
         openPanel(at);
@@ -365,7 +365,6 @@ const whoseYes = ({ byLead }: Who, step: string) => (!byLead ? "a yes" : byLead.
 
 /** The only thing about a workflow that one can change so far. It is a choice for each project. */
 function WhoAcceptsIt({ flow, words, who: { projects, all } }: Omit<Shown, "pack">) {
-  const room = useRoomForPanel();
   return (
     <Section name="Who accepts results">
       {isOfPullRequest(flow) ? <p>You accept every result, because whoever wrote the pull request can steer what an agent says about it.</p> : (
@@ -379,7 +378,7 @@ function WhoAcceptsIt({ flow, words, who: { projects, all } }: Omit<Shown, "pack
                     <Wait of={all[i] ?? {}} what="who accepts">{(accepts) => <p className={QUIET}><InProject {...{ project, accepts, flow, words }} /></p>}</Wait>
                   </div>
                   {project.lead
-                    ? <PanelLink panel={acceptsPanel(project.id, flow.id)} over={!room} aria-label={`Change who accepts results in ${plain(project.name)}`} className={LINK}>Change</PanelLink>
+                    ? <PanelLink panel={acceptsPanel(project.id, flow.id)} aria-label={`Change who accepts results in ${plain(project.name)}`} className={LINK}>Change</PanelLink>
                     : <a href={toSettings(project.id, "lead")} aria-label={`Choose a Lead for ${plain(project.name)}`} className={LINK}>Choose a Lead</a>}
                 </li>
               ))}

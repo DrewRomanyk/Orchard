@@ -327,8 +327,8 @@ CREATE TABLE IF NOT EXISTS readers (
     PRIMARY KEY (space, id)
 ) STRICT;
 
--- A new task that a connected tool wrote down for the owner. It is no task, and nothing that a run
--- reads comes from here. `project` is only what the tool named: the owner can take another one. The
+-- A new task that a connected tool wrote down for the owner. It is no task, and a run reads it only
+-- once the owner gave it to a Lead, see `given_drafts`. `project` is only what the tool named: the owner can take another one. The
 -- text goes when the draft ends. The row stays, so that the same `call` never leaves a second one and
 -- a `task` can say where it comes from.
 CREATE TABLE IF NOT EXISTS drafts (
@@ -353,11 +353,29 @@ CREATE TABLE IF NOT EXISTS drafts (
 
 CREATE INDEX IF NOT EXISTS drafts_by_task ON drafts (space, task) WHERE task IS NOT NULL;
 
+-- A draft that the owner handed to a project's Lead together with this message. From then on it is a
+-- part of the conversation: its text stays as long as the message, and nobody else can end it.
+CREATE TABLE IF NOT EXISTS given_drafts (
+    message INTEGER PRIMARY KEY REFERENCES lead_messages (seq),
+    draft INTEGER NOT NULL UNIQUE REFERENCES drafts (number)
+) STRICT;
+
+-- The draft whose design a task began with, word for word, because the owner accepted that list of a
+-- Lead. A task that the owner made of a draft themselves stands in `drafts.task`.
+CREATE TABLE IF NOT EXISTS draft_tasks (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    draft INTEGER NOT NULL REFERENCES drafts (number),
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id)
+) STRICT;
+
 -- Those that wait for the owner. One that nobody opened for 30 days is gone from that moment on.
 CREATE VIEW IF NOT EXISTS open_drafts AS
 SELECT *, strftime('%Y-%m-%dT%H:%M:%fZ', coalesce(opened_at, at), '+30 days') AS goes_at
 FROM drafts
 WHERE ended IS NULL
+    AND number NOT IN (SELECT draft FROM given_drafts)
     AND strftime('%Y-%m-%dT%H:%M:%fZ', coalesce(opened_at, at), '+30 days')
         > strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
 

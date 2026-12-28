@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, needsYou, newThings, sidebar, standing, tapRow, test } from "./orchard.ts";
+import { audit, expect, needsYou, newThings, projectChoice, sidebar, standing, tapRow, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -55,8 +55,10 @@ test("everything new begins in one menu, and a task goes to the project one is i
   await newThings(page);
   await audit(page);
   await tapRow(menu.getByRole("menuitem", { name: "Project" }));
-  await expect(title(page)).toHaveText("Which repository?");
-  await expect(title(page)).toBeFocused();
+  // A new project begins with the words for its first task too, and those that stand there stay.
+  await expect(page).toHaveURL(/#\/new$/);
+  await expect(projectChoice(page)).toHaveAccessibleName("Project: New project");
+  await expect(page.getByLabel("What should be done?")).toBeFocused();
 });
 
 test("the Lead opens beside its project, and Back, Escape and its button close it", async ({ page, orchard }) => {
@@ -131,9 +133,9 @@ test("an address with a panel opens both, also after loading it again, and the p
 
 test("Escape leaves the panel open for whoever writes on the page or has something above it", async ({ page, orchard }) => {
   test.skip(phone(), "There is no room beside a page.");
-  await orchard.open("projects/prj-orchard/write?panel=lead.prj-orchard");
+  await orchard.open("projects/prj-orchard/new-initiative?panel=lead.prj-orchard");
   await expect(field(page)).toBeVisible();
-  await page.getByLabel("Title").fill("Quiet hours");
+  await page.getByLabel("Name", { exact: true }).fill("Quiet hours");
   await page.keyboard.press("Escape");
   await expect(panel(page)).toBeVisible();
   await newThings(page);
@@ -144,9 +146,9 @@ test("Escape leaves the panel open for whoever writes on the page or has somethi
   await field(page).fill("Not at night");
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
-  await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Quiet hours");
   await page.goForward();
-  await page.goto(`${orchard.url}#/projects/prj-orchard/write?panel=lead.prj-orchard`);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new-initiative?panel=lead.prj-orchard`);
   await expect(field(page)).toHaveValue("Not at night");
 });
 
@@ -213,26 +215,26 @@ test("the page stays where it is while the focus goes through the frame", async 
   expect(new Set(moved)).toEqual(new Set([300]));
 });
 
-test("the Lead takes the place of an artifact beside the task, and gives it back", async ({ page, orchard }) => {
+test("the Lead and an artifact stand beside the task as two tabs, and what is opened again keeps its own", async ({ page, orchard }) => {
   test.skip(phone(), "There is no room beside a page.");
   orchard.mock.artifacts.fill();
-  await orchard.open("tasks/t-pays?artifact=art-flag");
+  await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-flag");
   const beside = page.getByRole("complementary", { name: "Artifact" });
   await expect(beside).toBeVisible();
   await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
   await expect(field(page)).toBeFocused();
   await expect(title(page)).toHaveText("Show who pays before every start");
   await expect(beside).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(panel(page)).toHaveCount(0);
-  await expect(beside).toBeVisible();
-  // One that is opened meanwhile takes the place back.
-  await page.getByRole("button", { name: "Close what is beside the task" }).click();
-  await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
-  await expect(field(page)).toBeFocused();
+  const tabs = page.getByRole("tablist", { name: "Open beside the page" }).getByRole("tab");
+  await expect(tabs).toHaveText(["Flag", "Lead"]);
   await page.getByRole("region", { name: "Rollout" }).getByRole("link", { name: /who-pays/ }).click();
   await expect(panel(page)).toHaveCount(0);
   await expect(beside).toBeVisible();
+  await expect(tabs).toHaveText(["Flag", "Lead"]);
+  // Escape closes the panel with all of them.
+  await page.keyboard.press("Escape");
+  await expect(beside).toHaveCount(0);
+  await expect(tabs).toHaveCount(0);
 });
 
 for (const list of ["projects", "tasks"]) {

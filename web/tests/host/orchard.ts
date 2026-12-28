@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
-import { newThings, tapRow, tapsLikeAPerson } from "../browser/orchard.ts";
+import { newTask, tapsLikeAPerson } from "../browser/orchard.ts";
 import { preparedDemo } from "./prepared.ts";
 import { Proxy } from "./proxy.ts";
 
@@ -187,11 +187,6 @@ export async function toApprove(page: Page, orchard: Orchard, runs: string[], ch
   await page.getByLabel("Command of check 1").fill("sh check.sh");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Bells" })).toBeVisible();
-  await tapRow((await newThings(page)).getByRole("menuitem", { name: "Task" }));
-  await page.getByRole("link", { name: "Write it myself" }).click();
-  await page.getByLabel("Title").fill("Quiet hours");
-  await page.getByLabel("Outcome").fill("At night nothing rings.");
-  await page.getByRole("radio", { name: /^Build a change/ }).check();
-  await page.getByRole("button", { name: "Create task" }).click();
+  await newTask(page, page.url().split("/projects/")[1]!, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Build a change" });
   await expect(page.getByRole("region", { name: "Approve r1" })).toBeVisible();
 }

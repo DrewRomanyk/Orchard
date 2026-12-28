@@ -86,6 +86,44 @@ test("a later change needs another approval, and what cannot change says why", a
   expect(taps(orchard)).toMatchObject([{ publication: 1, revision: 1, optional: [{ name: "Rollout", on: true }, { name: "Log check", on: false }] }]);
 });
 
+test("another choice for the same design says which open questions it closes", async ({ page, orchard }) => {
+  const task = optional(orchard.mock);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  const [like] = structuredClone(orchard.mock.request("req-point"));
+  task.requests = [["q-zone", "Which time zone?", 2], ["q-form", "Which form of the date?", 1]].map(([id, ask, version]) =>
+    ({ ...like, id: `${id}`, ask: `${ask}`, version: Number(version), taskId: task.id, phaseId: task.phaseDetails[0]!.id, publication: 1, state: "open" as const }));
+  await orchard.open("tasks/t-guide?show=design");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await box(approve(page), "Rollout").click();
+  await expect(approve(page)).toContainText("Approving closes 2 open questions about r1, without an answer:");
+  await expect(approve(page).getByRole("listitem").filter({ hasText: /^Which / })).toHaveText(["Which time zone?", "Which form of the date?"]);
+  await audit(page);
+  await (await startLater(page)).click();
+  await expect(way(page)).toContainText("Switch it on");
+  expect(taps(orchard)).toMatchObject([{ closes: [{ id: "q-zone", version: 2 }, { id: "q-form", version: 1 }] }]);
+});
+
+test("a step that the owner went on without comes back with another choice, but not if that switches it off", async ({ page, orchard }) => {
+  const task = optional(orchard.mock);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  orchard.mock.parts.choose(task, [{ part: "phase", name: "Rollout", on: true }, { part: "step", name: "Log check", on: true }]);
+  task.phaseDetails.forEach((phase, i) => (phase.status = i < 3 ? "done" : "left_out"));
+  task.leftOut = { id: "left-logs", phaseIds: [task.phaseDetails[3]!.id], by: "Drew", at: new Date().toISOString(), sent: false };
+  await orchard.open("tasks/t-guide?show=design");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  const back = approve(page).getByText("You went on without Log check. That was for your last approval, so approving brings it back.");
+  await expect(back).toBeVisible();
+  await box(approve(page), "Log check").click();
+  await expect(box(approve(page), "Log check")).not.toBeChecked();
+  await expect(back).toHaveCount(0);
+  await expect(approve(page)).not.toContainText("You went on without");
+  // The owner's own switch is no news to them.
+  await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
+  await dock(page).getByRole("button", { name: /^Approve/ }).first().click();
+  await expect(way(page)).not.toContainText("Log check");
+  expect(taps(orchard)).toMatchObject([{ leftOut: "left-logs", optional: [{ on: true }, { on: false }] }]);
+});
+
 test("news about what can be left out stops the tap", async ({ page, orchard }) => {
   usual(orchard);
   const task = optional(orchard.mock);
@@ -231,16 +269,4 @@ test("the page of a workflow says what is off, and when it is worth having", asy
   await phases.getByRole("link", { name: /^Build(?=.*agent)/ }).click();
   await expect(page.getByText("unless you switch on a later step that changes files")).toBeVisible();
   await audit(page);
-});
-
-test("a new task shows which phases and steps of its workflow are optional", async ({ page, orchard }) => {
-  optional(orchard.mock);
-  await orchard.open("projects/prj-orchard/write");
-  await expect(page.getByText("Phases: Build (Build, Review), then optional Rollout (Switch it on, optional Log check)")).toBeVisible();
-  await page.getByRole("radio", { name: /^Build and review/ }).check();
-  const phases = page.getByRole("list", { name: "Phases of Build and review" });
-  await expect(phases.getByText("Rollout optional", { exact: true })).toBeVisible();
-  await expect(phases.getByRole("list", { name: "Steps of Rollout" }).getByRole("listitem")).toHaveText([/^Switch it on\s*New agent$/, /^Log check\s*Optional · New agent$/]);
-  const [all, form] = await Promise.all([phases.boundingBox(), page.getByRole("textbox", { name: "Title" }).boundingBox()]);
-  expect(all!.width).toBeCloseTo(form!.width, 0);
 });

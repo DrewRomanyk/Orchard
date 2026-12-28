@@ -76,6 +76,26 @@ async function run(page: Page, code: string, open: boolean, least = 1200, most =
   }
 }
 
+// Else Chrome now and then drops what the control opens at once, and the control says that there is no way out.
+test("without walls the panel does not get the frame's first window", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (self !== top) return;
+    const added = new MutationObserver(() => {
+      if (!frames[0]) return;
+      added.disconnect();
+      Object.assign(frames[0], { isFirst: true });
+    });
+    added.observe(document, { childList: true, subtree: true });
+  });
+  const says = `<script>parent.postMessage(location.pathname + ("isFirst" in window ? ": the first" : ": a new one"), "*")</script>`;
+  // The page before the panel says it too, or nobody would notice that the mark is missing.
+  await page.route("**/before", (route) => route.fulfill({ contentType: "text/html", body: says }));
+  const site = await serve(says, true);
+  await page.goto(site.address);
+  await expect.poll(() => page.evaluate("heard")).toEqual(["/before: the first", "/panels/one: a new one"]);
+  site.close();
+});
+
 test.describe("nothing gets out", () => {
   test.describe.configure({ timeout: 45_000 });
   for (const [name, code] of Object.entries(OUT)) {

@@ -673,6 +673,11 @@ pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
             initiative_id: s("i-1"),
             name: s("Quiet nights"),
         }),
+        draft: state.is_some().then(|| WithDraft {
+            number: 7,
+            title: s("Quiet hours"),
+            tool: s("Claude Code"),
+        }),
         ran: state.is_none().then(|| Ran {
             asks: Some(asks()),
             models: run().models,
@@ -1236,6 +1241,7 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         request_id: full.then(|| s("q-1")),
         artifact_id: full.then(|| s("artifact-1")),
         action_id: full.then(|| s("action-1")),
+        questions: full.then_some(3),
         why: full.then(|| s("The test passed.")),
         step: full.then(|| latest_step(LogKind::Ran)),
     }
@@ -1549,7 +1555,8 @@ pub fn draft() -> Draft {
         title: s("Quiet hours"),
         outcome: s("Nothing rings at night."),
         at: s("2026-07-28T10:00:00.000Z"),
-        goes_at: s("2026-08-27T10:00:00.000Z"),
+        goes_at: Some(s("2026-08-27T10:00:00.000Z")),
+        given_to: None,
         mentions: Mentions {
             under: vec![s("Money")],
             somewhere: vec![s("Release")],
@@ -1717,7 +1724,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ActOnArtifact",
             json!({"requestId": "1", "action": "set_percent", "input": [{"name": "percent", "value": 25}],
-            "version": "9c1d", "reading": 3, "shown": "f1", "proposal": "action-1", "againOf": "action-0"}),
+            "version": "9c1d", "reading": 3, "shown": "f1", "proposal": "action-1", "againOf": "action-0", "retryOf": "action-2"}),
         ),
         (
             "SetRule",
@@ -1900,7 +1907,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "ReadPlan",
-            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}),
+            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2", "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",false]"}),
         ),
         (
             "LetMove",
@@ -1913,6 +1920,21 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
+        (
+            "BeginWithLead",
+            json!({"requestId": "1", "projectId": "p1", "project": {"name": "Bells", "folder": "/code/bells"},
+            "text": "Ring only by day", "thread": {"threadId": "h1", "newest": 2}, "draft": 7, "initiative": "i-1",
+            "newInitiative": {"name": "n", "goal": "g", "reachedWhen": "r", "wantedBy": "2027-01-30"},
+            "accountId": "codex", "signedIn": "m1", "asks": asks(), "pause": 1}),
+        ),
+        (
+            "FreshProject",
+            json!({"name": "Bells", "folder": "/code/bells"}),
+        ),
+        (
+            "NewAim",
+            json!({"name": "n", "goal": "g", "reachedWhen": "r", "wantedBy": "2027-01-30"}),
+        ),
         (
             "NewInitiative",
             json!({"requestId": "1", "name": "n", "goal": "g", "reachedWhen": "r",
@@ -2064,7 +2086,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "version": 1, "publication": 1, "wording": 1, "responseId": "a",
             "note": "n", "generation": 1, "working": false, "outdates": "r",
             "continues": {"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2,
-            "without": "“Alarms” is merged, but not here.", "pause": 2, "pace": 1, "startsFrom": "main"}}),
+            "without": "“Alarms” is merged, but not here.", "pause": 2, "pace": 1, "startsFrom": "main"},
+            "more": [{"questionId": "q", "version": 1, "publication": 1, "note": "n"}]}),
+        ),
+        (
+            "MoreAnswer",
+            json!({"questionId": "q", "version": 1, "publication": 1, "wording": 1, "responseId": "a", "note": "n"}),
         ),
         (
             "Continues",
@@ -2103,7 +2130,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
-            "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1",
+            "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1", "draft": 7,
             "about": {"kind": "result", "taskId": "t-1", "id": "r-1", "says": "Result of Build: Alarms"},
             "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1}),
         ),
@@ -2174,7 +2201,19 @@ pub fn proposal_line(full: bool) -> ProposalLine {
             begins: s("Why is the export slow?"),
         }),
         untouched: full.then(untouched),
+        draft: full.then_some(7),
         optional: full.then(|| vec![optional()]),
+    }
+}
+
+pub fn proposal_draft() -> ProposalDraft {
+    ProposalDraft {
+        number: 7,
+        tool: s("Claude Code"),
+        title: s("Quiet hours"),
+        outcome: s("Nothing rings at night."),
+        earlier: false,
+        design: Some(s("## Outcome")),
     }
 }
 
@@ -2198,6 +2237,11 @@ pub fn proposal(state: ProposalState) -> Proposal {
             n: 7,
             text: s("I want to export a month."),
         }),
+        drafts: if decided {
+            vec![]
+        } else {
+            vec![proposal_draft()]
+        },
         decision: decided.then(|| ProposalDecision {
             by: s("Drew"),
             role: s("owner"),
@@ -2549,6 +2593,7 @@ pub fn rollout_plan() -> RolloutPlan {
         )],
         clean_up: s("14 days after everyone has it"),
         shown: Some(s("k1 k2")),
+        before: Some(s("[\"o1\",\"left\",\"[4,2,0.0,true]\",false]")),
         not_enough: Some(s("orders that were made have to be sent again")),
     }
 }

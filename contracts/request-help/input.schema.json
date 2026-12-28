@@ -52,6 +52,35 @@
         "format": { "const": "a2ui" },
         "artifactRef": { "$ref": "#/$defs/ref" }
       }
+    },
+    "moreQuestions": {
+      "description": "Every further question that you have now, each complete in itself with these same fields.",
+      "type": "array",
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "goal", "situation", "ask", "blocking", "safeDefault"],
+        "properties": {
+          "kind": { "$ref": "#/properties/kind" },
+          "goal": { "$ref": "#/properties/goal" },
+          "situation": { "$ref": "#/properties/situation" },
+          "ask": { "$ref": "#/properties/ask" },
+          "blocking": { "$ref": "#/properties/blocking" },
+          "safeDefault": { "$ref": "#/properties/safeDefault" },
+          "canContinue": { "$ref": "#/properties/canContinue" },
+          "attempts": { "$ref": "#/properties/attempts", "maxItems": 10 },
+          "evidenceRefs": { "$ref": "#/properties/evidenceRefs", "maxItems": 50 },
+          "subjectRevision": { "$ref": "#/properties/subjectRevision" },
+          "designRef": { "$ref": "#/properties/designRef" },
+          "recommendation": { "$ref": "#/properties/recommendation" },
+          "options": { "$ref": "#/properties/options" },
+          "requestedScope": { "$ref": "#/properties/requestedScope" }
+        },
+        "dependentRequired": { "designRef": ["subjectRevision"] },
+        "allOf": [{ "$ref": "#/allOf/0" }, { "$ref": "#/allOf/1" }]
+      }
     }
   },
   "dependentRequired": { "designRef": ["subjectRevision"] },

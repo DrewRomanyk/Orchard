@@ -111,6 +111,11 @@ struct Around {
     at: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+}
+
 async fn a_panel<D: OwnerDesk>(State(app): Host<D>, Path(address): Given) -> Reply<Response> {
     Ok(panel::closed(&app.desk.panel(&address).await?))
 }
@@ -257,6 +262,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         show!("/api/drafts", drafts),
+        show!("/api/drafts/{id}", draft, id),
         show!("/api/accounts", accounts),
         show!("/api/favorites", favorites),
         show!("/api/accounts/{id}/models", models, id),
@@ -283,6 +289,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/folders",
             async |State(app): Host<D>, Query(Around { at }): Query<Around>| {
                 app.desk.folders(at).await.map(Json)
+            },
+        ),
+        read(
+            "/api/new-folder",
+            async |State(app): Host<D>, Query(Named { name }): Query<Named>| {
+                app.desk.new_folder(&name).await.map(Json)
             },
         ),
         read(
@@ -346,6 +358,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/projects",
             async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
                 app.desk.add_project(&by.owner, new).await.map(Json)
+            },
+        ),
+        change(
+            "/api/beginnings",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(new)| {
+                app.desk.begin_with_lead(&by.owner, new).await.map(Json)
             },
         ),
         change(

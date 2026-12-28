@@ -48,7 +48,7 @@ impl Shop {
             "state": "DISABLED", "variants": { "new": true, "classic": false },
             "defaultVariant": "classic",
             "targeting": { "fractional": [{ "var": "targetingKey" }, ["new", 0], ["classic", 100]] },
-        }}});
+        }, "banner": { "state": "DISABLED", "variants": { "a": 1 }, "defaultVariant": "a" }}});
         fs::write(shop.path("flags.json"), flags.to_string()).unwrap();
         fs::write(shop.path("errors.jsonl"), "").unwrap();
         shop.runs(&[]);
@@ -161,7 +161,7 @@ impl Shop {
     pub fn moves(&self) -> Vec<String> {
         self.place.rows(
             "SELECT m.becomes||' '||x.state FROM rollout_moves m
-            JOIN artifact_actions x ON x.space=m.space AND x.id=m.action ORDER BY m.number",
+            JOIN artifact_actions x ON x.space=m.space AND x.id=m.action WHERE m.number>0 ORDER BY m.rowid",
         )
     }
 }
@@ -171,7 +171,11 @@ pub fn read_plans(task: &Value) -> Value {
     plans
         .map(|plan| {
             assert_eq!(plan["missing"], json!([]), "{plan}");
-            json!({ "says": plan["says"], "shown": plan["shown"] })
+            let mut read = json!({ "says": plan["says"], "shown": plan["shown"] });
+            if let Some(before) = plan.get("before") {
+                read["before"] = before.clone();
+            }
+            read
         })
         .collect()
 }

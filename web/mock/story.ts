@@ -766,7 +766,7 @@ export function newTasks(project: Project, pack: Pack): Proposal {
   return {
     number: 4, projectId: project.id, accountId: "acc-codex", at: new Date().toISOString(), state: "open",
     why: "You asked for a way to take a month of work out of Orchard. The button comes last, because it calls the other two.",
-    checks: project.checks, base: project.base, flags: [],
+    checks: project.checks, base: project.base, flags: [], drafts: [],
     tasks: [
       {
         key: "format", title: "Write a month as CSV", outcome: "A month can be written to a file that a spreadsheet opens.", workflow, approves: true, waits: [],

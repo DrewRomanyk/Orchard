@@ -52,15 +52,18 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes),
     // Before the first approval the task has none of its own.
     checks: publication && known?.commands,
-    closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
+    // The same revision again has no `edit`, and closes them too.
+    closes: (edit?.closes ?? task.requests.filter((r) => r.state === "open").map((r) => r.id)).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
     leftOut: leftOut(task), optional: task.optional,
-    rollouts: plans.map(({ says, shown, missing }) => ({ says, shown, missing })), wrong,
+    rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong,
   };
   const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);
-  const { closes, running, results, leftOut: left } = now;
+  const { closes, running, results } = now;
+  // One that this approval switches off does not come back.
+  const back = now.leftOut?.phases.filter((name) => on.some((step) => step.name === name)) ?? [];
   const starts = itself.phases.length > 0;
   const begins = starts && !later;
   // The agent beside the tap is there at once, and does not take the place of a list under the finger.
@@ -117,7 +120,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
         </>
       )}
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
-      {left && <p>You went on without <Inert text={list(left.phases)} />. That was for the design before this one, so approving brings {left.phases.length === 1 ? "it" : "them"} back.</p>}
+      {back.length > 0 && <p>You went on without <Inert text={list(back)} />. That was for {again ? "your last approval" : "the design before this one"}, so approving brings {back.length === 1 ? "it" : "them"} back.</p>}
       <Plan task={task} />
       {wrong !== undefined && <p className="note"><b>Orchard cannot read the schedule of a flag in this design:</b> <Inert text={wrong} /></p>}
       {plans.length > 0 && (

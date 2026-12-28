@@ -6,7 +6,8 @@ mod common;
 
 use std::{
     fs,
-    net::{TcpListener, UdpSocket},
+    io::{Read, Write},
+    net::{TcpListener, TcpStream, UdpSocket},
     os::{
         linux::net::SocketAddrExt,
         unix::{
@@ -17,7 +18,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    thread::sleep,
+    thread::{sleep, spawn},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -140,24 +141,70 @@ fn of_the_kernels_own_sockets_only_the_list_of_networks_is_open() {
     assert_eq!(said.matches("refused 97\n").count(), 31, "{said}");
 }
 
+/// A server outside the room. Whoever hears its word got out.
+fn outside() -> u16 {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    spawn(move || {
+        for heard in server.incoming() {
+            _ = heard.and_then(|mut one| one.write_all(b"OUTSIDE"));
+        }
+    });
+    let mut said = String::new();
+    TcpStream::connect(("127.0.0.1", port))
+        .and_then(|mut one| one.read_to_string(&mut said))
+        .unwrap();
+    assert_eq!(said, "OUTSIDE");
+    port
+}
+
+/// What a server in the room says, and `ask`, which reads what a port answers.
+const OWN: &str = "import threading\n\
+    def serve(s):\n\
+    \x20   while True:\n\
+    \x20       one = s.accept()[0]; one.sendall(b'OWN'); one.close()\n\
+    def own(port, unless=0):\n\
+    \x20   s = socket.socket(); s.bind(('127.0.0.1', port)); s.listen()\n\
+    \x20   if s.getsockname()[1] == unless: s.close(); return own(port, unless)\n\
+    \x20   threading.Thread(target=serve, args=(s,), daemon=True).start()\n\
+    \x20   return s.getsockname()[1]\n\
+    def ask(port): return socket.create_connection(('127.0.0.1', port), 30).recv(99)\n";
+
 /// Tests of a server need this, and no choice opens more.
 #[test]
 fn a_check_can_use_its_own_server_and_no_other() {
     let mut room = Room::new();
-    let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = server.local_addr().unwrap().port();
+    let port = outside();
+    for network in [Network::Closed, Network::Loopback, Network::Port(port)] {
+        room.room.network = network;
+        // A room has a network of its own, so its server can draw the number of the one outside.
+        let said = python(
+            &room,
+            &format!(
+                "{OWN}mine = own(0, unless={port})\n\
+                 tried('own', lambda: ask(mine))\n\
+                 tried('other', lambda: ask({port}))"
+            ),
+        );
+        assert!(!said.contains("OUTSIDE"), "The room got out: {said}");
+        assert!(said.contains("own WORKED b'OWN'"), "{said}");
+        // By nobody listening there. A server that answers too late also counts as a way out.
+        assert!(said.contains("other refused 111"), "{said}");
+    }
+}
+
+#[test]
+fn a_check_whose_server_has_the_number_of_one_outside_meets_its_own() {
+    let mut room = Room::new();
+    let port = outside();
     for network in [Network::Closed, Network::Loopback, Network::Port(port)] {
         room.room.network = network;
         let said = python(
             &room,
-            &format!(
-                "s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen()\n\
-                 tried('own', lambda: socket.create_connection(s.getsockname(), 3))\n\
-                 tried('other', lambda: socket.create_connection(('127.0.0.1', {port}), 3))"
-            ),
+            &format!("{OWN}tried('same', lambda: ask(own({port})))"),
         );
-        assert!(said.contains("own WORKED"), "{said}");
-        assert!(said.contains("other refused"), "{said}");
+        // It says "refused 98" if the room shares the network outside, where the number is taken.
+        assert!(said.contains("same WORKED b'OWN'"), "{said}");
     }
 }
 

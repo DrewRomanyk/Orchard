@@ -253,39 +253,21 @@ impl Store {
         tap: Tap<'_>,
         new: NewProject<'_>,
     ) -> Result<Tapped<String>> {
-        let checks = json(new.checks);
         let how = new.how_to_try.map(|h| (&h.command, &h.opens, &h.note));
         let what = json(&(
-            "project", new.name, new.repo, new.git, new.base, &checks, how,
+            "project",
+            new.name,
+            new.repo,
+            new.git,
+            new.base,
+            json(new.checks),
+            how,
         ));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let id = new_id(&mut tx, "j").await?;
-        sqlx::query(
-            "INSERT INTO projects(space,id,name,repo,git,base,checks) VALUES (?,?,?,?,?,?,?)",
-        )
-        .bind(tap.space)
-        .bind(&id)
-        .bind(new.name)
-        .bind(new.repo)
-        .bind(new.git)
-        .bind(new.base)
-        .bind(&checks)
-        .execute(&mut *tx)
-        .await?;
-        identities::give(&mut tx, tap.space, &id, new.name).await?;
-        if let Some(how) = new.how_to_try {
-            save_how_to_try(&mut tx, tap.space, &id, how).await?;
-        }
-        // Nothing of it is accepted yet, so there is no old merge to find.
-        sqlx::query("INSERT INTO first_looks(space,project,at) VALUES (?,?,?)")
-            .bind(tap.space)
-            .bind(&id)
-            .bind(tick(&mut tx).await?)
-            .execute(&mut *tx)
-            .await?;
+        let id = create(&mut tx, tap.space, new).await?;
         tap.record(&mut tx, &what, &id, Some(&id)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))
@@ -704,17 +686,7 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         if account.is_some() {
-            let id = new_id(&mut tx, "p").await?;
-            sqlx::query(
-                "INSERT INTO phases(space,id,project,position,name,purpose,proof,read_only,skills)
-                SELECT ?1,?2,?3,0,'Lead','','',1,'[]' WHERE NOT EXISTS
-                (SELECT 1 FROM phases WHERE space=?1 AND project=?3 AND task IS NULL)",
-            )
-            .bind(space)
-            .bind(id)
-            .bind(project)
-            .execute(&mut *tx)
-            .await?;
+            place_for_lead(&mut tx, space, project).await?;
         }
         let ended = fenced.as_ref().map(|(_, generation)| *generation);
         lead_marks::changed(&mut tx, space, project, marked_was, marked_now, ended).await?;
@@ -726,6 +698,57 @@ impl Store {
             generation,
         })))
     }
+}
+
+/// Gives its ID.
+pub(crate) async fn create(
+    tx: &mut SqliteConnection,
+    space: &str,
+    new: NewProject<'_>,
+) -> Result<String> {
+    let id = new_id(&mut *tx, "j").await?;
+    sqlx::query("INSERT INTO projects(space,id,name,repo,git,base,checks) VALUES (?,?,?,?,?,?,?)")
+        .bind(space)
+        .bind(&id)
+        .bind(new.name)
+        .bind(new.repo)
+        .bind(new.git)
+        .bind(new.base)
+        .bind(json(new.checks))
+        .execute(&mut *tx)
+        .await?;
+    identities::give(&mut *tx, space, &id, new.name).await?;
+    if let Some(how) = new.how_to_try {
+        save_how_to_try(&mut *tx, space, &id, how).await?;
+    }
+    // Nothing of it is accepted yet, so there is no old merge to find.
+    sqlx::query("INSERT INTO first_looks(space,project,at) VALUES (?,?,?)")
+        .bind(space)
+        .bind(&id)
+        .bind(tick(&mut *tx).await?)
+        .execute(tx)
+        .await?;
+    Ok(id)
+}
+
+/// The place where the Lead of a project works, which it keeps whoever leads.
+pub(crate) async fn place_for_lead(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+) -> Result<()> {
+    let id = new_id(&mut *tx, "p").await?;
+    sqlx::query(
+        "INSERT INTO phases(space,id,project,position,name,purpose,proof,read_only,skills)
+        SELECT ?1,?2,?3,0,'Lead','','',1,'[]' WHERE NOT EXISTS
+        (SELECT 1 FROM phases WHERE space=?1 AND project=?3 AND task IS NULL)",
+    )
+    .bind(space)
+    .bind(id)
+    .bind(project)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 pub(crate) async fn agent_of(

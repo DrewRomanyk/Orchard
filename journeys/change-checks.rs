@@ -8,7 +8,7 @@ use orchard_core::{
     review::{Misfit, Word},
 };
 use orchard_store::*;
-use sqlx::Result;
+use sqlx::{Result, sqlite::SqlitePoolOptions};
 
 const OPEN: RoutePolicy = RoutePolicy {
     route: ExecutionRoute::Managed {
@@ -60,7 +60,10 @@ impl Desk {
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("orchard.db");
         let one = Store::open(&db).await?;
-        let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", db.display())).await?;
+        // A second connection could still know the tables from before the store changed them, and
+        // SQLite does not look again for `DROP COLUMN`.
+        let raw = SqlitePoolOptions::new().max_connections(1);
+        let raw = raw.connect(&format!("sqlite://{}", db.display())).await?;
         one.save_account("home", "codex", "Codex", AccountKind::Codex)
             .await?;
         let (new, was) = (Budget::NoLimit, Budget::NotSet);

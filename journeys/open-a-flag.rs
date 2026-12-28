@@ -5,7 +5,11 @@ mod places;
 mod program;
 mod shop;
 
-use std::fs;
+use std::{
+    fs,
+    thread::sleep,
+    time::{Duration, Instant},
+};
 
 use program::*;
 use serde_json::{Value, json};
@@ -240,5 +244,175 @@ fn the_yes_for_a_flag_can_come_later_and_hands_move_it_too() {
     until_state(&host, &task, "opens");
     shop.passes(DAY, 0.01);
     until_share(&shop, &host, &task, 100);
+    host.stop();
+}
+
+/// As in most projects, both flags stand in one file. An open page shows the one that nobody touched.
+#[test]
+fn a_tap_on_one_flag_counts_after_orchard_moved_the_other_one_in_the_file() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    let banner = shop.link(&host, FLAG, "flags.json#banner", &task);
+    let page = |id: &str| host.get(&format!("/api/artifacts/{id}"));
+    let looks = |id: &str| host.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
+    let shown = host.get("/api/kinds")["attached"].clone();
+    let mut shown = shown.as_array().unwrap().iter();
+    let shown = &shown.find(|kind| kind["id"] == FLAG).unwrap()["shown"];
+    let switch = |page: &Value, to: &str| {
+        json!({ "action": "switch", "version": page["version"], "reading": page["reading"],
+            "shown": shown, "input": [{ "name": "state", "value": to }] })
+    };
+    let act = |id: &str| format!("/api/artifacts/{id}/act");
+    approve(&host, &task);
+    let waits = until_state(&host, &task, "waits");
+    let menu = text(&waits["artifactId"]);
+    let (old_banner, old_menu) = (page(&banner), page(menu));
+
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    looks(&banner);
+    let done = host.tap(&act(&banner), &switch(&old_banner, "on"));
+    assert_eq!(done["state"], "did", "{done}");
+    let file = || fs::read_to_string(shop.path("flags.json")).unwrap();
+    let all: Value = serde_json::from_str(&file()).unwrap();
+    assert_eq!(all["flags"]["banner"]["state"], "ENABLED", "{all}");
+    assert_eq!(shop.flag(), (true, 10));
+
+    // The one that moved is another one now, and so is one that somebody changed by hand.
+    assert_eq!(
+        host.refused(&act(menu), &switch(&old_menu, "off")).0,
+        409,
+        "it opened"
+    );
+    let old_banner = page(&banner);
+    fs::write(
+        shop.path("flags.json"),
+        file().replace(r#""a":1"#, r#""a":2"#),
+    )
+    .unwrap();
+    let done = host.tap(&act(&banner), &switch(&old_banner, "off"));
+    assert_eq!(done["state"], "refused", "{done}");
+    // The schedule goes on, whatever happens beside it.
+    shop.passes(DAY, 0.01);
+    until_share(&shop, &host, &task, 100);
+    host.stop();
+}
+
+/// An approval of the next design answers nothing for the flag, and says so before the tap.
+#[test]
+fn what_holds_a_flag_holds_it_after_the_next_approval_too() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    let revise = |after: i64, steps: &str| {
+        let text = shop.design().replace("100% for 24 hours", steps);
+        let new = json!({ "after": after, "text": text });
+        host.tap(&format!("/api/tasks/{task}/design"), &new)
+    };
+    let says = |task: &Value| text(&task["rolloutPlans"]["plans"][0]["says"]).to_owned();
+
+    // The page is open while the owner pauses the flag in another tab.
+    let old = revise(1, "50% for 24 hours, 100% for 24 hours");
+    assert!(!says(&old).contains("stays"), "{old}");
+    taps(&host, &rollout(&host, &task), "pause");
+    let mut body = approval(&old);
+    body["rollouts"] = read_plans(&old);
+    let path = format!("/api/tasks/{task}/approve");
+    assert_eq!(host.refused(&path, &body).0, 409);
+    let shown = host.task(&task);
+    assert_eq!(shown["design"]["publication"]["number"], 1, "{shown}");
+    let stays = "This flag stays paused. You let it go on yourself.";
+    assert!(says(&shown).contains(stays), "{shown}");
+    // Whoever made up a page that only leaves out what was there before gets nothing either.
+    let mut body = approval(&shown);
+    body["rollouts"] = read_plans(&shown);
+    body["rollouts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("before");
+    assert_eq!(host.refused(&path, &body).0, 409);
+    approve(&host, &task);
+    shop.passes(3 * DAY, 0.01);
+    until_seen(&host, &task, |one| {
+        one["state"] == "stands" && text(&one["now"]).starts_with("You paused it.")
+    });
+    assert_eq!(shop.flag(), (true, 10));
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+    taps(&host, &rollout(&host, &task), "go_on");
+    until_share(&shop, &host, &task, 10);
+    shop.passes(DAY, 0.01);
+    until_share(&shop, &host, &task, 50);
+
+    // Off is off for the next design as well, and it asks once.
+    taps(&host, &rollout(&host, &task), "off");
+    let next = revise(2, "100% for 12 hours");
+    let stays = "This flag is off and stays off until you let it begin again.";
+    assert!(says(&next).contains(stays), "{next}");
+    approve(&host, &task);
+    let asks = until_state(&host, &task, "asks");
+    assert_eq!(asks["asks"]["yes"], "Begin again with 10%", "{asks}");
+    shop.passes(3 * DAY, 0.01);
+    until_seen(&host, &task, |one| one["asks"] == asks["asks"]);
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    assert!(!shop.flag().0);
+    taps(&host, &asks, "yes");
+    until_share(&shop, &host, &task, 10);
+    assert_eq!(
+        shop.moves(),
+        ["10.0 did", "50.0 did", "0.0 did", "10.0 did"]
+    );
+    host.stop();
+}
+
+/// The task comes back, and its flag is as off as the owner left it.
+#[test]
+fn a_flag_that_is_off_stays_off_when_its_task_is_taken_up_again() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    taps(&host, &rollout(&host, &task), "off");
+    let shown = host.task(&task);
+    let drop = dropping(&shown);
+    host.tap(&format!("/api/tasks/{task}/drop"), &drop);
+    let mut body = json!({ "publication": 1 });
+    if let Some(id) = drop.get("resultId") {
+        body["resultId"] = id.clone();
+    }
+    host.tap(&format!("/api/tasks/{task}/take-up"), &body);
+
+    let shown = host.task(&task);
+    let says = text(&shown["rolloutPlans"]["plans"][0]["says"]);
+    assert!(says.contains("This flag is off and stays off"), "{says}");
+    let body = json!({ "publication": 1, "revision": 1, "rollouts": read_plans(&shown) });
+    let given = host.tap(&format!("/api/tasks/{task}/rollouts"), &body);
+    let all = given["rollouts"].as_array().unwrap();
+    let id = all.last().unwrap()["id"].clone();
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let shown = host.task(&task);
+        let mut all = shown["rollouts"].as_array().unwrap().iter();
+        let one = all.find(|one| one["id"] == id).unwrap();
+        if one["asks"]["yes"] == "Begin again with 10%" {
+            break;
+        }
+        assert!(Instant::now() < end, "it stays so: {one}");
+        sleep(Duration::from_millis(50));
+    }
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    assert_eq!(shop.moves(), ["10.0 did", "0.0 did"]);
+    assert!(!shop.flag().0);
     host.stop();
 }

@@ -1080,7 +1080,8 @@ impl Store {
         let sending = sending(&mut tx, space, task).await?;
         let drafted_by = sqlx::query_scalar(
             "SELECT r.name FROM drafts d JOIN readers r ON r.space=d.space AND r.id=d.reader
-            WHERE d.space=? AND d.task=?",
+            WHERE d.space=?1 AND (d.task=?2 OR d.number=
+                (SELECT draft FROM draft_tasks WHERE space=?1 AND task=?2))",
         )
         .bind(space)
         .bind(task)

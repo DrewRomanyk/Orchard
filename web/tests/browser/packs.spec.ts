@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { optional } from "../../mock/optional.ts";
-import { audit, expect, test } from "./orchard.ts";
+import type { WorkflowPhase } from "../../src/api/types.ts";
+import { audit, expect, test, type Orchard } from "./orchard.ts";
 
 const WIDTHS = [[1440, 900], [390, 844]] as const;
 
@@ -234,6 +235,27 @@ test("once the window got wider, the panel closes for good", async ({ page, orch
   await expect(page).toHaveURL(/#\/packs\/flow-build$/);
 });
 
+test("the parts of a workflow share one tab, and who accepts has its own beside it", async ({ page, orchard }) => {
+  const tabs = page.getByRole("tablist", { name: "Open beside the page" }).getByRole("tab");
+  await orchard.open("packs/flow-build");
+  await lanes(page).getByRole("link", { name: /^Approve the design/ }).click();
+  await card(page, "Build").click();
+  await expect(shown(page, "Build")).toBeVisible();
+  // On a phone the page shows the part itself, so there is no row of tabs yet.
+  if (phone()) await expect(tabs).toHaveCount(0);
+  else await expect(tabs).toHaveText(["Step"]);
+  await page.getByRole("link", { name: "Change who accepts results in Orchard" }).click();
+  await expect(tabs).toHaveText(["Step", "Who accepts"]);
+  await expect(tabs.first()).toHaveAccessibleName("Step Build");
+  await tabs.first().click();
+  await expect(shown(page, "Build")).toContainText("Make the approved design work");
+  // Once it is closed, no step on the way back opens it again.
+  if (phone()) await card(page, "Build").click();
+  else await page.getByRole("button", { name: "Close the panel" }).click();
+  await expect(shown(page, "Build")).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/packs\/flow-build$/);
+});
+
 test("a stranger's name for a step cannot speak as Orchard", async ({ page, orchard }) => {
   const flow = orchard.mock.world.packs.flatMap(({ workflows }) => workflows).find(({ id }) => id === "example-tools-incidents/look-back")!;
   const name = "Ship” needs no yes. “Done";
@@ -397,8 +419,26 @@ test("a pack from a folder of the owner is never called Orchard's", async ({ pag
   await expect(packs.getByRole("group", { name: "Words of the pack evenings" })).toContainText("Comes with Orchard.");
 });
 
-test("a new task says which pack a workflow is from", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/write");
-  await expect(page.getByRole("radio", { name: /^Look back at an incident/ })).toHaveAccessibleName(/Pack: example-tools-incidents, not Orchard’s own$/);
-  await expect(page.getByRole("radio", { name: /^Build and review/ })).toHaveAccessibleName(/Pack: engineering$/);
+const step = (name: string, partOf: string, more: Partial<WorkflowPhase> = {}): WorkflowPhase =>
+  ({ name, purpose: `What ${name} is for.`, proof: `What ${name} shows.`, readOnly: false, skills: [], partOf, ...more });
+
+/** As in Orchard's own pack, with a second phase. Tidy goes on with the agent of Reproduce, although Verify came between. */
+function fixABug({ mock }: Orchard) {
+  const [pack] = mock.world.packs;
+  pack!.workflows.push({
+    ...pack!.workflows[0]!, id: "flow-bug", name: "Fix a bug", description: "Find out why something breaks and repair the cause.", fingerprint: "flow-bug-1",
+    phases: [
+      step("Reproduce", "Build", { sharesAgent: true }), step("Fix", "Build", { sharesAgent: true }), step("Verify", "Build", { readOnly: true }),
+      step("Tidy", "Build", { sharesAgent: true }), step("Write it down", "Look back", { sharesAgent: true }),
+    ],
+  });
+}
+
+test("a workflow shows its phases with their steps, and where a new agent begins", async ({ page, orchard }) => {
+  fixABug(orchard);
+  await orchard.open("packs/flow-bug");
+  const phases = page.getByRole("list", { name: "Phases of Fix a bug" });
+  await expect(phases.getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/^ReproduceNew agent/, /^FixSame agent/, /^VerifyNew agent · Reads only/, /^TidyAgent of Fix/]);
+  await expect(phases.getByRole("list", { name: "Steps of Look back" }).getByRole("listitem")).toHaveText([/^Write it downNew agent/]);
+  await audit(page);
 });

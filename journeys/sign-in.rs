@@ -829,6 +829,7 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/threads/:id/away", "Drew put_away x 1"),
     ("POST /api/readers/:id/drafts", "Drew let_draft x 1"),
     ("GET /api/drafts", ""),
+    ("GET /api/drafts/:id", "draft x"),
     ("POST /api/drafts/:id/opened", "Drew opened_draft x 1"),
     (
         "POST /api/drafts/:id/throw-away",
@@ -836,6 +837,8 @@ const DOES: &[(&str, &str)] = &[
     ),
     ("GET /api/repository", "repository c1"),
     ("GET /api/folders", "folders Some(\"c1\")"),
+    ("GET /api/new-folder", "new_folder c1"),
+    ("POST /api/beginnings", "Drew begin_with_lead 1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
         "GET /api/projects/:id/lead/log",
@@ -1046,6 +1049,12 @@ fn sample_of(answer: &str) -> Value {
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
         "Project" => json!(samples::project(None)),
         "Folders" => json!(samples::folders(None)),
+        "NewFolder" => json!(orchard_host::types::NewFolder {
+            path: "/home/owner/garden".into()
+        }),
+        "Begun" => json!(orchard_host::types::Begun {
+            project_id: "p-1".into()
+        }),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),
         "Task" => json!(samples::full_task()),

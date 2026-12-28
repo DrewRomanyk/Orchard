@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { newTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test.use({ packs: fileURLToPath(new URL("packs", import.meta.url)) });
@@ -16,11 +17,7 @@ test("the owner’s own workflow has a page, which says how many of their tasks 
   await expect(row).toContainText("Rollout, optional, 2 steps");
   await expect(row).toContainText("No open task");
 
-  await page.goto(`${orchard.url}#/projects/${project}/write`);
-  await page.getByLabel("Title").fill("Quiet hours");
-  await page.getByLabel("Outcome").fill("At night nothing rings.");
-  await page.getByRole("radio", { name: /^Ship it/ }).check();
-  await page.getByRole("button", { name: "Create task" }).click();
+  await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Ship it" });
   await expect(page.getByRole("list", { name: "The way of this task" })).toBeVisible();
 
   // The page hears of the new task by itself.

@@ -17,7 +17,7 @@ use orchard_store::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Orchard, Reply, SPACE, brief, fault, lists, optional,
+    Orchard, Reply, SPACE, brief, drafts, fault, lists, optional,
     projects::check_how_to_try,
     runner,
     runs::{Answer, Why, left_out},
@@ -28,8 +28,8 @@ use crate::{
     by_use::Token,
     desk::*,
     types::{
-        Finding, HelpKind, HelpState, Id, Problem, Refusal, ReviewWord, TaskStage, TaskSummary,
-        Weight, With,
+        Finding, HelpKind, HelpState, Id, NOT_ANSWERED, NOT_READ, Problem, Refusal, ReviewWord,
+        TaskStage, TaskSummary, Weight, With,
     },
 };
 
@@ -187,13 +187,17 @@ pub(super) fn not_saved(progress: &Progress) -> Refusal {
         ),
         Progress::Unread => refuse(
             Problem::Outdated,
-            "A message came for you that you have not read. Nothing was proposed, and your run \
-             goes on. Call take_messages, do what the message needs, and then finish.",
+            &format!(
+                "{NOT_READ} Nothing was proposed, and your run goes on. Call take_messages, do \
+                 what the message needs, and then finish."
+            ),
         ),
         Progress::OwnerWaits => refuse(
             Problem::Blocked,
-            "The owner wrote to you and waits for an answer. Call take_messages if you have not \
-             read it, answer with reply_to_owner, and then finish.",
+            &format!(
+                "{NOT_ANSWERED} Call take_messages if you have not read it, answer with \
+                 reply_to_owner, and then finish."
+            ),
         ),
         Progress::WrongRole => refuse(Problem::Forbidden, "This run cannot do that."),
         Progress::Saved(_) => refuse(Problem::Failed, "Orchard could not tell what it saved."),
@@ -604,11 +608,15 @@ impl Orchard {
     /// The questions behind a Lead's messages, with the approval each is about.
     async fn questions(&self, worker: &Holder) -> Reply<Vec<Question>> {
         let around = self.around(None).await?;
-        let mut questions = Vec::new();
+        let mut questions: Vec<Question> = Vec::new();
         for handed in self.store.handling(worker).await? {
             let Some(id) = handed.question.filter(|_| !handed.done) else {
                 continue;
             };
+            // The owner can take one and give it back, and then two messages are about it.
+            if questions.iter().any(|one| one.request.id == id) {
+                continue;
+            }
             let Some(request) = self.store.request(SPACE, &id).await? else {
                 continue;
             };
@@ -619,14 +627,15 @@ impl Orchard {
             }
             let task = self.task_view(&request.task).await?;
             if let Some(design) = self.design_of(&task).await? {
+                let has = |one: &Question| one.request.task_id == shown.task_id;
+                let known = questions.iter().any(has);
                 questions.push(Question {
                     request: shown,
-                    design,
+                    design: (!known).then_some(design),
                     origin: task.drafted_by.as_deref().map(brief::origin),
                 });
             }
         }
-        questions.dedup_by(|a, b| a.request.id == b.request.id);
         Ok(questions)
     }
 }
@@ -775,6 +784,7 @@ impl WorkerDesk for Orchard {
                 conversation_left_out: talk.left_out,
                 conversation_more: talk.more,
                 threads: talk.threads.into_iter().map(threads::to_read).collect(),
+                drafts: talk.drafts.into_iter().map(drafts::to_read).collect(),
             });
         }
         if worker.role == Role::Thread {
@@ -813,6 +823,7 @@ impl WorkerDesk for Orchard {
             conversation_left_out: 0,
             conversation_more: 0,
             threads: vec![],
+            drafts: vec![],
         })
     }
 
@@ -984,11 +995,17 @@ impl WorkerDesk for Orchard {
             return asked(&made);
         }
         let note = match help.kind {
+            _ if !help.more_questions.is_empty() => "Saved with several questions.",
             HelpKind::Failure => "Saved with a report of a failure.",
             _ => "Saved with a question.",
         };
         let standing = self.standing(&worker).await?;
-        let asking = self.asking(&standing, help).await?;
+        let mut help = help;
+        let more = std::mem::take(&mut help.more_questions);
+        let mut asking = Vec::new();
+        for one in std::iter::once(help).chain(more) {
+            asking.push(self.asking(&standing, one).await?);
+        }
         let written = self.write(&worker, note, &[]).await?;
         let left_out = written.left_out.clone();
         let begun = self.begin_call(&worker, call, Tool::RequestHelp, left_out);

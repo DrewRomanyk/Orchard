@@ -1,7 +1,12 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { cn } from "cn";
+import { Button } from "../components/button.tsx";
+import { Calendar } from "../components/calendar.tsx";
+import { ChevronDown } from "../components/icons.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.tsx";
 import { same } from "./shown.ts";
-import { useDraft, VoiceContext, type Change } from "./use.ts";
+import { focusOn, useDraft, useHost, VoiceContext, type Change } from "./use.ts";
+import { dayOf } from "./words.ts";
 
 // What every form needs, so that none of them loses or doubles what the owner writes.
 
@@ -13,33 +18,29 @@ export function Fields({ change, unsure = false, className, children }: { change
   return <fieldset className={cn("grid grid-cols-[minmax(0,1fr)] gap-5", className)} disabled={change.busy || unsure}>{children}</fieldset>;
 }
 
-/** Why a day cannot be sent. */
-export const HALF_A_DAY = "Finish the day or clear it.";
+const dateOf = (day: string) => { const [year = 0, month = 1, date = 1] = day.split("-").map(Number); return new Date(year, month - 1, date); };
+const written = (day: Date) => [String(day.getFullYear()), ...[day.getMonth() + 1, day.getDate()].map((part) => String(part).padStart(2, "0"))].join("-");
+/** The day that stands there, or today. From it the arrow keys lead to the others. */
+const firstDay = () => document.querySelector<HTMLElement>("[data-slot=popover-content] [data-day][tabindex='0']");
+/** So far ahead a day can be chosen. */
+const YEARS = 10;
 
-/**
- * A day, or none. The browser gives no value for one that is typed by halves, just as for none, so
- * `half` says it. The field holds its own text meanwhile, because React would clear it.
- */
-export function Day({ ids, value, set, half }: { ids: { id: string; "aria-describedby"?: string }; value: string; set: (day: string) => void; half: (yes: boolean) => void }) {
-  const field = useRef<HTMLInputElement>(null);
-  const own = useRef(value);
-  useEffect(() => {
-    if (value === own.current) return;
-    own.current = value;
-    field.current!.value = value;
-    half(false);
-  }, [value, half]);
-  // Drawn again, it holds the last whole day.
-  useEffect(() => () => half(false), [half]);
-  const look = () => {
-    const { value: now, validity } = field.current!;
-    half(validity.badInput);
-    if (validity.badInput || now === own.current) return;
-    own.current = now;
-    set(now);
-  };
-  // No event of its own tells that a part of an empty day was typed.
-  return <input {...ids} ref={field} type="date" defaultValue={value} onInput={look} onKeyUp={look} onBlur={look} />;
+/** A day such as 2027-01-30, or none, which is empty. `label` is what the field says. */
+export function Day({ ids: { id, ...ids }, label, value, set }: { ids: { id: string; "aria-describedby"?: string }; label: string; value: string; set: (day: string) => void }) {
+  const host = useHost();
+  const [open, show] = useState(false);
+  // What the Host takes for now, in the time zone of this device.
+  const now = new Date(host.time() ?? Date.now());
+  const says = value ? dayOf(value) : "No day";
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Popover open={open} onOpenChange={show}>
+        <PopoverTrigger id={id} {...ids} aria-label={`${label}: ${says}`} render={<Button variant="outline" className="min-w-48 justify-between border-input font-normal text-foreground touch:min-h-touch" />}>{says}<ChevronDown /></PopoverTrigger>
+        <PopoverContent aria-label={label} fits first={firstDay} className="w-72 p-2"><Calendar value={value ? dateOf(value) : undefined} first={now} last={new Date(now.getFullYear() + YEARS, now.getMonth(), now.getDate())} onChange={(day) => { set(written(day)); show(false); }} /></PopoverContent>
+      </Popover>
+      {value && <Button variant="ghost" className="touch:min-h-touch" onClick={() => { set(""); focusOn(id); }}>Take the day away</Button>}
+    </div>
+  );
 }
 
 /** What the owner is writing, and what was saved when they began. */
