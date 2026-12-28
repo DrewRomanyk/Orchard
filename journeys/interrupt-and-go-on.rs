@@ -528,6 +528,55 @@ fn an_agent_that_does_not_listen_is_ended_first() {
     orchard.stop();
 }
 
+/// Codex says of a command that ends with it that it failed. Nothing failed there but what failed before.
+#[test]
+fn a_command_that_ends_with_its_agent_did_not_fail() {
+    let (story, orchard) = Story::new(Orchard::start);
+    let ran = |name: &str, is: &str, code: Option<i32>, state: &str| {
+        let ran = json!({ "type": format!("item.{is}"), "item": { "id": name, "exit_code": code,
+            "type": "command_execution", "command": name, "aggregated_output": "", "status": state } });
+        let file = story.place.path(&format!("{name}-{is}.jsonl"));
+        fs::write(&file, format!("{ran}\n")).unwrap();
+        format!("repeat codex {}\n", file.display())
+    };
+    // The end of the first command comes right away, and that of the other one with the end of its agent.
+    let codex = [
+        "ignore-signals\n",
+        &ran("grep", "started", None, "in_progress"),
+        &ran("grep", "completed", Some(1), "failed"),
+        &ran("wait", "started", None, "in_progress"),
+        "say I am in the middle of it.\nrun sleep 60\n",
+        &ran("wait", "completed", Some(143), "failed"),
+        "hang",
+    ];
+    let works = WORKS.replacen("say I am in the middle of it.\nhang", &codex.concat(), 1);
+    story.place.script("implement", &works);
+    orchard.start_phase(&story.task, PART);
+    let part = orchard.until(&story.task, PART, |part| {
+        orchard.log_text(part).contains("in the middle of it")
+    });
+    let part = phase(&part, PART);
+    let (path, body) = story.tap(&orchard);
+    orchard.tap(&path, &body);
+    orchard.until_status(&story.task, PART, "result");
+    let lines = orchard.log(part);
+    let of = |id: &str| -> Vec<_> {
+        let its = lines.as_array().unwrap().iter();
+        let its = its.filter(|line| line["step"]["id"] == id);
+        its.map(|line| {
+            (
+                text(&line["step"]["state"]).to_owned(),
+                line["step"]["code"].as_i64(),
+            )
+        })
+        .collect()
+    };
+    let running = || ("running".to_owned(), None);
+    assert_eq!(of("grep"), [running(), ("failed".into(), Some(1))]);
+    assert_eq!(of("wait"), [running(), running()], "nobody saw it fail");
+    orchard.stop();
+}
+
 /// Its conversation is lost meanwhile. A new agent would be somebody whom the owner did not mean.
 #[test]
 fn no_new_agent_comes_instead() {

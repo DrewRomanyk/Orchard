@@ -10,7 +10,7 @@ import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { useDraft } from "../ui/use.ts";
 import type { At } from "../ui/way.ts";
-import { accountName, isRunning, short } from "../ui/words.ts";
+import { accountName, isGoingOn, isRunning, short } from "../ui/words.ts";
 import { canAskAbout } from "./about.ts";
 import { PhaseWaits } from "./Artifact.tsx";
 import { TalkAbout } from "./Ask.tsx";
@@ -147,7 +147,7 @@ export function PhaseBody({ phase, view, except, result }: { phase: Phase; view:
       {!decided && phase.status !== "left_out" && <Tried phase={phase} view={view} />}
       {phase.status === "result" && result}
       {!dropped && !asks && begins(phase) && <Begin phase={phase} view={view} />}
-      {isRunning(phase) && !dropped && <AtWork phase={phase} view={view} />}
+      {isRunning(phase) && !isGoingOn(phase.run) && !dropped && <AtWork phase={phase} view={view} />}
       {!dropped && !begins(phase) && <Notes phase={phase} view={view} />}
       <Others of={mine.filter((one) => one !== first && (!decided || one.state === "open"))} task={task} />
     </div>

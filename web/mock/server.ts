@@ -108,7 +108,7 @@ export class Mock {
     ["acc-codex", { limits: [{ name: "Five hours", left: 73 }, { name: "Weekly", left: 42 }] }],
   ]);
   /** Drops every connection after its change was made, so the answer never arrives. */
-  loseAnswers = false;
+loseAnswers = false;
   /**
    * Goes away with the next tap of the owner, before anything was done. `up = false` before a tap can hit a read that the page
    * still waits for. The page then knows that Orchard is away, and takes no tap.
@@ -634,7 +634,7 @@ export class Mock {
         } else if (phase.status === "result") {
           add({ ...at, section: phase.result!.offer?.with === "lead" ? "waiting" : "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
         } else if (phase.run?.interrupted?.goesOn) {
-          add({ ...at, section: "working", kind: "waiting", title: name, detail: "You interrupted it. It goes on with your words as soon as its end is confirmed.", at: phase.run.endedAt! });
+          add({ ...at, section: "working", kind: "waiting", title: name, detail: "You interrupted it. It goes on with your words as soon as its end is confirmed.", at: phase.run.endedAt ?? phase.run.startedAt });
         } else if (phase.status === "stopped") {
           add({ ...at, section: "needs_you", kind: "stopped", title: name, detail: phase.run?.detail ?? "It ended without a result.", at: phase.run?.endedAt ?? task.updatedAt });
         } else if (phase.status === "continue") {
@@ -2815,6 +2815,7 @@ export class Mock {
       if (phase.status === "result") withdraw(phase);
       if (b.interrupt) {
         fates.interrupts(phase.run!);
+        if (this.endsSlowly) delete phase.run!.endedAt;
         phase.status = "stopped";
         this.#log(phase.id, "orchard", "You interrupted it.");
         this.#later(2, () => this.goesOnIn(phase.id));

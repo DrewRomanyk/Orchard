@@ -42,7 +42,8 @@ export function AtWork({ phase, view: { task, accounts } }: { phase: Phase; view
 
 /** The conversation of one step, and while it works the field that tells its agent something. Other steps of the same phase stand above it. */
 export function TalkOf({ phase, task, accounts }: { phase: Phase; task: Task; accounts: Account[] | undefined }) {
-  const working = isRunning(phase) && task.stage !== "dropped";
+  // Until an interrupted agent has really ended, there is nobody to tell anything.
+  const working = isRunning(phase) && !isGoingOn(phase.run) && task.stage !== "dropped";
   const others = task.phaseDetails.filter((one) => one.run && !isReviewer(task, one));
   const account = accounts?.find(({ id }) => id === phase.run?.accountId);
   return (

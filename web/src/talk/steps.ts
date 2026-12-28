@@ -150,7 +150,8 @@ export const isWaiting = ({ from, state }: Spoken) => from === "owner" && state 
  * The rows of a conversation, oldest first. In a run that is over, everything it did up to the next words of the owner is
  * one line, and below that its answers. Without an answer its words are what it says to people, so all of them stay in sight. A problem always
  * does. While it works, its words and problems come one by one, and what it does between them is a line each. `run` is the newest one, and `live` says that it works.
- * A run that a mark ended stands above it with all it did, also with what came a moment later.
+ * A run that a mark ended stands above it with all it did, also with what came a moment later. So does a run that the owner
+ * interrupted with their words, whose end Orchard notes only after them.
  */
 export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefined, live: boolean, marks: LeadMark[] = []): Row<M>[] {
   const out: Row<M>[] = [];
@@ -197,10 +198,12 @@ export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefin
       out.push({ kind: "owner", key: `m${message.id ?? message.n}`, message });
     } else (part ??= { run: undefined, events: [] }).events.push({ kind: "answer", message });
   };
-  for (const did of all) {
+  const lastDid = new Map(all.flatMap((did, i) => (did.kind === "note" ? [] : [[did.run, i] as const])));
+  for (const [i, did] of all.entries()) {
+    const isEnd = !(live && did.run === run?.generation) && part?.run === did.run && i > (lastDid.get(did.run) ?? -1);
     for (; next < messages.length && messages[next]!.at <= did.at; next++) {
       const one = messages[next]!;
-      if ("what" in one && one.ended !== undefined && did.run <= one.ended) break;
+      if ("what" in one ? one.ended !== undefined && did.run <= one.ended : isEnd && one.from === "owner") break;
       say(one);
     }
     if (part && part.run !== undefined && part.run !== did.run) close();

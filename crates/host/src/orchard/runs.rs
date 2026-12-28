@@ -21,8 +21,8 @@ use orchard_core::{
 use orchard_runner::{
     Adapter, Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand,
     Kind, LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded,
-    Reset, Run, RunFolder, Seen, Step, Stopped, TokenCommand, Traces, Waiting, park, stop_guarded,
-    stop_hidden,
+    Reset, Run, RunFolder, Seen, Step, StepState, Stopped, TokenCommand, Traces, Waiting, park,
+    stop_guarded, stop_hidden,
 };
 use orchard_store::{
     Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, Reason as Because, SetAside,
@@ -1275,7 +1275,7 @@ impl Orchard {
                     {
                         self.live.end(worker, Why::NoTools);
                     }
-                    if let Some(ended) = self.take_down(worker, &mut batch).await {
+                    if let Some(ended) = self.take_down(worker, &mut batch, asked).await {
                         return Ok(ended);
                     }
                     false
@@ -1300,13 +1300,24 @@ impl Orchard {
         }
     }
 
-    async fn take_down(&self, worker: &Worker, batch: &mut Vec<Event>) -> Option<Ended> {
+    /// `is_told` says that Orchard told the agent to end.
+    async fn take_down(
+        &self,
+        worker: &Worker,
+        batch: &mut Vec<Event>,
+        is_told: bool,
+    ) -> Option<Ended> {
         let mut ended = None;
         let mut lines = Vec::new();
         let mut gave_sign = false;
         for event in batch.drain(..) {
             match event {
-                Event::Line(line) => lines.push(new_line(line)),
+                Event::Line(mut line) => {
+                    if is_told {
+                        cut_off(&mut line);
+                    }
+                    lines.push(new_line(line));
+                }
                 Event::Sign => gave_sign = true,
                 Event::Answered(answered) => self.name_model(worker, answered).await,
                 // Before the end, so it is known as soon as anybody asks what the run left.
@@ -2073,6 +2084,17 @@ fn files(count: i64) -> String {
     match count {
         1 => "1 file".into(),
         count => format!("{count} files"),
+    }
+}
+
+/// Whatever an agent did when Orchard ended it was ended with it. Codex reports that as a failure of the
+/// command, and it is none.
+fn cut_off(line: &mut orchard_runner::LogLine) {
+    if let Some(step) = &mut line.step
+        && step.state == StepState::Failed
+    {
+        step.state = StepState::Running;
+        step.code = None;
     }
 }
 

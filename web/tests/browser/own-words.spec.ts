@@ -469,3 +469,22 @@ test("the page of a task asks for no start while an interrupted agent is about t
   await expect(page.getByRole("button", { name: /^Continue/ })).toBeVisible();
   await audit(page);
 });
+
+test("while an interrupted agent ends, nobody asks for words to it or calls the owner's own tap a change", async ({ page, orchard }) => {
+  if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+  orchard.mock.endsSlowly = true;
+  await interrupts(page, orchard, "the agent of a task");
+  await send(page).click();
+  await expect(mine(page, "Look at the flag first")).toContainText("Waits in line");
+  await expect(page.getByRole("textbox", { name: PLACES["the agent of a task"].field })).toHaveCount(0);
+  await expect(page.getByText("Changed while you were here")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Stop", exact: true }).last()).toBeVisible();
+  await page.goto(`${orchard.url}#/tasks/t-pays`);
+  await expect(page.getByRole("heading", { name: "You interrupted the worker" })).toBeVisible();
+  await expect(page.getByText(/ at work on /)).toHaveCount(0);
+  await audit(page);
+
+  orchard.mock.goesOnIn(IDS["the agent of a task"]);
+  await expect(page.getByText(/ at work on /)).toBeVisible();
+  await expect(page.getByText("Changed while you were here")).toHaveCount(0);
+});
