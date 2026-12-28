@@ -2,11 +2,11 @@
 // Which tests repeat.mjs finds new or changed, in a repository of its own.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { changedPageTests, changedRustTests, MOST_REPEATED, repeatsOfJoining, testsOfPages } from "./repeat.mjs";
+import { changedPageTests, changedRustTests, eachChanged, MOST_REPEATED, repeatsOfJoining, testsOfPages } from "./repeat.mjs";
 
 let root;
 const git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "commit.gpgSign=false", ...args], { cwd: root, encoding: "utf8", stdio: "pipe" });
@@ -264,18 +264,49 @@ test("a joint commit repeats what joining changed, and what no pull request repe
     for (const [name, text] of Object.entries(changes)) commit(file(name), text);
     return git("rev-parse", "HEAD").trim();
   };
-  const one = pull({ few: each(2), both: each(3).replace("(1)", "(2)") }), two = pull({ big: each(big, "2"), both: each(3).replace(/\(1\)(?=[^(]*$)/, "(3)") });
+  const one = pull({ few: each(2).replaceAll('test("', 'test("few '), both: each(3).replace("(1)", "(2)") }), two = pull({ big: each(big, "2"), both: each(3).replace(/\(1\)(?=[^(]*$)/, "(3)") });
   git("checkout", "--quiet", "--detach", base);
   git("merge", "--quiet", "--no-ff", "--message", "Join one", one);
   git("merge", "--quiet", "--no-ff", "--message", "Join two", two);
-  const of = (...proven) => Object.fromEntries(repeatsOfJoining(root, packages(), base, proven, names.filter(name => name !== file("many"))).map(({ file, page, missed }) => [/(\w+)\.spec/.exec(file)[1], [page.length, missed]]));
+  const of = (...proven) => Object.fromEntries(repeatsOfJoining(root, packages(), base, proven, names.filter(name => name !== file("many"))).map(({ file, page, missed }) => [/(\w+)\.spec/.exec(file)[1], [page.length, missed.length]]));
   assert.deepEqual(of(one, two), {}, "each test ran like that in a pull request");
   assert.deepEqual(of(two), { few: [1, 0], both: [1, 0] }, "what the first one brings, whose file is new");
-  assert.deepEqual(of(), { few: [1, 0], both: [2, 0], big: [0, big] });
+  assert.deepEqual(of(), { few: [1, 0], both: [2, 0], big: [MOST_REPEATED - 4, big - MOST_REPEATED + 4] }, "as many as fit, and the small files first");
   assert.deepEqual(of(base, "0".repeat(40)), of(), "only the check of one that is joined here counts");
   commit(file("big"), each(big, "2").replace("(2)", "(4)"));
   assert.deepEqual(of(one, two), { big: [1, 0] }, "a repair in the joint branch itself");
-  assert.deepEqual(of().big, [1, big - 1], "what joining changed always repeats");
+  assert.deepEqual(of().big, [MOST_REPEATED - 3, big - MOST_REPEATED + 3], "what joining changed always repeats");
+});
+
+test("a new test is repeated first, then one whose own lines differ, and last one that only uses what changed", () => {
+  const body = (name, says) => `test("${name}", async () => {\n  expect(helper()).toBe(${says});\n});\n`;
+  const helper = says => `const helper = () => ${says};\n`, others = Array.from({ length: MOST_REPEATED }, (_, at) => body(`old ${at}`, 1)).join("\n");
+  commit(SPEC, `${helper(1)}\n${body("own", 1)}\n${others}`);
+  const base = head();
+  commit(SPEC, `${helper(2)}\n${others}\n${body("own", 2)}\n${body("new", 1)}`);
+  const names = (places) => { const lines = readFileSync(join(root, SPEC), "utf8").split("\n"); return places.map(one => /"(.+?)"/.exec(lines[one.split(":")[1] - 1])[1]); };
+  const each = eachChanged(root, packages(), [base], SPEC);
+  assert.deepEqual([names(each.map(one => one.place)).slice(0, 3), each.slice(0, 3).map(one => one.how)], [["new", "own", "old 0"], ["new", "own", "around"]]);
+  const pull = head();
+  git("checkout", "--quiet", "--detach", base);
+  git("merge", "--quiet", "--no-ff", "--message", "Join", pull);
+  const [{ page, missed }] = repeatsOfJoining(root, packages(), base, [], [SPEC]);
+  assert(["new", "own"].every(name => names(page).includes(name)) && page.length === MOST_REPEATED, page.join(" "));
+  assert.deepEqual(names(missed), [`old ${MOST_REPEATED - 2}`, `old ${MOST_REPEATED - 1}`], "and the others have their names");
+});
+
+test("a test that merely moved is not repeated, also into another file, unless something decides there how it runs", () => {
+  const one = 'test("moves", async () => {\n  expect(1).toBe(1);\n});\n', other = 'test("stays", async () => {\n  expect(2).toBe(2);\n});\n';
+  commit(SPEC, `${one}\n${other}`);
+  const before = head(), next = "web/tests/browser/moved.spec.ts";
+  commit(SPEC, other);
+  commit(next, one);
+  const of = file => changedPageTests(root, [before], file);
+  assert.deepEqual([of(SPEC), of(next)], [[], []]);
+  commit(next, `test.beforeEach(async () => {});\n${one}`);
+  assert.equal(of(next).length, 1);
+  commit(next, one.replaceAll("1", "3"));
+  assert.equal(of(next).length, 1);
 });
 
 test("a changed part of the page needs the tests that have its name", () => {

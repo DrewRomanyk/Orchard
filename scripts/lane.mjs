@@ -145,7 +145,7 @@ async function run({ branch, commit, withInput, command }) {
       "sh", "-c", guarded, "lane", ...command], {
       // In a group of its own, so that a stop reaches what the command started before all of it is killed.
       detached: true, stdio: ["ignore", "inherit", "inherit", "pipe"],
-      env: { XDG_RUNTIME_DIR: `/run/user/${process.getuid()}`, ...outside(process.env), ...(parts && { ORCHARD_PAGES_ON: parts.pages, ORCHARD_OTHERS_ON: parts.others }) },
+      env: { XDG_RUNTIME_DIR: `/run/user/${process.getuid()}`, ...outside(process.env), ORCHARD_IN_LANE: "1", ...(parts && { ORCHARD_PAGES_ON: parts.pages, ORCHARD_OTHERS_ON: parts.others }) },
     });
     const line = child.stdio[3].on("error", () => {});
     const over = new Promise(done => child.on("error", error => done({ error: error.message })).on("exit", (code, signal) => done({ code, signal })));

@@ -27,7 +27,7 @@ const BAD = ["FAIL", "Rust: the tests", "test one::breaks ... FAILED\n---- one::
 test("only a check that says of each step that it passed has passed", () => {
   const runs = "only what the changes need";
   const of = (code, log, more) => judge({ code, log, runs, ...more });
-  assert.deepEqual(of(0, report([GOOD])), { state: "success", title: "Passed only what the changes need: 12 tests, 2 skipped. Without the Mac's part", text: "Left out here:\n  The Mac's part. On a Mac: x" });
+  assert.deepEqual(of(0, report([GOOD])), { state: "success", title: "Passed only what the changes need: 12 tests, 2 skipped. Without the Mac's part", text: "How long each step took:\npass        1.0 s  Web\n\nLeft out here:\n  The Mac's part. On a Mac: x" });
   assert.match(of(0, report([GOOD], { left: "The Mac's part, which this change needs. Because of a.mjs. On a Mac: x" })).title, /A Mac still has to run its part$/);
   for (const [code, log, state, title] of [
     [75, report([GOOD]), "error", /^No result: a newer check/],
@@ -57,6 +57,22 @@ test("a quick check says that it is no permission to merge, and its words fit in
   assert(title.length <= 140, `${title.length}`);
   assert(hasRepeated({ state, description: title }));
   assert(!hasRepeated({ state: "failure", description: title }) && !hasRepeated(undefined));
+});
+
+test("a quick check that repeated only some of its new tests does not say that it did, and one that is too large is red", () => {
+  const more = { runs: "the quick check", left: "The Mac's part, which this change needs. Because of a.mjs. On a Mac: x" }, many = ["pass", "Web", "pass 12345\nfail 0\nskipped 123"];
+  const of = (code, line, ...rows) => judge({ code, runs: "the quick check", log: report(rows, more).replace("\n\nLeft out", `\n\n${line}\n\nLeft out`) });
+  const all = of(0, "Repeated: 12 of 12 new and changed tests", many);
+  assert(hasRepeated({ state: all.state, description: all.title }), all.title);
+  const some = of(0, "Repeated: 1200 of 1234 new and changed tests. Not repeated: a b, c d", many);
+  assert.equal(some.title, "Passed the quick check, repeated 1200 of 1234: 12345 tests, 123 skipped. No permission to merge: the joint check runs all. A Mac is needed");
+  assert(some.title.length <= 140 && some.state === "success" && !hasRepeated({ state: some.state, description: some.title }), `${some.title.length}`);
+  assert.match(some.text, /^Repeated: 1200 of 1234 .*Not repeated: a b, c d$/m);
+  const large = "Too large for a quick check: 1234 tests that this change touched found no time, so the joint check decides: a b, c d";
+  const red = of(1, large, many);
+  assert.deepEqual([red.state, red.title], ["failure", "Too large for a quick check: 1234 tests that it touched found no time. The joint check decides"]);
+  assert(red.text.includes(large));
+  assert.match(of(1, large, many, BAD).title, /^Failed: Rust: the tests$/, "what is wrong counts more");
 });
 
 test("while a check runs, the status says what it said last on its way", () => inside(async ({ root, write, read, env }) => {
