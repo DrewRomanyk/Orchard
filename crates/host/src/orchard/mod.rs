@@ -30,6 +30,7 @@ mod found;
 pub mod go_back;
 mod held_room;
 mod incoming;
+mod interrupts;
 mod kinds;
 mod kinds_copied;
 mod kinds_different;
@@ -213,6 +214,8 @@ pub struct Parts {
     stuck: Mutex<BTreeMap<String, (String, String)>>,
     /// Since when a phase waits for the end of a worker that nobody has confirmed.
     unconfirmed: Mutex<BTreeMap<String, tokio::time::Instant>>,
+    /// The runs that the owner interrupted, as long as somebody waits for their end.
+    interrupted: Mutex<HashSet<runs::Key>>,
     /// Something changed, so a phase may start by itself now.
     maybe_free: Notify,
     /// Set once the Host listens.
@@ -420,6 +423,7 @@ impl Orchard {
             giving: Mutex::default(),
             stuck: Mutex::default(),
             unconfirmed: Mutex::default(),
+            interrupted: Mutex::default(),
             maybe_free: Notify::new(),
             outside: OnceLock::new(),
             news: Notify::new(),
@@ -461,6 +465,7 @@ impl Orchard {
         self.spawn(Self::start_what_is_approved);
         self.spawn(Self::tell_the_kinds);
         self.ask_tools(Ask::Often);
+        self.go_on_after_interrupts().await?;
         for project in self.store.projects(SPACE).await? {
             self.check(&project.id);
             // The last Host can have died before it did this.
@@ -610,6 +615,9 @@ impl Orchard {
                     );
                 }
                 self.tidy_again().await;
+                if let Err(refusal) = self.go_on_after_interrupts().await {
+                    eprintln!("Interrupts could not be looked up: {}", refusal.message);
+                }
             }
             if cleaned.is_none_or(|at| at.elapsed() >= clean)
                 && cleaning.as_ref().is_none_or(JoinHandle::is_finished)

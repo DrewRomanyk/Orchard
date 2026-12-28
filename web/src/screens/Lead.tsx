@@ -7,7 +7,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
-import { accountName, count, modelWord, runWord } from "../ui/words.ts";
+import { accountName, afterInterrupt, count, modelWord, runWord } from "../ui/words.ts";
 import { standing } from "./acceptDraft.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { MayGo, NotListed, PaidBy } from "./AgentLine.tsx";
@@ -72,7 +72,7 @@ function Current({ project, lead, accounts, accepts, may }: { project: Project; 
             ...(run ? [["Last run", <>
               {runWord(run)}, started <When at={run.startedAt} />{run.endedAt && <>, ended <When at={run.endedAt} /></>}
               {modelWord(run) && <>. <Inert text={modelWord(run)!} /></>}
-              {run.detail && <>. <Inert text={run.detail} /></>}
+              {run.detail && <>. <Inert text={run.detail} /></>}{run.interrupted && <> <Inert text={afterInterrupt(run)!} /></>}
             </>] as [string, ReactNode]] : []),
           ]} />
           <More title="The Lead’s notes">{() => <Notes id={project.id} />}</More>

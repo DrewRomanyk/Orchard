@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useRef, type ReactNode, type RefObject } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
 import type { About, Account, Paused, Run, WriteInThread, WriteToLead } from "../api/types.ts";
@@ -15,7 +15,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useSending, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
-import { tooLong } from "../ui/words.ts";
+import { GOES_ON_SOON, isGoingOn, tooLong } from "../ui/words.ts";
 import { isWaiting } from "./steps.ts";
 import type { Line, Partner } from "./Conversation.tsx";
 import { useWays } from "./Ways.tsx";
@@ -147,14 +147,15 @@ export const SEND = <><ArrowUp /><span className="sr-only">Send</span></>;
  */
 export function Composer({ to, talk, written, id, label, placeholder, tools, done, back, change, ...send }: {
   to: Answers; /** Absent until it is here. */ talk: Line[] | undefined; written: Written; id: string; label: string; placeholder: string; tools: ReactNode; back?: (about: IsAbout["of"]) => void;
-} & Omit<Sending, "tap" | "focus" | "way">) {
+} & Omit<Sending, "tap" | "focus" | "way" | "interrupts">) {
   const { set, told, tell, text } = written;
   const { troubles } = useContext(VoiceContext);
   const host = useHost();
   const unsure = useUnsure(to.talk);
   const sending = useSending(to.talk);
   const tap = useRef<HTMLButtonElement>(null);
-  const { off, ways } = useWays(written.key, send.payer.account, to.atWork, written.text.trim() !== "");
+  const { off, ways, interrupts, clear } = useWays(written.key, send.payer.account, to.atWork, written.text.trim() !== "");
+  const sent = useEffectEvent((about: IsAbout["of"] | undefined) => { clear(); done?.(about); });
   // The answer to a tap can be lost. What it wrote is then in the conversation, and nothing is left to send.
   const arrived = told !== undefined && !change.busy && talk?.some(({ n, from, text }) => from === "owner" && n > told.newest && text === told.text);
   const { next } = send;
@@ -163,9 +164,9 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
     set(undefined);
     tell(undefined);
     troubles.set(undefined);
-    done?.(told.about);
+    sent(told.about);
     next?.();
-  }, [arrived, told, set, tell, troubles, done, next]);
+  }, [arrived, told, set, tell, troubles, next]);
   // Another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
   const over = told !== undefined && !change.busy && !arrived && talk !== undefined && !unsure && !sending;
   useEffect(() => { if (over) tell(undefined); }, [over, tell]);
@@ -181,10 +182,10 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const below = send.without === undefined && send.thread === undefined;
   return (
     <section aria-label={`Write to the ${to.is}`}>
-      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} above={about && <Chip id={`${id}-about`} says={about.says} {...(!about.sent && !change.busy && { take: send.about!.take })} />} tools={tools} ways={ways} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && Boolean(talk?.some(isWaiting))}>
+      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} above={about && <Chip id={`${id}-about`} says={about.says} {...(!about.sent && !change.busy && { take: send.about!.take })} />} tools={tools} ways={!told && ways} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && Boolean(talk?.some(isWaiting))}>
         {/* What was on screen belongs to one conversation. In the prompt for a new task the owner picks another. */}
-        {below && to.atWork && <Stop key={`${to.stop.path} ${to.run?.generation}`} to={to} focus={id} />}
-        <Send key={to.stop.path} to={to} talk={talk ?? []} written={written} change={change} tap={tap} focus={id} way={off} {...(done && { done })} {...send} />
+        {below && (to.atWork || isGoingOn(to.run)) && <Stop key={`${to.stop.path} ${to.run?.generation}`} to={to} focus={id} />}
+        <Send key={to.stop.path} to={to} talk={talk ?? []} written={written} change={change} tap={tap} focus={id} way={told ? undefined : off} interrupts={interrupts} {...send} done={(about) => { clear(); done?.(about); }} />
       </Field>
     </section>
   );
@@ -219,6 +220,8 @@ interface Sending {
   off?: string | undefined;
   /** Why the words cannot go to an agent at work in the way that the owner chose. The field says it already. */
   way?: string | undefined;
+  /** The owner wants the agent at work to go on with these words at once. What was sent goes out as it was. */
+  interrupts?: boolean;
   /** The ID of what says which files go out with it, if the agent gets any. */
   reads?: string | undefined;
   thread?: HandedOver;
@@ -236,7 +239,7 @@ interface Sending {
  * Sends the owner's message, and starts an agent with the same tap unless one is at work. Without words it only starts
  * one, for the messages that wait. Of all that can change meanwhile only another payer or reader stops a tap.
  */
-export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, way, reads, thread, about, initiative, without, done, next }: { to: Answers; talk: Line[]; written: Written } & Sending) {
+export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, way, interrupts = false, reads, thread, about, initiative, without, done, next }: { to: Answers; talk: Line[]; written: Written } & Sending) {
   const { account } = payer;
   const { run, atWork } = to;
   // The inbox can be ahead of what is read here, which still says that it is at work: nothing to decide on yet.
@@ -269,6 +272,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     : !written.told && about && !about.gone && about.says === undefined ? "Off until what it is about has loaded."
     : initiative?.off !== undefined ? initiative.off
     : way ?? (!starts ? undefined
+    : isGoingOn(run) && !written.told ? "You interrupted it. You can write more once it goes on."
     : (account && notReady(account)) ?? payer.off ?? not));
   // An empty field shows no words that would go out, so the button says it.
   const says = idle ? undefined : starts && account?.limit ? "Try anyway" : text ? undefined : "Send it now";
@@ -278,7 +282,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       const by = payer.of(was.payer);
       if (!by) return;
       const told = written.told ?? {
-        ...(text && { text }), ...chosenAccount(by), ...(starts && payer.more?.(was.payer)), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, ...(was.mark !== undefined && { mark: was.mark }), ...was.pause,
+        ...(text && { text }), ...(interrupts && { interrupt: true }), ...chosenAccount(by), ...(starts && payer.more?.(was.payer)), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, ...(was.mark !== undefined && { mark: was.mark }), ...was.pause,
         ...(text && was.about?.says !== undefined && { about: { ...was.about, says: was.about.says } }),
         ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }),
         ...(was.initiative && { initiative: was.initiative.id }),
@@ -286,7 +290,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       const over = () => written.tell(undefined);
       if (text) written.tell(told);
       void change.send<unknown, Body>(to.talk, told, {
-        say: starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); done?.(told.about); }, refused: over, copies: starts && reads !== undefined, ...(next && { next }), ...(text && { sent: written.key }),
+        say: told.interrupt ? `Interrupted. ${GOES_ON_SOON}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); done?.(told.about); }, refused: over, copies: starts && reads !== undefined, ...(next && { next }), ...(text && { sent: written.key }),
       });
     }}>{says ?? SEND}</Act>
   );

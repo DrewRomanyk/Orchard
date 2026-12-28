@@ -25,12 +25,13 @@ export function useWays(key: string, account: Account | undefined, atWork: boole
   const over = !atWork && way !== "queue";
   useEffect(() => { if (over && !words) set(undefined); }, [over, words, set]);
   if (over && words) {
-    return { off: "Say first that this may start an agent.", ways: (
+    return { off: "Say first that this may start an agent.", interrupts: false, clear: () => set(undefined), ways: (
       <p role="status" className="px-2 text-sm">You chose {NAMES[way]}, and no agent is at work here now. <button type="button" className="link" onClick={() => choose("queue")}>Send it as a new message</button></p>
     ) };
   }
   const off = way === "queue" ? undefined : account ? account.cannot[way] : "Off until it is known what this agent can do.";
-  return { off, ways: atWork && <Ways way={way} choose={choose} off={off} /> };
+  // Each message says its own way, so nobody ends a run with a word that only came later.
+  return { off, interrupts: atWork && way === "interrupt", clear: () => set(undefined), ways: atWork && <Ways way={way} choose={choose} off={off} /> };
 }
 
 /** Where these words can only wait, such as in a window beside the conversation. Whoever chose another way for them there says first that they may. */

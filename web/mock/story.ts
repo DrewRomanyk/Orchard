@@ -3,7 +3,7 @@ import type {
   Project, Proposal, Ranked, Reader, Run, Task, Untouched,
 } from "../src/api/types.ts";
 import { everyWay } from "./proof.ts";
-import { CANNOT } from "./fates.ts";
+import { CANNOT, CANNOT_GO_ON } from "./fates.ts";
 import type { KeptThread } from "./threads.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
@@ -188,7 +188,7 @@ export function story(now = Date.now()): World {
       reach: "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
     },
     {
-      id: "acc-google", name: "Antigravity", kind: "antigravity", cannot: CANNOT, available: false, why: "Signed out. Open Antigravity and sign in.",
+      id: "acc-google", name: "Antigravity", kind: "antigravity", cannot: CANNOT_GO_ON, available: false, why: "Signed out. Open Antigravity and sign in.",
       budget: "not_set", starts: "balanced", pays: "Your Google plan.", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
       runsAs: "Orchard cannot tell who is signed in to Antigravity, so it runs as whoever that is then.",
     },

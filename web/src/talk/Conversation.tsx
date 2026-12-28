@@ -12,7 +12,7 @@ import { Inert, LeadFace, OneLine } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useHost, useRead } from "../ui/use.ts";
-import { accountName, count, howItEnded, took } from "../ui/words.ts";
+import { accountName, afterInterrupt, count, howItEnded, took } from "../ui/words.ts";
 import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, joinMessages, leftWaiting, overlaps, prepend } from "./history.ts";
@@ -246,7 +246,7 @@ function OneRow({ row, to, accounts, project, opened, newest, before, alone }: {
     case "work": return <Did row={row} to={to} opened={opened && row.run === run?.generation} />;
     case "ended": return run && (
       <p className={`py-1.5 text-sm ${run.ending === "stopped" ? "text-muted-foreground" : "text-destructive"}`}>
-        It {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.{run.detail && <> <Inert text={run.detail} /></>}
+        It {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.{run.detail && <> <Inert text={run.detail} /></>}{run.interrupted && <> <Inert text={afterInterrupt(run)!} /></>}
       </p>
     );
   }

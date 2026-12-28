@@ -13,7 +13,7 @@ import { Act, OldWords, When } from "../ui/parts.tsx";
 import { isReviewer } from "../ui/phases.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
-import { accountName, isRunning, toolWord } from "../ui/words.ts";
+import { accountName, isGoingOn, isRunning, toolWord } from "../ui/words.ts";
 import { Silence } from "./Begin.tsx";
 import { PhaseLog, ToMade } from "./Shown.tsx";
 import { noteKey, useNote } from "./Note.tsx";
@@ -55,6 +55,7 @@ export function TalkOf({ phase, task, accounts }: { phase: Phase; task: Task; ac
       )}
       {phase.run ? <PhaseLog phase={phase} task={task} named={working && account !== undefined} /> : <p>Nobody has worked on this yet.</p>}
       {working && <Decide><Tell phase={phase} task={task} account={account} /></Decide>}
+      {isGoingOn(phase.run) && task.stage !== "dropped" && <Decide><Stop phase={phase} task={task} word /></Decide>}
     </>
   );
 }
@@ -63,26 +64,26 @@ const OTHER = "To take another agent, stop this one first.";
 
 /** The same field as in a thread. Its agent is no choice: a conversation cannot go on in another tool. */
 function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Account | undefined }) {
-  const { words, set, change, shown, send } = useNote(phase, task);
+  const { words, set, change, shown, send, again } = useNote(phase, task);
   const tap = useRef<HTMLButtonElement>(null);
   const id = `tell-${phase.id}`;
   const text = words.text.trim();
-  const { off, ways } = useWays(noteKey(phase), account, true);
+  const { off, ways, interrupts, clear } = useWays(noteKey(phase), account, true);
   return (
     <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
       <OldWords words={words} set={set} />
-      <Field id={id} label="Tell the worker something" placeholder="Tell the worker something" busy={change.busy} tap={tap} written={{ text: words.text, told: undefined, set: (text = "") => set({ text }) }} ways={ways}
+      <Field id={id} label="Tell the worker something" placeholder="Tell the worker something" busy={change.busy} tap={tap} written={{ text: words.text, told: undefined, set: (text = "") => set({ text }) }} ways={!again && ways}
         tools={account && <span title={OTHER} className="min-w-0 px-2"><Agent account={account} of={phase.run ?? {}} /><span className="sr-only">. {OTHER}</span></span>}>
         <Stop phase={phase} task={task} />
-        <Act look="go" className={ROUND} button={tap} change={change} shown={shown} hush={!words.old} onAct={(was) => send(was, id)}
-          off={text ? off : words.old ? "Use what you wrote again, or throw it away." : "Write your message first."}>{SEND}</Act>
+        <Act look="go" className={ROUND} button={tap} change={change} shown={shown} hush={!words.old} onAct={(was) => send(was, { focus: [id, "talk"], interrupts, done: clear })}
+          off={text ? (again ? undefined : off) : words.old ? "Use what you wrote again, or throw it away." : "Write your message first."}>{SEND}</Act>
       </Field>
     </div>
   );
 }
 
 /** One tap, as in the other conversations. The menu of the task says more and asks once more. On the page it is a quiet `word`. */
-function Stop({ phase, task, word = false }: { phase: Phase; task: Task; word?: boolean }) {
+export function Stop({ phase, task, word = false }: { phase: Phase; task: Task; word?: boolean }) {
   const change = useChange(`phase ${phase.id}`);
   const { generation, accountId } = phase.run!;
   const shown = useShown({ run: { generation, accountId } }, { run: "which worker this is" });

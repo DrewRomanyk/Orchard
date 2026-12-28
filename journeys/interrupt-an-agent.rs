@@ -13,7 +13,7 @@ use orchard_core::{
     same_agent::{Agent, Why},
 };
 use orchard_store::{
-    Approve, Dropping, Ending, FateState, Finds, Handed, Interrupted, Interrupting, InterruptView,
+    Approve, Dropping, Ending, FateState, Finds, Handed, InterruptView, Interrupted, Interrupting,
     LeadStarted, NewWords, Now, Order, Over, OwnWords, PauseShown, Process, Progress, Reach,
     Receiver, Refusal, RunView, Running, Saving, SetAside, TalkShown, Tap, Tapped, Undoes, Word,
     Worker,
@@ -183,9 +183,7 @@ impl Scene {
                 let word = Word::from(WORDS);
                 (store.interrupt_lead(tap, &self.of, word, shown, order, how)).await
             }
-            Kind::Thread => {
-                (store.interrupt_thread(tap, &self.of, WORDS, shown, order, how)).await
-            }
+            Kind::Thread => (store.interrupt_thread(tap, &self.of, WORDS, shown, order, how)).await,
         }
     }
 
@@ -198,7 +196,9 @@ impl Scene {
     /// Its process is gone, and Orchard looked for what it had not saved.
     async fn is_over(&self, aside: Option<&SetAside>) -> Result<()> {
         let store = &self.desk.store;
-        store.end_run(&self.agent, Ending::Stopped, "", None).await?;
+        store
+            .end_run(&self.agent, Ending::Stopped, "", None)
+            .await?;
         store.confirm_stopped(&self.agent).await?;
         store.set_aside(&self.agent, aside).await?;
         Ok(())
@@ -338,7 +338,9 @@ async fn without_a_proven_end_nothing_ever_starts() -> Result<()> {
         let scene = Scene::begin(kind).await?;
         scene.interrupts().await?;
         let store = &scene.desk.store;
-        store.end_run(&scene.agent, Ending::Stopped, "", None).await?;
+        store
+            .end_run(&scene.agent, Ending::Stopped, "", None)
+            .await?;
         store.confirm_stopped(&scene.agent).await?;
         assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::NotConfirmed));
         scene.nothing_started(Over::NotConfirmed, "edits").await?;
@@ -558,10 +560,7 @@ async fn whoever_starts_first_is_the_only_one() -> Result<()> {
 #[tokio::test]
 async fn the_tap_covers_this_account_and_this_person_only() -> Result<()> {
     for kind in ALL {
-        for (now, over) in [
-            (Some("robin"), Over::SignedIn),
-            (None, Over::SignedIn),
-        ] {
+        for (now, over) in [(Some("robin"), Over::SignedIn), (None, Over::SignedIn)] {
             let scene = Scene::begin(kind).await?;
             scene.interrupts().await?;
             scene.is_over(None).await?;
@@ -587,7 +586,9 @@ async fn the_tap_covers_this_account_and_this_person_only() -> Result<()> {
         let store = &scene.desk.store;
         scene.interrupts().await?;
         let until = Some(4_102_444_800);
-        store.end_run(&scene.agent, Ending::Failed, "", until).await?;
+        store
+            .end_run(&scene.agent, Ending::Failed, "", until)
+            .await?;
         scene.is_over(None).await?;
         assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Limit));
         scene.nothing_started(Over::Limit, "limit").await?;
@@ -598,7 +599,8 @@ async fn the_tap_covers_this_account_and_this_person_only() -> Result<()> {
         let scene = Scene::begin(Kind::Task).await?;
         scene.interrupts().await?;
         scene.is_over(None).await?;
-        let then = "UPDATE interrupts SET at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||?||' minutes')";
+        let then =
+            "UPDATE interrupts SET at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-'||?||' minutes')";
         let then = sqlx::query(then).bind(minutes);
         then.execute(&scene.desk.raw).await?;
         assert_eq!(scene.goes_on(goes_on()).await?.err(), tried);
@@ -672,7 +674,9 @@ async fn an_agent_that_could_not_go_on_is_not_stopped() -> Result<()> {
         let other = store.start_thread(tap(), "Hi", None, "empty", order());
         let (_, other) = done(other.await?);
         let until = Some(4_102_444_800);
-        store.end_run(&other.worker, Ending::Failed, "", until).await?;
+        store
+            .end_run(&other.worker, Ending::Failed, "", until)
+            .await?;
         let tried = scene.says(tap(), shown, now()).await;
         is_at_work(&scene, tried, Refusal::AtLimit).await?;
     }
@@ -759,7 +763,9 @@ async fn what_the_agent_had_not_saved_goes_on_with_it() -> Result<()> {
         let scene = begin().await?;
         scene.desk.store.record_kept(&scene.agent).await?;
         assert_eq!(scene.goes_on(edits).await?, Err(Over::Edits));
-        scene.nothing_started(Over::Edits, "not all of them").await?;
+        scene
+            .nothing_started(Over::Edits, "not all of them")
+            .await?;
     }
     Ok(())
 }
@@ -854,7 +860,11 @@ async fn the_words_can_change_until_the_agent_goes_on() -> Result<()> {
         let next = scene.goes_on(goes_on()).await?.unwrap().worker;
         let gets = scene.gets(&next).await?;
         assert_eq!(gets.last().unwrap(), "Use nothing.", "{kind:?}");
-        assert!(!gets.iter().any(|one| one == WORDS || one == "Use the disk."));
+        assert!(
+            !gets
+                .iter()
+                .any(|one| one == WORDS || one == "Use the disk.")
+        );
 
         // The last wording can be taken back too.
         let scene = Scene::begin(kind).await?;

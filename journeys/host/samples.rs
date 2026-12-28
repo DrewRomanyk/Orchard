@@ -31,6 +31,7 @@ pub fn run() -> Run {
         set_aside: None,
         kept: None,
         closing: None,
+        interrupted: None,
         models: None,
     }
 }
@@ -1257,7 +1258,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         starts,
         cannot: Cannot {
             steer: s("It takes no words while it works."),
-            interrupt: s("Orchard cannot do this yet."),
+            interrupt: Some(s("Orchard cannot let this tool go on yet.")),
         },
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
         limit: (!available).then(|| UsageLimit {

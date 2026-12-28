@@ -1148,6 +1148,11 @@ impl Orchard {
         }
         shown.starts = Starts::Ask;
         shown.cannot.steer = "This plugin cannot pass on words while its agent works.".into();
+        shown.cannot.interrupt = Some(
+            "Orchard cannot let the agent of a plugin go on in its conversation. You can stop it and then \
+             write."
+                .into(),
+        );
         shown.risk = self.risk(&known);
         let lost = self.plugins.lost_on(&known.account);
         shown.lost = lost.map(|lost| types::LostRun {

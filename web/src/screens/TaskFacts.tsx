@@ -8,7 +8,7 @@ import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { placeIn } from "../ui/way.ts";
-import { accountName, count, list, modelWord, runWord, short, steeredSays } from "../ui/words.ts";
+import { accountName, afterInterrupt, count, list, modelWord, runWord, short, steeredSays } from "../ui/words.ts";
 import { InWords } from "./Asks.tsx";
 import { leftOut } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
@@ -107,7 +107,7 @@ function Runs({ phase, accounts }: { phase: Phase; accounts: Account[] | undefin
           <li key={run.generation}>
             <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from design r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
             {modelWord(run) && <> <Inert text={modelWord(run)!} />.</>}
-            {run.detail && <> <Inert text={run.detail} /></>}
+            {run.detail && <> <Inert text={run.detail} /></>}{run.interrupted && <> <Inert text={afterInterrupt(run)!} /></>}
             {run.ownLogins && ` ${OWN_LOGINS}`}
           </li>
         ))}

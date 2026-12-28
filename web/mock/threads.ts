@@ -29,7 +29,7 @@ const open = ({ state }: ThreadMessage) => state !== undefined && state !== "ans
 const shown = ({ id, talk, run, status, seen, reads, became = [], handedTo = [], isEnding = false, away, back }: KeptThread): Thread => {
   const last = talk.at(-1)!;
   const isAway = away?.newest === last.n && (away.until === undefined || away.until > Date.now());
-  const place = status === "working" ? "working" : !isAway ? "yours" : away!.until === undefined ? "settled" : "snoozed";
+  const place = status === "working" || run.interrupted?.goesOn ? "working" : !isAway ? "yours" : away!.until === undefined ? "settled" : "snoozed";
   const waits = place === "yours" && !isEnding ? talk.find(open) : undefined;
   return {
     id, begins: talk[0]!.text.split("\n", 1)[0]!, newest: last.n, at: last.at, status, place, isEnding,
@@ -139,6 +139,17 @@ export class Threads {
     for (const message of one.talk) if (message.state === "with_lead") { message.state = "waits"; fates.leaves(message); }
     Object.assign(one.run, { endedAt: new Date().toISOString(), ending, ...(detail && { detail }) });
     one.status = ending === "finished" ? "idle" : "stopped";
+  }
+
+  /** The run ends, and its agent goes on with what waits. */
+  interrupts(one: KeptThread): void {
+    this.ends(one, "stopped");
+    fates.interrupts(one.run);
+  }
+
+  goesOn(one: KeptThread): void {
+    if (!one.run.interrupted?.goesOn) return;
+    Object.assign(one, { status: "working", run: { ...this.#run(one.run.generation, one.run.accountId, one.run.asks), agent: fates.SAME } });
   }
 
   #run = (last: number, accountId: string, asks: Run["asks"]): Run =>

@@ -150,6 +150,18 @@ impl Store {
     /// [`Store::decide_agent`] says whether it does.
     pub async fn last_conversation(&self, worker: &Worker) -> Result<Option<Conversation>> {
         let mut tx = self.0.begin().await?;
+        let begins_anew: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM phases WHERE space=?1 AND id=?2 AND task IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM interrupts WHERE space=?1 AND phase=?2 AND started=?3)",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&mut *tx)
+        .await?;
+        if begins_anew {
+            return Ok(None);
+        }
         let row = last(&mut tx, worker, LENGTH).await?;
         let kept = |row: &SqliteRow| row.try_get::<Option<bool>, _>("is_kept");
         match row {
@@ -184,11 +196,11 @@ impl Store {
             FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
             WHERE r.space=? AND r.phase=? AND r.generation=?",
         )
-            .bind(&worker.space)
-            .bind(&worker.phase)
-            .bind(worker.generation)
-            .fetch_optional(&mut *tx)
-            .await?;
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_optional(&mut *tx)
+        .await?;
         let undecided = |row: &SqliteRow| row.try_get::<Option<i64>, _>("conversation");
         let Some(own) = own.filter(|own| matches!(undecided(own), Ok(None))) else {
             return Ok(None);

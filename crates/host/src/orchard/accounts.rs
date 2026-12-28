@@ -959,7 +959,7 @@ impl Tools {
                 until: limit.until.clone(),
                 guessed: limit.guessed,
             }),
-            cannot: cannot(kind),
+            cannot: cannot(kind, tool.map(|tool| &tool.how)),
             plugin: None,
             confirmed_at: None,
             risk: None,
@@ -981,7 +981,7 @@ impl Tools {
 
 /// Every tool is started once with all that it gets, and nothing can be sent to it after that. What
 /// each of them could do instead stands in decision 008.
-fn cannot(kind: AccountKind) -> Cannot {
+fn cannot(kind: AccountKind, how: Option<&How>) -> Cannot {
     let steer = match kind {
         AccountKind::Codex => "The way Orchard runs Codex today, it takes no words while it works.",
         AccountKind::Claude => {
@@ -990,9 +990,17 @@ fn cannot(kind: AccountKind) -> Cannot {
         AccountKind::Antigravity => "Antigravity takes no words before it has finished.",
         AccountKind::StandIn => "A stand-in takes no words while it works.",
     };
+    let goes_on = match how {
+        Some(How::Installed(adapter)) => adapter.goes_on(),
+        Some(How::Script { .. }) => true,
+        // It cannot be used now, and that has a reason of its own.
+        Some(How::Missing { .. } | How::Refused(_)) | None => kind != AccountKind::Antigravity,
+    };
+    let interrupt = "Orchard cannot let this tool go on in its conversation yet. You can stop the \
+                     agent and then write.";
     Cannot {
         steer: steer.into(),
-        interrupt: "Orchard cannot do this yet. You can stop the agent and then write.".into(),
+        interrupt: (!goes_on).then(|| interrupt.into()),
     }
 }
 

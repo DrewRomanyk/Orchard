@@ -13,7 +13,7 @@ import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
-import { checkWord, count, howItEnded, isRunning, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
+import { afterInterrupt, checkWord, count, GOES_ON_SOON, howItEnded, isGoingOn, isRunning, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
 import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { sentAsks, takesChanged } from "./Asks.tsx";
 import { askingFirst } from "./AskAgain.tsx";
@@ -23,6 +23,7 @@ import { CheckSign, notesOf, ToMade } from "./Shown.tsx";
 import { Wrong } from "./Wrong.tsx";
 import type { TaskView } from "./Task.tsx";
 import { DesignWaits, Follows } from "./TaskHead.tsx";
+import { Stop } from "./TaskWork.tsx";
 import { WaitList } from "./Waits.tsx";
 
 /** The accepted results of earlier phases that the next worker is told about. */
@@ -214,6 +215,16 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   // It waits for the owner only if they can do something about it here.
   const itself = task.startsItself?.holds && task.startsItself.phaseIds.includes(phase.id) ? task.startsItself : undefined;
   const { goesOn } = phase;
+  if (last && isGoingOn(last)) {
+    return (
+      <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={`Continue ${phase.name}`}>
+        <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">You interrupted the worker</h2>
+        <p role="status">{GOES_ON_SOON}</p>
+        <Waiting phase={phase} task={task} title="It gets this first" />
+        <Decide><Stop phase={phase} task={task} word /></Decide>
+      </section>
+    );
+  }
   // What keeps it from starting by itself is said with that, and not twice.
   const tries = goesOn?.stuck ?? itself?.stuck;
   if (goesOn?.holds && !goesOn.stuck) {
@@ -238,7 +249,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {goesOn?.holds && <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />}
       {last && (
         <>
-          {(last.endedAt || last.detail) && <p>{last.detail && <Inert text={last.detail} />} {last.endedAt && <span className="text-muted-foreground"><When at={last.endedAt} /></span>}</p>}
+          {(last.endedAt || last.detail) && <p>{last.detail && <Inert text={last.detail} />} {last.interrupted && <Inert text={afterInterrupt(last)!} />} {last.endedAt && <span className="text-muted-foreground"><When at={last.endedAt} /></span>}</p>}
           <p>
             {phase.save
               ? <>The next one starts from save {phase.save.number}{brings && " together with what others merged since"}.</>

@@ -26,7 +26,7 @@ use super::{
     beforehand::may_use,
     blocking, brief, bundles, fault,
     first::{StartedBy, told},
-    found, lists, lock,
+    found, interrupts, lists, lock,
     merges::Attempt,
     newer::Together,
     nothing_here, places, plans,
@@ -183,6 +183,21 @@ pub(super) fn refused(why: No) -> Refusal {
         ),
         No::Answer(why) => return not_answered(why),
         No::Handoff(why) => (Problem::Blocked, show::blocked(why)),
+        No::AtLimit => (
+            Problem::Blocked,
+            "Its account has reached its limit for now, so it could not go on. It still works, and \
+             nothing was sent. Queue your words instead.",
+        ),
+        No::SomebodyElse => (
+            Problem::Blocked,
+            "Another person is signed in to its account now than when it began, or nobody can say who. So \
+             it could not go on. It still works, and nothing was sent. Queue your words instead.",
+        ),
+        No::NothingToGoOn => (
+            Problem::Blocked,
+            "It has only begun, or its conversation is too long to go on. So it still works, and \
+             nothing was sent. Queue your words, or try this again in a moment.",
+        ),
         No::ChecksNotPassed => (
             Problem::Blocked,
             "Not every check has passed. Say that you accept it anyway, or wait.",
@@ -1839,6 +1854,14 @@ impl OwnerDesk for Orchard {
             return Err(Refusal::new(Problem::Invalid, why));
         }
         let tap = tap(owner, &write.request_id);
+        let interrupted = match write.interrupt {
+            Some(true) if write.text.is_none() => return Err(interrupts::without_words()),
+            Some(true) => Some(self.lead_phase(project).await?),
+            _ => None,
+        };
+        if let Some(phase) = &interrupted {
+            self.can_interrupt(tap, phase).await?;
+        }
         // A Lead at work gets the message whatever its tool says now. Nothing starts.
         if !write.working && !self.store.was_made(tap).await? {
             self.ask_before_start(&write.account_id).await?;
@@ -1881,6 +1904,13 @@ impl OwnerDesk for Orchard {
             pause: pause_shown(write.pause, None),
             ..self.order(&account, 0, 0, &store::Asks::NOTHING)
         };
+        if let (Some(phase), Some(word)) = (&interrupted, word) {
+            let now = self.pays_now(phase).await?;
+            let done = (self.store).interrupt_lead(tap, project, word, shown, order, now.now());
+            self.end_interrupted(did(done.await?)?).await?;
+            self.changed();
+            return self.talk_of(project, LogPart::default()).await;
+        }
         let wrote = (self.store).write_to_lead(tap, project, word, shown, &base, order);
         if let Did::Now(Some(handed)) = did(wrote.await?)? {
             fault::point("lead started");
@@ -2285,16 +2315,34 @@ impl OwnerDesk for Orchard {
     }
 
     async fn add_note(&self, owner: &str, phase: &str, note: Note) -> Reply<Task> {
+        let interrupts = note.interrupt == Some(true);
+        let tap = tap(owner, &note.request_id);
+        if interrupts {
+            self.can_interrupt(tap, phase).await?;
+        }
         let _turn = self.owner_turn.lock().await;
         let task = self.task_of(phase).await?;
-        let tap = tap(owner, &note.request_id);
         let receiver = Receiver {
             generation: note.generation,
             working: note.working,
             outdates: note.outdates.as_deref(),
         };
-        let done = (self.store).note(tap, phase, &note.text, note.publication, receiver);
-        did(done.await?)?;
+        let (text, publication) = (&*note.text, note.publication);
+        if interrupts {
+            let now = self.pays_now(phase).await?;
+            let done = (self.store).interrupt_with_note(
+                tap,
+                phase,
+                text,
+                publication,
+                receiver,
+                now.now(),
+            );
+            self.end_interrupted(did(done.await?)?).await?;
+        } else {
+            let done = self.store.note(tap, phase, text, publication, receiver);
+            did(done.await?)?;
+        }
         self.changed();
         self.full_task(&task).await
     }

@@ -20,6 +20,8 @@ const LOOK_AGAIN: Duration = Duration::from_millis(200);
 /// What one start of an agent has to know about it.
 #[derive(Clone, Debug)]
 pub(super) struct Talk {
+    /// What the store decided.
+    pub agent: Agent,
     /// `None` if its tool keeps nothing.
     pub kept: Option<Conversation>,
     /// It goes on with it.
@@ -205,6 +207,7 @@ impl Orchard {
             new.id = Some(id);
         }
         Ok(Talk {
+            agent: decided.agent,
             kept,
             goes_on,
             began_step,

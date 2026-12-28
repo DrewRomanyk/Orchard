@@ -873,6 +873,7 @@ impl Visitor {
                     .and_then(|one| one.marks.last())
                     .map(|mark| mark.n),
                 pause: None,
+                interrupt: None,
             };
             match desk.write_to_lead(&self.owner, project, write).await {
                 Err(refusal) if is_for_now(&refusal) => sleep(BETWEEN).await,
@@ -913,6 +914,7 @@ impl Visitor {
                         generation: before.run.generation,
                         working: false,
                         newest: before.newest,
+                        interrupt: None,
                     };
                     let id = &before.id;
                     desk.write_in_thread(owner, id, write).await?

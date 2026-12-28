@@ -12,7 +12,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
-    interrupts::{Interrupting, give, interrupt},
+    interrupts::{InterruptView, Interrupting, give, interrupt},
     leads::{Newest, end_overdue, next_run},
     pauses::For,
     projects::dispatch,
@@ -341,10 +341,10 @@ impl Store {
             None => None,
         };
         let stopped = run.worker.clone().filter(|_| interrupts.is_some());
-        if let (Some(worker), Some(message), Some(now)) = (&stopped, kept, interrupts) {
-            if let Err(why) = give(&mut tx, tap, worker, message, For::Thread, now).await? {
-                return Ok(why.into());
-            }
+        if let (Some(worker), Some(message), Some(now)) = (&stopped, kept, interrupts)
+            && let Err(why) = give(&mut tx, tap, worker, message, For::Thread, now).await?
+        {
+            return Ok(why.into());
         }
         let mut handed = None;
         if !working {
@@ -806,7 +806,11 @@ impl ThreadView {
     /// At `now`, in milliseconds since 1970.
     pub fn place(&self, now: i64) -> Place {
         match self.away {
-            _ if self.status == LeadStatus::Working => Place::Working,
+            _ if self.status == LeadStatus::Working
+                || self.run.interrupt == Some(InterruptView::GoesOn) =>
+            {
+                Place::Working
+            }
             Some(Away::Settled) => Place::Settled,
             Some(Away::Snoozed(until)) if until > now => Place::Snoozed(until),
             _ => Place::Yours,

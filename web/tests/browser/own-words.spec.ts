@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { CANNOT_GO_ON } from "../../mock/fates.ts";
 import { audit, expect, more, test, type Orchard } from "./orchard.ts";
 
 // What the owner can do with their words while an agent works: one choice, wherever they write to one.
@@ -33,8 +34,13 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
     await box.press("Enter");
     await page.keyboard.press("ControlOrMeta+a");
     await box.fill("Look at the flag first");
+    // This tool can end and go on. Another one says why not.
     await ways.getByRole("radio", { name: "Interrupt" }).check();
-    await expect(ways).toHaveAccessibleDescription(/in the same conversation\. Not possible now\. Orchard cannot do this yet/);
+    await expect(ways).toHaveAccessibleDescription("It stops what it does now and goes on with these words, in the same conversation.");
+    await expect(send(page)).toHaveAttribute("aria-disabled", "false");
+    for (const one of orchard.mock.world.accounts) one.cannot = CANNOT_GO_ON;
+    orchard.mock.changed();
+    await expect(ways).toHaveAccessibleDescription(/in the same conversation\. Not possible now\. Orchard cannot let this tool go on in its conversation yet/);
     await expect(send(page)).toHaveAttribute("aria-disabled", "true");
     await audit(page);
     expect(orchard.sent().filter(({ path }) => /messages|notes/.test(path))).toEqual([]);
@@ -376,4 +382,88 @@ test("an older page that comes too late never says that nothing stands before it
   await came;
   await up(async () => expect(mine(page, "Number 1!")).toBeVisible({ timeout: 500 }));
   await expect(page.getByText(/^You took a message back/)).toHaveCount(1);
+});
+
+/** What each of these ran as, for a test that lets its agent go on by hand. */
+const IDS = { "a thread": "h3", "the Lead": "prj-orchard", "the agent of a task": "t-pays-review" };
+const SOON = "It goes on with your words as soon as its end is confirmed.";
+const taps = (orchard: Orchard) => orchard.sent().filter(({ path }) => /(messages|notes|stop)$/.test(path));
+const interrupts = async (page: Page, orchard: Orchard, who: keyof typeof PLACES) => {
+  if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+  begun(orchard);
+  const { at, field } = PLACES[who];
+  await orchard.open(at);
+  const box = page.getByRole("textbox", { name: field });
+  await box.fill("Look at the flag first");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  return box;
+};
+
+for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) {
+  test(`${who}: an interrupt says what comes, asks for nothing, and the next words are queued again`, async ({ page, orchard }) => {
+    const box = await interrupts(page, orchard, who);
+    await send(page).click();
+    const log = page.getByRole("log");
+    await expect(log.getByText(SOON)).toBeVisible();
+    await expect(log).toContainText("You interrupted it.");
+    await expect(mine(page, "Look at the flag first")).toContainText("Waits in line");
+    expect(taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Look at the flag first", working: true, interrupt: true })]);
+    // Nothing here starts another one meanwhile, and one tap ends it all.
+    await expect(page.getByRole("button", { name: "Stop", exact: true }).last()).toBeVisible();
+    await expect(page.getByRole("button", { name: /^(Continue|Start|Send it now)/ })).toHaveCount(0);
+    await audit(page);
+
+    orchard.mock.goesOnIn(IDS[who]);
+    await expect(log.getByText(SOON)).toHaveCount(0);
+    await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
+    await expect(box).toHaveValue("");
+    await box.fill("And then the test");
+    await send(page).click();
+    await expect(mine(page, "And then the test")).toContainText("Waits in line");
+    expect(taps(orchard).at(-1)!.body).not.toHaveProperty("interrupt");
+  });
+
+  test(`${who}: whatever keeps it from going on stands there, with the words`, async ({ page, orchard }) => {
+    await interrupts(page, orchard, who);
+    await send(page).click();
+    const log = page.getByRole("log");
+    await expect(log.getByText(SOON)).toBeVisible();
+    await page.getByRole("button", { name: "Stop", exact: true }).last().click();
+    await expect(log).toContainText("It did not go on. You stopped it.");
+    await expect(mine(page, "Look at the flag first")).toContainText("Not read");
+    expect(taps(orchard)).toHaveLength(2);
+    orchard.mock.goesOnIn(IDS[who]);
+    await expect(log).toContainText("It did not go on. You stopped it.");
+    await audit(page);
+  });
+
+  test(`${who}: an interrupt whose answer was lost goes out again as it was, and only then`, async ({ page, orchard }) => {
+    const box = await interrupts(page, orchard, who);
+    orchard.mock.loseAnswers = true;
+    await send(page).click();
+    await expect(page.getByText(/did not answer|not known whether/).first()).toBeVisible();
+    orchard.mock.loseAnswers = false;
+    // It did arrive. So nothing is left to send, whatever the agent does by now.
+    await expect(mine(page, "Look at the flag first")).toBeVisible();
+    orchard.mock.goesOnIn(IDS[who]);
+    await expect(box).toHaveValue("");
+    await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
+    expect(taps(orchard)).toHaveLength(1);
+  });
+}
+
+test("the page of a task asks for no start while an interrupted agent is about to go on", async ({ page, orchard }) => {
+  if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+  await interrupts(page, orchard, "the agent of a task");
+  await send(page).click();
+  await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
+  await page.goto(`${orchard.url}#/tasks/t-pays`);
+  await expect(page.getByRole("heading", { name: "You interrupted the worker" })).toBeVisible();
+  await expect(page.getByText(SOON)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(Continue|Start)/ })).toHaveCount(0);
+  await audit(page);
+  orchard.mock.goesNotOnIn("t-pays-review", "It is not confirmed that it ended.");
+  await expect(page.getByText("You interrupted it. It did not go on. It is not confirmed that it ended.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Continue/ })).toBeVisible();
+  await audit(page);
 });

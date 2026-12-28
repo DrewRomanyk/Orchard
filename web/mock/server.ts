@@ -397,6 +397,7 @@ export class Mock {
     const text = body.text?.trim();
     if (text === "") throw new Refused("invalid", "The message is empty.");
     if (text !== undefined && text.length > LONGEST_MESSAGE) throw new Refused("invalid", `The message has ${text.length} characters. At most ${LONGEST_MESSAGE} are possible.`);
+    this.#mayInterrupt(body, body.accountId);
     if (text === undefined && body.thread) throw new Refused("invalid", "Say what the Lead should do with the thread.");
     if (text === undefined && body.initiative) throw new Refused("invalid", "Say what the Lead should do in the initiative.");
     const account = this.#account(body.accountId);
@@ -428,16 +429,27 @@ export class Mock {
       if (thread) this.changed([], [], [thread.id]);
     }
     lead.had = 0;
+    if (body.interrupt) {
+      this.#leadRests(projectId, "");
+      lead.status = "stopped";
+      fates.interrupts(lead.run!);
+      this.#log(`lead ${projectId}`, "orchard", "You interrupted it.");
+      this.#later(2, () => this.goesOnIn(projectId));
+    }
     if (!working) {
       lead.status = "working";
       lead.run = { generation: body.generation + 1, accountId: lead.accountId, startedAt: iso(), ownLogins: false, publication: 0, revision: 0, ...(lead.asks && { asks: lead.asks }) };
       this.#log(`lead ${projectId}`, "orchard", "Started for your message.");
-      const { generation } = lead.run;
-      const goesOn = () => lead.run?.generation === generation && lead.status === "working";
-      this.#later(3, () => goesOn() && this.leadReads(projectId));
-      this.#later(9, () => goesOn() && this.leadReplies(projectId, "I looked at the open tasks. Nothing there speaks against it."));
+      this.#leadAnswers(projectId, lead);
     }
     this.changed([], [projectId]);
+  }
+
+  #leadAnswers(projectId: string, lead: T.Lead): void {
+    const { generation } = lead.run!;
+    const goesOn = () => lead.run?.generation === generation && lead.status === "working";
+    this.#later(3, () => goesOn() && this.leadReads(projectId));
+    this.#later(9, () => goesOn() && this.leadReplies(projectId, "I looked at the open tasks. Nothing there speaks against it."));
   }
 
   #startThread(body: T.StartThread): string {
@@ -472,19 +484,73 @@ export class Mock {
       if (no) throw new Refused(...no);
     }
     else if (part === "stop") {
-      if (one.run.generation !== body.generation || one.status !== "working") throw outdated("This worker already ended.");
-      this.threads.ends(one, "stopped", "You stopped it.");
+      if (one.run.generation !== body.generation) throw outdated("This worker already ended.");
+      if (!fates.goesNotOn(one.run, "You stopped it.")) {
+        if (one.status !== "working") throw outdated("This worker already ended.");
+        this.threads.ends(one, "stopped", "You stopped it.");
+      }
       this.#log(one.id, "orchard", "You stopped it.");
     } else {
       const no = this.threads.text(body.text);
       if (no) throw new Refused(...no);
       if (!body.working) this.#maySend(body);
+      this.#mayInterrupt(body, one.run.accountId);
       const not = this.threads.write(one, body, !body.working && one.reads ? this.#readAt(one.reads.folder) : undefined);
       if (not) throw new Refused(...not);
       if (!body.working) this.#answersIn(one);
+      if (body.interrupt) {
+        this.threads.interrupts(one);
+        this.#log(one.id, "orchard", "You interrupted it.");
+        this.#later(2, () => this.goesOnIn(one.id));
+      }
     }
     this.changed([], [], [one.id]);
     return one.id;
+  }
+
+  /** An agent that cannot go on is not stopped for nothing. */
+  #mayInterrupt({ interrupt, text, working }: { interrupt?: boolean; text?: string; working: boolean }, accountId: string): void {
+    if (!interrupt) return;
+    if (text === undefined) throw new Refused("invalid", "Write what the agent should do instead. To end it without that, stop it.");
+    if (!working) throw outdated("No agent is at work here now.");
+    const why = this.#account(accountId).cannot.interrupt;
+    if (why !== undefined) throw new Refused("blocked", why);
+  }
+
+  /** The end of the run that the owner interrupted is certain, so its agent goes on. The same for a thread, a Lead and a phase. */
+  goesOnIn(id: string): void {
+    const one = this.threads.get(id);
+    if (one) {
+      if (!one.run.interrupted?.goesOn) return;
+      this.threads.goesOn(one);
+      this.#answersIn(one);
+      return this.changed([], [], [id]);
+    }
+    const next = (run: T.Run): T.Run => ({ generation: run.generation + 1, accountId: run.accountId, startedAt: iso(), ownLogins: false, publication: run.publication, revision: run.revision, agent: fates.SAME, ...(run.asks && { asks: run.asks }) });
+    const lead = this.world.projects.find((project) => project.id === id)?.lead;
+    if (lead) {
+      if (!lead.run?.interrupted?.goesOn) return;
+      Object.assign(lead, { status: "working", run: next(lead.run) });
+      this.#leadAnswers(id, lead);
+      return this.changed([], [id]);
+    }
+    const [phase, task] = this.phase(id);
+    const { run } = phase;
+    if (!run?.interrupted?.goesOn) return;
+    phase.history.unshift(run);
+    this.#keepWhoWrote(phase);
+    this.#begin(phase, task, this.#account(run.accountId));
+    phase.run!.agent = fates.SAME;
+    this.changed([task.id], [task.projectId]);
+  }
+
+  /** Nothing goes on after an interrupt: why. */
+  goesNotOnIn(id: string, why: string): void {
+    const one = this.threads.get(id);
+    const lead = this.world.projects.find((project) => project.id === id)?.lead;
+    if (one ? fates.goesNotOn(one.run, why) : lead && fates.goesNotOn(lead.run, why)) return this.changed([], lead ? [id] : [], one ? [id] : []);
+    const [phase, task] = this.phase(id);
+    if (fates.goesNotOn(phase.run, why)) this.changed([task.id], [task.projectId]);
   }
 
   /** In development the agent reads and answers. A test does both by hand. */
@@ -567,6 +633,8 @@ export class Mock {
           add({ ...at, section: "working", kind: "waiting", title: name, detail: "Its checks run. If one fails, the work goes back by itself.", at: phase.result!.at });
         } else if (phase.status === "result") {
           add({ ...at, section: phase.result!.offer?.with === "lead" ? "waiting" : "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
+        } else if (phase.run?.interrupted?.goesOn) {
+          add({ ...at, section: "working", kind: "waiting", title: name, detail: "You interrupted it. It goes on with your words as soon as its end is confirmed.", at: phase.run.endedAt! });
         } else if (phase.status === "stopped") {
           add({ ...at, section: "needs_you", kind: "stopped", title: name, detail: phase.run?.detail ?? "It ended without a result.", at: phase.run?.endedAt ?? task.updatedAt });
         } else if (phase.status === "continue") {
@@ -1360,7 +1428,7 @@ export class Mock {
     }
     const number = this.#takenBack;
     const account: T.Account = {
-      id, name: one.name, kind: "codex", cannot: fates.CANNOT, available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id, signedIn: `confirmed-${number}`, confirmedAt: one.confirmedAt!,
+      id, name: one.name, kind: "codex", cannot: fates.CANNOT_GO_ON, available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id, signedIn: `confirmed-${number}`, confirmedAt: one.confirmedAt!,
       ...(one.room && { why: NO_START }),
       risk: { number, says: "T3 Code closes the agent's thread, but can't prove that every program it started has ended." },
     };
@@ -2460,6 +2528,7 @@ export class Mock {
 
   #stopLead(project: T.Project, body: { generation: number }): void {
     const lead = found(project.lead);
+    if (lead.run?.generation === body.generation && fates.goesNotOn(lead.run, "You stopped it.")) return this.changed([], [project.id]);
     if (lead.run?.generation !== body.generation || lead.status !== "working") throw outdated("The Lead already finished.");
     this.#leadRests(project.id, "You stopped it.");
     lead.status = "stopped";
@@ -2730,6 +2799,7 @@ export class Mock {
       return;
     }
     if (what === "stop") {
+      if ((body as { generation: number }).generation === phase.run?.generation && fates.goesNotOn(phase.run, "You stopped it.")) return;
       if (phase.status !== "working" || (body as { generation: number }).generation !== phase.run?.generation) throw outdated("This worker already ended.");
       Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: "You stopped it." });
       delete phase.run!.lastSign;
@@ -2741,7 +2811,14 @@ export class Mock {
       const b = body as T.Note;
       if (b.publication !== publication) throw outdated("The design was approved again after this was shown.");
       sameReceiver(phase, b);
+      this.#mayInterrupt(b, phase.run?.accountId ?? "");
       if (phase.status === "result") withdraw(phase);
+      if (b.interrupt) {
+        fates.interrupts(phase.run!);
+        phase.status = "stopped";
+        this.#log(phase.id, "orchard", "You interrupted it.");
+        this.#later(2, () => this.goesOnIn(phase.id));
+      }
       return this.#deliver(task, phase.id, "note", b.text);
     }
     if (what === "branch") {

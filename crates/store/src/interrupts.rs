@@ -271,20 +271,21 @@ async fn begin(
         // The reason that it ended for stays.
         return Ok(Err(Over::Overtaken));
     };
-    let (is_proven, is_old, signed_in, publication): (bool, bool, Option<String>, i64) = sqlx::query_as(
-        "SELECT w.stopped=1 AND NOT EXISTS (SELECT 1 FROM unproven_ends u WHERE u.space=w.space
+    let (is_proven, is_old, signed_in, publication): (bool, bool, Option<String>, i64) =
+        sqlx::query_as(
+            "SELECT w.stopped=1 AND NOT EXISTS (SELECT 1 FROM unproven_ends u WHERE u.space=w.space
             AND u.phase=w.phase AND u.generation=w.generation),
             unixepoch(i.at)<unixepoch()-?, r.signed_in, r.publication
         FROM workers w JOIN runs r USING(space,phase,generation)
         JOIN interrupts i USING(space,phase,generation)
         WHERE space=? AND phase=? AND generation=?",
-    )
-    .bind(COUNTS)
-    .bind(space)
-    .bind(&old.phase)
-    .bind(old.generation)
-    .fetch_one(&mut *tx)
-    .await?;
+        )
+        .bind(COUNTS)
+        .bind(space)
+        .bind(&old.phase)
+        .bind(old.generation)
+        .fetch_one(&mut *tx)
+        .await?;
     if !is_proven || !one.settled {
         return Ok(Err(Over::NotConfirmed));
     }
@@ -302,7 +303,14 @@ async fn begin(
     if is_moved || (one.edits > 0) != now.edits.is_some() {
         return Ok(Err(Over::Edits));
     }
-    if !is_same_person(tx, space, &one.account, (signed_in.as_deref(), now.signed_in)).await? {
+    if !is_same_person(
+        tx,
+        space,
+        &one.account,
+        (signed_in.as_deref(), now.signed_in),
+    )
+    .await?
+    {
         return Ok(Err(Over::SignedIn));
     }
     // It can have found the limit with its last words.
