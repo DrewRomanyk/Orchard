@@ -32,13 +32,14 @@ interface Leads { about: string; panel?: string | undefined; to?: string | undef
  * Nothing in it is a box of its own, or copying it would break the line. Copied it is its name with its address. How it stands
  * comes before the title, where no title can push it out of sight or look like it. For a finger all of it is higher than one sees.
  * It is cut after one line and not with `nowrap`, or a long title would widen whatever it stands in.
+ * Its widths are important, because the page of a design takes that of everything in it away.
  */
 function Chip({ of, about, panel, to, icon, sign, brief = false, untitled = brief, className }: Leads & { of: ChipWords }) {
   const { name, title, state, address } = of;
   const says = plain(inOneLine(of));
-  const looks = "group/chip relative inline-block max-w-full align-middle text-foreground no-underline touch:max-w-[calc(100%-1.5rem)] touch:after:absolute touch:after:-inset-y-2.5 touch:after:inset-x-0";
+  const looks = "group/chip relative inline-block max-w-full! align-middle text-foreground no-underline touch:max-w-[calc(100%-1.5rem)]! touch:after:absolute touch:after:-inset-y-2.5 touch:after:inset-x-0";
   const body = (
-    <span className="[display:-webkit-inline-box] [-webkit-box-orient:vertical] max-w-full overflow-hidden whitespace-normal [-webkit-line-clamp:1] rounded-md border border-border bg-background px-1.5 align-middle text-sm leading-5.5 font-medium group-hover/chip:bg-hover [&_.inert]:whitespace-normal! group-aria-[current]/chip:bg-accent [&_svg]:inline-block [&_svg]:size-3.5 [&_svg]:align-[-.15em]">
+    <span className="[display:-webkit-inline-box] [-webkit-box-orient:vertical] max-w-full! overflow-hidden whitespace-normal [-webkit-line-clamp:1] rounded-md border border-border bg-background px-1.5 align-middle text-sm leading-5.5 font-medium group-hover/chip:bg-hover [&_.inert]:whitespace-normal! group-aria-[current]/chip:bg-accent [&_svg]:inline-block [&_svg]:size-3.5 [&_svg]:align-[-.15em]">
       <span aria-hidden="true" className="mr-1">{icon}</span><Inert text={name} />
       {address !== undefined && <span aria-hidden="true" className="-mr-px inline-block w-px overflow-hidden align-bottom whitespace-pre"> ({address})</span>}
       {state && <span data-state="" className={cn("ml-1.5 inline-block rounded-full text-xs font-semibold select-none", sign ? "" : cn("px-1.5 py-px", state.tone ? TONES[state.tone] : "bg-muted text-muted-foreground"))}>{sign}{sign && " "}<Inert text={state.word} /></span>}
@@ -47,7 +48,7 @@ function Chip({ of, about, panel, to, icon, sign, brief = false, untitled = brie
   );
   const all = { ...menuOf(about), "aria-label": says, title: says, className: looks };
   return (
-    <span data-chip="" className={cn("inline-block max-w-full whitespace-nowrap align-middle", !brief && "touch:my-2.5", className)}>
+    <span data-chip="" className={cn("inline-block max-w-full! whitespace-nowrap align-middle", !brief && "touch:my-2.5", className)}>
       {panel !== undefined ? <PanelLink {...all} panel={panel}>{body}</PanelLink>
         : to !== undefined ? <a {...all} href={to}>{body}</a>
         : address !== undefined ? <LinkOutside {...all} url={address}>{body}</LinkOutside> : body}
