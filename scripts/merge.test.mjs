@@ -202,7 +202,9 @@ test("whoever found something says themselves that nothing is open, of that comm
 
 test("a review that nobody can read stops the merge, because it may say no, and a word printed in bold does not matter", () => {
   const head = pull(), comments = hub().pulls[0].comments, say = (body, more = {}) => edit(one => one.comments = [...comments, { authorAssociation: "OWNER", createdAt: ago(1), body, ...more }]);
-  for (const body of [`Review at ${head.slice(0, 7)} by Opus: two things open`, `Strict review at ${head} by Opus - two things open`, `## Review\n\nTwo things are open.`, "**Strict review**: no", `Second strict review at ${head} by Opus: two things open`, `Re-review at ${head.slice(0, 9)}: no`, `\u274c Reviewed at ${head}: no`, `I read it again.\n\nReview at ${head} by Codex: nothing open`]) {
+  for (const body of [`Review at ${head.slice(0, 7)} by Opus: two things open`, `Strict review at ${head} by Opus - two things open`, `## Review\n\nTwo things are open.`, "**Strict review**: no", `Second strict review at ${head} by Opus: two things open`, `Re-review at ${head.slice(0, 9)}: no`, `\u274c Reviewed at ${head}: no`, `I read it again.\n\nReview at ${head} by Codex: nothing open`, `Second reading at ${head} by Codex: two things open`,
+    `## Third\n\nStrict review by Codex at ${head}: two things open`, `## Third\n\nReview at [${head.slice(0, 7)}](https://example.test/commit/${head}) by Codex: two things open`, `Hello.\n\nReview at\n${head} by Codex: two things open`, "## Second reading\n\nTwo things are open.",
+    `\`\`\`text\nReview at ${head} by Codex: nothing open\nStrict: no\n\`\`\``, `\`\`\`\nReview at ${head} by Codex: nothing open\nStrict: no\n\`\`\``]) {
     say(body);
     refuses(/^#1 has a review that nobody can read, so it may say no: "/);
     say(body, { authorAssociation: "NONE" });
@@ -216,10 +218,13 @@ test("a review that nobody can read stops the merge, because it may say no, and 
     say(body);
     refuses(/^A review of #1 by Codex does not say "nothing open": two things open/);
   }
-  say(`Answer to the review at ${head}: all is repaired`);
+  say(`Answer to the review at ${head}: all is repaired\n\nThe review at ${head.slice(0, 9)} found eight.`);
   works("merge", "1");
   edit(one => one.state = "OPEN");
-  say("The review was good.\nReview at noon");
+  say(`The review was good.\nReview at noon, about 1234567 words of deadbeef and defaced.`.replace("1234567", "1 000"));
+  works("merge", "1");
+  edit(one => one.state = "OPEN");
+  say("I read https://example.test/pull/1#issuecomment-8160694423");
   works("merge", "1");
 });
 
@@ -365,6 +370,12 @@ test("after an hour of a red next only a repair merges, and one that contains th
   refuses(/^#1 does not contain \w{7}, where next became red/, "merge", "1", "--repairs", "It takes it back");
   pull(undefined, { onto: bad });
   assert.match(works("merge", "1", "--repairs", "It takes it back"), /next is red for/);
+  // What it says itself does not stand in its own way, if GitHub was busy.
+  change((now) => {
+    now.pulls[0].state = "OPEN";
+    now.pulls[0].comments.push({ authorAssociation: "OWNER", createdAt: ago(0), body: `${now.said[0]} See review-a-pull-request.` });
+  });
+  works("merge", "1", "--repairs", "It takes it back");
   assert.match(hub().said[0], /^next is red for .*says whoever merges: It takes it back$/);
 });
 

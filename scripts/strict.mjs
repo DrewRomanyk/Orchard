@@ -24,40 +24,44 @@ export const guardsOfAreas = areas => [...new Set(areas.flatMap(one => [...ITS[o
 export const hostTestsOfAreas = areas => areas.flatMap(one => ITS[one].host).map(name => `web/tests/host/${name}.spec.ts`);
 
 const core = names => new RegExp(`^crates/core/src/(${names})(\\.rs|/)`), store = names => new RegExp(`^crates/store/src/(${names})(\\.rs$|/)`), host = names => new RegExp(`^crates/host/src/(${names})(\\.rs|/)`);
-const SCRIPTS = /^\.github\/workflows\/|^scripts\/((budget|chance|check|check-repo|merge|nearest|quick|rust-files|rust-tests|strict|what-ran|what-to-check)\.mjs|github\/(checks\.mjs|before-job\.sh))$/;
+const SCRIPTS = /^\.github\/workflows\/|^scripts\/((budget|chance|check|check-repo|lane|merge|nearest|on-a-mac|quick|repeat|rust-files|rust-tests|strict|what-ran|what-to-check)\.mjs|github\/(checks\.mjs|before-job\.sh))$/;
 const DECIDES = [
-  ["data", /^crates\/store\/src\/(schema|host)\.sql$/, store("copy|lib|rebuild"), host("data|orchard/(before_upgrade|go_back)")],
-  ["rights", core("accept|artifact|effective|may_create|phase|question|rollout"),
-    store("action_rules|commands|kinds|lead_accepts|overrides|projects|readers|requests_outside|results|reviews|rollouts|sendings|sessions|tasks|who_accepts|wishes"),
-    host("bridge|crowd|door|evidence_file|guard|link|owner|panel|proof|reader|room_tools|run_file|schema|secret|server|tools|orchard/(accepts|acting|kinds|kinds_different|may_create|owner|readers|reviews|rollouts|sending|show|who_may)"),
+  ["data", /^crates\/store\/src\/(schema|host)\.sql$/, store("archives|copy|drops|lib|rebuild"), host("data|orchard/(before_upgrade|go_back|unsaved)")],
+  ["rights", core("accept|artifact|comment|delivery|effective|loose_words|may_create|own_work|phase|question|request|review|rollout|stack|touched"),
+    store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|checks|commands|contained|drafts|events|home|host|identities|initiatives|kinds|lead_accepts|lead_marks|left_out|overrides|own_words",
+      "projects|proposals|read|readers|requests|requests_outside|results|reviews|rollouts|sendings|sessions|talk|tasks|threads|who_accepts|wishes|words"].join("|")),
+    host("bridge|crowd|door|evidence_file|feed|files|guard|lib|link|main|own_parts|owner|panel|proof|reader|room_tools|run_file|schema|secret|server|tools|turns"),
+    host(`orchard/(${["accepts|acting|agents_outside|artifacts|brief|bundles|downloads|drafts|evidence|fits|follow|found|incoming|kinds|kinds_copied|kinds_different|lists|may_create|merges|moments|named_entries|newer",
+      "owner|plans|projects|readers|reading|review_text|reviews|rollouts|sending|show|threads|tool_logs|trials|upstream|who_may"].join("|")})`),
+    /^crates\/runner\/src\/git\//, /^crates\/packs\/src\//, /^kinds\/[^/]+\/kind\.json$/, /^extensions\/run-checks\/[^/]+\.(mjs|json)$/,
     /^contracts\/(artifact\/permission|(proposal|reader|request-help|submit-feedback|worker-tools)\/\w+)\.schema\.json$/,
-    // All buttons that say yes come from the first, and the second holds a tap back while what it is about moves.
-    /^web\/src\/ui\/(parts\.tsx|moved\.ts)$/,
+    // All buttons that say yes come from the first, the second holds a tap back while what it is about moves, and the third knows what the owner has read.
+    /^web\/src\/ui\/(parts\.tsx|moved\.ts|shown\.ts)$/,
+    // Which tests of the page run at all, and how often one may fail.
+    /^web\/playwright(\.\w+)?\.config\.ts$/,
     // What decides that a change may merge, or says that it passed.
     SCRIPTS],
-  ["start", core("beforehand|handoff|lead|lib|phase|room|run_for|same_agent|tries|wait"),
-    store("beforehand|begin|leads|pauses|plugins|projects|runs|tries|waits|workers"),
-    host("by_use|worker|orchard/(accounts|attached|beforehand|begin|checks|first|held_room|lead|owner|plugins|rooms|runs|through|worker)"),
-    /^crates\/runner\/src\/(?!git\/|adapter\/(left|models|stand_in)\.rs$|stand_in\.rs$)/, /^crates\/packs\/src\/runner\.rs$/, /^contracts\/runner\//, /^runners\/[^/]+\/[^/]+\.(mjs|sh|json)$/],
+  ["start", core("beforehand|handoff|lead|lib|phase|point|room|run_for|same_agent|tries|wait"),
+    store("beforehand|begin|board|checks|conversations|host|leads|pauses|plugins|projects|proposals|runs|threads|tries|values|waits|workers"),
+    host("by_use|worker|orchard/(accounts|asks|attached|beforehand|begin|checks|conversations|disk_room|first|held_room|lead|merges|mod|owner|places|plugins|previews|programs|repair|rooms|runs|threads|through|trials|worker)"),
+    /^crates\/runner\/src\/(?!git\/|adapter\/(left|models|stand_in)\.rs$|stand_in\.rs$)/, /^crates\/runner\/src\/git\/command\.rs$/, /^crates\/packs\/src\/runner\.rs$/, /^contracts\/runner\//, /^runners\/[^/]+\/[^/]+\.(mjs|sh|json)$/],
 ];
-/** The other files of crates/. Whoever gives a new one its place here says that it decides none of this, in a strict review. */
+/** The other files of crates/. Whoever gives a new one its place here says that it decides none of this, in a strict review. strict.test.mjs refuses one with the words of a decision. */
 const DECIDES_NOTHING = [
-  /^crates\/[^/]+\/(Cargo\.toml|build\.rs|tests\/|examples\/|demo\/|scripts\/)|^crates\/runner\/src\/(git\/|adapter\/(left|models|stand_in)\.rs$|stand_in\.rs$)|^crates\/packs\/src\//,
-  core("cases|comment|delivery|document|identity|initiative|loose_words|moment|own_work|pace|point|priority|random|request|review|stack|touched"),
-  store("archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|checks|contained|conversations|drafts|drops|events|favorites|home|host|identities|initiatives|lead_marks|left_out|own_words|proposals|read|requests|talk|threads|values|words"),
-  host("desk|feed|files|lib|main|own_parts|turns|types"),
-  host(`orchard/(${["agents_outside|artifacts|asks|brief|bundles|conversations|demo|disk_room|downloads|drafts|evidence|fault|fits|follow|found|incoming|kinds_copied|lists|merges|mod|moments|named_entries|newer|places|plans|previews|programs|projects",
-    "reading|repair|review_text|threads|tool_logs|trials|unsaved|upstream"].join("|")})`),
+  /^crates\/[^/]+\/(Cargo\.toml|build\.rs|tests\/|examples\/|demo\/|scripts\/)|^crates\/runner\/src\/(adapter\/(left|models|stand_in)\.rs$|stand_in\.rs$)/,
+  core("cases|document|identity|initiative|moment|pace|priority|random"), store("favorites"), host("desk|types|orchard/(demo|fault)"),
 ];
 
 const areasOfFile = file => DECIDES.filter(([, ...patterns]) => patterns.some(one => one.test(file))).map(([area]) => area);
 
-/** Of a file only the functions with these names, those that hold such a word, or all of it `without` the functions like these. Most of its other changes are about something else. */
+/** Of a file only the functions with these names, those that hold such a word, or all of it `without` the functions like these that stand behind `from`. Most of its other changes are about something else. */
 const PARTS = [
   // What a button does with a tap. The rest is how the page looks.
-  [/^web\/src\/ui\/parts\.tsx$/, { names: ["Act", "Create"] }],
-  // What gets no owner and compares nothing with what was on their screen only shows something, and `refused` only has the words.
-  [/^crates\/host\/src\/orchard\/owner\.rs$/, { without: /fn refused\b|^ {4}async fn \w+\(\s*&self\b(?![^{]*(\b(_?owner|_): &str|-> Reply<\(\)>))(?![^]*\boutdated\()/ }],
+  [/^web\/src\/ui\/parts\.tsx$/, { names: ["Act", "Changed", "Create"] }],
+  // What begins, looks before a start, and ends. The rest hands on what the others say.
+  [/^crates\/host\/src\/orchard\/mod\.rs$/, { names: ["ask_before_start", "ask_in_time", "ask_its_plugin", "ask_right_now", "begin", "close", "is_closing", "just_said_no", "look_after", "open"] }],
+  // Of what the page calls, whatever gets no owner and compares nothing with what was on their screen only shows something, and `refused` only has the words.
+  [/^crates\/host\/src\/orchard\/owner\.rs$/, { from: "impl OwnerDesk for Orchard {", without: /fn refused\b|^ {4}async fn \w+\(\s*&self\b(?![^{]*(\b(_?owner|_): &str|-> Reply<\(\)>))(?![^]*\boutdated\()/ }],
   // What waits for somebody, which agents and connected tools read too.
   [/^crates\/host\/src\/orchard\/show\.rs$/, { word: /\bInboxItem\b/ }],
 ];
@@ -76,10 +80,13 @@ function withoutNew(file, before, now, others) {
 /** What of a file decides something. Two versions with the same are no change of it. The names it uses, comments and its own tests are none of that: `testsGone` counts what is missing of those. */
 function decisive(file, text) {
   const [, parts] = PARTS.find(([pattern]) => pattern.test(file)) ?? [];
-  const its = /\/tests\.rs$/.test(file) ? "" : parts?.without ? text.replaceAll(FUNCTIONS, all => parts.without.test(all) ? "" : all) : parts ? [...text.matchAll(FUNCTIONS)].filter(([all, , name]) => parts.names?.includes(name) || parts.word?.test(all)).map(([all]) => all).join("\n") : file.endsWith(".rs") ? text.replaceAll(/^#\[cfg\(test\)\]\nmod \w+ \{\n[^]*?^\}/gm, "") : text;
+  const its = /\/tests\.rs$/.test(file) ? "" : parts?.without ? text.replaceAll(FUNCTIONS, (all, _, name, at) => parts.without.test(all) && (at > text.indexOf(parts.from) || name === "refused") ? "" : all) : parts ? [...text.matchAll(FUNCTIONS)].filter(([all, , name]) => parts.names?.includes(name) || parts.word?.test(all)).map(([all]) => all).join("\n") : file.endsWith(".rs") ? text.replaceAll(/^#\[cfg\(test\)\]\nmod \w+ \{\n[^]*?^\}/gm, "") : text;
   const own = file.endsWith(".rs") ? its.replaceAll(/^(pub(\([^)]*\))? )?(use (?:(?! as (?!_\b))[^;])+|mod \w+);$/gm, "") : its;
   return own.split("\n").map(line => /\.ya?ml$/.test(file) ? line.trimEnd() : line.trim()).filter(line => line && !(file.endsWith(".sql") ? /^--/ : /^\/\/|^#\[(derive|must_use|allow|expect)\b[^\]]*\]$/).test(line)).join("\n");
 }
+
+/** Whether somebody said of a file of crates/ that it decides nothing. */
+export const isOrdinary = file => areasOfFile(file).length === 0 && DECIDES_NOTHING.some(one => one.test(file));
 
 /** Of a file with tests, the areas that it guards. */
 function guardedBy(file) {
