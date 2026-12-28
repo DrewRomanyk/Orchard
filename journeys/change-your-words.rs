@@ -7,9 +7,9 @@ mod desk;
 
 use desk::*;
 use orchard_store::{
-    AboutKind, Aim, Approve, Change, Decide, Ending, Fate, FateState, Finds, Handed, LeadStatus,
-    MessageAbout, MessageView, Order, OwnWords, Progress, Receiver, Refusal, Saving, Store,
-    TalkShown, TalkView, Tapped, UpTo, Verdict, Word, Worker,
+    AboutKind, Aim, Approve, Decide, Ending, Fate, FateState, Finds, Handed, LeadStatus,
+    MessageAbout, MessageView, NewWords, Order, OwnWords, Progress, Receiver, Refusal, Saving,
+    Store, TalkShown, TalkView, Tapped, UpTo, Verdict, Word, Worker,
 };
 use sqlx::Result;
 
@@ -67,8 +67,8 @@ impl InThread {
         })
     }
 
-    fn change<'a>(&'a self, message: i64, was: &'a str, says: Option<&'a str>) -> Change<'a> {
-        Change {
+    fn change<'a>(&'a self, message: i64, was: &'a str, says: Option<&'a str>) -> NewWords<'a> {
+        NewWords {
             of: OwnWords::Thread(&self.id),
             message,
             was,
@@ -323,14 +323,14 @@ async fn a_message_to_the_lead_goes_back_with_the_thread_it_handed_over() -> Res
     };
     done(write("Do this", Some(up_to), shown).await?);
     let two = store.talk_before("home", project, None, 9).await?[1].seq;
-    let change = |message, was, says| Change {
+    let change = |message, was, says| NewWords {
         of: OwnWords::Lead(project),
         message,
         was,
         says,
     };
     // Each talk knows only its own.
-    let other = Change {
+    let other = NewWords {
         of: OwnWords::Lead("elsewhere"),
         ..change(two, "Do this", None)
     };
@@ -480,7 +480,7 @@ impl OnTask {
         was: &str,
         says: Option<&str>,
     ) -> Result<Tapped<()>> {
-        let change = Change {
+        let change = NewWords {
             of: OwnWords::Note {
                 phase: &self.phase,
                 publication,
@@ -803,7 +803,7 @@ async fn an_agent_and_the_owner_never_have_different_words() -> Result<()> {
             of_thread.change_words(tap(), change),
             thread.reads(&thread.agent)
         );
-        let of_note = Change {
+        let of_note = NewWords {
             of: OwnWords::Note {
                 phase: &on.phase,
                 publication: 1,

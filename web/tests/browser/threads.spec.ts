@@ -576,7 +576,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 test("a message to an agent whose last run is still cleaned up waits, and is not refused", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const late = page.getByText("Orchard still cleans up after the last run. That takes a moment.");
+  const late = page.getByText("Orchard still cleans up after the last run. If that takes longer than a minute, the end of its log says why.");
   const one = mock.threads.start({ text: "One", accountId: "acc-codex" });
   mock.threads.reads(one);
   mock.threads.replies(one, "First.");

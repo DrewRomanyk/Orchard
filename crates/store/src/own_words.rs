@@ -68,7 +68,7 @@ pub enum OwnWords<'a> {
 
 /// Another wording for a message, or none at all.
 #[derive(Clone, Copy, Debug)]
-pub struct Change<'a> {
+pub struct NewWords<'a> {
     pub of: OwnWords<'a>,
     /// Its number in the talk, or its delivery.
     pub message: i64,
@@ -83,8 +83,8 @@ impl Store {
     /// and this are each one change of the data, so an agent gets the old words or the new ones, and
     /// never words that were taken back. It starts nothing, and it undoes nothing that the words did
     /// when they were written.
-    pub async fn change_words(&self, tap: Tap<'_>, change: Change<'_>) -> Result<Tapped<()>> {
-        let Change {
+    pub async fn change_words(&self, tap: Tap<'_>, change: NewWords<'_>) -> Result<Tapped<()>> {
+        let NewWords {
             of,
             message,
             was,

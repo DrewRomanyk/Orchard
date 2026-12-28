@@ -272,7 +272,8 @@ CREATE TABLE IF NOT EXISTS publications (
 
 -- A phase has one worker. A fenced worker keeps its place until someone replaces it. `automatic`
 -- means that Orchard started it by itself, without a tap of the owner. Nobody reads `reviewed_by` any
--- more, and only older data has it.
+-- more, and only older data has it. `undone_after` is NULL until earlier work is opened again. Then it is
+-- the newest worker of the phase at that moment, and what comes after that one has nothing to do with this.
 CREATE TABLE IF NOT EXISTS workers (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
@@ -282,6 +283,7 @@ CREATE TABLE IF NOT EXISTS workers (
     own_logins INTEGER NOT NULL CHECK (own_logins IN (0, 1)),
     stopped INTEGER NOT NULL DEFAULT 0 CHECK (stopped IN (0, 1)),
     reviewed_by TEXT,
+    undone_after INTEGER CHECK (undone_after >= generation),
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id),
     CHECK (stopped = 0 OR state <> 'active'),
@@ -289,6 +291,13 @@ CREATE TABLE IF NOT EXISTS workers (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_worker ON workers (space, phase) WHERE state <> 'replaced';
+
+-- For every way in which earlier work is opened again. `redo_after` only knows the last time.
+CREATE TRIGGER IF NOT EXISTS workers_undone AFTER UPDATE OF redo_after ON phases BEGIN
+    UPDATE workers SET undone_after = new.redo_after
+    WHERE space = new.space AND phase = new.id AND generation <= new.redo_after
+        AND undone_after IS NULL;
+END;
 
 -- `files` names a frozen copy of the workspace, such as a commit. `handled` is a sorted list of
 -- delivery IDs, kept so that a repeated save can be recognized.
@@ -397,7 +406,8 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- owner had on screen. `in_a_row` counts what rules allowed here since the owner did something about
 -- it. `none_of_more` is 1 if that reading had no entry and said that there are more. `place` is what
 -- that reading said, and `place_before` another one that counted, until the owner confirms the new one.
--- `parts` is there if that reading said something about named parts. All times are Unix milliseconds.
+-- `parts` is there if that reading said something about named parts, and `contains` if its kind can say
+-- whether it has the change of a task in it, with an answer for each that was asked. All times are Unix milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -429,6 +439,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     place TEXT,
     place_before TEXT,
     parts TEXT CHECK (json_valid(parts)),
+    contains TEXT CHECK (json_valid(contains)),
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
@@ -2094,6 +2105,8 @@ CREATE TABLE IF NOT EXISTS members (
 -- number of the action rule that sent it without a tap, and `sent_by` then who set that rule. Orchard
 -- goes on with such a one once by itself, and after `rule_ended` only the owner does. `stopped` is how many
 -- of the `tries` ended because of what the owner did meanwhile, such as a pause. They are not that once.
+-- `merge` counts up with each merge that Orchard notices, because the one sent last is not the one merged last.
+-- Those from before it was there got theirs from `words`.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -2146,6 +2159,7 @@ CREATE TABLE IF NOT EXISTS sendings (
     wish TEXT,
     asked INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1)),
     stopped INTEGER NOT NULL DEFAULT 0,
+    merge INTEGER,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),

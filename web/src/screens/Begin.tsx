@@ -54,10 +54,10 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
 }
 
 /** The messages that no worker of this phase has now. What one got says so in its conversation. */
-export const Waiting = ({ phase, task, title }: { phase: Phase; task: Task; title: string }) => {
+export const Waiting = ({ phase, task, title, messages = phase.waiting, children }: { phase: Phase; task: Task; title: string; messages?: Message[]; children?: ReactNode }) => {
   const rewords = notesOf(phase, task);
-  const waits = phase.waiting.filter((one) => !one.hasIt);
-  return <><Told messages={waits} title={title} of={phase} rewords={rewords} /><LateWording to={rewords} here={waits.map(({ id, first = id }) => first)} handled={[...phase.takenUp, ...phase.waiting.filter((one) => one.hasIt)]} /></>;
+  const waits = messages.filter((one) => !one.hasIt);
+  return <><Told messages={waits} title={title} of={phase} rewords={rewords}>{children}</Told><LateWording to={rewords} here={waits.map(({ id, first = id }) => first)} handled={[...phase.takenUp, ...phase.waiting.filter((one) => one.hasIt)]} /></>;
 };
 
 /** What was said to a phase, whole and in order. */

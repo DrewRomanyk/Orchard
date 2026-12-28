@@ -2026,10 +2026,11 @@ const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
         SELECT 1 FROM attempt_saves a WHERE a.space=e.space AND a.phase=e.phase
         AND a.number=e.save) AS current,
         (SELECT r.id FROM results r WHERE r.space=e.space AND r.phase=e.phase AND r.save>=e.save
-        AND (s.generation>f.redo_after OR r.generation<=f.redo_after)
+        AND (w.undone_after IS NULL OR r.generation<=w.undone_after)
         ORDER BY r.save, r.generation LIMIT 1) AS result
     FROM evidence e JOIN phase_facts f ON f.space=e.space AND f.phase=e.phase
     JOIN saves s ON s.space=e.space AND s.phase=e.phase AND s.number=e.save
+    JOIN workers w ON w.space=s.space AND w.phase=s.phase AND w.generation=s.generation
     WHERE e.space=?1 AND f.task=?2 ORDER BY e.id";
 
 /// A check's result says nothing once the same check ended again for this phase. What a check

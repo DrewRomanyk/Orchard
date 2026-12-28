@@ -77,9 +77,9 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
       {newer && !result && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet." : "It did not get to a result."} The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
       {newer && <MadeRows phase={phase} commit={newer.commit} view={view} />}
       {/* What it does now stands above, and with it what it tried before. */}
-      {(view.task.stage === "dropped" || ["result", "done", "left_out"].includes(phase.status)) && <Tried phase={phase} view={view} />}
+      {(view.task.stage === "dropped" || ["result", "done", "left_out"].includes(phase.status)) && <Tried phase={phase} view={view} said={bar} />}
       {result && <Result result={result} phase={phase} view={view} bar={bar} />}
-      {!above && view.task.stage !== "dropped" && <Notes phase={phase} task={view.task} />}
+      {!above && view.task.stage !== "dropped" && <Notes phase={phase} view={view} />}
       {!above && <Others of={view.task.requests.filter(({ phaseId }) => phaseId === phase.id)} task={view.task} />}
     </Made>
   );

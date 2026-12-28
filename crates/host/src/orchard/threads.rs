@@ -214,7 +214,7 @@ impl Orchard {
         };
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &change.request_id);
-        let change = store::Change {
+        let change = store::NewWords {
             of,
             message,
             was: &change.was,

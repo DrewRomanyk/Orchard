@@ -143,6 +143,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("GoesOn", vec![json(&on), json(&on_time)]);
     let tried = full_phase().tries.unwrap();
     let first = Tries {
+        now: None,
         next: None,
         ..full_phase().tries.unwrap()
     };
@@ -403,6 +404,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..accounts[0].risk.clone().unwrap()
     };
     add("Risk", vec![json(&accounts[0].risk), json(&risk)]);
+    add("LostRun", vec![json(&lost_run())]);
     add(
         "Pack",
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
@@ -743,6 +745,7 @@ const PARTS: &[&str] = &[
     "AskedNews",
     "AskedOnce",
     "AskedOutside",
+    "ChangeThere",
     "ChosenPerson",
     "Condition",
     "ConditionHere",
@@ -948,6 +951,7 @@ fn the_host_reads_what_the_client_sends() {
             "ThrowAwayDraft" => reads::<ThrowAwayDraft>(name, &body, required),
             "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
             "TakeBackYes" => reads::<TakeBackYes>(name, &body, required),
+            "AcceptLost" => reads::<AcceptLost>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetStarts" => reads::<SetStarts>(name, &body, required),
             "SetFavorite" => reads::<SetFavorite>(name, &body, required),

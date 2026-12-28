@@ -8,6 +8,7 @@ mod beforehand;
 mod board;
 mod checks;
 mod commands;
+mod contained;
 mod conversations;
 mod copy;
 mod drafts;
@@ -72,6 +73,7 @@ pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsVi
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
+pub use contained::Change;
 pub use conversations::{Conversation, Known, Now, SameAgent, WhoGoesOn};
 pub use copy::{
     NotStopped, RunThere, copy_data, data_number, end_what_was_allowed, not_stopped,
@@ -93,7 +95,7 @@ pub use lead_marks::{Mark, MarkKind, MarkedLead};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use overrides::OverrideView;
-pub use own_words::{Change, Fate, FateState, OwnWords};
+pub use own_words::{Fate, FateState, NewWords, OwnWords};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
 pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
@@ -419,6 +421,14 @@ impl Store {
     }
 }
 
+/// The number of each merge, from when Orchard heard of it. If nobody told it, from when it was sent.
+const MERGES_SO_FAR: &str = "UPDATE sendings SET merge=known.number FROM (
+        SELECT s.rowid AS row, row_number() OVER (ORDER BY coalesce(
+            (SELECT max(w.at) FROM words w WHERE w.space=s.space AND w.task=s.task
+                AND w.point='merged' AND w.reached=1), s.at), s.rowid) AS number
+        FROM sendings s WHERE s.merged_as IS NOT NULL) AS known
+    WHERE sendings.rowid=known.row";
+
 /// Bring data from an earlier version up to this one, as a whole or not at all. Data of this
 /// version stays as it is. The error for a newer one is a [`Error::Configuration`] that says
 /// what to do.
@@ -480,6 +490,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         // It allowed no later one beside one that was opened.
         tx.execute("DROP INDEX IF EXISTS sent_once").await?;
     }
+    let mut never_said_where_undone = false;
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
     for (table, column, is) in [
@@ -576,6 +587,8 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (json_valid(request))",
         ),
         ("artifacts", "parts", "TEXT CHECK (json_valid(parts))"),
+        ("artifacts", "contains", "TEXT CHECK (json_valid(contains))"),
+        ("sendings", "merge", "INTEGER"),
         (
             "artifact_actions",
             "read",
@@ -682,6 +695,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
         ),
         ("tasks", "number", "INTEGER"),
+        (
+            "workers",
+            "undone_after",
+            "INTEGER CHECK (undone_after >= generation)",
+        ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
@@ -700,6 +718,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             }
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
+            }
+            never_said_where_undone |= (table, column) == ("workers", "undone_after");
+            if (table, column) == ("sendings", "merge") {
+                // The repository told about each merge once, and that stayed.
+                tx.execute(MERGES_SO_FAR).await?;
             }
             if (table, column) == ("threads_away", "until") {
                 // A run that began after that can have failed without a word, and nobody would see it.
@@ -755,6 +778,14 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
     identities::fill(&mut tx).await?;
+    if never_said_where_undone {
+        // Of several times only the last one is known. The oldest data had no phases before the schema.
+        tx.execute(
+            "UPDATE workers SET undone_after=p.redo_after FROM phases p
+            WHERE p.space=workers.space AND p.id=workers.phase AND p.redo_after>=workers.generation",
+        )
+        .await?;
+    }
     let number = format!("PRAGMA user_version = {VERSION}");
     tx.execute(&*number).await?;
     rebuild::step("upgraded");

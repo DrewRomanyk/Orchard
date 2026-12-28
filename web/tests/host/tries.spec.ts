@@ -60,7 +60,8 @@ test("after the last try the owner has it, with what failed and one more run for
   await often(page, "Once");
   await approve(page).click();
   const tries = page.getByRole("region", { name: "Tries" });
-  await expect(tries.getByText("Unit tests failed, and the one try is used up.")).toBeVisible(PLAYED);
+  const why = page.getByRole("region", { name: "What is asked of you" }).getByText("Unit tests failed, and the one try is used up.");
+  await expect(why).toBeVisible(PLAYED);
   await expect(tries).toContainText("The notes say: two");
   await tries.locator("summary").filter({ hasText: "Try 1 of 1: Unit tests failed" }).click();
   await expect(tries).toContainText("The notes say: one");
@@ -74,7 +75,7 @@ test("after the last try the owner has it, with what failed and one more run for
   await dock(page).getByRole("textbox").fill("Say it right.");
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
   await expect(page.getByRole("link", { name: "Checks The one that must pass did" })).toBeVisible(PLAYED);
-  await expect(tries.getByText("is used up")).toHaveCount(0);
+  await expect(why).toHaveCount(0);
   await expect(tries.getByText("Try 1 of 1: Unit tests failed")).toBeVisible();
 });
 
@@ -99,7 +100,15 @@ test("while the checks run nothing needs the owner, and they can take the tries 
 test("the task asks for a decision only once the checks of its result have ended", async ({ page, orchard }) => {
   // A check sees only its own copy of the files, so it waits there until the test takes this away.
   await toApprove(page, orchard, ["one", "right"].map(handsIn), `touch held\nwhile [ -e held ]; do sleep 0.2; done\n${CHECK}`);
-  const held = () => readdirSync(orchard.dir, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith("/held"));
+  const held = () => {
+    try {
+      return readdirSync(orchard.dir, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith("/held"));
+    } catch (error) {
+      // Orchard clears a folder while this reads it. The next look sees the rest.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+  };
   await approve(page).click();
   const asked = page.getByRole("region", { name: "What is asked of you" });
   // The first ends with a failure and goes back by itself, the second passes.
@@ -108,8 +117,9 @@ test("the task asks for a decision only once the checks of its result have ended
     await expect(asked).toContainText("Nothing needs you now.");
     await expect(asked).not.toContainText("waits for your decision");
     await expect(dock(page).getByRole("button", { name: "Ask for changes" }), "the owner may still step in").toBeVisible();
-    await expect.poll(() => held().length, PLAYED).toBe(1);
-    rmSync(join(orchard.dir, held()[0]!));
+    let at: string[] = [];
+    await expect.poll(() => (at = held()).length, PLAYED).toBe(1);
+    rmSync(join(orchard.dir, at[0]!));
   }
   await expect(asked).toContainText("The result of Implement waits for your decision", PLAYED);
   await expect(asked).not.toContainText("Nothing needs you now.");

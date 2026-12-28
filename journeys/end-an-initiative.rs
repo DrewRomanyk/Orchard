@@ -21,12 +21,12 @@ use orchard_core::{
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Change, Choice, Completing,
-    Decide, Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked,
-    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewsView, NotNow, OwnWords,
-    PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown, Stops,
-    Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting,
-    WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
+    About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing, Decide,
+    Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked,
+    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow,
+    OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown,
+    Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict,
+    Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -1077,6 +1077,8 @@ const STILL: &[(&str, &str)] = &[
     ("agree_to_plugin", "about an account"),
     ("confirm_account", "about an account"),
     ("accept_risk", "about an account"),
+    ("accept_lost", "about a run that ended"),
+    ("add_to_end", "about a run that ended"),
     ("take_back", "about an account"),
     ("allow_reader", "about a connected tool"),
     ("renew_reader", "about a connected tool"),
@@ -1356,7 +1358,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.note(tap(), &of_undecided, "Softer", 1, none).await?;
     check("note", said == Tapped::Refused(NO)).await?;
-    let change = Change {
+    let change = NewWords {
         of: OwnWords::Note {
             phase: &of_undecided,
             publication: 1,

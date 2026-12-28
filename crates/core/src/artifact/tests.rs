@@ -739,6 +739,7 @@ fn a_part_that_was_asked_about_is_missing_only_if_the_program_answered() {
         },
         signed: vec![],
         data: String::new(),
+        contains: None,
         parts,
     };
     let of_version = |version: &str, runs: Option<Vec<Part>>| {
@@ -917,5 +918,41 @@ fn a_part_is_compared_like_a_field_and_is_about_its_version() {
     assert!(
         rule.grounds(&[], &reading("v2", "missing"))
             .differ_from(&before)
+    );
+}
+
+#[test]
+fn a_change_arrives_and_leaves_only_with_a_clear_answer() {
+    let mut known: Vec<Contained> = vec![];
+    let mut says = |is: Contains| {
+        let mut now = vec![Contained {
+            is,
+            ..Contained::cannot_tell("c1", "So it is.")
+        }];
+        let news = Contained::turned(&known, &mut now);
+        known = now;
+        let about = |one: &News| {
+            assert_eq!(one.is, Some(word("c1")));
+            one.event.clone()
+        };
+        news.iter().map(about).collect::<Vec<_>>()
+    };
+    let nothing: [&str; 0] = [];
+    // It is no news that something is not there yet.
+    assert_eq!(says(Contains::No), nothing);
+    assert_eq!(says(Contains::CannotTell), nothing);
+    assert_eq!(says(Contains::Yes), [ARRIVED]);
+    assert_eq!(says(Contains::CannotTell), nothing);
+    assert_eq!(says(Contains::Yes), nothing);
+    assert_eq!(says(Contains::CannotTell), nothing);
+    assert_eq!(says(Contains::No), [LEFT]);
+    assert_eq!(says(Contains::No), nothing);
+    assert_eq!(says(Contains::Yes), [ARRIVED]);
+
+    let yes = known.remove(0).unread();
+    assert_eq!(yes.is, Contains::CannotTell);
+    assert_eq!(
+        yes.says,
+        "The last look could not read it. The last answer was yes."
     );
 }

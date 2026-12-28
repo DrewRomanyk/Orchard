@@ -211,13 +211,15 @@ words! {
     enum Section { NeedsYou, Working, Waiting, Settled, Paused, }
     /// `pull_request` is one that did not get to the end. It waits for Finish or for another one.
     /// `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
+    /// `to_open` is accepted work whose pull request nobody but the owner opens, or adds to. `detail` says
+    /// which of the two.
     /// `wish` is a pull request that somebody else wants to open for accepted work, see `Task.wish`.
     /// `action` is one of an artifact that waits for the owner's yes, or of which nobody knows whether
     /// it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
     /// it.
     enum InboxKind {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
-        Done, Branch, PullRequest, Unseen, Action, News, Wish,
+        Done, Branch, PullRequest, Unseen, Action, News, Wish, ToOpen,
     }
     /// - `later`: its checks still run. If one fails, the work goes back.
     /// - `again`: it goes back as soon as it can.
@@ -1159,10 +1161,12 @@ sent! {
         /// Oldest first, also those under an earlier approval.
         all: Vec<Try>,
         ;
+        /// `Try.generation` of the one that the newest run belongs to. Absent if that belongs to none.
+        now: i64,
         next: NextTry,
     }
 
-    /// It ends with the next result.
+    /// It ends with the next result, or when the owner opens earlier work again.
     struct Try {
         /// Which one of how many. All phases of one approval share them.
         n: i64,
@@ -1960,6 +1964,8 @@ sent! {
         confirmed_at: String,
         /// Present if a run on it can end without a proof that all of it has ended.
         risk: Risk,
+        /// The first run on it that waits until the owner looked for its agent.
+        lost: LostRun,
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
@@ -1991,6 +1997,15 @@ sent! {
         ;
         /// Since when the owner accepts it for this account. They can take it back.
         accepted_at: String,
+    }
+
+    /// Its start broke off and nobody saw its agent at work, so nobody can confirm that this one has ended.
+    /// `Risk.accepted_at` never covers that. `AcceptLost` ends the wait of this one run.
+    struct LostRun {
+        phase_id: Id,
+        generation: i64,
+        /// Also what to look at first.
+        says: String,
     }
 
     /// What came of asking a tool now.
@@ -3788,6 +3803,13 @@ received! {
         accept: bool,
         /// `Risk.number` on screen, so an old screen changes nothing.
         number: i64,
+    }
+
+    /// The owner looked for the agent of this one run.
+    struct AcceptLost {
+        request_id: RequestId,
+        /// `Account.lost` on screen.
+        run: SeenWorker,
     }
 
     /// Whether an account that is paid by use may start by itself. A Lead also needs

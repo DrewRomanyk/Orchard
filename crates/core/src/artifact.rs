@@ -19,12 +19,21 @@ pub const GAP: &str = "gap";
 pub const HAPPENED: &str = "request.happened";
 pub const FAILED: &str = "request.failed";
 pub const NO_ANSWER: &str = "request.no_answer";
-pub const OWN_EVENTS: [&str; 5] = [GONE, GAP, HAPPENED, FAILED, NO_ANSWER];
+/// It contains a change of the task now, or not any more, see [`Contained`].
+pub const ARRIVED: &str = "change.arrived";
+pub const LEFT: &str = "change.left";
+pub const OWN_EVENTS: [&str; 7] = [GONE, GAP, HAPPENED, FAILED, NO_ANSWER, ARRIVED, LEFT];
 /// Those that only a kind with an action that asks for something can have, in words.
 pub const OF_REQUESTS: [(&str, &str); 3] = [
     (HAPPENED, "What was asked for here has happened"),
     (FAILED, "What was asked for here has failed"),
     (NO_ANSWER, "Nobody answered in time what was asked for here"),
+];
+
+/// Those that only a kind that can tell it can have, in words.
+pub const OF_CHANGES: [(&str, &str); 2] = [
+    (ARRIVED, "It contains the change of this task now"),
+    (LEFT, "It does not contain the change of this task any more"),
 ];
 
 /// Each reading has it, so a rule can name it like a field.
@@ -106,8 +115,8 @@ impl How {
     /// For one of [`OWN_EVENTS`], which no kind suggests.
     pub fn of_own(event: &str) -> Option<Self> {
         match event {
-            GONE | FAILED => Some(Self::Wake),
-            GAP | NO_ANSWER => Some(Self::Batch),
+            GONE | FAILED | LEFT => Some(Self::Wake),
+            GAP | NO_ANSWER | ARRIVED => Some(Self::Batch),
             HAPPENED => Some(Self::Observe),
             _ => None,
         }
@@ -165,6 +174,99 @@ pub struct Look {
     pub data: String,
     /// `None` if nobody asked about a part, or its program could not tell.
     pub parts: Option<Followed>,
+    /// Exactly what was asked, in that order. `None` if its kind cannot tell.
+    pub contains: Option<Vec<Contained>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Contains {
+    Yes,
+    No,
+    /// Whoever acts on a yes treats it like a no.
+    CannotTell,
+}
+
+impl Contains {
+    pub const ALL: [Self; 3] = [Self::Yes, Self::No, Self::CannotTell];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Yes => "yes",
+            Self::No => "no",
+            Self::CannotTell => "cannot_tell",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|one| one.name() == name)
+    }
+}
+
+/// Whether an artifact contains a change that was made elsewhere, such as the commit of a merge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Contained {
+    /// The change, as its source names it.
+    pub version: String,
+    pub is: Contains,
+    /// What the answer rests on, in the words of the kind.
+    pub says: String,
+    pub link: Option<String>,
+    /// The last yes or no that anybody could give. News compares with that.
+    pub last: Option<bool>,
+    /// Whether the last look asked about it. A look asks about a few only.
+    pub asked: bool,
+}
+
+impl Contained {
+    pub fn cannot_tell(version: &str, says: &str) -> Self {
+        Self {
+            version: version.into(),
+            is: Contains::CannotTell,
+            says: says.into(),
+            link: None,
+            last: None,
+            asked: true,
+        }
+    }
+
+    /// Takes over what was known before, and says what turned. A no is news only after a yes.
+    pub fn turned(before: &[Self], now: &mut [Self]) -> Vec<News> {
+        let mut news = vec![];
+        for one in now {
+            let known = before.iter().find(|known| known.version == one.version);
+            let last = known.and_then(|known| known.last);
+            let event = match (one.is, last) {
+                (Contains::Yes, None | Some(false)) => Some(ARRIVED),
+                (Contains::No, Some(true)) => Some(LEFT),
+                _ => None,
+            };
+            one.last = match one.is {
+                Contains::Yes => Some(true),
+                Contains::No => Some(false),
+                Contains::CannotTell => last,
+            };
+            news.extend(event.map(|event| News {
+                is: Some(Value::Text(one.version.clone())),
+                closed: is_identifier(&one.version),
+                ..News::own(event)
+            }));
+        }
+        news
+    }
+
+    /// What counts if the last look could not read the artifact. An older yes is none.
+    #[must_use]
+    pub fn unread(mut self) -> Self {
+        let before = match self.last {
+            Some(true) => " The last answer was yes.",
+            Some(false) => " The last answer was no.",
+            None => "",
+        };
+        self.is = Contains::CannotTell;
+        self.says = format!("The last look could not read it.{before}");
+        self.link = None;
+        self
+    }
 }
 
 /// What is known about parts, and about which ones somebody asked.

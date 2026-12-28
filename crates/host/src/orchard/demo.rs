@@ -32,9 +32,11 @@ type Files = &'static [(&'static str, &'static [u8])];
 const FLAG_FILE: Files = kind!("flag-file": "kind.json" "main.py" "file.py" "panel.html");
 /// The real one, but the module that talks to GitHub is the demo's.
 const PULL_REQUEST: Files = kind!("pull-request": "kind.json" "main.mjs" "look.mjs" "checks.mjs" "act.mjs" "create.mjs" "panel.html");
-/// These two are real, but `demo.mjs` stands before them. It begins the small server of the kind's own tests.
+/// These are real, but `demo.mjs` stands before them. It begins the small server of the kind's own tests.
 const JIRA: Files = kind!("jira-ticket": "kind.json" "main.mjs" "look.mjs" "act.mjs" "jira.mjs" "words.mjs" "stand-in.mjs" "panel.html");
 const SLACK: Files = kind!("slack-thread": "kind.json" "main.mjs" "look.mjs" "act.mjs" "slack.mjs" "words.mjs" "stand-in.mjs" "panel.html");
+const DEPLOYMENT: Files =
+    kind!("deployment": "kind.json" "main.mjs" "look.mjs" "runs.mjs" "github.mjs" "stand-in.mjs");
 /// Slack names a conversation after the moment of its first message, so the demo has to choose it.
 const BEGAN: &str = "slack-began";
 /// What is different in two of Ridgeline's repositories.
@@ -89,12 +91,13 @@ impl Demo {
         unpack("gh/", &demo.scripts())?;
         let gh = demo.scripts().join("gh");
         fs::set_permissions(gh, fs::Permissions::from_mode(0o700))?;
-        let [pull_request, flag_file, jira, slack] = demo.kinds();
+        let [pull_request, flag_file, jira, slack, deployment] = demo.kinds();
         write(&flag_file, FLAG_FILE.iter().copied())?;
         for (folder, files, own, outside) in [
             (pull_request, PULL_REQUEST, "github/", "GitHub"),
             (jira, JIRA, "jira/", "Jira"),
             (slack, SLACK, "slack/", "Slack"),
+            (deployment, DEPLOYMENT, "deployment/", "GitHub"),
         ] {
             write(&folder, files.iter().copied())?;
             unpack(own, &folder)?;
@@ -158,9 +161,15 @@ impl Demo {
         self.folder.join("kinds")
     }
 
-    fn kinds(&self) -> [PathBuf; 4] {
-        ["pull-request", "flag-file", "jira-ticket", "slack-thread"]
-            .map(|kind| self.own_kinds().join(kind))
+    fn kinds(&self) -> [PathBuf; 5] {
+        [
+            "pull-request",
+            "flag-file",
+            "jira-ticket",
+            "slack-thread",
+            "deployment",
+        ]
+        .map(|kind| self.own_kinds().join(kind))
     }
 
     /// The owner's folder of the project with this name.
@@ -361,7 +370,7 @@ mod tests {
         let path = std::env::var("PATH").unwrap();
         let demo = Demo::at(&temporary.path().join("demo"), &path).unwrap();
         let loaded = orchard_packs::load_kinds(&demo.kinds());
-        assert_eq!((loaded.ready.len(), loaded.refused.len()), (4, 0));
+        assert_eq!((loaded.ready.len(), loaded.refused.len()), (5, 0));
         let files = || loaded.ready.iter().map(|kind| kind.files().unwrap().len());
         let before: Vec<_> = files().collect();
         let kind = loaded
@@ -370,7 +379,7 @@ mod tests {
             .find(|kind| kind.name == "orchard/pull-request");
         orchard_packs::read_override(kind.unwrap(), OVERRIDES).unwrap();
 
-        let [pull, flag, jira, slack] = demo.kinds();
+        let [pull, flag, jira, slack, deployment] = demo.kinds();
         let node = &["node", "main.mjs"];
         // Orchard opens this one once its task is that far, and then two people and a bot write there.
         let open = json!({
@@ -533,6 +542,31 @@ mod tests {
                 after.contains("Soon.") && !before.to_string().contains("Soon."),
                 "{after}"
             );
+        }
+
+        // The page is live with what is on its main branch, and the payments still wait for a later merge.
+        let head = |repository: &str| {
+            let there = format!("upstreams/{HOST}/ridgeline/{repository}.git");
+            let there = demo.scripts().join(there);
+            let head = std::process::Command::new("git")
+                .args(["--git-dir", there.to_str().unwrap(), "rev-parse", "main"])
+                .output();
+            String::from_utf8(head.unwrap().stdout)
+                .unwrap()
+                .trim()
+                .to_owned()
+        };
+        for repository in ["web", "payments"] {
+            let link = format!("https://github.com/ridgeline/{repository}/deployments/production");
+            let find = json!({ "question": "find", "text": link });
+            let id = ask(&deployment, program, &find)["found"]["id"].clone();
+            let commits = [head(repository), "0".repeat(40)];
+            let look =
+                json!({ "question": "look", "artifacts": [{ "id": id, "contains": commits }] });
+            let reading = ask(&deployment, program, &look)["reading"].clone();
+            assert_eq!(reading["fields"]["state"], "runs", "{reading}");
+            let is = [0, 1].map(|at| reading["contains"][at]["is"].clone());
+            assert_eq!(is, ["yes", "cannot_tell"], "{reading}");
         }
         assert!(loaded.ready.iter().all(|kind| kind.token.is_none()));
         // A new file there would take the owner's yes away.
