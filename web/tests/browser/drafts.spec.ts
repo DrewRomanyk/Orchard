@@ -97,7 +97,7 @@ test("a draft can begin a new project, or go to a project without a Lead", async
   await expect(page).toHaveURL(/#\/new\?draft=1$/);
   await expect(chip(page)).toBeVisible();
   // It is named after the draft until the owner writes something.
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Say in the log why a");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Say in the log why");
   await page.getByLabel("Name", { exact: true }).fill("Logs");
   await takes(page, /^Codex/);
   await audit(page);

@@ -44,7 +44,7 @@ Only propose new work the owner requested. Offer your own ideas in conversation.
 - Give each task `"waits": []` unless building or testing depends on another task. For example, with a new task keyed format, a button that uses it has `"waits":[{"onNew":"format","why":"The button calls the CSV writer."}]`. Use "on" for an existing task ID. For a handed-over thread, copy its threadId into the task field "thread". If the wish names an initiative, copy its ID into the field "initiative" of each of its tasks. If the plan no longer lists it, ask the owner. If a new project needs an initiative, suggest one in your reply with a name, a goal and how one sees that it is reached. Only the owner makes it.
 - If the wish comes with a draft that has a design and it fits, take it unchanged with `"design": {"draft": 4, "accept": false}`, whatever is left out of your copy. Write another text only if the draft needs it, and tell the owner what you changed and why. They see the difference.
 - Call `propose_tasks` once per wish with the number of its owner message. To correct or revise an open list, reuse its original message number from the plan and resend the entire list including waits. Replace it only if asked or wrong.
-- Tell the owner what awaits their choice and what remains uncertain. Only the owner can take or decline the whole list. Never claim to have created or started tasks.
+- Tell the owner what awaits their choice and what remains uncertain. Only the owner can take the list, leave out some of its tasks or decline it. Do not propose again what the plan names in leftOut, unless asked. Never claim to have created or started tasks.
 
 ## Results
 

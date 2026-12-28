@@ -81,3 +81,22 @@ test("a project gets an emoji and another key, and the old name of its task stil
   await expect(page.locator("#main")).toContainText("This task does not exist");
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^404 .*\/api\/(task-names\/CHI-1|repository\?)/.test(what)));
 });
+
+test("the settings offer the branches of the folder, and a project without a Lead says only that", async ({ page, orchard, wrong }) => {
+  execFileSync("git", ["-C", orchard.repo, "branch", "export/faster"]);
+  await orchard.open("projects/new");
+  await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
+  const field = page.getByLabel("Branch new work starts from");
+  await expect(field).toHaveValue("main");
+  await field.click();
+  await page.getByRole("option", { name: "export/faster" }).click();
+  await expect(field).toHaveValue("export/faster");
+  await page.getByRole("button", { name: "Add project" }).click();
+  await expect(page.locator("h1")).toHaveText("Bells");
+  const id = /projects\/([^/?]+)/.exec(page.url())![1]!;
+  await page.goto(`${orchard.url}#/projects/${id}?panel=lead.${id}`);
+  await expect(page.getByText("This project has no Lead.")).toBeVisible();
+  await expect(page.getByText("Orchard has no such Lead.")).toHaveCount(0);
+  expect(wrong).toEqual([]);
+});

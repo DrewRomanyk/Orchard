@@ -156,8 +156,8 @@ export class Host {
   #files = new Map<number, Promise<Blob | undefined>>();
   /** Changes on their way, by address. */
   #busy = new Set<string>();
-  /** Taps whose result is unknown. Repeating one sends the same ID. */
-  #unsure = new Map<string, { body: string; requestId: string }>();
+  /** Taps whose result is unknown. Repeating one sends the same ID. `sent` is the body as it was. */
+  #unsure = new Map<string, { body: string; requestId: string; sent: object }>();
   /** How many changes the owner sent, and up to which of them everything on screen was loaded again. */
   #changes = 0;
   #renewed = 0;
@@ -400,7 +400,7 @@ export class Host {
       return { kind: "done", value };
     } catch {
       if (life !== this.#life) return { kind: "ignored" };
-      this.#unsure.set(at, { body: text, requestId });
+      this.#unsure.set(at, { body: text, requestId, sent: body });
       // It can be GitHub or the copy that took so long, and that says nothing about the Host.
       if (slow && patience.signal.aborted) void this.#changed();
       else {
@@ -418,6 +418,11 @@ export class Host {
   /** True while nobody knows whether the last change at this address, or of this form, happened. */
   isUnsure(at: string): boolean {
     return this.#unsure.has(at);
+  }
+
+  /** What was sent with that change. Only the very same goes out with the ID that it had, and anything else is another change. */
+  sentTo(at: string): object | undefined {
+    return this.#unsure.get(at)?.sent;
   }
 
   /** What became of the newest look at this path. Undefined once it has an answer. */

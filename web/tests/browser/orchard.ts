@@ -60,7 +60,7 @@ export function tapsLikeAPerson(page: Page): void {
   for (const kind of ["click", "dblclick"] as const) {
     const tap = its[kind];
     its[kind] = async function (this: Locator, options) {
-      const told = () => this.page().getByText(NOTHING_SENT).count();
+      const told = () => this.page().getByText(/ had just moved.*, so nothing was sent\.$/).count();
       const before = await told();
       await tap.call(this, options);
       while (await told() > before) await tap.call(this.and(this.page().locator(":not([data-moved])")), options);
@@ -273,13 +273,28 @@ export const beside = (page: Page, name: "Conversation" | "Changes" | "Checks" |
 /** What a task is at. */
 export const standing = (page: Page): Locator => page.locator("#main header [data-slot=standing]");
 
-/** Opens the menu of a task, takes this from it, and gives the window that it opens. */
-export async function more(page: Page, name: string | RegExp): Promise<Locator> {
+/** What one does to a task beside it, and on a phone in its place. */
+export const doing = (page: Page): Locator => page.locator("[data-slot=doing]");
+
+/** Takes this from the menu of a task. */
+async function fromMenu(page: Page, name: string | RegExp): Promise<void> {
   await page.getByRole("button", { name: "More about this task" }).click();
   await tapRow(page.getByRole("menuitem", { name }));
-  const window = page.getByRole("dialog");
-  await expect(window).toBeVisible();
-  return window;
+}
+
+/** Opens the menu of a task, takes this from it, and gives what opens beside the task. */
+export async function more(page: Page, name: string | RegExp): Promise<Locator> {
+  await fromMenu(page, name);
+  await expect(doing(page)).toBeVisible();
+  return doing(page);
+}
+
+/** The same for a choice from a list, which opens on the button of the menu. */
+export async function choices(page: Page, name: string | RegExp): Promise<Locator> {
+  await fromMenu(page, name);
+  const menu = page.getByRole("dialog");
+  await expect(menu).toBeVisible();
+  return menu;
 }
 
 const PICKER = "(Agent and model|Who answers|Reviewer|Who starts “.*”|Agent for the Lead|Model for the Lead|Agent for new tasks)";

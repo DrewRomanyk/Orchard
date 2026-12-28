@@ -103,7 +103,7 @@ impl Orchard {
         })
     }
 
-    pub(super) async fn begin(&self, owner: &str, new: BeginWithLead) -> Reply<Begun> {
+    pub(super) async fn begin_with_lead(&self, owner: &str, new: BeginWithLead) -> Reply<Begun> {
         let says = with_draft(new.text.as_deref(), new.draft);
         let says = says.ok_or_else(|| invalid("Say what you want."))?;
         needs_words("The message", says)?;

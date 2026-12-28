@@ -1,15 +1,14 @@
-import { useState } from "react";
 import type { Phase, Project, SentPullRequest, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Decide } from "../frame/Bar.tsx";
+import { openPanel } from "../ui/route.ts";
 import { useAsksThere } from "./AsksThere.tsx";
 import { delivered, inPull } from "./Drop.tsx";
 import { useMerge } from "./Merge.tsx";
+import { reopenPanel } from "./OnTask.tsx";
 import { PullRequestPart } from "./PullRequest.tsx";
-import { Reopen } from "./Reopen.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
-import { Window } from "./TaskBar.tsx";
 import { Wishes } from "./Wish.tsx";
 
 /** What follows the owner's yes: the pull request, what happens to it there, and that it is merged. */
@@ -35,7 +34,6 @@ export function Sent({ at, view, looking, look }: {
  * something stands in red above. Neither is, while something there waits for the owner's word. A merge that GitHub may take all the same is in the menu of the task until then.
  */
 function Ends({ task, project, sent, phase, view }: { task: Task; project: Project | undefined; sent: SentPullRequest; phase: Phase; view: TaskView }) {
-  const [asking, ask] = useState(false);
   const merge = useMerge(task);
   const waits = useAsksThere(task).there.length > 0;
   const merges = project !== undefined && merge?.ready === true;
@@ -45,11 +43,10 @@ function Ends({ task, project, sent, phase, view }: { task: Task; project: Proje
   return (
     <>
       <Decide next={<Follows view={view} />}>
-        <Button variant={wrong && !merges && !waits ? "default" : "outline"} onClick={() => ask(true)}>Ask for changes</Button>
+        <Button variant={wrong && !merges && !waits ? "default" : "outline"} id="ask-for-changes" onClick={() => openPanel(reopenPanel(task, phase))}>Ask for changes</Button>
         {merges && <Button variant={waits ? "outline" : "default"} onClick={merge.ask}>Merge…</Button>}
       </Decide>
       {merge?.question}
-      <Window title={`Reopen ${phase.name}?`} open={asking} close={() => ask(false)}>{() => <Reopen phase={phase} task={task} resultId={phase.result!.id} />}</Window>
     </>
   );
 }

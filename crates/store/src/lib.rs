@@ -71,7 +71,7 @@ pub use artifacts::{
     OwnAction, Seen, ToLook, WholeArtifact,
 };
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
-pub use begin::{Begin, Begun, In};
+pub use begin::{Begin, BegunWithLead, In};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
@@ -127,8 +127,8 @@ pub use sendings::{
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{
-    AboutKind, MessageAbout, Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView,
-    ThreadForLead, UpTo, WishedIn, WithThread, Word,
+    AboutKind, MessageAbout, Ran as LeadRan, Said as LeadSaid, TalkForLead, TalkShown, TalkState,
+    TalkView, ThreadForLead, UpTo, WishedIn, WithThread, Word,
 };
 pub use tasks::{Approve, Began, NewPhase, NewTask, Published};
 pub use threads::{
@@ -136,7 +136,7 @@ pub use threads::{
     HandedTo, NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
 };
 pub use tries::{TriesView, TryView};
-pub use waits::{Impossible, NewWait, Plan, Planned};
+pub use waits::{CouldWait, Impossible, NewWait, Plan, Planned};
 pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
 };

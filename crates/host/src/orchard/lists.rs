@@ -160,6 +160,12 @@ pub fn not_accepted(why: &NotAccepted, view: &ProposalView, tasks: &[TaskLine]) 
             format!("The workflow {name} has changed {again}")
         }
         NotAccepted::ChecksChanged => format!("The checks of this project have changed {again}"),
+        NotAccepted::NoSuchLine(_) => {
+            "This list has no such task, so it cannot be left out.".into()
+        }
+        NotAccepted::NothingLeft => {
+            "Every task of the list is left out. Take one back, or decline the list.".into()
+        }
     };
     Refusal::new(Problem::Blocked, format!("Nothing was created. {words}"))
 }
@@ -298,6 +304,7 @@ impl<'a> Names<'a> {
                 says,
                 why: wait.why.clone(),
                 reached: *reached,
+                until: show::point(wait.until),
                 on,
                 on_new,
             }
@@ -393,6 +400,10 @@ fn misfit(why: &Misfit, names: &Names) -> String {
         Unfit::CannotStart => format!(
             "“{its}” cannot start by itself, because the list does not have its design approved \
              or names no phase."
+        ),
+        Unfit::LeftOut(on) => format!(
+            "“{its}” waits for “{}”, which you leave out. Leave out both, or neither.",
+            names.title(on)
         ),
         Unfit::Start(why) => cannot_start(its, &refused(why.clone())),
     }

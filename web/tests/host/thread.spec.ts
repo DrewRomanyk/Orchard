@@ -129,8 +129,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await panel.getByText("Name an initiative, if you like").click();
   const initiative = panel.getByRole("group", { name: "Initiative" });
   await initiative.getByLabel("Name", { exact: true }).fill("A fast export");
-  await initiative.getByLabel("Goal").fill("Nobody waits for it.");
-  await initiative.getByLabel("Reached when").fill("It takes a second.");
+  await initiative.getByLabel("What is it about?").fill("Nobody waits for it.");
 
   const list = { message: 1, why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/build-a-change", waits: [], thread, design: { text: "# Cache it", accept: false } }] };
   orchard.script("lead", `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);
@@ -144,6 +143,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   const project = new URL(page.url().replace("#/", "")).pathname;
   await page.goto(`${orchard.url}#${project}/proposal`);
   const line = page.getByRole("region", { name: "Cache the export" });
+  await line.getByText("Whole brief", { exact: true }).click();
   await line.getByText("Details", { exact: true }).click();
   await expect(line.locator("dl > *").filter({ hasText: "From the thread" })).toContainText("Why is the export slow?");
   await page.getByRole("button", { name: /^Accept/ }).click();

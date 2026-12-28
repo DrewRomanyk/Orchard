@@ -26,6 +26,7 @@ const ANSWERS: Record<string, string> = {
   "/api/projects/*/tasks": "TaskSummary",
   "/api/tasks": "TaskSummary",
   "/api/tasks/*": "Task",
+  "/api/tasks/*/waits": "CouldWait",
   "/api/tasks/*/review-text": "ReviewText",
   "/api/tasks/*/pull-request": "PullRequest",
   "/api/projects/*/pull-request": "Incoming",

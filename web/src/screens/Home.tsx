@@ -17,7 +17,7 @@ import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { ProjectLine, TaskName } from "../ui/project.tsx";
 import { href, NEW, parse, promptAt } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useAnswered, useChange, useRead } from "../ui/use.ts";
+import { focusOn, useAnswered, useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, every, priorityWord, short } from "../ui/words.ts";
 import { cn } from "cn";
 import { checksChanged, onlyPassed, useAccept } from "./Accept.tsx";
@@ -29,6 +29,7 @@ import { PausedThere } from "./Pause.tsx";
 import { Holding } from "./Plugins.tsx";
 import { Bars, Level } from "./Priority.tsx";
 import { acceptable, against, checksInShort, inRow, isCut, ownPriority, plainList, reasoned, suggested, ticketOf, TITLES } from "./quick.ts";
+import { type Chosen, chosenIn } from "./suggested.ts";
 import { FoundAt } from "./ReviewText.tsx";
 import { checksFor } from "./Shown.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
@@ -321,6 +322,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
 function OfList({ projectId, project, message, decides, plainly, draw }: Draws & { projectId: string; project: Project | undefined; message: number | undefined }) {
   const list = useList(projectId, message);
   const found = list?.state === "open" ? list : undefined;
+  const { left = [] } = useDraft<Chosen>(chosenIn(found?.number ?? 0))[0] ?? {};
   const change = useChange();
   const shown = useShown(found && project && { list: { number: found.number, tasks: found.tasks }, from: { base: found.base, startsFrom: project.startsFrom }, flags: found.flags }, {
     list: "the list", from: BRANCHES_CHANGED, flags: "the flag of a task that this list waits for",
@@ -337,6 +339,8 @@ function OfList({ projectId, project, message, decides, plainly, draw }: Draws &
       {drawn.length < tasks.length && <li>{count(tasks.length - drawn.length, "more task")} in this list</li>}
     </ul>
   );
+  // A choice made on the list's own page holds here too, and this row has no room to show it.
+  if (left.length > 0) return draw(<>{titles}<p>You left out some of these. Open the list to decide.</p><Place id={change.place} /></>);
   if (!project || !plainList(found)) return draw(<>{titles}<Place id={change.place} /></>);
   const many = tasks.length;
   return draw(

@@ -63,6 +63,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
  * GET    /api/task-names/:id               FoundTask   By a name such as `RGW-14`, also with a key that its project had before
+ * GET    /api/tasks/:id/waits              CouldWait   What one more wait would be about now, and the tasks it cannot wait for, with the reason
  * GET    /api/tasks/:id/review-text        ReviewText  For the owner to copy from an accepted review. Asks nobody and sends nothing
  * GET    /api/tasks/:id/pull-request       PullRequest  What would be sent. Asks GitHub, and sends nothing
  * GET    /api/initiatives                  InitiativeSummary[], oldest first
@@ -122,7 +123,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work
  * POST   /api/projects/:id/lead/messages/change ChangeWords → LeadMessage[]
  * GET    /api/projects/:id/proposals      Proposal[]   The Lead's open lists of new tasks, one for each message, and the last decided ones
- * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks, or none
+ * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks but those that the owner leaves out, or none
  * POST   /api/projects/:id/proposals/decline DeclineProposal → Proposal[]
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]

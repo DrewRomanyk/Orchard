@@ -43,7 +43,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page).toHaveURL(/#\/projects\/[^/]+\?panel=lead\./);
     await expect(page.getByRole("group", { name: "You" })).toContainText("Build me a recipe box that works on my phone");
     expect(orchard.sent().map(({ path }) => path)).toEqual([TAP]);
-    expect(taps(orchard)).toEqual([{ requestId: expect.any(String), project: { name: "Recipe box", folder: `${CODE}/recipe-box` }, text: "Build me a recipe box that works on my phone", accountId: "acc-codex", signedIn: expect.anything() }]);
+    expect(taps(orchard)).toEqual([{ requestId: expect.any(String), project: { name: "Recipe box", folder: `${CODE}/recipe-box` }, text: "Build me a recipe box that works on my phone", accountId: "acc-codex" }]);
     expect(mock.world.projects.at(-1)).toMatchObject({ name: "Recipe box", repo: `${CODE}/recipe-box`, lead: { startsItself: false, status: "working" } });
     // Nothing of it is left for the next one.
     await page.goto(`${orchard.url}#/new`);
@@ -94,9 +94,8 @@ test("the owner can name an initiative, and nobody asks for one", async ({ page,
   await page.getByText("Name an initiative, if you like").click();
   const box = page.getByRole("group", { name: "Initiative" });
   await box.getByLabel("Name", { exact: true }).fill("Cook more");
-  await expect(create(page)).toHaveAttribute("aria-disabled", "true");
-  await box.getByLabel("Goal").fill("We cook at home.");
-  await box.getByLabel("Reached when").fill("Five evenings of seven.");
+  await expect(create(page)).toHaveAttribute("aria-disabled", "false");
+  await box.getByLabel("What is it about?").fill("We cook at home.");
   await audit(page);
   await create(page).click();
   await expect(page).toHaveURL(/\?panel=lead\./);
@@ -150,6 +149,7 @@ test("a lost answer makes nothing twice, and the page goes on once the project i
   await orchard.open("new");
   await begins(page);
   mock.loseAnswers = mock.loseNews = true;
+  const { hear } = await asBefore(page, "**/api/projects");
   await create(page).click();
   await expect(unknown(page)).toBeVisible();
   for (const one of [wish(page), name(page), projectChoice(page), page.getByRole("button", { name: "Change the folder" })]) await expect(one).toBeDisabled();
@@ -158,6 +158,7 @@ test("a lost answer makes nothing twice, and the page goes on once the project i
   await create(page).click();
   await expect(page).toHaveURL(/#\/projects\/[^/]+\?panel=lead\./);
   mock.loseNews = false;
+  await hear();
   const [first, second] = taps(orchard);
   expect(second).toEqual(first);
   expect(mock.world.projects).toHaveLength(projects + 1);

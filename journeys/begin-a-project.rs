@@ -33,7 +33,10 @@ fn begins(place: &Place) -> (Orchard, String) {
 
 /// The folder that the page shows for this name.
 fn free(orchard: &Orchard, name: &str) -> PathBuf {
-    let shown = orchard.get(&format!("/api/new-folder?name={}", name.replace(' ', "%20")));
+    let shown = orchard.get(&format!(
+        "/api/new-folder?name={}",
+        name.replace(' ', "%20")
+    ));
     text(&shown["path"]).into()
 }
 
@@ -88,7 +91,10 @@ fn one_tap_makes_a_project_whose_lead_reads_the_words() {
     let place = Place::new();
     let (orchard, first) = begins(&place);
     let folder = free(&orchard, "Recipe box!");
-    assert_eq!(folder.parent(), place.repo().canonicalize().unwrap().parent());
+    assert_eq!(
+        folder.parent(),
+        place.repo().canonicalize().unwrap().parent()
+    );
     assert_eq!(folder.file_name().unwrap(), "recipe-box");
     assert!(!folder.exists(), "looking makes nothing");
 
@@ -121,8 +127,14 @@ fn one_tap_makes_a_project_whose_lead_reads_the_words() {
     assert_eq!(beside(&folder), ["recipe-box"]);
     // Another tap finds something there, and so does the page.
     let (status, why) = orchard.refused("/api/beginnings", &fresh(&orchard, &folder));
-    assert!(status == 422 && why.contains("already something"), "{status} {why}");
-    assert_eq!(free(&orchard, "Recipe box").file_name().unwrap(), "recipe-box-2");
+    assert!(
+        status == 422 && why.contains("already something"),
+        "{status} {why}"
+    );
+    assert_eq!(
+        free(&orchard, "Recipe box").file_name().unwrap(),
+        "recipe-box-2"
+    );
 
     // The project that was there gets its Lead the same way, and only its first one.
     let begin = json!({
@@ -132,7 +144,10 @@ fn one_tap_makes_a_project_whose_lead_reads_the_words() {
     orchard.tap("/api/beginnings", &begin);
     assert_eq!(answered(&orchard, &first), whole_talk());
     let (status, why) = orchard.refused("/api/beginnings", &begin);
-    assert!(status == 409 && why.contains("has a Lead by now"), "{status} {why}");
+    assert!(
+        status == 409 && why.contains("has a Lead by now"),
+        "{status} {why}"
+    );
     assert_eq!(answered(&orchard, &first), whole_talk());
     orchard.stop();
 }
@@ -166,7 +181,10 @@ fn a_refused_tap_leaves_nothing_behind() {
     unnamed["project"]["name"] = json!(" ");
     refused(&unnamed, "");
     refused(&fresh(&orchard, Path::new("recipes")), "full path");
-    refused(&fresh(&orchard, &folder.join("in/there")), "There is no folder");
+    refused(
+        &fresh(&orchard, &folder.join("in/there")),
+        "There is no folder",
+    );
     assert_eq!(beside(&folder), Vec::<String>::new());
 
     // An empty folder is something too, and so is a link that leads nowhere.
@@ -221,7 +239,11 @@ fn a_tap_that_the_host_did_not_survive_is_finished_by_the_same_tap() {
         assert!(folder.join(".git").is_dir(), "{point}");
 
         let orchard = Orchard::start(&place);
-        assert_eq!(named(&orchard, &folder).len(), usize::from(is_made), "{point}");
+        assert_eq!(
+            named(&orchard, &folder).len(),
+            usize::from(is_made),
+            "{point}"
+        );
         // Only that tap knows the folder as its own.
         let (status, _) = orchard.refused("/api/beginnings", &fresh(&orchard, &folder));
         assert_eq!(status, 422, "{point}");
@@ -246,7 +268,10 @@ fn a_demo_makes_projects_only_in_its_own_folder() {
     let elsewhere = tempfile::tempdir().unwrap();
     let orchard = Orchard::demo_in(temporary.path());
     let project = orchard.get("/api/projects")[0].clone();
-    let own = Path::new(text(&project["repo"])).parent().unwrap().to_owned();
+    let own = Path::new(text(&project["repo"]))
+        .parent()
+        .unwrap()
+        .to_owned();
     let folder = free(&orchard, "Recipe box");
     assert_eq!(folder, own.join("recipe-box"));
     let account = text(&project["lead"]["accountId"]).to_owned();

@@ -1,6 +1,6 @@
 # The Lead's list of new tasks, format 1
 
-A running Lead proposes a list with `propose_tasks`. The owner accepts exactly the list on screen with one tap, or nothing of it, or declines it. **Until the tap no task exists and nothing starts.** Format 1 only adds tasks: a change to one that exists is refused. The reasons are in decisions [009](../../docs/decisions/009-waiting.md#next-a-plan-change) and [012](../../docs/decisions/012-who-decides.md).
+A running Lead proposes a list with `propose_tasks`. The owner accepts exactly the list on screen with one tap, without the tasks that they leave out, or declines it. **Until the tap no task exists and nothing starts.** Format 1 only adds tasks: a change to one that exists is refused. The reasons are in decisions [009](../../docs/decisions/009-waiting.md#next-a-plan-change) and [012](../../docs/decisions/012-who-decides.md).
 
 ## What the Lead sends
 
@@ -38,11 +38,20 @@ A missing budget or a signed-out tool is no reason to refuse it. The owner sees 
   "usual": { "agent": { "accountId": "claude" } } }
 ```
 
+**The list stands in the picture of what waits for what,** the same as on the project's page, with a dashed card for each new task. Its whole brief unfolds in its place below. The briefs of designs that the tap approves are open at first, because the tap counts only for what was on screen. A narrow page has only the words.
+
 **“Accept and start when ready”** has a start for each line whose design this tap approves, also where the Lead suggested none. **“Accept, start later”** has none. It pauses nothing: each task waits under Needs you once its design is approved and nothing holds it ([003](../../docs/decisions/003-dispatch.md#what-the-owner-approved-beforehand)).
 
 `signedIn` is a mark of who is signed in and shows nobody. `starts` has each line that starts by itself. One that is not in it asks the owner first. The account is the one that the owner chose for the line, or else the Lead's suggestion, or else the usual agent, as on the page of a task. `usual` is there if a line took that last one, with the project's agent on screen. `pause` has the number of the project's pause on screen, if it is paused and something starts. The owner can take another account or “Ask me first” without a new list, because that is no part of the work.
 
-Which phases start is no part of the tap. The Host takes those that the Lead named, or else all of them, and shows them in the list. Phases, texts and waits change only with a new list. A single line cannot be left out, because others may wait for it.
+Which phases start is no part of the tap. The Host takes those that the Lead named, or else all of them, and shows them in the list. Phases, texts and waits change only with a new list.
+
+**The owner can leave out single tasks,** since 2026-12-27. `leaves` has the `key` of each, and is absent if they take all. No task is made of such a line, nothing of it is approved, and it starts nothing. Everything else about the tap is as before, so this gives nobody a right.
+
+- **What waits for a task that is left out goes too.** Without that wait it could start too early, and the owner never read a list like that. The page leaves both out and says why. The Host refuses a tap that keeps one of them.
+- **One line that does not fit any more,** such as one whose initiative is complete, holds back the others only until it is left out.
+- **At least one is left.** To take none is to decline.
+- **The whole list is kept.** In an accepted one, a line without a `taskId` was left out. `read_plan` names those in `leftOut`, so that the Lead waits for none of them.
 
 **The tap also approves which checks will test each line with `accept: true`,** because a task keeps the [checks from its approval](../../docs/decisions/011-changing-checks.md). The page names them with their commands under “Details”.
 
@@ -65,8 +74,9 @@ Nothing is created, not even a line that starts nothing, and the list stays open
 | Problem | When | What the owner can do |
 |---|---|---|
 | `outdated` | A newer list, a decision elsewhere, or another base branch, flag, tool, usual agent, pause or person signed in | Look at the page again and tap |
-| `not_found`, `invalid` | A list, account or line that Orchard does not have, or a line named twice | |
+| `not_found`, `invalid` | A list, account or line that Orchard does not have, a line named twice, or a start of one that is left out | |
 | `blocked`, about a start | The account cannot be used now, or does not say who is signed in | Repair it, or choose “Ask me first” |
-| `blocked`, about the list | A workflow or the project's checks changed, an initiative was completed, an awaited task was dropped, or the waits no longer fit | Ask the Lead for a new one |
+| `blocked`, about what is left out | Another task waits for it, or none is left | Leave out both or neither, or decline |
+| `blocked`, about the list | A workflow or the project's checks changed, an initiative was completed, an awaited task was dropped, or the waits no longer fit | Ask the Lead for a new one, or leave out the task that it is about |
 
 After declining, the Lead sees with `read_plan` what became of its list, among the last ten. What should be different goes to it as a message.

@@ -46,7 +46,7 @@ test("a new task is one prompt, and after it one sees the Lead at work on it", a
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.type("Say in one line when a council is worth it");
   // What it costs is known, so it does not stand in the way.
-  await expect(page.getByText(/^Paid by/)).toHaveCount(0);
+  await expect(page.getByText(/^(Paid by|On your)/)).toHaveCount(0);
   await page.getByRole("button", { name: /^Who answers: Claude Code/ }).click();
   await expect(page.getByRole("dialog").getByText(/^Paid by: Your Claude plan/)).toBeVisible();
   await audit(page);
@@ -85,7 +85,7 @@ test("a project without a Lead gets one with the tap that sends, on the model th
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await expect(send(page)).toHaveAccessibleDescription(/Choose a model for the Lead first\./);
   await asksFor(page, "GPT Large", "high");
-  await expect(page.getByText(/^Paid by/)).toBeVisible();
+  await expect(page.getByText("On your ChatGPT plan", { exact: true })).toBeVisible();
   await audit(page);
   expect(orchard.sent()).toEqual([]);
   await send(page).click();
@@ -128,6 +128,7 @@ test("words that cannot go out stay, say why, and never go out by themselves", a
   await expect(wish(page)).toHaveValue("Ring only by day");
   Object.assign(account, { available: true, why: undefined });
   mock.changed();
+  await page.getByRole("button", { name: "I read what changed" }).click();
   await expect(send(page)).not.toHaveAttribute("aria-disabled", "true");
   await expect(page.getByText("Your words stay here")).toHaveCount(0);
   await page.waitForTimeout(500);

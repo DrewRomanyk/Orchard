@@ -18,10 +18,11 @@ use crate::{
     leads::{Lead, allow_time, end_overdue, may_act},
     own_words::Fate,
     pauses::{For, is_same},
+    plugins::Named,
     projects::dispatch,
     threads::{ReadAt, hand_over, read_for_lead},
     values::{PhaseFacts, json, one_line},
-    workers::{Handed, LOOKED, Order, Worker, with_pause},
+    workers::{Asks, Handed, LOOKED, Order, Worker, with_pause},
 };
 
 /// How often one run may write to the owner.
@@ -145,6 +146,17 @@ pub struct TalkView {
     pub marks: Vec<Mark>,
     pub initiative: Option<WishedIn>,
     pub draft: Option<WithDraft>,
+    /// `None` for the owner's words, and in a thread.
+    pub ran: Option<Ran>,
+}
+
+/// What a run of a Lead was asked for, and what its tool named.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Ran {
+    #[serde(flatten)]
+    pub asks: Asks,
+    /// In the order in which they were named.
+    pub models: Vec<Named>,
 }
 
 /// What came of a Lead's message to the owner.
@@ -212,11 +224,22 @@ impl Talk {
                 (SELECT json_group_array(json_object('number', k.number, 'at', k.at,
                     'what', k.what, 'was', json(k.was), 'now', json(k.now), 'ended', k.ended)
                     ORDER BY k.number) FROM lead_marks k WHERE k.after=m.seq),
-                iif(i.id IS NULL, NULL, json_object('initiative', i.id, 'name', i.name)),
-                iif(d.number IS NULL, NULL,
-                    json_object('number', d.number, 'title', d.title, 'tool', r.name))"
+                json_object(
+                    'initiative', json(iif(i.id IS NULL, NULL,
+                        json_object('initiative', i.id, 'name', i.name))),
+                    'draft', json(iif(d.number IS NULL, NULL,
+                        json_object('number', d.number, 'title', d.title, 'tool', r.name))),
+                    'ran', json(iif(m.speaker='owner', NULL, (SELECT json_object(
+                        'model', u.asked_model, 'effort', u.asked_effort, 'models', json((
+                            SELECT json_group_array(json_object('model', n.model,
+                                'answered', json(iif(n.answered=1,'true','false'))))
+                            FROM (SELECT * FROM run_models o WHERE o.space=u.space
+                                AND o.phase=u.phase AND o.generation=u.generation
+                                ORDER BY o.rowid) n)))
+                        FROM runs u WHERE u.space=m.space AND u.phase=m.phase
+                            AND u.generation=m.generation))))"
             }
-            Self::Thread => "f.branch, f.version, NULL, NULL, NULL, NULL, NULL, NULL, NULL",
+            Self::Thread => "f.branch, f.version, NULL, NULL, NULL, NULL, NULL, NULL",
         };
         let first = match self {
             Self::Lead => "",
@@ -253,6 +276,14 @@ impl Talk {
     }
 }
 
+/// What only a message to or from a Lead has. In one column, because a row can have only 16.
+#[derive(Default, Deserialize)]
+struct More {
+    initiative: Option<WishedIn>,
+    draft: Option<WithDraft>,
+    ran: Option<Ran>,
+}
+
 pub(crate) type Row = (
     i64,
     String,
@@ -263,7 +294,6 @@ pub(crate) type Row = (
     Option<String>,
     Option<String>,
     Option<i64>,
-    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -286,11 +316,11 @@ pub(crate) fn view(row: Row) -> TalkView {
         begins,
         about,
         marks,
-        initiative,
-        draft,
+        more,
         fate,
         given,
     ) = row;
+    let more: More = more.map_or_else(More::default, |more| read(&more));
     TalkView {
         seq,
         by,
@@ -312,8 +342,9 @@ pub(crate) fn view(row: Row) -> TalkView {
         fate: fate.map(|fate| Fate::named(&fate, given)),
         about: about.map(|about| read(&about)),
         marks: marks.map_or_else(Vec::new, |marks| read(&marks)),
-        initiative: initiative.map(|wished| read(&wished)),
-        draft: draft.map(|draft| read(&draft)),
+        initiative: more.initiative,
+        draft: more.draft,
+        ran: more.ran,
     }
 }
 

@@ -9,7 +9,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { href, NEW } from "../ui/route.ts";
-import { same, useShown } from "../ui/shown.ts";
+import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDemo, useDraft, useHandsOver, useHost, useRead, useSending, useSettled, useUnsure } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
 import { leadPanel } from "./about.ts";
@@ -17,7 +17,7 @@ import { NotListed, PaidBy } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { sentAsks } from "./Asks.tsx";
 import { accountsChanged, chosenAccount, notReady, pauseFor, terms } from "./facts.ts";
-import { AimFields, EMPTY as NO_AIM, sentAim, trimmed, wrongAim, type Aim } from "./InitiativeForm.tsx";
+import { aimMeant, IntentFields, sentAim, wrongAim, type Intent } from "./InitiativeForm.tsx";
 import { theLead, toLead } from "./LeadRun.tsx";
 import { LeadTool } from "./LeadTalk.tsx";
 import { useAccounts } from "./Limit.tsx";
@@ -41,10 +41,12 @@ interface Start {
   name?: string;
   /** Where they want it. Until then it stands beside the others. */
   folder?: string;
-  aim?: Aim;
+  aim?: Intent;
   /** They look for a repository that they have. */
   takes?: boolean;
 }
+/** What is undefined goes back to what Orchard chooses. */
+type Changes = { [K in keyof Start]?: Start[K] | undefined };
 /** A tap that nobody knows the end of. Only the very same one is safe to repeat. `newest` is what the Lead's conversation had by then. */
 interface Tapped { body: Omit<BeginWithLead, "requestId">; newest: number }
 
@@ -188,16 +190,15 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const demo = useDemo();
   const accounts = useAccounts().value;
   const [start = {}, keep] = useDraft<Start>(startOf(key));
-  const set = (more: Partial<Start>) => {
+  const set = (more: Changes) => {
     const now = Object.fromEntries(Object.entries({ ...host.draft<Start>(startOf(key)), ...more }).filter(([, value]) => value !== undefined));
     keep(Object.keys(now).length ? now : undefined);
   };
   const [tapped, tell] = useDraft<Tapped>(tappedOf(key));
   useArrival(key, next);
-  const own = useChange(undefined, true);
+  const sends = useChange(undefined, true);
   // It can also be on its way from before the owner left and came back.
-  const change = { ...own, busy: useSending(at) || own.busy };
-  const [half, setHalf] = useState(false);
+  const change = { ...sends, busy: useSending(at) || sends.busy };
   const tap = useRef<HTMLButtonElement>(null);
   const locked = tapped !== undefined || change.busy;
 
@@ -211,22 +212,24 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
 
   const name = tapped?.body.project?.name ?? start.name ?? guessName(text || (draft?.title ?? ""));
   const settled = useSettled(name.trim() || UNNAMED);
-  const asks = fresh && !tapped && start.folder === undefined ? paths.read.newFolder(settled) : undefined;
+  // It goes on being read while a tap is on its way: if something was there by then, a free one stands here right away.
+  const own = start.folder !== undefined;
+  const asks = fresh && !own ? paths.read.newFolder(settled) : undefined;
   const free = useRead(asks);
   const folder = tapped?.body.project?.folder ?? start.folder?.trim() ?? (settled === (name.trim() || UNNAMED) ? free.value?.path : undefined);
 
   const agent = tapped ? { accountId: tapped.body.accountId, ...(tapped.body.asks && { asks: tapped.body.asks }) } : start.agent;
   const account = accounts?.find((one) => one.id === agent?.accountId);
-  const aim = start.aim && !same(start.aim, NO_AIM) ? start.aim : undefined;
+  const aim = aimMeant(start.aim);
   const pause = pauseFor(project);
   const shown = useShown(accounts && {
-    accounts: accounts.map(terms), agent, pause: pause && { pause: pause.pause }, where: { project: project?.id, name: fresh ? name.trim() : undefined, folder: fresh ? folder : undefined },
+    accounts: accounts.map(terms), agent, pause: pause && { pause: pause.pause }, where: { project: project?.id, name: fresh ? name.trim() : undefined, folder: fresh ? folder : undefined, own },
     newest: said?.at(-1)?.n ?? 0, thread: thread && { newest: tapped?.body.thread?.newest ?? thread.newest }, initiative: initiative && { id: initiative.id, name: initiative.name },
   }, {
     accounts: (was, now) => (idle ? undefined : accountsChanged(was, now, agent?.accountId ?? "")),
     // These the owner chooses themselves, right here. A tap here starts only this Lead.
     agent: () => undefined, pause: () => undefined, newest: () => undefined,
-    where: (was, now) => (idle || was.project !== now.project || was.name !== now.name || was.folder === undefined || now.folder === undefined || start.folder !== undefined || was.folder === now.folder ? undefined : "the folder of the new project"),
+    where: (was, now) => (idle || was.project !== now.project || was.name !== now.name || was.own !== now.own || now.own || was.folder === undefined || now.folder === undefined || was.folder === now.folder ? undefined : "the folder of the new project"),
     thread: (was, now) => (idle || was?.newest === now?.newest ? undefined : "the thread, which has a new message"),
     initiative: (was, now) => (idle || was?.id !== now?.id || was?.name === now?.name ? undefined : "the name of the initiative"),
   });
@@ -243,28 +246,34 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
     : free.refusal && folder === undefined ? free.refusal.message
     : folder === undefined ? "Off until a free folder is found."
     : !folder.startsWith("/") ? "Enter the full path of the folder, starting with “/”."
-    : aim && wrongAim(aim, half)));
+    : aim && wrongAim(aim)));
 
-  const send = (was: NonNullable<typeof shown.facts>) => {
-    const by = was.accounts.find((one) => one.id === was.agent?.accountId);
-    if (!by) return;
-    const body: Tapped["body"] = tapped?.body ?? {
-      ...(was.where.project !== undefined ? { projectId: was.where.project } : { project: { name: was.where.name!, folder: was.where.folder! } }),
-      ...(text && { text }), ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }), ...(draft && { draft: draft.number }),
-      ...(was.initiative && { initiative: was.initiative.id }), ...(fresh && aim && { newInitiative: sentAim(trimmed(aim)) }),
-      ...chosenAccount(by), ...sentAsks(was.agent), ...was.pause,
-    };
-    tell(tapped ?? { body, newest: was.newest });
-    void change.send<Begun, BeginWithLead>(paths.beginnings, body, {
+  const send = (sent: Tapped) => {
+    tell(sent);
+    void change.send<Begun, BeginWithLead>(paths.beginnings, sent.body, {
       say: fresh ? "The project is there, and its Lead has started with your words" : "The Lead has started and gets your words", at,
       // Whatever became of the page, nothing of this is left to send.
       done: () => { for (const one of [key, startOf(key), tappedOf(key)]) host.setDraft(one, undefined); },
-      refused: () => { tell(undefined); if (asks) void host.again(asks); },
+      refused: () => tell(undefined),
       next: ({ projectId }) => next(projectId),
     });
   };
+  const begin = (was: NonNullable<typeof shown.facts>) => {
+    const by = was.accounts.find((one) => one.id === was.agent?.accountId);
+    if (by) send({ newest: was.newest, body: {
+      ...(was.where.project !== undefined ? { projectId: was.where.project } : { project: { name: was.where.name!, folder: was.where.folder! } }),
+      ...(text && { text }), ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }), ...(draft && { draft: draft.number }),
+      ...(was.initiative && { initiative: was.initiative.id }), ...(fresh && aim && { newInitiative: sentAim(aim) }),
+      ...chosenAccount(by), ...sentAsks(was.agent), ...was.pause,
+    } });
+  };
   const more = !quiet || !idle;
   const says = !idle && fresh ? "Create and send" : !idle && account?.limit ? "Try anyway" : undefined;
+  const nothing = useNothingShown();
+  const button = {
+    look: "go" as const, change, hush: idle, button: tap, ...(says ? { size: "sm" as const } : { className: ROUND }), ...askingFirst(account),
+    about: [notesOf(id, account, project?.paused), thread?.says, draft && `${id}-draft`, fresh && (locked || !start.takes) && "new-project-what"].filter(Boolean).join(" "),
+  };
   return (
     <>
       <Words id={id} label={label} placeholder={label} written={{ text: words, set: written.set, told: tapped }} busy={change.busy} tap={tap}
@@ -274,10 +283,10 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
             <ModelPicker quiet setting called="Model for the Lead" none="Choose a model for the Lead" accounts={accounts} chosen={agent} onPick={(agent) => set({ agent })} whyNot={notReady} disabled={locked} />
           </Tool>
         )}{project?.paused && <Note of="pause">The project is paused.</Note>}</>}>
-        <Act look="go" change={change} shown={shown} off={off} hush={idle} button={tap} {...(says ? { size: "sm" as const } : { className: ROUND })} {...askingFirst(account)}
-          about={[notesOf(id, account, project?.paused), thread?.says, draft && `${id}-draft`, fresh && "new-project-what"].filter(Boolean).join(" ")} onAct={send}>{says ?? SEND}</Act>
+        {tapped ? <Act key="send" {...button} shown={nothing} off={off} onAct={() => send(tapped)}>{says ?? SEND}</Act>
+          : <Act key="send" {...button} shown={shown} off={off} onAct={begin}>{says ?? SEND}</Act>}
       </Words>
-      {fresh && <NewHere start={start} set={set} name={name} folder={folder} refusal={start.folder === undefined ? free.refusal?.message : undefined} locked={locked} demo={demo} setHalf={setHalf} take={take} />}
+      {fresh && <NewHere start={start} set={set} name={name} folder={folder} refusal={start.folder === undefined ? free.refusal?.message : undefined} locked={locked} demo={demo} take={take} />}
       {more && project && <p><ProjectName of={project} /> has no Lead yet. A Lead reads the project and proposes tasks. It also sees the questions of workers before you do.</p>}
       {more && accounts?.length === 0 && <p>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>. Your words stay here.</p>}
       {more && account && (
@@ -293,8 +302,8 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
 }
 
 /** What the tap makes besides, and how to have it otherwise. */
-function NewHere({ start, set, name, folder, refusal, locked, demo, setHalf, take }: {
-  start: Start; set: (more: Partial<Start>) => void; name: string; folder: string | undefined; refusal: string | undefined; locked: boolean; demo: boolean; setHalf: (yes: boolean) => void; take: ((project: string) => void) | undefined;
+function NewHere({ start, set, name, folder, refusal, locked, demo, take }: {
+  start: Start; set: (more: Changes) => void; name: string; folder: string | undefined; refusal: string | undefined; locked: boolean; demo: boolean; take: ((project: string) => void) | undefined;
 }) {
   // While the next one is looked for, the last one stays, so that nothing below it jumps.
   const [last, setLast] = useState(folder);
@@ -337,7 +346,7 @@ function NewHere({ start, set, name, folder, refusal, locked, demo, setHalf, tak
         <More title="Name an initiative, if you like" open={start.aim !== undefined}>{() => (
           <div role="group" aria-label="Initiative" className="grid w-full grid-cols-[minmax(0,1fr)] gap-4">
             <p className="text-muted-foreground">An initiative joins several tasks to one goal. Without one the Lead may suggest it.</p>
-            <AimFields aim={start.aim ?? NO_AIM} set={(part) => { const next = { ...(start.aim ?? NO_AIM), ...part }; set({ aim: same(next, NO_AIM) ? undefined : next }); }} half={setHalf} />
+            <IntentFields intent={start.aim} set={(aim) => set({ aim })} />
           </div>
         )}</More>
       </fieldset>

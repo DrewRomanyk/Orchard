@@ -45,14 +45,18 @@ pub struct Begin<'a> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Begun {
+pub struct BegunWithLead {
     pub project: String,
     pub handed: Handed,
 }
 
 impl Store {
     /// See the module. The same tap again gives the project from before.
-    pub async fn begin_with_lead(&self, tap: Tap<'_>, begin: Begin<'_>) -> Result<Tapped<Begun>> {
+    pub async fn begin_with_lead(
+        &self,
+        tap: Tap<'_>,
+        begin: Begin<'_>,
+    ) -> Result<Tapped<BegunWithLead>> {
         let Begin {
             place,
             word,
@@ -162,6 +166,6 @@ impl Store {
             .await?;
         tap.record(&mut tx, &what, &project, Some(&project)).await?;
         tx.commit().await?;
-        Ok(Tapped::Done(Begun { project, handed }))
+        Ok(Tapped::Done(BegunWithLead { project, handed }))
     }
 }

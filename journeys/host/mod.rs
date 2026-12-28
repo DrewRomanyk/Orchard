@@ -201,6 +201,15 @@ impl OwnerDesk for Desk {
         Ok(samples::kinds())
     }
 
+    async fn begin_with_lead(&self, owner: &str, new: BeginWithLead) -> Reply<Begun> {
+        self.note(format!(
+            "{owner} begin_with_lead {}",
+            new.request_id.as_str()
+        ));
+        let project_id = "p-1".into();
+        Ok(Begun { project_id })
+    }
+
     async fn link_artifact(&self, owner: &str, new: LinkArtifact) -> Reply<Artifact> {
         self.note(format!("{owner} link_artifact {}", new.request_id.as_str()));
         Ok(samples::artifact())
@@ -261,6 +270,8 @@ impl OwnerDesk for Desk {
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
+        read new_folder(name: &str) -> NewFolder = NewFolder { path: "/home/owner/garden".into() };
+        read draft(draft: &str) -> Draft = samples::draft();
         read find_artifact(text: &str) -> Found = samples::found();
         read would_act(task: &str, kind: &str, theirs: &str, place: &str) -> WouldAct = samples::would_act();
         read artifact(artifact: &str) -> Artifact = samples::artifact();
@@ -276,6 +287,7 @@ impl OwnerDesk for Desk {
         read lead_step(project: &str, n: i64) -> AgentStep = samples::a_step();
         read thread_step(thread: &str, n: i64) -> AgentStep = samples::a_step();
         read newer_base(phase: &str, of: &str, save: i64) -> WouldBring = samples::would_bring();
+        read could_wait(task: &str) -> CouldWait = samples::could_wait();
         read review_text(task: &str) -> ReviewText = samples::review_text();
         read thread(thread: &str) -> Thread = samples::thread(LeadStatus::Idle);
         read lead_notes(project: &str) -> Changes = samples::changes();
@@ -601,6 +613,7 @@ impl WorkerDesk for Desk {
             conversation_left_out: 0,
             conversation_more: 0,
             threads: vec![],
+            drafts: vec![],
         })
     }
 

@@ -37,5 +37,25 @@
     "readerId": "e1",
     "title": "Quiet hours",
     "tool": "Claude Code"
+  },
+  {
+    "at": "2026-07-28T10:00:00.000Z",
+    "design": "## Outcome\n\nNothing rings at night.",
+    "givenTo": "project-1",
+    "mentions": {
+      "somewhere": [
+        "Release"
+      ],
+      "unclear": true,
+      "under": [
+        "Money"
+      ]
+    },
+    "number": 7,
+    "outcome": "Nothing rings at night.",
+    "projectId": "project-1",
+    "readerId": "e1",
+    "title": "Quiet hours",
+    "tool": "Claude Code"
   }
 ]

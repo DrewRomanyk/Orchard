@@ -110,7 +110,7 @@ function Hand({ thread, talk, projects, initiatives }: { thread: Thread; talk: T
       <fieldset disabled={locked} className="grid grid-cols-[minmax(0,1fr)] gap-3">
         <div className="field">
           <label htmlFor={PROJECT}>Project</label>
-          <ProjectChoice id={PROJECT} projects={projects} value={where === NEW ? NEW : project} disabled={locked} describedBy={project?.paused && "turn-paused"} onChange={pick} onNew={() => pick(NEW)} className="border border-input text-foreground touch:min-h-touch" />
+          <ProjectChoice id={PROJECT} projects={projects} value={where === NEW ? NEW : project} disabled={locked} describedBy={project?.paused && "turn-paused"} onChange={pick} onNew={() => pick(NEW)} className="justify-between border border-input text-foreground touch:min-h-touch" />
           {project?.paused && <p id="turn-paused" className="text-sm text-muted-foreground">It is paused.</p>}
         </div>
         {project && (
@@ -123,7 +123,7 @@ function Hand({ thread, talk, projects, initiatives }: { thread: Thread; talk: T
           </div>
         )}
       </fieldset>
-      {adds && <AddHere name="New initiative" cancel={() => { set({ adds: undefined }); focusOn(INITIATIVE); }}><NewInitiativeForm key={project.id} project={project} next={(made) => {
+      {adds && <AddHere name="New initiative" cancel={() => { set({ adds: undefined }); focusOn(INITIATIVE); }}><NewInitiativeForm key={project.id} project={project} from={wish.text.trim() || thread.begins} next={(made) => {
         if (now().adds !== true || now().began !== turn.began || (now().project ?? project.id) !== project.id) return;
         pickInitiative(made);
         focusOn(INITIATIVE);
