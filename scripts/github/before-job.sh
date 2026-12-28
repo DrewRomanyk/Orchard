@@ -3,7 +3,8 @@
 # so what a branch changes here counts only once somebody installs it.
 #
 # A step with `if: always()` runs also after this failed. So whoever is refused loses the process that would run its
-# steps. A repository that everybody can read also loses the runner: at once, or at the second time where a list says who may start something.
+# steps. A repository that everybody can read also loses the runner: at once, or at the second time where a list says who may start something. Only a
+# pull request from before the opening does not count there.
 #
 # The runner starts this with `bash -e`. Then any command that fails would end it at once, and GitHub would run such a step all the same. So nothing
 # but the last line allows a job, and however else this ends, the job ends too. Only SIGKILL leaves no time for that.
@@ -48,7 +49,7 @@ ask_github() {
 [ "${GITHUB_REPOSITORY:-}" = "$allowed" ] || refuse "this runner only works for $allowed."
 if [ -e "$may" ] || [ -L "$may" ]; then
   # Then the repository may be public, and only these people start anything here. While it is public they start only pushes, because a pull request can be
-  # of anybody, and GitHub's own computers check it. Whoever wrote the event is GitHub, and a workflow cannot set these
+  # of anybody, and GitHub's own computers shall check it. Whoever wrote the event is GitHub, and a workflow cannot set these
   # variables. The number counts too, because somebody else can take a name that was given up. A rerun keeps the first person and names the second one.
   says=$(jq -r --rawfile may "$may" --arg allowed "$allowed" --arg trunk "$trunk" --arg kind "${GITHUB_EVENT_NAME:-}" \
     --arg actor "${GITHUB_ACTOR_ID:-} ${GITHUB_ACTOR:-}" --arg again "${GITHUB_TRIGGERING_ACTOR:-}" '
@@ -70,7 +71,7 @@ if [ -e "$may" ] || [ -L "$may" ]; then
     : > "$home/refused" || refuse "$says Nobody can write that down, so the runner stops, and starts no more by itself." stop
     refuse "$says The next time the runner stops."
   fi
-  # A pull request can wait, or start again, from before the opening. Nobody did anything wrong then, so this is not counted.
+  # A pull request can wait, or start again, from before the opening. That can happen without anybody trying something, so it is not counted.
   if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
     ask_github
     [ "$code" != 200 ] || refuse "$allowed is public by now, and then a pull request never runs here."
