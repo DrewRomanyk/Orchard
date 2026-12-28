@@ -2928,29 +2928,28 @@ mod tests {
         ] {
             assert_eq!(says_with(merged(as_sent), false, true, way), then);
         }
-        let (yes, no) = (AfterYes::GoesOn, AfterYes::Rests);
         for (way, then) in [
-            (Way::default(), no),
+            (Way::default(), AfterYes::Rests),
             (
                 Way {
                     said_no: true,
                     ..there
                 },
-                no,
+                AfterYes::Rests,
             ),
             (
                 Way {
                     opens_itself: true,
                     ..there
                 },
-                yes,
+                AfterYes::GoesOn,
             ),
             (
                 Way {
                     has_other: true,
                     ..there
                 },
-                yes,
+                AfterYes::GoesOn,
             ),
         ] {
             assert_eq!(after_yes(None, way), then, "{way:?}");
@@ -2983,6 +2982,7 @@ mod tests {
             place: orchard_core::effective::Where::default(),
             asks: 0,
             links: vec![],
+            contains: None,
         }
     }
 
@@ -3001,6 +3001,7 @@ mod tests {
                 phase: None,
                 by: store::LinkedBy::Agent,
                 confirmed,
+                made_by: None,
                 number: 1,
                 at: 0,
             }],

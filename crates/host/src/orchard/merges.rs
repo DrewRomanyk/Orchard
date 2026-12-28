@@ -344,7 +344,7 @@ impl Orchard {
 
     /// Whether a look for merges began after GitHub last said how this one stands.
     pub(super) fn looked_since_asked(&self, sending: &str, project: &ProjectView) -> bool {
-        let asked = lock(&self.followed).get(sending).map(|one| one.began);
+        let asked = lock(&self.followed).get(sending).map(|one| Instant::from_std(one.began));
         (self.last_look(project)).is_some_and(|done| asked.is_none_or(|asked| done.began >= asked))
     }
 

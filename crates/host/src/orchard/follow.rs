@@ -27,7 +27,7 @@ const CLOSED: Duration = Duration::from_secs(600);
 #[derive(Clone)]
 pub struct Followed {
     project: String,
-    began: Instant,
+    pub(super) began: Instant,
     failed: u32,
     /// There was no answer at all, so the others would get none either.
     silent: bool,
