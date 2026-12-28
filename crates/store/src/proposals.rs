@@ -468,8 +468,9 @@ impl Store {
             None => what,
         };
         let what = with_tries(what, tries);
-        let chosen = |(key, chosen): (&&str, &Vec<Choice>)| (*key, optional::chosen(chosen));
-        let chosen: BTreeMap<_, _> = optional.iter().map(chosen).collect();
+        let chosen: BTreeMap<_, _> = (optional.iter())
+            .map(|(key, chosen)| (*key, optional::chosen(chosen)))
+            .collect();
         let what = match chosen.is_empty() {
             true => what,
             false => json(&(what, chosen)),

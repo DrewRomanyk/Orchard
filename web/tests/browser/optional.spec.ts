@@ -74,6 +74,9 @@ test("a later change needs another approval, and what cannot change says why", a
   const button = dock(page).getByRole("button", { name: "Approve, start later" }).or(dock(page).getByRole("button", { name: /^Approve and start/ }));
   await expect(button).toBeDisabled();
   await expect(dock(page)).toContainText("Nothing is switched yet.");
+  const asked = page.getByRole("region", { name: "What is asked of you" });
+  await expect(asked).toContainText("You are changing what this task leaves out");
+  await expect(asked).not.toContainText("waits for your yes");
   await dock(page).getByRole("button", { name: "Leave it as it is" }).click();
   await expect(left(page)).toBeVisible();
   await left(page).getByRole("button", { name: "Change this" }).click();

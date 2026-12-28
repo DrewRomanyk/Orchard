@@ -408,7 +408,7 @@ async fn an_approved_task_starts_when_ready_also_if_the_lead_said_nothing() -> R
     let list = says_nothing_of_starts();
     let number = desk.sends(&desk.lead().await?, "c1", &list).await?;
     let shown = store.proposal("home", number).await?.unwrap();
-    let may = (shown.list.tasks.iter()).map(|line| shown.may_start(line));
+    let may = (shown.list.tasks.iter()).map(|line| shown.may_start(line, &[]));
     let every = Some(PHASES.map(str::to_owned).to_vec());
     assert_eq!(Vec::from_iter(may), [every.clone(), every, None]);
 
@@ -997,7 +997,8 @@ async fn a_tap_on_a_list_holds_for_what_the_owner_switched_on() -> Result<()> {
     list.tasks[0].starts = None;
     list.tasks[0].optional = vec![advises("Rollout", true)];
     list.tasks[1].optional = vec![advises("Rollout", true)];
-    let sent = (desk.store).propose(&lead, "c1", None, &list, &with_a_choice());
+    let workflows = with_a_choice();
+    let sent = (desk.store).propose(&lead, "c1", None, &list, &workflows);
     let Proposed::Open(number) = sent.await? else {
         panic!("not open")
     };
@@ -1033,8 +1034,8 @@ async fn a_tap_on_a_list_holds_for_what_the_owner_switched_on() -> Result<()> {
     let accepted = screen.accept_with(&desk.store, named("yes"), number, &off);
     let tasks = done(accepted.await?.unwrap());
     let view = |key: &str| {
-        let task = tasks[key].clone();
-        async { Ok::<_, sqlx::Error>(desk.store.task("home", &task).await?.unwrap()) }
+        let (store, task) = (&desk.store, tasks[key].clone());
+        async move { Ok::<_, sqlx::Error>(store.task("home", &task).await?.unwrap()) }
     };
     let names = |view: &orchard_store::TaskView| {
         let phases = view.summary.phases.iter().map(|one| one.name.clone());

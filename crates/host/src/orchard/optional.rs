@@ -125,7 +125,11 @@ pub fn of(
 /// Those of a task, with what the newest approval chose.
 pub fn of_task(view: &store::TaskView, snapshot: Option<&Snapshot>) -> Option<Vec<Optional>> {
     let workflow = &snapshot?.workflow;
-    let steps: Vec<_> = workflow.steps.iter().map(super::show::step).collect();
+    let steps: Vec<_> = workflow
+        .steps
+        .iter()
+        .map(super::show::workflow_step)
+        .collect();
     let mut all = of(&parts(workflow), &steps, &[], &[])?;
     for one in &mut all {
         let is_it = |view: &&OptionalView| (shown(view.part), &view.name) == (one.part, &one.name);

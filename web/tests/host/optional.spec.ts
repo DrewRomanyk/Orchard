@@ -28,6 +28,7 @@ test("a phase of the owner’s own workflow is off until they switch it on, and 
   await dock(page).getByRole("button", { name: "Other ways" }).click();
   await page.getByRole("menuitemradio", { name: "Approve, start later" }).click();
   await dock(page).getByRole("button", { name: "Approve, start later" }).click();
+  await expect(page.getByRole("status").getByText("Approved r1. Nothing has started.")).toBeVisible();
   await expect(way).not.toContainText("Switch it on");
 
   await page.goto(`${page.url().replace(/\?.*/, "")}?show=design`);

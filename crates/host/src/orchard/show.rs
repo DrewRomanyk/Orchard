@@ -1721,7 +1721,7 @@ fn suggested(accept: &packs::Accept) -> Option<SuggestedAccept> {
     })
 }
 
-pub fn step(step: &packs::Step) -> WorkflowPhase {
+pub fn workflow_step(step: &packs::Step) -> WorkflowPhase {
     WorkflowPhase {
         name: step.name.clone(),
         purpose: step.purpose.clone(),
@@ -1750,7 +1750,7 @@ pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
             .expect("the pack has its own workflows")
             .fingerprint,
         design_template: workflow.design_template.clone(),
-        phases: workflow.steps.iter().map(step).collect(),
+        phases: workflow.steps.iter().map(workflow_step).collect(),
     });
     Pack {
         from,

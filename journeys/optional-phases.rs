@@ -150,6 +150,7 @@ async fn does(desk: &Desk, task: &str, name: &str) -> Result<String> {
     let publication = view.publication.unwrap().number;
     let order = Order {
         publication,
+        plan: desk.plan(task).await?.version,
         ..order()
     };
     let phase = id(desk, task, name).await?;
@@ -250,8 +251,8 @@ async fn a_tap_that_does_not_choose_each_one_approves_nothing() -> Result<()> {
     assert!(view.summary.publication.is_none());
 
     // One request is for one choice.
-    let first = approves_with(&desk, named("yes"), &task, &chosen(true, false), None);
-    done(first.await?);
+    let yes = chosen(true, false);
+    done(approves_with(&desk, named("yes"), &task, &yes, None).await?);
     let count = "SELECT count(*) FROM optional_choices WHERE is_on=1";
     for _ in 0..2 {
         let other = approves_with(&desk, named("yes"), &task, &chosen(true, true), None).await?;
@@ -308,7 +309,7 @@ async fn what_is_off_holds_nothing_up() -> Result<()> {
     // What another one waits for at a step that is off holds back whatever comes next here.
     let other = desk.ready("Other").await?;
     let at_what_is_off = [NewWait {
-        step: Step::Phase(2),
+        step: Step::Phase(3),
         ..until(&other, Point::Accepted)
     }];
     desk.set(&task, None, &at_what_is_off).await?.unwrap();
@@ -329,14 +330,7 @@ async fn what_is_off_holds_nothing_up() -> Result<()> {
     };
     assert_eq!(result(&task).await?, None);
     assert!(matches!(desk.start(&next, 0).await?, Tapped::Refused(_)));
-    let version = desk.plan(&task).await?.version;
-    let phase = id(&desk, &task, "Report").await?;
-    let order = Order {
-        plan: version,
-        ..order()
-    };
-    let last = (desk.store).start(tap(), &phase, "base", &[], &[], order);
-    let last = desk.finish(&done(last.await?)).await?;
+    let last = does(&desk, &task, "Report").await?;
     assert_eq!(result(&task).await?, Some(last));
     done(desk.start(&next, 0).await?);
     Ok(())
