@@ -743,7 +743,12 @@ fn work_that_is_in_no_pull_request_or_nobody_can_find_needs_the_owner() {
         one["merge_commit_sha"] = "2".repeat(40).into();
         one["head"]["sha"] = "1".repeat(40).into();
     });
+    // While nobody can read the branch, the work may well be in it.
+    let away = desk.there.with_extension("away");
+    fs::rename(&desk.there, &away).unwrap();
     until_seen(&orchard, (&after, &task), "merged");
+    assert_eq!(says(&orchard, &task), [""; 0]);
+    fs::rename(&away, &desk.there).unwrap();
     until("Orchard looked for it", || {
         asks_github(&orchard, &after);
         says(&orchard, &task) == ["needs_you to_settle"]
