@@ -12,7 +12,7 @@ import { ProjectName } from "../ui/project.tsx";
 import { useFocusBack } from "../ui/focus.ts";
 import { go, href, swapPanel } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
-import { DoneContext, focusOn, useChange, useHost, useRead, useSending } from "../ui/use.ts";
+import { DoneContext, focusOn, useChange, useHost, useRead, useSending, useStatus } from "../ui/use.ts";
 import { aboutSays, leadPanel, type Thing } from "./about.ts";
 import { Settings } from "./Lead.tsx";
 import { MayGo, NotListed } from "./AgentLine.tsx";
@@ -140,8 +140,8 @@ function Begin({ project, lead: { status, run }, talk, off, stops = false }: { p
 }
 
 /**
- * Who answers, and how to choose another one for the project. Another model on the same plan costs and permits nothing new, so the
- * tap on it is enough. Everything else is asked first, right here.
+ * Who answers, and how to choose another one for the project. With another model the same account pays and nothing new is permitted,
+ * so the tap on it is enough. Everything else is asked first, right here.
  */
 export const LeadTool = (of: { project: Project; lead: Lead }) => <Choosing key={of.project.id} {...of} />;
 
@@ -152,6 +152,7 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
   const account = accounts?.find((one) => one.id === lead.accountId);
   const change = useChange(who);
   const host = useHost();
+  const { online } = useStatus();
   // What the owner took from the list and did not agree to yet. Null is nobody.
   const [asked, ask] = useState<Agent | null>();
   const now: Agent = { accountId: lead.accountId, ...sentAsks(lead) };
@@ -162,11 +163,15 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
   // The Host starts nothing by itself with what the tool does not list. So whatever is taken in its place lets questions start it again.
   const wakes = lead.startsItself && !isListed(now.asks ?? {}, offered);
   const later = (next: Agent | null) => { ask(next); focusOn(question); };
-  const pick = (next: Agent) => {
-    if (saving) return undefined;
-    if (same(next, now)) return ask(undefined);
+  const pick = (next: Agent, effort?: true) => {
+    if (saving || !online) return undefined;
+    const isHere = next.accountId === lead.accountId;
+    // The list does not know every effort. So the model that is there already would come without the one that the owner chose.
+    if (same(next, now) || !effort && !wakes && isHere && next.asks?.model === now.asks?.model) return ask(undefined);
+    // The tool would choose how much effort, which can cost more, and the owner tapped only on a model.
+    const loses = !effort && now.asks?.effort !== undefined && next.asks?.effort === undefined;
     // With an account that is not ready the question says why, and saves nothing.
-    if (next.accountId !== lead.accountId || wakes || account && notReady(account) !== undefined) return later(next);
+    if (!isHere || loses || wakes || account && notReady(account) !== undefined) return later(next);
     ask(undefined);
     return void change.send<Project, SetLead>(path, {
       accountId: next.accountId, startsItself: lead.startsItself, ...sentAsks(next), was: { ...now, startsItself: lead.startsItself },
@@ -180,7 +185,7 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
     <>
       <Tool account={account}>
         {accounts ? (
-          <ModelPicker id={who} quiet setting saves disabled={saving} called="Who answers" none="The Lead" accounts={accounts} chosen={now} onPick={pick} whyNot={notReady} alone={lead.startsItself}
+          <ModelPicker id={who} quiet setting saves="A tap saves it for the whole project, from the next run on." disabled={saving || !online} called="Who answers" none="The Lead" accounts={accounts} chosen={now} onPick={pick} whyNot={notReady} alone={lead.startsItself}
             others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: false, onPick: () => later(null) }]}>
             {account && <><Starts account={account} /><Known account={account} who="Lead" /></>}
             {account && lead.startsItself && lead.asks?.model !== undefined && <MayGo name={account.name} />}

@@ -135,9 +135,12 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
     <div className="panel">
       {asked !== undefined ? (
         <>
-          <h2 className="text-base font-semibold">{account ? <>Make <Inert text={account.name} /> the Lead?</> : "Go on without a Lead?"}</h2>
+          <h2 className="text-base font-semibold">{!account ? "Go on without a Lead?" : account.id === now?.accountId ? "Save this for the Lead?" : <>Make <Inert text={account.name} /> the Lead?</>}</h2>
           {!account && <p>Every question then comes straight to you.</p>}
           {account && <p><Is account={account} of={nextAs(asked?.asks)} listed />. Who pays: <Inert text={account.pays} /></p>}
+          {account && account.id === now?.accountId && now.asks?.effort !== undefined && asked?.asks?.effort === undefined && (
+            <p>The effort <Inert text={now.asks.effort} /> does not go along. <Inert text={account.name} /> then chooses how much, and that can cost more.</p>
+          )}
         </>
       ) : <>
       <h4 className="font-semibold">Who sees questions first?</h4>
