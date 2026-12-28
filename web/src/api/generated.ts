@@ -127,6 +127,7 @@ export type Account = {
    * `by_use` is there.
    */
   starts: Starts,
+  cannot: Cannot,
   why?: string,
   /** True while the tool has not said anything definite yet. Until then nothing is known about it. */
   asking?: boolean,
@@ -915,6 +916,17 @@ export type CameFrom = {
   begins: string,
 };
 
+/**
+ * Why the owner cannot do these with their words while an agent on this account works. The words can
+ * always wait until it has finished what it does then, and the owner can always stop it.
+ */
+export type Cannot = {
+  /** The agent reads them at its next step and goes on with its work. */
+  steer: string,
+  /** It ends what it does and goes on with them, in the same conversation. */
+  interrupt: string,
+};
+
 /** All of it replaces what was there. */
 export type ChangeInitiative = {
   requestId: string,
@@ -936,6 +948,15 @@ export type ChangeLink = {
   byItself?: Array<ActsThen>,
 };
 
+/** The same for a note to a phase. The new words count under the approval on screen. */
+export type ChangeNote = {
+  requestId: string,
+  message: string,
+  was: string,
+  text?: string,
+  publication: number,
+};
+
 export type ChangeProject = {
   requestId: string,
   name: string,
@@ -955,6 +976,20 @@ export type ChangeThere = {
   /** What the answer rests on. Words of others. */
   says: string,
   link?: string,
+};
+
+/**
+ * The owner changes what they wrote to an agent, or takes it back. It starts nothing. Refused from
+ * the moment on that an agent got it.
+ */
+export type ChangeWords = {
+  requestId: string,
+  /** `n` of a message to a Lead or in a thread, as text. */
+  message: string,
+  /** Its text on screen. */
+  was: string,
+  /** Left out, it is taken back. */
+  text?: string,
 };
 
 export type Changed = {
@@ -1408,6 +1443,31 @@ export type FailedCheck = {
   attempt: number,
   output: string,
 };
+
+export type Fate = {
+  state: FateState,
+  /**
+   * `ChangeWords` or `ChangeNote` can give them another wording. Nobody got them yet, and they are not the reason
+   * of a decision.
+   */
+  mayChange: boolean,
+  /** The same call can take them back. Not the first ones of a thread. */
+  mayTakeBack: boolean,
+  /** When an agent got them last. Absent if none did, or if that was before Orchard wrote it down. */
+  at?: string,
+};
+
+/**
+ * What became of the owner's words to an agent, as far as anybody can say.
+ * - `waits`: no agent got them.
+ * - `got`: the agent at work asked for its messages and got them. It did not say more yet.
+ * - `read`: an agent answered them, or marked them as handled.
+ * - `unsure`: an agent got them and said nothing about them. They wait for whoever works next.
+ * - `may_work`: the same, but nobody has confirmed yet that this agent has ended.
+ * - `unknown`: they are from before Orchard wrote down what an agent got. They wait like `unsure`.
+ * - `taken_back`: the owner took them back before any agent got them. Their text is empty.
+ */
+export type FateState = "waits" | "got" | "read" | "unsure" | "may_work" | "unknown" | "taken_back";
 
 /** A model that the owner marked. It stands first wherever they choose one, and permits nothing. */
 export type Favorite = {
@@ -2205,6 +2265,8 @@ export type LeadMessage = {
    * `waits` needs a tap.
    */
   state?: TalkState,
+  /** Only for the owner's. */
+  fate?: Fate,
   /** Only for the owner's: the thread that they handed over with it. */
   thread?: WithThread,
   /** Only for the owner's. */
@@ -2461,6 +2523,17 @@ export type Message = {
    * names no commit. `text` is for agents and does.
    */
   check?: CheckNews,
+  /** Only for a note, and only on the owner's page. */
+  fate?: Fate,
+  /** The ID that a note had before the owner gave it other words. Only on the owner's page. */
+  first?: string,
+  /**
+   * A note from before the current approval, or before earlier work was reopened. Where it differs,
+   * the approved design counts. Only on the owner's page. For an agent, `text` says it.
+   */
+  outdated?: boolean,
+  /** The agent at work has it, so it is not on its way any more. Only on the owner's page. */
+  hasIt?: boolean,
 };
 
 /** `artifact` is news of a linked artifact, in the words of its kind and of others. */
@@ -4530,7 +4603,7 @@ export type TakeUpTask = {
 
 /**
  * `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
- * `with_lead` means that the run that goes on has read it.
+ * `with_lead` means that the run that goes on got it. One that the owner took back is `answered`.
  */
 export type TalkState = "waits" | "with_lead" | "answered";
 
@@ -4755,8 +4828,10 @@ export type ThreadMessage = {
   by: string,
   at: string,
   text: string,
-  /** Only for the owner's. `with_lead` means that the agent at work has read it. */
+  /** Only for the owner's. `with_lead` means that the agent at work got it. */
   state?: TalkState,
+  /** Only for the owner's. */
+  fate?: Fate,
   /** Only for an agent's, in a thread that reads a folder: what it had of it. */
   read?: ReadAt,
 };
@@ -5264,7 +5339,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
-  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
+  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
@@ -5333,6 +5408,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Evidence: { file: "EvidenceFile", before: "EvidenceFile", chart: "Chart" },
   EvidenceFile: { sort: "EvidenceSort" },
   EvidenceSort: ["picture", "video", "text", "table", "data", "page"],
+  Fate: { state: "FateState" },
+  FateState: ["waits", "got", "read", "unsure", "may_work", "unknown", "taken_back"],
   FieldType: ["number", "choice", "time", "yes_no", "text", "long_text", "link"],
   FileChange: { becomes: "FileKind" },
   FileHolds: ["ordinary", "program", "link", "submodule"],
@@ -5370,7 +5447,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LatestStep: { kind: "LogKind" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
   LeadMark: { what: "MarkKind", was: "Agent", now: "Agent" },
-  LeadMessage: { from: "With", marks: "LeadMark", state: "TalkState", thread: "WithThread", about: "About", initiative: "WishedIn" },
+  LeadMessage: { from: "With", marks: "LeadMark", state: "TalkState", fate: "Fate", thread: "WithThread", about: "About", initiative: "WishedIn" },
   LeadOffer: { with: "With" },
   LeadShown: { asks: "Asks" },
   LeadStatus: ["idle", "working", "stopped"],
@@ -5385,7 +5462,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   MarkKind: ["refreshed", "changed"],
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay" },
-  Message: { kind: "MessageKind", check: "CheckNews" },
+  Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
   NewProject: { checks: "CheckCommand", howToTry: "HowToTry" },
@@ -5495,7 +5572,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TheirFile: { was: "FileWas", holds: "FileHolds" },
   Thread: { status: "LeadStatus", place: "ThreadPlace", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },
-  ThreadMessage: { from: "Speaker", state: "TalkState", read: "ReadAt" },
+  ThreadMessage: { from: "Speaker", state: "TalkState", fate: "Fate", read: "ReadAt" },
   ThreadPlace: ["yours", "working", "snoozed", "settled"],
   Tone: ["good", "warn", "bad"],
   ToolAnswer: { account: "Account" },

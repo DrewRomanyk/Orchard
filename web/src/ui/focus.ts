@@ -73,6 +73,13 @@ export function arrive(el: HTMLElement | null | undefined, options: FocusOptions
   if (!missed) el.focus(options);
 }
 
+/**
+ * Whether what comes by itself leaves the keyboard where it is, because the owner writes beside it, as in the panel of a Lead.
+ * Under something that lies above the page it asks `arrive` all the same, which remembers what came. A search that led here
+ * is closing, but still has the keyboard.
+ */
+export const staysThere = (): boolean => !onTop() && writesElsewhere() && !document.activeElement!.closest(CLOSING);
+
 /** Where the focus goes once nothing lies above the page and the place that had it is gone: to what came meanwhile, or to the title. */
 export const instead = (): HTMLElement | null => came() ?? title();
 

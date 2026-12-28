@@ -907,10 +907,11 @@ async fn a_page_from_before_the_pause_starts_no_lead() -> Result<()> {
     assert_eq!(write("Look", shown, 0).await?, old);
     let lead = done(write("Look", shown, pause).await?).expect("a Lead");
     // One at work gets it, and nothing starts. So that needs no word about the pause.
+    let said = store.talk_before("home", &desk.project, None, 1).await?;
     let shown = TalkShown {
         generation: 1,
         working: true,
-        newest: store.talk_before("home", &desk.project, None, 1).await?[0].seq,
+        newest: said.last().unwrap().seq,
         mark: 0,
     };
     assert_eq!(done(write("And this", shown, 0).await?), None);

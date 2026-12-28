@@ -443,7 +443,8 @@ impl Store {
         row.as_ref().map(ThreadView::from).transpose()
     }
 
-    /// The last `limit` messages of a thread before one of them, or of all, oldest first.
+    /// The last `limit` messages of a thread before one of them, or of all, oldest first. Of all it is
+    /// more if an older one waits.
     pub async fn thread_before(
         &self,
         space: &str,
@@ -562,7 +563,8 @@ pub(crate) async fn read_for_lead(
         let same = handed.iter().filter(|one| one.thread == with.thread);
         let newest = same.map(|one| one.newest).max();
         let rows: Vec<Line> = sqlx::query_as(&format!(
-            "{} WHERE m.space=?1 AND {} AND m.seq<=?3 ORDER BY m.seq DESC",
+            "{} WHERE m.space=?1 AND {} AND m.seq<=?3 AND m.answer IS NOT m.seq
+            ORDER BY m.seq DESC",
             Talk::Thread.lines(),
             Talk::Thread.whose(),
         ))
@@ -581,7 +583,7 @@ pub(crate) async fn read_for_lead(
             lines.push(line);
         }
         lines.reverse();
-        if !lines.is_empty() {
+        if let Some(oldest) = lines.first().map(|line| line.seq) {
             sqlx::query(
                 "INSERT OR IGNORE INTO thread_given(space,phase,generation,thread) VALUES (?,?,?,?)",
             )
@@ -589,6 +591,18 @@ pub(crate) async fn read_for_lead(
             .bind(&lead.phase)
             .bind(lead.generation)
             .bind(&with.thread)
+            .execute(&mut *tx)
+            .await?;
+            // The Lead works from these words, so they stay, also those that no agent of the thread got.
+            sqlx::query(
+                "UPDATE thread_messages SET given=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                WHERE space=?1 AND phase=(SELECT phase FROM threads WHERE space=?1 AND id=?2)
+                AND speaker='owner' AND seq BETWEEN ?3 AND ?4 AND given IS NULL AND answer IS NULL",
+            )
+            .bind(&lead.space)
+            .bind(&with.thread)
+            .bind(oldest)
+            .bind(newest)
             .execute(&mut *tx)
             .await?;
         }
