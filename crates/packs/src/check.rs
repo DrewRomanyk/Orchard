@@ -8,9 +8,12 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-use orchard_core::artifact::{
-    ARRIVED, Contained, Contains, Event, Field, GONE, Known, LEFT, Values, check_entries,
-    check_input,
+use orchard_core::{
+    artifact::{
+        ARRIVED, Contained, Contains, Event, Field, GONE, Known, LEFT, Values, check_entries,
+        check_input,
+    },
+    moment::moment_of,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
@@ -106,6 +109,22 @@ struct Asked {
     follow: Vec<Followed>,
     #[serde(default)]
     contains: Vec<String>,
+    measure: Option<Between>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Between {
+    from: String,
+    until: String,
+}
+
+impl Between {
+    fn moments(&self) -> Result<(i64, i64), String> {
+        let (from, until) = (moment_of(&self.from), moment_of(&self.until));
+        let both = from.zip(until).filter(|(from, until)| from <= until);
+        both.ok_or_else(|| "measure needs from and until, in this order".into())
+    }
 }
 
 #[derive(Deserialize)]
@@ -239,6 +258,8 @@ struct Shown {
     events: BTreeSet<String>,
     parts: bool,
     contains: BTreeSet<&'static str>,
+    measured: bool,
+    not_measured: bool,
     did: BTreeSet<String>,
     asked: BTreeSet<String>,
     refused: BTreeSet<String>,
@@ -273,6 +294,11 @@ impl Shown {
             for name in [ARRIVED, LEFT] {
                 need(self.events.contains(name), format!("the event {name}"));
             }
+        }
+        if kind.measures {
+            need(self.measured, "how a number was in a time".into());
+            let not = "a time of which it knows no number, without `measured`";
+            need(self.not_measured, not.into());
         }
         for action in &kind.actions {
             let name = &action.name;
@@ -484,6 +510,12 @@ impl<'a> Play<'a> {
                         format!("contains needs contains in kind.json, and has {most}")
                     })?;
                 }
+                for asked in artifacts.iter().filter_map(|one| one.measure.as_ref()) {
+                    asked.moments()?;
+                    ensure(self.kind.measures, || {
+                        "measure needs measures in kind.json".into()
+                    })?;
+                }
                 Ok(())
             }
             Question::Act(act) | Question::DidIt(act) => {
@@ -621,6 +653,7 @@ impl<'a> Play<'a> {
                     })
                     .collect(),
                 contains: one.contains.clone(),
+                measure: one.measure.as_ref().and_then(|one| one.moments().ok()),
             })
             .collect();
         // The Host makes an unknown of an answer that it cannot use. Here that is a mistake.
@@ -633,6 +666,11 @@ impl<'a> Play<'a> {
             let (known, gone) = self.known.entry(id.clone()).or_default();
             match seen {
                 Seen::Reading(mut look) => {
+                    let asked = artifacts.iter().find(|one| one.id == id);
+                    if asked.is_some_and(|one| one.measure.is_some()) {
+                        shown.measured |= look.measured.is_some();
+                        shown.not_measured |= look.measured.is_none();
+                    }
                     let mut contains = look.contains.take().unwrap_or_default();
                     shown
                         .contains

@@ -7,6 +7,7 @@ use orchard_core::{
     AccountKind, RoutePolicy,
     point::{Point, Reading},
     priority::Priority,
+    rollout::named as schedules,
     wait::{Other, Step, Wait, check},
 };
 use serde::{Deserialize, Serialize};
@@ -524,6 +525,18 @@ impl Store {
         let may_start: BTreeMap<_, _> = list.tasks.iter().filter_map(may_start).collect();
         if let Some(key) = starts.keys().find(|key| !may_start.contains_key(**key)) {
             return misfit(key, Unfit::CannotStart);
+        }
+
+        // Its links come after its task, and the owner reads there what Orchard will do.
+        let flag = list.tasks.iter().filter(|line| line.accept);
+        let mut flag = flag.filter(|line| schedules(&line.design) != Ok(vec![]));
+        if let Some(line) = flag.next() {
+            let title = &line.title;
+            let why = format!(
+                "The design of “{title}” has a schedule for a flag. So it cannot be approved with a list, \
+                 but only on the page of its task."
+            );
+            return Ok(Ok(Refusal::Schedule(why).into()));
         }
 
         decide(&mut tx, tap, number, true, &json(starts)).await?;
