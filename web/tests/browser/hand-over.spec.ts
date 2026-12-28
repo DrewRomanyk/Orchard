@@ -397,6 +397,17 @@ test("older messages of the thread beside the form come in by themselves, and wh
     await page.getByText("Thought 150", { exact: true }).hover();
     await expect(async () => { await page.mouse.wheel(0, -2000); await expect(thought).toBeInViewport({ timeout: 100 }); }).toPass();
   }
+  // On a busy computer the last turn of the wheel goes on for a while, with pauses.
+  await thought.evaluate((one) => new Promise<void>((rests) => {
+    let [at, since] = [NaN, 0];
+    const look = (now: number) => {
+      const { top } = one.getBoundingClientRect();
+      if (top !== at) [at, since] = [top, now];
+      if (now - since > 500) rests();
+      else requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  }));
   const read = await top(thought);
   go();
   await expect(page.getByText("Thought 2", { exact: true })).toBeAttached();
