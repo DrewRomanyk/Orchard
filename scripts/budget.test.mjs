@@ -10,6 +10,9 @@ test("what a change touched comes first, then what is near, the few that always 
   assert.deepEqual([ranks(40), ranks(30), ranks(19), ranks(9)], [[CHANGED, NEAREST, ALWAYS, GUARD], [CHANGED, NEAREST, ALWAYS], [CHANGED], []]);
   const large = { rank: NEAREST, seconds: 50 }, small = { rank: GUARD, seconds: 5 };
   assert.deepEqual([...fitting([small, large], 20)], [small], "one that is too long takes the time of none behind it");
+  const always = one => one.rank === CHANGED;
+  assert.deepEqual([...fitting(some, 25, always)].map(one => one.rank), [CHANGED, NEAREST]);
+  assert.deepEqual([...fitting(some, 5, always)].map(one => one.rank), [CHANGED], "it runs without time, and then nothing else does");
 });
 
 test("a check ends after ten minutes, but tests get their least time however long Cargo built", () => {

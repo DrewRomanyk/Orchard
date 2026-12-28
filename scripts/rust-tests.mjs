@@ -1,16 +1,16 @@
 // Runs the Rust tests in one queue, each in a process of its own, those that took the longest last time first and
 // those of the demo one after the other:
 //
-//   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--mac] [--only <what>]… [--times <n>] [--until <milliseconds>] [--limit <seconds>] [--write <file>] [--verbose] -- <which, as for cargo test>
+//   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--mac] [--only <what>]… [--times <n>] [--until <milliseconds> [--always <n>]] [--limit <seconds>] [--write <file>] [--verbose] -- <which, as for cargo test>
 //
 // --only takes the first file of a program, such as journeys/taps.rs, and maybe after a space a test in it, or all of a
 // module with module::*. --times runs each of them so often. --until is a time as Date.now() says it. After it no test begins,
-// and none that would end later by what it took the last time. Those of the first --only then come first, and the end names
-// the ones that found no time. --write puts down for each program which tests failed.
+// and none that would end later by what it took the last time. Those of the first --only then come first, those of
+// the first <n> run anyway, and the end names the ones that found no time. --write puts down for each program which tests failed.
 // --limit stops a test that hangs, which has failed then. Without it that is after 15 minutes.
 // --mac takes only those with the mark that on-a-mac.mjs explains, and fails if a mark fits no test of this computer.
 // It names each test that failed with all it said, and each that says "Not tried: ". --verbose shows what the others
-// said too. The last line counts them in the words of cargo, which scripts/join.mjs reads. Whoever stops it, for
+// said too. The last line counts them in the words of cargo, which scripts/merge.mjs reads. Whoever stops it, for
 // example because a test hangs, reads which ones still ran.
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, constants, copyFileSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -24,7 +24,7 @@ import { chosenOf } from "./on-a-mac.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { values: flags, positionals: which } = parseArgs({
   allowPositionals: true,
-  options: { "at-once": { type: "string" }, only: { type: "string", multiple: true, default: [] }, times: { type: "string", default: "1" }, limit: { type: "string", default: "900" }, until: { type: "string" }, write: { type: "string" }, without: { type: "string", multiple: true, default: [] }, mac: { type: "boolean" }, verbose: { type: "boolean" } },
+  options: { "at-once": { type: "string" }, only: { type: "string", multiple: true, default: [] }, times: { type: "string", default: "1" }, limit: { type: "string", default: "900" }, until: { type: "string" }, always: { type: "string", default: "0" }, write: { type: "string" }, without: { type: "string", multiple: true, default: [] }, mac: { type: "boolean" }, verbose: { type: "boolean" } },
 });
 const atOnce = Number(flags["at-once"] ?? availableParallelism());
 if (!(atOnce >= 1)) throw new Error("--at-once needs a number.");
@@ -145,7 +145,7 @@ for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) {
 const isDemo = ({ name }) => /(^|_)demo(_|$)/.test(name);
 const begun = new Set();
 /** Whether there is time for it as often as it has to run. Once it began, it also runs the other times. */
-const hasTime = ({ is }) => end === undefined || begun.has(is) || Date.now() + (before[is] ?? UNTIMED.rust) * 1000 * Math.ceil(times / atOnce) <= end;
+const hasTime = ({ is, rank }) => end === undefined || rank < flags.always || begun.has(is) || Date.now() + (before[is] ?? UNTIMED.rust) * 1000 * Math.ceil(times / atOnce) <= end;
 function next() {
   const isBusy = [...running.keys()].some(isDemo);
   const at = waiting.findIndex(test => !(isBusy && isDemo(test)) && hasTime(test));
