@@ -57,26 +57,31 @@ pub struct MayMove<'a> {
     pub now: i64,
 }
 
-/// The last right for a flag in the same task, before the owner gives another one.
+/// The last right for a flag in the same task, and what the next one takes over from it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlagBefore {
     pub flag: String,
     /// Stands for that right, how it ended, and everything that a tap on the flag rests on.
     pub shown: String,
-    pub stays: Option<Stays>,
-}
-
-/// What the new right takes over. Only a tap of its own ends it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Stays {
     pub paused: bool,
-    pub at: At,
-    /// The last move that no reading has shown yet.
-    pub tried: Option<Tried>,
     /// The owner said off, and not only a number.
     pub off_by_owner: bool,
-    /// Whose move [`Self::tried`] is.
+    /// `None` if the owner took the flag over, or all of its steps were over. Then the next one begins
+    /// where the flag is.
+    pub at: Option<At>,
+    /// The last move, as long as nobody knows what came of it. "Off" twice is off, so of that only one
+    /// whose program runs now.
+    pub tried: Option<Tried>,
+    /// The ID of that right.
     pub rollout: String,
+}
+
+impl FlagBefore {
+    /// Where the flag is for the next right, if it has this share now.
+    pub fn begins(&self, share: f64, now: i64) -> At {
+        let at = self.at.map(|at| at.approved_again(now));
+        at.unwrap_or_else(|| At::given(share, now))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -504,24 +509,24 @@ async fn flags_before(
         let last = last_move(tx, space, &id).await?.map(|(_, tried)| tried);
         // A step whose answer is lost keeps its number.
         let is_lost = last.is_some_and(|tried| tried.ended == Ended::Unsure);
-        // An approval without a yes for the flag ends the right as well, and says nothing about a pause.
-        // Whoever took the flag over, or let it come to its end, begins anew.
-        let goes_on = matches!(ended.as_deref(), None | Some("replaced"));
-        let mut at = at_of(&row)?;
-        if ended.is_some() {
-            // Nobody could have it then, so the numbers since say nothing about it.
-            at.read_to = i64::MAX;
-        }
+        // Every other end says nothing about what held the flag: an approval without a yes for it, a task
+        // that was dropped and taken up again, or an older Orchard.
+        let is_over = matches!(ended.as_deref(), Some("left" | "done"));
+        let tried = last.filter(|tried| match tried.ended {
+            Ended::Running => true,
+            _ if tried.to <= 0.0 => false,
+            Ended::Refused => !is_over,
+            Ended::Did | Ended::Unsure => true,
+        });
+        let is_paused = row.try_get::<Option<i64>, _>("paused")?.is_some();
         all.push(FlagBefore {
             flag: row.try_get("artifact")?,
             shown: json(&(&id, &ended, on_screen(&row)?, is_lost)),
-            stays: goes_on.then_some(Stays {
-                paused: row.try_get::<Option<i64>, _>("paused")?.is_some(),
-                at,
-                tried: last,
-                off_by_owner: row.try_get("off_by_owner")?,
-                rollout: id,
-            }),
+            paused: !is_over && is_paused,
+            off_by_owner: !is_over && row.try_get("off_by_owner")?,
+            at: (!is_over).then_some(at_of(&row)?),
+            tried,
+            rollout: id,
         });
     }
     Ok(all)
@@ -608,11 +613,11 @@ pub(crate) async fn begin(
             );
             return Ok(Err(Refusal::Schedule(why)));
         }
-        let stays = before_of(one.flag).and_then(|before| before.stays.as_ref());
+        let before = before_of(one.flag);
         // Nobody read the numbers since then, and they can have crossed a limit.
-        let at = stays.map_or_else(
+        let at = before.map_or_else(
             || At::given(one.share, one.now),
-            |stays| stays.at.approved_again(one.now),
+            |before| before.begins(one.share, one.now),
         );
         let id = new_id(tx, "o").await?;
         sqlx::query(
@@ -639,12 +644,12 @@ pub(crate) async fn begin(
         .bind(at.read_to)
         .bind(at.asked_at)
         .bind(at.off)
-        .bind(stays.is_some_and(|stays| stays.off_by_owner))
-        .bind(stays.is_some_and(|stays| stays.paused))
+        .bind(before.is_some_and(|before| before.off_by_owner))
+        .bind(before.is_some_and(|before| before.paused))
         .execute(&mut *tx)
         .await?;
-        if let Some(stays) = stays {
-            take_over(tx, space, &stays.rollout, &id).await?;
+        if let Some(before) = before.filter(|before| before.tried.is_some()) {
+            take_over(tx, space, &before.rollout, &id).await?;
         }
     }
     if let Some(first) = rights.first() {

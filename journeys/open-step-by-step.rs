@@ -22,9 +22,10 @@ use orchard_core::{
     rollout::{Ask, Crossed, Hold, Next, Why},
 };
 use orchard_store::{
-    About, ActionEnd, ActionState, ActionWords, Allowed, Approve, AtPlace, ByRule, FlagMove, Kept,
-    Looked, MayMove, NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal, RolloutEnd, RolloutTap,
-    RolloutView, Running, Seen, SeenArchiving, Tapped, ToActFor, Way,
+    About, ActionEnd, ActionState, ActionWords, Allowed, Approve, AtPlace, ByRule, Dropping,
+    FlagMove, Kept, Looked, MayMove, NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal,
+    RolloutEnd, RolloutTap, RolloutView, Running, Seen, SeenArchiving, TakingUp, Tapped, ToActFor,
+    Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -258,6 +259,23 @@ impl Menu {
         let moved = self.decide(self.view().await?.turn, place).await?;
         assert!(matches!(moved, FlagMove::Now { .. }), "{moved:?}");
         Ok(moved)
+    }
+
+    /// The owner drops the task and takes it up again.
+    async fn is_dropped_for_a_while(&self) -> Result<()> {
+        let store = &self.desk.store;
+        let shown = Dropping {
+            publication: 1,
+            ..Default::default()
+        };
+        let dropped = store.drop_task(tap(), &self.task, shown).await?;
+        assert!(matches!(dropped, Tapped::Done(_)), "{dropped:?}");
+        let shown = TakingUp {
+            publication: 1,
+            ..Default::default()
+        };
+        done(store.take_up(tap(), &self.task, shown).await?);
+        Ok(())
     }
 
     fn by_hand(&mut self, share: f64) {
@@ -1473,6 +1491,139 @@ async fn what_failed_three_times_still_asks_after_another_approval() -> Result<(
     menu.approves_other_steps().await?;
     assert_eq!(menu.later(DAY).await?, Next::Asks(Ask::CannotMove));
     assert_eq!(menu.started().await?, 1, "nothing was tried since");
+    Ok(())
+}
+
+/// A task that comes back is the same task, so nothing about its flag is answered.
+#[tokio::test]
+async fn what_holds_a_flag_holds_it_after_its_task_was_dropped() -> Result<()> {
+    let again = Next::Asks(Ask::Again(10.0));
+    for by_owner in [true, false] {
+        let mut menu = Menu::at_ten().await?;
+        match by_owner {
+            true => done(menu.taps(RolloutTap::Off).await?),
+            false => menu.worst = 0.5,
+        }
+        assert_eq!(menu.later(HOUR).await?, again);
+        menu.worst = 0.0;
+        menu.is_dropped_for_a_while().await?;
+        assert_eq!(menu.view().await?.ended.unwrap().0, RolloutEnd::Over);
+        menu.approves_other_steps().await?;
+        assert_eq!(menu.tick().await?, again, "{by_owner}");
+        assert_eq!(menu.wrote, [10.0, 0.0], "{by_owner}");
+    }
+
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.tick().await?;
+    done(menu.taps(RolloutTap::Pause).await?);
+    menu.merge().await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    menu.is_dropped_for_a_while().await?;
+    menu.approves_other_steps().await?;
+    let paused = Next::Stands(Why::Hold(Hold::Owner));
+    assert_eq!(menu.tick().await?, paused);
+    assert!(menu.wrote.is_empty());
+    Ok(())
+}
+
+/// Going back to an older Orchard ends every right while people have the flag.
+#[tokio::test]
+async fn what_holds_a_flag_holds_it_after_an_older_orchard() -> Result<()> {
+    for holds in ["pause", "off", "lost", "a number"] {
+        let mut menu = Menu::at_ten().await?;
+        menu.now += DAY;
+        match holds {
+            "pause" => done(menu.taps(RolloutTap::Pause).await?),
+            "off" => {
+                done(menu.taps(RolloutTap::Off).await?);
+                let off = menu.begins().await?;
+                menu.ends(&off, ActionState::Refused).await?;
+            }
+            "lost" => {
+                let lost = menu.begins().await?;
+                menu.ends(&lost, ActionState::Unsure).await?;
+            }
+            // It crossed its limit while nobody read it, and nobody knows since when.
+            _ => menu.worst = 0.5,
+        }
+        // As `copy.rs` does it.
+        let ends =
+            "UPDATE rollouts SET ended='over', ended_by='Orchard', ended_at=1 WHERE ended IS NULL";
+        sqlx::query(ends).execute(&menu.desk.raw).await?;
+        menu.approves_other_steps().await?;
+        let (says, wrote) = match holds {
+            "pause" => (Next::Stands(Why::Hold(Hold::Owner)), &[10.0][..]),
+            "lost" => (Next::Asks(Ask::Unsure), &[10.0][..]),
+            _ => (Next::Asks(Ask::Again(10.0)), &[10.0, 0.0][..]),
+        };
+        assert_eq!(menu.tick().await?, says, "{holds}");
+        assert_eq!(menu.later(DAY).await?, says, "{holds}");
+        assert_eq!(menu.wrote, wrote, "{holds}");
+    }
+    Ok(())
+}
+
+/// The pause before the next try belongs to the right before. Nothing makes "off" wait.
+#[tokio::test]
+async fn an_approval_never_delays_off() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.worst = 0.5;
+    for _ in 0..5 {
+        menu.now += 2 * HOUR;
+        let off = menu.begins().await?;
+        menu.ends(&off, ActionState::Refused).await?;
+    }
+    menu.now += 60_000;
+    let waits = menu.tick().await?;
+    assert!(matches!(waits, Next::Stands(Why::TriesAt(_))), "{waits:?}");
+    menu.approves_other_steps().await?;
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+    Ok(())
+}
+
+/// The owner took the flag over while a step was unsettled, and gives it back.
+#[tokio::test]
+async fn a_step_that_nobody_knows_about_asks_also_after_the_owner_had_the_flag() -> Result<()> {
+    for runs in [true, false] {
+        let mut menu = Menu::open().await?;
+        let step = menu.begins().await?;
+        if !runs {
+            menu.ends(&step, ActionState::Unsure).await?;
+        }
+        done(menu.leaves().await?);
+        menu.approves_other_steps().await?;
+        let says = menu.later(HOUR).await?;
+        match runs {
+            true => assert_eq!(says, Next::Stands(Why::Moving)),
+            false => assert_eq!(says, Next::Asks(Ask::Unsure)),
+        }
+        assert_eq!(menu.started().await?, 1, "{runs}");
+    }
+    // Whatever surely did not happen is over with the right.
+    let mut menu = Menu::open().await?;
+    for _ in 0..3 {
+        let failed = menu.begins().await?;
+        menu.ends(&failed, ActionState::Refused).await?;
+        menu.now += HOUR;
+    }
+    done(menu.leaves().await?);
+    menu.approves_other_steps().await?;
+    menu.tick().await?;
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+/// The steps can be other ones, so what was good before says nothing about them.
+#[tokio::test]
+async fn the_time_of_a_step_begins_again_with_another_approval() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    assert_eq!(menu.later(20 * HOUR).await?, watching(20 * HOUR, DAY));
+    menu.approves_other_steps().await?;
+    assert_eq!(menu.later(5 * HOUR).await?, watching(5 * HOUR, DAY));
+    assert_eq!(menu.wrote, [10.0]);
     Ok(())
 }
 

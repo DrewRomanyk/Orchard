@@ -5,7 +5,11 @@ mod places;
 mod program;
 mod shop;
 
-use std::fs;
+use std::{
+    fs,
+    thread::sleep,
+    time::{Duration, Instant},
+};
 
 use program::*;
 use serde_json::{Value, json};
@@ -255,5 +259,50 @@ fn what_holds_a_flag_holds_it_after_the_next_approval_too() {
         shop.moves(),
         ["10.0 did", "50.0 did", "0.0 did", "10.0 did"]
     );
+    host.stop();
+}
+
+/// The task comes back, and its flag is as off as the owner left it.
+#[test]
+fn a_flag_that_is_off_stays_off_when_its_task_is_taken_up_again() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    taps(&host, &rollout(&host, &task), "off");
+    let shown = host.task(&task);
+    let drop = dropping(&shown);
+    host.tap(&format!("/api/tasks/{task}/drop"), &drop);
+    let mut body = json!({ "publication": 1 });
+    if let Some(id) = drop.get("resultId") {
+        body["resultId"] = id.clone();
+    }
+    host.tap(&format!("/api/tasks/{task}/take-up"), &body);
+
+    let shown = host.task(&task);
+    let says = text(&shown["rolloutPlans"]["plans"][0]["says"]);
+    assert!(says.contains("This flag is off and stays off"), "{says}");
+    let body = json!({ "publication": 1, "revision": 1, "rollouts": read_plans(&shown) });
+    let given = host.tap(&format!("/api/tasks/{task}/rollouts"), &body);
+    let all = given["rollouts"].as_array().unwrap();
+    let id = all.last().unwrap()["id"].clone();
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let shown = host.task(&task);
+        let mut all = shown["rollouts"].as_array().unwrap().iter();
+        let one = all.find(|one| one["id"] == id).unwrap();
+        if one["asks"]["yes"] == "Begin again with 10%" {
+            break;
+        }
+        assert!(Instant::now() < end, "it stays so: {one}");
+        sleep(Duration::from_millis(50));
+    }
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    assert_eq!(shop.moves(), ["10.0 did", "0.0 did"]);
+    assert!(!shop.flag().0);
     host.stop();
 }

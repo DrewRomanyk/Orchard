@@ -16,7 +16,7 @@ use orchard_core::{
 };
 use orchard_store::{
     self as store, ArtifactView, AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, OfKind,
-    RolloutEnd, RolloutTap, RolloutView, Stays, Tap,
+    RolloutEnd, RolloutTap, RolloutView, Tap,
 };
 
 use super::{
@@ -247,11 +247,9 @@ fn plan(
         share.unwrap_or(0.0),
     );
     let before = flag.and_then(|flag| before.iter().find(|one| one.flag == flag.id));
-    if let (Some(flag), Some(way), Some(share)) = (flag, &flag_way, share)
-        && let Some(stays) = before.and_then(|before| before.stays.as_ref())
-    {
+    if let (Some(flag), Some(way), Some(share), Some(before)) = (flag, &flag_way, share, before) {
         let as_agreed = way.for_store().is_as_agreed(&flag.fields);
-        for one in what_stays(&schedule, stays, (share, as_agreed), now) {
+        for one in what_stays(&schedule, before, (share, as_agreed), now) {
             says.push(' ');
             says.push_str(&one);
         }
@@ -353,11 +351,11 @@ fn says(
 /// as if everything else were good.
 fn what_stays(
     schedule: &Schedule,
-    stays: &Stays,
+    before: &FlagBefore,
     (share, as_agreed): (f64, bool),
     now: i64,
 ) -> Vec<String> {
-    let at = stays.at.approved_again(now);
+    let at = before.begins(share, now);
     let given = Now {
         now,
         at,
@@ -366,7 +364,7 @@ fn what_stays(
         live: &Live::Yes,
         numbers: &[],
         hold: None,
-        tried: stays.tried,
+        tried: before.tried,
         off: Off::Agreed,
     };
     let (_, said) = rule::next(schedule, &given);
@@ -375,9 +373,10 @@ fn what_stays(
             "Somebody else moved this flag to {}. It stays there until you say how it goes on.",
             percent(share)
         )),
-        _ if at.off && share > 0.0 => Some(
-            "This flag has to be off, and Orchard goes on turning it off. After that it stays off until \
-             you let it begin again."
+        // A step whose program runs now can still open it.
+        _ if at.off && (share > 0.0 || said == Next::Stands(Why::Moving)) => Some(
+            "This flag has to be off, and Orchard turns it off. After that it stays off until you let it \
+             begin again."
                 .into(),
         ),
         _ if at.off => Some("This flag is off and stays off until you let it begin again.".into()),
@@ -394,16 +393,19 @@ fn what_stays(
         Next::Asks(Ask::CannotMove) => Some(
             "This flag could not be moved. It stays as it is until you let Orchard try again.".into(),
         ),
-        Next::Stands(Why::Moving) => stays.tried.map(|tried| {
+        Next::Stands(Why::Moving) => before.tried.map(|tried| {
             format!(
-                "A step to {} from before is on its way already.",
+                "A step to {} from before can still happen.",
                 percent(tried.to)
             )
         }),
+        Next::Stands(Why::Watching { .. } | Why::TriesAt(_)) if before.at.is_some() => {
+            Some("The time of its step begins again.".into())
+        }
         _ => None,
     };
     let paused = "This flag stays paused. You let it go on yourself.";
-    let paused = stays.paused.then(|| paused.into());
+    let paused = before.paused.then(|| paused.into());
     held.into_iter().chain(paused).collect()
 }
 
@@ -1386,32 +1388,45 @@ mod tests {
     #[test]
     fn an_approval_says_what_stays_with_the_flag() {
         let schedule = Schedule::read(LINES).unwrap();
-        let says = |stays: &Stays, share: f64, as_agreed: bool| {
-            what_stays(&schedule, stays, (share, as_agreed), 1_000).join(" ")
+        let says = |before: &FlagBefore, share: f64, as_agreed: bool| {
+            what_stays(&schedule, before, (share, as_agreed), 1_000).join(" ")
         };
-        let good = Stays {
+        let good = FlagBefore {
+            flag: "a1".into(),
+            shown: String::new(),
             paused: false,
-            at: At::given(10.0, 0),
-            tried: None,
             off_by_owner: false,
+            at: Some(At::given(10.0, 0)),
+            tried: None,
             rollout: "o1".into(),
         };
-        assert_eq!(says(&good, 10.0, true), "");
-        let paused = Stays {
+        let again = "The time of its step begins again.";
+        assert_eq!(says(&good, 10.0, true), again);
+        let closed = FlagBefore {
+            at: Some(At::given(0.0, 0)),
+            ..good.clone()
+        };
+        assert_eq!(says(&closed, 0.0, true), "");
+        let taken_over = FlagBefore {
+            at: None,
+            ..good.clone()
+        };
+        assert_eq!(says(&taken_over, 30.0, true), "");
+        let paused = FlagBefore {
             paused: true,
             ..good.clone()
         };
         let stays = "This flag stays paused. You let it go on yourself.";
-        assert_eq!(says(&paused, 10.0, true), stays);
+        assert!(says(&paused, 10.0, true).ends_with(stays));
 
-        let off = |share| Stays {
-            at: At {
+        let off = |share| FlagBefore {
+            at: Some(At {
                 off: true,
                 ..At::given(share, 0)
-            },
+            }),
             ..paused.clone()
         };
-        assert!(says(&off(10.0), 10.0, true).contains("goes on turning it off"));
+        assert!(says(&off(10.0), 10.0, true).contains("Orchard turns it off"));
         for share in [10.0, 0.0] {
             let is_off = says(&off(share), 0.0, true);
             assert!(is_off.starts_with("This flag is off and stays off"));
@@ -1421,7 +1436,7 @@ mod tests {
         assert!(says(&good, 25.0, true).contains("moved this flag to 25%"));
         assert!(says(&good, 10.0, false).contains("do not get what this design says"));
 
-        let after = |ended, tries| Stays {
+        let after = |ended, tries| FlagBefore {
             tried: Some(Tried {
                 from: 10.0,
                 to: 50.0,
@@ -1434,10 +1449,16 @@ mod tests {
         assert!(says(&after(Ended::Unsure, 1), 10.0, true).contains("Nobody knows whether"));
         assert!(says(&after(Ended::Refused, 3), 10.0, true).contains("could not be moved"));
         assert!(says(&after(Ended::Running, 1), 10.0, true).contains("A step to 50%"));
-        assert_eq!(says(&after(Ended::Refused, 1), 10.0, true), "");
+        // Nobody has it yet, and the step that runs can still open it.
+        let runs = FlagBefore {
+            tried: after(Ended::Running, 1).tried,
+            ..off(10.0)
+        };
+        assert!(says(&runs, 0.0, true).contains("Orchard turns it off"));
+        assert_eq!(says(&after(Ended::Refused, 1), 10.0, true), again);
         assert_eq!(
             says(&after(Ended::Unsure, 1), 50.0, true),
-            "",
+            again,
             "it happened"
         );
     }
