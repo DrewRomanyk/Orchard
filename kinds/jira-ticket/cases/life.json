@@ -136,6 +136,8 @@
               }
             ],
             "data": {
+              "account": "acme.atlassian.net/5b10kim",
+              "postingName": "Kim Lee",
               "moves": [{"name":"In der Küche 🍳","step":"Start cooking","state":"in_progress","needs":[]}],
               "blockers": [],
               "description": "The old one is from last year."
@@ -369,6 +371,8 @@
               }
             ],
             "data": {
+              "account": "acme.atlassian.net/5b10kim",
+              "postingName": "Kim Lee",
               "moves": [
                 {"name":"Tasting","step":"Hand to tasting","state":"in_progress","needs":[]},
                 {"name":"Backlog","step":"Put back","state":"to_do","needs":[]},
@@ -666,6 +670,8 @@
               }
             ],
             "data": {
+              "account": "acme.atlassian.net/5b10kim",
+              "postingName": "Kim Lee",
               "moves": [
                 {"name":"Tasting","step":"Hand to tasting","state":"in_progress","needs":[]},
                 {"name":"Backlog","step":"Put back","state":"to_do","needs":[]},
@@ -1010,6 +1016,8 @@
               }
             ],
             "data": {
+              "account": "acme.atlassian.net/5b10kim",
+              "postingName": "Kim Lee",
               "moves": [
                 {"name":"Tasting","step":"Hand to tasting","state":"in_progress","needs":[]},
                 {"name":"Backlog","step":"Put back","state":"to_do","needs":[]},
@@ -1396,6 +1404,8 @@
               }
             ],
             "data": {
+              "account": "acme.atlassian.net/5b10kim",
+              "postingName": "Kim Lee",
               "moves": [
                 {"name":"Tasting","step":"Hand to tasting","state":"in_progress","needs":[]},
                 {"name":"Backlog","step":"Put back","state":"to_do","needs":[]},
@@ -1786,6 +1796,8 @@
               }
             ],
             "data": {
+              "account": "acme.atlassian.net/5b10kim",
+              "postingName": "Kim Lee",
               "moves": [{"name":"Backlog","step":"Open again","state":"to_do","needs":[]}],
               "blockers": [{"key":"SHOP-3","title":"Buy a stove","status":"Served","state":"done","link":"https://acme.atlassian.net/browse/SHOP-3"}],
               "description": "Only soups."
@@ -2219,6 +2231,8 @@
               }
             ],
             "data": {
+              "account": "acme.atlassian.net/5b10kim",
+              "postingName": "Kim Lee",
               "moves": [{"name":"In der Küche 🍳","step":"Start cooking","state":"in_progress","needs":[]}],
               "blockers": [{"key":"SHOP-3","title":"Buy a stove","status":"Served","state":"done","link":"https://acme.atlassian.net/browse/SHOP-3"}],
               "description": "Only soups."

@@ -1618,6 +1618,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
     let one = match field {
         "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
         "waiting" | "message" => json!("m99"),
+        "retryOf" => json!("x99"),
         "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
