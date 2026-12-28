@@ -472,6 +472,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         // It allowed no later one beside one that was opened.
         tx.execute("DROP INDEX IF EXISTS sent_once").await?;
     }
+    let mut never_said_where_undone = false;
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
     for (table, column, is) in [
@@ -690,15 +691,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 )
                 .await?;
             }
-            if (table, column) == ("workers", "undone_after") {
-                // Of several times only the last one is known.
-                tx.execute(
-                    "UPDATE workers SET undone_after=p.redo_after FROM phases p
-                    WHERE p.space=workers.space AND p.id=workers.phase
-                    AND p.redo_after>=workers.generation",
-                )
-                .await?;
-            }
+            never_said_where_undone |= (table, column) == ("workers", "undone_after");
             if (table, column) == ("threads_away", "until") {
                 // A run that began after that can have failed without a word, and nobody would see it.
                 tx.execute(
@@ -752,6 +745,14 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if never_said_where_undone {
+        // Of several times only the last one is known. The oldest data had no phases before the schema.
+        tx.execute(
+            "UPDATE workers SET undone_after=p.redo_after FROM phases p
+            WHERE p.space=workers.space AND p.id=workers.phase AND p.redo_after>=workers.generation",
+        )
+        .await?;
+    }
     let number = format!("PRAGMA user_version = {VERSION}");
     tx.execute(&*number).await?;
     rebuild::step("upgraded");
