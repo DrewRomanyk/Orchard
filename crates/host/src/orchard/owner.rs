@@ -10,7 +10,9 @@ use std::{
     time::Instant,
 };
 
-use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, question::Refused};
+use orchard_core::{
+    Budget as Spending, RunFor, identity, limit::counts_the_rest, phase::Blocker, question::Refused,
+};
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
@@ -1015,6 +1017,10 @@ impl OwnerDesk for Orchard {
                 let why = known.err().map(|why| why.message);
                 let why = why.or_else(|| self.why_not_start(&account.id));
                 let why = why.or_else(|| self.why_not_as_approved(&one, &account));
+                let why = match why {
+                    None if !one.answers => self.known_to_be_kept(&account).await?,
+                    why => why,
+                };
                 starts.push((one, why));
             }
             for one in self.store.continues_when_it_goes_on(SPACE, project).await? {
@@ -1023,6 +1029,10 @@ impl OwnerDesk for Orchard {
                     Ok(()) => self.why_not_start(&account.id),
                     Err(why) => Some(why.message),
                 };
+                let why = match why {
+                    None => self.known_to_be_kept(&account).await?,
+                    why => why,
+                };
                 goes_on.push((one, false, why));
             }
             for one in self.store.goes_on_after_pause(SPACE, project).await? {
@@ -1030,6 +1040,10 @@ impl OwnerDesk for Orchard {
                 let why = match self.is_known_to_have(&account, &one.asks).await {
                     Ok(()) => self.why_not_start(&account.id),
                     Err(why) => Some(why.message),
+                };
+                let why = match why {
+                    None if counts_the_rest(one.step) => self.known_to_be_kept(&account).await?,
+                    why => why,
                 };
                 let why = match one.waits {
                     true => {
@@ -2559,6 +2573,11 @@ impl OwnerDesk for Orchard {
 
     async fn set_at_limit(&self, owner: &str, account: &str, set: SetAtLimit) -> Reply<Account> {
         self.choose_at_limit(owner, account, set).await?;
+        self.account_on_page(account).await
+    }
+
+    async fn set_keeps(&self, owner: &str, account: &str, set: SetKeeps) -> Reply<Account> {
+        self.keep_a_rest(owner, account, set).await?;
         self.account_on_page(account).await
     }
 

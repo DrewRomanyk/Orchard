@@ -310,6 +310,7 @@ impl OwnerDesk for Desk {
         tap handle_news(HandleNews) -> Artifact = samples::artifact();
         tap set_starts(SetStarts) -> Account = samples::an_account();
         tap set_at_limit(SetAtLimit) -> Account = samples::an_account();
+        tap set_keeps(SetKeeps) -> Account = samples::an_account();
         tap set_favorite(SetFavorite) -> Vec<Favorite> = vec![samples::favorite()];
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap accept_lost(AcceptLost) -> Account = samples::an_account();

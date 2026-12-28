@@ -4,7 +4,10 @@
 
 mod program;
 
-use std::{thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 use program::*;
 use serde_json::{Value, json};
@@ -664,3 +667,269 @@ fn codex_goes_on_at_the_time_that_its_meters_show() {
     assert_eq!(ran(&orchard, &task), 1);
     orchard.stop();
 }
+
+const KEEPS: &str = "/api/accounts/stand-in/keeps";
+
+/// Weekly, and it starts again in an hour.
+fn has_left(place: &Place, percent: u8) {
+    std::fs::write(place.scripts().join("left"), format!("{percent} 3600")).unwrap();
+}
+
+fn until(what: &str, is: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !is() {
+        assert!(Instant::now() < deadline, "never: {what}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn stuck(orchard: &Orchard, task: &str) -> String {
+    let says = |shown: &Value| shown["startsItself"]["stuck"].as_str().map(str::to_owned);
+    until("it says why it waits", || {
+        says(&orchard.task(task)).is_some()
+    });
+    says(&orchard.task(task)).unwrap()
+}
+
+#[test]
+fn nothing_new_starts_by_itself_below_what_the_owner_keeps() {
+    let (place, orchard, project) = world();
+    place.script(
+        "implement",
+        "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+    );
+    assert_eq!(
+        account(&orchard, STAND_IN)["keeps"],
+        json!({}),
+        "off at first"
+    );
+    for percent in [0, 100] {
+        let (status, why) = orchard.refused(KEEPS, &json!({ "percent": percent }));
+        assert_eq!(status, 400, "{why}");
+    }
+    has_left(&place, 19);
+    let shown = orchard.tap(KEEPS, &json!({ "percent": 20 }));
+    assert_eq!(shown["keeps"], json!({ "percent": 20 }));
+    let old = json!({ "percent": 50 });
+    assert_eq!(orchard.refused(KEEPS, &old).0, 409, "it knows of no 20");
+
+    let approved = |title: &str| {
+        let task = new_task(&orchard, &project, title);
+        let (path, body) = by_itself(&orchard, &orchard.task(&task), STAND_IN, &["Implement"]);
+        orchard.tap(&path, &body);
+        task
+    };
+    let task = approved("Alarms");
+    let why = stuck(&orchard, &task);
+    let says = "Only 19% is left of the limit \u{201c}Weekly\u{201d} of Stand-in until ";
+    assert!(why.starts_with(says), "{why}");
+    assert!(
+        why.ends_with("and you keep 20% of it. You can still start it yourself."),
+        "{why}"
+    );
+    stays_with(&orchard, &project, &task, 0);
+    // The owner's own tap asks nobody.
+    let other = new_task(&orchard, &project, "Bells");
+    orchard.start_phase(&other, "Implement");
+    orchard.until_status(&other, "Implement", "result");
+
+    // The list before the end of a pause promises only what can start.
+    let pause = format!("/api/projects/{project}/pause");
+    orchard.tap(&pause, &json!({ "newest": 0 }));
+    let first = orchard.get(&pause)["starts"][0].clone();
+    assert!(text(&first["detail"]).starts_with(says), "{first}");
+    let starts = json!([{ "phaseId": first["phaseId"], "approval": 1 }]);
+    let on = format!("/api/projects/{project}/go-on");
+    orchard.tap(&on, &json!({ "pause": 1, "starts": starts }));
+
+    // Nobody knows it, and that is no yes.
+    std::fs::remove_file(place.scripts().join("left")).unwrap();
+    new_task(&orchard, &project, "Wakes it");
+    until("nobody knows", || {
+        stuck(&orchard, &task).starts_with("Orchard cannot tell how much")
+    });
+    stays_with(&orchard, &project, &task, 0);
+
+    has_left(&place, 20);
+    new_task(&orchard, &project, "Wakes it");
+    orchard.until_status(&task, "Implement", "result");
+    // As soon as the owner keeps nothing, it goes on without anything else that wakes it.
+    has_left(&place, 0);
+    let last = approved("Chimes");
+    stuck(&orchard, &last);
+    let off = orchard.tap(KEEPS, &json!({ "was": 20 }));
+    assert_eq!(off["keeps"], json!({}));
+    orchard.until_status(&last, "Implement", "result");
+    orchard.stop();
+}
+
+/// Beside the reset, a limit with little left can be another one of the same account.
+#[test]
+fn after_a_reset_it_waits_for_the_rest_but_a_lighter_model_does_not() {
+    let (place, orchard, project) = world();
+    has_left(&place, 5);
+    orchard.tap(KEEPS, &json!({ "percent": 10 }));
+    choose(&orchard, "reset", STAND_IN, None);
+    let task = limited(&orchard, &project, "Alarms");
+    two_hours_later(&place);
+    new_task(&orchard, &project, "Wakes it");
+    let shown = orchard.until(&task, "Implement", |phase| {
+        phase["afterLimit"]["stuck"].is_string()
+    });
+    let why = text(&phase(&shown, "Implement")["afterLimit"]["stuck"]).to_owned();
+    assert!(why.starts_with("Only 5% is left"), "{why}");
+    stays_with(&orchard, &project, &task, 1);
+    has_left(&place, 100);
+    new_task(&orchard, &project, "Wakes it");
+    orchard.until_status(&task, "Implement", "result");
+
+    has_left(&place, 0);
+    choose(&orchard, "lighter", STAND_IN, Some("gpt-6-luna"));
+    let other = limited(&orchard, &project, "Bells");
+    orchard.until(&other, "Implement", |phase| phase["run"]["generation"] == 2);
+    orchard.stop();
+}
+
+const NO_RESULT_AT_FIRST: &str = "call get_brief {}\nwait 3\nsay Bye.\nfinish\n== run 2\n\
+    call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n";
+
+/// A try is a start by itself. An answer that lets a phase go on is the owner's own tap.
+#[test]
+fn what_follows_a_run_waits_for_the_rest_but_an_answer_does_not() {
+    let (place, orchard, project) = world();
+    place.script("implement", NO_RESULT_AT_FIRST);
+    let task = new_task(&orchard, &project, "Alarms");
+    let (path, mut body) = by_itself(&orchard, &orchard.task(&task), STAND_IN, &["Implement"]);
+    body["tries"] = json!(1);
+    orchard.tap(&path, &body);
+    until("it runs", || ran(&orchard, &task) == 1);
+    // What runs goes on, and the try after it is new.
+    has_left(&place, 5);
+    orchard.tap(KEEPS, &json!({ "percent": 10 }));
+    until_settled(&orchard, &task, 1);
+    let why = stuck(&orchard, &task);
+    assert!(why.starts_with("Only 5% is left"), "{why}");
+    stays_with(&orchard, &project, &task, 1);
+
+    place.script("implement", ASKS);
+    let other = new_task(&orchard, &project, "Bells");
+    orchard.start_phase(&other, "Implement");
+    let asks = orchard.until_status(&other, "Implement", "asks");
+    place.script("implement", LIMITED);
+    let (path, body) = answer_and_go_on(&orchard, &asks);
+    orchard.tap(&path, &body);
+    orchard.until_status(&other, "Implement", "result");
+
+    assert_eq!(ran(&orchard, &task), 1);
+    has_left(&place, 10);
+    new_task(&orchard, &project, "Wakes it");
+    orchard.until_status(&task, "Implement", "result");
+    orchard.stop();
+}
+
+/// The owner sets it while a start is between its look at the rest and its worker.
+#[test]
+fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
+    let place = Place::lasting();
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, "looked at the rest");
+    let project = settle_in(&place, &orchard);
+    has_left(&place, 5);
+    let keeps_while_held = || {
+        hold.until_there();
+        orchard.tap(KEEPS, &json!({ "percent": 10 }));
+        hold.go_on();
+    };
+    let nothing_is_kept = || orchard.tap(KEEPS, &json!({ "was": 10 }));
+
+    place.script("implement", NO_RESULT_AT_FIRST);
+    let first = new_task(&orchard, &project, "Alarms");
+    let (path, mut body) = by_itself(&orchard, &orchard.task(&first), STAND_IN, &["Implement"]);
+    body["tries"] = json!(1);
+    hold.on();
+    orchard.tap(&path, &body);
+    keeps_while_held();
+    assert!(stuck(&orchard, &first).starts_with("Only 5% is left"));
+    assert_eq!(ran(&orchard, &first), 0);
+    nothing_is_kept();
+    until("it runs", || ran(&orchard, &first) == 1);
+
+    // The try that follows it.
+    hold.on();
+    keeps_while_held();
+    assert!(stuck(&orchard, &first).starts_with("Only 5% is left"));
+    assert_eq!(ran(&orchard, &first), 1);
+    nothing_is_kept();
+    orchard.until_status(&first, "Implement", "result");
+
+    place.script("implement", LIMITED);
+    choose(&orchard, "reset", STAND_IN, None);
+    let second = limited(&orchard, &project, "Bells");
+    hold.on();
+    two_hours_later(&place);
+    new_task(&orchard, &project, "Wakes it");
+    keeps_while_held();
+    orchard.until(&second, "Implement", |phase| {
+        phase["afterLimit"]["stuck"].is_string()
+    });
+    assert_eq!(ran(&orchard, &second), 1);
+    nothing_is_kept();
+    orchard.until_status(&second, "Implement", "result");
+
+    // The question waits until Orchard looked at the rest that the owner keeps now.
+    let lead = json!({ "accountId": STAND_IN, "startsItself": true });
+    orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
+    place.script("implement", ASKS_THE_LEAD);
+    hold.on();
+    let third = new_task(&orchard, &project, "Chimes");
+    orchard.start_phase(&third, "Implement");
+    keeps_while_held();
+    until("the owner has it", || {
+        orchard.task(&third)["requests"][0]["with"] == "owner"
+    });
+    let question = orchard.task(&third)["requests"][0].clone();
+    assert!(
+        question.to_string().contains("Less is left on the Lead's"),
+        "{question:#}"
+    );
+    orchard.stop();
+}
+
+/// Nobody could ever say how much is left there, so the owner can keep nothing.
+#[test]
+fn only_an_account_whose_tool_says_what_is_left_can_keep_some() {
+    let (_place, orchard, _) = world();
+    let claude = account(&orchard, "claude")["keeps"].clone();
+    assert!(
+        text(&claude["locked"]).starts_with("Its tool does not tell Orchard"),
+        "{claude}"
+    );
+    let path = "/api/accounts/claude/keeps";
+    let (status, why) = orchard.refused(path, &json!({ "percent": 20 }));
+    assert_eq!(status, 422, "{why}");
+    assert_eq!(account(&orchard, "claude")["keeps"], claude);
+    orchard.stop();
+}
+
+#[test]
+fn a_question_goes_to_the_owner_if_the_lead_has_less_left_than_they_keep() {
+    let (place, orchard, project) = world();
+    place.script("implement", ASKS_THE_LEAD);
+    let lead = json!({ "accountId": STAND_IN, "startsItself": true });
+    orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
+    has_left(&place, 19);
+    orchard.tap(KEEPS, &json!({ "percent": 20 }));
+    let task = new_task(&orchard, &project, "Alarms");
+    orchard.start_phase(&task, "Implement");
+    orchard.until_status(&task, "Implement", "asks");
+    let with_owner = || orchard.task(&task)["requests"][0]["with"] == "owner";
+    until("the owner has it", with_owner);
+    let question = orchard.task(&task)["requests"][0].clone();
+    let says = "Less is left on the Lead's account than you keep for yourself";
+    assert!(question.to_string().contains(says), "{question:#}");
+    orchard.stop();
+}
+
+/// Its answer decides nothing here, only that a Lead may give it.
+const ASKS_THE_LEAD: &str = "call request_help {\"kind\": \"clarification\", \"goal\": \"g\", \
+    \"situation\": \"s\", \"ask\": \"Which one?\", \"blocking\": true, \
+    \"safeDefault\": \"Wait.\"}\nfinish\n";

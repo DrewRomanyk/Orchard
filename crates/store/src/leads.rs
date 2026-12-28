@@ -179,13 +179,13 @@ impl Store {
         .await
     }
 
-    /// The tool's list has no longer what the owner chose for the Lead. So it does not start by
-    /// itself, and the questions that wait go to the owner. One at work goes on.
-    pub async fn lead_is_not_offered(&self, space: &str, project: &str) -> Result<()> {
+    /// The Host found before a start why the Lead does not start by itself, and the questions that wait go to
+    /// the owner. One at work goes on.
+    pub async fn lead_does_not_start(&self, space: &str, project: &str, why: Skip) -> Result<()> {
         let mut tx = self.write().await?;
         let lead = Lead::read(&mut tx, space, project).await?;
         if lead.is_some_and(|lead| lead.last != LastRun::Working) {
-            hand_up(&mut tx, space, project, Which::All, Skip::NotOffered).await?;
+            hand_up(&mut tx, space, project, Which::All, why).await?;
             tx.commit().await?;
         }
         Ok(())

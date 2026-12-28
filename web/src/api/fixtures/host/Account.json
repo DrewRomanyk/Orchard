@@ -30,6 +30,9 @@
     },
     "confirmedAt": "2026-12-21T22:20:00Z",
     "id": "codex",
+    "keeps": {
+      "percent": 20
+    },
     "kept": {
       "at": "2026-12-21T22:20:00Z",
       "why": "It is too slow."
@@ -83,6 +86,9 @@
     },
     "confirmedAt": "2026-12-21T22:20:00Z",
     "id": "codex",
+    "keeps": {
+      "percent": 20
+    },
     "kept": {
       "at": "2026-12-21T22:20:00Z",
       "why": "It is too slow."
@@ -137,6 +143,9 @@
     },
     "confirmedAt": "2026-12-21T22:20:00Z",
     "id": "codex",
+    "keeps": {
+      "percent": 20
+    },
     "kept": {
       "at": "2026-12-21T22:20:00Z",
       "why": "It is too slow."
@@ -190,6 +199,9 @@
     },
     "confirmedAt": "2026-12-21T22:20:00Z",
     "id": "codex",
+    "keeps": {
+      "percent": 20
+    },
     "kept": {
       "at": "2026-12-21T22:20:00Z",
       "why": "It is too slow."
@@ -222,6 +234,9 @@
     "available": false,
     "budget": "not_set",
     "id": "codex",
+    "keeps": {
+      "locked": "Its plugin does not tell Orchard what is left."
+    },
     "kind": "codex",
     "limit": {
       "guessed": false,
@@ -244,6 +259,9 @@
     "available": false,
     "budget": "no_limit",
     "id": "codex",
+    "keeps": {
+      "locked": "Its plugin does not tell Orchard what is left."
+    },
     "kind": "codex",
     "limit": {
       "guessed": false,
@@ -266,6 +284,9 @@
     "available": false,
     "budget": "left",
     "id": "codex",
+    "keeps": {
+      "locked": "Its plugin does not tell Orchard what is left."
+    },
     "kind": "codex",
     "limit": {
       "guessed": false,
@@ -288,6 +309,9 @@
     "available": false,
     "budget": "spent",
     "id": "codex",
+    "keeps": {
+      "locked": "Its plugin does not tell Orchard what is left."
+    },
     "kind": "codex",
     "limit": {
       "guessed": false,

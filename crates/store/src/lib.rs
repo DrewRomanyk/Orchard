@@ -200,7 +200,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 65;
+pub const VERSION: i64 = 66;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -547,6 +547,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
         ),
         ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
+        (
+            "accounts",
+            "keeps",
+            "INTEGER CHECK (keeps BETWEEN 1 AND 99)",
+        ),
         (
             "plugin_accounts",
             "holds",

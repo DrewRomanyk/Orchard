@@ -139,6 +139,8 @@ export type Account = {
   limit?: UsageLimit,
   /** Absent for one that this Orchard was started without. */
   atLimit?: LimitChoice,
+  /** Absent as `at_limit` is. */
+  keeps?: KeepsRest,
   /**
    * The plugin that starts its agents. `reach` is then to be read before each start, and not
    * as a small note. Only what the owner approved or answered starts by itself.
@@ -1920,6 +1922,17 @@ export type InputLimit = {
 export type InputValue = {
   name: string,
   value: string | number | boolean,
+};
+
+/**
+ * How much of the account's limit the owner keeps for themselves. Below it nothing new starts by itself,
+ * also not what they approved beforehand. What runs goes on, and their own taps still start something.
+ */
+export type KeepsRest = {
+  /** Absent if they keep nothing. `SetKeeps` sends it back. */
+  percent?: number,
+  /** Why they can keep nothing here, in a sentence. */
+  locked?: string,
 };
 
 export type KeptAnswer = {
@@ -4196,6 +4209,14 @@ export type SetIdentity = {
   was: ProjectIdentity,
 };
 
+export type SetKeeps = {
+  requestId: string,
+  /** From 1 to 99. Absent if the owner keeps nothing. */
+  percent?: number,
+  /** `KeepsRest.percent` on screen before the change. */
+  was?: number,
+};
+
 export type SetLead = {
   requestId: string,
   /** Absent turns the Lead off. */
@@ -5376,7 +5397,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
-  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
+  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", keeps: "KeepsRest", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],

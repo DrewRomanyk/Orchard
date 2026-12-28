@@ -3,7 +3,7 @@
 
 use orchard_core::{
     handoff::Blocked,
-    limit::{self, No, Over, Starts, Step},
+    limit::{self, KEEPS, No, Over, Starts, Step},
 };
 use orchard_store::{
     self as store, AccountView, KnownAs, NewLimitChoice, NextAfterLimit, Tap, ToGoOn, WhyAsks,
@@ -13,13 +13,14 @@ use tokio::time::{Duration, Instant};
 
 use super::{
     Orchard, Reply, SPACE,
+    accounts::RestNow,
     asks::{self, For},
     beforehand::may_spend,
-    fault,
+    blocking, fault,
     first::StartedBy,
     lock,
     owner::{did, refused},
-    show,
+    sentence, show,
 };
 use crate::types::*;
 
@@ -112,6 +113,15 @@ pub fn choice(account: &AccountView, all: &[AccountView]) -> LimitChoice {
     }
 }
 
+/// How much of its limit the owner keeps for themselves.
+pub fn keeps(account: &AccountView) -> KeepsRest {
+    let locked = limit::may_keep(as_ruled(account)).err();
+    KeepsRest {
+        percent: account.keeps.filter(|_| locked.is_none()),
+        locked: locked.map(|no| no.words().into()),
+    }
+}
+
 /// What the page says at the phase.
 pub fn after(one: &store::AfterLimitView, stuck: Option<String>) -> AfterLimit {
     let (next, at, says) = match one.next {
@@ -142,6 +152,92 @@ pub fn why_asks(why: WhyAsks) -> String {
 }
 
 impl Orchard {
+    pub(super) async fn keep_a_rest(&self, owner: &str, account: &str, set: SetKeeps) -> Reply<()> {
+        if set.percent.is_some_and(|percent| !KEEPS.contains(&percent)) {
+            let why = "Choose from 1 to 99 percent.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
+        // No start by itself is between its look at the rest and its worker then, which compares it once more.
+        let _turn = self.owner_turn.lock().await;
+        let view = self.account(account).await?;
+        if let Err(no) = limit::may_keep(as_ruled(&view))
+            && set.percent.is_some()
+        {
+            return Err(Refusal::new(Problem::Blocked, no.words()));
+        }
+        let tap = Tap {
+            space: SPACE,
+            owner,
+            request: set.request_id.as_str(),
+        };
+        let done = self.store.set_keeps(tap, account, set.percent, set.was);
+        did(done.await?)?;
+        self.changed();
+        // What waited for it can start now.
+        self.maybe_free.notify_one();
+        Ok(())
+    }
+
+    /// Right before something starts by itself on this account. What the owner taps never asks this. Several
+    /// starts at once can all see the same rest, so it is no exact line.
+    pub(super) async fn leaves_the_rest(&self, account: &AccountView) -> Reply<()> {
+        let why = match self::keeps(account).percent {
+            Some(keeps) => self.why_too_little(account, keeps).await?,
+            None => None,
+        };
+        fault::point("looked at the rest");
+        why.map_or(Ok(()), |why| Err(Refusal::new(Problem::Blocked, why)))
+    }
+
+    async fn why_too_little(&self, account: &AccountView, keeps: u8) -> Reply<Option<String>> {
+        let (orchard, id) = (self.clone(), account.id.clone());
+        let at = self.store.now().await?;
+        let found = blocking(move || orchard.tools.rest(&id, &at, keeps)).await?;
+        self.too_little(&account.name, keeps, found).await
+    }
+
+    /// The same from what was read last, for a page that says what will start. Nobody is asked.
+    pub(super) async fn known_to_be_kept(&self, account: &AccountView) -> Reply<Option<String>> {
+        let keeps = self::keeps(account).percent;
+        let known = keeps.and_then(|keeps| {
+            let known = self.tools.rest_known(&account.id, keeps)?;
+            Some((keeps, known))
+        });
+        match known {
+            Some((keeps, known)) => self.too_little(&account.name, keeps, Ok(known)).await,
+            None => Ok(None),
+        }
+    }
+
+    async fn too_little(
+        &self,
+        name: &str,
+        keeps: u8,
+        found: Result<RestNow, String>,
+    ) -> Reply<Option<String>> {
+        let unsure = match found {
+            Ok(RestNow::Enough) => return Ok(None),
+            Ok(RestNow::Below(one)) => {
+                let of = one.of.map(|of| format!(" for {of}")).unwrap_or_default();
+                let again = match one.resets {
+                    Some(at) => format!(" until {}", self.store.clock(at).await?),
+                    None => String::new(),
+                };
+                return Ok(Some(format!(
+                    "Only {}% is left of the limit \u{201c}{}\u{201d}{of} of {name}{again}, and you keep \
+                     {keeps}% of it. You can still start it yourself.",
+                    one.left, one.name
+                )));
+            }
+            Ok(RestNow::Unknown) => String::new(),
+            Err(why) => format!(" {}", sentence(&why)),
+        };
+        Ok(Some(format!(
+            "Orchard cannot tell how much of its limit {name} has left, and you keep {keeps}% of \
+             it.{unsure} You can still start it yourself."
+        )))
+    }
+
     pub(super) async fn choose_at_limit(
         &self,
         owner: &str,
@@ -229,6 +325,10 @@ impl Orchard {
         let attempt = self.attempt(&view, StartedBy::Itself);
         self.look_before_start(&view, &attempt).await?;
         self.still_has_its_merges(&one.phase).await?;
+        let counts = limit::counts_the_rest(one.step);
+        if counts {
+            self.leaves_the_rest(&account).await?;
+        }
         let asked = self.ask_for_this_start(one, &account).await;
         let Some((who, known)) = asked.inspect_err(|why| self.asked_in_vain(one, why))? else {
             return Ok(());
@@ -237,8 +337,10 @@ impl Orchard {
         if self.is_closing() {
             return Ok(());
         }
+        let before = account;
         let account = self.usable(&one.account).await?;
-        if self.mark_of(&one.account) != who {
+        let same_rest = !counts || before.keeps == account.keeps;
+        if self.mark_of(&one.account) != who || !same_rest {
             // Another answer came meanwhile. The next look asks again.
             return Ok(());
         }

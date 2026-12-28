@@ -1068,3 +1068,38 @@ async fn a_budget_that_ran_out_starts_nothing_and_ends_nothing() -> Result<()> {
     }
     Ok(())
 }
+
+/// Every account from before this keeps nothing, and whatever the owner chose stays when it changes.
+#[tokio::test]
+async fn the_rest_that_the_owner_keeps_is_theirs_alone() -> Result<()> {
+    let desk = Desk::open().await?;
+    desk.with_more_accounts().await?;
+    let kept = async || -> Result<Vec<Option<u8>>> {
+        let all = desk.store.accounts("home").await?;
+        let ids = ["codex", "google"];
+        let one = |id| all.iter().find(|one| one.id == id).unwrap().keeps;
+        Ok(ids.map(one).into())
+    };
+    assert_eq!(kept().await?, [None, None]);
+    let again = tap();
+    let keeps = |tap, keeps, was| desk.store.set_keeps(tap, "codex", keeps, was);
+    done(keeps(again, Some(20), None).await?);
+    assert_eq!(kept().await?, [Some(20), None], "only this one");
+    done(keeps(tap(), Some(30), Some(20)).await?);
+    // The first tap arrives twice, and an old page knows nothing of the second one.
+    let twice = keeps(again, Some(20), None).await?;
+    assert!(matches!(twice, Tapped::Repeat(_)));
+    let old = keeps(tap(), None, Some(20)).await?;
+    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    let nobody = desk.store.set_keeps(tap(), "nobody", Some(20), None);
+    assert_eq!(nobody.await?, Tapped::Refused(Refusal::Missing));
+    assert_eq!(kept().await?, [Some(30), None]);
+    // It permits nothing, so nothing that ends a consent ends it.
+    desk.choose(Some(reset())).await?;
+    desk.by_hand("UPDATE accounts SET budget='not_set', balanced=0")
+        .await?;
+    assert_eq!(kept().await?, [Some(30), None]);
+    done(keeps(tap(), None, Some(30)).await?);
+    assert_eq!(kept().await?, [None, None]);
+    Ok(())
+}

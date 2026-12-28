@@ -177,6 +177,42 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
+    /// The owner keeps this much of the account's limit for themselves, or nothing with `None`. `was` is what
+    /// the screen showed. Whether it can be kept there at all is for the Host to say.
+    pub async fn set_keeps(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        keeps: Option<u8>,
+        was: Option<u8>,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("keeps", account, keeps, was));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let now: Option<Option<u8>> =
+            sqlx::query_scalar("SELECT keeps FROM accounts WHERE space=? AND id=?")
+                .bind(tap.space)
+                .bind(account)
+                .fetch_optional(&mut *tx)
+                .await?;
+        match now {
+            None => return Ok(Refusal::Missing.into()),
+            Some(now) if now != was => return Ok(Refusal::Outdated.into()),
+            Some(_) => {}
+        }
+        sqlx::query("UPDATE accounts SET keeps=? WHERE space=? AND id=?")
+            .bind(keeps)
+            .bind(tap.space)
+            .bind(account)
+            .execute(&mut *tx)
+            .await?;
+        tap.record(&mut tx, &what, account, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
     /// The owner lets an account start by itself where policy allows it, or stops that. `was` is
     /// what the screen showed.
     pub async fn set_balanced(

@@ -306,8 +306,22 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     assert_eq!(then()["goesOn"][0]["name"], "Implement", "{}", then());
     let run = |task: &Value| phase(task, "Implement")["run"]["generation"].clone();
     assert_eq!(run(&host.task(&task)), 1);
+    // Less is left than the owner keeps, so the news alone starts nothing.
+    let left = outside.place.scripts().join("left");
+    fs::write(&left, "5 3600").unwrap();
+    let keeps = "/api/accounts/stand-in/keeps";
+    host.tap(keeps, &json!({ "percent": 10 }));
+    let detail = then()["goesOn"][0]["detail"].clone();
+    assert!(text(&detail).starts_with("Only 5% is left"), "{detail}");
     let on = json!({ "pause": paused["paused"]["number"], "starts": [] });
     host.tap(&format!("{project}/go-on"), &on);
+    until("held back", || {
+        let now = host.task(&task);
+        let waits = phase(&now, "Implement")["waitsFor"].to_string();
+        waits.contains("Only 5% is left").then_some(())
+    });
+    assert_eq!(run(&host.task(&task)), 1);
+    host.tap(keeps, &json!({ "was": 10 }));
     let done = until("went on", || {
         let now = host.task(&task);
         (phase(&now, "Implement")["result"].is_object()).then_some(now)

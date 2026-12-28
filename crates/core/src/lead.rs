@@ -39,6 +39,8 @@ pub enum Skip {
     Unproven,
     /// The tool's list no longer has the chosen model or effort.
     NotOffered,
+    /// Less is left on its account than the owner keeps, see [`crate::limit::Rest`].
+    KeepsRest,
     /// It comes from a review of somebody's own copy. A text in there could speak through it to a
     /// Lead that nothing holds back.
     Strangers,
@@ -67,6 +69,10 @@ impl Skip {
             }
             Self::NotOffered => {
                 "The Lead's tool does not list the model or the effort that you chose for it."
+            }
+            Self::KeepsRest => {
+                "Less is left on the Lead's account than you keep for yourself, or its tool did not \
+                 say how much. So the Lead did not start by itself."
             }
             Self::Strangers => {
                 "It comes from the review of somebody else's copy, so no Lead reads it."

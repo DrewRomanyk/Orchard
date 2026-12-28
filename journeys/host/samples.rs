@@ -1270,6 +1270,13 @@ pub fn limit_choice(step: Option<LimitStep>, holds: bool) -> LimitChoice {
     }
 }
 
+pub fn keeps_rest(can: bool) -> KeepsRest {
+    KeepsRest {
+        percent: can.then_some(20),
+        locked: (!can).then(|| s("Its plugin does not tell Orchard what is left.")),
+    }
+}
+
 pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: bool) -> Account {
     Account {
         id: s("codex"),
@@ -1283,6 +1290,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         starts,
         at_limit: (available || starts == Starts::Balanced)
             .then(|| limit_choice(available.then_some(LimitStep::Backup), available)),
+        keeps: (available || starts == Starts::Balanced).then(|| keeps_rest(available)),
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
         limit: (!available).then(|| UsageLimit {
             until: s("2026-12-27T09:30:00Z"),
@@ -1782,6 +1790,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "number": 2, "holds": true,
             "then": {"step": "backup", "accountId": "acc-2", "asks": {"model": "big"},
                 "signedIn": "somebody-1", "theirs": "somebody-2"}}),
+        ),
+        (
+            "SetKeeps",
+            json!({"requestId": "1", "percent": 20, "was": 10}),
         ),
         (
             "NewProject",

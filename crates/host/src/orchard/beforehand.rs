@@ -174,12 +174,17 @@ impl Orchard {
         self.is_known_to_have(&account, &one.asks).await?;
         let by = StartedBy::Itself;
         let head = self.look_before_first(&one.phase, &one.account, by).await?;
+        self.leaves_the_rest(&account).await?;
         self.can_ask(&account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
             return Ok(());
         }
         let ready = self.ready_to_start(&one.phase, &one.account, head).await?;
+        if ready.account.keeps != account.keeps {
+            // The owner changed it a moment ago. The next look asks again.
+            return Ok(());
+        }
         // A merge can have come since it was looked at.
         self.has_its_merges(&ready.view, ready.position, &ready.base, None)
             .await?;
@@ -221,12 +226,20 @@ impl Orchard {
         self.look_before_start(&view, &attempt).await?;
         self.goes_on_with_its_merges(&view, position, one).await?;
         self.ask_right_now(&one.account).await?;
+        // With their answer the owner let this run go on, so it is their own tap.
+        if !one.answers {
+            self.leaves_the_rest(account).await?;
+        }
         self.can_ask(account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
             return Ok(());
         }
+        let kept = account.keeps;
         let account = self.usable(&one.account).await?;
+        if account.keeps != kept {
+            return Ok(());
+        }
         let (view, position) = self.phase_in_task(&one.phase).await?;
         self.goes_on_with_its_merges(&view, position, one).await?;
         let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
@@ -287,9 +300,10 @@ impl Orchard {
         let room = self.disk_for_start(&project).await?;
         self.is_known_to_have(&account, &one.asks).await?;
         self.ask_before_start(&one.account).await?;
+        self.leaves_the_rest(&account).await?;
         self.can_ask(&account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
-        if self.is_closing() {
+        if self.is_closing() || self.account(&one.account).await?.keeps != account.keeps {
             return Ok(());
         }
         let view = self.task_view(&one.task).await?;

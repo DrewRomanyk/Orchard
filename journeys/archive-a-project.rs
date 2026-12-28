@@ -383,6 +383,7 @@ const STILL: &[(&str, &str)] = &[
     ),
     ("set_starts", "about an account"),
     ("choose_at_limit", "about an account"),
+    ("set_keeps", "about an account"),
 ];
 
 /// Whoever adds a tap says what it touches. If that is no project, it needs a reason here.

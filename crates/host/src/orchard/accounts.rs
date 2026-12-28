@@ -14,11 +14,12 @@ use std::{
 use orchard_core::{
     AccountKind as Plan, Budget as Spending, RoutePolicy,
     beforehand::runs_as,
+    limit::{self, Rest},
     pace::{self, Pace},
 };
 use orchard_runner::{
-    Adapter, Antigravity, Claude, Codex, Goal, GuardCommand, Launch, OnlyGateway, Reader, Route,
-    RunFolder, StandIn, WhyNot,
+    Adapter, Antigravity, Claude, Codex, Goal, GuardCommand, Launch, LeftOf, OnlyGateway, Reader,
+    Route, RunFolder, StandIn, WhyNot,
 };
 use orchard_store::{AccountView, Reach};
 
@@ -778,15 +779,15 @@ impl Tools {
         let tool = self.find(id).ok_or_else(silent)?;
         match &tool.how {
             How::Installed(_) => {}
-            How::Script {
-                says: Some(says), ..
-            } => {
+            How::Script { says, scripts, .. } => {
+                let left = says.as_ref().map(|says| says.left.clone());
+                let left = left.or_else(|| played_left(scripts)).ok_or_else(silent)?;
                 let last = Read {
                     by: (None, None),
                     counts: Deadline::after(FRESH),
                     at: now.into(),
                     read: seconds(),
-                    found: Ok(says.left.clone()),
+                    found: Ok(left),
                 };
                 return Ok(LeftNow {
                     last: Some(last),
@@ -857,19 +858,45 @@ impl Tools {
         }
         // What was read before this run ended can still show something left.
         lock(&tool.left).forget();
+        let read = self.read_now(id, at).ok()??;
+        read.found.ok()?.resets_after(seconds())
+    }
+
+    /// Whether this account has more left than the owner keeps, right before a start by itself. An error says
+    /// why nobody knows. Can take a while. Blocks.
+    pub fn rest(&self, id: &str, at: &str, keeps: u8) -> Result<RestNow, String> {
+        let nobody = || "Its tool gave no answer.".to_owned();
+        let read = self.read_now(id, at)?.ok_or_else(nobody)?;
+        Ok(rest_of(
+            read.read,
+            read.found.map_err(|why| why.text)?,
+            keeps,
+        ))
+    }
+
+    /// The same from the last reading, if there was one.
+    pub fn rest_known(&self, id: &str, keeps: u8) -> Option<RestNow> {
+        let tool = self.find(id)?;
+        let read = match tool.how {
+            How::Script { .. } => self.left(id, "").ok()?.last,
+            _ => lock(&tool.left).last.clone(),
+        }?;
+        Some(rest_of(read.read, read.found.ok()?, keeps))
+    }
+
+    /// An answer that is no older than a minute, and asks the tool for it if there is none. `None` if it gives
+    /// none in time.
+    fn read_now(&self, id: &str, at: &str) -> Result<Option<Read>, String> {
         let until = Instant::now() + SAYS_WHEN;
         while Instant::now() < until {
-            let left = self.left(id, at).ok()?;
-            if let Some(read) = left.last {
-                return read.found.ok()?.resets_after(seconds());
-            }
+            let left = self.left(id, at)?;
             match left.begins {
                 Some(begins) => self.read_left(id, begins, at.into()),
                 None if left.is_reading => std::thread::sleep(Duration::from_millis(200)),
-                None => return None,
+                None => return Ok(left.last),
             }
         }
-        None
+        Ok(None)
     }
 
     /// Ends every reading within some seconds, and begins no other. For the end of the Host.
@@ -982,6 +1009,7 @@ impl Tools {
                 Starts::Ask
             },
             at_limit: tool.map(|_| limits::choice(account, all)),
+            keeps: tool.map(|_| limits::keeps(account)),
             why,
             asking: self.asking(&account.id).then_some(true),
             kept: tool.and_then(|tool| lock(&tool.answer).kept()),
@@ -1268,6 +1296,52 @@ impl Tool {
 }
 
 /// The full name of the default, in the list of a tool.
+/// What a tool said about a limit, next to what the owner keeps of it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestNow {
+    Enough,
+    /// This one has the least left.
+    Below(LeftOf),
+    Unknown,
+}
+
+/// `read` is when the tool said it, in Unix seconds.
+fn rest_of(read: i64, found: orchard_runner::WhatIsLeft, keeps: u8) -> RestNow {
+    let now = seconds();
+    // What was left of a limit that started again since then says nothing.
+    let holds = |one: &LeftOf| !one.resets.is_some_and(|at| at > read && at <= now);
+    let mut limits: Vec<_> = found.limits.into_iter().filter(holds).collect();
+    let left: Vec<_> = limits.iter().map(|one| one.left).collect();
+    match limit::rest(keeps, &left, found.unsure) {
+        Rest::Enough => RestNow::Enough,
+        Rest::Below(place) => RestNow::Below(limits.swap_remove(place)),
+        Rest::Unknown => RestNow::Unknown,
+    }
+}
+
+/// Whatever the file `left` beside the scripts of a stand-in says: the percent, and in how many seconds that
+/// limit starts again.
+fn played_left(scripts: &Path) -> Option<orchard_runner::WhatIsLeft> {
+    let text = std::fs::read_to_string(scripts.join("left")).ok()?;
+    let mut numbers = text.split_whitespace();
+    let left = numbers.next()?.parse().ok()?;
+    let resets = numbers.next().and_then(|after| after.parse::<i64>().ok());
+    let limit = LeftOf {
+        of: None,
+        group: 0,
+        name: "Weekly".into(),
+        left,
+        used_up: left == 0,
+        lasts: None,
+        resets: resets.map(|after| seconds() + after),
+    };
+    Some(orchard_runner::WhatIsLeft {
+        limits: vec![limit],
+        more: false,
+        unsure: false,
+    })
+}
+
 fn full_default(models: &[OfferedModel]) -> Option<String> {
     let one = models.iter().find(|one| one.is_default == Some(true))?;
     Some(one.stands_for.as_ref().unwrap_or(&one.name).clone())
@@ -1465,6 +1539,7 @@ mod tests {
                 plugin: None,
                 limit: None,
                 at_limit: None,
+                keeps: None,
             };
             assert_eq!(demo.reach(&account), Reach::HostOnly);
             assert_eq!(real.reach(&account), Reach::OwnLogins);
@@ -1511,6 +1586,7 @@ mod tests {
                     guessed: true,
                 }),
                 at_limit: None,
+                keeps: None,
             };
             tools.show(&account, &[])
         };
@@ -1814,6 +1890,45 @@ mod tests {
         assert_eq!(tools.when_it_resets("codex", AT), None, "and it asks once");
         assert_eq!(*lock(&tool.read), 6);
         assert_eq!(tools.when_it_resets("nobody", AT), None);
+    }
+
+    #[test]
+    fn a_start_by_itself_reads_what_is_left_and_guesses_nothing() {
+        let (tools, tool) = told();
+        assert!(tools.rest("codex", AT, 20).is_err(), "nobody asked it yet");
+        assert_eq!(tools.rest_known("codex", 20), None);
+        tools.ask("codex", Ask::Now, AT);
+        *lock(&tool.left) = Some(Ok(weekly(20)));
+        assert_eq!(tools.rest("codex", AT, 20), Ok(RestNow::Enough));
+        // A minute has not gone by, so the tool is not asked again.
+        *lock(&tool.left) = Some(Ok(weekly(19)));
+        assert_eq!(tools.rest("codex", AT, 20), Ok(RestNow::Enough));
+        let below = RestNow::Below(weekly(19).limits.remove(0));
+        lock(&tools.known[0].left).last.as_mut().unwrap().counts = Deadline::after(Duration::ZERO);
+        assert_eq!(tools.rest("codex", AT, 20), Ok(below), "never an old one");
+        assert!(matches!(
+            tools.rest_known("codex", 20),
+            Some(RestNow::Below(_))
+        ));
+        lock(&tools.known[0].left).forget();
+        let why = WhyNot {
+            text: "It took too long".into(),
+            passing: true,
+        };
+        *lock(&tool.left) = Some(Err(why));
+        let said = tools.rest("codex", AT, 20);
+        assert_eq!(said, Err("It took too long".into()));
+        assert_eq!(tools.rest_known("codex", 20), None);
+
+        // It started again after the reading, so what was left says nothing, and another one decides.
+        let now = seconds();
+        let mut two = weekly(90);
+        two.limits.extend(weekly(3).limits);
+        two.limits[1].resets = Some(now - 10);
+        assert_eq!(rest_of(now - 30, two.clone(), 20), RestNow::Enough);
+        assert_ne!(rest_of(now - 5, two.clone(), 20), RestNow::Enough);
+        two.limits.remove(0);
+        assert_eq!(rest_of(now - 30, two, 20), RestNow::Unknown);
     }
 
     #[test]

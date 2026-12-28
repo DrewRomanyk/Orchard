@@ -156,6 +156,69 @@ pub fn backup(from: Account, to: Account) -> Result<Starts, No> {
     }
 }
 
+/// Why the owner cannot keep a rest of the limit here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoRest {
+    ByUse,
+    Plugin,
+    ClaudePlan,
+}
+
+impl NoRest {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::ByUse => "It is paid by use, so it has no plan of which something could be left.",
+            Self::Plugin => "Its plugin does not tell Orchard what is left.",
+            Self::ClaudePlan => {
+                "Its tool does not tell Orchard what is left. On a Claude plan only what you \
+                 approved beforehand starts by itself."
+            }
+        }
+    }
+}
+
+/// Whether the owner can keep a rest of this account's limit, see [`Rest`].
+pub fn may_keep(account: Account) -> Result<(), NoRest> {
+    if account.plugin {
+        Err(NoRest::Plugin)
+    } else if account.by_use {
+        Err(NoRest::ByUse)
+    } else if account.is_claude_plan() {
+        Err(NoRest::ClaudePlan)
+    } else {
+        Ok(())
+    }
+}
+
+/// What the owner keeps for themselves of the limit of an account, in percent. Below it nothing new
+/// starts by itself. What runs goes on, and so do the owner's own taps.
+pub const KEEPS: std::ops::RangeInclusive<u8> = 1..=99;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rest {
+    Enough,
+    /// The place of the limit that has the least left.
+    Below(usize),
+    /// Nobody can say it, so nothing starts either.
+    Unknown,
+}
+
+/// `left` has the whole percent of each limit that still counts, rounded down. The tool does not say which
+/// of them a model draws on, so the smallest one decides. `unsure` means that there can be another one.
+pub fn rest(keeps: u8, left: &[u8], unsure: bool) -> Rest {
+    match left.iter().enumerate().min_by_key(|(_, left)| **left) {
+        Some((place, left)) if *left < keeps => Rest::Below(place),
+        Some(_) if !unsure => Rest::Enough,
+        _ => Rest::Unknown,
+    }
+}
+
+/// Whether that rest counts for what follows a limit. The lighter model is for the time when nothing is left
+/// for the first one, and the tool does not say which limit is whose. So with it that model never started.
+pub fn counts_the_rest(step: Step) -> bool {
+    step != Step::Lighter
+}
+
 /// How often a run may go on after a reset without saving anything before the owner is asked.
 pub const RESETS: usize = 2;
 
@@ -316,6 +379,46 @@ impl Over {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_starts_by_itself_below_the_rest_that_the_owner_keeps() {
+        assert_eq!(rest(20, &[20, 90], false), Rest::Enough);
+        assert_eq!(rest(20, &[90, 19], false), Rest::Below(1));
+        assert_eq!(rest(20, &[7, 3, 5], true), Rest::Below(1), "surely below");
+        assert_eq!(rest(20, &[90], true), Rest::Unknown);
+        assert_eq!(rest(20, &[], false), Rest::Unknown);
+        let counts = Step::ALL.map(|(step, _)| counts_the_rest(step));
+        assert_eq!(counts, [true, false, true]);
+    }
+
+    #[test]
+    fn only_a_plan_whose_tool_says_what_is_left_keeps_a_rest() {
+        let google = Account {
+            kind: AccountKind::Antigravity,
+            ..PLAN
+        };
+        for account in [PLAN, google] {
+            assert_eq!(may_keep(account), Ok(()));
+            // It says nothing about who may start, so neither of these matters.
+            let asks = Account {
+                balanced: false,
+                budget: Budget::NotSet,
+                ..account
+            };
+            assert_eq!(may_keep(asks), Ok(()));
+            let by_use = Account {
+                by_use: true,
+                ..account
+            };
+            assert_eq!(may_keep(by_use), Err(NoRest::ByUse));
+            let plugin = Account {
+                plugin: true,
+                ..account
+            };
+            assert_eq!(may_keep(plugin), Err(NoRest::Plugin));
+        }
+        assert_eq!(may_keep(CLAUDE), Err(NoRest::ClaudePlan));
+    }
 
     const PLAN: Account = Account {
         kind: AccountKind::Codex,

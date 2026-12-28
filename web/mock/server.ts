@@ -917,7 +917,7 @@ export class Mock {
   }
 
   /** One that is gone has nothing to choose. */
-  #shown = (one: T.Account): T.Account => (one.pays === "" ? one : { ...one, atLimit: this.limits.choice(one, this.world.accounts) });
+  #shown = (one: T.Account): T.Account => (one.pays === "" ? one : { ...one, atLimit: this.limits.choice(one, this.world.accounts), keeps: this.limits.rest(one) });
 
   #goesOnAfterLimit(task: T.Task, { accountId, step }: T.AfterLimit): string {
     const { name } = this.#account(accountId);
@@ -1292,6 +1292,16 @@ export class Mock {
       const why = repeat ? undefined : this.limits.set(account, this.world.accounts, body as T.SetAtLimit, iso());
       if (why === "outdated") throw outdated("This has changed since the page showed it.");
       if (why) throw new Refused("blocked", "You cannot choose this for this account.");
+      this.changed();
+      return this.#shown(account);
+    }
+    if (kind === "accounts" && part === "keeps") {
+      const account = this.#account(id);
+      const { percent, was } = body as T.SetKeeps;
+      const now = this.limits.rest(account);
+      if (!repeat && now.percent !== was) throw outdated("This has changed since the page showed it.");
+      if (now.locked !== undefined && percent !== undefined) throw new Refused("blocked", now.locked);
+      if (!repeat) this.limits.kept.set(id, percent);
       this.changed();
       return this.#shown(account);
     }

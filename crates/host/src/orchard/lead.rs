@@ -1,7 +1,7 @@
 //! The project's Lead: the only worker that starts without a tap, and only through the store's
 //! rule. Nothing here starts one again after a usage limit, a failure or a stop.
 
-use orchard_core::{AccountKind, Budget, RoutePolicy, RunFor};
+use orchard_core::{AccountKind, Budget, RoutePolicy, RunFor, lead::Skip};
 use orchard_store::{AccountView, LeadStarted, LeadView, ToOffer, Worker};
 
 use super::{Orchard, Reply, SPACE, asks::For, fault, runner, runs::Why};
@@ -60,16 +60,17 @@ impl Orchard {
             // Before its tool, and before the store counts a start. It is tried again once there is room.
             true => Some(self.disk_for_start(project).await?),
         };
-        let (lead, ready, offered, _turn) = loop {
+        let (lead, ready, _turn) = loop {
             let Some(asked) = self.project_view(project).await?.lead else {
                 return Ok(());
             };
+            let kept = self.account(&asked.account).await?.keeps;
             let held = self.store.pause_holds_lead(SPACE, project).await?;
             // If it may not start by itself or the project is paused, the store says no in any case.
             // Then its tool is not asked for nothing.
-            let (ready, offered) = match asked.starts_itself && !held {
+            let ready = match asked.starts_itself && !held {
                 true => self.is_ready(&asked).await?,
-                false => (true, true),
+                false => Ok(true),
             };
             let turn = self.owner_turn.lock().await;
             // The owner can end the pause meanwhile, and then the tool has to be asked after all.
@@ -82,13 +83,18 @@ impl Orchard {
             // The owner can choose another account while the tool thinks.
             let setting =
                 |lead: &LeadView| (lead.account.clone(), lead.starts_itself, lead.asks.clone());
-            if setting(&lead) == setting(&asked) {
-                break (lead, ready, offered, turn);
+            let keeps = self.account(&lead.account).await?.keeps;
+            if setting(&lead) == setting(&asked) && keeps == kept {
+                break (lead, ready, turn);
             }
         };
-        if !offered {
-            return Ok(self.store.lead_is_not_offered(SPACE, project).await?);
-        }
+        let ready = match ready {
+            Ok(ready) => ready,
+            Err(why) => {
+                let skipped = self.store.lead_does_not_start(SPACE, project, why);
+                return Ok(skipped.await?);
+            }
+        };
         let account = self.account(&lead.account).await?;
         let base = self.empty_notes(project).await?;
         let (mut policy, reach) = (self.policy(&account), self.reach(&account));
@@ -166,19 +172,22 @@ impl Orchard {
         Ok(offered.await?)
     }
 
-    /// Whether the Lead's tool can work, and whether it has what the owner chose, before it starts by
-    /// itself.
-    async fn is_ready(&self, lead: &LeadView) -> Reply<(bool, bool)> {
+    /// Whether the Lead's tool can work, before it starts by itself. An error says what else is in the way:
+    /// it does not have what the owner chose, or less is left than they keep.
+    async fn is_ready(&self, lead: &LeadView) -> Reply<Result<bool, Skip>> {
         let account = self.account(&lead.account).await?;
         // Before the tool, so that it is not asked for nothing again and again.
         if self.is_known_to_have(&account, &lead.asks).await.is_err() {
-            return Ok((true, false));
+            return Ok(Err(Skip::NotOffered));
         }
         if self.ask_before_start(&account.id).await.is_err() {
-            return Ok((false, true));
+            return Ok(Ok(false));
+        }
+        if self.leaves_the_rest(&account).await.is_err() {
+            return Ok(Err(Skip::KeepsRest));
         }
         let can = self.can_ask(&account, &lead.asks, For::Start).await;
-        Ok((true, can.is_ok()))
+        Ok(can.map(|_| true).map_err(|_| Skip::NotOffered))
     }
 
     /// Before a tap that starts the Lead.
