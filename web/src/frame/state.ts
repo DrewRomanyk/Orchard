@@ -79,7 +79,7 @@ export function inWords(task: TaskSummary, state: State, about: InboxItem[]): st
   const without = withoutOf(task.phases);
   if (without && (state === "on_its_way" || state === "done")) return (state === "done" ? stateWord.done : "Accepted") + without;
   const inside = phasesAt(task, state, about);
-  const word = state === "branch" || !inside[0] ? stateWord[state] : phaseWord[inside[0].status];
+  const word = state === "branch" || !inside[0] ? stateWord[state] : inside.every((phase) => phase.noRoom !== undefined) ? "Waits for room on the disk" : phaseWord[inside[0].status];
   return inside.length ? `${list(inside.map((phase) => phase.name))}: ${word.toLowerCase()}` : word;
 }
 

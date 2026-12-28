@@ -10,8 +10,10 @@ export interface Found {
   id: string;
   /** What the search looks at. */
   label: string;
-  /** Said after it, such as the project of a task. */
-  detail?: string;
+  /** Stands before it and is no part of the name, such as the short name of a task. */
+  before?: ReactNode;
+  /** Stands after it, such as the project of a task. */
+  detail?: ReactNode;
   icon?: ReactNode;
   /** For whoever uses it. */
   to?: string;
@@ -101,8 +103,9 @@ function Inside({ title, placeholder, groups, empty, onPick }: Searching) {
               {(item: Found) => (
                 <Autocomplete.Item key={item.id} value={item} className={row} onClick={() => onPick(item)}>
                   {item.icon}
-                  <OneLine text={item.label} />
-                  {item.detail && <OneLine text={item.detail} className="ml-auto max-w-2/5 shrink-0 pl-2 text-sm text-muted-foreground" />}
+                  {item.before}{item.before && " "}
+                  <OneLine text={item.label} />{" "}
+                  {item.detail && <span className="ml-auto max-w-2/5 min-w-0 shrink-0 pl-2 text-sm text-muted-foreground">{item.detail}</span>}
                   {item.shortcut && <kbd className="ml-auto pl-4 font-sans text-xs text-muted-foreground">{item.shortcut}</kbd>}
                 </Autocomplete.Item>
               )}

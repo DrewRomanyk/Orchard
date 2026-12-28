@@ -2,6 +2,7 @@
   "rollouts": [],
   "artifacts": [],
   "id": "t-pays",
+  "shortName": "ORC-7",
   "projectId": "prj-orchard",
   "title": "Show who pays before every start",
   "workflow": "Build and review",

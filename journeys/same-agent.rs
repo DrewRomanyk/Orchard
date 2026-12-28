@@ -687,6 +687,34 @@ fn a_dropped_task_keeps_no_conversation() {
     orchard.stop();
 }
 
+/// Whatever a link leads to is not Orchard's to remove.
+#[test]
+fn a_conversation_behind_a_link_stays() {
+    let (story, orchard) = Story::with_a_result();
+    orchard.stop();
+    let (own, outside) = (
+        story.place.data().join("private/conversations"),
+        story.place.path("outside"),
+    );
+    fs::rename(&own, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &own).unwrap();
+    let orchard = Orchard::start(&story.place);
+    let task = orchard.task(&story.task);
+    orchard.tap(&format!("/api/tasks/{}/drop", story.task), &dropping(&task));
+    // A new Orchard looks at once.
+    orchard.stop();
+    let orchard = Orchard::start(&story.place);
+    sleep(Duration::from_millis(1500));
+    assert_eq!(story.conversations().len(), 1);
+    // With a real folder again, the next Orchard finishes it.
+    orchard.stop();
+    fs::remove_file(&own).unwrap();
+    fs::rename(&outside, &own).unwrap();
+    let orchard = Orchard::start(&story.place);
+    story.until_kept(0);
+    orchard.stop();
+}
+
 /// An archived one can come back, and a deleted one cannot.
 #[test]
 fn a_conversation_goes_with_its_project() {

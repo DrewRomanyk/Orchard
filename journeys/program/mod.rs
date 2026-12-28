@@ -37,8 +37,10 @@ pub const STAND_IN: &str = "stand-in";
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Limits of the Host that no test here is about. One that is starts it with [`REAL_LIMITS`].
-const LIMITS: &str = "look around=1000|ask a plugin again=1000|last words=6000|last calls=1000|\
+pub const LIMITS: &str = "look around=1000|ask a plugin again=1000|last words=6000|last calls=1000|\
     stop again=1000|look for what is left=1000|look again at github=100";
+/// A large disk with much room, however full the one of this computer is, in millions of bytes.
+const DISK: &str = "500000 1000000";
 /// The Host as an owner has it.
 pub const REAL_LIMITS: Option<(&str, &str)> = Some(("ORCHARD_LIMITS", ""));
 
@@ -551,8 +553,12 @@ impl Orchard {
 
     /// The same, for a point that it can reach before it says its link.
     pub fn dies_at(place: &Place, point: &str) {
+        Self::dies_with(place, &[("ORCHARD_DIE_AT", point)]);
+    }
+
+    pub fn dies_with(place: &Place, variables: &[(&str, &str)]) {
         let program = own(env!("CARGO_BIN_EXE_orchard"));
-        let mut command = Self::command(&program, place, &[("ORCHARD_DIE_AT", point)]);
+        let mut command = Self::command(&program, place, variables);
         wait_for_death(&mut command.stdout(Stdio::null()).spawn().unwrap());
     }
 
@@ -675,6 +681,7 @@ impl Orchard {
             .env("PATH", path)
             .env("USER", "Drew")
             .env("ORCHARD_LIMITS", LIMITS)
+            .env("ORCHARD_DISK", DISK)
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
         command.envs(variables.iter().copied());

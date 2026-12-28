@@ -16,16 +16,24 @@ use orchard_packs::{Extension, Item, Job, Observation, Request, Why};
 use orchard_runner::{
     Attempt, CheckRoom, Commit, GuardCommand, Network, Project, Sandbox, mise_trust,
 };
-use orchard_store::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
+use orchard_store::{CheckOn, CheckState, NextCheck, OUTPUT_BYTES, ProjectCheck};
 use tokio::time::sleep;
 
 use super::{
-    Orchard, Reply, SPACE, blocking, downloads::changed_since, fault, lock, owner::outdated, runner,
+    Orchard, Reply, SPACE, blocking,
+    disk_room::Taken,
+    downloads::{changed_since, used},
+    fault, lock,
+    owner::outdated,
+    runner,
 };
 use crate::types::StopCheck;
 
 /// How often to look whether a running check still matters.
 const LOOK: Duration = Duration::from_millis(500);
+
+/// How often a check that waits looks whether there is room now.
+pub(super) const LOOK_FOR_ROOM: Duration = Duration::from_secs(5);
 
 /// How long a check that Orchard could not hold any more gets to stop.
 const GRACE: Duration = Duration::from_secs(5);
@@ -43,6 +51,11 @@ const LOOPBACK_IS_SHUT: &str = "If this check needed a server that it did not st
     start the server.";
 
 const BY_OWNER: &str = "You stopped it.";
+
+/// Said by a check that filled the disk twice.
+const NO_ROOM: &str = "This check has no result, because the disk of this computer was full while it \
+    ran. That says nothing about the work. It ran twice, so it may be the check that needs so much. \
+    Make room, and then run the checks again.";
 
 /// Said by a check that nobody needs any more.
 const REPLACED: &str = "Stopped, because there is a newer save or a newer try.";
@@ -143,6 +156,8 @@ pub enum Outcome {
     Ended(CheckState, String),
     /// Ended early on request, with the last it printed.
     Stopped(String),
+    /// There was no room on the disk while it ran, so what it says does not count.
+    NoRoom(String),
     /// Orchard closes, so the next start runs it again.
     LeftOver,
 }
@@ -158,6 +173,10 @@ impl Outcome {
             Self::LeftOver => stopped(BY_OWNER, ""),
             Self::Stopped(printed) if by_owner => stopped(BY_OWNER, &printed),
             Self::Stopped(printed) => stopped(otherwise, &printed),
+            Self::NoRoom(printed) if by_owner => stopped(BY_OWNER, &printed),
+            Self::NoRoom(printed) => {
+                Some((CheckState::Unknown, ended_early(NO_ROOM, "", &printed)))
+            }
             Self::Ended(state, output) if by_owner && state != CheckState::Unknown => {
                 stopped(BY_OWNER, &output)
             }
@@ -195,7 +214,7 @@ impl Orchard {
 
     /// False if nothing waits.
     async fn run_next(&self, project: &str) -> Reply<bool> {
-        let Some(next) = self.store.next_check(SPACE, project).await? else {
+        let Some((next, room)) = self.next_with_room(project).await? else {
             return Ok(false);
         };
         let project = self.project_view(project).await?;
@@ -229,13 +248,15 @@ impl Orchard {
             by_owner: false,
         };
         lock(&self.checks.now).insert(project.id.clone(), now);
+        let ran = check.clone();
         self.changed();
         // The store tells only the tasks with this commit, but the others wait for it.
         self.tell_project(&project.id);
         fault::point("check started");
-        let outcome = self.run_while_wanted(on, attempt, check, &stop).await;
+        let running = self.run_while_wanted(on, attempt, check, &stop, room);
+        let outcome = running.await;
         // It counts as running until its end is stored, so that a stop meanwhile is not refused.
-        let kept = self.keep_outcome(on, attempt, outcome).await;
+        let kept = self.keep_outcome(on, attempt, &ran, outcome).await;
         lock(&self.checks.now).remove(&project.id);
         let kept = kept?;
         if kept {
@@ -245,15 +266,62 @@ impl Orchard {
         Ok(kept)
     }
 
+    /// The next check once there is room for it. Until then it only waits, so it costs no try. `None` if
+    /// nothing waits, or if Orchard closes.
+    async fn next_with_room(&self, project: &str) -> Reply<Option<(NextCheck, Taken)>> {
+        let mut closing = self.closing.subscribe();
+        let found = loop {
+            // Asked each time, because the owner can archive the project or run others meanwhile.
+            let Some(next) = self.store.next_check(SPACE, project).await? else {
+                break None;
+            };
+            let lack = match self.room_for_check(project).await {
+                Ok(room) => break Some((next, room)),
+                Err(lack) => lack,
+            };
+            if self.check_waits(project, Some(lack)) {
+                self.everything_changed();
+            }
+            fault::point("check waits for room");
+            tokio::select! {
+                () = sleep(fault::limit("look for room", LOOK_FOR_ROOM)) => {}
+                _ = closing.wait_for(|closing| *closing) => break None,
+            }
+        };
+        if self.check_waits(project, None) {
+            self.everything_changed();
+        }
+        Ok(found)
+    }
+
     /// False if the next start runs it again.
     async fn keep_outcome(
         &self,
         on: CheckOn<'_>,
         attempt: i64,
+        ran: &ProjectCheck,
         outcome: Reply<Reply<Outcome>>,
     ) -> Reply<bool> {
-        let now = lock(&self.checks.now).get(on.project).cloned();
-        let by_owner = now.is_some_and(|now| now.by_owner);
+        let had_no_room = matches!(outcome, Ok(Ok(Outcome::NoRoom(_))));
+        let (by_owner, runs_again) = {
+            let mut now = lock(&self.checks.now);
+            let by_owner = now.get(on.project).is_some_and(|now| now.by_owner);
+            let crowded = &self.disk_room;
+            // It is still the next one, and waits for room. Not a third time, or a check that fills the
+            // disk by itself would never end.
+            let runs_again =
+                had_no_room && !by_owner && !crowded.was_crowded(on.project, on.commit, ran);
+            match runs_again {
+                // In the same moment, or a stop would be taken that nobody reads any more.
+                true => _ = now.remove(on.project),
+                false => crowded.is_not_crowded(on.project, on.commit, ran),
+            }
+            (by_owner, runs_again)
+        };
+        if runs_again {
+            fault::point("check runs again");
+            return Ok(true);
+        }
         let (state, output) = match outcome {
             Ok(outcome) => match outcome?.told(by_owner, REPLACED) {
                 Some(told) => told,
@@ -280,8 +348,9 @@ impl Orchard {
         attempt: i64,
         check: ProjectCheck,
         stop: &Arc<AtomicBool>,
+        room: Taken,
     ) -> Reply<Reply<Outcome>> {
-        let running = self.run_check(on.project, on.commit, check, stop.clone());
+        let running = self.run_check(on.project, on.commit, check, stop.clone(), room);
         tokio::pin!(running);
         loop {
             tokio::select! {
@@ -341,14 +410,55 @@ impl Orchard {
         true
     }
 
-    /// Runs it on this commit until `stop` ends it.
+    /// Runs it on this commit until `stop` ends it, or until the disk is full. `room` is kept until its
+    /// files are there.
     pub(super) async fn run_check(
         &self,
         project: &str,
         commit: &str,
         check: ProjectCheck,
         stop: Arc<AtomicBool>,
+        room: Taken,
     ) -> Reply<Outcome> {
+        // Beside the owner's stop, which means something else.
+        let ends = Arc::new(AtomicBool::new(false));
+        let stops = [stop.clone(), ends.clone()];
+        let running = self.run_check_in(project, commit, check, stops, room);
+        tokio::pin!(running);
+        let mut was_crowded = false;
+        let ended = loop {
+            tokio::select! {
+                ended = &mut running => break ended,
+                () = sleep(fault::limit("look at a check", LOOK)) => {
+                    was_crowded |= self.is_crowded();
+                    if was_crowded || stop.load(Ordering::SeqCst) {
+                        ends.store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+        };
+        Ok(match ended {
+            Ok((Outcome::Stopped(printed), _)) if was_crowded => Outcome::NoRoom(printed),
+            // It ended by itself between two looks, or had not even begun.
+            Ok((Outcome::Ended(CheckState::Fail | CheckState::Unknown, said), true)) => {
+                Outcome::NoRoom(said)
+            }
+            Ok((outcome, _)) => outcome,
+            Err(_) if was_crowded || self.is_crowded() => Outcome::NoRoom(String::new()),
+            Err(refusal) => return Err(refusal),
+        })
+    }
+
+    /// Also says whether the disk was full as it ended, before its folders went. The first of `stops`
+    /// only keeps it from beginning, the second one also ends it.
+    async fn run_check_in(
+        &self,
+        project: &str,
+        commit: &str,
+        check: ProjectCheck,
+        stops: [Arc<AtomicBool>; 2],
+        room: Taken,
+    ) -> Reply<(Outcome, bool)> {
         let copy = self.copy_of(project).await?;
         let at = Commit::parse(commit)?;
         let checks = self.places.checks();
@@ -364,7 +474,6 @@ impl Orchard {
                 input: serde_json::json!({ "command": check.command }),
             }],
         };
-        let flag = stop.clone();
         let loopback = check.loopback;
         let ran = blocking(move || {
             // Before anything is made for a check that cannot run.
@@ -379,16 +488,29 @@ impl Orchard {
                     true => Network::Loopback,
                     false => Network::Closed,
                 };
-                let mut room =
-                    orchard.room_for(&project, &copy, &at, &attempt, sandbox, network)?;
+                let laid_out = orchard.room_for(&project, &copy, &at, &attempt, sandbox, network);
+                drop(room);
+                let mut room = laid_out?;
                 room.readable.push(extension.folder().canonicalize()?);
-                in_room(&room, &attempt, program, &extension, &request, &flag)
+                fault::point("check begins");
+                if stops.iter().any(|stop| stop.load(Ordering::SeqCst)) {
+                    return Ok(None);
+                }
+                in_room(&room, &attempt, program, &extension, &request, &stops[1]).map(Some)
             };
             let ran = run();
+            let is_full = orchard.is_crowded();
             let gone = end(attempt)?;
-            Ok::<_, orchard_runner::Error>((ran?, gone, notice))
+            Ok::<_, orchard_runner::Error>((ran, is_full, gone, notice))
         });
-        let ((ran, printed), gone, notice) = ran.await??;
+        let (ran, is_full, gone, notice) = ran.await??;
+        let (ran, printed) = match ran {
+            Err(_) if is_full => return Ok((Outcome::NoRoom(String::new()), true)),
+            Ok(None) if self.is_closing() => return Ok((Outcome::LeftOver, is_full)),
+            Ok(None) => return Ok((Outcome::Stopped(String::new()), is_full)),
+            Ok(Some(ran)) => ran,
+            Err(error) => return Err(error.into()),
+        };
         let opens = loopback && CheckRoom::LOOPBACK_OPENS;
         let told = |state, said: String| {
             let shut =
@@ -408,7 +530,8 @@ impl Orchard {
             };
             let said = format!("{NOBODY_KNOWS} {reach}\n{log}");
             let state = CheckState::Unknown;
-            return Ok(Outcome::Ended(state, told(state, said)));
+            // That something may still run is more important than the disk.
+            return Ok((Outcome::Ended(state, told(state, said)), false));
         }
         let outcome = match ran {
             Ok(seen) => outcome(&seen),
@@ -423,7 +546,7 @@ impl Orchard {
                 Outcome::Ended(CheckState::Unknown, said)
             }
         };
-        Ok(match outcome {
+        let outcome = match outcome {
             Outcome::Ended(CheckState::Fail, said) => {
                 let look = move || changed_since(&prepared, &whole, &checked);
                 // It is only a hint, so the check has failed also without it.
@@ -433,7 +556,8 @@ impl Orchard {
             }
             Outcome::Ended(state, said) => Outcome::Ended(state, told(state, said)),
             left => left,
-        })
+        };
+        Ok((outcome, is_full))
     }
 
     /// Copies the commit into the folders of this try, with the downloads that the owner prepared,
@@ -467,7 +591,9 @@ impl Orchard {
             env: tools.env,
         };
         let prepared = self.places.prepared(project);
+        let _held = self.use_downloads();
         if prepared.is_dir() {
+            used(&prepared);
             room.use_prepared(&prepared)?;
         }
         Ok(room)
@@ -501,7 +627,7 @@ pub fn end(attempt: Attempt) -> orchard_runner::Result<bool> {
 
 /// Says why there is no result, with what is known about it. The store keeps only the end of a
 /// long text, so this makes sure that the reason is not what gets lost.
-fn ended_early(why: &str, log: &str, printed: &str) -> String {
+pub(super) fn ended_early(why: &str, log: &str, printed: &str) -> String {
     let last = |text: &str, bytes: usize| {
         let from = text.ceil_char_boundary(text.len().saturating_sub(bytes));
         text[from..].to_owned()

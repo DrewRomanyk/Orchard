@@ -2,6 +2,7 @@
   "rollouts": [],
   "artifacts": [],
   "id": "t-drafts",
+  "shortName": "ORC-3",
   "projectId": "prj-orchard",
   "title": "Package skills without their drafts",
   "workflow": "Build and review",

@@ -14,6 +14,7 @@ use crate::{
     board::{Board, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     conversations::{Conversation, left_of},
+    identities::{self, Identity},
     leads::{Which, hand_up, hand_up_held},
     pauses,
     read::{open_tasks, settled},
@@ -72,6 +73,9 @@ pub struct SeenArchiving<'a> {
 pub struct ArchivedProject {
     pub id: String,
     pub name: String,
+    pub identity: Identity,
+    /// The keys that it had before, oldest first.
+    pub earlier_keys: Vec<String>,
     pub repo: String,
     pub git: String,
     pub base: String,
@@ -231,6 +235,8 @@ impl Store {
 
     /// The ones that the owner can bring back, the newest first.
     pub async fn archived_projects(&self, space: &str) -> Result<Vec<ArchivedProject>> {
+        let mut tx = self.0.begin().await?;
+        let identities = identities::all(&mut tx, space).await?;
         let rows = sqlx::query(concat!(
             "SELECT j.id, j.name, j.repo, j.git, j.base, r.pause, r.at, r.by, ",
             open_tasks!(),
@@ -242,11 +248,15 @@ impl Store {
             WHERE r.space=? ORDER BY r.pause DESC"
         ))
         .bind(space)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await?;
         let archived = rows.iter().map(|row| {
+            let id: String = row.try_get("id")?;
+            let (identity, earlier_keys) = identities::of(&identities, &id)?;
             Ok(ArchivedProject {
-                id: row.try_get("id")?,
+                id,
+                identity,
+                earlier_keys,
                 name: row.try_get("name")?,
                 repo: row.try_get("repo")?,
                 git: row.try_get("git")?,
@@ -541,6 +551,11 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     }
     for (statement, which) in [
         ("DELETE FROM drafts WHERE space=? AND project IN ", &ids),
+        // Its keys stay taken, or an old name could lead to a task of another project.
+        (
+            "UPDATE project_keys SET project=NULL WHERE space=? AND project IN ",
+            &ids,
+        ),
         ("DELETE FROM projects WHERE space=? AND id IN ", &ids),
         // One that no worker took names none.
         ("DELETE FROM deliveries WHERE space=? AND phase IN ", &ids),

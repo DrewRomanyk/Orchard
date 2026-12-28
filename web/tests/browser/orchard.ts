@@ -169,6 +169,20 @@ export async function tapRow(row: Locator): Promise<void> {
   await row.page().mouse.click(at!.x, at!.y);
 }
 
+/** Which project a form is for, and the menu with which one picks another. */
+export const projectChoice = (page: Page): Locator => page.getByRole("button", { name: /^Project: / });
+export async function pickProject(page: Page, name: string): Promise<void> {
+  await projectChoice(page).click();
+  await tapRow(page.getByRole("menuitemradio", { name, exact: true }));
+  await expect(projectChoice(page)).toHaveAccessibleName(`Project: ${name}`);
+}
+
+/** The last row of that menu, where a form lets one add a project. */
+export async function addProject(page: Page): Promise<void> {
+  await projectChoice(page).click();
+  await tapRow(page.getByRole("menuitem", { name: "New project…", exact: true }));
+}
+
 /** One of the things that one can do with a page, in its "…". */
 export async function pick(page: Page, name: string): Promise<void> {
   await page.getByRole("button", { name: "More", exact: true }).click();
@@ -220,7 +234,7 @@ export const beside = (page: Page, name: "Conversation" | "Changes" | "Checks" |
   page.getByRole("complementary", { name }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) }) }));
 
 /** What a task is at. */
-export const standing = (page: Page): Locator => page.locator("#main header p").first();
+export const standing = (page: Page): Locator => page.locator("#main header [data-slot=standing]");
 
 /** Opens the menu of a task, takes this from it, and gives the window that it opens. */
 export async function more(page: Page, name: string | RegExp): Promise<Locator> {

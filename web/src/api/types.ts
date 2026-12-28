@@ -33,6 +33,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/tasks NewTask → Task
  * POST   /api/projects/:id/reviews StartReview → Task  Makes the task for the pull request that was read last, approves its design and starts it
  * POST   /api/projects/:id/settings ChangeProject → Project
+ * POST   /api/projects/:id/identity SetIdentity → Project  How it looks, and the key of its tasks. The old key still finds them
  * POST   /api/projects/:id/priority SetPriority → Project  Starts nothing, like the next two
  * POST   /api/projects/:id/upstream SetUpstream → Project
  * GET    /api/projects/:id/pause           Pausing     What a tap on one of the next two would be about now
@@ -59,6 +60,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/previews/stop {previewId} → Preview[]
  * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
+ * GET    /api/task-names/:id               FoundTask   By a name such as `RGW-14`, also with a key that its project had before
  * GET    /api/tasks/:id/review-text        ReviewText  For the owner to copy from an accepted review. Asks nobody and sends nothing
  * GET    /api/tasks/:id/pull-request       PullRequest  What would be sent. Asks GitHub, and sends nothing
  * GET    /api/initiatives                  InitiativeSummary[], oldest first

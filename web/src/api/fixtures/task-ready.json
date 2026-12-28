@@ -2,6 +2,7 @@
   "rollouts": [],
   "artifacts": [],
   "id": "t-logs",
+  "shortName": "ORC-5",
   "projectId": "prj-orchard",
   "title": "Keep long logs readable",
   "workflow": "Build and review",

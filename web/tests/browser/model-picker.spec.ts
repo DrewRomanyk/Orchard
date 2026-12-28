@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { audit, chosen, dock, expect, picker, takeRow, test, type Orchard } from "./orchard.ts";
 
@@ -11,6 +11,14 @@ const marks = ({ mock }: Orchard, ...models: string[]) => { mock.favorites = mod
 const lifts = (page: Page) => chosen(start(page)).evaluate((button) => {
   for (let at: Element | null = button; at; at = at.parentElement) at.scrollBy(0, button.getBoundingClientRect().top - 120);
 });
+/**
+ * Where the browser draws it. A picker above its button grows downward first, and is put back in its place before that same
+ * frame is drawn. `boundingBox` can look in between, at what nobody sees.
+ */
+const drawn = (one: Locator) => one.evaluate((el) => new Promise<{ x: number; y: number; width: number; height: number }>((done) => {
+  const look = new IntersectionObserver(([seen]) => { look.disconnect(); const { x, y, width, height } = seen!.boundingClientRect; done({ x, y, width, height }); });
+  look.observe(el);
+}));
 const until = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
 test("a favorite stands on top in every browser, and the rest of the list is folded", async ({ page, orchard, browser }) => {
@@ -370,7 +378,7 @@ test("the picker stays inside the window at any size, over the page and no part 
     await expect(row(open, "Codex, GPT Large")).toBeVisible();
     await takeRow(open.getByRole("button", { name: /^All models/ }));
     await expect(open.getByText("gpt-with-a-very-long-name-that-has-no-space-at-all-0", { exact: true })).toBeVisible();
-    const box = (await open.boundingBox())!;
+    const box = await drawn(open);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(size.width);

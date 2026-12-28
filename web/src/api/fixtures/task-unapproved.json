@@ -2,6 +2,7 @@
   "rollouts": [],
   "artifacts": [],
   "id": "t-guide",
+  "shortName": "ORC-8",
   "projectId": "prj-orchard",
   "title": "Write the first-run guide",
   "workflow": "Build and review",

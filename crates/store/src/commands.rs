@@ -90,6 +90,14 @@ pub enum Refusal {
     Schedule(String),
     /// Some people get this flag, and nobody would watch it any more. This is its title.
     FlagIsOpen(String),
+    /// Another project has this key or had it.
+    KeyTaken {
+        key: String,
+        /// Its name. `None` once it is deleted.
+        by: Option<String>,
+        /// It has it now.
+        now: bool,
+    },
     /// Half of a pull request is outside already. This is the title of its task.
     HalfSent(String),
 }

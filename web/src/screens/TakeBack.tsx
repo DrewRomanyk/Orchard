@@ -5,6 +5,7 @@ import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Wait } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
@@ -83,7 +84,7 @@ function Ask({ yes, cancel }: { yes: Yes; cancel: () => void }) {
 /** Accounts belong to no project, so a Lead needs the name of its own. Threads belong to none either. */
 function Who({ of }: { of: RunsNow }): ReactNode {
   const projects = useRead(paths.read.projects).value;
-  const project = projects?.find(({ id }) => id === of.projectId)?.name;
+  const project = projects?.find(({ id }) => id === of.projectId);
   if (of.threadId !== undefined) return <>The thread <a className="text-primary" href={href(["threads", of.threadId])}><Inert text={of.title ?? "without a name"} /></a></>;
-  return of.taskId === undefined ? <>The Lead of <Inert text={project ?? "a project"} /></> : <Worker of={of} />;
+  return of.taskId === undefined ? <>The Lead of {project ? <ProjectName of={project} /> : "a project"}</> : <Worker of={of} />;
 }

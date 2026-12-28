@@ -2,6 +2,7 @@
   "rollouts": [],
   "artifacts": [],
   "id": "t-index",
+  "shortName": "ORC-9",
   "projectId": "prj-orchard",
   "title": "List every journey in one index",
   "workflow": "Build and review",

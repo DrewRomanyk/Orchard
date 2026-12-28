@@ -48,10 +48,12 @@ impl Orchard {
             if let Err(refusal) = self.tidy(&worker).await {
                 let name = places::run_name(&worker);
                 eprintln!("What run {name} left is still there: {}", refusal.message);
+                self.untidy(&worker);
             }
         }
+        let places = self.places.clone();
         blocking(move || {
-            for folder in unused {
+            for folder in unused.into_iter().filter(|one| places.is_inside(one)) {
                 if let Err(error) = orchard_runner::remove(&folder) {
                     eprintln!("{error}");
                 }
@@ -63,6 +65,7 @@ impl Orchard {
     /// Checks of the last Host. None of this one starts before they are gone.
     async fn end_old_checks(&self) -> Reply<()> {
         let folder = self.places.checks();
+        self.places.only_inside(&folder.join("any"))?;
         blocking(move || {
             for attempt in Attempt::left(&folder)? {
                 match checks::end(attempt) {
@@ -101,6 +104,10 @@ impl Orchard {
             if self.live.has(&run.worker) {
                 continue;
             }
+            let is_untouched = run.active && run.process.is_none() && run.plugin.is_none();
+            if is_untouched && self.goes_on_waiting(&run.worker).await {
+                continue;
+            }
             // Nobody listens, because there is no process to tell anything.
             let _ = self.live.add(&run.worker);
             // A plugin's product can be away for long, so the start waits only for the others.
@@ -114,7 +121,11 @@ impl Orchard {
     }
 
     async fn settle_one(self, run: Loose) {
-        let end = if run.active {
+        // Its end can be known, and only the database did not take it.
+        let known = self.remembered_end(&run.worker);
+        let end = if let Some(end) = known {
+            end
+        } else if run.active {
             End::new(Ending::Lost, "Orchard stopped while this was running.").because(Reason::Lost)
         } else {
             // Something else ended it before. If that is recorded already, it holds.
@@ -131,15 +142,15 @@ impl Orchard {
         let remains = run.plugin.map(|run| Remains::Plugin(run, None));
         let remains = remains.or(process);
         let remains = remains.filter(|_| !run.stopped);
-        let settled = async {
-            // Its tool can have shortened the conversation, and nobody heard of it.
-            if has_run_unseen {
-                self.store.brief_may_be_gone(&run.worker).await?;
-            }
-            self.settle(&run.worker, end, remains).await
+        self.forget_wait(&run.worker);
+        // Its tool can have shortened the conversation, and nobody heard of it.
+        let noted = match has_run_unseen {
+            true => self.store.brief_may_be_gone(&run.worker).await,
+            false => Ok(()),
         };
-        if let Err(refusal) = settled.await {
-            self.not_finished(&run.worker, &refusal).await;
+        match noted {
+            Ok(()) => self.settle_or_again(&run.worker, end, remains).await,
+            Err(error) => self.not_finished(&run.worker, &error.into()).await,
         }
         self.live.remove(&run.worker);
         self.changed();

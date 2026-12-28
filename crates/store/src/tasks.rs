@@ -10,6 +10,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     drafts::{End, end},
     events::HostEvent,
+    identities,
     initiatives::takes_no_more,
     left_out::{ends, is_left_out},
     rollouts::{MayMove, begin, moves},
@@ -349,9 +350,10 @@ pub(crate) async fn insert(
     new: NewTask<'_>,
 ) -> Result<(String, Vec<String>)> {
     let id = new_id(tx, "t").await?;
+    let number = identities::next_number(tx, space, new.project).await?;
     sqlx::query(
-        "INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot)
-        VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO tasks(space,id,project,title,outcome,workflow,snapshot,number)
+        VALUES (?,?,?,?,?,?,?,?)",
     )
     .bind(space)
     .bind(&id)
@@ -360,6 +362,7 @@ pub(crate) async fn insert(
     .bind(new.outcome)
     .bind(new.workflow)
     .bind(new.snapshot)
+    .bind(number)
     .execute(&mut *tx)
     .await?;
     sqlx::query("INSERT INTO plans(space,task) VALUES (?,?)")

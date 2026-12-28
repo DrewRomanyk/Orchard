@@ -76,7 +76,7 @@ test("a short question is answered in its row, which stays where it is and says 
   await expect(question.getByRole("button")).toHaveText(["Yes, stop there too, suggested", "No, five are enough"]);
   const before = await titles(needs(page));
   await question.getByRole("button", { name: "No, five are enough" }).click();
-  await expect(question).toContainText("DecidedQuestion");
+  await expect(question).toContainText(/Decided\s*ORC-\d+ Question/);
   await expect(question.getByRole("status")).toHaveText("“No, five are enough”. Build goes on.");
   await expect(question.getByRole("button")).toHaveCount(0);
   await expect(question.getByRole("link")).toBeFocused();
