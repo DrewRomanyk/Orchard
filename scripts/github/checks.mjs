@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
 import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
 import { AREAS, saidStrict } from "../strict.mjs";
-import { GUARDED, hidden, last, ONLY_BY_CHANCE, QUICK, read, REPEATED, whyFailed } from "../what-ran.mjs";
+import { hidden, last, ONLY_BY_CHANCE, QUICK, read, REPEATED, whyFailed } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /** Each checkout builds some 6 GB, and cargo never throws away what is old. */
@@ -41,14 +41,13 @@ export function judge({ code, log, runs }) {
   // A test that prints the same words stands above this.
   const result = log.slice(Math.max(0, log.lastIndexOf("\nWhat ran: ")));
   const wrong = steps.filter(one => one.is === "FAIL"), notRun = steps.filter(one => one.is === "not run").map(one => one.name);
-  const left = [steps.length > 0 && `How long each step took:\n${steps.map(({ is, took, name }) => `${is.padEnd(7)} ${took.padStart(9)}  ${name}`).join("\n")}`, ...result.match(new RegExp("^(Repeated: |All that guards ).+$", "gm")) ?? [], leftOut && `Left out here:\n${leftOut}`].filter(Boolean).join("\n\n");
+  const left = [steps.length > 0 && `How long each step took:\n${steps.map(({ is, took, name }) => `${is.padEnd(7)} ${took.padStart(9)}  ${name}`).join("\n")}`, ...result.match(new RegExp("^Repeated: .+$", "gm")) ?? [], leftOut && `Left out here:\n${leftOut}`].filter(Boolean).join("\n\n");
   if (code === 0 && ran === runs && passed > 0 && failed === 0 && steps.every(one => one.is === "pass")) {
     const mac = /^ +The Mac's part, which this change needs/m.test(leftOut) ? "The Mac's part matters here" : "Without the Mac's part", tests = `${passed} tests, ${skipped} skipped, in ${minutes} min`;
     if (runs !== QUICK) return { state: "success", title: `Passed ${runs}: ${tests}. ${mac}`, text: left };
-    // `hasRepeated` and `coveredBy` read these words up to the colon.
+    // `hasRepeated` reads these words up to the colon.
     const [, repeated, brought] = REPEATED.exec(result) ?? [];
-    const guarded = GUARDED.exec(result)?.[1].split(", ").filter(one => AREAS.includes(one)) ?? [];
-    return { state: "success", title: `Passed ${runs}${guarded.length > 0 ? `, all of ${guarded.join(", ")}` : ""}${repeated !== brought ? `, repeated ${repeated} of ${brought}` : ""}: ${tests}. ${mac}`, text: left };
+    return { state: "success", title: `Passed ${runs}${repeated !== brought ? `, repeated ${repeated} of ${brought}` : ""}: ${tests}. ${mac}`, text: left };
   }
   if (wrong.length === 0) return { state: "failure", title: code === 0 ? "Failed: it does not say that everything passed" : `Failed with ${code} before any step did`, text: last(log) };
   const parts = wrong.slice(0, 5).map(({ name, said }) => {

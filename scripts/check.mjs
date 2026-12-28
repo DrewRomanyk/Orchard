@@ -4,7 +4,7 @@
 //   node scripts/check.mjs --changed [base]   only what the changes since `base` need
 //   node scripts/check.mjs --quick [base]     only what is likeliest to break by them, and what guards what they touch, in ten minutes, see budget.mjs
 //   node scripts/check.mjs --mac              what can differ on a Mac, on a Mac. Linux has the rest, see on-a-mac.mjs
-//   --strict <areas>                          with --quick, also all that guards these, see strict.mjs. By itself it takes those that the files need
+//   node scripts/check.mjs --guards <areas> [base]   only all that guards these areas of strict.mjs, however long it takes, for after a quick check
 //   --browser                                 also the browser tests that belong to it
 //   --list                                    only says what would run and what not
 //   --verbose                                 also the output of what passed, and all of what failed
@@ -34,7 +34,7 @@ import { byHow, changedPageTests, changedRustTests, eachChanged, repeatsOfJoinin
 import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
 import { AREAS, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
-import { failedTests, ofFailed, saidBy } from "./what-ran.mjs";
+import { failedTests, GUARDS_OF, ofFailed, saidBy } from "./what-ran.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const ON_A_MAC = "mise exec -- node scripts/check.mjs --mac";
@@ -42,14 +42,17 @@ const ask = (command, ...args) => execFileSync(command, args, { cwd, encoding: "
 
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
-  options: { strict: { type: "string" }, changed: { type: "boolean" }, quick: { type: "boolean" }, mac: { type: "boolean" }, browser: { type: "boolean" }, list: { type: "boolean" }, verbose: { type: "boolean" },
+  options: { guards: { type: "string" }, changed: { type: "boolean" }, quick: { type: "boolean" }, mac: { type: "boolean" }, browser: { type: "boolean" }, list: { type: "boolean" }, verbose: { type: "boolean" },
     after: { type: "string" }, write: { type: "string" }, joint: { type: "boolean" }, known: { type: "string" }, repeated: { type: "string" } },
 });
+/** The areas whose guards run, and nothing else. The rest is as in a quick check, but for the limit of time. */
+const guarded = saidStrict(`Strict: ${flags.guards ?? "no"}`), onlyGuards = guarded.length > 0, isWrong = flags.guards !== undefined && (!onlyGuards || flags.quick || flags.changed);
+if (onlyGuards) flags.quick = true;
 /** One change against its base, and not all that is there. */
 const isBranch = Boolean(flags.changed || flags.quick);
-if (positionals.length > (isBranch ? 1 : 0) || flags.changed && flags.quick || flags.strict !== undefined && !flags.quick || flags.mac && (isBranch || flags.browser)
+if (positionals.length > (isBranch ? 1 : 0) || isWrong || flags.changed && flags.quick || flags.mac && (isBranch || flags.browser)
   || (flags.after || flags.write || flags.joint || flags.known || flags.repeated) && (isBranch || !flags.mac && !flags.browser)) {
-  console.error("Usage: node scripts/check.mjs [--changed [base] | --quick [base] [--strict <areas>]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]\nWith --mac, or with --browser for all of it, also --after <file>, --write <file>, --joint, --known <file> and --repeated <file>");
+  console.error("Usage: node scripts/check.mjs [--changed [base] | --quick [base] | --guards <areas> [base]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]\nWith --mac, or with --browser for all of it, also --after <file>, --write <file>, --joint, --known <file> and --repeated <file>");
   process.exit(2);
 }
 const isMac = process.platform === "darwin";
@@ -72,17 +75,15 @@ for (const disk of [cwd, "/mnt/c"]) {
 let compared, since;
 const { packages, target_directory } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));
 const uses = Object.fromEntries(packages.map(p => [p.name, p.dependencies.filter(d => d.path).map(d => d.name)]));
-const files = flags.mac ? [] : isBranch ? filesSince(positionals[0]) : ["everything"];
+const changedHere = flags.mac ? [] : isBranch ? filesSince(positionals[0]) : ["everything"], files = onlyGuards ? [] : changedHere;
 const needOf = (files, needsAMac) => whatToCheck(files, uses, file => testsWith(cwd, packages, file), needsAMac);
 const need = needOf(files, file => needsAMac(cwd, packages, file, [now(file), before(file)]));
 /** Whether this run has the Mac's part, by itself or beside what the changes need. */
 const withMac = flags.mac || isMac && flags.changed && need.mac.length > 0;
 if (withMac) Object.assign(need, MACS_PART);
 const macWants = isBranch && need.mac.length > 0 && `Because of ${need.mac.slice(0, 5).join(", ")}${need.mac.length > 5 ? ` and ${need.mac.length - 5} more` : ""}`;
-/** The areas of strict.mjs that this quick check runs all of: by the files, and by what somebody said. */
-const why = whyStrict(flags.quick ? changesOf(cwd, since) : []), asked = saidStrict(`Strict: ${flags.strict ?? "no"}`);
-const strict = AREAS.filter(one => why[one].length > 0 || asked.includes(one));
-const guarded = toGuard(why, asked), hasNoLimit = guarded.length > 0;
+/** What makes this change strict. Its guards run after a quick check, by themselves, so that this one stays quick. */
+const why = whyStrict(flags.quick && !onlyGuards ? changesOf(cwd, since) : []), strict = AREAS.filter(one => why[one].length > 0), itsGuards = toGuard(why, []);
 const long = !flags.quick && (withMac || need.killed || need.rust.length === packages.length);
 if (isBranch) {
   const { unknown } = need;
@@ -93,7 +94,8 @@ if (isBranch) {
     console.log(`${why}. It is no short job, so it belongs behind the lock for heavy ones, see AGENTS.md.`);
   }
   console.log(compared);
-  if (strict.length > 0) console.log(`This change is strict, so ${[hasNoLimit && `all that guards ${guarded.join(", ")} runs, however long it takes`, strict.length > guarded.length && `of the scripts that decide what merges their own tests run`].filter(Boolean).join(", and ")}: ${strict.map(one => `${one} because of ${why[one].slice(0, 3).join(", ") || "what somebody said"}${why[one].length > 3 ? ` and ${why[one].length - 3} more` : ""}`).join("; ")}.`);
+  if (onlyGuards) console.log(`This runs all that guards ${guarded.join(", ")}, however long it takes, and nothing else.`);
+  if (strict.length > 0) console.log(`This change is strict: ${strict.map(one => `${one} because of ${why[one].slice(0, 3).join(", ")}${why[one].length > 3 ? ` and ${why[one].length - 3} more` : ""}`).join("; ")}. ${itsGuards.length > 0 ? `After this check it needs: mise exec -- node scripts/check.mjs --guards ${itsGuards.join(",")} --browser` : "Only the scripts that decide what merges changed, and their own tests run here."}`);
   if (macWants) console.log(withMac ? `${macWants}, this also runs the Mac's part.` : `${macWants}, this change also needs the Mac's part, which only a Mac can run: ${ON_A_MAC}`);
 }
 
@@ -170,8 +172,8 @@ const reportOf = name => join(reports, fileOf(name) + ".json");
 const python = ["uv", "run", "--python", "3.13.12"];
 
 const isBrief = true;
-step("Repository", [process.execPath, "scripts/check-repo.mjs"], { isBrief });
-step("Format", ["cargo", "fmt", "--all", "--", "--check"], { isBrief });
+if (!onlyGuards) step("Repository", [process.execPath, "scripts/check-repo.mjs"], { isBrief });
+if (!onlyGuards) step("Format", ["cargo", "fmt", "--all", "--", "--check"], { isBrief });
 if (flags.quick && !files.some(file => file.startsWith("scripts/"))) leftOut.push("The tests of the scripts that choose what runs");
 else step("Script: choice", [process.execPath, "--test", "scripts/budget.test.mjs", "scripts/first-wrong.test.mjs", "scripts/nearest.test.mjs", "scripts/on-a-mac.test.mjs", "scripts/repeat.test.mjs", "scripts/quick.test.mjs", "scripts/strict.test.mjs", "scripts/chance.test.mjs", "scripts/check.test.mjs"]);
 
@@ -326,8 +328,8 @@ const forGuards = new Set();
 /** The page tests that changed or have the name of what did, all of those against a real Host if what they share did, and the guards. */
 function quickBrowser() {
   const own = [...new Set([...files.filter(file => /^web\/tests\/browser\/.*\.spec\.ts$/.test(file) && now(file)), ...testsOfPages(cwd, files)])].map(file => file.slice("web/".length));
-  const isWholePage = EVERY_SPEC.every(name => need.browser.includes(name));
-  const guards = [...(isWholePage ? GUARDS_OF_PAGE : []), ...(need.browser.includes("artifacts") ? ["artifacts"] : [])].map(name => `tests/browser/${name}.spec.ts`);
+  const reached = guarded.includes("rights") ? needOf(changedHere).browser : need.browser, isWholePage = EVERY_SPEC.every(name => reached.includes(name));
+  const guards = [...(isWholePage ? GUARDS_OF_PAGE : []), ...(reached.includes("artifacts") ? ["artifacts"] : [])].map(name => `tests/browser/${name}.spec.ts`);
   const others = [...new Set(guards)].filter(file => !own.includes(file));
   const host = files.some(file => /^web\/(tests\/host\/.*(?<!\.spec)|playwright(\.host)?\.config)\.ts$/.test(file)) ? [""] : [...new Set([...testsOfHost(files), ...hostTestsOfAreas(guarded)])].filter(now).map(file => ` ${file.slice("web/".length)}`);
   const left = EVERY_SPEC.filter(name => !["host", "panel"].includes(name) && ![...own, ...others].includes(`tests/browser/${name}.spec.ts`));
@@ -502,17 +504,15 @@ function itemsOf(one) {
 }
 
 const sum = some => some.reduce((all, one) => all + one, 0);
-/** Of a strict change, when each side began with the repeats. What came before them took as long as it had to. */
-const repeatsFrom = {};
-/** Leaves out of a step what finds no time beside the others that still wait for the same processors, but never a test that the change touched, nor one of a strict change. False if nothing of it is left. */
+/** Leaves out of a step what finds no time beside the others that still wait for the same processors, but never a test that the change touched, nor a guard that somebody asked for. False if nothing of it is left. */
 function fit(one) {
-  if (hasNoLimit && !one.last) return true;
+  if (onlyGuards) return true;
   const folder = folderOf(one);
   if (folder && !listOf(folder)) return true;
   const rivals = steps.filter(other => other.budget && (other === one || !other.is && Boolean(other.last) === Boolean(one.last)
     && (!isSplit || isOfPages(one) && (isOfPages(other) || isOfNone(other)))));
   // What a step needs beside its tests, such as the start of a server.
-  const now = process.uptime(), time = hasNoLimit ? secondsLeft(now, repeatsFrom[sideOf(one)] ??= now) : secondsLeft(now, built);
+  const now = process.uptime(), time = secondsLeft(now, built);
   const left = time - rivals.reduce((all, other) => all + (folderOf(other) ? timesOfPages().steps[keptAs(other)] ?? (keptAs(other) === other.name ? 0 : UNTIMED.build) : 0), 0);
   const fits = fitting(rivals.flatMap(itemsOf), left, item => !one.last && item.rank === CHANGED);
   if (one.budget.wants) {
@@ -572,7 +572,6 @@ function sayLate() {
     ...again.filter(one => one.step.repeats !== 3 && !isWhole(one)).map(({ test, file, name }) => test ? `${test.file.slice("web/".length)}:${test.line}` : `${file} ${name}`),
   ]), all = new Set([...placesOf(brought), ...missed]);
   if (all.size > 0) console.log(`\nRepeated: ${all.size - missed.size} of ${all.size} new and changed tests${missed.size > 0 ? `. Not repeated: ${some([...missed])}` : ""}`);
-  if (hasNoLimit) console.log(`\nAll that guards ${guarded.join(", ")} ran.`);
 }
 
 /** On the processors of its side, if the lane gave each its own. */
@@ -896,7 +895,7 @@ function end(failures) {
   const says = !stopped && !isBranch && verdict(failures, keptByChance, unnamed);
   if (says) console.log(`\n${says}`);
   // `merge.mjs` reads this line, so that nobody takes one of them for another.
-  const what = flags.mac ? "the Mac's part" : flags.quick ? "the quick check" : flags.changed ? "only what the changes need" : flags.browser ? "the whole" : "everything but the browser tests";
+  const what = flags.mac ? "the Mac's part" : onlyGuards ? `${GUARDS_OF} ${guarded.join(", ")}` : flags.quick ? "the quick check" : flags.changed ? "only what the changes need" : flags.browser ? "the whole" : "everything but the browser tests";
   console.log(`\nWhat ran: ${what}, ${seconds(started).trim()}:`);
   for (const one of steps) console.log(`${one.is.padEnd(7)} ${one.took ?? " ".repeat(8)}  ${one.name}`);
   sayKept();

@@ -141,7 +141,7 @@ function merge(number, flag, how) {
   const statuses = statusesOf(head), check = lastLinux(statuses);
   if (!check) refuse(`Nobody has checked #${number} at ${short(head)}. This asks for it: gh pr edit ${number} --add-label check`);
   if (check.state !== "success" || !check.description.startsWith(`Passed ${QUICK}`) && !check.description.startsWith(PASSED_THE_WHOLE)) refuse(`The quick check of #${number} at ${short(head)} is not green: ${check.description}`);
-  const { areas, guarded } = strictnessOf(pull), missing = guarded.filter(one => !coveredBy(check).includes(one));
+  const { areas, guarded } = strictnessOf(pull), missing = guarded.filter(one => !coveredBy(statuses).includes(one));
   if (missing.length > 0) refuse(`#${number} is strict, and its check did not run all that guards ${and(missing)}. Put the line "Strict: ${guarded.join(", ")}" into its text, then take the label "check" off and put it on again.`);
   const reviews = reviewsIn(pull), unread = reviews.find(one => !one.commit), known = reviews.filter(one => one.commit), [open] = openIn(known, head);
   if (unread) refuse(`#${number} has a review that nobody can read, so it may say no: "${unread.line.slice(0, 100)}". Whoever wrote it writes it as the top of merge.mjs says, or deletes it.`);

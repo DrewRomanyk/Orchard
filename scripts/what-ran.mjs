@@ -6,16 +6,21 @@ import { AREAS } from "./strict.mjs";
 export const QUICK = "the quick check";
 /** The line of check.mjs that counts what it repeated of the tests that a change brings. */
 export const REPEATED = /^Repeated: (\d+) of (\d+) new and changed tests/m;
-/** The line of check.mjs that names the areas of strict.mjs of which it ran every test, however long that took. */
-export const GUARDED = /^All that guards (.+) ran\.$/m;
-/** The same, from the status of a commit. */
-export const coveredBy = ({ state, description }) => state !== "success" ? [] : description.startsWith(PASSED_THE_WHOLE) ? AREAS
-  : new RegExp(`^Passed ${QUICK}, all of ([a-z, ]+?)(?:, repeated |:)`).exec(description)?.[1].split(", ") ?? [];
+/** How the name of a check begins that ran only the guards of some areas of strict.mjs, all of them, however long that took. */
+export const GUARDS_OF = "the guards of";
+/** The status of a pull request that says whether these ran, or that nothing needs them. */
+export const SAFETY = "Safety";
+/** The areas whose guards all passed at a commit, by all that was ever said of it, the newest first. */
+export function coveredBy(statuses) {
+  if (lastLinux(statuses)?.state === "success" && lastLinux(statuses).description.startsWith(PASSED_THE_WHOLE)) return AREAS;
+  const last = statuses.find(one => one.context === SAFETY && ["success", "failure"].includes(one.state));
+  return last?.state === "success" ? new RegExp(`^Passed ${GUARDS_OF} ([a-z, ]+):`).exec(last.description)?.[1].split(", ") ?? [] : [];
+}
 /**
  * Whether the status `Linux` of a pull request says that its own check repeated the tests that it brings. One that did
  * so with only some of them says that before the colon. "only what the changes need" is older than 2026-12-28.
  */
-export const hasRepeated = (status) => status?.state === "success" && /^Passed (the quick check|only what the changes need)(, all of [a-z, ]+)?:/.test(status.description);
+export const hasRepeated = (status) => status?.state === "success" && /^Passed (the quick check|only what the changes need):/.test(status.description);
 /** Of `next` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
 export const PASSED_THE_WHOLE = "Passed the whole";
 /** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */
