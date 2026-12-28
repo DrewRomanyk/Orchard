@@ -22,9 +22,51 @@ const textsAt = (root, commits, file) => [...new Set(commits.map(commit => treeO
 const PAGE_TEST = /^(\s*)test(\.(only|fixme|fail|slow))?\((?!\))/;
 const FUNCTION = /^(\s*)(?:pub(?:\([^)]*\))? )?(?:async )?fn (\w+)/;
 
+const RUST_TEXT = /\/\/.*|\/\*[\s\S]*?\*\/|'(?:\\[^\n]+?|[^'\\])'|(?<!\w)b?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"/g;
+const CODE = /\/\/.*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|(?<=(?:^|[(,=:[!&|?{};>]|\breturn)\s*)\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/|[`{}]/g;
+const TEMPLATE = /\\[\s\S]|`|\$\{/g;
+
+/** Where the texts of a file stand that can go over several lines, from the first quote to the last. */
+function* textsIn(file, text) {
+  if (file.endsWith(".rs")) {
+    for (const { 0: found, index } of text.matchAll(RUST_TEXT)) if (/^b?r?#*"/.test(found)) yield [index, index + found.length];
+    return;
+  }
+  // A template can have code inside, and that another template.
+  const open = [];
+  for (let at = 0, begin; ;) {
+    const next = open.at(-1) === "`" ? TEMPLATE : CODE;
+    next.lastIndex = at;
+    const [found] = next.exec(text) ?? [];
+    if (found === undefined) return;
+    at = next.lastIndex;
+    if (next === CODE && found === "}") open.pop();
+    else if (next === TEMPLATE && found === "`") {
+      open.pop();
+      if (!open.includes("`")) yield [begin, at];
+    } else if (found === "`" || found === "{" || found === "${") {
+      if (found === "`" && !open.includes("`")) begin = at;
+      open.push(found);
+    }
+  }
+}
+
+const DEEP = " ".repeat(1000) + "text";
+/** The lines of a file, where one that begins inside a text stands deeper than all code. It can look like anything, such as the end of the test that it belongs to. */
+const linesOf = (file, text) => once(`${file} ${text}`, () => {
+  const lines = text.split("\n"), begins = [0];
+  for (const line of lines) begins.push(begins.at(-1) + line.length + 1);
+  let at = 0;
+  for (const [from, to] of textsIn(file, text)) {
+    while (begins[at] <= from) at++;
+    for (; begins[at] < to; at++) lines[at] = DEEP;
+  }
+  return lines;
+});
+
 /** Each test with its first and last line. One ends at the next line that stands no deeper, as both formatters write it. */
 function testsIn(file, text) {
-  const lines = text.split("\n"), found = [];
+  const lines = linesOf(file, text), found = [];
   lines.forEach((line, at) => {
     const [, indent, name] = (file.endsWith(".rs") ? FUNCTION : PAGE_TEST).exec(line) ?? [];
     if (indent === undefined) return;
@@ -34,7 +76,7 @@ function testsIn(file, text) {
       if (!TEST.test(lines.slice(from, at).join("\n"))) return;
     }
     let to = at;
-    if (!/(\}\);|\})$/.test(line)) do to++; while (to < lines.length - 1 && (lines[to].trim() === "" || lines[to].startsWith(indent + " ")));
+    if (!/(\}\);|\})$/.test(line) || lines[at + 1] === DEEP) do to++; while (to < lines.length - 1 && (lines[to].trim() === "" || lines[to].startsWith(indent + " ")));
     found.push({ from, to, line: at + 1, name });
   });
   return found;
@@ -66,7 +108,7 @@ function namesIn(file, lines) {
     const [, indent, name] = NAMED[isRust ? "rs" : "ts"].exec(line) ?? [];
     if (name === undefined || above(lines, at).some(up => !/^\s*(pub(\([^)]*\))? )?mod \w+ \{$/.test(lines[up]))) return;
     let to = at;
-    if (!/[;}]\s*$/.test(line)) while (to < lines.length - 1 && (lines[to + 1].trim() === "" || indentOf(lines[to + 1]) > indent.length)) to++;
+    if (!/[;}]\s*$/.test(line) || lines[at + 1] === DEEP) while (to < lines.length - 1 && (lines[to + 1].trim() === "" || indentOf(lines[to + 1]) > indent.length)) to++;
     // Its last line stands as deep as its first.
     if (to > at && /^\s*[)\]}]/.test(lines[to + 1] ?? "") && indentOf(lines[to + 1]) === indent.length) to++;
     found.push({ from: at, to, name });
@@ -75,10 +117,10 @@ function namesIn(file, lines) {
 }
 
 /** The lines between the tests that say nothing about how one runs. An import of the page stands above all else, because further down it can be text. */
-function quietIn(file, text) {
+function quietIn(file, lines) {
   const quiet = new Set(), IMPORT = file.endsWith(".rs") ? /^\s*(pub(\([^)]*\))? )?use [\w:{]/ : /^import\b[^(]/;
   let isImport = false, isAbove = true;
-  text.split("\n").forEach((line, at) => {
+  lines.forEach((line, at) => {
     isImport ||= isAbove && IMPORT.test(line);
     if (isImport || /^\s*(\/\/.*)?$/.test(line)) quiet.add(at);
     else if (!file.endsWith(".rs")) isAbove = false;
@@ -93,15 +135,15 @@ function quietIn(file, text) {
  * `from` is where the tests of the file begin. Above it only a function or value counts that is marked as theirs.
  */
 function bodiesIn(file, text, from) {
-  const lines = text.split("\n"), quiet = quietIn(file, text), start = from(text), covered = new Set();
+  const lines = linesOf(file, text), written = text.split("\n"), quiet = quietIn(file, lines), start = from(text), covered = new Set();
   const tests = testsIn(file, text), named = namesIn(file, lines).filter(one => (one.from >= start || FOR_TESTS.test(lines[one.from - 1])) && !tests.some(test => test.from <= one.from && one.from <= test.to));
   const cover = (from, to) => { for (let at = from; at <= to; at++) covered.add(at); };
   // How deep a line stands counts too, from the first one on, because it is what a program of Python does.
-  const said = (from, to) => lines.slice(from, to + 1).filter(line => line.trim() !== "").map(line => `${indentOf(line) - indentOf(lines[from])} ${line.trim()}`).join("\n");
+  const said = (from, to) => written.slice(from, to + 1).filter((_, at) => lines[from + at].trim() !== "").map(line => `${indentOf(line) - indentOf(written[from])} ${line.trim()}`).join("\n");
   for (const { from, to } of [...tests, ...named]) cover(from, to);
   const around = tests.map(one => above(lines, one.line - 1));
   for (const at of around.flat()) cover(at, at);
-  const forAll = lines.map((line, at) => at < start || covered.has(at) || quiet.has(at) || /^\s*[)\]}]+[;,]?$/.test(line) ? "" : line.trimEnd()).filter(Boolean).join("\n");
+  const forAll = written.filter((_, at) => !(at < start || covered.has(at) || quiet.has(at) || /^\s*[)\]}]+[;,]?$/.test(lines[at]))).join("\n");
   return tests.map((one, at) => {
     const parts = [said(one.from, one.to), ...around[at].map(line => said(line, line)), forAll], used = new Set();
     // The list grows on the way, so it also has what those name.

@@ -178,6 +178,25 @@ test("a program in another language inside of a test counts, also where it looks
   assert(changedPageTests(root, [head()], SPEC).length > 0);
 });
 
+test("a text belongs to its test to the last quote, whatever stands in it", () => {
+  // At the left edge, so that nothing but the quotes says where it ends.
+  const program = '5" wide\nfor (const one of all) {\nsay(one);\n}\n\nsay("done");\nfn like_a_test() {}\n';
+  const rust = (said, quote = "'\"'") => `const PLACES: &str = r#"one;\n${said}"#;\n\nfn quotes() -> char {\n    ${quote}\n}\n\n#[test]\nfn asks() {\n    run(PLACES, quotes());\n}\n\n#[test]\nfn writes() {\n    let text = "one;\n${said.replaceAll('"', '\\"')}";\n    run(text);\n}\n\n#[test]\nfn other() {\n    run("}\n");\n\n    run();\n}\n`;
+  const page = said => `const quote = /[\`"]/;\n\nconst PLACES = \`one;\n${said}\`;\n\ntest("asks", async () => {\n  run(PLACES);\n});\n\ntest("writes", async () => {\n  run(\`\n\n\${of.map(one => \`{\n\${one}\`)}\n${said}\`);\n});\n\ntest("other", async () => {\n  run();\n\n  run();\n});\n`;
+  commit("journeys/way.rs", rust(program));
+  commit(SPEC, page(program));
+  const changed = (inRust, inPage) => {
+    write("journeys/way.rs", inRust);
+    write(SPEC, inPage);
+    return [changedRustTests(root, packages(), [head()], "journeys/way.rs").map(one => one.split(" ")[1]), changedPageTests(root, [head()], SPEC).map(one => /"(\w+)"/.exec(inPage.split("\n")[one.split(":")[1] - 1])[1])];
+  };
+  for (const [what, from, to] of [["a bracket that moves", '}\n\nsay("done");\n', '\nsay("done");\n}\n'], ["a blank line", "\n\n", "\n"], ["how deep it stands", "say(one)", "  say(one)"], ["what looks like a comment", "say(one);", "say(one);\n// x"]]) {
+    const next = program.replace(from, to);
+    assert.deepEqual(changed(rust(next), page(next)), [["asks", "writes"], ["asks", "writes"]], what);
+  }
+  assert.deepEqual(changed(rust(program).replace("    run(\"}\n\");\n\n", "    run(\"}\n\");\n"), page(program).replace("  run();\n\n", "  run();\n")), [[], []], "a blank line of the code");
+});
+
 test("what helps the tests of a library counts, however their module is marked, and also without one", () => {
   const tests = "#[test]\nfn one() {\n    help();\n}\n\nfn help() {\n    wait(LIFE);\n}\n\n#[test]\nfn two() {}\n", life = "const LIFE: u8 = 3;\n";
   const library = mark => `pub fn code() -> u8 {\n    1\n}\n\n${mark ? `${mark}mod tests {\n${(life + tests).replaceAll(/^(?=.)/gm, "    ")}}\n` : tests + life}`;

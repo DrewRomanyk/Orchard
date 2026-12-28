@@ -45,6 +45,7 @@ test("what touches the room, a right or somebody outside has the guards of that,
   has("crates/host/src/bridge/mod.rs", "connected-tool");
   for (const name of ["lead", "beforehand", "first", "threads"]) has(`crates/host/src/orchard/${name}.rs`, "paid-by-use");
   for (const name of ["host/src/orchard/trials", "host/src/orchard/checks", "host/src/orchard/previews", "core/src/room"]) has(`crates/${name}.rs`, "room-on-the-disk");
+  for (const name of ["core/src/artifact", "host/src/orchard/show", "store/src/artifacts", "packs/src/program"]) has(`crates/${name}.rs`, "merged-is-live");
   for (const name of ["program", "group"]) has(`crates/packs/src/${name}.rs`, "act-on-an-artifact");
   const both = guardsOf(["crates/runner/src/git/mod.rs", "crates/store/src/home.rs"], known);
   assert(both.includes("right-repository") && both.includes("sign-in"));

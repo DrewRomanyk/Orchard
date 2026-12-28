@@ -217,7 +217,7 @@ A test that fails now and then costs most in a joint commit. So the change that 
 | The page tests with the name of a changed part of the page, such as `hand-over` for `HandOver.tsx` | 3 times, with `--browser` |
 | A new or altered Rust test | 5 times |
 
-- **A test is altered if anything in its file that decides how it runs is:** its own lines, the loop or group around it, a function or value that it names, also through another one, or what runs before each test. Comments and imports between the tests do not count. Inside of one every line does, because a program in another language can stand there. A changed helper in another file does not count, nor one that a type of the code has only for its tests.
+- **A test is altered if anything in its file that decides how it runs is:** its own lines, the loop or group around it, a function or value that it names, also through another one, or what runs before each test. Comments and imports between the tests do not count. Inside of one every line does, and in a text also a blank one and how deep each stands, because a program in another language can stand there. A changed helper in another file does not count, nor one that a type of the code has only for its tests.
 - **The branch that brings a test repeats it,** in its own check. The joint check on Linux repeats what only the joining made different. It also repeats what a pull request without a good check of its own brings, up to 40 tests of one joint change.
 - **What nobody repeated is named** as `NOT REPEATED` in the joint report, with the files. The label `check` at a pull request before joining it avoids that.
 
