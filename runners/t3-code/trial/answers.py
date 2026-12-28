@@ -351,10 +351,11 @@ class Answers(unittest.TestCase):
                 self.t3.instead["t3_thread_list"] = lambda *asked, page=page: {
                     "threads": [], "nextCursor": page(*asked),
                 }
-                began = time.monotonic()
+                already = len(self.t3.called)
                 self.assertEqual(self.t3.ask("stop")["left"], "unknown")
-                # Many quick pages end at their number, and slow ones at the time for all of them.
-                self.assertLess(time.monotonic() - began, 30 if page == slow else 15)
+                # Many quick pages end at their number, and slow ones at the time for all of them, which is twenty seconds.
+                lists = [tool for tool, _ in self.t3.called[already:] if tool == "t3_thread_list"]
+                self.assertLessEqual(len(lists), 11 if page == slow else 101)
         self.assertEqual(self.t3.acts(), before)
 
     # Closing.
@@ -586,16 +587,23 @@ class Answers(unittest.TestCase):
         late = lambda wanted, usual: (hangs if wanted["afterPosition"] > 0 else slow)(wanted, usual)  # noqa: E731
         items = [FIRST, *(item(at) for at in range(1, 450))]
         self.assertIs(self.after(lambda _: None, items, "449"), False)
-        for name, answer in {
-            "slow": slow, "hangs": hangs, "hangs later": late, "refused": refuse("busy"),
-        }.items():
+
+        def look(answer):
             last(answer)
             began = time.monotonic()
             told = self.t3.look("449")
-            took = time.monotonic() - began
+            return time.monotonic() - began, told
+
+        # One that is refused at once waits for nothing, so it says how slow this computer is.
+        usual, _ = look(refuse("busy"))
+        for name, answer in {
+            "slow": slow, "hangs": hangs, "hangs later": late, "refused": refuse("busy"),
+        }.items():
+            took, told = look(answer)
             self.assertEqual((told["state"]["end"], told["last"]), ({"is": "completed"}, True), name)
             self.assertIsNone(told["facts"]["steered"], name)
-            self.assertLess(took, 5, name)
+            # All of this reading may take three seconds, and one question five. What lies between them tells them apart.
+            self.assertLess(took, usual + 4, name)
 
     def test_a_connection_that_comes_late_does_not_hold_up_the_end_either(self):
         self.assertIs(self.after(lambda _: None, [FIRST, item(1)], "1"), False)
