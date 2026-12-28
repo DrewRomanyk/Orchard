@@ -15,14 +15,15 @@ async function loses({ mock }: Orchard, page: Page, name: string, meanwhile: () 
   mock.changed([], mock.world.projects.map(({ id }) => id));
 }
 
-/** The same change went out twice, word for word, and there is nothing left that the owner has to do before the second one. */
+/** The second tap sends the same change, word for word, and there is nothing left that the owner has to do before the second one. */
 async function again({ sent }: Orchard, page: Page, name: string): Promise<void> {
   await expect(button(page, name)).toHaveAttribute("aria-disabled", "false", { timeout: 8_000 });
   await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
+  // The browser itself repeats a request whose connection broke, so the first tap can have sent several.
+  const before = sent().length;
   await button(page, name).click();
-  await expect.poll(() => sent().length).toBe(2);
-  const [first, second] = sent();
-  expect(second).toEqual(first);
+  await expect.poll(() => sent().length).toBeGreaterThan(before);
+  for (const one of sent()) expect(one).toEqual(sent()[0]);
 }
 
 const writes = async (page: Page, orchard: Orchard, address: string) => {
