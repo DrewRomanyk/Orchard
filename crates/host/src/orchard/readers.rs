@@ -271,6 +271,10 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "Send accepted work to its pull request. The page has what would be sent.",
             None,
         ),
+        InboxKind::ToSettle => (
+            "Say whether accepted work is merged. The page says what is known.",
+            None,
+        ),
         // These need nobody.
         InboxKind::Working | InboxKind::Waiting | InboxKind::LeadAnswered | InboxKind::Done => {
             return None;
@@ -530,12 +534,13 @@ impl Orchard {
     /// Everything that needs the owner, with the tasks that it is about.
     pub(super) async fn needs(&self) -> Reply<(store::InboxView, Inbox)> {
         let known = self.store.inbox(SPACE).await?;
+        let linked = self.linked().await?;
         let items = show::inbox(
             &known,
             &self.around(None).await?,
             &self.half_sent().await?,
             &self.wishes_for_owner().await?,
-            &self.after_the_yes(&known).await?,
+            &self.after_the_yes(&known, &linked).await?,
         );
         let talks = self.store.threads(SPACE).await?.into_iter();
         let now = now();
@@ -544,7 +549,7 @@ impl Orchard {
             proposals: self.store.open_proposals(SPACE).await?,
             drafts: self.store.drafts(SPACE).await?,
             plugins: self.holding_plugins(),
-            kinds: self.standing_kinds().await?,
+            kinds: linked.standing(),
             threads: (talks.filter(|one| threads::needs_a_tap(one, now))).collect(),
         };
         let inbox = show::needs(&known, items, more);
@@ -598,6 +603,7 @@ mod tests {
             Branch,
             PullRequest,
             ToOpen,
+            ToSettle,
         ] {
             let (_, said) = asked(&item("t1", kind, Section::NeedsYou), false).unwrap();
             assert_eq!(said, None, "{kind:?}");

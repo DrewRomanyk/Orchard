@@ -144,7 +144,11 @@ pub use workers::{
     Asks, Batch, Handed, Joins, Order, Progress, Reach, Replaced, Saving, Shown, StartTap, Worker,
 };
 
-use std::{path::Path, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    time::Duration,
+};
 
 use sqlx::{
     ConnectOptions, Connection, Executor, Result, Sqlite, SqliteConnection, SqlitePool,
@@ -493,7 +497,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     let mut never_said_where_undone = false;
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
-    for (table, column, is) in [
+    let additions = [
         ("runs", "asked_model", "TEXT"),
         ("runs", "asked_effort", "TEXT"),
         ("beforehand", "asked_model", "TEXT"),
@@ -700,13 +704,25 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "undone_after",
             "INTEGER CHECK (undone_after >= generation)",
         ),
-    ] {
-        let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
-            .bind(table)
-            .fetch_all(&mut *tx)
-            .await?;
+    ];
+    // Read each table once under the same write lock as the changes. Even data with today's
+    // version can lack individual columns.
+    let tables: BTreeSet<_> = additions.iter().map(|(table, _, _)| *table).collect();
+    let columns: Vec<(String, String)> = sqlx::query_as(
+        "SELECT t.value, c.name FROM json_each(?) t CROSS JOIN pragma_table_info(t.value) c",
+    )
+    .bind(values::json(&tables))
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut known = BTreeMap::<_, BTreeSet<_>>::new();
+    for (table, column) in columns {
+        known.entry(table).or_default().insert(column);
+    }
+    for (table, column, is) in additions {
         // A table that is not there yet gets it with the schema.
-        if !there.is_empty() && !there.iter().any(|known| known == column) {
+        if let Some(there) = known.get_mut(table)
+            && there.insert(column.to_owned())
+        {
             let add = format!("ALTER TABLE {table} ADD COLUMN {column} {is}");
             tx.execute(&*add).await?;
             if (table, column) == ("artifact_actions", "read") {
@@ -822,7 +838,7 @@ async fn holds_no_lock(conn: &mut SqliteConnection) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use std::pin::pin;
+    use std::{pin::pin, sync::Mutex};
 
     use sqlx::ConnectOptions;
 
@@ -832,6 +848,66 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("orchard.db")).await.unwrap();
         (dir, store)
+    }
+
+    #[tokio::test]
+    async fn even_at_the_current_version_each_table_gets_its_own_missing_columns() -> Result<()> {
+        let (dir, store) = store().await;
+        sqlx::raw_sql(
+            "ALTER TABLE runs DROP COLUMN asked_model;
+             ALTER TABLE runs DROP COLUMN asked_effort;
+             ALTER TABLE beforehand DROP COLUMN asked_effort;",
+        )
+        .execute(&store.1)
+        .await?;
+        store.close().await;
+        let reopened = Store::open(&dir.path().join("orchard.db")).await?;
+        for table in ["runs", "beforehand"] {
+            let names: Vec<String> = sqlx::query_scalar(
+                "SELECT name FROM pragma_table_info(?) WHERE name IN ('asked_model', 'asked_effort')
+                 ORDER BY name",
+            )
+            .bind(table)
+            .fetch_all(&reopened.0)
+            .await?;
+            assert_eq!(names, ["asked_effort", "asked_model"], "{table}");
+        }
+        Ok(())
+    }
+
+    /// Each opening of a store pays for these, and it paid for one per possible column before.
+    #[tokio::test]
+    async fn an_opening_asks_for_the_columns_of_all_tables_at_once() -> Result<()> {
+        static ASKED: Mutex<Vec<String>> = Mutex::new(vec![]);
+        struct Ours;
+        impl log::Log for Ours {
+            fn enabled(&self, of: &log::Metadata<'_>) -> bool {
+                of.target() == "sqlx::query"
+            }
+            /// SQLx says each statement on the thread of its connection. Other tests have others.
+            fn log(&self, said: &log::Record<'_>) {
+                if self.enabled(said.metadata()) && std::thread::current().name() == Some("counted")
+                {
+                    ASKED.lock().unwrap().push(said.args().to_string());
+                }
+            }
+            fn flush(&self) {}
+        }
+        log::set_logger(&Ours).unwrap();
+        log::set_max_level(log::LevelFilter::Debug);
+
+        let (dir, store) = store().await;
+        store.close().await;
+        let file = SqliteConnectOptions::new().filename(dir.path().join("orchard.db"));
+        upgrade(&file.thread_name(|_| "counted".into())).await?;
+        let asked = ASKED.lock().unwrap();
+        // 12 when this was written, and more than 90 with a question for each column.
+        assert!(
+            (1..20).contains(&asked.len()),
+            "{}: {asked:#?}",
+            asked.len()
+        );
+        Ok(())
     }
 
     /// Whoever uses the wrong connection for a change hears it at once, and not on a busy day.
