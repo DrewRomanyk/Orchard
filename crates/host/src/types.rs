@@ -222,6 +222,17 @@ words! {
     /// The two amounts an owner can choose in the MVP.
     enum BudgetChoice { NotSet, NoLimit, }
     enum Starts { Ask, Balanced, }
+    /// What follows when a run on a task ended at the limit of its account.
+    ///
+    /// - `reset`: the same agent goes on when the limit starts again.
+    /// - `lighter`: it goes on at once with another model of the same account.
+    /// - `backup`: it goes on at once on another account. A new agent begins there, with the brief and
+    ///   what was saved.
+    enum LimitStep { Reset, Lighter, Backup, }
+    /// - `goes_on`: by itself, as soon as nothing is in the way of it.
+    /// - `taps`: the owner starts it at the account that they chose for this.
+    /// - `asks`: the owner decides, whatever they chose. `says` has the reason.
+    enum NextAtLimit { GoesOn, Taps, Asks, }
     /// `half` did not get to the end. It goes on only with Finish. Of one that was `opened`,
     /// `stands` says how it is now.
     enum SendingState { Sending, Half, Opened, }
@@ -907,6 +918,25 @@ sent! {
         stuck: String,
     }
 
+    /// The newest run of a phase ended at a limit for which the owner had chosen what follows.
+    struct AfterLimit {
+        /// Of that run. `AskAtLimit` sends it back.
+        generation: i64,
+        next: NextAtLimit,
+        step: LimitStep,
+        /// Where it goes on.
+        account_id: Id,
+        ;
+        /// What the next run asks for. Absent if that is nothing.
+        asks: Asks,
+        /// Not before this moment, only for `goes_on`. Absent if it waits for no time.
+        at: String,
+        /// Only for `asks`, a sentence.
+        says: String,
+        /// As in `StartsItself`.
+        stuck: String,
+    }
+
     /// What the plan says beside the design, and what is known about the task's own points.
     struct TaskPlan {
         /// Goes up with every new flag or list of waits. 0 before the first one.
@@ -1224,6 +1254,8 @@ sent! {
         newer_base: String,
         /// Absent if no answer lets it go on by itself, and once it did.
         goes_on: GoesOn,
+        /// Absent as well once another run began, or if the phase waits for something else.
+        after_limit: AfterLimit,
         /// Absent if Orchard never sent it back and does not consider that now.
         tries: Tries,
         run: Run,
@@ -1918,6 +1950,8 @@ sent! {
         kept: KeptAnswer,
         /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
+        /// Absent for one that this Orchard was started without.
+        at_limit: LimitChoice,
         /// The plugin that starts its agents. `reach` is then to be read before each start, and not
         /// as a small note. Only what the owner approved or answered starts by itself.
         plugin: Id,
@@ -1938,6 +1972,38 @@ sent! {
         /// Present if the tool does not say who is signed in. The owner has to read it before
         /// anything starts on it, by a tap or by itself.
         runs_as: String,
+    }
+
+    /// What the owner chose for the moment when a run on a task ends at the limit of this account. Without
+    /// a choice that holds nothing follows, and they are asked.
+    struct LimitChoice {
+        /// Of the newest one, or 0. `SetAtLimit` sends it back with `holds`.
+        number: i64,
+        /// It ends if one of its accounts, who is signed in there or the named model changes, and it never
+        /// comes back.
+        holds: bool,
+        /// Every other account. None if `locked`.
+        backups: Vec<LimitBackup>,
+        ;
+        /// Why the owner can choose nothing here, in a sentence.
+        locked: String,
+        step: LimitStep,
+        /// Where it goes on: the account itself, or the backup.
+        account_id: Id,
+        /// The model that they named for it.
+        asks: Asks,
+        at: String,
+        /// Why it counts no more, in a sentence. Absent if they took it back.
+        ended: String,
+    }
+
+    struct LimitBackup {
+        account_id: Id,
+        /// Nothing goes on by itself there. The owner taps.
+        taps: bool,
+        ;
+        /// Why it cannot be one, in a sentence.
+        why_not: String,
     }
 
     /// Without a yes to this, a run like that keeps its place and nothing else starts in its task.
@@ -3149,6 +3215,13 @@ received! {
         number: i64,
     }
 
+    /// The owner is asked after this run, whatever they chose for the limit of its account.
+    struct AskAtLimit {
+        request_id: RequestId,
+        /// `AfterLimit.generation` on screen.
+        generation: i64,
+    }
+
     /// A question exactly as it was on screen.
     struct SeenRequest { id: Id, version: i64, }
 
@@ -3733,6 +3806,28 @@ received! {
         starts: Starts,
         /// `Account.by_use` on screen, so a yes never counts for other settings.
         by_use: PaidByUse,
+    }
+
+    /// What follows at the limit of an account. It counts for runs that end after this tap.
+    struct SetAtLimit {
+        request_id: RequestId,
+        /// `LimitChoice.number` and `holds` on screen.
+        number: i64,
+        holds: bool,
+        /// Absent if the owner wants to be asked.
+        then: Option<ThenAtLimit>,
+    }
+
+    struct ThenAtLimit {
+        step: LimitStep,
+        /// Where it goes on: the account itself, or the backup.
+        account_id: Id,
+        /// The full name of the model. A lighter one has to be named.
+        asks: Option<Asks>,
+        /// `Account.signed_in` on screen, of the account that has the limit.
+        signed_in: Option<String>,
+        /// The same of `account_id`.
+        theirs: Option<String>,
     }
 
     struct SetFavorite {

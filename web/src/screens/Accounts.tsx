@@ -7,6 +7,7 @@ import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { budgetWord } from "../ui/words.ts";
 import { AskAgain, Kept } from "./AskAgain.tsx";
+import { AtLimit } from "./AtLimit.tsx";
 import { terms } from "./facts.ts";
 import { AllLeft } from "./Left.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
@@ -21,7 +22,7 @@ export function AccountsSection() {
       <p className="lede">Agents run with tools you already signed in to. Orchard never reads their passwords or keys.</p>
       <Wait of={useAccounts()} what="accounts">
         {(accounts) => accounts.length
-          ? <ul className="plain rows">{accounts.map((a) => <Row key={a.id} account={a} />)}</ul>
+          ? <ul className="plain rows">{accounts.map((a) => <Row key={a.id} account={a} accounts={accounts} />)}</ul>
           : <p>No agent tool was found on this computer. Install one, sign in to it, then restart Orchard.</p>}
       </Wait>
       <Plugins />
@@ -81,7 +82,7 @@ function StartsItself({ account }: { account: Account }) {
   );
 }
 
-function Row({ account }: { account: Account }) {
+function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
   // Only another yes of the owner helps then, further down.
   const takenBack = account.plugin !== undefined && account.confirmedAt === undefined;
   return (
@@ -118,6 +119,7 @@ function Row({ account }: { account: Account }) {
       )}
       {account.budget === "no_limit" && <Budget account={account} budget="not_set">Turn off automatic starts</Budget>}
       {account.byUse !== undefined && <StartsItself key={account.starts} account={account} />}
+      <AtLimit account={account} accounts={accounts} />
       {account.confirmedAt !== undefined && <TakeBack yes={{ of: "account", id: account.id, name: account.name, at: account.confirmedAt }} />}
     </li>
   );

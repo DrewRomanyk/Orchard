@@ -675,6 +675,12 @@ impl Orchard {
         }
     }
 
+    async fn account_on_page(&self, id: &str) -> Reply<Account> {
+        let all = self.store.accounts(SPACE).await?;
+        let found = all.iter().find(|account| account.id == id);
+        Ok(self.show_account(found.ok_or_else(|| nothing_here("account"))?, &all))
+    }
+
     pub(super) fn order<'a>(
         &self,
         account: &'a store::AccountView,
@@ -1019,6 +1025,31 @@ impl OwnerDesk for Orchard {
                 };
                 goes_on.push((one, why));
             }
+            for one in self.store.goes_on_after_pause(SPACE, project).await? {
+                let account = self.account(&one.account).await?;
+                let why = match self.is_known_to_have(&account, &one.asks).await {
+                    Ok(()) => self.why_not_start(&account.id),
+                    Err(why) => Some(why.message),
+                };
+                let why = match one.waits {
+                    true => {
+                        let at = self.store.clock(one.at).await?;
+                        Some(format!(
+                            "The limit of {} starts again at {at}.",
+                            account.name
+                        ))
+                    }
+                    false => why,
+                };
+                let then = store::ToContinue {
+                    task: one.task,
+                    phase: one.phase,
+                    generation: one.generation,
+                    account: one.account,
+                    asks: one.asks,
+                };
+                goes_on.push((then, why));
+            }
         }
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
         Ok(show::pausing(&view.pause, running, starts, goes_on, &tasks))
@@ -1179,7 +1210,8 @@ impl OwnerDesk for Orchard {
         // The answers of a moment ago will do. New ones reach the page as a change.
         self.ask_tools(Ask::Often);
         let accounts = self.store.accounts(SPACE).await?;
-        Ok(accounts.iter().map(|a| self.show_account(a)).collect())
+        let shown = accounts.iter().map(|a| self.show_account(a, &accounts));
+        Ok(shown.collect())
     }
 
     async fn favorites(&self) -> Reply<Vec<Favorite>> {
@@ -2148,6 +2180,16 @@ impl OwnerDesk for Orchard {
         self.full_task(task).await
     }
 
+    async fn ask_at_limit(&self, owner: &str, phase: &str, ask: AskAtLimit) -> Reply<Task> {
+        let _turn = self.owner_turn.lock().await;
+        let task = self.task_of(phase).await?;
+        let tap = tap(owner, &ask.request_id);
+        let done = self.store.ask_after_limit(tap, phase, ask.generation);
+        did(done.await?)?;
+        self.changed();
+        self.full_task(&task).await
+    }
+
     async fn start(&self, owner: &str, phase: &str, start: Start) -> Reply<Task> {
         let tap = tap(owner, &start.request_id);
         let asks = asks::asked(start.asks.as_ref());
@@ -2474,7 +2516,7 @@ impl OwnerDesk for Orchard {
         let was = show::spending(set.was);
         did(self.store.set_budget(tap, account, budget, was).await?)?;
         self.changed();
-        Ok(self.show_account(&self.account(account).await?))
+        self.account_on_page(account).await
     }
 
     async fn set_favorite(
@@ -2512,7 +2554,12 @@ impl OwnerDesk for Orchard {
         let may = set.starts == Starts::Balanced;
         did(self.store.set_starts(tap, account, may, &shown).await?)?;
         self.changed();
-        Ok(self.show_account(&self.account(account).await?))
+        self.account_on_page(account).await
+    }
+
+    async fn set_at_limit(&self, owner: &str, account: &str, set: SetAtLimit) -> Reply<Account> {
+        self.choose_at_limit(owner, account, set).await?;
+        self.account_on_page(account).await
     }
 
     async fn accept_risk(&self, owner: &str, account: &str, risk: AcceptRisk) -> Reply<Account> {
@@ -2523,7 +2570,7 @@ impl OwnerDesk for Orchard {
         self.read_confirmed().await?;
         self.plugins.look_again();
         self.everything_changed();
-        Ok(self.show_account(&self.account(account).await?))
+        self.account_on_page(account).await
     }
 
     async fn threads(&self) -> Reply<Vec<Thread>> {
@@ -2684,7 +2731,7 @@ impl OwnerDesk for Orchard {
     ) -> Reply<Account> {
         self.end_yes(owner, store::Yes::Account(account), &take)
             .await?;
-        Ok(self.show_account(&self.account(account).await?))
+        self.account_on_page(account).await
     }
 
     async fn ask_tool(&self, _: &str, account: &str, _: AskTool) -> Reply<ToolAnswer> {
@@ -2706,7 +2753,7 @@ impl OwnerDesk for Orchard {
             }
         };
         Ok(ToolAnswer {
-            account: self.show_account(&view),
+            account: self.show_account(&view, &self.store.accounts(SPACE).await?),
             at,
             answered,
         })

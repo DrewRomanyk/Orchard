@@ -1,0 +1,477 @@
+//! What follows once a run on a task ended at the usage limit of its account. The owner chooses it for
+//! each account. Without a choice nothing starts and they are asked. See decision 003.
+
+use crate::{AccountKind, Budget};
+
+/// What the owner can allow, beside being asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Go on when the limit starts again.
+    Reset,
+    /// Go on now with a lighter model of the same account.
+    Lighter,
+    /// Go on now on another account.
+    Backup,
+}
+
+impl Step {
+    pub const ALL: [(Self, &'static str); 3] = [
+        (Self::Reset, "reset"),
+        (Self::Lighter, "lighter"),
+        (Self::Backup, "backup"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        let found = Self::ALL.iter().find(|(known, _)| *known == self);
+        found.expect("every step is listed").1
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        let found = Self::ALL.iter().find(|(_, known)| *known == name);
+        found.map(|(step, _)| *step)
+    }
+}
+
+/// An account, as far as these rules look at it.
+#[derive(Clone, Copy, Debug)]
+pub struct Account {
+    pub kind: AccountKind,
+    pub by_use: bool,
+    /// A plugin starts its agents, so nobody can prove whose account it is.
+    pub plugin: bool,
+    pub budget: Budget,
+    /// See [`crate::RoutePolicy::balanced`].
+    pub balanced: bool,
+}
+
+impl Account {
+    fn is_claude_plan(self) -> bool {
+        self.kind == AccountKind::Claude && !self.by_use && !self.plugin
+    }
+}
+
+/// Why the owner cannot choose something here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum No {
+    ClaudePlan,
+    UnknownCompany,
+    AsksFirst,
+    NoBudget,
+    SameCompany,
+}
+
+impl No {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::ClaudePlan => {
+                "Work on a Claude plan never starts by itself. Anthropic's terms allow that only in \
+                 its own tools or with an API key."
+            }
+            Self::UnknownCompany => {
+                "A plugin starts its agents, so Orchard cannot tell which company is behind it."
+            }
+            Self::AsksFirst => "It asks you first before anything starts by itself.",
+            Self::NoBudget => "You did not decide yet what it may spend.",
+            Self::SameCompany => {
+                "It is a plan of the same company. A second plan may not be used to get around the \
+                 limit of the first."
+            }
+        }
+    }
+}
+
+/// Whether the owner can choose any [`Step`] for this account, or it always asks.
+pub fn may_choose(account: Account) -> Result<(), No> {
+    if account.plugin {
+        Err(No::UnknownCompany)
+    } else if account.is_claude_plan() {
+        Err(No::ClaudePlan)
+    } else {
+        may_go_on(account)
+    }
+}
+
+fn may_go_on(account: Account) -> Result<(), No> {
+    if matches!(account.budget, Budget::NotSet | Budget::Spent) {
+        Err(No::NoBudget)
+    } else if !account.balanced {
+        Err(No::AsksFirst)
+    } else {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Starts {
+    ByItself,
+    /// It is proposed there, and the owner taps.
+    WithATap,
+}
+
+/// How work goes on at this backup.
+pub fn starts(to: Account) -> Starts {
+    match to.is_claude_plan() {
+        true => Starts::WithATap,
+        false => Starts::ByItself,
+    }
+}
+
+/// Whether work of `from` may go on at `to` when `from` is at its limit. This is about the two
+/// accounts, and [`may_choose`] about `from` alone.
+pub fn backup(from: Account, to: Account) -> Result<Starts, No> {
+    if to.plugin || from.plugin {
+        Err(No::UnknownCompany)
+    } else if !to.by_use && to.kind == from.kind {
+        // Each kind is the tool of another company.
+        Err(No::SameCompany)
+    } else {
+        match starts(to) {
+            Starts::WithATap => Ok(Starts::WithATap),
+            Starts::ByItself => may_go_on(to).map(|()| Starts::ByItself),
+        }
+    }
+}
+
+/// How often a run may go on after a reset without saving anything before the owner is asked.
+pub const RESETS: usize = 2;
+
+/// What is known at the moment when such a run ended, while the owner's choice held.
+#[derive(Clone, Copy, Debug)]
+pub struct Ended {
+    pub step: Step,
+    /// When the limit starts again, if the tool named a time, and when the run ended. In seconds.
+    pub resets: Option<i64>,
+    pub at: i64,
+    /// Why Orchard started this run, if it was because of a limit before.
+    pub came_by: Option<Step>,
+    /// How many runs in a row, with this one, went on after a reset and saved nothing.
+    pub fruitless: usize,
+    /// It had the model already that would be next. Only for [`Step::Lighter`].
+    pub had_it: bool,
+    /// What would be next is at its own limit now.
+    pub next_is_limited: bool,
+}
+
+/// Why the owner is asked although they chose something. It never changes again for the same run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asks {
+    NoTime,
+    TwoResets,
+    /// It already went on somewhere else because of a limit.
+    Stepped,
+    SameModel,
+    NextIsLimited,
+}
+
+/// How the store names them, and what the owner reads.
+const ASKS: [(Asks, &str, &str); 5] = [
+    (
+        Asks::NoTime,
+        "no_time",
+        "nobody knows when the limit starts again",
+    ),
+    (
+        Asks::TwoResets,
+        "two_resets",
+        "it went on after two resets and saved nothing",
+    ),
+    (
+        Asks::Stepped,
+        "stepped",
+        "it had already gone on elsewhere because of a limit",
+    ),
+    (
+        Asks::SameModel,
+        "same_model",
+        "it had the lighter model already",
+    ),
+    (
+        Asks::NextIsLimited,
+        "next_is_limited",
+        "what you chose for this is at its limit too",
+    ),
+];
+
+impl Asks {
+    fn row(self) -> &'static (Self, &'static str, &'static str) {
+        let row = ASKS.iter().find(|(known, ..)| *known == self);
+        row.expect("every reason is listed")
+    }
+
+    pub fn name(self) -> &'static str {
+        self.row().1
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        let row = ASKS.iter().find(|(_, known, _)| *known == name);
+        row.map(|(why, ..)| *why)
+    }
+
+    /// After "It asks you, because".
+    pub fn words(self) -> &'static str {
+        self.row().2
+    }
+}
+
+/// Whether what the owner chose may follow. The first reason against it is the one that they read.
+pub fn after(run: Ended) -> Result<(), Asks> {
+    let first = |holds: bool, why| holds.then_some(why);
+    let why = match run.step {
+        // Otherwise it could go round between two accounts for ever.
+        _ if matches!(run.came_by, Some(Step::Lighter | Step::Backup)) => Some(Asks::Stepped),
+        // One that is over already says nothing about the next one.
+        Step::Reset => first(run.resets.is_none_or(|at| at <= run.at), Asks::NoTime)
+            .or(first(run.fruitless >= RESETS, Asks::TwoResets)),
+        Step::Lighter => {
+            first(run.had_it, Asks::SameModel).or(first(run.next_is_limited, Asks::NextIsLimited))
+        }
+        Step::Backup => first(run.next_is_limited, Asks::NextIsLimited),
+    };
+    why.map_or(Ok(()), Err)
+}
+
+/// Why a choice counts no more. It never comes back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    TakenBack,
+    Account,
+    Person,
+    Budget,
+    AsksFirst,
+    Model,
+}
+
+const OVER: [(Over, &str, &str); 6] = [
+    (Over::TakenBack, "taken_back", "you took that back"),
+    (
+        Over::Account,
+        "account",
+        "an account in it was changed or taken away",
+    ),
+    (Over::Person, "person", "another person is signed in"),
+    (
+        Over::Budget,
+        "budget",
+        "you took back what an account in it may spend",
+    ),
+    (
+        Over::AsksFirst,
+        "asks_first",
+        "an account in it asks you first again",
+    ),
+    (
+        Over::Model,
+        "model",
+        "its tool does not list the model any more",
+    ),
+];
+
+impl Over {
+    fn row(self) -> &'static (Self, &'static str, &'static str) {
+        let row = OVER.iter().find(|(known, ..)| *known == self);
+        row.expect("every reason is listed")
+    }
+
+    pub fn name(self) -> &'static str {
+        self.row().1
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        let row = OVER.iter().find(|(_, known, _)| *known == name);
+        row.map(|(why, ..)| *why)
+    }
+
+    /// After "It asks you, because".
+    pub fn words(self) -> &'static str {
+        self.row().2
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLAN: Account = Account {
+        kind: AccountKind::Codex,
+        by_use: false,
+        plugin: false,
+        budget: Budget::NoLimit,
+        balanced: true,
+    };
+    const CLAUDE: Account = Account {
+        kind: AccountKind::Claude,
+        ..PLAN
+    };
+    const GOOGLE: Account = Account {
+        kind: AccountKind::Antigravity,
+        ..PLAN
+    };
+
+    fn by_use(account: Account) -> Account {
+        Account {
+            by_use: true,
+            ..account
+        }
+    }
+
+    #[test]
+    fn a_claude_plan_and_an_unknown_company_always_ask() {
+        for account in [PLAN, GOOGLE, by_use(PLAN), by_use(CLAUDE)] {
+            assert_eq!(may_choose(account), Ok(()), "{account:?}");
+        }
+        assert_eq!(may_choose(CLAUDE), Err(No::ClaudePlan));
+        for account in [PLAN, CLAUDE] {
+            let plugin = Account {
+                plugin: true,
+                ..account
+            };
+            assert_eq!(may_choose(plugin), Err(No::UnknownCompany));
+            assert_eq!(backup(GOOGLE, plugin), Err(No::UnknownCompany));
+            assert_eq!(backup(plugin, GOOGLE), Err(No::UnknownCompany));
+        }
+    }
+
+    #[test]
+    fn a_choice_needs_a_budget_and_an_account_that_does_not_ask_first() {
+        for (account, why) in [
+            (
+                Account {
+                    balanced: false,
+                    ..PLAN
+                },
+                No::AsksFirst,
+            ),
+            (
+                Account {
+                    budget: Budget::NotSet,
+                    ..PLAN
+                },
+                No::NoBudget,
+            ),
+            (
+                Account {
+                    budget: Budget::Spent,
+                    ..PLAN
+                },
+                No::NoBudget,
+            ),
+        ] {
+            assert_eq!(may_choose(account), Err(why));
+            assert_eq!(backup(GOOGLE, account), Err(why));
+            assert_eq!(backup(PLAN, by_use(account)), Err(why));
+        }
+    }
+
+    #[test]
+    fn a_backup_is_of_another_company_or_paid_by_use() {
+        for (from, to, answer) in [
+            (PLAN, PLAN, Err(No::SameCompany)),
+            (GOOGLE, GOOGLE, Err(No::SameCompany)),
+            (by_use(PLAN), PLAN, Err(No::SameCompany)),
+            (PLAN, GOOGLE, Ok(Starts::ByItself)),
+            (PLAN, by_use(PLAN), Ok(Starts::ByItself)),
+            (PLAN, by_use(CLAUDE), Ok(Starts::ByItself)),
+            (PLAN, CLAUDE, Ok(Starts::WithATap)),
+            (by_use(CLAUDE), CLAUDE, Err(No::SameCompany)),
+        ] {
+            assert_eq!(backup(from, to), answer, "{from:?} {to:?}");
+        }
+        // The owner taps there, so what starts by itself does not count.
+        let asks = Account {
+            balanced: false,
+            budget: Budget::NotSet,
+            ..CLAUDE
+        };
+        assert_eq!(backup(PLAN, asks), Ok(Starts::WithATap));
+    }
+
+    const FIRST: Ended = Ended {
+        step: Step::Reset,
+        resets: Some(101),
+        at: 100,
+        came_by: None,
+        fruitless: 0,
+        had_it: false,
+        next_is_limited: false,
+    };
+
+    #[test]
+    fn it_goes_on_only_after_a_reset_that_somebody_named_and_that_is_to_come() {
+        assert_eq!(after(FIRST), Ok(()));
+        for resets in [None, Some(100), Some(99), Some(i64::MIN)] {
+            assert_eq!(after(Ended { resets, ..FIRST }), Err(Asks::NoTime));
+        }
+        // The others do not wait for it.
+        for step in [Step::Lighter, Step::Backup] {
+            let ended = Ended {
+                step,
+                resets: None,
+                ..FIRST
+            };
+            assert_eq!(after(ended), Ok(()));
+        }
+    }
+
+    #[test]
+    fn after_two_resets_without_anything_saved_it_asks() {
+        let after = |fruitless| {
+            after(Ended {
+                came_by: Some(Step::Reset),
+                fruitless,
+                ..FIRST
+            })
+        };
+        assert_eq!([after(0), after(1)], [Ok(()), Ok(())]);
+        assert_eq!([after(2), after(3)], [Err(Asks::TwoResets); 2]);
+    }
+
+    #[test]
+    fn it_steps_aside_only_once() {
+        for (step, _) in Step::ALL {
+            for came_by in [Step::Lighter, Step::Backup] {
+                let ended = Ended {
+                    step,
+                    came_by: Some(came_by),
+                    ..FIRST
+                };
+                assert_eq!(after(ended), Err(Asks::Stepped), "{step:?} {came_by:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn it_does_not_go_where_the_limit_is_too() {
+        for step in [Step::Lighter, Step::Backup] {
+            let ended = Ended {
+                step,
+                next_is_limited: true,
+                ..FIRST
+            };
+            assert_eq!(after(ended), Err(Asks::NextIsLimited));
+        }
+        let same = Ended {
+            step: Step::Lighter,
+            had_it: true,
+            ..FIRST
+        };
+        assert_eq!(after(same), Err(Asks::SameModel));
+    }
+
+    #[test]
+    fn every_word_of_the_store_comes_back() {
+        for (step, name) in Step::ALL {
+            assert_eq!((step.name(), Step::named(name)), (name, Some(step)));
+        }
+        for (why, name, words) in ASKS {
+            assert_eq!((why.name(), Asks::named(name)), (name, Some(why)));
+            assert_eq!(why.words(), words);
+        }
+        for (why, name, words) in OVER {
+            assert_eq!((why.name(), Over::named(name)), (name, Some(why)));
+            assert_eq!(why.words(), words);
+        }
+        assert_eq!(Step::named("ask"), None);
+        assert_eq!(Asks::named(""), None);
+        assert_eq!(Over::named(""), None);
+    }
+}

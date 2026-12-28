@@ -67,6 +67,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/start` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `pause` `pace` | `accountId` `asks` `keep` |
 | `POST /api/phases/:id/continue` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |
 | `POST /api/phases/:id/stop` | `generation` | |
+| `POST /api/phases/:id/ask-at-limit` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `continues` `sends` | `decision` `despiteChecks` `note` |
 | `POST /api/phases/:id/result/take` | `resultId` | |
@@ -81,6 +82,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `pause`, which is compared only if the Lead was not at work |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
 | `POST /api/accounts/:id/starts` | `byUse` | `starts` |
+| `POST /api/accounts/:id/at-limit` | `number` `holds`, and in `then` who is signed in: `signedIn` `theirs` | `then`: `step` `accountId` `asks` |
 | `POST /api/accounts/:id/favorite` | | `model` `isFavorite` |
 | `POST /api/accounts/:id/risk` | `number` | `accept` |
 | `POST /api/plugins/:id/agree` | `needs` | |

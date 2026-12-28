@@ -2442,13 +2442,17 @@ CREATE TABLE IF NOT EXISTS after_limits (
     phase TEXT NOT NULL,
     generation INTEGER NOT NULL,
     choice INTEGER NOT NULL,
+    -- A time of the one clock.
+    at INTEGER NOT NULL,
+    -- Why nothing can follow although a choice held, see `limit.rs` in core.
+    asks TEXT CHECK (asks IN ('no_time', 'two_resets', 'stepped', 'same_model', 'next_is_limited')),
     -- The owner wants to be asked after all, for this run only.
     asked_by TEXT,
     next INTEGER,
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
     FOREIGN KEY (choice) REFERENCES limit_choices (number),
-    CHECK (next IS NULL OR (next = generation + 1 AND asked_by IS NULL))
+    CHECK (next IS NULL OR (next = generation + 1 AND asked_by IS NULL AND asks IS NULL))
 ) STRICT;
 
 CREATE TRIGGER IF NOT EXISTS limit_choices_insert AFTER INSERT ON limit_choices BEGIN

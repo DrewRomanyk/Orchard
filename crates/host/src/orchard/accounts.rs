@@ -22,7 +22,7 @@ use orchard_runner::{
 };
 use orchard_store::{AccountView, Reach};
 
-use super::{Reply, fault, runs::now, sentence, show};
+use super::{Reply, fault, limits, runs::now, sentence, show};
 use crate::{
     by_use::{All, BY_USE, ByUse, CAN_READ, CAN_STILL, Is, NOT_HELD, Program, Proxy},
     data::temporary_around,
@@ -930,7 +930,7 @@ impl Tools {
         }
     }
 
-    pub fn show(&self, account: &AccountView) -> Account {
+    pub fn show(&self, account: &AccountView, all: &[AccountView]) -> Account {
         let broken = self.why_not(&account.id);
         // Waiting does not help against anything else.
         let limit = account.limit.as_ref().filter(|_| broken.is_none());
@@ -952,6 +952,7 @@ impl Tools {
             } else {
                 Starts::Ask
             },
+            at_limit: tool.map(|_| limits::choice(account, all)),
             why,
             asking: self.asking(&account.id).then_some(true),
             kept: tool.and_then(|tool| lock(&tool.answer).kept()),
@@ -1430,6 +1431,7 @@ mod tests {
                 by_use: None,
                 plugin: None,
                 limit: None,
+                at_limit: None,
             };
             assert_eq!(demo.reach(&account), Reach::HostOnly);
             assert_eq!(real.reach(&account), Reach::OwnLogins);
@@ -1461,7 +1463,7 @@ mod tests {
     fn an_account_at_its_limit_is_not_available_and_says_until_when() {
         let said = "Usage limit reached.";
         let shown = |tools: &Tools, id: &str| {
-            tools.show(&AccountView {
+            let account = AccountView {
                 id: id.into(),
                 name: id.into(),
                 kind: Plan::StandIn,
@@ -1472,9 +1474,12 @@ mod tests {
                 limit: Some(AtLimit {
                     said: said.into(),
                     until: "2026-12-27T09:30:00Z".into(),
+                    until_at: 1_798_363_800,
                     guessed: true,
                 }),
-            })
+                at_limit: None,
+            };
+            tools.show(&account, &[])
         };
         let limited = shown(
             &Tools::of_demo(Path::new("/orchard"), Path::new("/s")),

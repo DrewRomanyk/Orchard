@@ -28,7 +28,7 @@ use tokio::task::JoinHandle;
 use super::{
     Options, Orchard, Reply, SPACE, Store,
     accounts::LISTED,
-    blocking, fault, lock, nothing_here,
+    blocking, fault, limits, lock, nothing_here,
     places::Places,
     plugins::{self, said},
     rooms,
@@ -1118,11 +1118,12 @@ impl Orchard {
         }
     }
 
-    pub(super) fn show_account(&self, account: &AccountView) -> Account {
+    /// `all` are the accounts of the space.
+    pub(super) fn show_account(&self, account: &AccountView, all: &[AccountView]) -> Account {
         let Some(known) = self.of_plugin(&account.id) else {
-            return self.tools.show(account);
+            return self.tools.show(account, all);
         };
-        let mut shown = self.tools.show(account);
+        let mut shown = self.tools.show(account, all);
         let reached = [Reached::OrchardOnly, Reached::OwnLogins, Reached::Unknown];
         let reached = reached.into_iter().find(|one| word(one) == known.reach);
         shown.reach = match Facts::read(&known.shown).is_some_and(|facts| facts.needs_room()) {
@@ -1139,6 +1140,7 @@ impl Orchard {
             (shown.pays, shown.reach) = (String::new(), String::new());
         }
         shown.starts = Starts::Ask;
+        shown.at_limit = known.holds.then(|| limits::choice(account, all));
         shown.risk = self.risk(&known);
         shown.plugin = Some(known.plugin.clone());
         // The account's ID stands for who is signed in. The plugin watches that, see decision 008.

@@ -173,6 +173,7 @@ pub fn phase() -> Phase {
         base_problem: None,
         newer_base: None,
         goes_on: None,
+        after_limit: None,
         tries: None,
         run: None,
         review: None,
@@ -330,6 +331,7 @@ pub fn full_phase() -> Phase {
             says: s("Build goes on with your answer on Codex."),
             stuck: Some(s("This account’s budget is used up.")),
         }),
+        after_limit: Some(after_limit(NextAtLimit::GoesOn)),
         tries: Some(Tries {
             all: vec![Try {
                 n: 1,
@@ -1211,6 +1213,52 @@ pub fn kept_answer() -> KeptAnswer {
     }
 }
 
+/// At a limit, with everything that the page can hear of it.
+pub fn after_limit(next: NextAtLimit) -> AfterLimit {
+    let goes_on = next == NextAtLimit::GoesOn;
+    AfterLimit {
+        generation: 2,
+        next,
+        step: LimitStep::Reset,
+        account_id: s("codex"),
+        asks: Some(asks()),
+        at: goes_on.then(|| s("2026-12-27T14:00:00Z")),
+        says: (next == NextAtLimit::Asks)
+            .then(|| s("It asks you, because it went on after two resets and saved nothing.")),
+        stuck: goes_on.then(|| s("Codex did not answer.")),
+    }
+}
+
+/// None that was ever made, one that holds, or one that ended.
+pub fn limit_choice(step: Option<LimitStep>, holds: bool) -> LimitChoice {
+    let made = step.is_some();
+    LimitChoice {
+        number: if made { 2 } else { 0 },
+        holds,
+        backups: match made {
+            true => vec![
+                LimitBackup {
+                    account_id: s("claude"),
+                    taps: true,
+                    why_not: None,
+                },
+                LimitBackup {
+                    account_id: s("second"),
+                    taps: false,
+                    why_not: Some(s("It is a plan of the same company.")),
+                },
+            ],
+            false => vec![],
+        },
+        locked: (!made).then(|| s("Work on a Claude plan never starts by itself.")),
+        step,
+        account_id: made.then(|| s("claude")),
+        asks: made.then(asks),
+        at: made.then(|| s(AT)),
+        ended: (made && !holds).then(|| s("It asks you, because another person is signed in.")),
+    }
+}
+
 pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: bool) -> Account {
     Account {
         id: s("codex"),
@@ -1222,6 +1270,8 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         pays: s("Your plan"),
         budget,
         starts,
+        at_limit: (available || starts == Starts::Balanced)
+            .then(|| limit_choice(available.then_some(LimitStep::Backup), available)),
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
         limit: (!available).then(|| UsageLimit {
             until: s("2026-12-27T09:30:00Z"),

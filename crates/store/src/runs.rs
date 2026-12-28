@@ -6,6 +6,7 @@ use crate::{
     beforehand::started_for,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
+    limits,
     plugins::Yes,
     values::{PhaseFacts, first, json, one_line},
     workers::Worker,
@@ -188,6 +189,7 @@ impl Store {
         let mut tx = self.write().await?;
         run.execute(&mut *tx).await?;
         started_for(&mut tx, worker, signed_in).await?;
+        limits::runs_for(&mut tx, worker, signed_in).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -443,6 +445,7 @@ async fn close_run_for(
     if ended.rows_affected() == 0 {
         return Ok(false);
     }
+    limits::reached(tx, worker).await?;
     let facts = PhaseFacts::read(tx, &worker.space, &worker.phase).await?;
     // The end of an older run says nothing about questions the next Lead has.
     let newest = facts.filter(|facts| facts.generation == worker.generation);

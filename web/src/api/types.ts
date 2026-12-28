@@ -95,6 +95,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/phases/:id/continue Continue → Task
  * POST   /api/phases/:id/stop    {generation} → Task
  * POST   /api/phases/:id/notes   Note → Task
+ * POST   /api/phases/:id/ask-at-limit {generation} → Task   After this run the owner is asked, whatever they chose for the limit
  * POST   /api/phases/:id/result  ResultDecision → Task
  * POST   /api/phases/:id/result/take {resultId} → Task  The owner decides that result, which is with the Lead
  * POST   /api/phases/:id/reopen  Reopen → Task
@@ -131,6 +132,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/accounts/:id/favorite SetFavorite → Favorite[]  Marks a model or takes the mark away. It permits nothing
  * POST   /api/accounts/:id/budget SetBudget → Account
  * POST   /api/accounts/:id/starts SetStarts → Account   Only one that is paid by use
+ * POST   /api/accounts/:id/at-limit SetAtLimit → Account   What follows once a run on a task ended at its limit
  * POST   /api/accounts/:id/ask   AskTool → ToolAnswer  Asks the tool now. Takes up to half a minute.
  * GET    /api/packs                        Pack[]      Also those of bundles
  * GET    /api/packs/:pack/skills/:skill   SkillText

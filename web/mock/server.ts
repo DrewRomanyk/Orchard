@@ -12,6 +12,7 @@ import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, 
 import { Artifacts } from "./artifacts.ts";
 import { Home } from "./home.ts";
 import { evidenceFile } from "./proof.ts";
+import { Limits } from "./limits.ts";
 import { Names } from "./names.ts";
 import { Threads, type KeptThread } from "./threads.ts";
 import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, untouchedOf, usual, type SaidToLead, type World } from "./story.ts";
@@ -106,6 +107,8 @@ export class Mock {
   readonly left = new Map<string, Partial<T.WhatIsLeft>>([
     ["acc-codex", { limits: [{ name: "Five hours", left: 73 }, { name: "Weekly", left: 42 }] }],
   ]);
+  /** What the owner chose for the limits of the accounts. */
+  readonly limits = new Limits();
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /**
@@ -559,6 +562,8 @@ export class Mock {
           add({ ...at, section: "working", kind: "waiting", title: name, detail: "Its checks run. If one fails, the work goes back by itself.", at: phase.result!.at });
         } else if (phase.status === "result") {
           add({ ...at, section: phase.result!.offer?.with === "lead" ? "waiting" : "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
+        } else if (phase.status === "stopped" && phase.afterLimit?.next === "goes_on" && !phase.afterLimit.stuck) {
+          add({ ...at, section: "waiting", kind: "waiting", title: name, detail: "It goes on by itself when the limit starts again.", at: phase.run?.endedAt ?? task.updatedAt });
         } else if (phase.status === "stopped") {
           add({ ...at, section: "needs_you", kind: "stopped", title: name, detail: phase.run?.detail ?? "It ended without a result.", at: phase.run?.endedAt ?? task.updatedAt });
         } else if (phase.status === "continue") {
@@ -888,6 +893,9 @@ export class Mock {
     task.pace++;
   }
 
+  /** One that is gone has nothing to choose. */
+  #shown = (one: T.Account): T.Account => (one.pays === "" ? one : { ...one, atLimit: this.limits.choice(one, this.world.accounts) });
+
   #account(id: string): T.Account {
     return found(this.world.accounts.find((a) => a.id === id));
   }
@@ -1011,7 +1019,7 @@ export class Mock {
     if (kind === "accounts" && part === "left") return this.#left(this.#account(id).id);
     if (kind === "accounts" && part === "at-work") return this.#atWork([this.#account(id).id]);
     if (kind === "plugins" && part === "at-work") return this.#atWork(w.accounts.filter((one) => one.plugin === id).map((one) => one.id));
-    if (kind === "accounts") return w.accounts;
+    if (kind === "accounts") return w.accounts.map((one) => this.#shown(one));
     if (kind === "favorites") return this.favorites;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies T.SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
@@ -1231,6 +1239,14 @@ export class Mock {
       this.changed();
       return plugin;
     }
+    if (kind === "accounts" && part === "at-limit") {
+      const account = this.#account(id);
+      const why = repeat ? undefined : this.limits.set(account, this.world.accounts, body as T.SetAtLimit, iso());
+      if (why === "outdated") throw outdated("This has changed since the page showed it.");
+      if (why) throw new Refused("blocked", "You cannot choose this for this account.");
+      this.changed();
+      return this.#shown(account);
+    }
     if (kind === "accounts" && part === "starts") {
       const account = this.#account(id);
       const { starts, byUse } = body as T.SetStarts;
@@ -1247,6 +1263,7 @@ export class Mock {
       const { budget, was } = body as T.SetBudget;
       if (!repeat && was !== account.budget) throw outdated("The budget was changed after this was shown.");
       if (!repeat) account.budget = budget;
+      if (!repeat && budget === "not_set") this.limits.ends(account.id, "It asks you, because you took back what an account in it may spend.");
       this.changed();
       return account;
     }
@@ -2633,6 +2650,13 @@ export class Mock {
 
   #work(what: string, phase: T.Phase, task: T.Task, body: never): void {
     const publication = task.design.publication?.number ?? 0;
+    if (what === "ask-at-limit") {
+      const after = phase.afterLimit;
+      if (!after || after.next === "asks" || after.generation !== (body as T.AskAtLimit).generation) throw outdated("This has changed since the page showed it.");
+      const { at: _, stuck: __, ...rests } = after;
+      phase.afterLimit = { ...rests, next: "asks", says: "It asks you, because you wanted that." };
+      return;
+    }
     if (what === "start" || what === "continue") {
       const b = body as T.Continue | T.Start;
       if (phase.status === "blocked") throw new Refused("blocked", phase.blockedBy ?? "Something before it is not finished.");

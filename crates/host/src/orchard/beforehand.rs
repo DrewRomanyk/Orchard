@@ -59,7 +59,14 @@ impl Orchard {
             Ok(awaited) => awaited,
             Err(error) => return eprintln!("What may go on by itself is not known: {error}"),
         };
-        lock(&self.unconfirmed).retain(|phase, _| found.iter().any(|one| one.phase == *phase));
+        let limited = match self.store.to_go_on(SPACE).await {
+            Ok(limited) => limited,
+            Err(error) => return eprintln!("What goes on after a limit is not known: {error}"),
+        };
+        lock(&self.unconfirmed).retain(|phase, _| {
+            found.iter().any(|one| one.phase == *phase)
+                || limited.iter().any(|one| one.phase == *phase)
+        });
         let stuck = Arc::new(Mutex::new(BTreeMap::new()));
         // Side by side, so that one slow repository holds up no other task.
         let starts = found.into_iter().map(|one| {
@@ -78,7 +85,16 @@ impl Orchard {
                 }
             })
         });
-        for one in starts.chain(goes_on).collect::<Vec<_>>() {
+        let limited = limited.into_iter().map(|one| {
+            let stuck = stuck.clone();
+            self.spawn(|orchard| async move {
+                if let Err(why) = orchard.go_on_one(&one).await {
+                    lock(&stuck).insert(one.phase, (one.task, why.message));
+                }
+            })
+        });
+        let all = starts.chain(goes_on).chain(limited);
+        for one in all.collect::<Vec<_>>() {
             let _ = one.await;
         }
         if self.is_closing() {
@@ -141,7 +157,7 @@ impl Orchard {
 
     /// False while Orchard still cleans up after the last worker. If that takes long, it is an error with
     /// the reason, because then only the owner can end it.
-    fn has_settled(&self, phase: &str, blocked: Option<Blocked>) -> Reply<bool> {
+    pub(super) fn has_settled(&self, phase: &str, blocked: Option<Blocked>) -> Reply<bool> {
         let mut waits = lock(&self.unconfirmed);
         let Some(why) = blocked else {
             waits.remove(phase);

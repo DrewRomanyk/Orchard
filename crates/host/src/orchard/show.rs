@@ -14,6 +14,7 @@ use orchard_core::{
     handoff::Blocked,
     identity::ICONS,
     initiative::Standing,
+    limit::Step as After,
     pace,
     phase::{Blocker, Status},
     point::{Point as Reached, Reading, Stage},
@@ -24,10 +25,10 @@ use orchard_core::{
     wait::{Step, accepted},
 };
 use orchard_packs as packs;
-use orchard_store as store;
+use orchard_store::{self as store, NextAfterLimit};
 
 use super::{
-    Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer,
+    Reply, asks, attached::quoted, brief, checks::Now, limits, merges::StartsWithout, newer,
     runs::OutOfSight, upstream::Asked,
 };
 use crate::{
@@ -927,6 +928,8 @@ fn phase(
             },
             stuck: around.stuck(&line.id).filter(|_| one.ended.is_none()),
         }),
+        after_limit: (line.after_limit.as_ref())
+            .map(|one| limits::after(one, around.stuck(&line.id))),
         tries: tries(line),
         run: runs.next(),
         history: runs.collect(),
@@ -2507,12 +2510,36 @@ fn goes_no_more(why: Ended) -> String {
     )
 }
 
+fn goes_on_after_limit(task: &store::TaskSummary, phase: &str) -> bool {
+    let after = task.phases.iter().find(|one| one.id == phase);
+    let after = after.and_then(|one| one.after_limit.as_ref());
+    after.is_some_and(|one| matches!(one.next, NextAfterLimit::GoesOn(_)))
+}
+
+/// What a phase waits for that goes on after a limit, or what the owner does there.
+fn after_limit(one: &store::AfterLimitView, held: bool, around: &Around) -> String {
+    let name = around.account(&one.account);
+    match (one.next, one.step) {
+        (NextAfterLimit::Asks(why), _) => limits::why_asks(why),
+        (NextAfterLimit::Taps, _) => format!("You chose {name} for this. Continue it there."),
+        (NextAfterLimit::GoesOn(_), _) if held => {
+            format!("It goes on by itself with {name}, once the project goes on.")
+        }
+        (NextAfterLimit::GoesOn(_), After::Reset) => {
+            format!("It goes on by itself when the limit of {name} starts again.")
+        }
+        (NextAfterLimit::GoesOn(_), After::Lighter | After::Backup) => {
+            format!("It goes on by itself with {name}.")
+        }
+    }
+}
+
 /// Whether the owner said already that this phase starts or goes on by itself.
 fn is_about_to(task: &store::TaskSummary, phase: &Id) -> bool {
     let holds = |ended: Option<Ended>| ended.is_none();
     let mut phases = task.phases.iter();
     let goes_back = phases.any(|one| one.id == *phase && one.tries.is_due());
-    if goes_back {
+    if goes_back || goes_on_after_limit(task, phase) {
         return true;
     }
     goes_on(task, phase).is_some_and(|one| holds(one.ended))
@@ -2564,6 +2591,23 @@ fn phase_item(
             ..base
         });
     }
+    let after = phase.after_limit.as_ref();
+    if let Some(after) = after.filter(|_| goes_on_after_limit(task, &phase.id))
+        && around.stuck(&phase.id).is_none()
+    {
+        return Some(InboxItem {
+            section: Section::Waiting,
+            kind: InboxKind::Waiting,
+            detail: after_limit(after, task.plan.held, around),
+            at: run.and_then(|run| run.ended_at.clone()).unwrap_or(base.at),
+            ..base
+        });
+    }
+    // Beside what the tool said about the limit.
+    let left = match after {
+        Some(after) => format!("{left} {}", after_limit(after, task.plan.held, around)),
+        None => left,
+    };
     let asks = next_try(phase).filter(|(is, _)| *is == TryStep::Owner);
     let asks = asks.map(|(_, says)| says);
     let can = matches!(

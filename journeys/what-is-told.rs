@@ -2779,6 +2779,12 @@ finish
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
+    let path = "/api/accounts/stand-in/at-limit";
+    let who = taps.orchard.signed_in(STAND_IN);
+    let then = json!({ "step": "reset", "accountId": STAND_IN, "signedIn": who, "theirs": who });
+    let choice = json!({ "number": 0, "holds": false, "then": then });
+    let chose = taps.tap("POST /api/accounts/:id/at-limit", path, &choice);
+    assert_eq!(chose["atLimit"]["holds"], true);
     let path = "/api/accounts/stand-in/ask";
     taps.tap("POST /api/accounts/:id/ask", path, &json!({}));
     let mark = json!({ "model": "opus", "isFavorite": true });
@@ -2920,6 +2926,19 @@ finish
         &json!({ "generation": 2 }),
     );
     let task = orchard.until_status(&id, BUILD, "stopped");
+    // As if it had ended at a limit. How it does that is in `after-a-limit`.
+    place.rows(
+        "INSERT INTO after_limits(space,phase,generation,choice,at)
+        SELECT r.space,r.phase,r.generation,(SELECT max(number) FROM limit_choices),1 FROM runs r
+        JOIN phases p ON p.id=r.phase WHERE r.generation=2 AND p.name='Implement' RETURNING phase",
+    );
+    let path = at(implement, "ask-at-limit");
+    let asks = taps.tap(
+        "POST /api/phases/:id/ask-at-limit",
+        &path,
+        &json!({ "generation": 2 }),
+    );
+    assert_eq!(phase(&asks, BUILD)["afterLimit"]["next"], "asks");
     let (path, body) = note(&task, BUILD, "And softer.");
     let task = orchard.tap(&path, &body);
     let (path, mut body) = resume(&task, BUILD);

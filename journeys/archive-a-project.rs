@@ -382,6 +382,7 @@ const STILL: &[(&str, &str)] = &[
         "an artifact can belong to several projects",
     ),
     ("set_starts", "about an account"),
+    ("choose_at_limit", "about an account"),
 ];
 
 /// Whoever adds a tap says what it touches. If that is no project, it needs a reason here.

@@ -12,10 +12,11 @@ import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
-import { checkWord, count, howItEnded, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
+import { accountName, checkWord, count, howItEnded, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
 import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { sentAsks, takesChanged } from "./Asks.tsx";
 import { askingFirst } from "./AskAgain.tsx";
+import { AskMeInstead, GoesOnAfter } from "./AtLimit.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
 import { CheckSign, ToMade } from "./Shown.tsx";
@@ -211,6 +212,18 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const { goesOn } = phase;
   // What keeps it from starting by itself is said with that, and not twice.
   const tries = goesOn?.stuck ?? itself?.stuck;
+  const after = phase.afterLimit;
+  if (after?.next === "goes_on" && !after.stuck) {
+    return (
+      <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={`Continue ${phase.name}`}>
+        <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold"><GoesOnAfter phase={phase} task={task} accounts={accounts} held={held} /></h2>
+        {last?.detail && <p className="text-muted-foreground"><Inert text={last.detail} /></p>}
+        {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
+        <Waiting phase={phase} title="It gets this first" />
+        <AskMeInstead phase={phase} task={task} />
+      </section>
+    );
+  }
   if (goesOn?.holds && !goesOn.stuck) {
     return (
       <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={`Continue ${phase.name}`}>
@@ -231,6 +244,9 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {task.startsItself && !task.startsItself.holds && <p className="text-muted-foreground"><Inert text={task.startsItself.says} /></p>}
       {goesOn && <p className="note">{goesOn.stuck && <b>It could not go on yet: </b>}<Inert text={goesOn.stuck ?? goesOn.says} />{goesOn.stuck && " Orchard tries again."}</p>}
       {goesOn?.holds && <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />}
+      {after?.says !== undefined && <p className="note"><Inert text={after.says} /></p>}
+      {after?.next === "taps" && <p className="note">You chose <Inert text={accountName(accounts, after.accountId)} /> for this. Nothing starts there without your tap.</p>}
+      {after?.stuck && <><p className="note"><b>It could not go on yet: </b><Inert text={after.stuck} /> Orchard tries again.</p><AskMeInstead phase={phase} task={task} /></>}
       {last && (
         <>
           {(last.endedAt || last.detail) && <p>{last.detail && <Inert text={last.detail} />} {last.endedAt && <span className="text-muted-foreground"><When at={last.endedAt} /></span>}</p>}
