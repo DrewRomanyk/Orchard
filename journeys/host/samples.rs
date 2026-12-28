@@ -1214,6 +1214,7 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         request_id: full.then(|| s("q-1")),
         artifact_id: full.then(|| s("artifact-1")),
         action_id: full.then(|| s("action-1")),
+        questions: full.then_some(3),
         why: full.then(|| s("The test passed.")),
         step: full.then(|| latest_step(LogKind::Ran)),
     }
@@ -1686,7 +1687,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ActOnArtifact",
             json!({"requestId": "1", "action": "set_percent", "input": [{"name": "percent", "value": 25}],
-            "version": "9c1d", "reading": 3, "shown": "f1", "proposal": "action-1", "againOf": "action-0"}),
+            "version": "9c1d", "reading": 3, "shown": "f1", "proposal": "action-1", "againOf": "action-0", "retryOf": "action-2"}),
         ),
         (
             "SetRule",
@@ -2039,7 +2040,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "version": 1, "publication": 1, "wording": 1, "responseId": "a",
             "note": "n", "generation": 1, "working": false, "outdates": "r",
             "continues": {"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2,
-            "without": "“Alarms” is merged, but not here.", "pause": 2, "pace": 1, "startsFrom": "main"}}),
+            "without": "“Alarms” is merged, but not here.", "pause": 2, "pace": 1, "startsFrom": "main"},
+            "more": [{"questionId": "q", "version": 1, "publication": 1, "note": "n"}]}),
+        ),
+        (
+            "MoreAnswer",
+            json!({"questionId": "q", "version": 1, "publication": 1, "wording": 1, "responseId": "a", "note": "n"}),
         ),
         (
             "Continues",

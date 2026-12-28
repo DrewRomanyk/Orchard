@@ -1033,7 +1033,7 @@ async fn data_from_before_anybody_could_interrupt_opens() -> Result<()> {
         let mut before: String = (triggers.iter())
             .map(|name| format!("DROP TRIGGER {name};"))
             .collect();
-        before += "DROP TABLE interrupts; PRAGMA user_version = 67;";
+        before += "DROP TABLE interrupts; PRAGMA user_version = 68;";
         sqlx::raw_sql(&before).execute(raw).await?;
 
         let store = Store::open(&scene.desk.file).await?;
