@@ -1,12 +1,14 @@
 # Starts the checks on the owner's computer. docs/decisions/005-join.md says why this may do so little:
 # no action from elsewhere, no secret, and nothing that somebody else wrote is ever a part of a command.
 name: Linux
+# scripts/trunk.mjs says which of the two the scripts mean, and only pull requests into that one are checked: #521 goes from `next` into `main`, and
+# would otherwise get a check of everything with each merge.
 on:
   pull_request:
     branches: [next]
     types: [opened, reopened, synchronize, labeled]
   push:
-    branches: [next]
+    branches: [next, main]
 # The issues only say which tests have failed by chance before. merge.mjs writes them, with the sign-in of whoever merges.
 permissions:
   contents: read
@@ -17,7 +19,7 @@ permissions:
 # Another label asks for nothing, so it stops none. A draft that is ready starts nothing either: it was checked by its label, and four
 # empty jobs held up the queue when several were merged (2026-12-28).
 concurrency:
-  group: ${{ github.event_name == 'push' && 'next' || github.event.action == 'labeled' && github.event.label.name != 'check' && github.run_id || github.event.number }}
+  group: ${{ github.event_name == 'push' && github.ref_name || github.event.action == 'labeled' && github.event.label.name != 'check' && github.run_id || github.event.number }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 jobs:
   check:
@@ -59,7 +61,7 @@ jobs:
           [ -d .git ] || git init --quiet
           rm -f .git/*.lock
           git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
-          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/next:refs/remotes/origin/next "$SHA"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/next:refs/remotes/origin/next +refs/heads/main:refs/remotes/origin/main "$SHA"
           git checkout --quiet --force --detach "$SHA"
           git clean -ffdxq -e /target -e /web/node_modules
           [ -f scripts/github/checks.mjs ] || { echo "This commit is older than the checks that GitHub starts. Merge next into the branch."; exit 1; }

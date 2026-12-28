@@ -9,6 +9,7 @@ import { describe, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { coveredBy, GUARDS_OF, hasRepeated, SAFETY } from "../what-ran.mjs";
+import { ORIGINS, TRUNK } from "../trunk.mjs";
 import { choose, chooseGuards, judge, soFar } from "./checks.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -93,7 +94,7 @@ test("while a check runs, the status says what it said last on its way", () => i
   assert.equal(soFar(`So far: ${"x".repeat(500)}`).length, 140);
   assert.equal(soFar("a\n"), "");
   const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8" }).trim();
-  for (const name of ["first-wrong.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "github/checks.mjs"]) write(`repo/scripts/${name}`, readFileSync(join(ROOT, "scripts", name), "utf8"));
+  for (const name of ["first-wrong.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs", "github/checks.mjs"]) write(`repo/scripts/${name}`, readFileSync(join(ROOT, "scripts", name), "utf8"));
   // Without the real lane, so that this also runs on a Mac.
   write("repo/scripts/lane.mjs", `import { writeFileSync } from "node:fs";
 export const [NO_RESULT, REPLACED] = [76, 75];
@@ -104,7 +105,7 @@ if (process.argv.includes("--with-input")) {
   git("init", "--quiet");
   git("add", ".");
   git("commit", "--quiet", "-m", "Begin");
-  git("update-ref", "refs/remotes/origin/next", "HEAD");
+  git("update-ref", `refs/remotes/${ORIGINS}`, "HEAD");
   write("event.json", JSON.stringify(ofPull("x")));
   write("bin/gh", `#!/bin/sh\nprintf '%s\\n' "$@" >> "${root}/said"\n`);
   mkdirSync(join(root, "temp"));
@@ -202,18 +203,28 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
 }));
 
 test("next gets the whole, a pull request the quick check, and a strict one after that all that guards its areas", () => {
-  assert.deepEqual(choose(PRIVATE), { branch: "next", runs: "the whole", flags: ["--browser"], leaves: true });
+  assert.deepEqual(choose(PRIVATE), { branch: TRUNK, runs: "the whole", flags: ["--browser"], leaves: true });
   const saying = (body) => ({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, body } });
   const change = (file, decides = true) => [{ file, decides, testsGone: 0 }], areas = (body, changes = []) => chooseGuards(saying(body), changes)?.flags[1];
-  assert.deepEqual(choose(saying("Strict: rights")).flags, ["--quick", "origin/next", "--browser"], "the quick check stays quick");
-  assert.deepEqual(chooseGuards(saying("Why\r\n\r\nStrict: rights, data\r\n"), []), { branch: "x", runs: "the guards of data, rights", flags: ["--guards", "data,rights", "origin/next", "--browser"] });
+  assert.deepEqual(choose(saying("Strict: rights")).flags, ["--quick", ORIGINS, "--browser"], "the quick check stays quick");
+  assert.deepEqual(chooseGuards(saying("Why\r\n\r\nStrict: rights, data\r\n"), []), { branch: "x", runs: "the guards of data, rights", flags: ["--guards", "data,rights", ORIGINS, "--browser"] });
   assert.equal(areas("Strict: $(id)"), "data,rights,start", "never a word of the text itself");
   assert.equal(areas("Strict: no", change("crates/store/src/schema.sql")), "data", "the text takes nothing away");
   assert.equal(areas("Strict: start", change("crates/store/src/schema.sql")), "data,start");
   for (const [body, changes] of [["Strict: no", []], [undefined, change("crates/store/src/schema.sql", false)], ["", change("scripts/merge.mjs")]]) assert.equal(chooseGuards(saying(body), changes), undefined);
   for (const name of ["web/new", "train/$(id)", "train/one --whole", "train/--whole", "a\ntrain/one"]) {
-    assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "the quick check", flags: ["--quick", "origin/next", "--browser"] });
+    assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "the quick check", flags: ["--quick", ORIGINS, "--browser"] });
   }
+});
+
+test("only trunk.mjs says what every change merges into, and the workflow begins for that one", () => {
+  const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8"), named = event => new RegExp(`^ {2}${event}:\\n {4}branches: \\[(.+)\\]$`, "m").exec(text)[1].split(", ");
+  assert.deepEqual(named("pull_request"), [TRUNK]);
+  assert(named("push").includes(TRUNK));
+  assert(text.includes(` +refs/heads/${TRUNK}:refs/remotes/${ORIGINS} `));
+  const others = execFileSync("git", ["ls-files", "scripts/*.mjs"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(ROOT, file)) && !/\.test\.mjs$|\/trunk\.mjs$/.test(file));
+  assert(others.length > 20);
+  assert.deepEqual(others.filter(file => /origin\/(next|main)\b|heads\/(next|main)\b/.test(readFileSync(join(ROOT, file), "utf8").replaceAll(/^\s*\/\/.*$/gm, ""))), []);
 });
 
 test("the workflow has the least rights and puts nothing from outside into a command", () => {
@@ -260,7 +271,7 @@ test("each push and the label get one check, and nothing else gets or stops one"
     assert.equal(name(...given), says, why);
     assert.equal(group(...given), is === "nothing" ? "own" : 7, why);
   }
-  const push = [{ event_name: "push", run_id: "own", event: {} }, [], () => false];
+  const push = [{ event_name: "push", ref_name: "next", run_id: "own", event: {} }, [], () => false];
   assert.deepEqual([group(...push), name(...push), kind(...push)], ["next", "Check", "check"]);
 });
 
@@ -380,15 +391,15 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
 
   const BRANCH = "a\"b'$(touch owned);`touch owned` & c | $HOME";
   /** Runs both steps in a copy with the scripts, where `check` stands for check.mjs. */
-  const job = (check, { branch = BRANCH, cutAfter, args = [], body = "", flags = "--verbose --quick origin/next --browser", issues = true } = {}) => inside(async ({ root, write, read, env }) => {
+  const job = (check, { branch = BRANCH, cutAfter, args = [], body = "", flags = `--verbose --quick ${ORIGINS} --browser`, issues = true } = {}) => inside(async ({ root, write, read, env }) => {
     const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8", env }).trim();
     mkdirSync(join(root, "home/.cache/orchard"), { recursive: true });
     mkdirSync(join(repo, "scripts/github"), { recursive: true });
-    for (const name of ["first-wrong.mjs", "lane.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "github/checks.mjs"]) copyFileSync(join(ROOT, "scripts", name), join(repo, "scripts", name));
+    for (const name of ["first-wrong.mjs", "lane.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs", "github/checks.mjs"]) copyFileSync(join(ROOT, "scripts", name), join(repo, "scripts", name));
     git("init", "--quiet");
     git("add", ".");
     git("commit", "--quiet", "-m", "Begin");
-    git("update-ref", "refs/remotes/origin/next", "HEAD");
+    git("update-ref", `refs/remotes/${ORIGINS}`, "HEAD");
     const event = ofPull(branch);
     write("event.json", JSON.stringify({ ...event, pull_request: { ...event.pull_request, body } }));
     write("bin/gh", `#!/bin/sh\n{ printf '%s\\n' "$@"; echo "== the end"; } >> "${root}/said"\n`);
@@ -433,7 +444,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.match(second.said, /^::stop-commands::(\S+)\n[\s\S]*\n::error::x\n[\s\S]*\n::\1::\n$/);
   });
   test("the guards of a strict change say how they ended in a status of their own", async () => {
-    const said = runs => `cat <<'END'\n${report([GOOD], { runs })}\nEND`, guards = { args: ["guards"], body: "Strict: data", flags: "--verbose --guards data origin/next --browser", issues: false };
+    const said = runs => `cat <<'END'\n${report([GOOD], { runs })}\nEND`, guards = { args: ["guards"], body: "Strict: data", flags: `--verbose --guards data ${ORIGINS} --browser`, issues: false };
     const good = await job(said("the guards of data"), guards);
     assert.equal(good.second.code, 0, good.second.said);
     assert.match(good.status, /context=Safety\n-f\nstate=success\n-f\ndescription=Passed the guards of data: 12 tests/);
@@ -448,7 +459,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.match(second.said, /asks for the guards of an area/);
   });
   test("guards that somebody cut have no result", async () => {
-    const { second, status } = await job("echo $$ > \"$HOME/../runs\"; sleep 97", { cutAfter: "runs", args: ["guards"], body: "Strict: data", flags: "--verbose --guards data origin/next --browser", issues: false });
+    const { second, status } = await job("echo $$ > \"$HOME/../runs\"; sleep 97", { cutAfter: "runs", args: ["guards"], body: "Strict: data", flags: `--verbose --guards data ${ORIGINS} --browser`, issues: false });
     assert.equal(second.code, 1);
     assert.match(status, /context=Safety\n-f\nstate=error\n-f\ndescription=No result: it was stopped or cut/);
   });

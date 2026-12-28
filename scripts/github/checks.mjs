@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
 import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
 import { changesOf, saidStrict, toGuard, whyStrict } from "../strict.mjs";
+import { ORIGINS, TRUNK } from "../trunk.mjs";
 import { GUARDS_OF, hidden, last, ONLY_BY_CHANCE, QUICK, read, REPEATED, SAFETY, whyFailed } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -25,9 +26,9 @@ const FULL = 73;
 
 /** What runs for a push of `next` and for a pull request, which gets the quick check. A name of a branch is only ever one argument of a program. */
 export function choose(event) {
-  const branch = event.pull_request?.head.ref ?? "next";
+  const branch = event.pull_request?.head.ref ?? TRUNK;
   if (!event.pull_request) return { branch, runs: "the whole", flags: ["--browser"], leaves: true };
-  return { branch, runs: QUICK, flags: ["--quick", "origin/next", "--browser"] };
+  return { branch, runs: QUICK, flags: ["--quick", ORIGINS, "--browser"] };
 }
 /**
  * What guards the areas of a strict change, by its files and by its text, of which only the known words of strict.mjs go into a command.
@@ -36,7 +37,7 @@ export function choose(event) {
  */
 export function chooseGuards(event, changes) {
   const areas = toGuard(whyStrict(changes), saidStrict(event.pull_request?.body));
-  return areas.length > 0 ? { branch: event.pull_request.head.ref, runs: `${GUARDS_OF} ${areas.join(", ")}`, flags: ["--guards", areas.join(","), "origin/next", "--browser"] } : undefined;
+  return areas.length > 0 ? { branch: event.pull_request.head.ref, runs: `${GUARDS_OF} ${areas.join(", ")}`, flags: ["--guards", areas.join(","), ORIGINS, "--browser"] } : undefined;
 }
 
 const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}…`;
@@ -79,7 +80,7 @@ const outcome = context => join(process.env.RUNNER_TEMP, `outcome-${context}.jso
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 
 async function run(context) {
-  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")), chosen = context === SAFETY ? chooseGuards(event, changesOf(root, git("merge-base", "origin/next", "HEAD"), "HEAD")) : choose(event);
+  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")), chosen = context === SAFETY ? chooseGuards(event, changesOf(root, git("merge-base", ORIGINS, "HEAD"), "HEAD")) : choose(event);
   if (!chosen) return writeFileSync(outcome(context), JSON.stringify({ commit: process.env.SHA, isNothing: true }));
   const { branch, runs, flags, leaves } = chosen, { SHA: commit } = process.env, target = join(root, "target");
   if (git("rev-parse", "HEAD") !== commit) throw new Error("This copy is not at the commit to check.");
@@ -113,7 +114,7 @@ async function run(context) {
   }, 5000);
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
   clearInterval(tells);
-  if (!isStopped) writeFileSync(outcome(context), JSON.stringify({ commit, base: git("merge-base", "origin/next", "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
+  if (!isStopped) writeFileSync(outcome(context), JSON.stringify({ commit, base: git("merge-base", ORIGINS, "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
     again: leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")).again.filter(one => one.is === "held") : [] }));
   // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because
   // a file can have a second name elsewhere. before-job.sh takes what still stays.
@@ -140,7 +141,7 @@ function say(context) {
   // merge.mjs reads that, once somebody who may open an issue asks it to.
   if (again.length > 0) execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
     "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });
-  const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left next at ${base.slice(0, 7)}` : ""}.`, "", cut(text, 30_000), ...(context === SAFETY ? [] : late())].join("\n").replaceAll(homedir(), "~").trimEnd();
+  const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left ${TRUNK} at ${base.slice(0, 7)}` : ""}.`, "", cut(text, 30_000), ...(context === SAFETY ? [] : late())].join("\n").replaceAll(homedir(), "~").trimEnd();
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
   const word = crypto.randomUUID();
   console.log(`::stop-commands::${word}\n${clean}\n::${word}::`);

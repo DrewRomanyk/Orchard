@@ -34,6 +34,7 @@ import { byHow, changedPageTests, changedRustTests, eachChanged, repeatsOfJoinin
 import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
 import { AREAS, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
+import { ORIGINS, TRUNK } from "./trunk.mjs";
 import { failedTests, GUARDS_OF, ofFailed, saidBy } from "./what-ran.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
@@ -123,8 +124,8 @@ function filesSince(given) {
       return undefined;
     }
   };
-  const base = given ?? ["origin/next", "next"].find(known);
-  if (!base || !known(base)) refuse(`There is no commit ${base ?? "origin/next or next"} to compare with. Name one after --${flags.quick ? "quick" : "changed"}.`);
+  const base = given ?? [ORIGINS, TRUNK].find(known);
+  if (!base || !known(base)) refuse(`There is no commit ${base ?? `${ORIGINS} or ${TRUNK}`} to compare with. Name one after --${flags.quick ? "quick" : "changed"}.`);
   try {
     since = ask("git", "merge-base", base, "HEAD").trim();
   } catch {
@@ -188,7 +189,7 @@ const chosenPrograms = parts => parts.flatMap(one => ["--only", one.name]);
 
 const repeats = { rust: [], pages: [] };
 if (isBranch || flags.joint && !flags.mac) {
-  since ??= ask("git", "merge-base", "origin/next", "HEAD").trim();
+  since ??= ask("git", "merge-base", ORIGINS, "HEAD").trim();
   const some = isBranch ? files.map(file => ({ file, rust: changedRustTests(cwd, packages, [since], file), page: changedPageTests(cwd, [since], file), each: eachChanged(cwd, packages, [since], file) }))
     : repeatsOfJoining(cwd, packages, since, flags.repeated ? JSON.parse(readFileSync(flags.repeated, "utf8")) : [], changedFiles(cwd, since));
   for (const { file, rust, page, each } of some) {
@@ -557,7 +558,7 @@ function sayLate() {
   const tests = its => [its.some(one => !isWhole(one)) && `${its.filter(one => !isWhole(one)).length} tests`, its.some(isWhole) && `${its.filter(isWhole).length} whole steps`].filter(Boolean).join(" and ");
   const countOf = its => [...Map.groupBy(its, ({ step, test, file }) => test?.file ?? file ?? step.name)].map(([file, its]) => isWhole(its[0]) ? `all of ${file}` : `${file} ${its.length}`).join(", ");
   const once = late.filter(one => !one.step.last), again = late.filter(one => one.step.last);
-  if (once.length > 0) leftOut.push(`NO TIME for ${tests(once)}, which the whole check of next runs: ${countOf(once)}`);
+  if (once.length > 0) leftOut.push(`NO TIME for ${tests(once)}, which the whole check of ${TRUNK} runs: ${countOf(once)}`);
   const beside = again.filter(one => one.step.repeats === 3);
   if (beside.length > 0) leftOut.push(`Not played three times for lack of time: ${countOf(beside)}`);
   const brought = [...repeats.rust, ...repeats.pages.filter(one => one.times === 10)], placesOf = some => some.flatMap(one => one.each).map(one => one.place);
@@ -759,7 +760,7 @@ function next() {
 
 /** The change that a joint check is about, against `next`. */
 const changeOfJoint = () => {
-  since ??= ask("git", "merge-base", "origin/next", "HEAD").trim();
+  since ??= ask("git", "merge-base", ORIGINS, "HEAD").trim();
   const files = changedFiles(cwd, since);
   return { files, isUnknown: file => needOf([file]).unknown.length > 0 };
 };
