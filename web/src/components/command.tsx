@@ -162,9 +162,9 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
       </div>
       {waits !== undefined && <div className="px-3.5 py-3">{waits}</div>}
       <div role="status">{here && found.length === 0 && <div className={cn("px-3.5 text-muted-foreground", decides ? "py-3" : "py-6 text-center")}>{empty}</div>}</div>
-      <Autocomplete.List ref={list} aria-label="Results" data-slot="command-list" className="flex min-h-0 flex-col empty:hidden">
+      <Autocomplete.List ref={list} aria-label="Results" data-slot="command-list" className="contents">
         {found.length > 0 && (
-          <div className="min-h-0 scroll-py-1 overflow-y-auto overscroll-contain p-1">
+          <div className={cn("scroll-py-1 overflow-y-auto overscroll-contain p-1", decides ? "min-h-11" : "min-h-0")}>
             {found.map((group, i) => (
               <Autocomplete.Group key={group.label ?? ""} items={group.items}>
                 {group.label !== undefined ? <Autocomplete.GroupLabel className={heading}>{group.label}</Autocomplete.GroupLabel> : i > 0 && <div className={line} />}
@@ -173,7 +173,7 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
             ))}
           </div>
         )}
-        {/* Always in sight, however many there are above. */}
+        {/* Always in sight, however many there are above. Where even that does not fit with the text below, the menu itself scrolls. */}
         {last && here && <Autocomplete.Group items={last} className={cn("shrink-0 p-1", found.length > 0 && "border-t border-border")}>{last.map(draw)}</Autocomplete.Group>}
       </Autocomplete.List>
       {missed && <p role="status" className="shrink-0 border-t border-border px-3.5 py-2.5 text-sm">The list had just moved, so nothing was sent.</p>}
@@ -201,7 +201,7 @@ export function SearchMenu({ open, onOpenChange, title, button, align = "start",
     <Popover open={open} onOpenChange={onOpenChange} modal>
       <PopoverContent align={align} anchor={button} aria-label={title} finalFocus={finalFocus ?? button}
         first={() => (byFinger() ? null : document.querySelector<HTMLElement>("[data-slot=popover-content] [data-slot=command-input]"))}
-        className="flex max-h-[min(26rem,var(--available-height))] w-96 flex-col overflow-hidden">
+        className="flex max-h-[min(26rem,var(--available-height))] w-96 flex-col">
         <Fragment key={round}>{children()}</Fragment>
       </PopoverContent>
     </Popover>

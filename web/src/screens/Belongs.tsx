@@ -94,9 +94,12 @@ export function IntoNew({ task, project }: { task: Task; project: Project }) {
     {/* Only what comes after it is the end of this. It also comes if the owner closed the panel by then, because they tapped for both. */}
     <DoneContext value={undefined}><NewInitiativeForm project={project} done={(one) => { make(one); if (shown.facts && !shown.changed.length) put(shown.facts.was, one); }} /></DoneContext>
   </div>;
+  const link = <a className="text-primary" href={href(["initiatives", made.id])}><Inert text={made.name} /></a>;
+  // The answer to the move can be lost although it happened.
+  if (now?.id === made.id && !change.busy) return <p role="status">The initiative {link} is there, and this task is in it.</p>;
   return (
     <>
-      <p role="status">The initiative <a className="text-primary" href={href(["initiatives", made.id])}><Inert text={made.name} /></a> is there.</p>
+      <p role="status">The initiative {link} is there.</p>
       <Act change={change} shown={shown} look="go" onAct={({ was }) => put(was, made)}>Put this task into it</Act>
     </>
   );

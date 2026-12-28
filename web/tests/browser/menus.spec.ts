@@ -311,6 +311,41 @@ for (const [open, name, path] of [[WAIT, new RegExp(LATE), "waits"], ["Put it in
   });
 }
 
+test("a new initiative whose task went into it says so, also if that answer is lost", async ({ page, orchard }) => {
+  await losesAnswers(page, "/api/tasks/t-logs/initiative");
+  await orchard.open("tasks/t-logs?panel=do.t-logs.initiative");
+  const form = doing(page);
+  await form.getByLabel("Name").fill("Logs that people read");
+  await form.getByLabel("Goal").fill("Nobody scrolls for an error.");
+  await form.getByLabel("Reached when").fill("The first error is on the first screen.");
+  await form.getByRole("button", { name: "Create initiative" }).click();
+  await expect(page.getByText(/it is not known whether this happened/)).toBeVisible();
+  await expect(form).toContainText("The initiative Logs that people read is there, and this task is in it.");
+  await expect(form.getByRole("button", { name: "Put this task into it" })).toHaveCount(0);
+  await expect(page.getByText("Nothing was sent.")).toHaveCount(0);
+});
+
+test("however much a menu has to say, none of its rows lies over the words", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-logs");
+  const menu = await choices(page, WAIT);
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 420 });
+  mock.task("t-logs").plan.version++;
+  await row(menu, new RegExp(LATE)).click();
+  await expect(menu.getByRole("alert")).toBeVisible();
+  mock.changed(["t-logs"], ["prj-orchard"]);
+  await expect(menu).toContainText("Changed while you were here");
+  const last = row(menu, "Set the step and the point yourself…");
+  const words = menu.getByText(/^Build and every step after it/);
+  const [above, below] = [(await last.boundingBox())!, (await words.boundingBox())!];
+  expect(above.y + above.height).toBeLessThanOrEqual(below.y);
+  // All of it can be reached.
+  await menu.getByRole("button", { name: "I read what changed" }).click();
+  await expect(menu.getByText("Changed while you were here")).toHaveCount(0);
+  await last.click();
+  await expect(doing(page)).toBeVisible();
+});
+
 test("an answer that comes late closes only its own menu", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   orchard.mock.slow = 1500;
