@@ -1,10 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "cn";
-import type { Workflow } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
-import { phasesOfFlow } from "../ui/phases.ts";
-import { NEW_AGENT } from "../ui/words.ts";
 
 /** So many phases stand side by side. More of them would leave no room for the words, so they wrap. */
 const ABREAST = 4;
@@ -34,20 +31,5 @@ export function StepLine({ word, mark, now = false, later = false, end, urgent, 
       {end !== undefined && <span className={cn("max-w-3/5 shrink-0 truncate", urgent ? cn("font-semibold", urgent) : "text-muted-foreground")}><Inert text={end} /></span>}
       {children}
     </li>
-  );
-}
-
-/** What a task of this workflow goes through, as its own page shows it later. */
-export function PhasesOfFlow({ flow }: { flow: Workflow }) {
-  const phases = phasesOfFlow(flow);
-  return (
-    <div className="@container w-full">
-      <PhaseCards label={`Phases of ${plain(flow.name)}`} count={phases.length}>
-        {phases.map(({ word, steps }, i) => (
-          <PhaseCard key={i} word={word} head={<p className="min-w-0 text-base font-semibold"><Inert text={word} /></p>}
-            steps={steps.map(({ step, begins }) => <StepLine key={step.name} word={step.name} end={begins ? NEW_AGENT : undefined} />)} />
-        ))}
-      </PhaseCards>
-    </div>
   );
 }
