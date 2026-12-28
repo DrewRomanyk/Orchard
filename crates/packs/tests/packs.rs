@@ -79,6 +79,7 @@ fn the_packs_in_this_repository_load() {
         workflows,
         [
             "engineering/build-a-change",
+            "engineering/small-change",
             "engineering/fix-a-bug",
             "engineering/decide-a-design",
             "engineering/council-review"

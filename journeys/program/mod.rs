@@ -44,6 +44,9 @@ const DISK: &str = "500000 1000000";
 /// The Host as an owner has it.
 pub const REAL_LIMITS: Option<(&str, &str)> = Some(("ORCHARD_LIMITS", ""));
 
+/// Three steps, and no agent designs first.
+pub const SMALL_CHANGE: &str = "engineering/small-change";
+/// An agent designs with the owner before the same three steps.
 pub const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 
 pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance\n\n- Between 22 \
@@ -880,7 +883,7 @@ impl Orchard {
 
     /// An approved task.
     pub fn add_task(&self, project: &str, title: &str) -> String {
-        self.add_task_with(project, title, BUILD_A_CHANGE)
+        self.add_task_with(project, title, SMALL_CHANGE)
     }
 
     pub fn add_task_with(&self, project: &str, title: &str, workflow: &str) -> String {

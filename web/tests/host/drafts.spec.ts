@@ -30,7 +30,7 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
   await expect(page.locator(".note").first()).toContainText("It says something under Money.");
   await expect(page.getByLabel("Title")).toHaveValue("Quiet \\u{202e} hours");
   await page.getByLabel("Title").fill("Quiet hours");
-  await page.getByRole("radio", { name: /^Build a change/ }).check();
+  await page.getByRole("radio", { name: /^Small change/ }).check();
   await page.getByRole("button", { name: "Create task" }).click();
   await expect(page.locator("h1")).toHaveText("Quiet hours");
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toBeVisible();

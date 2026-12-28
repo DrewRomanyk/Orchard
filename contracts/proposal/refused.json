@@ -6,7 +6,7 @@
     "change": {
       "tasks": [{
         "key": "button", "title": "Export button", "outcome": "Export the month",
-        "workflow": "engineering/build-a-change",
+        "workflow": "engineering/small-change",
         "design": { "text": "One button exports the month on screen.", "accept": false }
       }]
     }
@@ -21,7 +21,7 @@
           "key": "button",
           "title": "Export button",
           "outcome": "Somebody can export the month that they look at.",
-          "workflow": "engineering/build-a-change",
+          "workflow": "engineering/small-change",
           "waits": [],
           "design": { "text": "One button exports the month on screen.", "accept": false },
           "starts": { "account": "claude", "phases": ["Implement"] }
@@ -34,7 +34,7 @@
     "change": {
       "tasks": [{
         "key": "button", "title": "Export button", "outcome": "Export the month",
-        "workflow": "engineering/build-a-change", "waits": [],
+        "workflow": "engineering/small-change", "waits": [],
         "design": {
           "text": "One button exports the month on screen.", "accept": false,
           "optional": [{ "part": "phase", "name": "Rollout", "on": false }]
@@ -48,7 +48,7 @@
     "change": {
       "tasks": [{
         "key": "button", "title": "Export button", "outcome": "Export the month",
-        "workflow": "engineering/build-a-change", "waits": [],
+        "workflow": "engineering/small-change", "waits": [],
         "design": { "text": "One button exports the month on screen.", "accept": false },
         "brief": { "text": "I want to export a month.", "accept": false }
       }]
@@ -58,7 +58,7 @@
     "why": "A task without a text says nothing",
     "change": { "tasks": [{
         "key": "button", "title": "Export button", "outcome": "Export the month",
-        "workflow": "engineering/build-a-change", "waits": []
+        "workflow": "engineering/small-change", "waits": []
     }] }
   },
   {
@@ -66,7 +66,7 @@
     "change": {
       "tasks": [{
         "key": "button", "title": "Export button", "outcome": "Export the month",
-        "workflow": "engineering/build-a-change", "waits": [],
+        "workflow": "engineering/small-change", "waits": [],
         "brief": { "text": "I want to export a month.", "accept": true, "optional": [] }
       }]
     }
@@ -76,7 +76,7 @@
     "change": {
       "tasks": [{
         "key": "button", "title": "Export button", "outcome": "Export the month",
-        "workflow": "engineering/build-a-change", "waits": [],
+        "workflow": "engineering/small-change", "waits": [],
         "brief": { "text": "I want to export a month.", "accept": false },
         "starts": { "account": "claude", "phases": ["Design"] }
       }]

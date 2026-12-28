@@ -191,7 +191,7 @@ export async function toApprove(page: Page, orchard: Orchard, runs: string[], ch
   await page.getByRole("link", { name: "Write it myself" }).click();
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByLabel("Outcome").fill("At night nothing rings.");
-  await page.getByRole("radio", { name: /^Build a change/ }).check();
+  await page.getByRole("radio", { name: /^Small change/ }).check();
   await page.getByRole("button", { name: "Create task" }).click();
   await expect(page.getByRole("region", { name: "Approve r1" })).toBeVisible();
 }

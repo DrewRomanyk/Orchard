@@ -33,7 +33,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   const steps = page.getByRole("list", { name: "Steps of Build" }).getByRole("listitem");
   await page.getByRole("radio", { name: /^Fix a bug/ }).check();
   await expect(steps).toHaveText([/^Reproduce\s*New agent$/, "Fix", /^Verify\s*New agent$/]);
-  await page.getByRole("radio", { name: /^Build a change/ }).check();
+  await page.getByRole("radio", { name: /^Small change/ }).check();
   await expect(page.getByLabel("Brief", { exact: true })).toHaveValue(/## Outcome\n\nAt night nothing rings\.\n\n## Acceptance/);
   await page.getByRole("button", { name: "Create task" }).click();
   // One yes for the design and for its phases. It waits for what is in the way, and nobody taps again.

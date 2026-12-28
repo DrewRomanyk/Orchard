@@ -2198,7 +2198,7 @@ fn tap_who_accepts(taps: &mut Taps, place: &Place) {
         json!({ "phase": phase, "who": who, "needs": [] })
     });
     let mut set = json!({
-        "workflow": BUILD_A_CHANGE, "fingerprint": orchard.fingerprint(BUILD_A_CHANGE),
+        "workflow": SMALL_CHANGE, "fingerprint": orchard.fingerprint(SMALL_CHANGE),
         "phases": phases, "leadAccountId": STAND_IN,
     });
     let path = format!("/api/projects/{project}/accepts");
@@ -2846,8 +2846,8 @@ finish
     let path = format!("{project}/lead");
     taps.tap(set_lead, &path, &lead);
     let task = json!({
-        "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": BUILD_A_CHANGE,
-        "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN,
+        "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": SMALL_CHANGE,
+        "fingerprint": orchard.fingerprint(SMALL_CHANGE), "design": DESIGN,
     });
     for (field, most) in [("title", 200), ("design", 100_000)] {
         let mut long = task.clone();
@@ -3207,7 +3207,7 @@ finish
     assert_eq!(asks["phases"][0]["status"], "asks");
     let workflows = ids("workflows");
     assert!(
-        workflows.contains(&"engineering/build-a-change"),
+        workflows.contains(&"engineering/small-change"),
         "{workflows:?}"
     );
     assert!(ids("accounts").contains(&STAND_IN), "{plan:#}");
@@ -4604,7 +4604,7 @@ esac
         "\u{1f319}x".repeat(3_000)
     );
     let project = orchard.add_project(&place);
-    let task = orchard.add_task_of(&project, "Quiet hours", BUILD_A_CHANGE, &design);
+    let task = orchard.add_task_of(&project, "Quiet hours", SMALL_CHANGE, &design);
     let (path, mut body) = start(&orchard.task(&task), BUILD);
     orchard.choose(&mut body, "antigravity");
     orchard.tap(&path, &body);
@@ -4754,7 +4754,7 @@ fn three_tasks_can_start_with_an_independent_draft() {
     list["tasks"][0]["design"]["accept"] = false.into();
     list["tasks"].as_array_mut().unwrap().push(json!({
         "key":"shortcut", "title":"Keyboard shortcut", "outcome":"Export from the keyboard",
-        "workflow":BUILD_A_CHANGE, "design":{"accept":false,"text":"Use the same export as the button."},
+        "workflow":SMALL_CHANGE, "design":{"accept":false,"text":"Use the same export as the button."},
         "waits":[{"onNew":"button","why":"Invoke the button action."}]
     }));
     let path = format!("/api/projects/{project}/proposals");

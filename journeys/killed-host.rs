@@ -70,7 +70,7 @@ impl Story {
         }
         let task = json!({
             "title": "Quiet hours", "outcome": "At night nothing rings.",
-            "workflow": BUILD_A_CHANGE, "fingerprint": host.fingerprint(BUILD_A_CHANGE),
+            "workflow": SMALL_CHANGE, "fingerprint": host.fingerprint(SMALL_CHANGE),
             "design": DESIGN,
         });
         let task = host.tap(&format!("/api/projects/{project}/tasks"), &task);
@@ -594,7 +594,7 @@ fn a_try_is_neither_lost_nor_doubled() {
         &format!("/api/projects/{project}/tasks"),
         &json!({
             "title": "Quiet hours", "outcome": "At night nothing rings.",
-            "workflow": BUILD_A_CHANGE, "fingerprint": host.fingerprint(BUILD_A_CHANGE),
+            "workflow": SMALL_CHANGE, "fingerprint": host.fingerprint(SMALL_CHANGE),
             "design": DESIGN,
         }),
     );

@@ -673,7 +673,7 @@ fn a_full_disk_while_an_agent_works_loses_no_save_and_says_what_happened() {
         &format!("/api/projects/{project}/tasks"),
         &json!({
             "title": "Quiet hours", "outcome": "At night nothing rings.",
-            "workflow": BUILD_A_CHANGE, "fingerprint": host.fingerprint(BUILD_A_CHANGE),
+            "workflow": SMALL_CHANGE, "fingerprint": host.fingerprint(SMALL_CHANGE),
             "design": DESIGN,
         }),
     );

@@ -26,15 +26,16 @@ export const suggestedOf = (flow: Workflow): Draft => flow.phases.map(({ name, a
   ({ phase: name, lead: accept !== undefined, review: accept?.needs.includes("independent_review") ?? false, untried: false }));
 
 /** For each phase, whether an independent review saw what was changed last by the time it ends. The Host refuses the condition anywhere else. */
-export function reviewed(phases: Pick<WorkflowPhase, "readOnly" | "review">[]): boolean[] {
+export function reviewed(phases: Pick<WorkflowPhase, "readOnly" | "review" | "designs">[]): boolean[] {
   let was = false;
-  return phases.map((phase) => (was = phase.readOnly && (was || phase.review === true)));
+  return phases.map((phase) => (was = phase.readOnly && !phase.designs && (was || phase.review === true)));
 }
 
 /** What is sent. A project with checks always needs them, so nobody has to say so. */
 export function acceptsOf(flow: Workflow, draft: Draft, hasChecks: boolean): AcceptBy[] {
   const can = reviewed(flow.phases);
-  return flow.phases.map(({ name }, i) => {
+  return flow.phases.map(({ name, designs }, i) => {
+    if (designs) return { phase: name, who: "owner", needs: [] };
     const { lead, review, untried } = choiceFor(draft, name);
     // A condition that cannot hold is never left out, or the Lead could accept more than the owner chose.
     const cannot = review && !can[i] && (hasChecks || !untried);
@@ -72,7 +73,7 @@ export function stateOf(setting: AcceptSetting | undefined, lead: Project["lead"
   return setting.since === "same" ? "counts" : "changed";
 }
 
-const PART: Record<string, string> = { purpose: "what it is for", proof: "when it is done", readOnly: "whether it changes files", review: "whether it is the independent review", accept: "whom it suggests to accept its result", designTemplate: "the text that a brief starts from", skills: "which skills it gets", order: "the phases and their order", phase: "which phase it belongs to", ownAgent: "whether it gets a new agent", optional: "whether it is optional, and when it is worth having", phaseOptional: "whether its phase is optional, and when that is worth having" };
+const PART: Record<string, string> = { purpose: "what it is for", proof: "when it is done", readOnly: "whether it changes files", review: "whether it is the independent review", accept: "whom it suggests to accept its result", designTemplate: "the text that its design starts from", briefTemplate: "the text that a brief starts from", designs: "whether an agent works out the design in it", skills: "which skills it gets", order: "the phases and their order", phase: "which phase it belongs to", ownAgent: "whether it gets a new agent", optional: "whether it is optional, and when it is worth having", phaseOptional: "whether its phase is optional, and when that is worth having" };
 
 /** Where a text changed, such as "Implement, when it is done". */
 export function placeWords({ place }: WorkflowChange): string {

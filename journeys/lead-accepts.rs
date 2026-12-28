@@ -91,6 +91,7 @@ impl Trial {
         let phase = |name: &str, is_review, needs: &[Need]| SetPhase {
             read_only: is_review,
             is_review,
+            designs: false,
             accepts: Accepts {
                 phase: name.into(),
                 who: Who::LeadWhenSure,
@@ -392,6 +393,7 @@ impl Trial {
         let phase = |name: &str, is_review| SetPhase {
             read_only: is_review,
             is_review,
+            designs: false,
             accepts: Accepts {
                 phase: name.into(),
                 who,

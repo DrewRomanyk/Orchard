@@ -24,7 +24,7 @@ use crate::{
     types::*,
 };
 
-const WORKFLOW: &str = "engineering/build-a-change";
+const WORKFLOW: &str = "engineering/small-change";
 const WEB: &str = "ridgeline-web";
 /// Orchard starts nothing by itself on a Claude plan, so the Lead works on this one.
 const LEAD: &str = "codex";

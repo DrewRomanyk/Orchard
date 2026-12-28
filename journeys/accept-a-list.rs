@@ -31,7 +31,7 @@ use orchard_store::{
 };
 use sqlx::Result;
 
-const CHANGE: &str = "engineering/build-a-change";
+const CHANGE: &str = "engineering/small-change";
 
 fn workflows() -> BTreeMap<String, Workflow> {
     let phases = PHASES.map(|name| WorkflowPhase {
