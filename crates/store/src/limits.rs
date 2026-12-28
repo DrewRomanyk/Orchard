@@ -113,6 +113,8 @@ pub struct AfterLimitView {
     pub account: String,
     pub asks: Asks,
     pub next: NextAfterLimit,
+    /// Nobody said when a limit resets that it waits for, so the moment in `next` is only the earliest one.
+    pub guessed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -626,7 +628,7 @@ pub(crate) async fn reached(
     let model: Option<String> = row.try_get("model")?;
     let next_is_limited = match step {
         Step::Reset => false,
-        Step::Lighter => busy_model(tx, space, &onto, model.as_deref(), 0).await? > 0,
+        Step::Lighter => (busy_model(tx, space, &onto, model.as_deref(), 0).await?).is_some(),
         Step::Backup => limits(&mut *tx, space, 0).await?.contains_key(&onto),
     };
     let asks = after(Ended {
@@ -680,24 +682,24 @@ async fn busy_model(
     account: &str,
     model: Option<&str>,
     more: i64,
-) -> Result<i64> {
-    let until: Option<i64> = sqlx::query_scalar(
-        "SELECT max(iif(limited_until>0 AND datetime(limited_until,'unixepoch') IS NOT NULL,
-            limited_until, unixepoch(ended_at)+3600))
+) -> Result<Option<(i64, bool)>> {
+    let until: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT iif(limited_until>0 AND datetime(limited_until,'unixepoch') IS NOT NULL,
+            limited_until, unixepoch(ended_at)+3600) AS until,
+            limited_until<=0 OR datetime(limited_until,'unixepoch') IS NULL AS guessed
         FROM runs r WHERE space=?1 AND account=?2 AND limited_until IS NOT NULL
         -- What the tool took by itself can be the same model.
         AND (asked_model IS ?3 OR asked_model IS NULL AND EXISTS (SELECT 1 FROM run_models m
-            WHERE m.space=r.space AND m.phase=r.phase AND m.generation=r.generation AND m.model=?3))",
+            WHERE m.space=r.space AND m.phase=r.phase AND m.generation=r.generation AND m.model=?3))
+        ORDER BY until DESC, guessed LIMIT 1",
     )
     .bind(space)
     .bind(account)
     .bind(model)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
     let now = seconds(tx).await?;
-    Ok(until
-        .filter(|until| until.saturating_add(more) > now)
-        .unwrap_or(0))
+    Ok(until.filter(|(until, _)| until.saturating_add(more) > now))
 }
 
 /// One row of `after_limits` whose phase had no other worker since.
@@ -720,6 +722,7 @@ struct Waiting {
     /// It goes on at a Claude plan.
     taps: bool,
     at: i64,
+    guessed: bool,
 }
 
 impl Waiting {
@@ -785,8 +788,11 @@ async fn read(
             Step::Lighter => {
                 busy_model(tx, space, &account, asks.model.as_deref(), SETTLES).await?
             }
-            Step::Reset | Step::Backup => busy.get(&account).map_or(0, |limit| limit.until_at),
+            Step::Reset | Step::Backup => {
+                (busy.get(&account)).map(|limit| (limit.until_at, limit.guessed))
+            }
         };
+        let (busy, guessed) = busy.unwrap_or_default();
         let resets = match step {
             Step::Reset => row.try_get::<Option<i64>, _>("limited_until")?.unwrap_or(0),
             Step::Lighter | Step::Backup => 0,
@@ -816,6 +822,7 @@ async fn read(
                 0 => 0,
                 until => until.saturating_add(SETTLES),
             },
+            guessed: guessed && busy > resets,
         });
     }
     Ok(all)
@@ -875,6 +882,7 @@ pub(crate) async fn views(
             generation: one.generation,
             step: one.step,
             next: one.next(),
+            guessed: one.guessed,
             account: one.account,
             asks: one.asks,
         };

@@ -187,7 +187,10 @@ fn an_open_page_hears_when_it_is_asked() {
     let named = format!("\"{task}\"");
     // Nothing else changes, and otherwise Orchard looks only once a minute. What came before says nothing.
     let hears = |line: String| line.contains(&named) && is_over();
-    let mut lines = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(20)).ok());
+    // Signs of life come without an end, so each wait only takes what is left of one time for all.
+    let until = Instant::now() + Duration::from_secs(40);
+    let left = || until.saturating_duration_since(Instant::now());
+    let mut lines = std::iter::from_fn(|| events.recv_timeout(left()).ok());
     assert!(lines.any(hears), "nobody said that {task} changed");
     let asks = row(&orchard, &task);
     assert_eq!(asks["section"], "needs_you");
@@ -556,6 +559,31 @@ fn a_backup_goes_on_and_ends_with_its_model() {
     budget("no_limit");
     new_task(&orchard, &project, "Wakes it");
     orchard.until(&waits, "Implement", |phase| phase["run"]["generation"] == 2);
+
+    // By now the backup has reached its own limit, and the end of a pause names the one that is waited for.
+    place.script(
+        "implement",
+        &LIMITED.replacen("== run 1\n", "== run 1\nwait 2\n", 1),
+    );
+    let held = new_task(&orchard, &project, "Dials");
+    orchard.start_phase(&held, "Implement");
+    let path = format!("/api/projects/{project}");
+    let paused = orchard.tap(&format!("{path}/pause"), &json!({ "newest": 0 }));
+    orchard.until(&held, "Implement", |phase| phase["afterLimit"].is_object());
+    place.sql("UPDATE runs SET limited_until=unixepoch()+7200 WHERE account='codex'");
+    let then = orchard.get(&format!("{path}/pause"))["goesOn"].clone();
+    let detail = text(&then[0]["detail"]);
+    assert!(
+        detail.starts_with("The limit of Codex has to reset first, so not before "),
+        "{then}"
+    );
+    place.sql("UPDATE runs SET limited_until=NULL WHERE account='codex'");
+    place.script("implement", LIMITED);
+    orchard.tap(
+        &format!("{path}/go-on"),
+        &json!({ "pause": paused["paused"]["number"], "starts": [] }),
+    );
+    orchard.until(&held, "Implement", |phase| phase["run"]["generation"] == 2);
 
     offers("five");
     ask();

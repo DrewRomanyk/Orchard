@@ -135,6 +135,7 @@ pub fn after(one: &store::AfterLimitView, stuck: Option<String>) -> AfterLimit {
         next,
         step: step_shown(one.step),
         account_id: one.account.clone(),
+        guessed: one.guessed && at.is_some(),
         asks: asks::shown(&one.asks),
         at,
         says,

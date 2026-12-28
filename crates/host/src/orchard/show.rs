@@ -364,7 +364,7 @@ fn task_plan(task: &store::TaskSummary) -> TaskPlan {
     }
 }
 
-fn point(point: Reached) -> Point {
+pub fn point(point: Reached) -> Point {
     match point {
         Reached::DesignApproved => Point::DesignApproved,
         Reached::Accepted => Point::Accepted,
@@ -600,7 +600,19 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             initiative_id: wished.initiative,
             name: wished.name,
         }),
+        ran: message.ran.map(|ran| Ran {
+            asks: asks::shown(&ran.asks),
+            models: (!ran.models.is_empty()).then(|| models(&ran.models)),
+        }),
     }
+}
+
+fn models(all: &[store::Named]) -> Vec<Model> {
+    let models = all.iter().map(|one| Model {
+        name: one.model.clone(),
+        answered: one.answered,
+    });
+    models.collect()
 }
 
 pub fn task(view: &store::TaskView, around: &Around) -> Task {
@@ -1137,13 +1149,7 @@ pub fn run(run: &store::RunView) -> Run {
         }),
         kept: None,
         closing: (run.ended_at.is_some() && !run.settled).then_some(true),
-        models: run.models.as_ref().map(|models| {
-            let models = models.iter().map(|one| Model {
-                name: one.model.clone(),
-                answered: one.answered,
-            });
-            models.collect()
-        }),
+        models: run.models.as_deref().map(models),
     }
 }
 
@@ -2790,7 +2796,7 @@ fn phase_item(
                 (Next::Again(no), false) => {
                     format!("{}. The work goes back by itself.", capital(&no.words()))
                 }
-                _ => "Its checks run. If one fails, the work goes back by itself.".into(),
+                _ => "Its checks run.".into(),
             },
             at: ended.max(result).unwrap_or(base.at),
             ..base

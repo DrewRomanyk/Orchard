@@ -145,6 +145,7 @@ export function GoesOnAfter({ held, ...of }: { phase: Phase; task: Task; account
   const who = <NextAfterLimit {...of} />;
   const at = after.at !== undefined && <When at={after.at} />;
   if (held) return <>Goes on with {who}, once you resume this task{at && <>, and not before {at}</>}</>;
+  if (at && after.guessed) return <>Goes on with {who}, not before {at}</>;
   return <>Goes on {at ? <>at {at}</> : "in a moment"} with {who}</>;
 }
 
