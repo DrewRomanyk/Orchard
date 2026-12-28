@@ -1,4 +1,4 @@
-import type { Account, LeftOf, WhatIsLeft } from "../api/types.ts";
+import type { Account, LeftOf, Pace, WhatIsLeft } from "../api/types.ts";
 import { count } from "../ui/words.ts";
 
 /** From then on a reading says its age, and a page asks for a newer one. */
@@ -47,6 +47,13 @@ export function lowest(limits: LeftOf[]): LeftOf[] {
     if (!was || one.left < was.left || (one.left === was.left && later(one) > later(was))) of.set(one.of, one);
   }
   return [...of.values()];
+}
+
+/** The pace says something about the moment of the reading. So an old one has none, and neither has one that is from later than now. */
+export function paceNow({ pace }: LeftOf, readAt: string, now: number | undefined): Pace | undefined {
+  const old = now === undefined ? NaN : now - Date.parse(readAt);
+  // The two are not always from the same clock, but both say the second.
+  return old > -1000 && old < OLD ? pace : undefined;
 }
 
 /** How old a reading is, once that is worth a word. */

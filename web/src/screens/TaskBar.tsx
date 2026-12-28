@@ -94,7 +94,7 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
   const goes = task.stage === "open" || task.stage === "on_its_way";
   const running = goes ? task.phaseDetails.filter(isRunning) : [];
   const noted = task.phaseDetails.find((one) => takesNotes(one, task) && !["done", "left_out"].includes(one.status));
-  const again = phase?.status === "done" && phase.result && task.stage !== "dropped" ? phase : task.phaseDetails.findLast((one) => one.status === "done" && one.result && task.stage !== "dropped");
+  const accepted = task.stage === "dropped" ? [] : task.phaseDetails.filter((one) => one.status === "done" && one.result);
   const without = task.stage === "dropped" ? undefined : restOf(task);
   const left = comesBack(task);
   const merge = useMerge(task);
@@ -120,7 +120,7 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
       saysMerged(task) && { key: "merged", name: "Say whether it is merged…", title: task.plan.flag === undefined ? "Is it merged?" : "Is it merged and on?", wide: true, draw: () => <Merged task={task} bare /> },
       left !== undefined && { key: "bring back", name: `Bring ${left} back…`, title: `Bring ${left} back?`, draw: () => <BringItBack task={task} left={task.leftOut!} /> },
       without !== undefined && { key: "without", name: `Go on without ${without}…`, title: `Go on without ${without}?`, draw: () => <GoOn task={task} rest={task.rest!} /> },
-      again && { key: "reopen", name: `Reopen ${again.name}…`, title: `Reopen ${again.name}?`, draw: () => <Reopen phase={again} task={task} resultId={again.result!.id} /> },
+      ...accepted.map((one): Item => ({ key: `reopen ${one.id}`, name: `Reopen ${one.name}…`, title: `Reopen ${one.name}?`, draw: () => <Reopen phase={one} task={task} resultId={one.result!.id} /> })),
       goes && { key: "drop", name: "Drop this task…", title: "Drop this task?", bad: true, draw: () => <Drop task={task} /> },
     ],
   ];
