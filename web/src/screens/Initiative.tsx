@@ -62,15 +62,15 @@ function Whole({ initiative, tasks, all, work, asks }: { initiative: Initiative;
         <LeadButton project={initiative.projectId} is={leadIs(work, initiative.projectId)} />
       </BarEnd>
       <div className="grid max-w-(--col-reading) gap-1">
-        <p><span className="sr-only">Goal: </span><Inert text={goal} /></p>
-        <p className="text-sm text-muted-foreground">Reached when: <Inert text={reachedWhen} /></p>
+        {goal && <p><span className="sr-only">About: </span><Inert text={goal} /></p>}
+        {reachedWhen && <p className="text-sm text-muted-foreground">Reached when: <Inert text={reachedWhen} /></p>}
         <p className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground"><Sign state={initiativeSign(state, asks)}>{initiativeWord(initiative)}{kept > 0 && !over && `, ${done} of ${count(kept, "task")} done`}</Sign>{wantedBy !== undefined && <span>Wanted by {dayOf(wantedBy)}</span>}</p>
       </div>
       {over && <Over initiative={initiative} />}
       {ends && (
         <section className={cardVariants({ tone: asks ? "needs" : "calm" })} aria-labelledby="complete">
           <h2 id="complete" tabIndex={-1} className="text-lg font-semibold">{state === "asks" ? "Is this initiative complete?" : "Complete this initiative?"}</h2>
-          <p>{state === "asks" ? "Nothing in it is open any more. Compare what it delivered with its goal."
+          <p>{state === "asks" ? "Nothing in it is open any more. Compare what it delivered with what you wanted."
             : warning.open.length ? "Not all of it is done. Completing it now drops the rest. You can open it again, and take up each task again."
             : tasks.length === 0 ? "It has no tasks yet. You can open it again."
             : "Nothing in it is open. You can open it again."}</p>

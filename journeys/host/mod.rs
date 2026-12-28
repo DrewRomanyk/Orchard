@@ -201,6 +201,15 @@ impl OwnerDesk for Desk {
         Ok(samples::kinds())
     }
 
+    async fn begin_with_lead(&self, owner: &str, new: BeginWithLead) -> Reply<Begun> {
+        self.note(format!(
+            "{owner} begin_with_lead {}",
+            new.request_id.as_str()
+        ));
+        let project_id = "p-1".into();
+        Ok(Begun { project_id })
+    }
+
     async fn link_artifact(&self, owner: &str, new: LinkArtifact) -> Reply<Artifact> {
         self.note(format!("{owner} link_artifact {}", new.request_id.as_str()));
         Ok(samples::artifact())
@@ -261,6 +270,8 @@ impl OwnerDesk for Desk {
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
+        read new_folder(name: &str) -> NewFolder = NewFolder { path: "/home/owner/garden".into() };
+        read draft(draft: &str) -> Draft = samples::draft();
         read find_artifact(text: &str) -> Found = samples::found();
         read would_act(task: &str, kind: &str, theirs: &str, place: &str) -> WouldAct = samples::would_act();
         read artifact(artifact: &str) -> Artifact = samples::artifact();
@@ -333,6 +344,8 @@ impl OwnerDesk for Desk {
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
+        tap let_move(LetMove) -> Task = samples::full_task();
+        tap move_rollout(MoveRollout) -> Task = samples::full_task();
         tap set_agent(SetAgent) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_identity(SetIdentity) -> Project = samples::project(None);
@@ -602,6 +615,7 @@ impl WorkerDesk for Desk {
             conversation_left_out: 0,
             conversation_more: 0,
             threads: vec![],
+            drafts: vec![],
         })
     }
 

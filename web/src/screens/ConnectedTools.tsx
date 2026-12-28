@@ -167,7 +167,7 @@ function Command({ command, first }: { command: string[]; first: ToolKind }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 pt-2">
       <Segmented aria-label="Command format" className="w-fit" options={TOOLS} value={kind} onValueChange={pick} />
-      <p className="text-sm text-muted-foreground">Run once in a terminal, then start a new conversation.{kind === "claude" && <> If it says that <code>orchard</code> already exists, run <code>claude mcp remove --scope user orchard</code> first.</>}</p>
+      <p className="text-sm text-muted-foreground">Run once in a terminal, then open the tool again.{kind === "claude" && <> If it says that <code>orchard</code> already exists, run <code>claude mcp remove --scope user orchard</code> first.</>}</p>
       <ToCopy text={PREFIX[kind] + inShell(command)} what="command" />
     </div>
   );
@@ -201,7 +201,7 @@ function MayDraft({ reader: { id, name, mayDraft, choice } }: { reader: Reader }
       <Summary className="text-sm font-medium text-muted-foreground">Allow task drafts</Summary>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 pt-2">
         <p className="text-sm text-muted-foreground">
-          They wait for you and start nothing. This tool reads what workers wrote, so a worker’s words can end up in a draft. Read all of it before you create the task.
+          They wait for you and start nothing. This tool reads what workers wrote, so a worker’s words can end up in a draft. Read all of it before you give it to a Lead.
         </p>
         <Act change={change} shown={shown} onAct={set(true)}>
           <span>Allow <Inert text={name} /> to leave drafts</span>

@@ -2,6 +2,7 @@ import type { Inbox, InboxItem, InitiativeSummary, Project, Thread } from "../ap
 import { plain } from "../text/inert.ts";
 import { updateWords } from "./kinds.ts";
 import { href, NEEDS_YOU } from "./route.ts";
+import { artifactPanel } from "./tabs.ts";
 import { stateWord } from "./words.ts";
 
 // What a notification says, which thing it belongs to and where it leads. frame/Notices.tsx shows them.
@@ -26,11 +27,11 @@ export interface Need extends Notice {
 
 /** Where one can decide about an item. */
 export function placeOf(item: InboxItem): string {
-  if (item.artifactId !== undefined) return href(["tasks", item.taskId], { artifact: item.artifactId });
+  if (item.artifactId !== undefined) return href(["tasks", item.taskId], { panel: artifactPanel(item.taskId, item.artifactId) });
   return href(["tasks", item.taskId], {
     phase: item.phaseId,
     question: item.requestId,
-    show: item.kind === "approve_design" ? "design" : undefined,
+    show: item.kind === "approve_design" ? "design" : item.kind === "rollout" ? "rollout" : undefined,
   });
 }
 
@@ -40,7 +41,7 @@ export function placeOf(item: InboxItem): string {
  * a pull request has the try in it.
  */
 function thingOf({ id, kind, taskId, phaseId, requestId, artifactId, actionId, at, detail }: InboxItem): string {
-  const which = kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" || kind === "wish" ? id : kind === "news" || kind === "to_open" ? at : "";
+  const which = kind === "result" || kind === "stopped" || kind === "unseen" ? at : kind === "approve_design" ? detail : kind === "pull_request" || kind === "wish" ? id : kind === "news" || kind === "to_open" || kind === "to_settle" ? at : kind === "rollout" ? `${id} ${detail}` : "";
   return JSON.stringify([kind, taskId, phaseId ?? "", requestId ?? actionId ?? artifactId ?? "", which]);
 }
 

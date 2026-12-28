@@ -792,6 +792,7 @@ dependencies = [
 name = "orchard-store"
 version = "0.1.0"
 dependencies = [
+ "log",
  "orchard-core",
  "serde",
  "serde_json",

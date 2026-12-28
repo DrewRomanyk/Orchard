@@ -1,0 +1,35 @@
+[
+  {
+    "artifactId": "a-3",
+    "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+    "title": "errors.jsonl"
+  },
+  {
+    "artifactId": "a-3",
+    "is": "good",
+    "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+    "title": "errors.jsonl",
+    "value": "0.4 at worst, 900 measured"
+  },
+  {
+    "artifactId": "a-3",
+    "is": "between",
+    "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+    "title": "errors.jsonl",
+    "value": "0.4 at worst, 900 measured"
+  },
+  {
+    "artifactId": "a-3",
+    "is": "crossed",
+    "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+    "title": "errors.jsonl",
+    "value": "0.4 at worst, 900 measured"
+  },
+  {
+    "artifactId": "a-3",
+    "is": "unknown",
+    "limits": "good up to 0.1, off from 0.2, with 500 measured at least",
+    "title": "errors.jsonl",
+    "value": "0.4 at worst, 900 measured"
+  }
+]

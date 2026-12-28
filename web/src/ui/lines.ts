@@ -42,6 +42,12 @@ export function compare(before: string, after: string): DiffLine[] {
   return out.concat(a.slice(endA).map(same));
 }
 
+/** Which of these texts has most of the other one, by its lines. The first of several. */
+export function closest(before: string, texts: string[]): number {
+  const same = texts.map((text) => compare(before, text).filter(({ kind, text }) => kind === "same" && text.trim()).length);
+  return same.indexOf(Math.max(...same));
+}
+
 export type Row = { kind: "line"; line: DiffLine } | { kind: "gap"; lines: number };
 
 /** Hides long runs without a change, but keeps `around` lines and every heading above a change. */

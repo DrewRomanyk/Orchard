@@ -48,6 +48,10 @@ name = "connected-tool"
 path = "../../journeys/connected-tool.rs"
 
 [[test]]
+name = "begin-a-project"
+path = "../../journeys/begin-a-project.rs"
+
+[[test]]
 name = "first-things-first"
 path = "../../journeys/first-things-first.rs"
 
@@ -166,6 +170,10 @@ path = "../../journeys/open-as-an-artifact.rs"
 [[test]]
 name = "merged-is-live"
 path = "../../journeys/merged-is-live.rs"
+
+[[test]]
+name = "open-a-flag"
+path = "../../journeys/open-a-flag.rs"
 
 [[test]]
 name = "ask-to-open"

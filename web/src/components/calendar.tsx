@@ -12,10 +12,10 @@ const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 /** So many days each key moves. */
 const KEYS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
 
-/** The days of one month to choose one from, between `first` and `last`. The week begins on Monday, as "Next week" does. The arrow keys move through the days. */
-export function Calendar({ value, first, last, onChange }: { value: Date; first: Date; last: Date; onChange: (day: Date) => void }) {
-  const [month, show] = useState(() => monthOf(value));
-  const [at, move] = useState(value);
+/** The days of one month to choose one from, between `first` and `last`. Without a `value` none is chosen yet. The week begins on Monday, as "Next week" does. The arrow keys move through the days. */
+export function Calendar({ value, first, last, onChange }: { value?: Date | undefined; first: Date; last: Date; onChange: (day: Date) => void }) {
+  const [month, show] = useState(() => monthOf(value ?? first));
+  const [at, move] = useState(value ?? first);
   const box = useRef<HTMLDivElement>(null);
   const [from, to] = [midnight(first), midnight(last)];
   const begins = midnight(month, -((month.getDay() + 6) % 7));
@@ -24,7 +24,7 @@ export function Calendar({ value, first, last, onChange }: { value: Date; first:
   const may = (day: Date) => day >= from && day <= to;
   // One of them can be reached with Tab: where the keys are, else the first that can be chosen.
   const stop = weeks.flat().filter((day) => inside(day) && may(day));
-  const tab = stop.find((day) => same(day, at)) ?? stop.find((day) => same(day, value)) ?? stop[0];
+  const tab = stop.find((day) => same(day, at)) ?? stop.find((day) => value && same(day, value)) ?? stop[0];
   const turn = (by: number) => show(monthOf(month, by));
   const press = (event: KeyboardEvent, day: Date) => {
     const days = KEYS[event.key];
@@ -51,7 +51,7 @@ export function Calendar({ value, first, last, onChange }: { value: Date; first:
       {/* Always six weeks, so that nothing below moves with the month. */}
       <div className="grid grid-cols-7">
         {weeks.flat().map((day) => (inside(day) ? (
-          <button key={day.getTime()} type="button" data-day tabIndex={tab && same(day, tab) ? 0 : -1} disabled={!may(day)} aria-pressed={same(day, value)}
+          <button key={day.getTime()} type="button" data-day tabIndex={tab && same(day, tab) ? 0 : -1} disabled={!may(day)} aria-pressed={value !== undefined && same(day, value)}
             aria-label={dayName(day)}
             className={cn("grid min-h-8 cursor-pointer place-items-center rounded-md text-sm hover:bg-hover disabled:cursor-default disabled:text-muted-foreground disabled:opacity-60 disabled:hover:bg-transparent touch:min-h-touch", "aria-pressed:bg-primary aria-pressed:font-semibold aria-pressed:text-primary-foreground")}
             onClick={() => { move(day); onChange(day); }} onKeyDown={(event) => press(event, day)}>{day.getDate()}</button>

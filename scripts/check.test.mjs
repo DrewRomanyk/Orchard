@@ -236,6 +236,19 @@ test("on a computer that is too small to be divided every step of a quick check 
   }
 });
 
+// The name of a step can list every program that a change touches, and a file system takes 255 characters.
+test("a quick check of a change in many programs ends, although the names of its steps are long", () => {
+  const first = head(), files = git("ls-files", "journeys/*.rs").trim().split("\n");
+  for (const file of files) appendFileSync(join(root, file), "\n");
+  try {
+    const { status, said, began } = run([], "--quick", first);
+    assert.equal(status, 0, said);
+    assert.match(began.join("\n"), /^cargo clippy .*one-tap/m);
+  } finally {
+    git("checkout", "--quiet", ".");
+  }
+});
+
 const LANE = { ORCHARD_PAGES_ON: "0-5", ORCHARD_OTHERS_ON: "6-13" };
 const isOfPages = line => /test:(browser|panel)|web\/scripts\/check/.test(line), isOfHost = line => / test:host /.test(line);
 test("in the lane the page tests run beside the Rust tests, on processors of their own and one after the other", () => {

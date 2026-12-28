@@ -34,7 +34,7 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
     await page.keyboard.press("ControlOrMeta+a");
     await box.fill("Look at the flag first");
     await ways.getByRole("radio", { name: "Interrupt" }).check();
-    await expect(ways).toHaveAccessibleDescription(/in the same conversation\. Not possible now\. Orchard cannot do this yet/);
+    await expect(ways).toHaveAccessibleDescription(/in the same thread\. Not possible now\. Orchard cannot do this yet/);
     await expect(send(page)).toHaveAttribute("aria-disabled", "true");
     await audit(page);
     expect(orchard.sent().filter(({ path }) => /messages|notes/.test(path))).toEqual([]);
@@ -98,13 +98,24 @@ test("a second tap at the place of Send never lands on the Stop that came beside
   orchard.mock.threads.ends(one, "stopped");
   await orchard.open("threads/h3");
   const start = page.getByRole("button", { name: "Send it now" });
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
   await expect(start).toBeEnabled();
+  await expect(stop).toHaveCount(0);
   await expect(page.locator("[data-moved]")).toHaveCount(0);
+  await page.evaluate(() => {
+    // On a busy computer the second tap comes after the half second in which Stop takes none. So that does not end here.
+    const real = window.setTimeout.bind(window);
+    window.setTimeout = ((then: () => void, ms?: number) => real(then, ms === 500 ? 60_000 : ms)) as typeof window.setTimeout;
+    // Stop can move as the row is filled, and then another guard is there as well. This is about the one for a Stop that came.
+    const still = new CSSStyleSheet();
+    still.replaceSync("[data-slot=words] button:has(svg.fill-current) { position: fixed; left: 0; top: 50%; z-index: 99 }");
+    document.adoptedStyleSheets.push(still);
+  });
   const { x, y, height } = (await start.boundingBox())!;
   await page.mouse.click(x + 12, y + height / 2);
-  const stop = page.getByRole("button", { name: "Stop", exact: true });
-  await expect(stop).toBeVisible();
+  await expect(stop).toBeEnabled();
   const at = (await stop.boundingBox())!;
+  expect(at.x).toBe(0);
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
   await expect(page.getByText("The page had just moved this button, so nothing was sent.")).toBeVisible();
   expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/threads/h3/messages"]);
@@ -152,7 +163,7 @@ test("a new wording stays with the owner when its message is taken back elsewher
   await page.getByRole("button", { name: "Throw these away" }).click();
   await expect(wording).toHaveCount(0);
 
-  // On the page of the task, without its conversation.
+  // On the page of the task, without its thread.
   const [phase] = orchard.mock.phase("t-pays-review");
   phase.waiting = [{ id: "m7", kind: "note", text: "Louder", at: new Date().toISOString(), fate: { state: "waits", mayChange: true, mayTakeBack: true } }];
   await page.goto(`${orchard.url}#/tasks/t-pays`);

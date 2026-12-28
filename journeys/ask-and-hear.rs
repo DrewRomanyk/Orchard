@@ -258,6 +258,7 @@ impl World {
             data: "null".into(),
             place: self.place.get().map(Into::into),
             contains: None,
+            measured: None,
             parts: runs.map(|runs| Followed {
                 asked: asked.collect(),
                 runs,

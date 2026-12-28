@@ -19,12 +19,13 @@ import { useStanding } from "./TaskHead.tsx";
 type At = { is: PhaseStep["is"] | "needs"; state: State | undefined; works?: boolean };
 type Standing = ReturnType<typeof useStanding>;
 
-function atOf({ key, is, phase }: PhaseStep, asks: Map<string, State>, standing: Standing): At {
+function atOf({ key, is, phase, opens }: PhaseStep, asks: Map<string, State>, standing: Standing): At {
   const needs = asks.get(key);
   if (needs) return { is: "needs", state: needs };
   if (is !== "now") return { is, state: is === "past" ? "done" : is === "left" ? "dropped" : undefined };
   const works = standing !== undefined && groupOf(standing.state, standing.about) === "working";
   if (phase) return { is, state: isRunning(phase) || works && standing.state === "working" ? "working" : "waiting", works };
+  if (opens !== undefined) return { is, state: opens ? "working" : "waiting", works: opens };
   return { is, state: standing?.state === "on_its_way" ? "on_its_way" : "waiting", works };
 }
 
@@ -91,7 +92,7 @@ function Step({ step: { word, says, is: own }, at: { is, state } }: { step: Phas
 
 const STRIP = "mt-auto flex min-h-8.5 flex-wrap items-center justify-between gap-x-2 rounded-md border border-border bg-background px-2.5 py-1 text-sm text-foreground no-underline hover:bg-hover aria-[current=true]:border-primary aria-[current=true]:bg-accent touch:min-h-touch";
 
-/** Leads to the one conversation of a phase, with the agent that it is with. */
+/** Leads to the one thread of a phase, with the agent that it is with. */
 function ToTalk({ phase, accounts }: { phase: Phase; accounts: Account[] | undefined }) {
   const run = phase.run!;
   const account = accounts?.find(({ id }) => id === run.accountId);
@@ -101,7 +102,7 @@ function ToTalk({ phase, accounts }: { phase: Phase; accounts: Account[] | undef
         <span className="min-w-0 truncate font-semibold [&_*]:whitespace-nowrap">{account ? <Agent account={account} of={run} /> : <Inert text={accountName(accounts, run.accountId)} />}</span>
         {isRunning(phase) && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-working" />}
       </span>
-      <End>Conversation</End>
+      <End>Thread</End>
     </PanelLink>
   );
 }
