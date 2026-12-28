@@ -1,5 +1,12 @@
 // Reads the output of check.mjs, for join.mjs and for github/checks.mjs.
 
+/** What check.mjs calls the check of a branch. It is no permission to merge. */
+export const QUICK = "the quick check";
+/** Whether the status `Linux` of a pull request says that its own check repeated the tests that it brings. The other words are older than 2026-12-28. */
+export const hasRepeated = (status) => status?.state === "success" && [QUICK, "only what the changes need"].some(runs => status.description.startsWith(`Passed ${runs}:`));
+/** How the status of `next` begins if each test that failed passed in all tries. Any other failure is real. */
+export const ONLY_BY_CHANCE = "Red by chance only";
+
 /** The end of an output. */
 export const last = (text, lines = 20) => text.trimEnd().split("\n").slice(-lines).join("\n");
 

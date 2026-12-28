@@ -5,7 +5,7 @@
 //
 // `say` is a step of its own, because it also runs after somebody cut the first one. Then nothing was put down, and that
 // is no result. Only a check that says of each of its steps that it passed has passed.
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,19 +13,19 @@ import { fileURLToPath } from "node:url";
 import { brief } from "../first-wrong.mjs";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
 import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
-import { failedTests, hidden, last, ofFailed, read } from "../what-ran.mjs";
+import { failedTests, hidden, last, ofFailed, ONLY_BY_CHANCE, QUICK, read } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /** Each checkout builds some 6 GB, and cargo never throws away what is old. */
 const MOST_BUILT = 20;
 const FULL = 73;
 
-/** What runs for a push of `next`, a joint pull request and any other. A name of a branch is only ever one argument of a program. */
+/** What runs for a push of `next`, a joint pull request and any other, which gets the quick check. A name of a branch is only ever one argument of a program. */
 export function choose(event) {
   const branch = event.pull_request?.head.ref ?? "next";
   if (!event.pull_request) return { branch, runs: "the whole", flags: ["--browser"], leaves: true };
   const [, train] = /^train\/([a-z0-9][a-z0-9-]*)$/.exec(branch) ?? [];
-  return train ? { branch, train, runs: "the whole" } : { branch, runs: "only what the changes need", flags: ["--changed", "origin/next", "--browser"] };
+  return train ? { branch, train, runs: "the whole" } : { branch, runs: QUICK, flags: ["--quick", "origin/next", "--browser"] };
 }
 
 const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}…`;
@@ -53,7 +53,7 @@ export function judge({ code, log, runs, train, said = "" }) {
   const left = leftOut && `Left out here:\n${leftOut}`;
   if (code === 0 && ran === runs && passed > 0 && failed === 0 && steps.every(one => one.is === "pass")) {
     const mac = /^ +The Mac's part, which this change needs/m.test(leftOut) ? "A Mac still has to run its part" : "Without the Mac's part";
-    return { state: "success", title: `Passed ${runs}: ${passed} tests, ${skipped} skipped. ${mac}`, text: left };
+    return { state: "success", title: `Passed ${runs}: ${passed} tests, ${skipped} skipped. ${runs === QUICK ? "No permission to merge: the joint check runs the whole. " : ""}${mac}`, text: left };
   }
   if (wrong.length === 0) return { state: "failure", title: code === 0 ? "Failed: it does not say that everything passed" : `Failed with ${code} before any step did`, text: last(log) };
   const parts = wrong.slice(0, 5).map(({ name, said }) => {
@@ -63,8 +63,13 @@ export function judge({ code, log, runs, train, said = "" }) {
   });
   if (wrong.length > 5) parts.push(`Failed too: ${wrong.slice(5).map(one => one.name).join(", ")}`);
   if (notRun.length > 0) parts.push(`Not run, because something before it failed: ${notRun.join(", ")}`);
-  return { state: "failure", title: `Failed: ${wrong.map(one => one.name).join(", ")}`, text: [verdict, ...parts, left].filter(Boolean).join("\n\n") };
+  // More than three by chance are a sign that something bigger is wrong.
+  const [, byChance] = /^The verdict: FAILED: ([1-3] tests?) passed in all tries, and still counts$/m.exec(verdict) ?? [], names = wrong.map(one => one.name).join(", ");
+  return { state: "failure", title: byChance ? `${ONLY_BY_CHANCE}: ${byChance} passed in all tries` : `${verdict ? "Red, and real" : "Failed"}: ${names}`, text: [verdict, ...parts, left].filter(Boolean).join("\n\n") };
 }
+
+/** What a check said last on its way. A status takes no more than 140 letters. */
+export const soFar = log => cut(log.match(/^So far: .+$/gm)?.at(-1) ?? "", 139);
 
 const outcome = () => join(process.env.RUNNER_TEMP, "outcome.json");
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -96,7 +101,16 @@ async function run() {
     child.kill("SIGTERM");
   };
   for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, stop);
+  // Long before the end somebody can read what failed first. This process ends only after gh does, so the result comes later.
+  let told = "";
+  const tells = setInterval(() => {
+    const its = train ? /^train\/.+ The log: (.+)$/m.exec(said)?.[1] : log, now = its && existsSync(its) ? soFar(readFileSync(its, "utf8")) : "";
+    if (!now || now === told) return;
+    told = now;
+    execFile("gh", ["api", `repos/${process.env.GITHUB_REPOSITORY}/statuses/${commit}`, "--silent", "-f", "context=Linux", "-f", "state=pending", "-f", `description=${now}`], { timeout: 60_000 }, () => {});
+  }, 5000);
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
+  clearInterval(tells);
   if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", "origin/next", "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs, train, said }),
     again: leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")).again.filter(one => one.is === "held") : [] }));
   // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because

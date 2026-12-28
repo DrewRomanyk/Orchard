@@ -1,0 +1,58 @@
+// What `check.mjs --quick` takes beside the tests that stand nearest to a change: the tests that guard what is touched.
+// docs/decisions/005-join.md says why a branch gets no more than that, and what runs before a merge.
+//
+// The rows are tried in order, and the first that fits a file counts. A file of a crate that no row knows gets every
+// guard, and so does a file that what-to-check.mjs does not know. SLOW guards too, and takes too long for every branch.
+// Each quick check names what it left out.
+
+/** Programs of Rust tests by what they guard. */
+export const GUARDS = {
+  rights: ["a-right-to-open", "accept-a-list", "answer-once", "archive-a-project", "change-checks", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "pause-a-project",
+    "recover-approval", "sign-in", "survive-handoff", "talk-in-a-thread", "told-once", "who-accepts", "worker-tools"],
+  room: ["agent_room", "checks", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "run-in-a-room", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
+  accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
+  start: ["first-things-first", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "tries-again"],
+  data: ["go-back", "killed-host", "room-on-the-disk"],
+  outside: ["act-on-an-artifact", "act-only-once", "act-without-asking", "ask-to-open", "git", "right-repository"],
+  kinds: ["bring-in-a-kind", "extensions", "kinds", "make-a-kind-yours", "overrides", "packs"],
+  plugins: ["plugin-runs", "run-in-a-room", "run-through-a-plugin", "runner_contract"],
+};
+/** Guards that take five to eight minutes of work each, by the times of Athena on 2026-12-27. */
+export const SLOW = ["build-on-others", "let-a-bot-merge", "open-as-an-artifact", "seven-steps", "wait-for-others", "what-is-told"];
+
+const ALL = Object.keys(GUARDS);
+const HOST = names => new RegExp(`^crates/host/src/(orchard/)?(${names.join("|")})(\\.rs|/)`);
+const ROWS = [
+  [/^crates\/runner\/src\/(adapter\/|claude_names|stand_in|step|toolbox)/, ["accounts", "room"]],
+  [/^crates\/runner\/src\/git\//, ["outside"]],
+  [/^crates\/runner\/src\/contract\/|^contracts\/runner\//, ["plugins"]],
+  [/^crates\/runner\//, ["room", "accounts"]],
+  [/^crates\/packs\//, ["kinds", "plugins"]],
+  [/^extensions\/.*\//, ["kinds", "plugins", "room"]],
+  [/^crates\/core\//, ["rights", "start", "outside"]],
+  [/^crates\/store\/src\/(action_rules|artifact\w*|requests_outside|reviews|sendings|wishes)\.rs$/, ["rights", "outside"]],
+  [/^crates\/store\/src\/(beforehand|conversations|leads|pauses|threads|tries|waits)\.rs$/, ["rights", "start"]],
+  [/^crates\/store\/src\/(board|comments|drafts|events|favorites|home|identities|lead_marks|read|values|words)\.rs$/, ["rights"]],
+  [HOST(["demo", "feed", "moments", "reading", "show"]), ["rights"]],
+  [HOST(["bridge", "crowd", "door", "guard", "link", "owner", "proof", "reader", "readers", "room_tools", "run_file", "schema", "secret", "server", "tools", "turns", "types"]), ["rights", "room"]],
+  [HOST(["accounts", "by_use"]), ["rights", "accounts", "start"]],
+  [HOST(["checks", "downloads", "held_room", "previews", "programs", "rooms", "trials"]), ["rights", "room"]],
+  [HOST(["fits", "follow", "found", "incoming", "may_create", "merges", "newer", "review_text", "reviews", "sending", "upstream"]), ["rights", "outside"]],
+  [HOST(["acting", "agents_outside", "artifacts", "kinds", "kinds_copied", "kinds_different", "named_entries", "panel", "who_may"]), ["rights", "outside", "kinds"]],
+  [HOST(["asks", "beforehand", "brief", "conversations", "first", "lead", "runs", "threads", "worker"]), ["rights", "start", "data"]],
+  [HOST(["attached", "plugins", "through"]), ["rights", "plugins"]],
+  [/^(crates|contracts)\//, ALL],
+  [/^(kinds|packs)\//, ["kinds"]],
+];
+
+/** The names of the programs of Rust tests that guard what these files touch. */
+export function guardsOf(files, isUnknown) {
+  const groups = files.flatMap(file => isUnknown(file) ? ALL : /\.md$/.test(file) ? [] : ROWS.find(([pattern]) => pattern.test(file))?.[1] ?? []);
+  return [...new Set(groups.flatMap(one => GUARDS[one]))].sort();
+}
+
+/** The files of tests against a real Host: those that changed, and what a stranger can do once its code did. */
+export const testsOfHost = files => [...new Set([...files.filter(file => /^web\/tests\/host\/.*\.spec\.ts$/.test(file)), ...(files.some(file => file.startsWith("crates/host/")) ? ["web/tests/host/stranger.spec.ts"] : [])])];
+
+/** Files of web/tests/browser about the closed frame, rights, signing in and what a tap decides. Any change of the page reaches them. */
+export const GUARDS_OF_PAGE = ["accepts", "app", "artifacts", "connected-tools", "decisions", "journey", "pause", "plugins", "proof", "pull-request"];

@@ -1,8 +1,8 @@
 // Which tests are new or changed, so that `check.mjs` runs them several times. One that fails now and then is found
 // where somebody still knows why it is as it is.
 //
-// A line that changed inside a test counts for that test, and any other for all tests of its file, except comments and
-// imports. In code that is not only tests, a line outside of them counts for none.
+// A test counts if something in its file that decides how it runs is different: its own lines, a loop or a group around
+// it, a function or a value that it names, or what stands there for all tests of the file. Comments and imports do not.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -10,13 +10,13 @@ import { hasTest, inside } from "./on-a-mac.mjs";
 import { modulesOf, TEST } from "./rust-files.mjs";
 
 const git = (root, ...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
-const before = (root, since, file) => {
-  try {
-    return git(root, "show", `${since}:${file}`);
-  } catch {
-    return undefined;
-  }
-};
+/** What does not change is asked once, because a joint commit has dozens of heads and hundreds of files. */
+const known = new Map();
+const once = (key, ask) => known.get(key) ?? known.set(key, ask()).get(key);
+/** The ID of what stands in each file of a commit, which has to be its whole ID. */
+const treeOf = (root, commit) => once(commit, () => new Map(git(root, "ls-tree", "-r", "-z", commit).split("\0").filter(Boolean).map(line => [line.slice(line.indexOf("\t") + 1), line.split(/[ \t]/)[2]])));
+/** What stood in a file at these commits, each text once. */
+const textsAt = (root, commits, file) => [...new Set(commits.map(commit => treeOf(root, commit).get(file)).filter(Boolean))].map(id => once(id, () => git(root, "cat-file", "blob", id)));
 
 const PAGE_TEST = /^(\s*)test(\.(only|fixme|fail|slow))?\((?!\))/;
 const FUNCTION = /^(\s*)(?:pub(?:\([^)]*\))? )?(?:async )?fn (\w+)/;
@@ -39,6 +39,35 @@ function testsIn(file, text) {
   return found;
 }
 
+const NAMED = { rs: /^(\s*)(?:pub(?:\([^)]*\))? )?(?:(?:const )?(?:async )?fn|const|static) (\w+)/, ts: /^()(?:export )?(?:(?:async )?function\*?|const|let) (\w+)/ };
+const indentOf = line => /^\s*/.exec(line)[0].length;
+
+/** The lines around this one that open a block it stands in, such as a loop or a group of tests. */
+function above(lines, at) {
+  const found = [];
+  for (let depth = indentOf(lines[at]), up = at - 1; up >= 0 && depth > 0; up--) {
+    if (lines[up].trim() === "" || indentOf(lines[up]) >= depth) continue;
+    depth = indentOf(lines[up]);
+    found.push(up);
+  }
+  return found;
+}
+
+/** The functions and values of a file that its tests can name. What stands in a type or a block of Rust is none, because it can be used without its name. */
+function namesIn(file, lines) {
+  const isRust = file.endsWith(".rs"), found = [];
+  lines.forEach((line, at) => {
+    const [, indent, name] = NAMED[isRust ? "rs" : "ts"].exec(line) ?? [];
+    if (name === undefined || above(lines, at).some(up => !/^\s*(pub(\([^)]*\))? )?mod \w+ \{$/.test(lines[up]))) return;
+    let to = at;
+    if (!/[;}]\s*$/.test(line)) while (to < lines.length - 1 && (lines[to + 1].trim() === "" || indentOf(lines[to + 1]) > indent.length)) to++;
+    // Its last line stands as deep as its first.
+    if (to > at && /^\s*[)\]}]/.test(lines[to + 1] ?? "") && indentOf(lines[to + 1]) === indent.length) to++;
+    found.push({ from: at, to, name });
+  });
+  return found;
+}
+
 /** The lines that say nothing about how a test runs. */
 function quietIn(text) {
   const quiet = new Set();
@@ -51,32 +80,48 @@ function quietIn(text) {
   return quiet;
 }
 
-/** The tests of a file that differ from the commit `since`: "all", or a list, which can be empty. `from` is where its tests begin. */
-function changedIn(root, since, file, from = () => 0) {
-  const text = readFileSync(join(root, file), "utf8"), old = before(root, since, file);
-  if (old === undefined) return "all";
-  const [was, is] = [old, text].map(text => ({ tests: testsIn(file, text), quiet: quietIn(text), from: from(text) }));
-  const changed = new Set();
-  let isAll = false;
-  /** Whether each of these lines is in a test, or says nothing. */
-  const look = (side, start, count, each = () => {}) => {
-    for (let at = start; at < start + count; at++) {
-      const test = side.tests.find(one => one.from <= at && at <= one.to);
-      if (test) each(test);
-      else if (at >= side.from && !side.quiet.has(at)) isAll = true;
+/**
+ * Each test with all in its file that decides how it runs: its own lines, the loops and groups around it, the functions
+ * and values that it names, also through another one, and what stands there for all of them, such as a `beforeEach`.
+ * `from` is where the tests of the file begin.
+ */
+function bodiesIn(file, text, from) {
+  const lines = text.split("\n"), quiet = quietIn(text), start = from(text), covered = new Set();
+  const tests = testsIn(file, text), named = namesIn(file, lines).filter(one => one.from >= start && !tests.some(test => test.from <= one.from && one.from <= test.to));
+  const cover = (from, to) => { for (let at = from; at <= to; at++) covered.add(at); };
+  const said = (from, to) => lines.slice(from, to + 1).filter((_, at) => !quiet.has(from + at)).map(line => line.trim()).join("\n");
+  for (const { from, to } of [...tests, ...named]) cover(from, to);
+  const around = tests.map(one => above(lines, one.line - 1));
+  for (const at of around.flat()) cover(at, at);
+  const forAll = lines.map((line, at) => at < start || covered.has(at) || quiet.has(at) || /^\s*[)\]}]+[;,]?$/.test(line) ? "" : line.trim()).filter(Boolean).join("\n");
+  return tests.map((one, at) => {
+    const parts = [said(one.from, one.to), ...around[at].map(line => said(line, line)), forAll], used = new Set();
+    // The list grows on the way, so it also has what those name.
+    for (const part of parts) {
+      for (const other of named) {
+        if (used.has(other) || !new RegExp(`(?<![\\w$])${other.name.replaceAll("$", "\\$")}(?![\\w$])`).test(part)) continue;
+        used.add(other);
+        parts.push(said(other.from, other.to));
+      }
     }
-  };
-  for (const [, a, b = "1", c, d = "1"] of git(root, "diff", "--unified=0", "--no-ext-diff", "--no-color", since, "--", file).matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)) {
-    look(was, a - 1, Number(b));
-    look(is, c - 1, Number(d), test => changed.add(test));
-    // Where only something is gone, git names the line above.
-    if (d === "0") is.tests.filter(one => one.from <= c - 1 && c - 1 < one.to).forEach(one => changed.add(one));
-  }
-  return isAll ? "all" : [...changed];
+    return { ...one, body: parts.join("\n\n") };
+  });
 }
 
-/** What `rust-tests.mjs --only` needs for the tests of Rust in a file that differ from `since`. */
-export function changedRustTests(root, packages, since, file) {
+/**
+ * The tests of a file that stand there in another way than at each of these commits: "all", or a list, which can be empty.
+ * One that is as it was at one of them ran there.
+ */
+function changedIn(root, commits, file, from = () => 0) {
+  const text = readFileSync(join(root, file), "utf8"), old = textsAt(root, commits, file);
+  if (old.includes(text)) return [];
+  const known = new Set(old.flatMap(text => bodiesIn(file, text, from)).map(one => one.body)), tests = bodiesIn(file, text, from);
+  const changed = tests.filter(one => !known.has(one.body));
+  return changed.length === tests.length && tests.length !== 1 ? "all" : changed;
+}
+
+/** What `rust-tests.mjs --only` needs for the tests of Rust in a file that differ from each of these commits. */
+export function changedRustTests(root, packages, commits, file) {
   if (!file.endsWith(".rs") || !existsSync(join(root, file))) return [];
   const text = readFileSync(join(root, file), "utf8");
   if (!TEST.test(text)) return [];
@@ -89,7 +134,7 @@ export function changedRustTests(root, packages, since, file) {
       return isOnlyTests ? 0 : at === undefined ? Infinity : text.slice(0, at).split("\n").length - 1;
     };
     const source = relative(root, target.src_path), module = place.module && place.module + "::";
-    const changed = changedIn(root, since, file, start);
+    const changed = changedIn(root, commits, file, start);
     if (changed === "all") return [`${source} ${module}*`];
     const lines = text.split("\n");
     return changed.map(({ line, name }) => `${source} ${module}${inside(text, lines.slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0))}${name}`);
@@ -97,10 +142,36 @@ export function changedRustTests(root, packages, since, file) {
 }
 
 /** The same for Playwright, as places in a file of web/tests. */
-export function changedPageTests(root, since, file) {
+export function changedPageTests(root, commits, file) {
   if (!/^web\/tests\/.*\.spec\.ts$/.test(file) || !existsSync(join(root, file))) return [];
-  const changed = changedIn(root, since, file), place = file.slice("web/".length);
+  const changed = changedIn(root, commits, file), place = file.slice("web/".length);
   return changed === "all" ? [place] : changed.map(({ line }) => `${place}:${line}`);
+}
+
+/** How many tests these places of a file are. One in a loop counts once, and a place without a line or a name is all of them. */
+const count = (root, file, places) => places.some(one => /\*$|\.ts$/.test(one)) ? testsIn(file, readFileSync(join(root, file), "utf8")).length : places.length;
+
+/** So many tests that no pull request ran several times itself does a joint check repeat, which takes it some five minutes. */
+export const MOST_REPEATED = 40;
+/**
+ * What a joint check repeats: each test that only the joining made what it is, and as many as fit into `MOST_REPEATED`
+ * of those that a pull request brings without a good check of its own. `proven` has the heads that had one. `missed`
+ * counts the tests of a file that nobody has repeated.
+ */
+export function repeatsOfJoining(root, packages, since, proven, files) {
+  const heads = joinedHeads(root, since), good = heads.filter(head => proven.includes(head));
+  const find = (commits, file) => ({ rust: changedRustTests(root, packages, commits, file), page: changedPageTests(root, commits, file) });
+  const size = (file, { rust, page }) => count(root, file, [...rust, ...page]);
+  const some = differFrom(root, [since, ...good], files).map((file) => {
+    const all = find([since, ...good], file), joined = find([since, ...heads], file);
+    return { file, all, joined, more: size(file, all) - size(file, joined) };
+  });
+  let left = MOST_REPEATED;
+  return some.toSorted((a, b) => a.more - b.more).map(({ file, all, joined, more }) => {
+    const fits = more <= left;
+    if (fits) left -= more;
+    return { file, ...(fits ? all : joined), missed: fits ? 0 : more };
+  }).filter(({ rust, page, missed }) => rust.length + page.length + missed > 0);
 }
 
 /** The name that the tests of a part of the page have, such as hand-over.spec.ts for HandOver.tsx. */
@@ -112,12 +183,11 @@ const nameOfPage = (file) => {
 export const testsOfPages = (root, files) => [...new Set(files.map(nameOfPage).filter(Boolean).map(name => join("web/tests/browser", name)))]
   .filter(file => existsSync(join(root, file)));
 
-/**
- * The files that no pull request in a joint commit has as they are there: whoever joined them changed them, or several
- * did. The tests in all others were repeated by the pull request that brought them.
- */
-export function changedByJoining(root, since, files) {
-  const heads = git(root, "log", "--first-parent", "--merges", "--format=%P", `${since}..HEAD`).split("\n").filter(Boolean).map(line => line.split(" ")[1]);
-  const at = (commit, file) => git(root, "ls-tree", commit, "--", file);
-  return files.filter(file => !heads.some(head => at(head, file) === at("HEAD", file)));
+/** The merges into this branch since `since`, by the head that each brought: the pull requests of a joint commit. */
+const joinedHeads = (root, since) => git(root, "log", "--first-parent", "--merges", "--format=%P", `${since}..HEAD`).split("\n").filter(Boolean).map(line => line.split(" ")[1]);
+
+/** Which of these files is at none of these commits as it is here. The tests of the others ran there. */
+function differFrom(root, commits, files) {
+  const trees = commits.map(commit => treeOf(root, commit)), here = treeOf(root, git(root, "rev-parse", "HEAD").trim());
+  return files.filter(file => !here.has(file) || !trees.some(tree => tree.get(file) === here.get(file)));
 }

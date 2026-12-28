@@ -6,10 +6,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { changedPageTests, changedRustTests, testsOfPages } from "./repeat.mjs";
+import { changedPageTests, changedRustTests, MOST_REPEATED, repeatsOfJoining, testsOfPages } from "./repeat.mjs";
 
 let root;
 const git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "commit.gpgSign=false", ...args], { cwd: root, encoding: "utf8", stdio: "pipe" });
+const head = () => git("rev-parse", "HEAD").trim();
 const write = (file, text) => {
   mkdirSync(dirname(join(root, file)), { recursive: true });
   writeFileSync(join(root, file), text);
@@ -46,24 +47,75 @@ const SPEC = "web/tests/browser/a.spec.ts";
 const page = (from, to) => {
   assert(PAGE.includes(from));
   write(SPEC, PAGE.replace(from, to));
-  return changedPageTests(root, "HEAD", SPEC);
+  return changedPageTests(root, [head()], SPEC);
 };
 
-test("a line inside a test of the page counts for it, and any other for its whole file", () => {
+test("a line inside a test of the page counts for it, and one that belongs to no name for its whole file", () => {
   commit(SPEC, PAGE);
-  assert.deepEqual(changedPageTests(root, "HEAD", SPEC), []);
+  assert.deepEqual(changedPageTests(root, [head()], SPEC), []);
   assert.deepEqual(page("toBe(1)", "toBe(3)"), ["tests/browser/a.spec.ts:5"]);
   assert.deepEqual(page('  await page.goto("/");\n', ""), ["tests/browser/a.spec.ts:5"], "a line is gone");
   assert.deepEqual(page("toBe(2)", "toBe(3)"), ["tests/browser/a.spec.ts:12"]);
   assert.deepEqual(page("const phone", '\ntest("new", async () => {\n  a();\n});\n\nconst phone'), ["tests/browser/a.spec.ts:4"]);
-  assert.deepEqual(page("360", "300"), ["tests/browser/a.spec.ts"]);
-  assert.deepEqual(page('"light", ', ""), ["tests/browser/a.spec.ts"]);
-  assert.deepEqual(page("const phone = 360;\n", ""), ["tests/browser/a.spec.ts"], "a line outside is gone");
+  assert.deepEqual(page('"light", ', ""), ["tests/browser/a.spec.ts:12"], "the loop around it");
+  assert.deepEqual(page("const phone = 360;\n", "test.slow();\n"), ["tests/browser/a.spec.ts"], "a line for all of them");
   assert.deepEqual(page('import { a } from "./a.ts";', 'import {\n  a, b,\n} from "./a.ts";\n// Why'), []);
   assert.deepEqual(page(/test\("one"[^]*?\n\}\);\n/.exec(PAGE)[0], ""), [], "a whole test is gone");
   write("web/tests/browser/new.spec.ts", PAGE);
-  assert.deepEqual(changedPageTests(root, "HEAD", "web/tests/browser/new.spec.ts"), ["tests/browser/new.spec.ts"]);
-  assert.deepEqual(changedPageTests(root, "HEAD", "web/tests/browser/gone.spec.ts"), []);
+  assert.deepEqual(changedPageTests(root, [head()], "web/tests/browser/new.spec.ts"), ["tests/browser/new.spec.ts"]);
+  assert.deepEqual(changedPageTests(root, [head()], "web/tests/browser/gone.spec.ts"), []);
+});
+
+const HELPED = `const wide = 1280;
+const sizes = [
+  wide,
+];
+let calls = 0;
+
+function open(page) {
+  return page.goto("/");
+}
+export const seen = async (page) => {
+  await open(page);
+};
+const { a, b } = made();
+
+test("opens", async ({ page }) => {
+  await open(page);
+});
+
+for (const size of sizes) {
+  test(\`is \${size} wide\`, async () => {
+    expect(1).toBe(1);
+  });
+}
+
+test("sees", async ({ page }) => {
+  await seen(page);
+});
+
+test("alone", async () => {
+  expect(reopen).toBe(1);
+});
+`;
+
+test("a function or a value of a file counts for the tests that name it, also through another one", () => {
+  commit(SPEC, HELPED);
+  const at = title => `tests/browser/a.spec.ts:${HELPED.split("\n").findIndex(line => line.includes(title)) + 1}`;
+  const changed = (from, to, more = text => text) => {
+    assert(HELPED.includes(from));
+    write(SPEC, more(HELPED.replace(from, to)));
+    return changedPageTests(root, [head()], SPEC);
+  };
+  assert.deepEqual(changed('goto("/")', 'goto("/a")'), [at('"opens"'), at('"sees"')], "one uses it through another one, and a longer name is another one");
+  assert.deepEqual(changed("await open(page);\n};", "await  open(page);\n};"), [at('"sees"')]);
+  assert.deepEqual(changed("1280", "1000"), [at("`is ")], "the loop around the test names it, through another value");
+  assert.deepEqual(changed("];", "].reverse();"), [at("`is ")], "its last line belongs to it");
+  assert.deepEqual(changed("calls = 0", "calls = 1"), [], "nothing names it");
+  assert.deepEqual(changed("made()", "made(1)"), ["tests/browser/a.spec.ts"], "it has several names");
+  const all = text => `${text}\ntest.beforeEach(async ({ page }) => {\n  await open(page);\n});\n`;
+  commit(SPEC, all(HELPED));
+  assert.deepEqual(changed('goto("/")', 'goto("/a")', all), ["tests/browser/a.spec.ts"], "what runs before each test uses it");
 });
 
 const RUST = `use std::fs;
@@ -100,22 +152,52 @@ test("a test of Rust has the name that cargo gives it, and other code of a libra
   const changed = (from, to) => {
     assert(RUST.includes(from));
     write("crates/a/src/inner.rs", RUST.replace(from, to));
-    return changedRustTests(root, packages(), "HEAD", "crates/a/src/inner.rs");
+    return changedRustTests(root, packages(), [head()], "crates/a/src/inner.rs");
   };
   assert.deepEqual(changed("code(), LIMIT", "LIMIT, code()"), ["crates/a/src/lib.rs inner::tests::one"]);
   assert.deepEqual(changed("multi_thread", "current_thread"), ["crates/a/src/lib.rs inner::tests::two"]);
   assert.deepEqual(changed("    1\n", "    2\n"), []);
-  assert.deepEqual(changed("LIMIT: u8 = 1", "LIMIT: u8 = 2"), ["crates/a/src/lib.rs inner::*"]);
+  assert.deepEqual(changed("LIMIT: u8 = 1", "LIMIT: u8 = 2"), ["crates/a/src/lib.rs inner::tests::one"]);
+  assert.deepEqual(changed("    use super::*;\n", "    use super::*;\n\n    #[derive(Debug)]\n    struct Part;\n"), ["crates/a/src/lib.rs inner::*"], "a type can matter without its name");
 });
 
-test("in a program of tests a line outside of them counts for its whole file", () => {
+test("in a program of tests a function counts for those that name it, and a line without a name for its whole file", () => {
   write("journeys/part.rs", "#[test]\nfn there() {}\n");
   commit("journeys/way.rs", "mod part;\n\nfn help() {}\n\n#[test]\nfn works() {\n    help();\n}\n");
-  const changed = () => changedRustTests(root, packages(), "HEAD", "journeys/way.rs");
+  const changed = () => changedRustTests(root, packages(), [head()], "journeys/way.rs");
   write("journeys/way.rs", "mod part;\n\nfn help() {}\n\n#[test]\nfn works() {\n    help();\n    help();\n}\n");
   assert.deepEqual(changed(), ["journeys/way.rs works"]);
   write("journeys/way.rs", "mod part;\n\nfn help() {\n    print();\n}\n\n#[test]\nfn works() {\n    help();\n}\n");
-  assert.deepEqual(changed(), ["journeys/way.rs *"]);
+  assert.deepEqual(changed(), ["journeys/way.rs works"]);
+  const block = more => `struct Desk;\nimpl Desk {\n    fn open(&self) {${more}}\n}\n#[test]\nfn works() {\n    made().open();\n}\n`;
+  commit("journeys/way.rs", block(""));
+  write("journeys/way.rs", block(" print() "));
+  assert.deepEqual(changed(), ["journeys/way.rs works"], "nobody can say who uses what stands in a block of a type");
+});
+
+test("a joint commit repeats what joining changed, and what no pull request repeated as far as that fits", () => {
+  const each = (many, says = "1") => Array.from({ length: many }, (_, at) => `test("${at}", async () => {\n  expect(${says}).toBe(1);\n});\n`).join("\n");
+  const file = name => `web/tests/browser/${name}.spec.ts`, big = MOST_REPEATED + 1;
+  write(file("big"), each(big));
+  commit(file("both"), each(3));
+  const base = git("rev-parse", "HEAD").trim(), names = ["few", "many", "both", "big"].map(file);
+  const pull = (changes) => {
+    git("checkout", "--quiet", "--detach", base);
+    for (const [name, text] of Object.entries(changes)) commit(file(name), text);
+    return git("rev-parse", "HEAD").trim();
+  };
+  const one = pull({ few: each(2), both: each(3).replace("(1)", "(2)") }), two = pull({ big: each(big, "2"), both: each(3).replace(/\(1\)(?=[^(]*$)/, "(3)") });
+  git("checkout", "--quiet", "--detach", base);
+  git("merge", "--quiet", "--no-ff", "--message", "Join one", one);
+  git("merge", "--quiet", "--no-ff", "--message", "Join two", two);
+  const of = (...proven) => Object.fromEntries(repeatsOfJoining(root, packages(), base, proven, names.filter(name => name !== file("many"))).map(({ file, page, missed }) => [/(\w+)\.spec/.exec(file)[1], [page.length, missed]]));
+  assert.deepEqual(of(one, two), {}, "each test ran like that in a pull request");
+  assert.deepEqual(of(two), { few: [1, 0], both: [1, 0] }, "what the first one brings, whose file is new");
+  assert.deepEqual(of(), { few: [1, 0], both: [2, 0], big: [0, big] });
+  assert.deepEqual(of(base, "0".repeat(40)), of(), "only the check of one that is joined here counts");
+  commit(file("big"), each(big, "2").replace("(2)", "(4)"));
+  assert.deepEqual(of(one, two), { big: [1, 0] }, "a repair in the joint branch itself");
+  assert.deepEqual(of().big, [1, big - 1], "what joining changed always repeats");
 });
 
 test("a changed part of the page needs the tests that have its name", () => {

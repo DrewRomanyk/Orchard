@@ -6,6 +6,7 @@
 //                                                    GitHub starts this on Linux by itself, with --here for its own copy
 //   node scripts/join.mjs open <name> [more text]    opens its pull request, or writes its text anew
 //   node scripts/join.mjs merge <number>             merges it, if both computers passed their part of exactly this commit
+//                                                    and next is not really red, unless --repairs "<how>" says what this does about it
 //   node scripts/join.mjs chance <commit>            opens or renews the issue of each test that failed there by chance,
 //                                                    and lists those that nobody repaired in time. `merge` does it too.
 //
@@ -28,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { keyOf, passedWith } from "./chance.mjs";
 import { CHANCE, openBefore, openOnes, overdue, putDown, readIssues } from "./chance-issues.mjs";
 import { NO_RESULT, REPLACED } from "./lane.mjs";
-import { HIDDEN, hidden, last, read } from "./what-ran.mjs";
+import { hasRepeated, HIDDEN, hidden, last, ONLY_BY_CHANCE, read } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cache = join(homedir(), ".cache/orchard");
@@ -284,6 +285,21 @@ function inShort(names) {
   return [...names.filter(name => !name.includes("/")), ...(files > 0 ? [`${files} files of tests`] : [])].join(", ");
 }
 
+/** What GitHub's own check says of a commit. */
+const linuxOf = commit => JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/status?per_page=100`))).statuses.find(one => one.context === "Linux");
+
+/** The heads of the pull requests in this commit whose own check has repeated what they bring. */
+function repeatedIn(commit) {
+  const heads = git("log", "--first-parent", "--merges", "--format=%P", `origin/next..${commit}`).split("\n").filter(Boolean).map(line => line.split(" ")[1]);
+  return heads.filter((head) => {
+    try {
+      return hasRepeated(linuxOf(head));
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** No step of a check ends with this. */
 const CHANGED = 78;
 
@@ -302,11 +318,12 @@ async function check(name, ...flags) {
   if (!existsSync(folder)) git("worktree", "add", "--quiet", "--detach", folder, commit);
 
   // Of this run alone, because another check of the same commit can begin while this one still reads its own.
-  const log = join(logs, `${name}-${short(commit)}-${process.pid}.log`), written = `${log}.json`, before = `${log}.before.json`, known = `${log}.known.json`, end = `${log}.end`;
+  const log = join(logs, `${name}-${short(commit)}-${process.pid}.log`), written = `${log}.json`, before = `${log}.before.json`, known = `${log}.known.json`, repeated = `${log}.repeated.json`, end = `${log}.end`;
   console.log(`${branch} is at ${short(commit)}. The log: ${log}`);
   const latest = lastResult(commit, computer), earlier = flags.includes("--whole") ? undefined : latest;
   /** All that failed in the checks of this joint change before. A test may do that by chance once, however often somebody checks. */
   const seen = failedIn(latest).map(one => ({ ...one, said: one.first })).slice(-50);
+  writeFileSync(repeated, JSON.stringify(repeatedIn(commit)));
   let late;
   try {
     const issues = readIssues(gh);
@@ -325,7 +342,7 @@ async function check(name, ...flags) {
     + "mise exec -- pnpm --dir web install --frozen-lockfile && "
     + (computer.name === "Linux" ? "mise exec -- pnpm --dir web exec playwright install chromium && " : "")
     + "mise exec -- node scripts/check.mjs --verbose " + computer.flags
-    + ' --write "$ORCHARD_JOIN_LOG.json"' + (late ? ' --known "$ORCHARD_JOIN_LOG.known.json"' : "") + (earlier ? ' --after "$ORCHARD_JOIN_LOG.before.json"' : "")
+    + ' --repeated "$ORCHARD_JOIN_LOG.repeated.json" --write "$ORCHARD_JOIN_LOG.json"' + (late ? ' --known "$ORCHARD_JOIN_LOG.known.json"' : "") + (earlier ? ' --after "$ORCHARD_JOIN_LOG.before.json"' : "")
     + '; code=$?; { git rev-parse HEAD; git status --porcelain; } > "$ORCHARD_JOIN_LOG.end"; exit $code', computer.name === "Linux" && { branch, commit });
   if (code === CHANGED) refuse(`Somebody changed files in ${folder}, so this would not test the commit.`);
   if (code === REPLACED) refuse("A newer check of this branch took its place. Nothing was written down.", REPLACED);
@@ -426,14 +443,33 @@ function open(name, ...more) {
   console.log(there?.url ?? ask("gh", ["pr", "create", "--base", "next", "--head", branch, "--title", title, "--body-file", "-"], given));
 }
 
-function merge(number) {
+/**
+ * Whether `next` is really broken, by the last commit of it with a result. A joint commit that the whole passed on is
+ * good before GitHub has looked at it once more, if `next` is exactly that.
+ */
+function redNext() {
+  for (const at of git("rev-list", "--first-parent", "-n", "30", "origin/next").split("\n")) {
+    const status = linuxOf(at);
+    if (status?.state === "failure") return status.description.startsWith(ONLY_BY_CHANCE) ? undefined : { at, says: status.description };
+    if (status?.state === "success") return undefined;
+    const [, joint] = git("rev-parse", `${at}^@`).split("\n");
+    if (joint && git("rev-parse", `${joint}^{tree}`) === git("rev-parse", `${at}^{tree}`) && resultOn(joint, COMPUTERS.linux).status?.state === "success") return undefined;
+  }
+  console.log("Nobody knows whether next is red: none of its last 30 commits has a result.");
+}
+
+function merge(number, flag, how) {
   if (!/^\d+$/.test(number ?? "")) refuse("Name the number of the pull request.");
+  if (flag !== undefined && !(flag === "--repairs" && how?.trim())) refuse('After the number, merge only takes --repairs "<how this repairs next>".');
   const look = () => JSON.parse(gh("pr", "view", number, "--json", "state,isDraft,baseRefName,headRefName,headRefOid"));
   const { state, isDraft, baseRefName, headRefName, headRefOid } = look();
   if (state !== "OPEN" || isDraft) refuse(`#${number} is ${isDraft ? "a draft" : state.toLowerCase()}.`);
   if (baseRefName !== "next" || !headRefName.startsWith("train/")) refuse(`#${number} goes from ${headRefName} into ${baseRefName}. This only merges train/… into next.`);
   if (branches()[headRefName] !== headRefOid) refuse(`${headRefName} has moved on from ${short(headRefOid)}.`);
   fetch(headRefOid);
+  const red = redNext();
+  if (red && !how) refuse(`next is red at ${short(red.at)}, and that is real: ${red.says}. Nothing else merges until it is repaired or taken back. If this does that, say how: merge ${number} --repairs "<how>"`);
+  if (red && !isBefore(red.at, headRefOid)) refuse(`#${number} does not contain ${short(red.at)}, where next is red, so its check says nothing about that. Join it anew.`);
   const failures = [], once = new Map();
   for (const computer of Object.values(COMPUTERS)) {
     const { name, runs } = computer;
@@ -454,6 +490,7 @@ function merge(number) {
   if (since !== "0") console.log(`next got ${since} commits meanwhile, which nobody tested together with this.`);
   if (byChance(failures).length > 0) keepOthers(headRefOid, branches());
   sayChance(number, byChance(failures));
+  if (red) gh("pr", "comment", number, "--body", `next was red at ${short(red.at)}: ${red.says}. This merges all the same, because it repairs that, says whoever merges: ${how}`);
   gh("pr", "merge", number, "--merge", "--match-head-commit", headRefOid);
   if (look().state !== "MERGED") refuse(`GitHub took the order, but #${number} is not merged yet. Look there.`);
   console.log(`#${number} is merged at ${short(headRefOid)}.`);
@@ -496,7 +533,7 @@ function chance(given) {
 const [what, ...given] = process.argv.slice(2);
 const command = new Map(Object.entries({ status, make, check, open, merge, chance })).get(what);
 try {
-  if (!command) refuse("Usage: node scripts/join.mjs status | make <name> <number…> | check <name> [--whole] | open <name> [more text] | merge <number> | chance <commit or next>");
+  if (!command) refuse("Usage: node scripts/join.mjs status | make <name> <number…> | check <name> [--whole] | open <name> [more text] | merge <number> [--repairs "<how>"] | chance <commit or next>");
   await command(...given);
 } catch (error) {
   const late = error.code === "ETIMEDOUT" ? "It took longer than a minute." : "";

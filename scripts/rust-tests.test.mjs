@@ -52,6 +52,7 @@ test("one that fails is named with what it said, and the others are counted", ()
   const { status, said } = run({ one: { good: "echo quiet", bad: "echo why it broke; false" }, two: { fine: "true" } });
   assert.equal(status, 1);
   assert.match(said, /^test bad \.\.\. FAILED\n---- one bad stdout ----\nwhy it broke$/m);
+  assert(said.indexOf("Failed just now: one bad\n") >= 0 && said.indexOf("Failed just now: ") < said.indexOf("test bad ... FAILED"), "as soon as it did");
   assert.match(said, /^failures:\n {4}one bad$/m);
   assert.doesNotMatch(said, /quiet/);
   assert.deepEqual(said.match(/^test result: .*?ignored/gm), ["test result: FAILED. 2 passed; 1 failed; 2 ignored"]);
