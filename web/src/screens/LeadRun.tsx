@@ -1,3 +1,4 @@
+import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, Lead, Paused, Project } from "../api/types.ts";
 import { CLEANS_UP, type Answers, type Payer } from "../talk/Composer.tsx";
@@ -13,7 +14,7 @@ export const leadChanged = (was: Terms, now: Terms) =>
 /** Without one, only what an earlier Lead wrote is left. */
 export const theLead = (project: Project["id"], lead: Lead | undefined): Answers => ({
   is: "Lead", talk: paths.read.leadTalk(project), answers: paths.read.leadTalk(project), log: paths.read.leadLog(project),
-  atWork: lead?.status === "working", run: lead?.run, stop: { path: `${paths.project(project)}/lead/stop` },
+  atWork: lead?.status === "working", run: lead?.run, stop: { path: `${paths.project(project)}/lead/stop` }, rewords: { path: `${paths.leadTalk(project)}/change`, shows: paths.read.leadTalk(project), longest: LONGEST_MESSAGE },
 });
 
 /** Who pays for the Lead, shown behind the button that names it. */

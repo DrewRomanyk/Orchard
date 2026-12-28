@@ -6,6 +6,10 @@
       "mark": "m2",
       "number": 3
     },
+    "cannot": {
+      "interrupt": "Orchard cannot do this yet.",
+      "steer": "It takes no words while it works."
+    },
     "confirmedAt": "2026-12-21T22:20:00Z",
     "id": "codex",
     "kept": {
@@ -36,6 +40,10 @@
     "byUse": {
       "mark": "m2",
       "number": 3
+    },
+    "cannot": {
+      "interrupt": "Orchard cannot do this yet.",
+      "steer": "It takes no words while it works."
     },
     "confirmedAt": "2026-12-21T22:20:00Z",
     "id": "codex",
@@ -68,6 +76,10 @@
     "byUse": {
       "mark": "m2",
       "number": 3
+    },
+    "cannot": {
+      "interrupt": "Orchard cannot do this yet.",
+      "steer": "It takes no words while it works."
     },
     "confirmedAt": "2026-12-21T22:20:00Z",
     "id": "codex",
@@ -100,6 +112,10 @@
       "mark": "m2",
       "number": 3
     },
+    "cannot": {
+      "interrupt": "Orchard cannot do this yet.",
+      "steer": "It takes no words while it works."
+    },
     "confirmedAt": "2026-12-21T22:20:00Z",
     "id": "codex",
     "kept": {
@@ -127,6 +143,10 @@
   {
     "available": false,
     "budget": "not_set",
+    "cannot": {
+      "interrupt": "Orchard cannot do this yet.",
+      "steer": "It takes no words while it works."
+    },
     "id": "codex",
     "kind": "codex",
     "limit": {
@@ -143,6 +163,10 @@
   {
     "available": false,
     "budget": "no_limit",
+    "cannot": {
+      "interrupt": "Orchard cannot do this yet.",
+      "steer": "It takes no words while it works."
+    },
     "id": "codex",
     "kind": "codex",
     "limit": {
@@ -159,6 +183,10 @@
   {
     "available": false,
     "budget": "left",
+    "cannot": {
+      "interrupt": "Orchard cannot do this yet.",
+      "steer": "It takes no words while it works."
+    },
     "id": "codex",
     "kind": "codex",
     "limit": {
@@ -175,6 +203,10 @@
   {
     "available": false,
     "budget": "spent",
+    "cannot": {
+      "interrupt": "Orchard cannot do this yet.",
+      "steer": "It takes no words while it works."
+    },
     "id": "codex",
     "kind": "codex",
     "limit": {
@@ -192,6 +224,10 @@
     "asking": true,
     "available": false,
     "budget": "left",
+    "cannot": {
+      "interrupt": "Orchard cannot do this yet.",
+      "steer": "It takes no words while it works."
+    },
     "id": "codex",
     "kind": "codex",
     "name": "Codex",
@@ -204,6 +240,10 @@
   {
     "available": false,
     "budget": "left",
+    "cannot": {
+      "interrupt": "Orchard cannot do this yet.",
+      "steer": "It takes no words while it works."
+    },
     "id": "codex",
     "kind": "codex",
     "name": "Codex",

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { expect, test as base } from "@playwright/test";
-import { tapsLikeAPerson } from "../browser/orchard.ts";
+import { expect, test as base, type Page } from "@playwright/test";
+import { newThings, tapRow, tapsLikeAPerson } from "../browser/orchard.ts";
 import { preparedDemo } from "./prepared.ts";
 import { Proxy } from "./proxy.ts";
 
@@ -164,3 +164,34 @@ export const test = base.extend<{ web: string; packs: string | undefined; prepar
 });
 
 export { expect };
+
+export const CHECK = 'echo "The notes say: $(cat notes.md)"\ngrep -q right notes.md\n';
+
+/** A new task whose only check passes on the word "right", and the page on which its design waits. */
+export async function toApprove(page: Page, orchard: Orchard, runs: string[], check = CHECK) {
+  orchard.script("implement", runs.map((run, i) => `== run ${i + 1}\n${run}`).join("\n"));
+  writeFileSync(join(orchard.repo, "check.sh"), check);
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Drew", "-c", "user.email=drew@example.com", ...args], { cwd: orchard.repo });
+  git("add", ".");
+  git("commit", "--quiet", "--message=A check");
+  await orchard.open("accounts");
+  const standIn = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Stand-in", exact: true }) });
+  await standIn.getByRole("button", { name: "Allow without a limit" }).click();
+  await expect(standIn.getByRole("button", { name: "Allow without a limit" })).toHaveCount(0);
+  await page.goto(`${orchard.url}#/projects/new`);
+  await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
+  await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
+  await page.getByRole("button", { name: "Add a check" }).click();
+  await page.getByLabel("Name of check 1").fill("Unit tests");
+  await page.getByLabel("Command of check 1").fill("sh check.sh");
+  await page.getByRole("button", { name: "Add project" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Bells" })).toBeVisible();
+  await tapRow((await newThings(page)).getByRole("menuitem", { name: "Task" }));
+  await page.getByRole("link", { name: "Write it myself" }).click();
+  await page.getByLabel("Title").fill("Quiet hours");
+  await page.getByLabel("Outcome").fill("At night nothing rings.");
+  await page.getByRole("radio", { name: /^Build a change/ }).check();
+  await page.getByRole("button", { name: "Create task" }).click();
+  await expect(page.getByRole("region", { name: "Approve r1" })).toBeVisible();
+}
