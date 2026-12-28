@@ -45,6 +45,12 @@
         {
           "title": "Keep a place for ten minutes while somebody pays",
           "to": "merged",
+          "links": [
+            {
+              "names": "https://github.com/ridgeline/web/deployments/production",
+              "role": "Where it runs"
+            }
+          ],
           "account": "codex",
           "asks": {
             "model": "gpt-6.2-sol",
@@ -313,6 +319,12 @@
         {
           "title": "Give each refund a number of its own",
           "to": "merged",
+          "links": [
+            {
+              "names": "https://github.com/ridgeline/payments/deployments/production",
+              "role": "Where it runs"
+            }
+          ],
           "account": "claude",
           "outcome": "The desk and a member can talk about one refund and mean the same.",
           "acceptance": [

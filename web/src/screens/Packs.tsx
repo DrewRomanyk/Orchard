@@ -193,7 +193,7 @@ function Phases({ flow }: { flow: Workflow }) {
         </li>
       ))}
     </ol>
-  </>);
+  );
 }
 
 function SkillRow({ skill, pack, fold }: { skill: Skill; pack: string; fold: Fold }) {

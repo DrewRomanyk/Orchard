@@ -1,4 +1,4 @@
-import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, Message, Pack, Phase, PhaseStatus, Priority, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere } from "../api/types.ts";
+import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, Message, Pack, Phase, PhaseStatus, Priority, Run, Steered, SuggestedAccept, Thread, Try, Untouched, WaitsThere } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -199,6 +199,9 @@ export function modelWord({ models, asks }: Run): string | undefined {
 export const isOver = (run: Run) => run.endedAt !== undefined && !run.closing;
 
 export const isRunning = (phase: Phase) => phase.run !== undefined && phase.run.endedAt === undefined;
+
+/** The one that the newest run belongs to. Only the Host knows that. */
+export const currentTry = ({ tries }: Phase): Try | undefined => tries?.all.find(({ generation }) => generation === tries.now);
 
 export const accountName = (accounts: Account[] | undefined, id: string) =>
   accounts?.find((a) => a.id === id)?.name ?? id;

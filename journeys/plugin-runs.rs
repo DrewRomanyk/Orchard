@@ -50,6 +50,7 @@ fn fake(place: &Path, script: &str) -> Bridge {
         folder,
         env: vec![("PATH".into(), path())],
         data: place.join("plugin-data"),
+        mark: None,
     }
 }
 

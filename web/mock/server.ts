@@ -1224,6 +1224,15 @@ export class Mock {
       this.changed();
       return account;
     }
+    if (kind === "accounts" && part === "lost") {
+      const account = this.#account(id);
+      if (repeat) return account;
+      const { run } = body as T.AcceptLost;
+      if (account.lost?.phaseId !== run.phaseId || account.lost.generation !== run.generation) throw outdated("This has changed since the page showed it.");
+      delete account.lost;
+      this.changed();
+      return account;
+    }
     if (kind === "readers") {
       const { readers } = this.world;
       const one = id ? found(readers.find((one) => one.id === id)) : undefined;

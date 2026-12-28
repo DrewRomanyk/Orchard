@@ -2249,6 +2249,57 @@ fn tap_a_plugin(taps: &mut Taps, place: &Place) {
     assert_eq!(say_yes(taps, place), account);
 }
 
+/// The mark of a start that broke off is put there by hand, because only a Mac can lose an agent. An
+/// empty one is what the guard leaves if it cannot name this start of the computer.
+fn tap_a_lost_run(left: &mut Vec<taps::Tap>) {
+    let place = Place::new();
+    attach_the_fake(&place);
+    let orchard = Orchard::start(&place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    let account = say_yes(&mut taps, &place);
+    let task = orchard.add_task(&orchard.add_project(&place), "Quiet at night");
+    let (path, mut body) = start(&orchard.task(&task), BUILD);
+    orchard.choose(&mut body, &account);
+    orchard.tap(&path, &body);
+    let at_work = orchard.until(&task, BUILD, |phase| {
+        orchard.log_text(phase).contains("Ready.")
+    });
+    let run = format!("{}-1", text(&phase(&at_work, BUILD)["id"]));
+    let mark = place.data().join("private/runs").join(run).join("start");
+    fs::write(mark, "").unwrap();
+
+    let product = place.path("product/product.json");
+    let lost = || {
+        let accounts = orchard.get("/api/accounts");
+        let mut accounts = accounts.as_array().unwrap().iter();
+        accounts.find(|one| one["id"] == *account).unwrap()["lost"].clone()
+    };
+    let began = Instant::now();
+    while lost().is_null() {
+        assert!(began.elapsed().as_secs() < 40, "nobody asks the owner");
+        // Again each time, because a look of the plugin can write the file back as it was.
+        let mut all: Value = serde_json::from_slice(&fs::read(&product).unwrap()).unwrap();
+        for session in all["sessions"].as_object_mut().unwrap().values_mut() {
+            session["agent"]["end"] = json!({ "is": "completed" });
+            session["agent"]["programs"]["agent"]["alive"] = false.into();
+        }
+        let new = product.with_extension("mine");
+        fs::write(&new, all.to_string()).unwrap();
+        fs::rename(new, &product).unwrap();
+        sleep(Duration::from_millis(100));
+    }
+    let lost = lost();
+    let run = json!({ "phaseId": lost["phaseId"], "generation": lost["generation"] });
+    let path = format!("/api/accounts/{account}/lost");
+    taps.tap("POST /api/accounts/:id/lost", &path, &json!({ "run": run }));
+    *left = taps.left;
+    orchard.stop();
+}
+
 /// Returns the account.
 fn say_yes(taps: &mut Taps, place: &Place) -> String {
     let orchard = taps.orchard;
@@ -2979,6 +3030,7 @@ finish
     end_work(&mut taps, &project, &id);
     tap_who_may_open(&mut taps.left);
     tap_things_outside(&mut taps.left);
+    tap_a_lost_run(&mut taps.left);
     archive_it_all(&mut taps, &place);
 
     let left: Vec<_> = taps.left.iter().map(|tap| &tap.route).collect();

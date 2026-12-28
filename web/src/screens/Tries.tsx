@@ -3,7 +3,7 @@ import type { Phase, Task, Try } from "../api/types.ts";
 import { Segmented } from "../components/segmented.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { More, Output, When } from "../ui/parts.tsx";
-import { isRunning, triesSay } from "../ui/words.ts";
+import { currentTry, isRunning, triesSay } from "../ui/words.ts";
 import { AskMeFirst, StartsItself } from "./ByItself.tsx";
 import { CheckSign, ToMade } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -43,8 +43,7 @@ export function Tried({ phase, view, said = false }: { phase: Phase; view: TaskV
   const { task } = view;
   const all = phase.tries?.all ?? [];
   const working = isRunning(phase) && task.stage !== "dropped";
-  const last = all.at(-1);
-  const now = working && last?.summary === undefined ? last : undefined;
+  const now = working ? currentTry(phase) : undefined;
   const after = working && task.startsItself?.holds && task.startsItself.tries > 0;
   if (!phase.tries && !after) return null;
   return (

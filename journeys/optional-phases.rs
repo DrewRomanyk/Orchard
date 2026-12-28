@@ -411,7 +411,10 @@ async fn begins(desk: &Desk, task: &str, name: &str) -> Result<(Handed, String)>
         ..order()
     };
     let started = match phase.runs.first() {
-        None => (desk.store).start(tap(), &phase.id, "main", &[], &[], order),
+        None => {
+            let base = phase.base.as_deref().unwrap_or("main");
+            (desk.store).start(tap(), &phase.id, base, &[], &[], order)
+        }
         Some(run) => {
             let waiting: Vec<_> = phase.waiting.iter().map(|message| message.id).collect();
             let shown = Shown {
@@ -619,7 +622,9 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
                 .await?,
         );
         let over = if merged {
-            desk.merged(&task, true).await?;
+            // Not `desk.merged`, because the last step has no result here.
+            let merge = repository(&task, &result, true);
+            desk.store.report(merge).await?;
             Fixed::Merged
         } else {
             let place = UpstreamView {
