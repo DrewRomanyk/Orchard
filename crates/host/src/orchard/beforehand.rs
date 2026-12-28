@@ -2,7 +2,7 @@
 //! looked at here right before, and the store looks again. See decision 003.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -33,21 +33,48 @@ const AGAIN: Duration = Duration::from_secs(60);
 /// Orchard needs a moment after each worker, and nobody has to hear of that.
 const SETTLES: Duration = Duration::from_secs(15);
 
+/// Moments of limits in Unix seconds, each with its task, see [`store::Store::moments_after_limits`].
+type Moments = Vec<(i64, String)>;
+
+/// The tasks to tell about, because one of their moments passed, and the moments that are still to come. Work
+/// that waits for a reset asks its owner then, and what a page says about the end of a pause changes too.
+///
+/// One that was `coming` can be gone from what is `found` once it passed, and a run can end during a pass of
+/// the loop with a reset that is over at the end of that pass.
+fn passed(coming: Moments, found: Moments, until: i64) -> (Vec<String>, Moments) {
+    let is_over = |(at, _): &(i64, String)| *at <= until;
+    let (over, rest): (Moments, _) = found.into_iter().partition(is_over);
+    let over = over.into_iter().chain(coming.into_iter().filter(is_over));
+    let tasks: BTreeSet<_> = over.map(|(_, task)| task).collect();
+    (tasks.into_iter().collect(), rest)
+}
+
 impl Orchard {
     pub(super) async fn start_what_is_approved(self) {
         let mut closing = self.closing.subscribe();
-        let mut since = now();
+        let (mut since, mut coming) = (now(), vec![]);
         loop {
-            // Before the starts, so that a moment that passes while they are made is not lost.
-            let moments = self.store.moments_after_limits(SPACE, since / 1000).await;
+            let until = now();
+            match self.store.moments_after_limits(SPACE, since / 1000).await {
+                Ok(found) => {
+                    let over;
+                    (over, coming) = passed(coming, found, until / 1000);
+                    self.tasks_changed(over);
+                    since = until;
+                }
+                Err(error) => {
+                    eprintln!("When a limit resets is not known: {error}");
+                    // The next look finds them again, and one that is over would keep this loop awake.
+                    coming.clear();
+                }
+            }
             self.start_approved().await;
             let settles = |since: &Instant| since.elapsed() < SETTLES;
             let again = match lock(&self.unconfirmed).values().any(settles) {
                 true => SETTLES,
                 false => AGAIN,
             };
-            let first = moments.as_ref().ok().and_then(|all| all.first());
-            let first = first.map_or(again, |(at, _)| {
+            let first = coming.first().map_or(again, |(at, _)| {
                 let wait = at.saturating_mul(1000).saturating_sub(now());
                 Duration::from_millis(wait.max(1).unsigned_abs())
             });
@@ -56,23 +83,7 @@ impl Orchard {
                 () = tokio::time::sleep(again.min(first)) => {}
                 _ = closing.wait_for(|closing| *closing) => return,
             }
-            match moments {
-                Ok(moments) => {
-                    since = now();
-                    self.tell_of_limits(moments, since / 1000);
-                }
-                Err(error) => eprintln!("When a limit resets is not known: {error}"),
-            }
         }
-    }
-
-    /// Work that waits for a reset to ask its owner has to ask then, and what a page says about the end of
-    /// a pause changes too. Nothing else happens at these moments.
-    fn tell_of_limits(&self, moments: Vec<(i64, String)>, until: i64) {
-        let over = moments.into_iter().take_while(|(at, _)| *at <= until);
-        let mut tasks: Vec<_> = over.map(|(_, task)| task).collect();
-        tasks.dedup();
-        self.tasks_changed(tasks);
     }
 
     fn tasks_changed(&self, tasks: Vec<String>) {
@@ -416,5 +427,27 @@ pub(super) fn may_spend(account: &AccountView) -> Reply<()> {
             Err(Refusal::new(Problem::Blocked, why))
         }
         Budget::NoLimit | Budget::Left => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_moment_that_passed_is_told_once() {
+        let of = |all: &[(i64, &str)]| -> Moments {
+            all.iter().map(|(at, task)| (*at, (*task).into())).collect()
+        };
+        // B is gone from what is found, because its limit is over. C ended and was over during one pass.
+        let coming = of(&[(10, "a"), (10, "b"), (30, "d")]);
+        let found = of(&[(10, "a"), (15, "c"), (16, "a"), (30, "d"), (40, "e")]);
+        let (over, rest) = passed(coming, found, 20);
+        assert_eq!(over, ["a", "b", "c"]);
+        assert_eq!(rest, of(&[(30, "d"), (40, "e")]));
+        // The next look asks only for what is after this one, and names no task twice.
+        let (over, rest) = passed(rest, of(&[(30, "d"), (40, "e")]), 25);
+        assert_eq!((over.len(), rest.len()), (0, 2));
+        assert_eq!(passed(rest, vec![], 40).0, ["d", "e"]);
     }
 }

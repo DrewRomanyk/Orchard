@@ -565,6 +565,31 @@ async fn a_guess_does_not_come_back_after_a_named_time() -> Result<()> {
     Ok(())
 }
 
+/// Something worked meanwhile, so the time that a tool named before counts no more.
+#[tokio::test]
+async fn a_guess_counts_if_the_named_limit_was_over_early() -> Result<()> {
+    let desk = desk().await?;
+    let (one, two) = (desk.ready("One").await?, desk.ready("Two").await?);
+    let first = desk.starts_as(&one, "drew").await?;
+    desk.hits(&first, desk.soon().await?).await?;
+    desk.by_hand("UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-9 minutes')")
+        .await?;
+    let works = done(desk.start(&two, 0).await?);
+    let limited = async || {
+        let all = desk.store.accounts("home").await?;
+        let own = all.into_iter().find(|one| one.id == "codex").unwrap();
+        Ok::<_, sqlx::Error>(own.limit.is_some())
+    };
+    assert!(limited().await?);
+    desk.finish(&works).await?;
+    assert!(!limited().await?);
+    let three = desk.ready("Three").await?;
+    let third = desk.starts_as(&three, "drew").await?;
+    desk.hits(&third, NO_RESET).await?;
+    assert!(limited().await?);
+    Ok(())
+}
+
 /// Without a named model the tool takes one by itself, and that can be the lighter one already.
 #[tokio::test]
 async fn the_lighter_model_is_not_the_one_at_its_limit() -> Result<()> {

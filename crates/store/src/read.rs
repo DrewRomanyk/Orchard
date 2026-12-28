@@ -736,18 +736,19 @@ pub(crate) async fn limits(
         "WITH named AS (SELECT *, limited_until<=?2 OR datetime(limited_until,'unixepoch') IS NULL
             AS guessed FROM runs WHERE space=?1 AND limited_until IS NOT NULL),
         hits AS (SELECT account, detail, ended_at, guessed,
-            iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named)
+            iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named h
+            WHERE NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
+                AND n.started_at>h.ended_at AND n.ending IN ('asked','finished')
+                -- A lighter model that works says nothing about the one that reached the limit.
+                AND NOT EXISTS (SELECT 1 FROM after_limits a JOIN limit_choices c ON c.number=a.choice
+                    WHERE a.space=n.space AND a.phase=n.phase AND a.next=n.generation
+                    AND c.step='lighter')))
         SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until,'unixepoch'), until, guessed
         FROM hits h WHERE unixepoch()-?3<until
         -- A guess says nothing if a tool named the time of a limit that held at that moment. Otherwise it
         -- would come back once that time is over.
         AND NOT (guessed AND EXISTS (SELECT 1 FROM hits k WHERE k.account=h.account AND NOT k.guessed
             AND k.until>unixepoch(h.ended_at)))
-        AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
-            AND n.started_at>h.ended_at AND n.ending IN ('asked','finished')
-            -- A lighter model that works says nothing about the one that reached the limit.
-            AND NOT EXISTS (SELECT 1 FROM after_limits a JOIN limit_choices c ON c.number=a.choice
-                WHERE a.space=n.space AND a.phase=n.phase AND a.next=n.generation AND c.step='lighter'))
         -- The last row counts: what a tool said before a guess, and of those the one that takes longest.
         ORDER BY guessed DESC, until, ended_at",
     )
