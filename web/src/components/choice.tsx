@@ -31,11 +31,11 @@ export function Choice({ group, checked, disabled = false, onChoose, title, chil
   );
 }
 
-/** One thing to confirm. */
-export function Tick({ checked, disabled = false, onTick, children }: { checked: boolean; disabled?: boolean; onTick: (yes: boolean) => void; children: ReactNode }) {
+/** One thing to confirm. `about` is the ID of what says more about it. */
+export function Tick({ checked, disabled = false, about, onTick, children }: { checked: boolean; disabled?: boolean; about?: string; onTick: (yes: boolean) => void; children: ReactNode }) {
   return (
     <label className="flex min-h-touch cursor-pointer items-center gap-3 font-semibold has-disabled:cursor-not-allowed has-disabled:text-muted-foreground">
-      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onTick(e.target.checked)} className={`${MARK} rounded-sm before:rounded-[2px]`} />
+      <input type="checkbox" checked={checked} disabled={disabled} aria-describedby={about} onChange={(e) => onTick(e.target.checked)} className={`${MARK} rounded-sm before:rounded-[2px]`} />
       <span className="min-w-0">{children}</span>
     </label>
   );

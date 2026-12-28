@@ -9,11 +9,13 @@ import { PanelLink } from "../frame/SidePanel.tsx";
 import { Doc, Inert } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
+import { everyStep } from "../ui/optional.ts";
 import { useShown } from "../ui/shown.ts";
 import { designPanel } from "../ui/tabs.ts";
 import { useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { count, list, ONLY_YOU, tooLong } from "../ui/words.ts";
-import { Approve } from "./Approve.tsx";
+import { Approve, useSwitched } from "./Approve.tsx";
+import { LeftToOwner } from "./Optional.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 
@@ -49,6 +51,7 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
   const [at, setAt] = useState<Reading>({ opened: latest.number, revision: latest.number });
   const { opened } = at;
   const [draft, setDraft] = useDraft<Draft>(`design ${task.id}`);
+  const [switched, setSwitched] = useSwitched(task.id);
   const [picked, pick] = useState<Mode>();
   const [full, setFull] = useState(0);
   const shown = revision ?? at.revision;
@@ -77,6 +80,9 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
     return <Editor task={task} draft={draft} setDraft={setDraft} saved={read} view={view} />;
   }
 
+  const { optional } = task;
+  const canSwitch = isLatest && approved && !dropped && !draft && optional?.some(({ fixed }) => fixed === undefined);
+  const again = canSwitch && bar && switched !== undefined;
   const lines = text === undefined ? 0 : text.split("\n").length;
   const total = mode === "changes" ? (rows?.length ?? 0) : mode === "all" ? lines : 0;
   const cut = total > MOST && full !== shown;
@@ -138,10 +144,18 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
           <Button variant="outline" className="mt-2" onClick={() => setFull(shown)}>Show all of it</Button>
         </div>
       )}
+      {approved && optional && !again && (
+        <section aria-label="What this task can leave out" className="grid max-w-184 grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
+          <h3 className="font-semibold">What this task can leave out</h3>
+          <LeftToOwner of={optional} steps={everyStep(task)} />
+          {canSwitch && <Button variant="outline" onClick={() => { setSwitched(switched ?? {}); view.design(); }}>Change this</Button>}
+        </section>
+      )}
+      {again && <Approve key={`again ${shown}`} view={view} shown={shown} off={off} write={undefined} again={{ leave: () => { setSwitched(undefined); view.design(); } }} />}
       {!bar && text !== undefined && <p><PanelLink panel={designPanel(task, isLatest ? undefined : shown)} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">Keep it open beside the task</PanelLink></p>}
       {isLatest && !approved && !dropped && !bar && <p><Button variant="outline" onClick={() => view.design()}>Decide about r{shown}</Button></p>}
       {isLatest && !approved && !dropped && bar && <Approve key={shown} view={view} shown={shown} off={off} write={draft ? undefined : write} />}
-      {isLatest && approved && !dropped && !draft && <p><Button variant="outline" onClick={write}>Edit the design</Button></p>}
+      {isLatest && approved && !dropped && !draft && !again && <p><Button variant="outline" onClick={write}>Edit the design</Button></p>}
     </div>
   );
 }

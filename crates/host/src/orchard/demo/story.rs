@@ -686,6 +686,7 @@ impl Visitor {
             outdates: vec![],
             left_out: None,
             starts_itself: by_itself.then_some(first),
+            optional: None,
             rollouts: None,
         };
         let id = &task.summary.id;
