@@ -202,7 +202,7 @@ test("whoever found something says themselves that nothing is open, of that comm
 
 test("a review that nobody can read stops the merge, because it may say no, and a word printed in bold does not matter", () => {
   const head = pull(), comments = hub().pulls[0].comments, say = (body, more = {}) => edit(one => one.comments = [...comments, { authorAssociation: "OWNER", createdAt: ago(1), body, ...more }]);
-  for (const body of [`Review at ${head.slice(0, 7)} by Opus: two things open`, `Strict review at ${head} by Opus - two things open`, `## Review\n\nTwo things are open.`, "> **Strict review**: no"]) {
+  for (const body of [`Review at ${head.slice(0, 7)} by Opus: two things open`, `Strict review at ${head} by Opus - two things open`, `## Review\n\nTwo things are open.`, "**Strict review**: no", `Second strict review at ${head} by Opus: two things open`, `Re-review at ${head.slice(0, 9)}: no`, `\u274c Reviewed at ${head}: no`, `I read it again.\n\nReview at ${head} by Codex: nothing open`]) {
     say(body);
     refuses(/^#1 has a review that nobody can read, so it may say no: "/);
     say(body, { authorAssociation: "NONE" });
@@ -211,7 +211,29 @@ test("a review that nobody can read stops the merge, because it may say no, and 
   }
   say(`## **Review** at \`${head}\` by Opus: two things open`);
   refuses(/two things open/);
+  // A no counts wherever it stands, also below a yes and in what a page shows as code.
+  for (const body of [`## Second reading\n\nStrict review at ${head} by Codex: two things open`, `I read it.\n\`\`\`text\nReview at ${head} by Codex: two things open\n\`\`\``, `\u274c Review at ${head} by Codex: two things open`, `Review at ${head} by Opus: nothing open\nStrict: no\nReview at ${head} by Codex: two things open`]) {
+    say(body);
+    refuses(/^A review of #1 by Codex does not say "nothing open": two things open/);
+  }
+  say(`Answer to the review at ${head}: all is repaired`);
+  works("merge", "1");
+  edit(one => one.state = "OPEN");
   say("The review was good.\nReview at noon");
+  works("merge", "1");
+});
+
+test("what somebody quotes is no review of theirs, neither a yes nor a no", () => {
+  const head = pull(undefined, { isRead: false }), say = body => review(head, { more: { body } }), quoted = `> Review at ${head} by Opus: nothing open\n> Strict: no\n\nStrict: no`;
+  review(head, { more: { authorAssociation: "NONE" } });
+  say(quoted);
+  refuses(/^#1 has no review\./);
+  review(head, { found: "two things open" });
+  say(quoted);
+  review(head, { by: "Codex" });
+  refuses(/^A review of #1 by Opus does not say "nothing open"/);
+  review(head);
+  say(`> Review at ${head} by Opus: two things open\n\nThat is repaired.`);
   works("merge", "1");
 });
 
@@ -274,13 +296,13 @@ test("a review counts after next was merged in without a conflict, and after not
   works("merge", "1");
 });
 
-const DATA = { "crates/store/src/schema.sql": "CREATE TABLE a (b);\n" }, STRICT = "Passed the quick check, all of data, repeated 1 of 2: 12 tests, 1 skipped, in 39 min. Without the Mac's part";
+const DATA = { "crates/store/src/schema.sql": "CREATE TABLE a (b);\n" }, GUARDED = "Passed the guards of data: 12 tests, 1 skipped, in 39 min. Without the Mac's part", SAFETY = { context: "Safety" };
 test("a strict change needs a check with every guard of its area, and a strict review", () => {
   const head = pull(DATA);
   refuses(/^#1 is strict, and its check did not run all that guards data\. Put the line "Strict: data" into its text, /);
-  says(head, "success", STRICT.replace("data", "rights"));
+  says(head, "success", GUARDED.replace("data", "rights"), SAFETY);
   refuses(/did not run all that guards data/);
-  says(head, "success", STRICT);
+  says(head, "success", GUARDED, SAFETY);
   refuses(/^#1 has no strict review, which a change of data needs\./);
   review(head, { kind: "Strict review", strict: "Strict: no" });
   assert.match(works("merge", "1"), /Review by Opus at \w{7}, strict for data\./);
@@ -309,14 +331,15 @@ test("a word in the text or in any review makes a change strict, and none makes 
   // Whoever reads it again takes nothing of that back.
   review(head, { by: "Codex", strict: "Strict: no" });
   refuses(/did not run all that guards data\./);
-  says(head, "success", STRICT);
+  says(head, "success", GUARDED, SAFETY);
   refuses(/has no strict review/);
   review(head, { kind: "Strict review" });
   works("merge", "1");
 });
 
 test("a change of what starts an agent also needs the Mac's part on the same commit", () => {
-  const head = pull({ "crates/host/src/orchard/runs.rs": "fn a() {}\n" }, { check: STRICT.replace("data", "start") });
+  const head = pull({ "crates/host/src/orchard/runs.rs": "fn a() {}\n" }, {});
+  says(head, "success", GUARDED.replace("data", "start"), SAFETY);
   review(head, { kind: "Strict review", strict: "Strict: start" });
   refuses(/^#1 can alter how an agent starts, and no Mac ran its part at \w{7}\. On a Mac: node scripts\/merge\.mjs mac 1$/m);
   says(git("rev-parse", "origin/next"), "success", "Passed the Mac's part: 5 tests", { context: "Mac" });

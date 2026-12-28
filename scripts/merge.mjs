@@ -97,11 +97,23 @@ const FIRST = /^(strict )?review at ([0-9a-f]{40}) by ([^:]+): *(.+?)[ .]*$/i;
 /** All that was said at a pull request by those who may write to the repository, the oldest first. Nobody else can say yes. */
 const saidAt = ({ comments, reviews }) => [...comments, ...reviews].filter(one => ["OWNER", "MEMBER", "COLLABORATOR"].includes(one.authorAssociation))
   .map(one => ({ ...one, at: Date.parse(one.createdAt ?? one.submittedAt), body: one.body.replaceAll("\r", "").trim() })).toSorted((a, b) => a.at - b.at);
-/** The reviews among them. One that begins like a review and that nobody can read has no `commit`. What somebody dismissed at GitHub is none. */
+const asReview = (line, body) => {
+  const [, kind, commit, by, found] = FIRST.exec(line) ?? [];
+  return commit && { isStrict: Boolean(kind), commit: commit.toLowerCase(), by: by.trim(), isGood: found.toLowerCase() === "nothing open", found, body };
+};
+/** What stands for a review to whoever reads it: the word at the beginning, or a commit soon after it. */
+const LOOKS = /^(?!answer\b)(\S+ ){0,3}(re-?)?review(ed)? (at|of) [0-9a-f]{7,40}\b/i, BEGINS = /^(strict )?review\b/i;
+/**
+ * The reviews among them. A yes has to be the first line, and a no counts wherever it stands. What looks like a review and
+ * is none that anybody can read has no `commit`. What somebody quotes was said elsewhere, and what they dismissed at GitHub is none.
+ */
 const reviewsIn = pull => saidAt(pull).filter(one => one.state !== "DISMISSED").flatMap(({ body }) => {
-  const [first, ...others] = body.split("\n"), line = first.replace(/^[\s>#*_`-]+|[*_`]+/g, "").trim(), [, kind, commit, by, found] = FIRST.exec(line) ?? [];
-  if (!commit) return /^(strict )?review\b/i.test(line) ? [{ line }] : [];
-  return [{ isStrict: Boolean(kind), commit: commit.toLowerCase(), by: by.trim(), isGood: found.toLowerCase() === "nothing open", found, body: others.join("\n") }];
+  const own = body.split("\n").filter(line => !/^\s*>/.test(line)), text = own.join("\n");
+  const lines = own.map(line => line.replaceAll(/[*_`]+/g, "").replace(/^[^\p{L}\p{N}]+/u, "").trim()).filter(Boolean), [first = "", ...others] = lines, begins = asReview(first, text);
+  const no = others.map(line => asReview(line, text)).filter(one => one && !one.isGood);
+  if (begins) return [begins, ...no];
+  const unread = BEGINS.test(first) ? first : lines.find(line => LOOKS.test(line) && !no.some(one => line.includes(one.commit)));
+  return [...no, ...(unread ? [{ line: unread }] : [])];
 });
 /** Those with something open that nobody took back: only the same reader does, of the same commit or a later one, and as strictly. */
 const openIn = (reviews, head) => reviews.filter((bad, at) => !bad.isGood && !reviews.slice(at + 1).some(one => one.isGood && one.by.toLowerCase() === bad.by.toLowerCase() && (one.isStrict || !bad.isStrict)
@@ -142,7 +154,7 @@ function merge(number, flag, how) {
   if (!check) refuse(`Nobody has checked #${number} at ${short(head)}. This asks for it: gh pr edit ${number} --add-label check`);
   if (check.state !== "success" || !check.description.startsWith(`Passed ${QUICK}`) && !check.description.startsWith(PASSED_THE_WHOLE)) refuse(`The quick check of #${number} at ${short(head)} is not green: ${check.description}`);
   const { areas, guarded } = strictnessOf(pull), missing = guarded.filter(one => !coveredBy(statuses).includes(one));
-  if (missing.length > 0) refuse(`#${number} is strict, and its check did not run all that guards ${and(missing)}. Put the line "Strict: ${guarded.join(", ")}" into its text, then take the label "check" off and put it on again.`);
+  if (missing.length > 0) refuse(`#${number} is strict, and its check did not run all that guards ${and(missing)}. Put the line "Strict: ${guarded.join(", ")}" into its text, then take the label "check" off and put it on again. A branch that is older than this rule takes in next first.`);
   const reviews = reviewsIn(pull), unread = reviews.find(one => !one.commit), known = reviews.filter(one => one.commit), [open] = openIn(known, head);
   if (unread) refuse(`#${number} has a review that nobody can read, so it may say no: "${unread.line.slice(0, 100)}". Whoever wrote it writes it as the top of merge.mjs says, or deletes it.`);
   const no = [...new Map(pull.reviews.filter(one => ["APPROVED", "CHANGES_REQUESTED"].includes(one.state)).toSorted((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt)).map(one => [one.author?.login, one])).values()].find(one => one.state === "CHANGES_REQUESTED");

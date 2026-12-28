@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { coveredBy, hasRepeated } from "../what-ran.mjs";
+import { coveredBy, GUARDS_OF, hasRepeated, SAFETY } from "../what-ran.mjs";
 import { choose, judge, soFar } from "./checks.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -59,7 +59,19 @@ test("a quick check says whether the Mac's part matters, and its words fit into 
   assert(!hasRepeated({ state: "failure", description: title }) && !hasRepeated(undefined));
 });
 
-test("a quick check that repeated only some of its new tests does not say that it did, and one of a strict change names what it ran all of", () => {
+test("which guards passed is said by a status of its own, and only by the last one that has a result", () => {
+  const guards = (runs, ...rows) => judge({ code: 0, runs, log: report(rows, { runs }) }), many = ["pass", "Web", "pass 12345\nfail 0\nskipped 123"];
+  const good = guards(`${GUARDS_OF} data, rights, start`, many), is = (description, state = "success", context = SAFETY) => ({ context, state, description });
+  assert.match(good.title, /^Passed the guards of data, rights, start: 12345 tests, 123 skipped, in 1 min\. /);
+  assert(good.title.length <= 140, `${good.title.length}`);
+  for (const [statuses, areas] of [
+    [[is(good.title)], ["data", "rights", "start"]], [[is("Passed the guards of rights: 5 tests")], ["rights"]], [[is("The guards run", "pending"), is(good.title)], ["data", "rights", "start"]],
+    [[is("Failed: Web", "failure"), is(good.title)], []], [[is(good.title, "failure")], []], [[is(good.title, "success", "Linux")], []], [[is("Not needed: no file decides any of it")], []], [[], []],
+    [[is("Passed the whole: 5 tests", "success", "Linux")], ["data", "rights", "start"]], [[is("Passed the whole: 5 tests", "failure", "Linux")], []],
+  ]) assert.deepEqual(coveredBy(statuses), areas, JSON.stringify(statuses));
+});
+
+test("a quick check that repeated only some of its new tests does not say that it did", () => {
   const more = { runs: "the quick check", left: "The Mac's part, which this change needs. Because of a.mjs. On a Mac: x" }, many = ["pass", "Web", "pass 12345\nfail 0\nskipped 123"];
   const of = (code, line, ...rows) => judge({ code, runs: "the quick check", log: report(rows, more).replace("\n\nLeft out", `\n\n${line}\n\nLeft out`) });
   const all = of(0, "Repeated: 12 of 12 new and changed tests", many);
@@ -68,20 +80,12 @@ test("a quick check that repeated only some of its new tests does not say that i
   assert.equal(some.title, "Passed the quick check, repeated 1200 of 1234: 12345 tests, 123 skipped, in 1 min. The Mac's part matters here");
   assert(some.title.length <= 140 && some.state === "success" && !hasRepeated({ state: some.state, description: some.title }), `${some.title.length}`);
   assert.match(some.text, /^Repeated: 1200 of 1234 .*Not repeated: a b, c d$/m);
-  const strict = of(0, "Repeated: 1200 of 1234 new and changed tests. Not repeated: a b, c d\n\nAll that guards data, rights, start ran.", many), whole = of(0, "All that guards rights ran.", many);
-  assert.match(strict.title, /^Passed the quick check, all of data, rights, start, repeated 1200 of 1234: 12345 tests, 123 skipped, in 1 min\. /);
-  assert(strict.title.length <= 140, `${strict.title.length}`);
-  assert.match(whole.title, /^Passed the quick check, all of rights: /);
-  const says = ({ state, title }) => ({ state, description: title });
-  assert.deepEqual([strict, whole, some].map(one => [coveredBy(says(one)), hasRepeated(says(one))]), [[["data", "rights", "start"], false], [["rights"], true], [[], false]]);
-  assert.deepEqual(coveredBy({ state: "failure", description: strict.title }), []);
-  assert.deepEqual(coveredBy({ state: "success", description: "Passed the whole: 5 tests" }), ["data", "rights", "start"]);
   // A test can print the same words.
-  const large = "All that guards data ran.", printed = ["pass", "Script", `${large}\nRepeated: 1 of 1 new and changed tests\npass 5`];
+  const printed = ["pass", "Script", `Repeated: 1 of 1 new and changed tests\npass 5`];
   const beside = of(0, "Repeated: 1200 of 1234 new and changed tests. Not repeated: a b, c d", printed);
   assert.equal(beside.title, some.title.replace("12345 tests, 123", "5 tests, 0"));
-  assert(!beside.text.includes(large) && !beside.text.includes("1 of 1"), beside.text);
-  assert.match(of(1, large, many, BAD).title, /^Failed: Rust: the tests$/);
+  assert(!beside.text.includes("1 of 1"), beside.text);
+  assert.match(of(1, "Repeated: 1 of 1 new and changed tests", many, BAD).title, /^Failed: Rust: the tests$/);
 });
 
 test("while a check runs, the status says what it said last on its way", () => inside(async ({ root, write, read, env }) => {

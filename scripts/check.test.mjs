@@ -109,7 +109,7 @@ function run(ends, ...args) {
  * tests that Playwright knows, without which it fails as where nothing is installed, and `times` what this computer keeps.
  */
 function runWith({ times = {}, lists, ...more }, ends, ...args) {
-  const isQuick = args.includes("--quick"), plan = root + "-plan.json", result = root + "-result.json", log = root + "-began";
+  const isQuick = args.includes("--quick") || args.includes("--guards"), plan = root + "-plan.json", result = root + "-result.json", log = root + "-began";
   writeFileSync(log, "");
   writeFileSync(plan, JSON.stringify(ends));
   rmSync(root + "-home", { recursive: true, force: true });
@@ -707,45 +707,41 @@ test("a quick check leaves out what finds no time, the guards before all else, a
   }
 });
 
-test("a strict change has every guard of its area, without a limit of time but for the repeats, and says so", () => {
-  const rust = "Rust: the nearest tests and the guards", quick = (...files) => comparedBy("\nx\n", "linux", files, "--quick", "HEAD", "--browser");
-  const data = quick("crates/store/src/schema.sql");
-  for (const name of ["seven-steps", "wait-for-others", "killed-host", "go-back"]) assert(data.steps[rust].includes(` --only journeys/${name}.rs `), name);
-  assert.match(data.said, /^This change is strict, so all that guards data runs, however long it takes: data because of crates\/store\/src\/schema\.sql\.$/m);
+test("a quick check stays quick for a strict change too, and names the guards that have to run after it", () => {
+  const quick = (text, ...files) => comparedBy(text, "linux", files, "--quick", "HEAD", "--browser"), rust = "Rust: the nearest tests and the guards";
+  const data = quick("\nx\n", "crates/store/src/schema.sql");
+  assert.match(data.said, /^This change is strict: data because of crates\/store\/src\/schema\.sql\. After this check it needs: mise exec -- node scripts\/check\.mjs --guards data --browser$/m);
+  assert.doesNotMatch(data.steps[rust], /seven-steps/);
+  assert.match(data.leftOut, /^ *Guards that take too long for each branch: .*seven-steps/m);
+  assert.doesNotMatch(quick("\nx\n", "web/src/ui/parts.tsx").said, /strict/);
+  assert.match(quick("\nvoid 0;\n", "scripts/merge.mjs").said, /^This change is strict: rights because of scripts\/merge\.mjs\. Only the scripts that decide what merges changed, and their own tests run here\.$/m);
+});
+
+test("the guards of an area run by themselves, all of them and without a limit of time", () => {
+  const rust = "Rust: the nearest tests and the guards", guards = (areas, ...files) => compared("linux", files, "--guards", areas, "HEAD", "--browser");
+  const data = guards("data", "crates/store/src/home.rs");
+  assert.deepEqual(names(data), ["Rust: build the tests", rust].sort());
+  for (const name of ["seven-steps", "wait-for-others", "killed-host", "go-back"]) assert(data.steps[rust].includes(` --only journeys/${name}.rs `) || data.steps[rust].includes(`/${name}.rs `), name);
+  assert.match(data.steps[rust], / --only crates\/store\/src\/lib\.rs copy::\* /, "the tests inside of its files");
+  assert.match(data.said, /^This runs all that guards data, however long it takes, and nothing else\.$/m);
   assert.match(data.leftOut, /^ *Guards that take too long for each branch: build-on-others, let-a-bot-merge, open-as-an-artifact, what-is-told$/m);
-  const page = comparedBy("\nfunction Act() {\n}\n", "linux", ["web/src/ui/parts.tsx"], "--quick", "HEAD", "--browser");
-  assert.doesNotMatch(quick("web/src/ui/parts.tsx").said, /strict/);
+  const page = guards("rights", "web/src/ui/parts.tsx");
   assert.match(page.steps["Browser: test:browser, the guards"], /tests\/browser\/decisions\.spec\.ts (?!.*--project)/, "on the phone too");
-  assert.doesNotMatch(page.leftOut, /screen of a phone/);
   assert.match(page.steps["Browser: test:host"], / tests\/host\/proof\.spec\.ts tests\/host\/stranger\.spec\.ts /);
   assert(page.steps[rust].includes("journeys/what-is-told.rs"));
-  const said = compared("linux", ["crates/store/src/home.rs"], "--quick", "HEAD", "--browser", "--strict", "start");
-  assert.match(said.said, /all that guards start runs, .*: start because of what somebody said\.$/m);
-  for (const name of ["build-on-others", "one-tap", "plugin-runs"]) assert(said.steps[rust].includes(` --only journeys/${name}.rs `), name);
-  assert.match(comparedBy("\nvoid 0;\n", "linux", ["scripts/merge.mjs"], "--quick", "HEAD", "--browser").said, /^This change is strict, so of the scripts that decide what merges their own tests run: rights because of scripts\/merge\.mjs\.$/m);
-  const both = comparedBy("\nvoid 0;\n", "linux", ["scripts/merge.mjs"], "--quick", "HEAD", "--browser", "--strict", "data");
-  assert.match(both.said, /, so all that guards data runs, however long it takes, and of the scripts that decide what merges their own tests run: /);
-  assert.match(data.steps[rust], / --only crates\/store\/src\/lib\.rs copy::\* /, "the tests inside of its files");
-  assert.match(said.steps[rust], / --only crates\/runner\/src\/lib\.rs way_out::proxy::\* /);
-  assert.match(compared("linux", ["README.md"], "--changed", "HEAD", "--strict", "data").stderr, /^Usage: /);
+  const start = guards("start,data", "crates/store/src/home.rs");
+  assert.match(start.steps[rust], / --only crates\/runner\/src\/lib\.rs way_out::proxy::\* /);
+  for (const name of ["build-on-others", "one-tap", "plugin-runs", "killed-host"]) assert(start.steps[rust].includes(`/${name}.rs `), name);
+  for (const args of [["--guards", "no"], ["--guards", "data", "--quick"], ["--guards", "data", "--changed"], ["--guards"]]) assert.equal(compared("linux", ["README.md"], ...args).status === 0, false, args.join(" "));
 
-  const first = head(), times = { "quick.json": { pages: {}, steps: {} }, "rust-tests.json": { "answer-once one_more": 9000, "seven-steps x": 9000 } };
+  const first = head(), times = { "quick.json": { pages: {}, steps: {} }, "rust-tests.json": { "seven-steps x": 9000 } };
   appendFileSync(join(root, "crates/store/src/schema.sql"), "CREATE TABLE x (y);\n");
-  appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
-  // Strict for rights too, but no guard of those runs because of it.
-  appendFileSync(join(root, "scripts/merge.mjs"), "void 0;\n");
   try {
-    const { status, said, began } = runWith({ times }, [], "--quick", first), line = name => began.find(one => one.includes(name));
+    const { status, said, began } = runWith({ times }, [], "--guards", "data", first);
     assert.equal(status, 0, said);
-    assert.doesNotMatch(line("Rust-the-nearest"), / --until /);
-    const [, until] = / --until (\d+)/.exec(line("--times 5"));
-    assert((until - Date.now()) / 1000 < 575, "the repeats have a limit");
-    assert.match(said, /^All that guards data ran\.$/m);
-    const failed = runWith({ times }, [["Rust-the-nearest", 1]], "--quick", first);
-    assert.equal(failed.status, 1);
-    // The scripts have no guards, so nobody says that those ran.
-    git("checkout", "--quiet", "crates", "journeys");
-    assert.doesNotMatch(runWith({ times }, [], "--quick", first).said, /All that guards/);
+    assert.doesNotMatch(began.find(one => one.includes("Rust-the-nearest")), / --until /);
+    assert.match(said, /^What ran: the guards of data, /m);
+    assert.equal(runWith({ times }, [["Rust-the-nearest", 1]], "--guards", "data", first).status, 1);
   } finally {
     git("checkout", "--quiet", ".");
   }
