@@ -324,7 +324,8 @@ const ONE = "min-h-8.5 w-full justify-start px-2 text-base font-normal";
 
 /**
  * Stands below the last message. Once that is on screen, the owner has had it in front of them, and the Host keeps that
- * for all their devices, also that it is back from a snooze. A page in the background shows nothing. What comes later is not on screen yet, so it does not count.
+ * for all their devices, also that it is back from a snooze. It names the end of that snooze, because the word can arrive after
+ * the owner set another one. A page in the background shows nothing. What comes later is not on screen yet, so it does not count.
  * It says so once for each message, because the Host tells every open page, and also if the Host refuses. One that comes
  * while the last word is on its way waits for that to end.
  */
@@ -343,7 +344,7 @@ function Seen({ thread: { id, unread, back }, talk }: { thread: Thread; talk: Th
       stop();
       const before = said.current;
       said.current = { newest, back };
-      void host.change<Thread, SeeThread>(at, { newest }, paths.read.thread(id)).then(({ kind }) => {
+      void host.change<Thread, SeeThread>(at, { newest, ...(back !== undefined && { back }) }, paths.read.thread(id)).then(({ kind }) => {
         // Orchard never heard it, or nobody knows. It is said again once Orchard is back.
         if (kind === "ignored" || kind === "unknown") said.current = before;
       });
