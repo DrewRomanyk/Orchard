@@ -76,7 +76,7 @@ async function run(page: Page, code: string, open: boolean, least = 1200, most =
   }
 }
 
-// Else Chromium now and then drops what the control opens at once, and the control says that there is no way out.
+// Else Chrome now and then drops what the control opens at once, and the control says that there is no way out.
 test("without walls the panel does not get the frame's first window", async ({ page }) => {
   await page.addInitScript(() => {
     if (self !== top) return;
@@ -87,9 +87,12 @@ test("without walls the panel does not get the frame's first window", async ({ p
     });
     added.observe(document, { childList: true, subtree: true });
   });
-  const site = await serve(`<script>parent.postMessage("isFirst" in window ? "the first" : "a new one", "*")</script>`, true);
+  const says = `<script>parent.postMessage(location.pathname + ("isFirst" in window ? ": the first" : ": a new one"), "*")</script>`;
+  // The page before the panel says it too, or nobody would notice that the mark is missing.
+  await page.route("**/before", (route) => route.fulfill({ contentType: "text/html", body: says }));
+  const site = await serve(says, true);
   await page.goto(site.address);
-  await expect.poll(() => page.evaluate("heard")).toEqual(["a new one"]);
+  await expect.poll(() => page.evaluate("heard")).toEqual(["/before: the first", "/panels/one: a new one"]);
   site.close();
 });
 

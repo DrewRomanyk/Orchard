@@ -57,9 +57,9 @@ export class Stranger {
 }
 
 /**
- * A fault of Chrome 159, without a public report that we know: without walls the frame has the page's own origin, and Chrome then plays
- * the first page in the frame's first, empty window. It drops now and then, without a word, a socket that this page opens at once. So
- * another page comes first. With walls the frame always gets a new window. This can go when the script in
+ * A fault of Chrome, seen in 159, without a public report that we know: without walls the frame has the page's own origin, and Chrome
+ * then plays the first page in the frame's first, empty window. It drops now and then, without a word, a socket that this page opens at
+ * once. So another page comes first. With walls the frame always gets a new window. This can go when the script in
  * https://github.com/DrewRomanyk/Orchard/issues/687#issuecomment-8153967351 no longer counts a socket like that.
  */
 const OPEN = `src="/before" onload="this.onload = null; this.contentWindow.location.replace('/panels/one')"`;
@@ -82,7 +82,7 @@ export async function serve(file: string, open: boolean): Promise<{ address: str
         window.ticks = 0; setInterval(() => { window.ticks += 1; }, 20);
         localStorage.setItem("secret", "secret");
       </script>
-      <iframe title="Panel" ${open ? OPEN : 'sandbox="allow-scripts" src="/panels/one"'} width="600" height="300"></iframe>`);
+      <iframe title="Panel" ${open ? "" : 'sandbox="allow-scripts"'} width="600" height="300" ${open ? OPEN : 'src="/panels/one"'}></iframe>`);
   });
   await new Promise<void>((done) => http.listen(0, "127.0.0.1", done));
   return {
