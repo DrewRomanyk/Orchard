@@ -881,6 +881,20 @@ async fn live(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<(Live, Optio
 /// Everything besides the numbers that lets a flag stand still. **This is the one place that asks.**
 async fn held(tx: &mut SqliteConnection, row: &SqliteRow, digest: &str) -> Result<Option<Hold>> {
     let (space, task): (&str, &str) = (row.try_get("space")?, row.try_get("task")?);
+    // These first: Orchard cannot turn it off then as the owner agreed, and a pause must not hide that.
+    let numbers: Vec<String> = from_json(row.try_get("numbers")?)?;
+    let parts = [
+        Some(row.try_get::<&str, _>("artifact")?),
+        row.try_get("place")?,
+    ];
+    let parts = parts.into_iter().flatten();
+    let parts: Vec<_> = parts.chain(numbers.iter().map(|id| &**id)).collect();
+    if !are_linked(tx, space, task, &parts).await? {
+        return Ok(Some(Hold::LinkEnded));
+    }
+    if row.try_get::<&str, _>("digest")? != digest {
+        return Ok(Some(Hold::KindChanged));
+    }
     let over = Touches::Task(task).refused(tx, space).await?;
     if let Some(why) = over {
         return Ok(Some(match why {
@@ -908,21 +922,7 @@ async fn held(tx: &mut SqliteConnection, row: &SqliteRow, digest: &str) -> Resul
     .bind(row.try_get::<i64, _>("newest")?)
     .fetch_one(&mut *tx)
     .await?;
-    if newer {
-        return Ok(Some(Hold::NewerDesign));
-    }
-    let numbers: Vec<String> = from_json(row.try_get("numbers")?)?;
-    let parts = [
-        Some(row.try_get::<&str, _>("artifact")?),
-        row.try_get("place")?,
-    ];
-    let parts = parts.into_iter().flatten();
-    let parts: Vec<_> = parts.chain(numbers.iter().map(|id| &**id)).collect();
-    if !are_linked(tx, space, task, &parts).await? {
-        return Ok(Some(Hold::LinkEnded));
-    }
-    let is_other = row.try_get::<&str, _>("digest")? != digest;
-    Ok(is_other.then_some(Hold::KindChanged))
+    Ok(newer.then_some(Hold::NewerDesign))
 }
 
 /// The last move that no reading has shown yet, with its number.

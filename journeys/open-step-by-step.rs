@@ -2284,6 +2284,51 @@ async fn a_flag_that_somebody_opened_stays_open_when_its_kind_is_gone() -> Resul
     Ok(())
 }
 
+/// Something else holds the flag already, and then nobody can turn it off any more. That comes first.
+#[tokio::test]
+async fn no_other_reason_hides_that_nobody_watches_an_open_flag() -> Result<()> {
+    for holds in ["owner", "project", "design", "archive"] {
+        let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+        done(menu.approve(1, 1, 0, true).await?);
+        menu.tick().await?;
+        let (store, project) = (&menu.desk.store, &menu.desk.project);
+        match holds {
+            "owner" => done(menu.taps(RolloutTap::Pause).await?),
+            "project" => {
+                let paused = store.pause(tap(), project, 0, Running::MayFinish);
+                done(paused.await?);
+            }
+            "design" => {
+                let other = design(&block("20% for 24 hours, 100% for 1 day"));
+                done(store.revise(tap(), &menu.task, &other, 1).await?);
+            }
+            _ => {
+                let shown = store.archiving("home", project).await?;
+                let seen = SeenArchiving {
+                    newest: shown.newest,
+                    stops: &[],
+                    open_tasks: shown.open_tasks,
+                    pull_requests: &[],
+                    waited_for_by: &[],
+                };
+                done(store.archive_project(tap(), project, seen).await?);
+            }
+        }
+        let held = menu.later(HOUR).await?;
+        assert!(
+            matches!(held, Next::Stands(Why::Hold(_))),
+            "{holds}: {held:?}"
+        );
+        menu.by_hand(30.0);
+        menu.later(HOUR).await?;
+        (menu.is_usable, menu.digest) = (false, "");
+        let gone = Next::Stands(Why::Hold(Hold::KindChanged));
+        assert_eq!(menu.later(60_000).await?, gone, "{holds}");
+        assert!(menu.view().await?.may_be_open, "{holds}");
+    }
+    Ok(())
+}
+
 /// It was off when its project was archived, and is open when the project is deleted.
 #[tokio::test]
 async fn a_project_with_an_open_flag_is_not_deleted() -> Result<()> {

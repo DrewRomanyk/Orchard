@@ -55,7 +55,7 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 | The design names no number | The owner is asked after the time of each step |
 | A limit is crossed | Off at once. Going up again needs the owner and begins with the first step. |
 | It has to be off, and its kind now does something else for that than the owner agreed to | Orchard asks, and the owner's tap counts for the new way. If the kind cannot be used at all, it says that the owner has to do it there. |
-| The owner took back the yes to the kind of an open flag or of its number | That is always possible, because it is about what may run here. The Inbox says that nobody watches the flag any more, also one that somebody else opened: at once for the flag, and after 15 minutes for a number. |
+| The owner took back the yes to the kind of an open flag or of its number | That is always possible, because it is about what may run here. The Inbox says that nobody watches the flag any more, also one that somebody else opened: at once for the flag, and after 15 minutes for a number. A pause, an archived project or a newer design does not hide that. |
 | What ran does not have the change any more, or nobody can tell | Stands still, and the time begins again once it is there |
 | Somebody else moved the flag, or it gives another variant | Stands still and asks. A crossed limit still turns it off, also if the first step had not come yet. |
 | The owner paused it, the project is paused, or a newer version of the design is there | Stands still. A crossed limit still turns it off. |
