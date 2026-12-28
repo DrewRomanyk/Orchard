@@ -180,7 +180,7 @@ test("an agent is the sign of its tool, its model and its effort, and its accoun
   await expect(page.getByRole("log")).toContainText(/\w/);
   for (const elsewhere of [page.getByRole("log"), page.locator("#main header")]) await expect(elsewhere.locator('span[title="Claude Code"]')).toHaveCount(0);
   // It cannot be another one in the middle of its work, and says why.
-  await expect(field.getByRole("button")).toHaveCount(1);
+  await expect(field.getByRole("button")).toHaveText(["Stop", "Send"]);
   await expect(field.getByTitle("To take another agent, stop this one first.")).toBeVisible();
   // What was chosen by a short name is said in full, if the tool's list knows it.
   Object.assign(phase.run!, { asks: { model: "opus" }, models: [] });
@@ -239,15 +239,16 @@ test("Home and the work name the model of whoever is at work", async ({ page, or
   await expect(row("Package skills without").getByTitle("Codex", { exact: true })).toHaveText("Codex");
 });
 
-test("the field of a task at work sends, says when that is read, and stops only without words", async ({ page, orchard }) => {
+test("the field of a task at work sends, says when that is read, and Stop stands beside it all the time", async ({ page, orchard }) => {
   await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
   const bar = page.locator("[data-slot=decide]");
   const box = bar.getByLabel("Tell the worker something");
   const [send, stop] = ["Send", "Stop"].map((name) => bar.getByRole("button", { name, exact: true }));
-  await expect(bar).toContainText("It gets to this before it ends.");
+  await expect(bar).toContainText("It gets this when it has finished what it does now.");
   await expect(stop!).toBeVisible();
+  await expect(send!).toHaveAccessibleDescription("Write your message first.");
   await box.fill("Look at the flag first");
-  await expect(stop!).toHaveCount(0);
+  await expect(stop!).toBeVisible();
   // A double tap must not stop what the owner just wrote to.
   await send!.dblclick();
   await expect(box).toHaveValue("");
@@ -259,26 +260,25 @@ test("the field of a task at work sends, says when that is read, and stops only 
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-pays-review/stop", body: { generation: 1 } });
 });
 
-test("whoever wrote to a task at work finds Send there also when the design is approved again meanwhile, and never Stop", async ({ page, orchard }) => {
+test("whoever wrote to a task at work finds Send at its place also when the design is approved again meanwhile", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
   const bar = page.locator("[data-slot=decide]");
-  const [send, stop] = ["Send", "Stop"].map((name) => bar.getByRole("button", { name, exact: true }));
+  const send = bar.getByRole("button", { name: "Send", exact: true });
   await bar.getByLabel("Tell the worker something").fill("Look at the flag first");
   const design = mock.task("t-pays").design;
   design.publication = { ...design.publication!, number: design.publication!.number + 1 };
   mock.changed(["t-pays"]);
   await expect(bar.getByText("You wrote this for something that changed since.")).toBeVisible();
   await expect(bar.getByLabel("Tell the worker something")).toHaveValue("");
-  await expect(stop!).toHaveCount(0);
-  await expect(send!).toHaveAttribute("aria-disabled", "true");
+  await expect(send).toHaveAttribute("aria-disabled", "true");
   await bar.getByRole("button", { name: "I read what changed" }).click();
-  await expect(send!).toHaveAccessibleDescription("Use what you wrote again, or throw it away.");
+  await expect(send).toHaveAccessibleDescription("Use what you wrote again, or throw it away.");
   expect(orchard.sent()).toEqual([]);
   await audit(page);
   await bar.getByRole("button", { name: "Use it here" }).click();
-  await send!.click();
-  await expect(stop!).toBeVisible();
+  await send.click();
+  await expect(bar.getByLabel("Tell the worker something")).toHaveValue("");
   expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/phases/t-pays-review/notes"]);
 });
 
@@ -318,22 +318,25 @@ test("words whose end nobody knows can be changed, and another session promises 
   expect(mock.thread("h2").talk.filter(({ text }) => text.startsWith("The folder"))).toEqual([]);
 });
 
-test("a message that is written while the agent works waits in line, and the button is Stop only without words", async ({ page, orchard }) => {
+test("a message that is written while the agent works waits in line until the agent has it, and Stop stands beside it all the time", async ({ page, orchard }) => {
   const { one } = atWork(orchard, [did(1, "npm test", { state: "running" })]);
   await orchard.open(`threads/${one.id}`);
   const [send, stop] = ["Send", "Stop"].map((name) => page.getByRole("button", { name, exact: true }));
   await expect(stop!).toBeVisible();
   await field(page).fill("And the list?");
-  await expect(stop!).toHaveCount(0);
+  await expect(stop!).toBeVisible();
   await send!.click();
   const mine = page.getByRole("group", { name: "You" }).filter({ hasText: "And the list?" });
   await expect(mine).toContainText("Waits in line");
   await expect(stop!).toBeVisible();
   orchard.mock.threads.reads(one);
   orchard.mock.changed([], [], [one.id]);
-  await expect(mine).not.toContainText("Waits in line");
+  await expect(mine).toContainText(/The agent got it at \d\d:\d\d/);
+  await expect(mine.getByRole("button")).toHaveCount(0);
   await stop!.click();
   await expect(page.getByText(/^It was stopped/)).toBeVisible();
+  // It said nothing about it, so nobody can say that it was read or that it was not.
+  await expect(mine).toContainText(/An agent got it at \d\d:\d\d\. Nobody knows whether it read it/);
 });
 
 test("Enter sends where one has keys, and makes a line where a finger types", async ({ page, orchard }) => {
@@ -417,9 +420,9 @@ test("a short conversation fills the window below the bar, which says that it is
     // In place of the page it is there without a tap, as on a page of its own.
     await expect(page.getByRole("button", { name: "Demo", exact: true }), address).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => [scrollY, document.documentElement.scrollHeight - innerHeight]), address).toEqual([0, 0]);
-    const { y, height } = (await box.boundingBox())!;
+    const { y, height } = (await page.getByRole("region", { name: /^Write to the/ }).last().boundingBox())!;
     // The field stands at the end of the window all the same.
-    expect(page.viewportSize()!.height - y - height, address).toBeLessThan(110);
+    expect(page.viewportSize()!.height - y - height, address).toBeLessThan(40);
   }
 });
 

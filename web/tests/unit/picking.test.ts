@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Account, LeftOf, Models, WhatIsLeft } from "../../src/api/types.ts";
+import { CANNOT } from "../../mock/fates.ts";
 import { effortsFor, favoriteRow, fits, isChosen, isModelName, rowsOf, search, shareOf, taken, type Row } from "../../src/screens/picking.ts";
 
-const account = (id: string, kind: Account["kind"], more: Partial<Account> = {}): Account => ({ id, kind, name: id, available: true, pays: "", reach: "", budget: "no_limit", starts: "balanced", ...more });
+const account = (id: string, kind: Account["kind"], more: Partial<Account> = {}): Account => ({ id, kind, name: id, available: true, pays: "", reach: "", budget: "no_limit", starts: "balanced", cannot: CANNOT, ...more });
 const [codex, claude, standIn] = [account("Codex", "codex"), account("Claude Code", "claude"), account("Stand-in", "stand_in")];
 const list = (...models: Models["models"]): Models => ({ models });
 const says = (rows: Row[]) => rows.map((one) => one.says);

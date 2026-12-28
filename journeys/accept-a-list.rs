@@ -1072,7 +1072,8 @@ async fn a_newer_list_replaces_only_the_one_for_the_same_message() -> Result<()>
         let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
         assert!(done(wrote.await?).is_none(), "it is at work");
         let talk = store.talk_before("home", &desk.project, None, 1).await?;
-        Ok(talk[0].seq)
+        // One that waits comes along, however few are asked for.
+        Ok(talk.last().unwrap().seq)
     };
     let export = store.talk_before("home", &desk.project, None, 1).await?[0].seq;
     let named = |title: &str| List {
@@ -1280,7 +1281,7 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
     let shown = TalkShown {
         generation: lead.generation,
         working: false,
-        newest: said[0].seq,
+        newest: said.last().unwrap().seq,
         mark: 0,
     };
     let says = Some("And now?".into());
