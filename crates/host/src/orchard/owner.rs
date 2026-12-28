@@ -1357,7 +1357,13 @@ impl OwnerDesk for Orchard {
         if let Some(how) = new.how_to_try.clone().map(show::stored_how_to_try) {
             check_how_to_try(&how)?;
         }
-        let repo = real_folder(&new.repo)?;
+        let repo = match real_folder(&new.repo) {
+            // The project is there, wherever its folder went since.
+            Err(_) if self.store.was_made(tap).await? => {
+                Path::new(&new.repo).components().collect()
+            }
+            found => found?,
+        };
         self.not_in_a_demo(&repo)?;
         let (path, base) = (repo.to_string_lossy().into_owned(), new.base.trim());
         if !self.store.was_made(tap).await? {
@@ -2041,23 +2047,34 @@ impl OwnerDesk for Orchard {
             }
         };
         let tap = tap(owner, &new.request_id);
+        let sent = store::NewTask {
+            project,
+            title: new.title.trim(),
+            outcome: new.outcome.trim(),
+            design: &new.design,
+            workflow: &new.workflow,
+            snapshot: "",
+            phases: &[],
+            initiative: new.initiative.as_deref(),
+        };
+        // Before the packs are read: whatever became of the workflow since, this tap made its task.
+        if let Some(made) = self.store.made_task(tap, sent, began).await? {
+            let (Did::Now(id) | Did::Before(id)) = did(made)?;
+            return self.full_task(&id).await;
+        }
         let (own, packs) = self.all_packs().await?;
         let kept = (packs.iter()).find_map(|pack| brief::kept(pack, &new.workflow, &own));
         let kept = kept.ok_or_else(|| nothing_here("workflow"))?;
-        if kept.fingerprint != new.fingerprint && !self.store.was_made(tap).await? {
+        if kept.fingerprint != new.fingerprint {
             return Err(outdated("The pack of this workflow has changed."));
         }
         let workflow = &kept.workflow;
         let phases: Vec<_> = (workflow.steps.iter()).map(new_phase).collect();
         let task = store::NewTask {
-            project,
-            title: new.title.trim(),
-            outcome: new.outcome.trim(),
-            design: &new.design,
             workflow: &workflow.name,
             snapshot: &kept.text,
             phases: &phases,
-            initiative: new.initiative.as_deref(),
+            ..sent
         };
         let _turn = self.owner_turn.lock().await;
         let done = self.store.create_task(tap, task, began);

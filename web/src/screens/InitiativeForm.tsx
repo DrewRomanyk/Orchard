@@ -5,7 +5,7 @@ import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { Day, Fields, HALF_A_DAY, useEdit } from "../ui/form.tsx";
-import { Act, Facts, Field, Missing, Title, Unsure, WaitPage } from "../ui/parts.tsx";
+import { Act, Create, Facts, Field, Missing, Title, Unsure, WaitPage } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useNothingShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
@@ -74,13 +74,13 @@ export function NewInitiativePage({ projectId }: { projectId: string }) {
     <WaitPage of={useRead(paths.read.projects)} name="project">
       {(projects) => {
         const project = projects.find((p) => p.id === projectId);
-        return project ? <Create project={project} /> : <Missing title="This project does not exist" />;
+        return project ? <NewOne project={project} /> : <Missing title="This project does not exist" />;
       }}
     </WaitPage>
   );
 }
 
-const Create = ({ project }: { project: Project }) => (
+const NewOne = ({ project }: { project: Project }) => (
   <Page to={href(["projects", project.id])} back={<ProjectName of={project} />} name="New initiative" title="New initiative">
     <NewInitiativeForm project={project} next={({ id }) => go(href(["initiatives", id]))} />
   </Page>
@@ -103,9 +103,8 @@ export function NewInitiativeForm({ project, next }: { project: Project; next: (
       <p className="text-muted-foreground">An initiative joins several tasks of this project to one goal. Orchard asks you whether it is complete once nothing in it is open.</p>
       <Fields change={change} unsure={unsure}><AimFields aim={aim} set={set} half={setHalf} /></Fields>
       {unsure && <Unsure at={path} what="initiative" where="the project" />}
-      <Act look="go" change={change} shown={useNothingShown()} off={missing(trimmed(aim), half)} onAct={() => void change.send<Initiative, NewInitiative>(path, sent(trimmed(aim)), {
-        say: "Initiative created. Nothing has started.", sent: key, next,
-      })}>Create initiative</Act>
+      <Create<object, NewInitiative> at={path} change={change} shown={useNothingShown()} off={missing(trimmed(aim), half)} make={() => sent(trimmed(aim))}
+        send={(body) => void change.send<Initiative, NewInitiative>(path, body, { say: "Initiative created. Nothing has started.", sent: key, next })}>Create initiative</Create>
     </>
   );
 }
