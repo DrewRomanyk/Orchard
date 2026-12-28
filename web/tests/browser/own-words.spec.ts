@@ -10,6 +10,8 @@ const PLACES = {
 };
 const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
 const mine = (page: Page, text: string) => page.getByRole("log").getByRole("group", { name: "You" }).filter({ hasText: text });
+/** The field closes once the Host has the new words. Until then they stand in it, and whoever looks for them finds them there. */
+const isChanged = (page: Page) => expect(page.getByRole("textbox", { name: "Your message" })).toHaveCount(0);
 const begun = ({ mock }: Orchard) => mock.threads.start({ text: "Think long about this", accountId: "acc-codex" });
 
 for (const [who, { at, field }] of Object.entries(PLACES)) {
@@ -49,6 +51,7 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
     await other.fill("Look at the test first");
     await audit(page);
     await page.getByRole("log").getByRole("button", { name: "Change it" }).click();
+    await isChanged(page);
     await expect(mine(page, "Look at the test first")).toContainText("Waits in line");
     expect(orchard.sent().at(-1)).toMatchObject({ path: expect.stringMatching(/\/change$/), body: { was: "Look at the flag first", text: "Look at the test first" } });
     await mine(page, "Look at the test first").getByRole("button", { name: "Take back" }).click();
@@ -89,6 +92,7 @@ for (const elsewhere of [false, true]) test(`a message that another tab changed 
   await expect(page.getByRole("button", { name: "Change it" })).toHaveAttribute("aria-disabled", "true");
   await page.getByRole("button", { name: "I read what changed" }).click();
   await page.getByRole("button", { name: "Change it" }).click();
+  await isChanged(page);
   await expect(mine(page, "Think short about this")).toBeVisible();
   expect(orchard.sent().at(-1)!.body).toMatchObject({ was: "Think twice about this", text: "Think short about this" });
 });
