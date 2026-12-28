@@ -658,7 +658,7 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
             PAID,
             &[],
             CheckState::Pass,
-            "The design says something under Money.",
+            "The brief says something under Money.",
         ),
         (
             DISGUISED,

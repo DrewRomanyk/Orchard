@@ -229,7 +229,7 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
   await rightChanges();
 
   await page.goto(`${orchard.url}?via=test#/tasks/t-late?show=design`);
-  const design = part(page, "Design").locator("details").first();
+  const design = part(page, "Brief").locator("details").first();
   await expect(design).toHaveAttribute("open");
   await page.reload();
   await expect(design).toHaveAttribute("open");

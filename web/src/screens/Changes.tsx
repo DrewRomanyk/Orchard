@@ -46,7 +46,7 @@ export function Changes({ view, artifacts, bar, merges, named, asked }: { view: 
       {pullRequest && (task.stage !== "on_its_way" || delivered(task) !== undefined && task.plan.merged.includes(delivered(task)!)) && <PullRequestPart task={task} project={view.project} quiet looking={undefined} look={() => undefined} next={undefined} />}
       {pullsOf(task).map((one) => <OutsideCard key={one.linkId} of={one} {...artifacts} />)}
       {merges && <MergedYet key={task.id} task={task} />}
-      {made.length === 0 && <p className="text-muted-foreground">{task.design.publication ? "What an agent makes stands here from its first save on." : "Work begins after you approve the design."}</p>}
+      {made.length === 0 && <p className="text-muted-foreground">{task.design.publication ? "What an agent makes stands here from its first save on." : "Work begins after you approve the brief."}</p>}
       {made.length > 0 && (
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border *:py-2 *:first:pt-0 *:last:pb-0">
           {made.map((phase) => {

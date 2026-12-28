@@ -75,7 +75,7 @@ fn stage(name: &str) -> Stage {
 /// `designing`, `merging` or the name of a phase, and the same in a sentence.
 fn step(name: &str) -> (Step, String) {
     match name {
-        "designing" => (Step::Designing, "Designing".into()),
+        "designing" => (Step::Designing, "Writing the brief".into()),
         "merging" => (Step::Merging, "Merging".into()),
         phase => {
             let all: Value = serde_json::from_str(WAITS).unwrap();
@@ -89,7 +89,7 @@ fn step(name: &str) -> (Step, String) {
 fn named(step: Step) -> String {
     let all: Value = serde_json::from_str(WAITS).unwrap();
     match step {
-        Step::Designing => "Designing".into(),
+        Step::Designing => "Writing the brief".into(),
         Step::Phase(at) => all["phases"][at as usize - 1].as_str().unwrap().into(),
         Step::Merging => "Merging".into(),
     }

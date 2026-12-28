@@ -101,7 +101,7 @@ A Lead can always say that it is unsure, but it can also be sure and wrong. So w
 - The change touches a file whose name stands in a check's own command, or one that agents follow, such as `AGENTS.md`.
 - A check changed or ran again after Orchard looked at the change.
 - The Lead cannot read all of the change, or Orchard cannot tell what it touches.
-- The design says something under Money, Permissions, Personal data or Release, or Orchard cannot read a heading for certain.
+- The brief says something under Money, Permissions, Personal data or Release, or Orchard cannot read a heading for certain.
 
 **They are signs and no proof:** a worker can leave out a gap, and a design can change what customers pay under the heading Scope. Whoever has work where that must not happen picks "You". Most honest results name a gap, so this still asks often. That is meant. Orchard counts which sign sent how much to the owner. Nobody adds another sign before that was looked at on real tasks.
 

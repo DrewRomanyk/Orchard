@@ -132,7 +132,9 @@ export const MayGo = ({ name }: { name: string }) =>
   <p className="text-sm text-muted-foreground">If <Inert text={name} /> does not list this model any more by then, nothing starts and you read why.</p>;
 
 /** Which agent starts, the way to choose another one, and what the owner has to know before the tap. */
-export function AgentLine({ accounts, of, whyNot, phase, alone = false }: {
+export function AgentLine({ does, accounts, of, whyNot, phase, alone = false }: {
+  /** What the agent will do, see `whatItDoes`. Without it nobody knows what the choice is for. */
+  does: string;
   accounts: Account[] | undefined;
   of: AgentChoice;
   whyNot: (account: Account) => string | undefined;
@@ -156,6 +158,7 @@ export function AgentLine({ accounts, of, whyNot, phase, alone = false }: {
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <span className="font-semibold">{does}:</span>
         <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
         {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
       </div>

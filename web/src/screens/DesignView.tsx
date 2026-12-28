@@ -138,7 +138,7 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
       )}
       {isLatest && !approved && !dropped && !bar && <p><Button variant="outline" onClick={() => view.design()}>Decide about r{shown}</Button></p>}
       {isLatest && !approved && !dropped && bar && <Approve key={shown} view={view} shown={shown} off={off} write={draft ? undefined : write} />}
-      {isLatest && approved && !dropped && !draft && <p><Button variant="outline" onClick={write}>Edit the design</Button></p>}
+      {isLatest && approved && !dropped && !draft && <p><Button variant="outline" onClick={write}>Edit the brief</Button></p>}
     </div>
   );
 }
@@ -179,7 +179,7 @@ function Editor({ task, draft, setDraft, saved, view }: {
   const start = behind ? before.value?.text : latest.text;
   const same = draft.text === start;
   // One from before there was an end can still be corrected, but not grow.
-  const long = tooLong("The design", draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
+  const long = tooLong("The brief", draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
       <h3 className="text-title font-semibold">Editing r{draft.after}</h3>
@@ -191,7 +191,7 @@ function Editor({ task, draft, setDraft, saved, view }: {
           <button type="button" className="link" onClick={() => setDraft({ ...draft, after: latest.number })}>I included what I need. Save mine after r{latest.number}</button>
         </div>
       )}
-      <Field label="Design" hint={`Plain text with # headings and - lists. Links and pictures stay as text. ${ONLY_YOU}`}>
+      <Field label="Brief" hint={`Plain text with # headings and - lists. Links and pictures stay as text. ${ONLY_YOU}`}>
         {(ids) => <textarea {...ids} className="design-text" rows={26} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />}
       </Field>
       <Decide next={<Follows view={view} />}>

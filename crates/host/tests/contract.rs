@@ -129,7 +129,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let starts = full.starts_itself.unwrap();
     let over = StartsItself {
         holds: false,
-        says: s("It does not start by itself any more, because its design changed."),
+        says: s("It does not start by itself any more, because its brief changed."),
         stuck: None,
         asks: None,
         ..full_task().starts_itself.unwrap()

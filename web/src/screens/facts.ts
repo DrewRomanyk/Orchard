@@ -19,13 +19,13 @@ export function approved(task: Task): Approved | undefined {
 }
 
 export function designChanged(was: Approved | undefined, now: Approved | undefined): string {
-  if (!was || !now) return "the approval of the design";
-  return was.revision === now.revision ? `the design, approved again at r${now.revision}` : `the design, approved at r${was.revision} and now at r${now.revision}`;
+  if (!was || !now) return "the approval of the brief";
+  return was.revision === now.revision ? `the brief, approved again at r${now.revision}` : `the brief, approved at r${was.revision} and now at r${now.revision}`;
 }
 
 /** While `design.edit` is there: a newer design waits for the owner, and what goes on meanwhile goes on with the approved one. */
 export const goesOnWithOlder = ({ design }: Pick<Task, "design">, short = false): string =>
-  `r${design.latest.number} of the design waits for you. ${short ? "This" : "The work"} goes on with r${design.publication?.revision}${short ? "" : " until then"}.`;
+  `r${design.latest.number} of the brief waits for you. ${short ? "This" : "The work"} goes on with r${design.publication?.revision}${short ? "" : " until then"}.`;
 
 /** Whether the pause of its project counts for this task. It does not for one that the owner lets go on. */
 export const isHeld = ({ id, stage }: Pick<Task, "id" | "stage">, project: Project | undefined): boolean =>
@@ -79,8 +79,8 @@ export function steeredChanged(was: Steered | undefined, now: Steered | undefine
 export function whyFinal(request: HelpRequest, phase: Phase, task: Task): string | undefined {
   if (task.stage === "dropped") return "This task is dropped. To correct this answer, take the task up again first.";
   const older = task.design.publication?.number !== request.publication;
-  if (phase.status !== "done") return older ? "The design has a newer approval, so this can no longer be corrected here. Leave the worker a note instead." : undefined;
-  return older ? `${phase.name} is accepted and the design has a newer approval, so this can no longer be corrected here. To change it, reopen ${phase.name} and say what should change.`
+  if (phase.status !== "done") return older ? "The brief has a newer approval, so this can no longer be corrected here. Leave the worker a note instead." : undefined;
+  return older ? `${phase.name} is accepted and the brief has a newer approval, so this can no longer be corrected here. To change it, reopen ${phase.name} and say what should change.`
     : `${phase.name} is accepted, so this answer is final for now. To correct it, reopen ${phase.name} first.`;
 }
 

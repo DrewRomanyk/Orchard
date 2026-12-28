@@ -108,7 +108,7 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
   const { publication, edit } = task.design;
   const items: (Item | false | undefined)[][] = [
     [
-      !edits && { key: "exact", name: design.exact ? "Read the design as usual" : "Show the exact text of the design", title: "", ask: design.turn },
+      !edits && { key: "exact", name: design.exact ? "Read the brief as usual" : "Show the exact text of the brief", title: "", ask: design.turn },
       ...running.map((one): Item => ({ key: `stop ${one.id}`, name: `Stop ${one.name}…`, title: `Stop ${one.name}?`, draw: (close) => <StopNow phase={one} task={task} cancel={close} /> })),
       noted && { key: "note", name: "Leave a note for the worker…", title: `A note for ${noted.name}`, draw: () => <Note phase={noted} task={task} /> },
       phase?.status === "result" && phase.result && !phase.result.decision && { key: "tested", name: "Say what you tested yourself…", title: "What you tested yourself", draw: (close) => <Tested phase={phase} result={phase.result!} reads={!isSent(task)} close={close} /> },

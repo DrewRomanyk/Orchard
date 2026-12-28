@@ -63,7 +63,7 @@ function Current({ project, lead, accounts, accepts, may }: { project: Project; 
       )}
       <More title="What it did and what it may do">{() => (
         <>
-          <p className="text-muted-foreground">It sees a worker’s question before you do, and answers a routine one or passes it to you. It cannot decide a design or give permission.</p>
+          <p className="text-muted-foreground">It sees a worker’s question before you do, and answers a routine one or passes it to you. It cannot approve a brief or give permission.</p>
           <Facts rows={[
             ...(lead.asks ? [["Model", <InWords asks={lead.asks} name={accountName(accounts, lead.accountId)} />] as [string, ReactNode]] : []),
             ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],

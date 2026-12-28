@@ -374,7 +374,7 @@ fn misfit(why: &Misfit, names: &Names) -> String {
             format!("The waits of “{its}” do not fit. {words}")
         }
         Unfit::CannotStart => format!(
-            "“{its}” cannot start by itself, because the list does not have its design approved \
+            "“{its}” cannot start by itself, because the list does not have its brief approved \
              or names no phase."
         ),
         Unfit::Start(why) => cannot_start(its, &refused(why.clone())),

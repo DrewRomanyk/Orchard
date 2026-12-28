@@ -155,8 +155,8 @@ test("choosing fewer words changes what is on show already, and turning it off t
 test("a newer design is new, also if this page missed what happened to the one before", async () => {
   const browser = new Browser(), page = browser.window();
   const design = (detail: string) => item("", { kind: "approve_design", requestId: undefined as never, title: "Ring at night", detail });
-  await page.hear([design("Design r2")], "all", true);
-  await page.hear([design("Design r3")], "all", true);
+  await page.hear([design("Brief r2")], "all", true);
+  await page.hear([design("Brief r3")], "all", true);
   assert.equal(browser.rang.length, 1);
 });
 

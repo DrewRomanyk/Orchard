@@ -34,7 +34,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   await page.getByRole("radio", { name: /^Fix a bug/ }).check();
   await expect(steps).toHaveText([/^Reproduce\s*New agent$/, "Fix", /^Verify\s*New agent$/]);
   await page.getByRole("radio", { name: /^Build a change/ }).check();
-  await expect(page.getByLabel("Design", { exact: true })).toHaveValue(/## Outcome\n\nAt night nothing rings\.\n\n## Acceptance/);
+  await expect(page.getByLabel("Brief", { exact: true })).toHaveValue(/## Outcome\n\nAt night nothing rings\.\n\n## Acceptance/);
   await page.getByRole("button", { name: "Create task" }).click();
   // One yes for the design and for its phases. It waits for what is in the way, and nobody taps again.
   const approve = page.getByRole("region", { name: "Approve r1" });
@@ -81,8 +81,8 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   // What the task is for is part of what the owner agreed to.
   await page.goto(`${orchard.url}#${task}?show=design`);
   const design = page.getByRole("main");
-  await design.getByRole("button", { name: "Edit the design" }).click();
-  const words = design.getByRole("textbox", { name: "Design" });
+  await design.getByRole("button", { name: "Edit the brief" }).click();
+  const words = design.getByRole("textbox", { name: "Brief" });
   await words.fill((await words.inputValue()).replace("## Outcome\n", "## Outcome\n\nIn the morning it rings again.\n"));
   await design.getByRole("button", { name: "Save as a new revision" }).click();
   await expect(design).toContainText("A protected section changed: Outcome.");

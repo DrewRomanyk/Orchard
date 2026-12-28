@@ -79,14 +79,14 @@ export const phasesInShort = (flow: Workflow): string =>
 
 /**
  * The phases that this task has, each with its steps. The workflow says which of them belong together, and a flat list is one
- * phase without a name. Working out a design comes before them, and a flag of the task after them.
+ * phase without a name. Its brief comes before them, and a flag of the task after them.
  */
 export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] {
   const groups = byPhase(task.phaseDetails);
   const steps = buildSteps(task, project);
   return [
-    // Nobody works out a design to review a change of somebody else.
-    ...(task.review ? [] : [{ key: "design", part: "design", word: "Design", steps: designSteps(task) } as const]),
+    // Nobody writes a brief to review a change of somebody else.
+    ...(task.review ? [] : [{ key: "design", part: "design", word: "Brief", steps: designSteps(task) } as const]),
     ...groups.map((group, i): TaskPhase => {
       const talk = talkOf(task, group);
       return {

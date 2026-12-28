@@ -23,20 +23,20 @@ test("a design says beside its approval what still has the words of the template
   await expect(approve).toBeEnabled();
   await audit(page);
 
-  await page.getByRole("button", { name: "Edit the design" }).click();
-  const text = page.getByRole("textbox", { name: /design/i });
+  await page.getByRole("button", { name: "Edit the brief" }).click();
+  const text = page.getByRole("textbox", { name: "Brief" });
   await text.fill((await text.inputValue()).replace("1. Given … when … then …", "1. It rings at noon.").replace("- In:\n- Out:", "The bell only."));
   await page.getByRole("button", { name: /^Save/ }).click();
   await expect(says).toHaveText("Details still has the words of the template. The agent gets it as it is.");
   await (await startLater(page)).click();
-  await page.getByRole("link", { name: "Design", exact: true }).click();
+  await page.getByRole("link", { name: "Brief", exact: true }).click();
   await expect(page.getByText("Approved r2", { exact: true })).toBeVisible();
   await expect(says).toHaveCount(0);
 });
 
 test("a design in which nobody wrote anything is called the template", async ({ page, orchard }) => {
   await begin(page, orchard, "What a person can do or see when this is done.");
-  await expect(page.getByText("This design is still the template. The agent gets it as it is.")).toBeVisible();
+  await expect(page.getByText("This brief is still the template. The agent gets it as it is.")).toBeVisible();
 });
 
 test("a Lead's list says it at each design that the tap approves, and again beside the tap", async ({ page, orchard }) => {
@@ -45,7 +45,7 @@ test("a Lead's list says it at each design that the tap approves, and again besi
   orchard.mock.proposes({ tasks: [{ ...first!, design: hints }, second!, { ...third!, design: hints }] });
   await orchard.open("projects/prj-orchard/proposal");
   const words = "Scope still has the words of the template. The agent gets it as it is.";
-  await expect(page.getByRole("group", { name: "Its design" }).first().getByText(words)).toBeVisible();
+  await expect(page.getByRole("group", { name: "Its brief" }).first().getByText(words)).toBeVisible();
   // The third one stays a draft, so it says so at its own approval.
   await expect(page.getByText(words)).toHaveCount(2);
   const decide = page.getByRole("region", { name: "Your decision" });

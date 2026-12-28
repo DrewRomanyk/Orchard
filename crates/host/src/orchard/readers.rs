@@ -245,7 +245,7 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "Read what somebody wrote outside of Orchard, and decide whether a worker gets it.",
             None,
         ),
-        InboxKind::ApproveDesign => ("Read and approve the design.", None),
+        InboxKind::ApproveDesign => ("Read and approve the brief.", None),
         InboxKind::Start => (
             "Start this phase. The page says if something is in its way.",
             None,

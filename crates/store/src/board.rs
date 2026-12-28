@@ -365,7 +365,7 @@ impl Known {
 
     fn name_of(&self, step: Step) -> &str {
         match step {
-            Step::Designing => "Designing",
+            Step::Designing => "Writing the brief",
             Step::Phase(position) => &self.phases[position as usize - 1].name,
             Step::Merging => "Merging",
         }

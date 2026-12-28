@@ -1049,5 +1049,5 @@ test("somebody new signs in with a command that is there, and is led to a first 
 test("each task of a project says what it needs, also when no phase is concerned", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard");
   const row = page.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Write the first-run guide" });
-  await expect(row).toContainText("Design to approve");
+  await expect(row).toContainText("Brief to approve");
 });

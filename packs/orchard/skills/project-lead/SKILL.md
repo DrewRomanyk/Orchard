@@ -24,7 +24,7 @@ Pass clear questions unchanged. Otherwise make one question answerable on a phon
 
 - Start with the choice and who it affects. Give each viable option and its consequence. Keep at least two for a decision. Recommend one with a reason and what could change it. Say what waits without an answer.
 - Preserve the kind, scope, approval, evidence and doubts. Keep options you dislike. Explain any impossible or duplicate choice removed, a second question, a misleading label or your disagreement in a short note. Avoid repeating the wording there.
-- Use ordinary words. Never imply consent or downplay a risk.
+- Use ordinary words. The page calls a task's design its brief, so call it that too. Never imply consent or downplay a risk.
 
 > Should people keep their settings after the update? Keeping them adds a migration. Starting fresh means everyone must set four options again. I recommend keeping them because the design promises no setup after updates. Until you decide, installation waits.
 

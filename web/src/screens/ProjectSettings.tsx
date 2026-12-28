@@ -139,7 +139,7 @@ function Form({ project }: { project: Project }) {
       </div>
       {!nothing && (
         <SaveBar>
-            {newChecks && <p className="flex-[1_1_16rem] text-sm text-muted-foreground">The new checks count for every task whose design you approve for the first time from now on.</p>}
+            {newChecks && <p className="flex-[1_1_16rem] text-sm text-muted-foreground">The new checks count for every task whose brief you approve for the first time from now on.</p>}
             {!outdated && <Button variant="ghost" onClick={() => { set(undefined); focusOn("main"); }}>Discard changes</Button>}
             <Act look="go" change={change} shown={shown} off={off} onAct={() => {
               edit({ sent: { settings: wanted, checks: now.checks } });
