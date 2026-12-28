@@ -7,15 +7,16 @@ import { Archive, Gear, Pause, Plus, PullRequest } from "../components/icons.tsx
 import { BarEnd } from "../frame/Bar.tsx";
 import { useLines } from "../frame/lines.ts";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
+import { useLeadOpen } from "../frame/SidePanel.tsx";
 import { leadIs } from "../frame/state.ts";
-import { useWish } from "../talk/Composer.tsx";
+import { useWritten } from "../talk/Composer.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Title, WaitPage } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { focusOn, useRead } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
 import { ArchiveArea, NoProject, useArchiving } from "./Archived.tsx";
-import { Ask, ASK, AskLead, LeadButton } from "./Ask.tsx";
+import { AskLead, LeadButton, LeadField } from "./Ask.tsx";
 import { WISH } from "./HandOver.tsx";
 import { PauseArea, usePausing } from "./Pause.tsx";
 import { PriorityMenu } from "./Priority.tsx";
@@ -66,13 +67,18 @@ function Whole({ project, work }: { project: Project; work: Work }) {
 
 /** An empty project has one question. */
 function First({ project }: { project: Project }) {
-  const wish = useWish(ASK);
+  const { set } = useWritten(`lead ${project.id}`);
+  const open = useLeadOpen(project.id);
   const { unseenChecks } = project;
   return (
     <div className="mx-auto mt-[max(2rem,14dvh)] grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] gap-5 pb-16">
       <h2 className="text-center text-[1.5rem] font-semibold tracking-normal">What should be done first?</h2>
-      <Ask project={project} projects={[project]} pick={() => undefined} first />
-      <p className="text-center text-muted-foreground">Or <Button variant="link" className="min-h-0 px-0 text-base no-underline hover:underline" onClick={() => { wish.set("What would you do first in this project?"); focusOn(WISH); }}>ask the Lead what it would do first</Button></p>
+      {open ? <p className="text-center text-muted-foreground">Write it to the Lead beside this page.</p> : (
+        <>
+          <LeadField project={project} label="Describe it" />
+          <p className="text-center text-muted-foreground">Or <Button variant="link" className="min-h-0 px-0 text-base no-underline hover:underline" onClick={() => { set("What would you do first in this project?"); focusOn(WISH); }}>ask the Lead what it would do first</Button></p>
+        </>
+      )}
       {/* A check that cannot pass there otherwise shows only after a worker has finished. */}
       {unseenChecks && (
         <p className="text-center text-sm text-muted-foreground">

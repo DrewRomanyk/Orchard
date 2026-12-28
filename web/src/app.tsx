@@ -74,7 +74,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   const room = useRoomForPanel();
   // The page stays there behind it, as it is.
   const full = room && panel?.full === true;
-  usePanelFocus(panel?.at, place, room);
+  usePanelFocus(panel, place, room);
   const frame = { work, here, onSearch: search };
   const walk = useWalk() && <Walk brief={panel !== undefined} />;
 

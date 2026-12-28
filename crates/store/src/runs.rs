@@ -233,15 +233,9 @@ impl Store {
             phase: phase.into(),
             generation,
         };
-        if !fence(&mut tx, &worker).await? {
+        if !stop_by_owner(&mut tx, &worker).await? {
             return Ok(Refusal::Outdated.into());
         }
-        sqlx::query("UPDATE runs SET owner_stopped=1 WHERE space=? AND phase=? AND generation=?")
-            .bind(&worker.space)
-            .bind(&worker.phase)
-            .bind(generation)
-            .execute(&mut *tx)
-            .await?;
         tap.record(&mut tx, &what, phase, facts.is_for.project())
             .await?;
         tx.commit().await?;
@@ -405,6 +399,20 @@ pub(crate) async fn fence(tx: &mut SqliteConnection, worker: &Worker) -> Result<
     .execute(tx)
     .await?;
     Ok(fenced.rows_affected() == 1)
+}
+
+/// The owner stops this run. `false` if it was not at work any more.
+pub(crate) async fn stop_by_owner(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
+    if !fence(tx, worker).await? {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE runs SET owner_stopped=1 WHERE space=? AND phase=? AND generation=?")
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .execute(tx)
+        .await?;
+    Ok(true)
 }
 
 /// See [`Store::end_run`]. Asking and finishing do this in the transaction that saves.

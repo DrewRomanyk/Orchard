@@ -159,6 +159,7 @@ words! {
     enum Weight { Blocks, Matters, Small, }
     /// `lead_when_sure` is the Lead, and the owner if something hints at a doubt.
     enum SuggestedWho { LeadWhenSure, Lead, }
+    enum PaceIs { Under, On, Over, }
     enum AcceptNeed { ChecksPassed, IndependentReview, }
     /// `lead_when_sure` is the Lead, and the owner as soon as something speaks against it.
     enum AcceptWho { Owner, LeadWhenSure, }
@@ -185,6 +186,12 @@ words! {
     /// `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
     /// `with_lead` means that the run that goes on has read it.
     enum TalkState { Waits, WithLead, Answered, }
+    /// What the owner had before them when they wrote to a Lead.
+    enum AboutKind { Task, Question, Result, Artifact, }
+    /// - `refreshed`: the Lead begins anew. No later run gets what stands above, except what still has
+    ///   no answer.
+    /// - `changed`: the owner chose another Lead, or none.
+    enum MarkKind { Refreshed, Changed, }
     /// Who wrote in a thread.
     enum Speaker { Owner, Agent, }
     /// `paused` would need the owner, but its project is paused. So it waits there and asks nobody.
@@ -1024,14 +1031,32 @@ sent! {
         by: String,
         at: String,
         text: String,
+        /// The lines across the conversation right below this message, oldest first.
+        marks: Vec<LeadMark>,
         ;
         /// Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
         /// `waits` needs a tap.
         state: TalkState,
         /// Only for the owner's: the thread that they handed over with it.
         thread: WithThread,
+        /// Only for the owner's.
+        about: About,
         /// Only for the owner's: where they want what they ask for.
         initiative: WishedIn,
+    }
+
+    /// Something that the owner did to the Lead between two messages.
+    struct LeadMark {
+        /// Goes up with every line. A tap for the Lead sends back the last one below the last message.
+        n: i64,
+        at: String,
+        what: MarkKind,
+        ;
+        /// Only for `changed`. Absent if the project had no Lead before, or has none after it.
+        was: Agent,
+        now: Agent,
+        /// The generation of the run that this stopped.
+        ended: i64,
     }
 
     struct WishedIn { initiative_id: Id, name: String, }
@@ -1948,6 +1973,13 @@ sent! {
         is_default: bool,
     }
 
+    /// A model that the owner marked. It stands first wherever they choose one, and permits nothing.
+    struct Favorite {
+        account_id: Id,
+        /// As the tool lists it, or did. It can be gone by now.
+        model: String,
+    }
+
     /// What an account's tool says about its limits. Orchard keeps it in memory only.
     struct WhatIsLeft {
         /// In the tool's order. Empty if nobody knows. Then `why` says so, or it is being read.
@@ -1974,6 +2006,18 @@ sent! {
         of: String,
         /// When it starts again. Absent if the tool does not say.
         resets: String,
+        /// Absent wherever it would be a guess, such as without a time to start again.
+        pace: Pace,
+    }
+
+    /// How a limit is used, compared with its time, when it was read. It holds up nothing.
+    struct Pace {
+        is: PaceIs,
+        /// What would be left with even use until it starts again. In whole percent, rounded down.
+        even: u8,
+        ;
+        /// When nothing is left at the speed so far, only for `over`. It can have passed since then.
+        runs_out: String,
     }
 
     struct KeptAnswer {
@@ -2649,6 +2693,21 @@ pub struct Asks {
     /// How hard it thinks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+}
+
+/// What a message to a Lead is about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct About {
+    pub kind: AboutKind,
+    pub task_id: Id,
+    /// Of the question, the result or the artifact. Absent for the task itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Id>,
+    /// The words on screen. The Lead gets the same ones. If they are other ones now, the tap is
+    /// outdated.
+    pub says: String,
 }
 
 /// An account, and what the owner asks its tool for.
@@ -3444,6 +3503,17 @@ received! {
         pause: Option<i64>,
     }
 
+    /// The Lead begins a fresh conversation. The messages stay for the owner. Nothing starts, and
+    /// what has no answer waits for the next run.
+    struct RefreshLead {
+        request_id: RequestId,
+        /// As in `WriteToLead`. If it is at work, this stops it.
+        generation: i64,
+        working: bool,
+        newest: i64,
+        mark: Option<i64>,
+    }
+
     /// Starts the Lead with the same tap, unless it is at work. Then the message waits for it.
     struct WriteToLead {
         request_id: RequestId,
@@ -3451,6 +3521,8 @@ received! {
         text: Option<String>,
         /// Hands over a thread with the text, which it then needs. The text is the wish.
         thread: Option<UpTo>,
+        /// Goes with the text, as it stood on screen.
+        about: Option<About>,
         /// With a text: the open initiative of the project in which the owner wants it.
         initiative: Option<Id>,
         /// The Lead's account, which this may start.
@@ -3462,6 +3534,9 @@ received! {
         working: bool,
         /// The last message on screen, or 0.
         newest: i64,
+        /// The last `LeadMark.n` below that message. Absent if there is none. It says what the Lead
+        /// still gets.
+        mark: Option<i64>,
         /// As in `AskLead`.
         pause: Option<i64>,
     }
@@ -3632,6 +3707,13 @@ received! {
         starts: Starts,
         /// `Account.by_use` on screen, so a yes never counts for other settings.
         by_use: PaidByUse,
+    }
+
+    struct SetFavorite {
+        request_id: RequestId,
+        /// `OfferedModel.name`.
+        model: String,
+        is_favorite: bool,
     }
 
     struct SetBudget {
