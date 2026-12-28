@@ -2725,8 +2725,13 @@ async fn the_owner_may_answer_what_the_worker_asked_in_its_own_words() -> Result
             let mixed = team.one.answer_now(tap(), mixed, None).await?;
             assert_eq!(mixed, no(Refused::NotOffered));
         }
-        let receipt = done(team.one.answer_now(tap(), own, None).await?);
+        let receipt = done(team.one.answer_now(named("own"), own, None).await?);
         assert_eq!((receipt.version, receipt.wording), (2, 1));
+        let again = team.two.answer_now(named("own"), own, None);
+        assert_eq!(again.await?, Tapped::Repeat(id.clone()));
+        let newest = Choice { wording: 2, ..own };
+        let newest = team.two.answer_now(named("own"), newest, None);
+        assert_eq!(newest.await?, refused(Refusal::Conflict), "another wording");
         let other = team
             .one
             .answer_now(tap(), Choice { wording: 2, ..own }, None);
