@@ -344,12 +344,14 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     hold.until_there();
     fs::write(&left, "5 3600").unwrap();
     hold.go_on();
+    // This start says nothing, and the tap wakes the next look.
+    host.tap(keeps, &json!({ "percent": 30, "was": 40 }));
     until("held back a third time", || {
         let waits = phase(&host.task(&task), "Implement")["waitsFor"].to_string();
         waits.contains("Stand-in has 5% of its limit").then_some(())
     });
     assert_eq!(run(&host.task(&task)), 1);
-    host.tap(keeps, &json!({ "was": 40 }));
+    host.tap(keeps, &json!({ "was": 30 }));
     let done = until("went on", || {
         let now = host.task(&task);
         (phase(&now, "Implement")["result"].is_object()).then_some(now)
