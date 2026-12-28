@@ -40,14 +40,20 @@ For the example, save an owner rule on **Reach more people in steps** with
 state on, targeting fractional, variant fixed to `new` and percent
 `{"from":"percent","step":10,"atMost":95}`. Choose the interval in Orchard.
 The action checks the name, position, state and direction again. A repeating
-decimal may need a manual share first. The version covers the entire file,
-so another flag's edit also invalidates approval and can retrigger a rule.
-Use separate files for independent automatic schedules.
+decimal may need a manual share first.
+
+**The version is the one of the flag, not of its file.** It covers everything
+that stands at the flag and the rules in `$evaluators` that it refers to, also
+through one another. So several flags can share a file, each with a schedule of
+its own, and an edit of one refuses no tap on another. Spaces, the order of keys
+and what stands beside the flags, such as `metadata` of the whole set, are no
+change of a flag. A flag that somebody sets back has the version from before, and
+a rule by itself acts once for each version.
 
 **A rollout by its schedule** uses *Give a variant to a share of people* and *Switch the flag*, see `share` in
 [the contract](../../contracts/artifact/README.md#a-share-of-the-people). The rule has to divide people already
 and name the new variant first, because the share in a reading is that of the first one. If an answer
-gets lost, the program compares the file with the version from before and with the requested setting.
+gets lost, the program compares the flag with the version from before and with the requested setting.
 
 Task completion offers to remove a fully allocated split and make its winner
 the default. Static flags need no cleanup. Orchard deduplicates cards.
@@ -56,7 +62,8 @@ receipts or annotations are written to flagd. An uncertain write stays uncertain
 
 ## Concurrent edits
 
-Use an owner-controlled directory. Writers cooperating with this kind take
+This guard is about the whole file, whichever flag an edit is for, because a
+save replaces all of it. Use an owner-controlled directory. Writers cooperating with this kind take
 an exclusive flock on the parent directory before reading through replacement.
 Before writing content the kind tests two empty temporary files in that folder.
 It uses [renameatx_np](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/rename.2)

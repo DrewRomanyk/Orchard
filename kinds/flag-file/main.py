@@ -71,6 +71,30 @@ def told(variants):
                      for name, value in values.items())
 
 
+def shared_rules(flag, evaluators):
+    """Those of `$evaluators` that this flag refers to, also through one another. None for one that is absent."""
+    found = {}
+    left = [flag]
+    while left:
+        part = left.pop()
+        if isinstance(part, dict):
+            name = part.get("$ref")
+            if isinstance(name, str) and name not in found:
+                found[name] = evaluators.get(name)
+                left.append(found[name])
+            left.extend(part.values())
+        elif isinstance(part, list):
+            left.extend(part)
+    return found
+
+
+def version_of(flag, root):
+    """Of this flag alone. Another one in the file can change without a word to whoever decides about this one."""
+    evaluators = root.get("$evaluators")
+    rules = shared_rules(flag, evaluators if isinstance(evaluators, dict) else {})
+    return hashlib.sha256(json.dumps([flag, rules], sort_keys=True).encode()).hexdigest()
+
+
 class Gone(Exception):
     pass
 
@@ -109,8 +133,7 @@ def read(text, key):
     data = dict(variants=variants, shares=shares, targeting=rule)
     if len(json.dumps(data, allow_nan=False)) > 240000:
         raise Refusal("This flag exceeds the panel data limit.")
-    version = hashlib.sha256(text.encode()).hexdigest()
-    return ("flags", index), flag, dict(title=key[:300], version=version, fields=fields, entries=[], data=data)
+    return ("flags", index), flag, dict(title=key[:300], version=version_of(flag, root), fields=fields, entries=[], data=data)
 
 
 def winner(reading):
@@ -190,27 +213,27 @@ def act(q):
         text, info = snapshot(fd, name)
         location, flag, reading = read(text, key)
         if reading["version"] != q["artifact"]["version"]:
-            return {"refused": "The file has changed. Look again."}
+            return {"refused": "This flag has changed. Look again."}
         after = patch(text, change(location, flag, reading, q["action"], q["input"]))
         version = read(after, key)[2]["version"]
         if after != text:
             problem = install(fd, name, text, info, after)
             if problem:
                 return problem
-        return {"did": {"says": "The file has the requested setting.", "version": version}}
+        return {"did": {"says": "The flag has the requested setting.", "version": version}}
 
 
 def did_it(q):
-    """The file keeps no log, so this compares it with what stood there before and with what was asked."""
+    """The file keeps no log, so this compares the flag with what stood there before and with what was asked."""
     now = look(q["artifact"]["id"]).get("reading")
     if q["action"] != "roll_out" or not now:
         return {"unsure": "Nobody can read this flag now."}
     if now["version"] == q["artifact"]["version"]:
-        return {"did_not": "The file is as it was before."}
+        return {"did_not": "The flag is as it was before."}
     asked = dict(state="on", **q["input"])
     if all(now["fields"][name] == value for name, value in asked.items()):
-        return {"did": {"says": "The file has the requested setting.", "version": now["version"]}}
-    return {"unsure": "The file changed, and it says something else."}
+        return {"did": {"says": "The flag has the requested setting.", "version": now["version"]}}
+    return {"unsure": "The flag changed, and it says something else."}
 
 
 def look(identity):

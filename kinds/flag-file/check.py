@@ -157,9 +157,30 @@ def targeting():
     print("dynamic rules, omitted weights, array flags, step guards and absent default")
 
 
+def versions():
+    def version(rules, flag={"$ref": "one"}, key="k", first=()):
+        flags = [*first, {"key": key, "state": "ENABLED", "variants": {"a": 1}, "targeting": flag}]
+        return main.read(json.dumps({"$evaluators": rules, "flags": flags}), key)[2]["version"]
+
+    rules = {"one": {"!": [{"$ref": "two"}]}, "two": {"var": "x"}, "three": {"var": "y"}}
+    known = version(rules)
+    other = {"key": "other", "state": "DISABLED", "variants": {"b": 2}}
+    assert known == version(dict(rules, three={"var": "z"})) == version(rules, first=[other])
+    # Through one another, also in a ring, and one that is absent until somebody adds it.
+    assert known != version(dict(rules, two={"var": "z"}))
+    ring = dict(rules, two={"$ref": "one"})
+    assert version(ring) == version(dict(ring)) != known
+    absent = {"one": rules["one"]}
+    assert version(absent) != known
+    for wrong in (None, [], "one"):
+        assert version(wrong) == version({})
+    print("a version of one flag, with the shared rules that it uses")
+
+
 if __name__ == "__main__":
     mac_exchange()
     targeting()
+    versions()
     values()
     for case in sorted(Path("cases").glob("*.json")):
         with tempfile.TemporaryDirectory() as root:
