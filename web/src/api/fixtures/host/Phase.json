@@ -242,6 +242,7 @@
         },
         "id": "m-0",
         "kind": "note",
+        "outdated": true,
         "text": "Keep the old name too."
       }
     ],
@@ -294,6 +295,7 @@
         "first": "m-2",
         "id": "m-1",
         "kind": "note",
+        "outdated": true,
         "text": "Keep it."
       },
       {

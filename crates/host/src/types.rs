@@ -1465,6 +1465,9 @@ sent! {
         fate: Fate,
         /// The ID that a note had before the owner gave it other words. Only on the owner's page.
         first: Id,
+        /// A note from before the current approval, or before earlier work was reopened. Where it differs,
+        /// the approved design counts. Only on the owner's page. For an agent, `text` says it.
+        outdated: bool,
     }
 
     /// `output` is the end of what it printed, and empty once a later run on that commit replaced it.

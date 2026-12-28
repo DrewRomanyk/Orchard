@@ -1171,11 +1171,12 @@ pub fn message(message: &store::MessageView) -> Message {
         check: None,
         fate: None,
         first: None,
+        outdated: None,
     }
 }
 
 /// The same for the owner's page, where a check says how it ended without a commit in front, and a note
-/// what became of it.
+/// has only the owner's own words, with what became of it.
 fn for_owner(message: &store::MessageView) -> Message {
     let check = (message.kind == CHECK_CHANGED).then(|| CheckNews {
         name: message.about.clone(),
@@ -1187,7 +1188,11 @@ fn for_owner(message: &store::MessageView) -> Message {
         check,
         fate: message.fate.clone().map(fate),
         first: message.first.map(message_id),
-        ..self::message(message)
+        outdated: message.outdated.then_some(true),
+        ..self::message(&store::MessageView {
+            outdated: false,
+            ..message.clone()
+        })
     }
 }
 
@@ -2636,26 +2641,27 @@ mod tests {
 
     #[test]
     fn an_old_note_says_what_counts_where_it_differs() {
-        let note = |outdated| {
-            message(&store::MessageView {
-                id: 1,
-                kind: "note".into(),
-                about: String::new(),
-                text: "Ring twice.".into(),
-                consequence: String::new(),
-                commit: String::new(),
-                output: String::new(),
-                outdated,
-                author: "Drew".into(),
-                at: String::new(),
-                fate: None,
-                first: None,
-            })
-            .text
+        let old = |outdated| store::MessageView {
+            id: 1,
+            kind: "note".into(),
+            about: String::new(),
+            text: "Ring twice.".into(),
+            consequence: String::new(),
+            commit: String::new(),
+            output: String::new(),
+            outdated,
+            author: "Drew".into(),
+            at: String::new(),
+            fate: None,
+            first: None,
         };
+        let note = |outdated| message(&old(outdated)).text;
         assert_eq!(note(false), "Ring twice.");
         assert!(note(true).starts_with("Ring twice.\n\nSaid before the current approval"));
         assert!(note(true).ends_with("the approved design counts."));
+        // The owner reads their own words, so a page can compare them, and beside them that they are old.
+        let shown = for_owner(&old(true));
+        assert_eq!((&*shown.text, shown.outdated), ("Ring twice.", Some(true)));
     }
 
     #[test]

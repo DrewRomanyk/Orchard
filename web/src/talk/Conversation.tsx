@@ -18,7 +18,7 @@ import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, joinMessages, overlaps, prepend } from "./history.ts";
 import { Agent } from "./Agent.tsx";
 import { beside, inShort, isWaiting, named, reaches, read, rows, tally, within, type Did as Done, type Row } from "./steps.ts";
-import { Became, LateWording, Reword, type Rewords } from "./Own.tsx";
+import { Became, LateWording, OUTDATED, Reword, type Rewords } from "./Own.tsx";
 import { Chunks, Message, Opened, titleOf, Work } from "./Steps.tsx";
 import { Time } from "./Time.tsx";
 
@@ -26,7 +26,7 @@ import { Time } from "./Time.tsx";
 // field as the log of a task's phase. See docs/decisions/017-threads.md.
 
 /** A note to the worker of a task has an ID and no number. */
-export type Line = (LeadMessage | ThreadMessage) & { id?: string; first?: string };
+export type Line = (LeadMessage | ThreadMessage) & { id?: string; first?: string; outdated?: boolean };
 
 /** With whom the owner writes, or whose log this is. */
 export interface Partner {
@@ -270,6 +270,7 @@ function Owner({ message, to: { atWork, run, rewords } }: { message: Line; to: P
     <div role="group" aria-label="You" className="grid justify-items-end gap-0.5 pt-5 pb-3">
       <div className={`grid max-w-4/5 gap-1 rounded-lg rounded-br-sm px-4 py-2.5 text-lg leading-relaxed ${waits ? "border border-dashed border-input" : "bg-muted"}`}>
         <p><Inert text={message.text} /></p>
+        {message.outdated && <p className="text-sm">{OUTDATED}</p>}
         {"thread" in message && message.thread && <p className="text-sm">With the thread <a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a></p>}
         {"initiative" in message && message.initiative && <p className="text-sm">For the initiative <a className="text-primary" href={href(["initiatives", message.initiative.initiativeId])}><Inert text={message.initiative.name} /></a></p>}
       </div>

@@ -607,7 +607,8 @@ impl Store {
         Ok(idle)
     }
 
-    /// The last `limit` messages of a project before one of them, or of all, oldest first.
+    /// The last `limit` messages of a project before one of them, or of all, oldest first. Of all it is
+    /// more if an older one waits.
     pub async fn talk_before(
         &self,
         space: &str,
@@ -638,13 +639,19 @@ impl Store {
         limit: i64,
     ) -> Result<Vec<TalkView>> {
         let (lines, whose) = (talk.lines(), talk.whose());
+        let table = talk.table();
+        // The newest ones reach back to the first that waits, because only they say how things stand.
         let mut rows: Vec<Row> = sqlx::query_as(&format!(
-            "{lines} WHERE m.space=?1 AND {whose} AND m.seq<?3 ORDER BY m.seq DESC LIMIT ?4"
+            "{lines} WHERE m.space=?1 AND {whose} AND m.seq<?3 ORDER BY m.seq DESC
+            LIMIT max(?4, ?5*(SELECT count(*) FROM {table} m WHERE m.space=?1 AND {whose}
+                AND m.seq>=(SELECT min(m.seq) FROM {table} m WHERE m.space=?1 AND {whose}
+                    AND m.speaker='owner' AND m.answer IS NULL)))"
         ))
         .bind(space)
         .bind(of)
         .bind(before.unwrap_or(i64::MAX))
         .bind(limit.max(0))
+        .bind(before.is_none())
         .fetch_all(&self.0)
         .await?;
         rows.reverse();

@@ -252,6 +252,30 @@ async fn nobody_says_that_an_agent_read_what_it_only_got() -> Result<()> {
     Ok(())
 }
 
+/// Only the newest messages say how they stand, so these reach back to the first one that waits.
+#[tokio::test]
+async fn a_message_that_waits_is_among_the_newest_however_many_came_after_it() -> Result<()> {
+    let thread = InThread::begin("One").await?;
+    let store = &thread.desk.store;
+    thread.reads(&thread.agent).await?;
+    let first = thread.shown().await?.newest;
+    let answer = store.reply_to_owner(&thread.agent, "a", first, "Yes");
+    answer.await?;
+    let waits = thread.write(tap(), Some("Two")).await?;
+    for _ in 0..4 {
+        let seq = thread.write(tap(), Some("Never mind")).await?;
+        done(thread.changes(seq, "Never mind", None).await?);
+    }
+    let lines = async |before| store.thread_before("home", &thread.id, before, 2).await;
+    let newest = lines(None).await?;
+    assert_eq!((newest.len(), newest[0].seq), (5, waits));
+    assert_eq!(to_waits(newest[0].fate.as_ref().unwrap()), WAITS);
+    assert_eq!(lines(Some(waits)).await?.len(), 2, "older ones by the page");
+    done(thread.changes(waits, "Two", None).await?);
+    assert_eq!(lines(None).await?.len(), 2);
+    Ok(())
+}
+
 /// A thread that came with a message goes back together with it.
 #[tokio::test]
 async fn a_message_to_the_lead_goes_back_with_the_thread_it_handed_over() -> Result<()> {

@@ -415,7 +415,8 @@ impl Store {
         row.as_ref().map(ThreadView::from).transpose()
     }
 
-    /// The last `limit` messages of a thread before one of them, or of all, oldest first.
+    /// The last `limit` messages of a thread before one of them, or of all, oldest first. Of all it is
+    /// more if an older one waits.
     pub async fn thread_before(
         &self,
         space: &str,

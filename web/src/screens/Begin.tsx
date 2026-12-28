@@ -6,7 +6,7 @@ import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
-import { Became, LateWording, Reword, type Rewords } from "../talk/Own.tsx";
+import { Became, LateWording, OUTDATED, Reword, type Rewords } from "../talk/Own.tsx";
 import { Act, Facts, More, Output, Quote, When } from "../ui/parts.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
@@ -71,7 +71,7 @@ function Told({ messages, title, of, rewords, children }: { messages: Message[];
 
 const Messages = ({ all, of, rewords }: { all: Message[]; of: Phase; rewords?: Rewords | undefined }) => (
   <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
-    {all.map((m) => <li key={m.id}>{m.check ? <Ended check={m.check} of={of} /> : <Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said>}{m.fate && rewords && <><p className="text-sm text-muted-foreground"><Became fate={m.fate} written={m.at} run={of.run} atWork={isRunning(of)} over={rewords.over} /></p><Reword message={m.id} first={m.first} text={m.text} fate={m.fate} to={rewords} /></>}</li>)}
+    {all.map((m) => <li key={m.id}>{m.check ? <Ended check={m.check} of={of} /> : <Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said>}{m.outdated && <p className="text-sm">{OUTDATED}</p>}{m.fate && rewords && <><p className="text-sm text-muted-foreground"><Became fate={m.fate} written={m.at} run={of.run} atWork={isRunning(of)} over={rewords.over} /></p><Reword message={m.id} first={m.first} text={m.text} fate={m.fate} to={rewords} /></>}</li>)}
   </ul>
 );
 

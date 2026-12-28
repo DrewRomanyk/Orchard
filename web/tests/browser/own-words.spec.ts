@@ -203,6 +203,13 @@ test("a new wording whose answer was lost is not asked for again", async ({ page
     await expect(page.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription("Your message has these words already.");
     await expect(page.getByText(/ into a new /)).toHaveCount(0);
   }
+  // Earlier work was opened again since. The Host says that beside the owner's words and not in them.
+  note!.outdated = true;
+  await page.goto(`${orchard.url}#/tasks/t-pays?show=log&phase=t-pays-review`);
+  orchard.mock.changed(["t-pays"]);
+  await expect(mine(page, "Softer")).toContainText("Said before the current approval");
+  await expect(mine(page, "Softer").getByRole("button", { name: "Change it" })).toHaveAccessibleDescription("Your message has these words already.");
+  await page.goto(`${orchard.url}#/tasks/t-pays`);
   await wording.fill("Softer still");
   await expect(page.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription(/^The message that you were changing does not wait any more\. Look whether/);
 });
@@ -217,4 +224,22 @@ test("what an agent got without a word is promised to nobody once the step is do
   orchard.mock.changed([task.id]);
   await expect(mine(page, "Louder")).toContainText("Nobody knows whether it read it, and this step is done");
   await expect(mine(page, "Louder").getByRole("button")).toHaveCount(0);
+});
+
+test("a note to a task can be as long after a change as it could before", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-pays-review");
+  const long = "Louder. ".repeat(600).trim();
+  phase.waiting = [{ id: "m7", kind: "note", text: long, at: new Date().toISOString(), fate: { state: "waits", mayChange: true, mayTakeBack: true } }];
+  await orchard.open("tasks/t-pays");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("textbox", { name: "Your message" }).fill(`${long} Softer.`);
+  await page.getByRole("button", { name: "Change it" }).click();
+  await expect(page.getByRole("textbox", { name: "Your message" })).toHaveCount(0);
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ was: long, text: `${long} Softer.` });
+  // A message in a thread has a limit, and says so before the Host has to.
+  begun(orchard);
+  await page.goto(`${orchard.url}#/threads/h3`);
+  await mine(page, "Think long").getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("textbox", { name: "Your message" }).fill(long);
+  await expect(page.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription(/At most 4000 are possible/);
 });

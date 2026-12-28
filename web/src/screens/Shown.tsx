@@ -244,7 +244,7 @@ export const notesOf = (phase: Phase, task: Task): Rewords => ({ path: `${paths.
 
 /** The owner's notes to this phase, as their messages in its conversation. */
 const notesTo = (phase: Phase): Line[] => [...phase.takenUp, ...phase.waiting]
-  .flatMap(({ id, first, text, at, fate }): Line[] => (fate ? [{ n: 0, id, ...(first !== undefined && { first }), from: "owner", by: "", at, text, fate, state: fate.state === "read" ? "answered" : fate.state === "got" ? "with_lead" : "waits" }] : []))
+  .flatMap(({ id, first, text, at, fate, outdated }): Line[] => (fate ? [{ n: 0, id, ...(first !== undefined && { first }), ...(outdated && { outdated }), from: "owner", by: "", at, text, fate, state: fate.state === "read" ? "answered" : fate.state === "got" ? "with_lead" : "waits" }] : []))
   .sort((a, b) => a.at.localeCompare(b.at));
 
 export function PhaseLog({ phase, task, named }: { phase: Phase; task: Task; named: boolean }): ReactNode {

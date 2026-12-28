@@ -1,5 +1,4 @@
 import { useId } from "react";
-import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
 import type { ChangeWords, Fate, Run } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -24,8 +23,11 @@ export function Became({ fate, written, run, atWork, over = false }: { fate: Fat
   }
 }
 
+/** Beside a note from before the current design. Agents read the same. */
+export const OUTDATED = "Said before the current approval, or before earlier work was reopened. Where it differs, the approved design counts.";
+
 /** Where a change of the owner's words goes, and what the Host answers with. */
-export interface Rewords { path: string; shows?: Read<unknown> | undefined; over?: boolean }
+export interface Rewords { path: string; shows?: Read<unknown> | undefined; over?: boolean; /** The Host takes no longer words there. */ longest?: number }
 
 /** `first` is the ID that the message had before it got other words, if those gave it another one. */
 interface Mine { message: string; first?: string | undefined; text: string; fate: Fate; to: Rewords }
@@ -73,17 +75,19 @@ function TakeBack({ message, text, to: { path, shows } }: Mine) {
 }
 
 /** `late` is why these words cannot take the place of the others any more. They stay until the owner lets go of them. */
-function Editor({ id, message, draft, set, text, to: { path, shows }, late }: { id: string; message: string; draft: Draft; set: (draft: Draft | undefined) => void; text: string; to: Rewords; late: string | false }) {
+function Editor({ id, message, draft, set, text, to: { path, shows, longest = Infinity }, late }: { id: string; message: string; draft: Draft; set: (draft: Draft | undefined) => void; text: string; to: Rewords; late: string | false }) {
   const change = useChange();
   const shown = useShown({ text }, { text: "your message" }, { text: draft.was });
+  // Nothing can be sent then, so there is nothing to read first either.
+  const tooLate = useShown({ text }, { text: () => undefined });
   const says = draft.text.trim();
-  const off = late || (!says ? "Write something, or take the message back." : says === text ? "These are the same words." : tooLong("The message", says, LONGEST_MESSAGE));
+  const off = late || (!says ? "Write something, or take the message back." : says === text ? "These are the same words." : tooLong("The message", says, longest));
   return (
     <div className="ml-auto grid w-full max-w-4/5 grid-cols-[minmax(0,1fr)] gap-1.5">
       <Textarea id={id} rows={2} aria-label="Your message" value={draft.text} disabled={change.busy} onChange={(event) => set({ ...draft, text: event.target.value })} className="max-h-[40dvh]" />
       <div className="flex flex-wrap items-start justify-end gap-1.5">
         <Button variant="outline" size="sm" focusableWhenDisabled disabled={change.busy} onClick={() => set(undefined)}>{late ? "Throw these away" : "Leave it as it was"}</Button>
-        <Act size="sm" look="go" change={change} shown={shown} off={off} onAct={(was) =>
+        <Act size="sm" look="go" change={change} shown={late ? tooLate : shown} off={off} onAct={(was) =>
           void change.send<unknown, ChangeWords>(path, { message, was: was.text, text: says }, { say: "Your message has its new words", sent: `change ${path}`, ...(shows && { shows }) })}>Change it</Act>
       </div>
     </div>
