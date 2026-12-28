@@ -694,6 +694,7 @@ async fn a_lead_reads_a_thread_as_far_as_the_owner_handed_it_over() -> Result<()
         thread: Some(UpTo { thread, newest }),
         about: None,
         initiative: None,
+        aim: None,
         draft: None,
     };
     let write = async |tap, word, shown| {
@@ -780,6 +781,7 @@ async fn a_thread_handed_over_again_reaches_as_far_as_it_ever_did() -> Result<()
         }),
         about: None,
         initiative: None,
+        aim: None,
         draft: None,
     };
     let shown = TalkShown::default();
@@ -1018,6 +1020,83 @@ async fn data_of_number_57_keeps_what_was_put_away() -> Result<()> {
 /// The owner says with their wish in which initiative they want it. The Lead reads that, and
 /// nothing is in it before they accept a task there.
 #[tokio::test]
+async fn a_wish_makes_its_initiative_with_the_same_tap_or_nothing() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let project = &desk.project;
+    done((store.set_lead(tap(), project, Some("codex"), false, None, None)).await?);
+    let calm = Aim {
+        name: "Quiet nights",
+        goal: "Nobody is woken up.",
+        reached_when: "",
+        wanted_by: Some("2027-01-30"),
+    };
+    let wish = |says, aim| Word {
+        aim: Some(aim),
+        ..Word::from(says)
+    };
+    let nothing = TalkShown::default();
+    let write = async |tap, word, shown| {
+        let wrote = store.write_to_lead(tap, project, Some(word), shown, "base", order());
+        wrote.await
+    };
+    let gone = Word {
+        draft: Some(9),
+        ..wish("Do it", calm)
+    };
+    // The draft is looked at last, when the message and the initiative are written already.
+    for (word, why) in [
+        (wish(" ", calm), Refusal::NoteNeeded),
+        (gone, Refusal::Outdated),
+    ] {
+        assert_eq!(write(tap(), word, nothing).await?, why.into());
+    }
+    assert_eq!(store.initiatives("home").await?, []);
+    assert_eq!(store.talk_before("home", project, None, 9).await?, []);
+
+    let lead = done(write(named("wish"), wish("Do it", calm), nothing).await?).unwrap();
+    let again = write(named("wish"), wish("Do it", calm), nothing).await?;
+    assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+    let loud = Aim {
+        name: "Loud nights",
+        ..calm
+    };
+    for other in [wish("Do it", loud), "Do it".into()] {
+        let other = write(named("wish"), other, nothing).await?;
+        assert!(matches!(other, Tapped::Refused(_)), "{other:?}");
+    }
+    let made = store.initiatives("home").await?;
+    let its = |one: &orchard_store::InitiativeView| {
+        (one.name.clone(), one.goal.clone(), one.wanted_by.clone())
+    };
+    let calm_nights = (
+        "Quiet nights".to_owned(),
+        "Nobody is woken up.".to_owned(),
+        Some("2027-01-30".to_owned()),
+    );
+    assert_eq!(made.iter().map(its).collect::<Vec<_>>(), [calm_nights]);
+    let talk = store.talk_for_lead(&lead.worker, 20).await?.unwrap();
+    assert_eq!(talk.lines.len(), 1);
+    let wished = WishedIn {
+        initiative: made[0].id.clone(),
+        name: "Quiet nights".into(),
+    };
+    assert_eq!(talk.lines[0].initiative, Some(wished));
+
+    // A Lead at work gets the words later. The initiative is there at once, and nothing else starts.
+    let at_work = TalkShown {
+        generation: lead.worker.generation,
+        working: true,
+        newest: talk.lines[0].seq,
+        mark: 0,
+    };
+    let later = write(tap(), wish("And this", loud), at_work).await?;
+    assert_eq!(done(later), None);
+    assert_eq!(store.initiatives("home").await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_wish_names_the_initiative_that_the_owner_chose_for_it() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
@@ -1037,6 +1116,7 @@ async fn a_wish_names_the_initiative_that_the_owner_chose_for_it() -> Result<()>
         thread: None,
         about: None,
         initiative: Some(initiative),
+        aim: None,
         draft: None,
     };
     let nothing = TalkShown::default();

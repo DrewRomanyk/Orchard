@@ -1,0 +1,213 @@
+import type { Page } from "@playwright/test";
+import { addProject, asBefore, audit, expect, pick, pickProject, projectChoice, takes, test, type Orchard } from "./orchard.ts";
+
+// A new initiative is a prompt too. One tap makes it and gives the owner's words to the Lead, or does nothing.
+
+const phone = () => test.info().project.name === "phone";
+const TO_LEAD = "/api/projects/prj-orchard/lead/messages";
+const TAP = "/api/beginnings";
+const WORDS = "Nobody is woken up at night, because alarms wait for the morning";
+const wish = (page: Page) => page.getByLabel("What do you want to reach?");
+const name = (page: Page) => page.getByLabel("Name of the initiative");
+const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+const taps = (orchard: Orchard) => orchard.sent().map(({ path, body }) => ({ path, body }));
+const made = ({ mock }: Orchard, called: string) => mock.initiatives.filter((one) => one.name === called);
+/** The page of the initiative, with the thread of the Lead beside it, or in front of it on a phone. */
+const there = async (page: Page, words: string, called: string) => {
+  await expect(page).toHaveURL(/#\/initiatives\/[^/?]+\?panel=lead\./);
+  await expect(page.getByRole("group", { name: "You" }).last()).toContainText(words);
+  await expect(page.getByRole("group", { name: "You" }).last()).toContainText(`For the initiative ${called}`);
+  if (!phone()) await expect(page.getByRole("heading", { level: 1 })).toHaveText(called);
+};
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`one tap makes an initiative out of the owner's words, and its Lead reads them, ${colorScheme}`, async ({ page, orchard }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await orchard.open("projects/prj-orchard");
+    await pick(page, "New initiative");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("New initiative");
+    await expect(wish(page)).toBeFocused();
+    await expect(projectChoice(page)).toHaveAccessibleName("Project: Orchard");
+    await expect(name(page)).toHaveValue("");
+    await expect(send(page)).toHaveAccessibleDescription(/Write what you want to reach first\./);
+    await audit(page);
+    await wish(page).fill(WORDS);
+    await expect(name(page)).toHaveValue("Nobody is woken up at");
+    await name(page).fill(" Quiet nights ");
+    await audit(page);
+    // Until the tap nothing is made.
+    expect(taps(orchard)).toEqual([]);
+    await send(page).click();
+    await there(page, WORDS, "Quiet nights");
+    expect(taps(orchard)).toEqual([{ path: TO_LEAD, body: expect.objectContaining({ text: WORDS, newInitiative: { name: "Quiet nights", goal: WORDS, reachedWhen: "" } }) }]);
+    expect(made(orchard, "Quiet nights")).toMatchObject([{ projectId: "prj-orchard", goal: WORDS }]);
+    // Nothing of it is left for the next one.
+    await page.goto(`${orchard.url}#/projects/prj-orchard/new-initiative`);
+    await expect(wish(page)).toHaveValue("");
+    await expect(name(page)).toHaveValue("");
+  });
+}
+
+test("the rest is folded, and all of it waits for the owner, also after a reload", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/new-initiative");
+  await expect(page.getByLabel("Reached when")).toHaveCount(0);
+  await wish(page).fill(WORDS);
+  await name(page).fill("Quiet nights");
+  await page.getByText("More, if you like").click();
+  await page.getByLabel("Reached when").fill("A month without a call.");
+  await page.getByRole("button", { name: "Wanted by: No day" }).click();
+  const calendar = page.getByRole("dialog", { name: "Wanted by" });
+  await calendar.getByRole("button", { name: "The next month" }).click();
+  await calendar.locator("[data-day]", { hasText: /^15$/ }).click();
+  await expect(calendar).toHaveCount(0);
+  await audit(page);
+  await page.goto(`${orchard.url}#/work`);
+  await page.goBack();
+  await expect(wish(page)).toHaveValue(WORDS);
+  await page.reload();
+  await expect(wish(page)).toHaveValue(WORDS);
+  await expect(name(page)).toHaveValue("Quiet nights");
+  await expect(page.getByLabel("Reached when")).toHaveValue("A month without a call.");
+  await expect(page.getByRole("button", { name: /^Wanted by: 15 / })).toBeVisible();
+  // Nothing goes out by itself.
+  expect(taps(orchard)).toEqual([]);
+  await send(page).click();
+  await there(page, WORDS, "Quiet nights");
+  expect(taps(orchard).at(-1)!.body).toMatchObject({ newInitiative: { reachedWhen: "A month without a call.", wantedBy: expect.stringMatching(/^\d{4}-\d\d-15$/) } });
+});
+
+test("the name is a guess until the owner writes one, and what cannot be made says why", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/new-initiative");
+  await wish(page).fill("Calm nights");
+  await expect(name(page)).toHaveValue("Calm nights");
+  await expect(name(page)).toHaveAccessibleDescription(/^Orchard guessed it\./);
+  await name(page).fill("");
+  await expect(send(page)).toHaveAccessibleDescription(/Give the initiative a name\./);
+  // Whoever goes away from an empty name gets the guess again.
+  await wish(page).focus();
+  await expect(name(page)).toHaveValue("Calm nights");
+  // Words that name nothing still make one.
+  await wish(page).fill("Yes, do it");
+  await expect(name(page)).toHaveValue("New initiative");
+  await name(page).fill("N".repeat(81));
+  await expect(send(page)).toHaveAccessibleDescription(/The name has 81 characters\. At most 80 are possible\./);
+  // The Host counts characters, and this one has two parts.
+  await name(page).fill("😀".repeat(80));
+  await expect(send(page)).toHaveAttribute("aria-disabled", "false");
+  await wish(page).fill("g".repeat(1201));
+  await expect(send(page)).toHaveAccessibleDescription(/What you wrote has 1201 characters\. At most 1200 are possible, because it is also the goal of the initiative\./);
+});
+
+test("in a project without a Lead the owner chooses its model here, and the same tap makes both", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new-initiative");
+  await wish(page).fill("Anybody can write a pack");
+  await expect(send(page)).toHaveAccessibleDescription(/Choose a model for the Lead first\./);
+  await takes(page, /^Codex/);
+  await audit(page);
+  await send(page).click();
+  await there(page, "Anybody can write a pack", "Anybody can write a pack");
+  expect(taps(orchard)).toEqual([{ path: TAP, body: expect.objectContaining({ projectId: "prj-pack", text: "Anybody can write a pack", newInitiative: { name: "Anybody can write a pack", goal: "Anybody can write a pack", reachedWhen: "" } }) }]);
+});
+
+test("it can be for a new project, and the words go along when the owner picks another one", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/new-initiative");
+  await wish(page).fill("Cook more at home");
+  await addProject(page);
+  await expect(page).toHaveURL(/#\/new-initiative$/);
+  await expect(wish(page)).toBeFocused();
+  await expect(wish(page)).toHaveValue("Cook more at home");
+  await page.getByLabel("Name of the project").fill("Kitchen");
+  await expect(page.getByText("Name an initiative, if you like")).toHaveCount(0);
+  await takes(page, /^Codex/);
+  await audit(page);
+  await pickProject(page, "Orchard");
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\/new-initiative$/);
+  await expect(wish(page)).toHaveValue("Cook more at home");
+  await addProject(page);
+  await page.getByRole("button", { name: "Create and send" }).click();
+  await there(page, "Cook more at home", "Cook more at home");
+  expect(taps(orchard)).toEqual([{ path: TAP, body: expect.objectContaining({ project: { name: "Kitchen", folder: "/Users/drew/code/kitchen" }, newInitiative: expect.objectContaining({ name: "Cook more at home" }) }) }]);
+});
+
+test("a tap whose answer was lost makes one initiative, and the page goes on to it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard/new-initiative");
+  await wish(page).fill("Calm nights");
+  mock.slow = 500;
+  await send(page).click();
+  await expect(wish(page)).toBeDisabled();
+  await expect(name(page)).toBeDisabled();
+  await there(page, "Calm nights", "Calm nights");
+  mock.slow = 0;
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new-initiative`);
+  await wish(page).fill("Calm days");
+  mock.loseAnswers = true;
+  await send(page).click();
+  await expect.poll(() => made(orchard, "Calm days").length).toBe(1);
+  mock.loseAnswers = false;
+  await there(page, "Calm days", "Calm days");
+  expect(made(orchard, "Calm days")).toHaveLength(1);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new-initiative`);
+  await expect(wish(page)).toHaveValue("");
+});
+
+test("without a Lead a lost tap is found also after a reload, and nothing is made twice", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const unknown = page.getByText("It is not known whether this arrived.");
+  const { hear } = await asBefore(page, "**/api/projects");
+  await orchard.open("projects/prj-pack/new-initiative");
+  await wish(page).fill("Calm nights");
+  await takes(page, /^Codex/);
+  mock.loseAnswers = mock.loseNews = true;
+  await send(page).click();
+  await expect(unknown).toBeVisible();
+  for (const one of [wish(page), name(page), projectChoice(page)]) await expect(one).toBeDisabled();
+  await audit(page);
+  mock.loseAnswers = mock.loseNews = false;
+  await page.reload();
+  // It hears of the Lead only now, or it could go on in the moment in which it is loaded again.
+  await expect(unknown).toBeVisible();
+  await expect(name(page)).toBeDisabled();
+  await hear();
+  mock.changed();
+  await there(page, "Calm nights", "Calm nights");
+  expect(made(orchard, "Calm nights")).toHaveLength(1);
+});
+
+test("while the Lead cannot start nothing is made, the words stay, and the field says what they wait for", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = mock.project("prj-orchard").lead!;
+  lead.status = "idle";
+  Object.assign(lead.run!, { ending: "finished", endedAt: new Date().toISOString() });
+  await orchard.open("projects/prj-orchard/new-initiative");
+  await wish(page).fill("Calm nights");
+  const account = mock.world.accounts.find(({ id }) => id === lead.accountId)!;
+  account.available = false;
+  account.why = "Sign in again.";
+  mock.changed();
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(send(page)).toHaveAccessibleDescription(/Sign in again\./);
+  await expect(page.getByText("Your words stay here until you send them. Orchard never sends them by itself.")).toBeVisible();
+  await audit(page);
+  await page.reload();
+  await expect(wish(page)).toHaveValue("Calm nights");
+  account.available = true;
+  delete account.why;
+  mock.changed();
+  await expect(send(page)).toHaveAttribute("aria-disabled", "false");
+  expect(taps(orchard)).toEqual([]);
+  expect(made(orchard, "Calm nights")).toEqual([]);
+});
+
+test("a Lead at work gets the words later, and the initiative is there at once", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = mock.project("prj-orchard").lead!;
+  lead.status = "working";
+  lead.run = { generation: 7, accountId: lead.accountId, startedAt: new Date().toISOString(), ownLogins: false, publication: 0, revision: 0 };
+  await orchard.open("projects/prj-orchard/new-initiative");
+  await wish(page).fill("Calm nights");
+  await send(page).click();
+  await there(page, "Calm nights", "Calm nights");
+  expect(taps(orchard)).toEqual([{ path: TO_LEAD, body: expect.objectContaining({ working: true, generation: 7 }) }]);
+  expect(lead.run.generation).toBe(7);
+});

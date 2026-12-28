@@ -1,5 +1,5 @@
 import { eventReader } from "./events.ts";
-import { keptNowhere, NEW_TASK, type Kept, type Whose } from "./kept.ts";
+import { keptNowhere, lasts, type Kept, type Whose } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
@@ -215,7 +215,7 @@ export class Host {
 
   /**
    * Text the owner is still writing. It survives refusals, new answers and a session that ended by itself. What is for a new
-   * task also survives the page, see `kept.ts`. It goes when the owner signs out, or when somebody else signs in.
+   * task or initiative also survives the page, see `kept.ts`. It goes when the owner signs out, or when somebody else signs in.
    */
   draft<T>(key: string): T | undefined {
     return this.#drafts.get(key) as T | undefined;
@@ -225,7 +225,7 @@ export class Host {
     const was = this.#drafts.get(key);
     if (value === undefined) this.#drafts.delete(key);
     else this.#drafts.set(key, value);
-    if (this.#whose && key.startsWith(NEW_TASK)) {
+    if (this.#whose && lasts(key)) {
       this.#lasting.delete(key);
       if (value === undefined) this.#words.drop(this.#whose, key, was);
       else if (this.#words.write(this.#whose, key, value)) this.#lasting.add(key);

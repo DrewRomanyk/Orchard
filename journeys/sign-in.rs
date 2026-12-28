@@ -1052,7 +1052,8 @@ fn sample_of(answer: &str) -> Value {
             path: "/home/owner/garden".into()
         }),
         "Begun" => json!(orchard_host::types::Begun {
-            project_id: "p-1".into()
+            project_id: "p-1".into(),
+            initiative_id: None,
         }),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),

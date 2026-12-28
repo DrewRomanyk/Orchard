@@ -24,6 +24,7 @@ export function href(path: string[], params: Params = {}): string {
 export const NEW = "new";
 
 /** Where the owner says what a project needs, or what a new one should be. `draft` is the number of what a connected tool wrote. */
+export const initiativeAt = (project: string): string => href(project === NEW ? ["new-initiative"] : ["projects", project, "new-initiative"]);
 export const promptAt = (project: string, draft?: number): string => href(project === NEW ? [NEW] : ["projects", project, "new"], { draft });
 
 /** Home, where all that needs the owner stands. */

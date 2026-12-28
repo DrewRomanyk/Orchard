@@ -123,9 +123,11 @@ fn one_tap_makes_a_project_whose_lead_reads_the_words() {
     assert_eq!(aims[0]["name"], "Cook more");
     let told = orchard.get(&format!("/api/projects/{id}/lead/messages"));
     assert_eq!(told[0]["initiative"]["initiativeId"], aims[0]["id"]);
+    assert_eq!(made["initiativeId"], aims[0]["id"]);
 
     // Its answer got lost, so the page sends the very same tap again.
     assert_eq!(orchard.tap("/api/beginnings", &tap), made);
+    assert_eq!(orchard.get("/api/initiatives"), aims);
     assert_eq!(named(&orchard, &folder).len(), 1);
     assert_eq!(answered(&orchard, id), whole_talk());
     assert_eq!(beside(&folder), ["recipe-box"]);
@@ -153,6 +155,73 @@ fn one_tap_makes_a_project_whose_lead_reads_the_words() {
         "{status} {why}"
     );
     assert_eq!(answered(&orchard, &first), whole_talk());
+    orchard.stop();
+}
+
+/// With a Lead that is there already the same holds: one tap, or nothing of it.
+#[test]
+fn an_initiative_and_the_words_for_its_lead_are_made_together_or_not_at_all() {
+    let place = Place::new();
+    let (orchard, project) = begins(&place);
+    orchard.allow_spending();
+    let lead = json!({ "accountId": STAND_IN, "startsItself": false });
+    orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
+    let path = format!("/api/projects/{project}/lead/messages");
+    let tap = json!({
+        "requestId": new_id(), "text": WISH, "accountId": STAND_IN,
+        "signedIn": orchard.signed_in(STAND_IN), "generation": 0, "working": false, "newest": 0,
+        "newInitiative": { "name": "Recipe box", "goal": WISH, "reachedWhen": "" },
+    });
+    let with = |more: Value| {
+        let mut other = tap.clone();
+        other["requestId"] = json!(new_id());
+        for (key, value) in more.as_object().unwrap() {
+            other[key] = value.clone();
+        }
+        other
+    };
+    let aim = |name: &str, day: &str| json!({ "name": name, "goal": "", "reachedWhen": "", "wantedBy": day });
+    for (more, status, says) in [
+        (json!({ "initiative": "i-1" }), 422, "Not both"),
+        (json!({ "text": null }), 422, "Say what the Lead should do"),
+        (json!({ "text": " " }), 422, "empty"),
+        (
+            json!({ "newInitiative": aim(" ", "2027-03-01") }),
+            422,
+            "The name is empty",
+        ),
+        (
+            json!({ "newInitiative": aim("Box", "2027-02-30") }),
+            422,
+            "This day does not exist",
+        ),
+        (json!({ "signedIn": "somebody else" }), 409, ""),
+        (json!({ "newest": 1 }), 409, ""),
+        (json!({ "draft": 9 }), 409, ""),
+    ] {
+        let (was, why) = orchard.refused(&path, &with(more.clone()));
+        assert!(was == status && why.contains(says), "{more}: {was} {why}");
+    }
+    assert_eq!(orchard.get("/api/initiatives"), json!([]));
+    assert_eq!(orchard.get(&path), json!([]));
+    assert_eq!(orchard.get("/api/projects")[0]["lead"]["run"], json!(null));
+
+    let told = orchard.tap(&path, &tap);
+    let made = orchard.get("/api/initiatives");
+    assert_eq!(
+        (&made[0]["name"], &made[0]["goal"], &made[0]["projectId"]),
+        (&json!("Recipe box"), &json!(WISH), &json!(project))
+    );
+    assert_eq!(told[0]["initiative"]["initiativeId"], made[0]["id"]);
+    // The very same tap again, and the same words from another window that has not seen them.
+    assert_eq!(orchard.tap(&path, &tap)[0]["n"], told[0]["n"]);
+    assert_eq!(orchard.refused(&path, &with(json!({}))).0, 409);
+    assert_eq!(answered(&orchard, &project), whole_talk());
+    let after = orchard.get("/api/initiatives");
+    assert_eq!(
+        (after.as_array().unwrap().len(), &after[0]["id"]),
+        (1, &made[0]["id"])
+    );
     orchard.stop();
 }
 

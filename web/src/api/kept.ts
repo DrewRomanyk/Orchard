@@ -1,5 +1,5 @@
 /**
- * What the owner wrote for a new task, and where it is for. The Host does not know it yet, so it outlives the page in the
+ * What the owner wrote for a new task or a new initiative, and where it is for. The Host does not know it yet, so it outlives the page in the
  * browser. It is in this storage as the page's half of the sign-in is (`key.ts`), and goes when the owner signs out.
  */
 export interface Kept {
@@ -19,6 +19,12 @@ export interface Whose { owner: string; demo: boolean }
 export const NEW_TASK = "new task";
 /** Holds for which project the owner writes one. */
 export const WISH_IN = `${NEW_TASK} in`;
+
+/** What the owner says about an initiative that they want. */
+export const NEW_INITIATIVE = "new initiative";
+
+/** Whether this text outlives the page. */
+export const lasts = (key: string): boolean => key.startsWith(NEW_TASK) || key.startsWith(NEW_INITIATIVE);
 
 /** The number goes up if what stands there means something else, because another version of the page wrote what is there. */
 const place = ({ demo }: Whose) => `orchard.${demo ? "demo-" : ""}words.1 `;

@@ -1320,6 +1320,7 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
         }),
         about: None,
         initiative: None,
+        aim: None,
         draft: None,
     };
     let shown = TalkShown::default();
@@ -1417,6 +1418,7 @@ async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other()
             thread: Some(UpTo { thread, newest }),
             about: None,
             initiative: None,
+            aim: None,
             draft: None,
         };
         let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());

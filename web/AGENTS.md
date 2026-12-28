@@ -21,7 +21,7 @@ One worker plays the tests of `tests/browser` in one page after the other, becau
 - Only another account, or a newer message in a thread that is handed over, stops a tap that sends words to an agent. How its last run ended stands in the conversation ([017](../docs/decisions/017-threads.md#the-conversation)).
 - `Act` takes no tap for half a second after the page moved it. In browser tests `click` taps again, as a person would, and `page.mouse` does not.
 - Text that the owner types belongs in `useDraft` or `useWords`, never in `useState`: each update of Orchard ends the sessions and loads the page again.
-- A new task is a prompt to the Lead, and [`ToLead.tsx`](src/screens/ToLead.tsx) is its only field. A test that only needs a task asks the Host with `newTask`.
+- A new task and a new initiative are a prompt to the Lead, and [`ToLead.tsx`](src/screens/ToLead.tsx) is its only field. A test that only needs a task asks the Host with `newTask`.
 - Put a `Place` beside anything that can be refused.
 - What takes the focus by itself, such as a page or an answer, goes through [`focus.ts`](src/ui/focus.ts). Else the owner types into nothing. Only a tap moves it directly.
 
@@ -62,7 +62,7 @@ A stranger's page in a closed frame ([`Panel.tsx`](src/screens/Panel.tsx), [the 
 
 - Nobody can see from outside whether a tap was in the frame. So `useTap` takes only one that cannot have been elsewhere, and everything else becomes a line that the owner may look at.
 - The frame's policy is [the Host's](../crates/host/src/panel/policy.txt), and the mock and the trial read the same file. Whoever changes it runs `test:panel`: Safari has no `connection-allowlist`, so holes that Chrome closes twice are open there.
-- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides that and the settings, only what the owner typed for a new task is kept in the browser ([`kept.ts`](src/api/kept.ts)), until they send it, clear it or sign out.
+- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides that and the settings, only what the owner typed for a new task or initiative is kept in the browser ([`kept.ts`](src/api/kept.ts)), until they send it, clear it or sign out.
 
 ## Tests against the real Host
 
