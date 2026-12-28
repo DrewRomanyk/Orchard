@@ -386,14 +386,14 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
             },
         ] {
             let late = store
-                .answer_and_go_on(tap(), choice, receiver, wrong)
+                .answer_and_go_on(tap(), &[choice], receiver, wrong)
                 .await?;
             assert_eq!(late, Tapped::Refused(Refusal::Outdated), "{wrong:?}");
         }
         let on = on("codex", &Asks::NOTHING, 0);
         let same = named(title);
-        done(store.answer_and_go_on(same, choice, receiver, on).await?);
-        let again = store.answer_and_go_on(same, choice, receiver, on).await?;
+        done(store.answer_and_go_on(same, &[choice], receiver, on).await?);
+        let again = store.answer_and_go_on(same, &[choice], receiver, on).await?;
         assert_eq!(again, Tapped::Repeat(question.clone()));
         let number = goes_on(&task).await?.unwrap().number;
         let phase = desk.phases(&task).await?.remove(position).0;
@@ -495,7 +495,7 @@ async fn an_answer_to_a_run_for_nobody_known_lets_nothing_go_on() -> Result<()> 
         without: None,
         starts_from: &from,
     };
-    done(store.answer_and_go_on(tap(), choice, receiver, on).await?);
+    done(store.answer_and_go_on(tap(), &[choice], receiver, on).await?);
     let who = Some("another gateway");
     let start = store.start_approved("home", &worker.phase, "", order(), who);
     let ask = Refusal::Handoff(Blocked::AskOwner);

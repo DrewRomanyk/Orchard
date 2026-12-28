@@ -1618,6 +1618,9 @@ sent! {
         project: String,
         at: String,
         ; phase_id: Id, request_id: Id, artifact_id: Id, action_id: Id,
+        /// How many open questions of one run this stands for, if there is more than one. `requestId`
+        /// is the first of them. Those that the Lead has are not counted while others wait for the owner.
+        questions: i64,
         /// Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote.
         why: String,
         /// What the worker said or did last, while it is at work.
@@ -3570,8 +3573,20 @@ received! {
         working: bool,
         outdates: Option<Id>,
         /// With the same tap: the phase goes on once, as soon as it can. Absent only records the
-        /// answer.
+        /// answer. Refused if a question of the phase would still be open after it.
         continues: Option<Continues>,
+        /// The answers to other questions of the same run. All are recorded, or none.
+        more: Option<Vec<MoreAnswer>>,
+    }
+
+    /// Its fields are as in `Answer`.
+    struct MoreAnswer {
+        question_id: Id,
+        version: i64,
+        publication: i64,
+        wording: Option<i64>,
+        response_id: Option<Id>,
+        note: Option<String>,
     }
 
     /// `Phase.run` on screen, which goes on with the same account, model and effort. Refused if it was

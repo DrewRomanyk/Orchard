@@ -326,6 +326,22 @@ mod tests {
         ] {
             refusal(&help, &decision, change);
         }
+        let mut more = decision.clone();
+        for first_only in ["textFormat", "presentation"] {
+            more.as_object_mut().unwrap().remove(first_only);
+        }
+        let with = |more: Value| json!({ "moreQuestions": [more] });
+        let mut all = failure.clone();
+        all["moreQuestions"] = json!([more, failure]);
+        assert_eq!(check(&help, &all), Ok(()));
+        refusal(&help, &decision, with(decision.clone()));
+        refusal(&help, &decision, with(all));
+        for missing in ["subjectRevision", "recommendation", "options", "goal"] {
+            let mut more = more.clone();
+            more.as_object_mut().unwrap().remove(missing);
+            let why = refusal(&help, &decision, with(more));
+            assert!(why.contains("moreQuestions[0]") && why.contains(missing), "{why}");
+        }
         let design = &decision["designRef"];
         assert!(refusal(&help, &failure, json!({"designRef": design})).contains("subjectRevision"));
         let empty = check(&help, &json!({})).unwrap_err();
@@ -370,6 +386,12 @@ mod tests {
                 .collect(),
             "findings" => each
                 .map(|n| json!({"weight": "small", "text": n.to_string(), "evidence": "e"}))
+                .collect(),
+            "questions" => each
+                .map(|n| {
+                    json!({"kind": "clarification", "goal": "g", "situation": "s",
+                        "ask": n.to_string(), "blocking": true, "safeDefault": "d"})
+                })
                 .collect(),
             "number" => size.into(),
             other => panic!("{other}"),
@@ -467,15 +489,15 @@ mod tests {
 
     /// Nothing the Host refuses for its size alone would pass the published contract, with every
     /// character as long as JSON can make it. Only a list of twenty long designs has to be in
-    /// plain letters for that, and a full list of findings beside full gaps in any script that is
-    /// not escaped.
+    /// plain letters for that. A full list of findings beside full gaps, and five full questions, have
+    /// to be in any script that is not escaped.
     #[test]
     fn the_largest_call_a_contract_allows_gets_through() {
         for tool in crate::Tool::ALL {
             let around = 4096; // The rest of the message: its ID, `_meta` and the tool's name.
             let sign = match tool {
                 crate::Tool::ProposeTasks => 1,
-                crate::Tool::FinishPhase => 4,
+                crate::Tool::FinishPhase | crate::Tool::RequestHelp => 4,
                 _ => 12,
             };
             let largest = around + largest(&for_a_model(&tool.contract()), sign);

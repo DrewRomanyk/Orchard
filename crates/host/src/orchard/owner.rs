@@ -2418,14 +2418,28 @@ impl OwnerDesk for Orchard {
     async fn answer(&self, owner: &str, request: &str, answer: Answer) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let view = self.request_view(request).await?;
-        let choice = Choice {
+        let mut choices = vec![Choice {
             request,
             version: answer.version,
             publication: answer.publication,
             wording: answer.wording.unwrap_or(view.worded.number),
             response: answer.response_id.as_deref(),
             note: answer.note.as_deref().unwrap_or_default(),
-        };
+        }];
+        for one in answer.more.iter().flatten() {
+            let wording = match one.wording {
+                Some(wording) => wording,
+                None => self.request_view(&one.question_id).await?.worded.number,
+            };
+            choices.push(Choice {
+                request: &one.question_id,
+                version: one.version,
+                publication: one.publication,
+                wording,
+                response: one.response_id.as_deref(),
+                note: one.note.as_deref().unwrap_or_default(),
+            });
+        }
         let tap = tap(owner, &answer.request_id);
         let receiver = Receiver {
             generation: answer.generation,
@@ -2433,14 +2447,14 @@ impl OwnerDesk for Orchard {
             outdates: answer.outdates.as_deref(),
         };
         let done = match &answer.continues {
-            None => self.store.answer(tap, choice, receiver).await?,
+            None => self.store.answer(tap, &choices, receiver).await?,
             Some(on) => {
                 if !self.store.was_made(tap).await? {
                     self.same_person(&on.account_id, &on.signed_in)?;
                 }
                 let asks = asks::asked(on.asks.as_ref());
                 (self.store)
-                    .answer_and_go_on(tap, choice, receiver, goes_on(on, &asks))
+                    .answer_and_go_on(tap, &choices, receiver, goes_on(on, &asks))
                     .await?
             }
         };

@@ -909,8 +909,9 @@ told! {
     struct Question {
         #[serde(flatten)]
         request: HelpRequest,
-        /// The approval the question is about.
-        design: ApprovedDesign,
+        /// The approval the question is about. Absent if an earlier question of the same task has it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        design: Option<ApprovedDesign>,
         /// As in the brief of a worker there.
         #[serde(skip_serializing_if = "Option::is_none")]
         origin: Option<String>,
@@ -1214,6 +1215,9 @@ taken! {
         options: Vec<Choice>,
         requested_scope: Option<String>,
         presentation: Option<Presentation>,
+        /// The first one is the call itself.
+        #[serde(default)]
+        more_questions: Vec<RequestHelp>,
     }
 
     struct DesignRef { artifact_ref: String, revision: Option<String>, }

@@ -178,7 +178,12 @@ impl FromThePage for Store {
             Some(request) => self.shows(&request.phase).await?,
             None => None,
         };
-        self.answer(tap, choice, receiver(shown, outdates)).await
+        let answered = self.answer(tap, &[choice], receiver(shown, outdates));
+        Ok(match answered.await? {
+            Tapped::Done(mut receipts) => Tapped::Done(receipts.remove(0)),
+            Tapped::Repeat(about) => Tapped::Repeat(about),
+            Tapped::Refused(why) => Tapped::Refused(why),
+        })
     }
 
     async fn note_now(
@@ -483,11 +488,9 @@ impl Team {
 
     async fn ask_as(&self, worker: &Worker, after: i64, asking: &Asking) -> Result<String> {
         let files = format!("{}-{after}", worker.phase);
-        let asked = self.one.ask(worker, saving(after, &files), asking, OPEN);
-        match asked.await? {
-            Asked::New(id) => Ok(id),
-            other => panic!("{other:?}"),
-        }
+        let all = std::slice::from_ref(asking);
+        let asked = self.one.ask(worker, saving(after, &files), all, OPEN);
+        Ok(new(asked.await?).remove(0))
     }
 
     async fn finish(&self, worker: &Worker, after: i64, files: &str) -> Result<String> {
@@ -617,6 +620,14 @@ async fn cut_short<T>(pauses: usize, work: impl Future<Output = T>) -> Option<T>
     .await
 }
 
+/// The questions that were just asked.
+fn new(asked: Asked) -> Vec<String> {
+    match asked {
+        Asked::New(ids) => ids,
+        other => panic!("{other:?}"),
+    }
+}
+
 fn refused<T>(why: Refusal) -> Tapped<T> {
     Tapped::Refused(why)
 }
@@ -637,13 +648,13 @@ async fn of_two_answers_one_counts_and_nothing_starts() -> Result<()> {
         choice(&question, Some(1), ""),
     );
     let (a, b) = tokio::try_join!(
-        team.one.answer(tap(), yes, ENDED),
-        team.two.answer(tap(), no_, ENDED)
+        team.one.answer(tap(), &[yes], ENDED),
+        team.two.answer(tap(), &[no_], ENDED)
     )?;
     let receipt = match (a, b) {
-        (Tapped::Done(first), second) | (second, Tapped::Done(first)) => {
+        (Tapped::Done(mut first), second) | (second, Tapped::Done(mut first)) => {
             assert_eq!(second, no(Refused::Answered));
-            first
+            first.remove(0)
         }
         other => panic!("{other:?}"),
     };
@@ -848,9 +859,8 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
             left_out: None,
             starts: None,
         };
-        let answer = team
-            .one
-            .answer(tap(), choice(&question, Some(0), ""), ENDED);
+        let yes = [choice(&question, Some(0), "")];
+        let answer = team.one.answer(tap(), &yes, ENDED);
         let approve = team.two.approve(tap(), &task, shown);
         // Whichever is asked for first usually wins, so take turns.
         let (answered, approved) = if round % 2 == 0 {
@@ -978,7 +988,7 @@ async fn asking_saves_handles_and_ends_the_run_together() -> Result<()> {
             Progress::NotHanded,
         ),
     ] {
-        let asked = team.one.ask(&worker, wrong, &asking("A?"), OPEN).await?;
+        let asked = team.one.ask(&worker, wrong, &[asking("A?")], OPEN).await?;
         assert_eq!(asked, Asked::NotSaved(why));
         let finished = team.one.finish(&worker, wrong, "", &[], None).await?;
         assert!(matches!(finished, Finished::NotSaved(_)));
@@ -992,21 +1002,21 @@ async fn asking_saves_handles_and_ends_the_run_together() -> Result<()> {
         let old = saving(after, ["c1", "c2"][after as usize]);
         let finished = team.one.finish(&saver, old, "", &[], None).await?;
         assert_eq!(finished, Finished::NotSaved(Progress::OutOfOrder));
-        let asked = team.one.ask(&saver, old, &asking("A?"), OPEN).await?;
+        let asked = team.one.ask(&saver, old, &[asking("A?")], OPEN).await?;
         assert!(matches!(asked, Asked::NotSaved(_)), "{asked:?}");
     }
     assert_eq!(team.view().await?.summary.requests, []);
     assert_eq!(team.two.latest_save("home", build).await?, None);
     assert_eq!(team.statuses().await?[0], Status::Working);
 
-    let asked = team.one.ask(&worker, first, &asking("A?"), OPEN).await?;
-    let Asked::New(id) = asked else { panic!() };
-    let again = team.two.ask(&worker, first, &asking("A?"), OPEN).await?;
-    assert_eq!(again, Asked::Already(id));
+    let asked = team.one.ask(&worker, first, &[asking("A?")], OPEN).await?;
+    let ids = new(asked);
+    let again = team.two.ask(&worker, first, &[asking("A?")], OPEN).await?;
+    assert_eq!(again, Asked::Already(ids));
     let fenced = Asked::NotSaved(Progress::Fenced);
-    let more = asking("B?");
+    let more = [asking("B?")];
     let more = team.two.ask(&worker, saving(1, "c2"), &more, OPEN);
-    assert_eq!(more.await?, fenced, "one question for each run");
+    assert_eq!(more.await?, fenced, "a run asks once");
     let phase = team.phase(build).await?;
     let save = phase.save.unwrap();
     assert_eq!((&*save.commit, &*save.note), ("c1", "Halfway"));
@@ -2188,8 +2198,8 @@ async fn a_crash_while_asking_or_finishing_leaves_all_or_nothing() -> Result<()>
         fresh_worker,
         async |_, host, _, worker, _| {
             let worker = worker.unwrap();
-            let question = asking("A?");
-            let asked = host.ask(worker, saving(0, "c1"), &question, OPEN);
+            let questions = [asking("A?"), asking("B?")];
+            let asked = host.ask(worker, saving(0, "c1"), &questions, OPEN);
             match asked.await? {
                 Asked::New(_) => Ok(true),
                 Asked::Already(_) => Ok(false),
@@ -2198,7 +2208,7 @@ async fn a_crash_while_asking_or_finishing_leaves_all_or_nothing() -> Result<()>
         },
         "SELECT count(*) FROM requests JOIN runs USING(space,phase,generation)
         JOIN workers USING(space,phase,generation) JOIN saves USING(space,phase,generation)
-        JOIN wordings ON request=id WHERE ending='asked' AND workers.state='fenced'",
+        JOIN wordings ON request=id WHERE ending='asked' AND workers.state='fenced' AND place=2",
     )
     .await?;
     cuts(
@@ -2482,9 +2492,9 @@ async fn an_older_answer_lets_no_newer_run_go_on() -> Result<()> {
         starts_from: &from,
     };
     let other = choice(&question, Some(1), "");
-    let late = team.one.answer_and_go_on(tap(), other, last, on).await?;
+    let late = team.one.answer_and_go_on(tap(), &[other], last, on).await?;
     assert_eq!(late, refused(Refusal::Outdated));
-    done(team.one.answer(tap(), other, last).await?);
+    done(team.one.answer(tap(), &[other], last).await?);
     assert_eq!(team.view().await?.summary.plan.goes_on, []);
     assert!(team.one.to_start("home").await?.is_empty());
     Ok(())
@@ -2582,7 +2592,7 @@ async fn a_lead_cannot_decide_or_permit_or_leave_its_project() -> Result<()> {
     let ended = team.one.finish_lead(&worker, saving(0, "x")).await?;
     assert_eq!(ended, Progress::WrongRole);
     let wrong = Asked::NotSaved(Progress::WrongRole);
-    let question = asking("E?");
+    let question = [asking("E?")];
     let asked = team.one.ask(&lead, saving(0, "x"), &question, OPEN);
     assert_eq!(asked.await?, wrong);
     let finished = team
@@ -2742,9 +2752,8 @@ async fn the_lead_and_the_owner_at_once_leave_one_order_of_events() -> Result<()
         let interpret = team
             .one
             .interpret(&lead, choice(&question, Some(0), ""), "x", OPEN);
-        let answer = team
-            .two
-            .answer(tap(), choice(&question, Some(1), ""), ENDED);
+        let other = [choice(&question, Some(1), "")];
+        let answer = team.two.answer(tap(), &other, ENDED);
         let (lead_said, answered) = if round % 2 == 0 {
             tokio::try_join!(interpret, answer)?
         } else {
@@ -2815,11 +2824,9 @@ async fn a_question_skips_a_lead_that_may_not_start_and_says_why() -> Result<()>
     done(team.one.set_balanced(tap(), "codex", true, false).await?);
     let task = team.new_task(project).await?;
     let worker = team.start(&team.phases_of(&task).await?[0]).await?;
-    let question = asking("?");
+    let question = [asking("?")];
     let asked = team.one.ask(&worker, saving(0, "c"), &question, DENIED);
-    let Asked::New(id) = asked.await? else {
-        panic!()
-    };
+    let id = new(asked.await?).remove(0);
     assert_eq!(team.with(&id).await?, skipped(Skip::Denied), "by the Host");
     assert_eq!(ask().await?, WITH_LEAD);
 
@@ -2902,11 +2909,9 @@ async fn paid_by_use_needs_a_yes_for_the_account_and_one_in_the_project() -> Res
         route: claude.route(),
         ..OPEN
     };
-    let question = asking("?");
+    let question = [asking("?")];
     let asked = (team.one).ask(&worker, saving(0, "c"), &question, plan);
-    let Asked::New(id) = asked.await? else {
-        panic!()
-    };
+    let id = new(asked.await?).remove(0);
     assert_eq!(team.with(&id).await?, not_allowed);
 
     // Other settings, and then a plan in its place.
@@ -5115,8 +5120,8 @@ async fn a_repeated_end_of_a_run_has_to_bring_the_same_save() -> Result<()> {
     let team = Team::open().await?;
     let build = &team.phases[0];
     let worker = team.start(build).await?;
-    let question = asking("A?");
-    let id = team.ask_as(&worker, 0, &question).await?;
+    let question = [asking("A?")];
+    let id = team.ask_as(&worker, 0, &question[0]).await?;
     let files = format!("{build}-0");
     let same = saving(0, &files);
     let others = |same| {
@@ -5137,7 +5142,7 @@ async fn a_repeated_end_of_a_run_has_to_bring_the_same_save() -> Result<()> {
         ]
     };
     let ask = |saving| team.two.ask(&worker, saving, &question, OPEN);
-    assert_eq!(ask(same).await?, Asked::Already(id.clone()));
+    assert_eq!(ask(same).await?, Asked::Already(vec![id.clone()]));
     for other in others(same) {
         let asked = ask(other).await?;
         assert_eq!(asked, Asked::NotSaved(Progress::Fenced), "{other:?}");

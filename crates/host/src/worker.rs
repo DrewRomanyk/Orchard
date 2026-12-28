@@ -258,7 +258,7 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
             "Your work is saved, and Orchard waits now. This run has ended. End your turn now."
         }
         (Tool::RequestHelp, _) => {
-            "Your work is saved and the question is sent. This run has ended. End your turn now."
+            "Your work is saved and what you asked is sent. This run has ended. End your turn now."
         }
         (Tool::FinishPhase, _) => {
             "Your work is saved and proposed. This run has ended. End your turn now."
@@ -409,6 +409,12 @@ mod tests {
         let mut help = example("request-help/decision.json");
         help["attempts"] = json!(["Read the design."]);
         help["requestedScope"] = json!("None");
+        fits::<RequestHelp>(Tool::RequestHelp, help.clone());
+        let mut more = help.clone();
+        for ignored in ["textFormat", "presentation"] {
+            more.as_object_mut().unwrap().remove(ignored);
+        }
+        help["moreQuestions"] = json!([more]);
         fits::<RequestHelp>(Tool::RequestHelp, help);
         fits::<SubmitFeedback>(
             Tool::SubmitFeedback,
