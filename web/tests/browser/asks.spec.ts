@@ -195,7 +195,7 @@ test("the next worker of a phase asks for the same, and an older choice is one t
   const open = await picker(card);
   const max = earlier.locator("[data-row]").filter({ hasText: "Opus 9 · max" });
   await expect(max).toHaveAttribute("aria-current", "true");
-  await tapRow(open.getByRole("group", { name: "Effort" }).getByRole("radio", { name: "low" }));
+  await tapRow(open.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "low" }));
   await says(card, "Claude Code, Opus 9 · low");
   await expect(earlier.locator("[aria-current]")).toHaveCount(0);
   await expect(open.getByRole("radio", { name: "low" })).toBeChecked();

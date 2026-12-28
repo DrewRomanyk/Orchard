@@ -184,7 +184,7 @@ function NeedsYou({ work, lines, artifacts }: { work: Work; lines: Waiting[] | u
 const idOf = (key: string) => `needs-${key.replaceAll(" ", "-")}`;
 
 /** One grid for the whole table, so that the column of the projects is as wide as their longest name. The first and the last column hold the padding of the row too. */
-const WIDE = "@4xl:grid @4xl:gap-x-3 @4xl:grid-cols-[7.5rem_minmax(0,5fr)_fit-content(11rem)_8.5rem_3.5rem_minmax(12rem,2.2fr)]";
+const WIDE = "@4xl:grid @4xl:gap-x-3 @4xl:grid-cols-[7.5rem_minmax(0,5fr)_fit-content(12.5rem)_8.5rem_3.5rem_minmax(12rem,2.2fr)]";
 const WITHIN = "@4xl:col-span-full @4xl:grid @4xl:grid-cols-subgrid";
 
 /** Some browsers forget that something is a table once it is laid out another way, so the roles say it again. What needs the owner is the one table with a frame and heads. */
