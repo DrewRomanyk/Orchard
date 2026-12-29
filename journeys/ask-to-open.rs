@@ -902,6 +902,12 @@ fn a_tap_after_a_right_opened_it_hears_that() {
 /// The page says so only as long as it is true: not while the kind that opens it is hidden, and again after that.
 #[test]
 fn work_that_came_back_asks_to_be_opened_only_while_somebody_can_open_it() {
+    for taps_while_hidden in [false, true] {
+        opens_only_while_somebody_can(taps_while_hidden);
+    }
+}
+
+fn opens_only_while_somebody_can(taps_while_hidden: bool) {
     let (desk, orchard, project) = begun(None);
     allow(&orchard, &project, ("by_itself", true, false));
     let task = orchard.add_task(&project, "Alarms");
@@ -937,10 +943,18 @@ fn work_that_came_back_asks_to_be_opened_only_while_somebody_can_open_it() {
     differs(&orchard, json!({ "create": { "hide": true } }), json!({}));
     assert_eq!(orchard.task(&task).get("rulesRest"), None);
     assert_eq!(orchard.refused(&let_act, &tap(&before)).0, 409);
-    differs(&orchard, json!({}), json!({}));
-    let rests = asks();
-    assert_eq!(desk.branches(), 0, "nobody tapped");
-    orchard.tap(&let_act, &tap(&rests));
+    if taps_while_hidden {
+        // Nobody can ask about it, and that does not keep the owner from letting rules act.
+        let nothing = json!({"tasks": [{"taskId": task, "since": before["since"], "then": []}]});
+        orchard.tap(&let_act, &nothing);
+        assert_eq!(desk.branches(), 0, "it is hidden");
+        differs(&orchard, json!({}), json!({}));
+    } else {
+        differs(&orchard, json!({}), json!({}));
+        let rests = asks();
+        assert_eq!(desk.branches(), 0, "nobody tapped");
+        orchard.tap(&let_act, &tap(&rests));
+    }
     desk.is_there_once(&orchard, &task);
     orchard.stop();
 }
