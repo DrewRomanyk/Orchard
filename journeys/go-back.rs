@@ -1,3 +1,4 @@
+// Guards rights, data: an upgrade can be taken back without a loss
 //! An upgrade changes the data for good, so Orchard keeps what was there before. The older Orchard is
 //! this one here, with data that has a smaller number.
 #![cfg_attr(on_a_mac_too, doc = "Copies and moves whole folders")]
@@ -10,7 +11,7 @@ use std::{
     collections::BTreeSet,
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
@@ -174,7 +175,30 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     assert_eq!(self::number(&place), number + 1);
     assert!(run.join("Unsaved.txt").exists());
 
+    // The older Orchard knows only the first of these runs.
+    let of_runs = [("plugin-notes", ""), ("tool-logs", ".log")];
+    let private = |folder: &str| place.data().join("private").join(folder);
+    for (folder, end) in of_runs {
+        for run in ["p3-1", "p3-2"] {
+            fs::create_dir_all(private(folder).join(format!("{run}{end}"))).unwrap();
+        }
+        fs::create_dir_all(private(folder).join("photos")).unwrap();
+        fs::set_permissions(private(folder), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    // A plugin takes notes that are gone for the end of a run only if this is still the same folder.
+    let which = || fs::metadata(private("plugin-notes")).unwrap().ino();
+    let notes = which();
+
     let kept = went_back(&place, &["--runs-may-go-on"], &format!("{number}\n"));
+    assert_eq!(which(), notes);
+    for (folder, end) in of_runs {
+        let is_there = |run: &str| private(folder).join(format!("{run}{end}")).exists();
+        assert!(is_there("p3-1") && !is_there("p3-2"), "{folder}");
+        assert!(private(folder).join("photos").exists(), "{folder}");
+        let away = kept.join("private").join(folder);
+        assert!(away.join(format!("p3-2{end}")).exists(), "{folder}");
+        assert_eq!(fs::read_dir(away).unwrap().count(), 1, "{folder}");
+    }
     assert_eq!(self::number(&place), number);
     assert!(kept.join("work/p3-2/Unsaved.txt").exists());
     let copy = fs::read_dir(kept.join("private/projects")).unwrap().next();
@@ -1283,10 +1307,13 @@ fn going_back_can_break_off_after_every_step() {
         "private/projects",
         "private/notes",
     ];
+    // Of a run that the older data does not know, beside folders that stay.
+    let of_run = ["private/plugin-notes/p99-1", "private/tool-logs/p99-1.log"];
     let mut steps = 0;
     loop {
         Orchard::start(&place).stop();
         mark(&marks, "newer");
+        mark(&of_run, "newer");
         let at = format!("going back:{}", steps + 1);
         let done = go_back(&place, &[&older], "", &at);
         let is_over = done.status.success();
@@ -1299,7 +1326,7 @@ fn going_back_can_break_off_after_every_step() {
         }
         assert_eq!(number(&place).to_string(), older, "{at}");
         let newest = newer(&place).pop_last().unwrap();
-        for folder in marks {
+        for folder in marks.iter().chain(&of_run) {
             let mark = Path::new(folder).join("newer");
             assert!(!place.data().join(&mark).exists(), "{at}: {mark:?}");
             assert!(newest.join(&mark).exists(), "{at}: {mark:?}");
@@ -1313,7 +1340,7 @@ fn going_back_can_break_off_after_every_step() {
             break;
         }
     }
-    assert_eq!(steps, 13);
+    assert_eq!(steps, 15);
 }
 
 #[test]
@@ -1321,14 +1348,22 @@ fn a_kill_in_the_middle_costs_no_copy_and_only_the_last_three_stay() {
     let place = Place::new();
     Orchard::start(&place).stop();
     let number = make_older(&place);
-    // The last two are the owner's.
-    let owned = ["data-1-keep", "data-3 copy"];
+    // The last ones are the owner's.
+    let owned = [
+        "data-1-keep",
+        "data-3 copy",
+        ".data-holiday.old",
+        ".new.notes.old",
+    ];
     for old in ["data-1", "data-2", "data-3"].iter().chain(&owned) {
         fs::create_dir_all(before(&place).join(old)).unwrap();
     }
     fs::set_permissions(before(&place), fs::Permissions::from_mode(0o700)).unwrap();
     // As the Host left it that died while it copied.
     fs::create_dir_all(before(&place).join("new/projects")).unwrap();
+    // Or removed one.
+    fs::create_dir_all(before(&place).join(".data-1.12-0.old/projects")).unwrap();
+    fs::create_dir_all(before(&place).join(".new.12-1.old/projects")).unwrap();
     let made = format!("data-{number}");
     for _ in 0..2 {
         let said = ends(&place, ("ORCHARD_DIE_AT", "upgraded")).stdout;

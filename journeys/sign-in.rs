@@ -1,3 +1,4 @@
+// Guards rights, leaves: only the owner gets in, and only from Orchard's page
 //! Only the owner gets in, and only from Orchard's own page. Every case is a real request to a
 //! real Host. What is behind the Host is a stand-in.
 #![cfg(unix)]
@@ -1055,7 +1056,8 @@ fn sample_of(answer: &str) -> Value {
             path: "/home/owner/garden".into()
         }),
         "Begun" => json!(orchard_host::types::Begun {
-            project_id: "p-1".into()
+            project_id: "p-1".into(),
+            initiative_id: None,
         }),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),

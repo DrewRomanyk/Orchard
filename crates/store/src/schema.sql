@@ -272,6 +272,47 @@ CREATE TABLE IF NOT EXISTS publications (
     FOREIGN KEY (space, task, revision) REFERENCES revisions (space, task, number)
 ) STRICT;
 
+-- What the workflow of a task leaves to the owner, by name: a phase of it (`part_of` in `phases`), or a
+-- step (`name` there). A phase that the Host does by itself has no row in `phases` and can be here too.
+-- `advice` is 1 if the design recommends it and 0 if it advises against it, with `why`. It switches
+-- nothing on, and is NULL if nobody said anything.
+CREATE TABLE IF NOT EXISTS optional_parts (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    part TEXT NOT NULL CHECK (part IN ('phase', 'step')),
+    name TEXT NOT NULL,
+    advice INTEGER CHECK (advice IN (0, 1)),
+    why TEXT,
+    PRIMARY KEY (space, task, part, name),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    CHECK ((advice IS NULL) = (why IS NULL))
+) STRICT;
+
+-- What the owner chose in each approval, one row for each optional part. Only the newest approval
+-- counts, and a part without a row there is off.
+CREATE TABLE IF NOT EXISTS optional_choices (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    publication INTEGER NOT NULL,
+    part TEXT NOT NULL,
+    name TEXT NOT NULL,
+    is_on INTEGER NOT NULL CHECK (is_on IN (0, 1)),
+    PRIMARY KEY (space, task, publication, part, name),
+    FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number),
+    FOREIGN KEY (space, task, part, name) REFERENCES optional_parts (space, task, part, name)
+) STRICT;
+
+-- The steps that are off now, because the owner did not switch on the step itself or its phase.
+CREATE VIEW IF NOT EXISTS steps_off AS
+SELECT p.space, p.task, p.id AS phase
+FROM phases p
+WHERE EXISTS (SELECT 1 FROM optional_parts o WHERE o.space = p.space AND o.task = p.task
+    AND iif(o.part = 'step', p.name, p.part_of) = o.name
+    AND NOT EXISTS (SELECT 1 FROM optional_choices c
+        WHERE c.space = o.space AND c.task = o.task AND c.part = o.part AND c.name = o.name
+        AND c.is_on = 1 AND c.publication = (SELECT max(b.number) FROM publications b
+            WHERE b.space = o.space AND b.task = o.task)));
+
 -- A phase has one worker. A fenced worker keeps its place until someone replaces it. `automatic`
 -- means that Orchard started it by itself, without a tap of the owner. Nobody reads `reviewed_by` any
 -- more, and only older data has it. `undone_after` is NULL until earlier work is opened again. Then it is
@@ -293,6 +334,13 @@ CREATE TABLE IF NOT EXISTS workers (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_worker ON workers (space, phase) WHERE state <> 'replaced';
+
+-- Whatever asks for it, nobody works on a step that is off.
+CREATE TRIGGER IF NOT EXISTS nobody_works_on_what_is_off BEFORE INSERT ON workers
+WHEN EXISTS (SELECT 1 FROM steps_off o WHERE o.space = new.space AND o.phase = new.phase)
+BEGIN
+    SELECT RAISE(ABORT, 'the owner did not switch on this optional step');
+END;
 
 -- For every way in which earlier work is opened again. `redo_after` only knows the last time.
 CREATE TRIGGER IF NOT EXISTS workers_undone AFTER UPDATE OF redo_after ON phases BEGIN
@@ -1325,7 +1373,7 @@ AND r.publication = (SELECT max(b.number) FROM publications b
 AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space = q.space AND x.task = q.task
     AND x.taken_up IS NULL);
 
--- What a Lead was asked about tasks that are dropped now. It gets them once they are taken up.
+-- What a Lead was asked about tasks that are dropped now. Once they are taken up, it gets what it had read.
 CREATE VIEW IF NOT EXISTS resting_questions AS
 SELECT e.space, e.seq FROM events e JOIN requests r ON r.space = e.space AND r.id = e.artifact
 JOIN drops d ON d.space = r.space AND d.task = r.task AND d.taken_up IS NULL
@@ -1384,7 +1432,7 @@ JOIN phases p ON p.space = r.space AND p.id = r.phase
 WHERE o.taken_back IS NULL AND o.publication = (SELECT max(b.number) FROM publications b
     WHERE b.space = o.space AND b.task = o.task);
 
--- The accepted result of each whole task: the one of its last phase that was not left out.
+-- The accepted result of each whole task: the one of its last phase that is on and was not left out.
 CREATE VIEW IF NOT EXISTS task_results AS
 SELECT p.space, p.project, p.task, r.id AS result, r.files, r.rowid AS turn
 FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
@@ -1392,7 +1440,8 @@ FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
 WHERE p.task IS NOT NULL AND (EXISTS (SELECT 1 FROM left_out_now o
         WHERE o.space = p.space AND o.result = r.id)
     OR NOT EXISTS (SELECT 1 FROM phases l
-        WHERE l.space = p.space AND l.task = p.task AND l.position > p.position));
+        WHERE l.space = p.space AND l.task = p.task AND l.position > p.position
+        AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = l.space AND x.phase = l.id)));
 
 -- A newer commit of the base branch came into the work on a phase, as the save of this number. From
 -- that save on the work counts as begun at `start`. `into_work` is the commit it was joined with, and
@@ -1413,15 +1462,23 @@ CREATE TABLE IF NOT EXISTS joined (
     FOREIGN KEY (space, phase, save) REFERENCES saves (space, phase, number)
 ) STRICT;
 
--- What the rules need to know about each phase, from one moment. `base` is the commit the
--- previous phase was accepted at, or the one that a review is about. `save` and `files` are the latest save that counts, and
--- `started_from` is where the work that counts began.
+-- What the rules need to know about each phase that is on, from one moment. One that is off has no row,
+-- so nothing starts it, lists it or waits for it. `is_first` is 1 if none that is on comes before it.
+-- `base` is the commit the previous phase was accepted at, or the one that a review is about. `save` and
+-- `files` are the latest save that counts, and `started_from` is where the work that counts began.
+-- `task_began` is where the first work on the whole task began, whether it still counts or not.
 CREATE VIEW IF NOT EXISTS phase_facts AS
 SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
+    NOT EXISTS (SELECT 1 FROM phases e WHERE e.space = p.space AND e.task = p.task
+        AND e.position < p.position
+        AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = e.space AND x.phase = e.id))
+        AS is_first,
     (SELECT coalesce(max(b.number), 0) FROM publications b
         WHERE b.space = p.space AND b.task = p.task) AS publication,
     (SELECT r.files FROM phases q JOIN results r ON r.space = q.space AND r.phase = q.id
-        WHERE q.space = p.space AND q.task = p.task AND q.position = p.position - 1
+        WHERE q.space = p.space AND q.task = p.task AND q.position = (SELECT max(e.position)
+            FROM phases e WHERE e.space = p.space AND e.task = p.task AND e.position < p.position
+            AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = e.space AND x.phase = e.id))
         AND r.decision = 'accepted' AND r.superseded = 0
         UNION ALL SELECT v.version FROM reviews v
         WHERE v.space = p.space AND v.task = p.task AND p.position = 1) AS base,
@@ -1438,6 +1495,9 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
         WHERE j.space = p.space AND j.phase = p.id ORDER BY j.save DESC LIMIT 1),
     (SELECT n.base FROM runs n WHERE n.space = p.space AND n.phase = p.id
         AND n.generation > p.redo_after ORDER BY n.generation LIMIT 1)) AS started_from,
+    (SELECT n.base FROM phases q JOIN runs n ON n.space = q.space AND n.phase = q.id
+        WHERE q.space = p.space AND q.task = p.task AND q.position <= p.position
+        ORDER BY q.position, n.generation LIMIT 1) AS task_began,
     EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
         AND r.decision = 'accepted' AND r.superseded = 0) AS accepted,
     EXISTS (SELECT 1 FROM left_out_now o WHERE o.space = p.space AND o.task = p.task
@@ -1454,7 +1514,8 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
     (SELECT iif(n.ended IS NULL, 'goes_on', 'over') FROM news_waits n WHERE n.space = p.space
         AND n.phase = p.id AND n.generation = (SELECT max(w.generation) FROM workers w
             WHERE w.space = p.space AND w.phase = p.id)) AS news_wait
-FROM phases p;
+FROM phases p
+WHERE NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = p.space AND x.phase = p.id);
 
 -- Which phase gets the news of a link: its own as long as that is not over, and otherwise the first
 -- one that is not. NULL after the last one, and then the owner gets it.

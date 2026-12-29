@@ -1,3 +1,4 @@
+// Guards rights, tap, data: nothing starts by itself in a paused project, also after a crash
 //! The owner pauses a project, and nothing in it starts by itself until it goes on, except for tasks
 //! that they choose. Each case runs over real connections to one SQLite file. The Host, its Leads and
 //! workers are stand-ins.
@@ -147,6 +148,11 @@ fn held_back() -> (bool, Option<String>) {
 /// With the owner, because the Lead that they gave it to ended without it.
 fn left() -> (bool, Option<String>) {
     (false, Some(Skip::NotHandled.words().into()))
+}
+
+/// With the owner, because they put its task aside before a Lead read it, and taking it up starts nothing.
+fn dropped() -> (bool, Option<String>) {
+    (false, Some("You dropped the task meanwhile.".into()))
 }
 
 const LEAD: (bool, Option<String>) = (true, None);
@@ -681,11 +687,11 @@ async fn a_lead_that_works_answers_what_it_took_before_the_pause() -> Result<()>
     store.lease(&lead, policy).await?;
     let untaken = desk.ask(&desk.ready("Untaken").await?).await?;
     // The first one is dropped during the pause and taken up again, so it was in no queue then.
-    let dropped = desk.ready("Dropped").await?;
-    let resting = desk.ask(&dropped).await?;
-    desk.drop(&dropped).await?;
+    let put_aside = desk.ready("Dropped").await?;
+    let resting = desk.ask(&put_aside).await?;
+    desk.drop(&put_aside).await?;
     done(desk.pause(Running::MayFinish).await?);
-    desk.take_up(&dropped).await?;
+    desk.take_up(&put_aside).await?;
     assert_eq!(desk.with(&taken).await?, LEAD);
     assert_eq!(desk.with(&untaken).await?, held_back());
 
@@ -694,7 +700,7 @@ async fn a_lead_that_works_answers_what_it_took_before_the_pause() -> Result<()>
     assert_eq!(done(given), None, "it works already");
     store.lease(&lead, policy).await?;
     assert_eq!(desk.with(&untaken).await?, LEAD);
-    assert_eq!(desk.with(&resting).await?, held_back());
+    assert_eq!(desk.with(&resting).await?, dropped());
 
     let asked = store.request("home", &taken).await?.unwrap();
     let choice = Choice {
@@ -772,21 +778,20 @@ async fn going_on_wakes_no_lead_for_a_question_that_it_was_only_given() -> Resul
     done(desk.give(&asked, 1, 0).await?);
     done(store.take(tap(), &first, 1).await?);
     // The task is dropped and comes back after that Lead, so its end did not give it to the owner.
-    let dropped = desk.ready("Dropped").await?;
-    let asks = done(desk.start(&dropped, 0).await?);
-    done(desk.hold(&dropped).await?);
+    let put_aside = desk.ready("Dropped").await?;
+    let asks = done(desk.start(&put_aside, 0).await?);
+    done(desk.hold(&put_aside).await?);
     let resting = desk.asks(&asks.worker).await?;
     assert_eq!(desk.with(&resting).await?, held_back());
     done(desk.give(&resting, 1, 0).await?);
-    desk.drop(&dropped).await?;
+    desk.drop(&put_aside).await?;
     desk.finish_lead(&lead).await?;
     assert_eq!(desk.with(&asked).await?, left());
     done(desk.go_on().await?);
     assert_eq!(desk.start_lead().await?, LeadStarted::NothingWaits);
-    desk.take_up(&dropped).await?;
-    let skipped = LeadStarted::Skipped(Skip::NotHandled);
-    assert_eq!(desk.start_lead().await?, skipped);
-    assert_eq!(desk.with(&resting).await?, left());
+    desk.take_up(&put_aside).await?;
+    assert_eq!(desk.start_lead().await?, LeadStarted::NothingWaits);
+    assert_eq!(desk.with(&resting).await?, dropped());
     Ok(())
 }
 
@@ -857,15 +862,15 @@ async fn a_task_dropped_under_the_lead_leaves_its_question_to_the_owner() -> Res
         desk.take_up(&task).await?;
         assert_eq!(desk.with(&taken).await?, left(), "paused: {paused}");
         assert_eq!(desk.start_lead().await?, LeadStarted::NothingWaits);
-        // What no Lead took still waits for the next one.
+        // What no Lead took would start one, so it is the owner's too.
         desk.take_up(&rests).await?;
-        let with = if paused { held_back() } else { LEAD };
-        assert_eq!(desk.with(&untaken).await?, with, "paused: {paused}");
+        assert_eq!(desk.with(&untaken).await?, dropped(), "paused: {paused}");
+        assert_eq!(desk.start_lead().await?, LeadStarted::NothingWaits);
     }
     Ok(())
 }
 
-/// Nobody would start for it, and it has 15 minutes.
+/// Nobody would start for it, and it would have 15 minutes.
 #[tokio::test]
 async fn a_task_taken_up_during_a_pause_leaves_no_question_with_the_lead() -> Result<()> {
     let desk = Desk::open().await?;
@@ -876,7 +881,7 @@ async fn a_task_taken_up_during_a_pause_leaves_no_question_with_the_lead() -> Re
     desk.drop(&task).await?;
     done(desk.pause(Running::MayFinish).await?);
     desk.take_up(&task).await?;
-    assert_eq!(desk.with(&question).await?, held_back());
+    assert_eq!(desk.with(&question).await?, dropped());
     Ok(())
 }
 
