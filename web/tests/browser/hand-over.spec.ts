@@ -384,16 +384,45 @@ test("Escape means the menu that still fades out, and not the panel behind it", 
   await expect(panel(page)).toHaveCount(0);
 });
 
+/** Opens the menu of the button that has the focus, just as directly. */
+const TAP = `document.activeElement.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }))`;
+
 test("Escape right after the tap that opens a menu leaves the panel open", async ({ page, orchard }) => {
   await orchard.open("threads/h2/task?project=prj-orchard");
   await wish(page).fill("Measure it.");
   await initiative(page).focus();
   // On a page that hangs both come before the next frame, and only that one opens the menu.
-  await page.evaluate(`document.activeElement.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true })), ${ESCAPE}`);
+  await page.evaluate(`${TAP}, ${ESCAPE}`);
   await expect(page.getByRole("menuitemradio", { name: "No initiative" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(wish(page)).toHaveValue("Measure it.");
+});
+
+test("Escape right after the tap leaves the panel open, also if a busy computer closes the menu before it decides", async ({ page, orchard }) => {
+  await orchard.open("threads/h2/task?project=prj-orchard");
+  await wish(page).fill("Measure it.");
+  await initiative(page).focus();
+  // A frame still comes there, and only it opens the menu. All timers come late.
+  await page.evaluate(() => {
+    const [later, held] = [window.setTimeout, [] as (() => void)[]];
+    window.setTimeout = ((act: () => void) => held.push(act)) as typeof setTimeout;
+    Object.assign(window, { letGo: () => {
+      window.setTimeout = later;
+      for (const one of held) one();
+    } });
+  });
+  await page.evaluate(`${TAP}, ${ESCAPE}`);
+  await expect(page.locator("[role=menu]:focus-within")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[role=menu][data-open]")).toHaveCount(0);
+  await page.evaluate("letGo()");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  // A step back would come a moment later.
+  await reads(page, "/api/inbox", () => orchard.mock.changed());
+  await expect(wish(page)).toHaveValue("Measure it.");
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
 });
 
 test("Escape closes a panel in the place of the page, also if a menu there never finished closing", async ({ page, orchard }) => {
