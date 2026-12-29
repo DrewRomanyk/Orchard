@@ -2,7 +2,7 @@
 
 ## Report a problem privately
 
-Use [GitHub's form for private reports](https://github.com/DrewRomanyk/Orchard/security/advisories/new). You also reach it from the repository's page: "Security and quality", then "Report a vulnerability". Please open no issue or pull request about it.
+Use [GitHub's form for private reports](https://github.com/Zulbi-Labs/Orchard/security/advisories/new). You also reach it from the repository's page: "Security and quality", then "Report a vulnerability". Please open no issue or pull request about it.
 
 Say which commit and system you used, what somebody can do that they should not, and the steps or a test that shows it.
 
