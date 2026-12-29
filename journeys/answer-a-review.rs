@@ -584,6 +584,28 @@ async fn only_the_agent_of_the_change_gets_findings_and_answers_them() -> Result
     Ok(())
 }
 
+/// What the owner sent back to its reviewer is no review any more, and nothing of it can be sent to Build.
+#[tokio::test]
+async fn a_review_that_went_back_to_its_reviewer_counts_no_more() -> Result<()> {
+    let (work, review) = Work::reviewed().await?;
+    let back = Decide {
+        result: &review,
+        commit: "c1",
+        publication: 1,
+        checks: &[],
+        verdict: Verdict::SendBack,
+        note: "Read the tests too.",
+    };
+    done(work.desk.store.decide(tap(), back).await?);
+    assert_eq!(work.view().await?.change_reviews, []);
+    let one = [chosen(1, FindingChoice::Follow, "")];
+    let late = work
+        .sends(tap(), &work.built().await?, &review, &one)
+        .await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    Ok(())
+}
+
 /// Orchard may send a finding by itself one day. The agent answers it like any other, and the page never
 /// says that the owner chose it.
 #[tokio::test]
