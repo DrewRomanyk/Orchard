@@ -1,3 +1,4 @@
+// Guards tap: whose agent goes on after a start, and with which model
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, Phase, Project, Run, Task, Workflow } from "../../src/api/types.ts";

@@ -1,12 +1,15 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 // What the owner taps may move the focus. What comes by itself, such as a page or an answer, asks here first.
 
 /** What still fades out above the page. As it goes, it gives the focus back to what opened it. */
 const CLOSING = "[role=dialog][data-closed], [role=menu][data-closed]";
 
+/** Whether one sees something above the page fade out, so that a key can be meant for it. A menu of a hidden page never finishes closing, and nobody sees that. */
+export const fades = (): boolean => [...document.querySelectorAll(CLOSING)].some((one) => one.checkVisibility());
+
 /** Until what the page was told is drawn. */
-const drawn = () => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done)));
+export const drawn = () => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done)));
 
 /** Waits until the page has caught up and nothing above it is closing any more. */
 export async function closed(): Promise<void> {
@@ -74,6 +77,29 @@ export function arrive(el: HTMLElement | null | undefined, options: FocusOptions
   const top = onTop();
   missed = top && !top.contains(el) ? el : undefined;
   if (!missed) el.focus(options);
+}
+
+/**
+ * News can draw a field anew while somebody types into it, as when a project gets its first Lead. The new one goes on at the
+ * same place in the text before the next key comes: until it has the focus, every letter is lost. At another address it is
+ * another field, and a letter that was meant for this one does not go there. So a field for something else, as beside it in the
+ * panel, needs an ID of its own.
+ */
+export function useGoesOnTyping(field: RefObject<HTMLTextAreaElement | null>, hash: string): void {
+  useLayoutEffect(() => {
+    const was = field.current!;
+    return () => {
+      if (document.activeElement !== was) return;
+      const { id, selectionStart, selectionEnd, selectionDirection } = was;
+      // The new one is there once all of this is drawn. A key is a task of its own, so none comes before that.
+      queueMicrotask(() => {
+        const now = document.getElementById(id);
+        if (!(now instanceof HTMLTextAreaElement) || location.hash !== hash) return;
+        now.focus();
+        now.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      });
+    };
+  }, [field, hash]);
 }
 
 /**

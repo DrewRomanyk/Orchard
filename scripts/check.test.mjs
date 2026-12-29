@@ -1,3 +1,4 @@
+// Guards rights: a check is green only if what it has to run did pass
 // node --test scripts/check.test.mjs
 // What check.mjs would run on each system, and what it makes of how its steps end. It really runs nothing here.
 import assert from "node:assert/strict";
@@ -581,6 +582,19 @@ test("a quick check has what is nearest and what guards it, and names all that i
   assert.match(page.leftOut, /^ *On the screen of a phone: accepts, .*decisions/m);
   assert.match(page.leftOut, /^ *Page tests in \d+ files: .*settings/m);
   assert.match(page.leftOut, /^ *Tests against a real Host$/m);
+  // Its button has other words now, and tests against a real Host tap it.
+  const screen = join(root, "web/src/screens/NewProject.tsx"), before = readFileSync(screen, "utf8"), after = before.replace('children: "Add project"', 'children: "Add it"');
+  assert.notEqual(after, before);
+  writeFileSync(screen, after);
+  const named = quick("web/src/screens/NewProject.tsx");
+  assert.match(named.steps["Browser: test:host"], / test:host .*tests\/host\/new-project\.spec\.ts /);
+  assert.doesNotMatch(named.steps["Browser: test:host"], /stranger/);
+  assert.match(named.leftOut, /^ *Tests against a real Host except those that ran$/m);
+  // The same if only the page's own test expects something else.
+  const own = join(root, "web/tests/browser/project.spec.ts"), expected = readFileSync(own, "utf8");
+  assert(expected.includes('"Add project"'));
+  writeFileSync(own, expected.replaceAll('"Add project"', '"Add it"'));
+  assert.match(quick("web/tests/browser/project.spec.ts").steps["Browser: test:host"], /tests\/host\/new-project\.spec\.ts /);
   const core = quick("crates/core/src/accept.rs");
   assert.match(core.steps[rust], / --only crates\/core\/src\/lib\.rs accept::\* /);
   assert.match(core.leftOut, /^ *Of orchard-core all but the nearest tests$/m);
@@ -749,6 +763,11 @@ test("a quick check leaves out what finds no time, the guards before all else, a
       assert(left > least && left < most, `${left} s for Rust before plugins of ${each}`);
       assert(plugins.every(name => name in JSON.parse(readFileSync(root + "-home/.cache/orchard/quick.json", "utf8")).steps), "for the next time");
     }
+
+    // They take the time of the guards, and not that of a changed test of Rust.
+    appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
+    const from = Date.now(), long = quick([1, 1, 1, 250 * workers, 250 * workers, 1, 1]), left = until(long, from);
+    assert(left > 60, `${left} s for a changed test of Rust`);
 
     // Playwright can end well without all that was chosen.
     const page = { config: { rootDir: join(root, "web/tests/browser") }, errors: [], suites: [] };

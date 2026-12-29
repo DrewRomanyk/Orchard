@@ -1,3 +1,4 @@
+// Guards tap, data: a row of a menu takes no tap that was meant for another one, and no answer reads as not sent
 import { audit, choices, dock, doing, expect, more, test } from "./orchard.ts";
 import type { Locator, Page } from "@playwright/test";
 

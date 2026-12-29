@@ -1,3 +1,4 @@
+// Guards tap, data: what waits can be taken back before anybody has it
 import type { Locator, Page } from "@playwright/test";
 import { dock, takes } from "../browser/orchard.ts";
 import { expect, test, toApprove } from "./orchard.ts";

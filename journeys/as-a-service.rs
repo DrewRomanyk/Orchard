@@ -1,3 +1,4 @@
+// Guards data, room: a crash leaves no program behind and loses no work
 //! Orchard as systemd runs it on Linux, with the lines of docs/orchard.service. It crashes, stops
 //! and starts again while a worker, what that worker left and a check run. Then nothing of them
 //! may stay, and a program that the owner started meanwhile may not hold up the next worker.
@@ -203,12 +204,7 @@ impl Service {
             known + 1,
             log.display()
         );
-        let new = place.path("starter.new");
-        fs::write(&new, text).unwrap();
-        // By another program: nobody can start a file that this one still writes, and a case
-        // beside this one may start something in that moment.
-        let install = Command::new("install").args([&new, &starter]).status();
-        assert!(install.unwrap().success());
+        write_program(&starter, &text);
         Orchard::start_build(&starter, place, variable)
     }
 

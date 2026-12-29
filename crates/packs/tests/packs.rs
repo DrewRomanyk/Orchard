@@ -1,3 +1,4 @@
+// Guards room, leaves: no pack leads out of its folder, and none writes into the terminal
 //! Real folders, starting from the examples in `contracts/pack` and `contracts/bundle`.
 #![cfg_attr(on_a_mac_too, doc = "Links, rights and spellings of files on its disk")]
 
