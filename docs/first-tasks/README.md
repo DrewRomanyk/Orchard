@@ -158,7 +158,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 - A new file in `crates/` counts as all three, and afterwards by its place in that table.
 - **If your change made `main` red,** you repair it. If that takes long, take the change out of `main` first and bring it again later, with a new review and quick check.
 - **A failed quick check stops the merge,** whoever made the fault. Nothing passes yet because `main` has it too, and a failed test of the areas above never will.
-- A review and the Mac's part also count after `main` was merged in without a conflict. After anything else somebody reads the pull request again, and the Mac's part runs again. It also does once somebody pushed over the branch, so merge `main` and do not force. The quick check always has to be of the last commit.
+- A review and the Mac's part also count after `main` was merged in without a conflict. After anything else somebody reads the pull request again, and the Mac's part runs again. It also does once somebody pushed over the branch, so merge `main` and do not force. A commit on which a test failed in the Mac's part stays red: `mac` names the tests and does not run them again there. Only a commit with the repair helps, and the Mac's part has to pass there or later before the change merges, also if it needs none. If it says "No result", run it again. The quick check always has to be of the last commit.
 - **Data:** raise `VERSION` in `crates/store/src/lib.rs` with every change of the schema, with the name of the change behind it in the same line. If Git reports a conflict there, take in `main` and the next free number.
 - [The decision](../decisions/005-join.md#one-change-at-a-time) has the reasons and the price.
 
