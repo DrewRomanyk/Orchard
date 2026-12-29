@@ -175,11 +175,67 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
     }).toPass();
     expect(taps(orchard)).toEqual([]);
     await audit(page);
+    // Nor does a tap that came before they could read that.
+    await page.waitForTimeout(500);
     await send(page).click();
     await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
     expect(taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Look at the flag first", interrupt: true })]);
   });
+
+  test(`${who}: Interrupt now is for the words and the run that were on screen`, async ({ page, orchard }) => {
+    if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+    begun(orchard);
+    await orchard.open(at);
+    await page.getByRole("textbox", { name: field }).fill("Look at the flag first");
+    await send(page).click();
+    const now = mine(page, "Look at the").getByRole("button", { name: "Interrupt now" });
+    await expect(now).not.toHaveAttribute("aria-disabled", "true");
+    // Another window gives it other words, and then the agent of the next run is at work.
+    const [phase, task] = orchard.mock.phase(IDS["the agent of a task"]);
+    const all = who === "a thread" ? orchard.mock.thread("h3").talk : who === "the Lead" ? orchard.mock.world.leadTalk.get("prj-orchard")! : phase.waiting;
+    all.find(({ text }) => text === "Look at the flag first")!.text = "Look at the bell first";
+    orchard.mock.changed([task.id], ["prj-orchard"], ["h3"]);
+    const changed = tray(page).getByRole("group", { name: "What changed" });
+    await expect(changed).toContainText("your message");
+    await expect(now).toHaveAttribute("aria-disabled", "true");
+    await changed.getByRole("button", { name: "I read what changed" }).click();
+    await expect(now).not.toHaveAttribute("aria-disabled", "true");
+    orchard.mock.nextIn(IDS[who as keyof typeof IDS]);
+    await expect(changed).toContainText("which agent is at work");
+    await expect(now).toHaveAttribute("aria-disabled", "true");
+    await audit(page);
+    expect(orchard.sent().filter(({ path }) => path.endsWith("/interrupt"))).toEqual([]);
+  });
 }
+
+test("a key that is held or pressed twice confirms nothing that the owner has not read", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "There are no such keys.");
+  begun(orchard);
+  await usually(page, "interrupt");
+  await orchard.open("threads/h3");
+  const box = page.getByRole("textbox", { name: "Write back" });
+  const says = page.getByText(/^This is another run than the one that was at work when you wrote this/);
+  for (const text of ["Hold the key", "Press it twice"]) {
+    await box.fill("");
+    await box.fill(text);
+    const { run } = orchard.mock.thread("h3");
+    run.startedAt = new Date(Date.now() - 600_000).toISOString();
+    orchard.mock.changed([], [], ["h3"]);
+    await expect(page.getByText(/^Working for 10 min/)).toBeVisible();
+    orchard.mock.nextIn("h3");
+    await expect(page.getByText(/^Working for \d+ sec/)).toBeVisible();
+    await box.focus();
+    if (text === "Hold the key") {
+      await page.keyboard.down("Enter");
+      await page.waitForTimeout(600);
+      for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+    } else for (let i = 0; i < 2; i++) await page.keyboard.press("Enter");
+    await expect(says).toBeVisible();
+    expect(orchard.mock.thread("h3").run.generation).toBe(run.generation + 1);
+    expect(taps(orchard)).toEqual([]);
+  }
+});
 
 test("words that nobody read say so in the tray and stay, and nothing sends them", async ({ page, orchard }) => {
   const one = begun(orchard);
@@ -772,6 +828,8 @@ const goesNowhere = async (page: Page) => {
   await page.route(taps, (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
   await interrupt(page);
   await expect(page.getByText(/not known whether/).first()).toBeVisible();
+  // The same tap once more says what it does.
+  await expect(send(page)).toHaveText("Interrupt");
   await page.unroute(taps);
 };
 

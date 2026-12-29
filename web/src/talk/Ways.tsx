@@ -56,11 +56,14 @@ export function useWays(tap: RefObject<HTMLButtonElement | null>, account: Accou
   const seen = useRef(run);
   if (empty) seen.current = run;
   const once = useRef<Way>(undefined);
+  // Whoever does the same twice in a hurry has not read yet why nothing happened.
+  const refused = useRef<{ chosen: Way | undefined; at: number }>(undefined);
   const off = (way: Way) => (way === "queue" ? undefined : account ? account.cannot[way] : "Off until it is known what this agent can do.");
   const usual = usualWay(sends, (way) => off(way) === undefined);
-  const refuse = (says: ReactNode) => { say({ text, says }); return undefined; };
+  const refuse = (says: ReactNode) => { say({ text, says }); refused.current = { chosen: once.current, at: performance.now() }; return undefined; };
   const take = () => {
     const chosen = once.current;
+    if (refused.current?.chosen === chosen && performance.now() - refused.current!.at < 500) return undefined;
     const way = chosen ?? usual;
     const had = seen.current;
     seen.current = run;

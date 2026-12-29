@@ -28,7 +28,7 @@ export function Tray({ to, all, waiting, account }: { to: Pick<Partner, "atWork"
             <p className="py-1 text-sm text-muted-foreground">{one.fate ? <Became fate={one.fate} written={one.at} run={run} atWork={atWork} over={rewords.over} /> : atWork ? "Waits in line" : "Not read yet"} · <Time at={one.at} /></p>
             {one.fate && (
               <Reword message={one.id ?? `${one.n}`} first={one.first} text={one.text} fate={one.fate} to={rewords}>
-                {atWork && run && one.fate.state === "waits" && one.fate.mayChange && <InterruptNow key={run.generation} message={one} run={run} to={rewords} account={account} box={id} />}
+                {atWork && run && one.fate.state === "waits" && one.fate.mayChange && <InterruptNow message={one} run={run} to={rewords} account={account} box={id} />}
               </Reword>
             )}
           </div>
