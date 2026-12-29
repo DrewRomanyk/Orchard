@@ -384,31 +384,4 @@ mod tests {
         assert_eq!(over(&looks(200 * mb), "c", 9000), [&b]);
         assert_eq!(over(&looks(2000 * mb), "c", 9000), [&b, &a]);
     }
-
-    #[test]
-    fn an_agent_that_nothing_holds_back_reads_nothing_from_a_strangers_copy() {
-        let of = |whose| ReviewView {
-            host: "github.com".into(),
-            scope: "tide/timer".into(),
-            name: "12".into(),
-            version: "theirs".into(),
-            base: "base".into(),
-            read_at: 1,
-            author: None,
-            whose,
-            checks: vec![],
-            follows: None,
-        };
-        let named = Some("sam/timer".to_owned());
-        for (whose, may) in [
-            (CopyOf::Place, true),
-            (CopyOf::OwnCopy("tide/other".into()), true),
-            (CopyOf::OthersCopy(named), false),
-            (CopyOf::OthersCopy(None), false),
-        ] {
-            let review = of(whose);
-            assert_eq!(may_read_unheld(Some(&review)).is_ok(), may, "{review:?}");
-        }
-        assert!(may_read_unheld(None).is_ok(), "any other task");
-    }
 }

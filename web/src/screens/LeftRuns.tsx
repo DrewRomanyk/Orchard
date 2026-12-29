@@ -23,7 +23,7 @@ export function LeftRuns() {
         <section aria-labelledby={HEADING} className="grid grid-cols-[minmax(0,1fr)] gap-3 pb-6 font-sans text-base">
           <h2 id={HEADING} tabIndex={-1} className="text-lg font-semibold">Agents that may still work</h2>
           <p className="text-muted-foreground">Orchard starts agents only by itself now, and plugins are gone. Until you looked for {all.length === 1 ? "this agent, nothing else starts in its place" : "one of these agents, nothing else starts in its place"}.</p>
-          {all.map((one) => <One key={`${one.phaseId} ${one.generation}`} run={one} />)}
+          {all.map((one) => <One key={one.phaseId} run={one} />)}
         </section>
       )}
     </Wait>

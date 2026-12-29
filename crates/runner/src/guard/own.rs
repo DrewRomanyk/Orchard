@@ -12,7 +12,7 @@ use std::{
     io::{self, Read, Write},
     os::fd::AsRawFd,
     os::unix::process::{CommandExt, ExitStatusExt, parent_id},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, ExitCode},
     sync::{
         Arc, OnceLock,

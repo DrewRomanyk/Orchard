@@ -19,10 +19,10 @@ use orchard_core::{
     question::{Kind, Refused, State},
 };
 use orchard_store::{
-    Answered, Approve, Asked, Asking, AtWork, Attached, Begun, Call, CheckOn, CheckState,
-    CheckView, Choice, Decide, Ending, FileShown, Finds, Finished, GoesOn, Handed, HowToTry,
-    LeadShown, LeadStarted, LeadStatus, LeadView, LeftRun, LogKind, Loose, MOST_EVIDENCE,
-    MOST_SHOWN, MessageView, Moved, NewEvidence, NewPhase, NewProject, NewTask, Order, PauseShown,
+    Answered, Approve, Asked, Asking, Attached, Begun, Call, CheckOn, CheckState, CheckView,
+    Choice, Decide, Ending, FileShown, Finds, Finished, GoesOn, Handed, HowToTry, LeadShown,
+    LeadStarted, LeadStatus, LeadView, LeftRun, LogKind, Loose, MOST_EVIDENCE, MOST_SHOWN,
+    MessageView, Moved, NewEvidence, NewPhase, NewProject, NewTask, Order, PauseShown,
     PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach, Receipt,
     Receiver, Refusal, Reported, RequestView, Role, RunView, Saving, SetAside, Shown, Steered,
     Store, TalkShown, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker, Wrote,
@@ -3197,10 +3197,6 @@ async fn a_failed_lead_with_its_own_logins_starts_once_it_stopped() -> Result<()
     Ok(())
 }
 
-fn s(text: &str) -> String {
-    text.into()
-}
-
 /// The owner accepts for an account that an end cannot be proven, and can take that back.
 impl Team {
     /// Writes down that a plugin looks after this run, as an Orchard before version 81 did. Then the plugin
@@ -3275,7 +3271,8 @@ async fn a_run_that_a_plugin_left_keeps_its_place_until_the_owner_looked() -> Re
     assert_eq!(two.left_by_plugins("home").await?.len(), 1);
     let first = tap();
     done(one.accept_end(first, &worker).await?);
-    assert_eq!(two.accept_end(first, &worker).await?, Tapped::Repeat(()));
+    let again = two.accept_end(first, &worker).await?;
+    assert_eq!(again, Tapped::Repeat(worker.phase.clone()));
     let conflict = two.accept_end(first, &other).await?;
     assert_eq!(conflict, Tapped::Refused(Refusal::Conflict));
     assert_eq!(two.accept_end(tap(), &worker).await?, outdated);
@@ -3332,7 +3329,7 @@ async fn a_result_says_what_the_plugins_of_its_own_runs_know() -> Result<()> {
         let plugins = plugins.iter().map(|id| id.to_string()).collect();
         Some(Steered { wrote, plugins })
     };
-    let goes = |worker, plugin| team.of_a_plugin(worker, plugin, true);
+    let goes = async |worker: &Worker, plugin| team.of_a_plugin(worker, plugin, true).await;
     // What the plugin said once.
     let wrote = async |worker: &Worker, somebody: bool| {
         sqlx::query("UPDATE plugin_runs SET steered=? WHERE phase=? AND generation=?")
