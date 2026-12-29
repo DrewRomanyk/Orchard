@@ -278,9 +278,17 @@ impl Orchard {
         alone.map_err(|_| refused(store::Refusal::StillRuns))
     }
 
-    /// The folders of deleted projects. What is left over is tried again at the next start.
-    pub(super) async fn remove_deleted(&self) {
-        let deleted = self.store.deletions(SPACE).await.unwrap_or_default();
+    /// The folders of deleted projects. What is left over is tried again at the next start, and here are
+    /// the runs that it is of. `None` if nobody can tell.
+    pub(super) async fn remove_deleted(&self) -> Option<Vec<Worker>> {
+        let deleted = match self.store.deletions(SPACE).await {
+            Ok(deleted) => deleted,
+            Err(error) => {
+                eprintln!("Folders of deleted projects can still be there: {error}");
+                return None;
+            }
+        };
+        let mut not_removed = Vec::new();
         for Deleted {
             project,
             runs,
@@ -321,8 +329,10 @@ impl Orchard {
                     "Some folders of the deleted project {project} are still there: {}",
                     why.message
                 );
+                not_removed.extend(runs);
             }
         }
+        Some(not_removed)
     }
 
     /// A demo touches nothing of the owner's.
@@ -453,8 +463,7 @@ impl Orchard {
         git: PathBuf,
         base: String,
     ) -> Reply<()> {
-        let trial = format!("trial-{}", crate::secret::random::<8>());
-        let folder = self.places.project(&trial);
+        let folder = self.places.project(&places::trial());
         // Its history arrives as a whole, and is as large here as there.
         let objects = git.join("objects");
         let size = blocking(move || Size::of(&objects)).await?;
