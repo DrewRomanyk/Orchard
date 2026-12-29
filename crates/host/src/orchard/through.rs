@@ -159,7 +159,9 @@ impl Orchard {
                     true => Reason::Connection,
                     false => Reason::NotStarted,
                 };
-                End::new(Ending::Failed, format!("{what} {}", refusal.message)).because(reason)
+                let failed = End::new(Ending::Failed, format!("{what} {}", refusal.message));
+                let kept = self.lead_was_kept(worker, &refusal).await;
+                kept.unwrap_or_else(|| failed.because(reason))
             }
             _ => why.map_or_else(End::stopped, End::told),
         };

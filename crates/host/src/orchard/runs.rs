@@ -852,6 +852,9 @@ impl Orchard {
                 (self.meaning(worker, ended.ending, why).await, left)
             }
             Err(refusal) => {
+                if let Some(end) = self.lead_was_kept(worker, &refusal).await {
+                    return (end, None);
+                }
                 let mut detail = format!("It could not start. {}", refusal.message);
                 // Its other phases still start by themselves.
                 let standing = self.standing(worker).await;

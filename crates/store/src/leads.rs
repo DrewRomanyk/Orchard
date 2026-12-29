@@ -125,17 +125,8 @@ impl Store {
         let kept = hand_up_kept(&mut tx, space, project).await?;
         // One that only the owner's hand gave to a Lead is no right to start another one. That one may
         // still answer it if it starts for something else.
-        let asks: Option<String> = sqlx::query_scalar(
-            "SELECT q.asks FROM lead_queue q
-            LEFT JOIN requests r ON r.space=q.space AND r.id=q.request
-            WHERE q.space=? AND q.project=? AND q.taken=0
-            AND (q.result IS NOT NULL OR r.version=1) LIMIT 1",
-        )
-        .bind(space)
-        .bind(project)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(asks) = asks else {
+        let asks = starts_for(&mut tx, space, &lead.phase).await?;
+        let Some(asks) = asks.into_iter().next() else {
             let why = Skip::NotHandled;
             let left = hand_up(&mut tx, space, project, Which::All, why).await?;
             tx.commit().await?;
@@ -1014,6 +1005,23 @@ pub(crate) async fn hand_up_held(
     let held = lead_accepts::Which::HeldIn(project);
     to_owner(tx, space, held, Skip::Paused.words()).await?;
     Ok(())
+}
+
+/// The phases whose questions and results may start this Lead by itself.
+pub(crate) async fn starts_for(
+    tx: &mut SqliteConnection,
+    space: &str,
+    lead: &str,
+) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT q.asks FROM lead_queue q
+        LEFT JOIN requests r ON r.space=q.space AND r.id=q.request
+        WHERE q.space=? AND q.lead=? AND q.taken=0 AND (q.result IS NOT NULL OR r.version=1)",
+    )
+    .bind(space)
+    .bind(lead)
+    .fetch_all(tx)
+    .await
 }
 
 /// The same for each task whose agents a person starts, because a Lead would start for its question. One

@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{
+    RunFor,
     needs_person::{Action, Level},
     rollout::percent,
 };
@@ -13,6 +14,7 @@ use orchard_store::{self as store, NeedsAt, Refusal as No, Tapped};
 use super::{
     Orchard, Reply, SPACE, nothing_here,
     owner::{did, outdated, tap},
+    runs::End,
     show::title_of,
 };
 use crate::types::*;
@@ -201,6 +203,21 @@ impl Orchard {
         let kept = self.store.start_is_kept(worker).await?;
         kept.map_or(Ok(()), |kept| {
             Err(Refusal::new(Problem::Blocked, kept.says()))
+        })
+    }
+
+    /// The end of a Lead that did not begin because of [`Self::needs_no_tap`]. It counts as a usual one:
+    /// after a failed run no Lead would start by itself, also not for what nothing keeps. The next look
+    /// gives the owner what is kept, with the words of the setting.
+    pub(super) async fn lead_was_kept(&self, worker: &store::Worker, why: &Refusal) -> Option<End> {
+        let standing = self.standing(worker).await.ok()?;
+        let kept = self.store.start_is_kept(worker).await.ok()??;
+        let is_lead = matches!(standing.is_for, RunFor::Lead { .. });
+        (is_lead && kept.says() == why.message).then(|| {
+            End::new(
+                store::Ending::Finished,
+                format!("It did not begin. {}", why.message),
+            )
         })
     }
 

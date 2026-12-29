@@ -17,7 +17,7 @@ use crate::{
     beforehand::{self, note_rests, set_rested, take_back},
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
-    limits,
+    leads, limits,
     projects::stored_policy,
     rollouts::{WaitingFlag, pause_these, waiting},
     values::{from_json, json},
@@ -225,7 +225,8 @@ impl Store {
     }
 
     /// The setting that keeps this run from beginning now, although it was started before. `None` if the
-    /// owner tapped for it.
+    /// owner tapped for it. A Lead begins if anything that it could start for is left, as in
+    /// [`Store::start_lead`].
     pub async fn start_is_kept(&self, worker: &Worker) -> Result<Option<NeedsPerson>> {
         let Worker {
             space,
@@ -233,8 +234,10 @@ impl Store {
             generation,
         } = worker;
         let mut tx = self.0.begin().await?;
-        let automatic: bool = sqlx::query_scalar(
-            "SELECT automatic FROM workers WHERE space=? AND phase=? AND generation=?",
+        let (automatic, lead): (bool, bool) = sqlx::query_as(
+            "SELECT w.automatic, p.task IS NULL AND p.project IS NOT NULL FROM workers w
+            JOIN phases p ON p.space=w.space AND p.id=w.phase
+            WHERE w.space=? AND w.phase=? AND w.generation=?",
         )
         .bind(space)
         .bind(phase)
@@ -244,7 +247,17 @@ impl Store {
         if !automatic {
             return Ok(None);
         }
-        held(&mut tx, space, Action::Start, About::Phase(phase)).await
+        let mut kept = held(&mut tx, space, Action::Start, About::Phase(phase)).await?;
+        if !lead || kept.is_some() {
+            return Ok(kept);
+        }
+        for asks in leads::starts_for(&mut tx, space, phase).await? {
+            kept = held(&mut tx, space, Action::Start, About::Phase(&asks)).await?;
+            if kept.is_none() {
+                break;
+            }
+        }
+        Ok(kept)
     }
 
     /// What is kept for a person at a task, so that its page can say why something rests.

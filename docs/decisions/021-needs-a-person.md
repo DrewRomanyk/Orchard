@@ -4,7 +4,7 @@
 
 ## The rule
 
-One rule in [core](../../crates/core/src/needs_person.rs): any level is enough, so the strictest wins. The [store](../../crates/store/src/needs_person.rs) answers it in one function, `held`, from one table. Every way by itself asks it in the transaction that writes the action down, and once more before its program starts. So a setting that comes in between still stops it, also a start that waited for hours, such as for room on the disk. What the owner tapped for begins. A task in no initiative follows its project, and something outside that several tasks have follows all of them.
+One rule in [core](../../crates/core/src/needs_person.rs): any level is enough, so the strictest wins. The [store](../../crates/store/src/needs_person.rs) answers it in one function, `held`, from one table. Every way by itself asks it in the transaction that writes the action down, and once more before its program starts. So a setting that comes in between still stops it, also a start that waited for hours, such as for room on the disk. What the owner tapped for begins. A Lead begins if anything that it could start for is left, and otherwise its questions go to the owner. A task in no initiative follows its project, and something outside that several tasks have follows all of them.
 
 | Action | Who asks |
 |---|---|

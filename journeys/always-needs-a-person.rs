@@ -413,6 +413,40 @@ async fn a_question_goes_to_the_owner_where_no_lead_may_start() -> Result<()> {
     Ok(())
 }
 
+/// Getting a Lead ready can take hours too, and only the task whose question it starts for is in the initiative.
+#[tokio::test]
+async fn a_lead_that_did_not_begin_yet_asks_again_for_the_initiative() -> Result<()> {
+    for wide in [true, false] {
+        let desk = Desk::open().await?;
+        let store = &desk.store;
+        done(store.set_balanced(tap(), "codex", true, false).await?);
+        let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
+        done(lead.await?);
+        let initiative = desk.initiative().await?;
+        let strict = desk.ready("Strict").await?;
+        desk.moves(&strict, None, Some(&initiative)).await?;
+        desk.ask(&strict).await?;
+        let Order { policy, reach, .. } = order();
+        let started = store.start_lead("home", &desk.project, "base", policy, reach);
+        let LeadStarted::New(lead) = started.await? else {
+            panic!("the Lead starts for it")
+        };
+        assert_eq!(store.start_is_kept(&lead.worker).await?, None);
+        let at = match wide {
+            true => NeedsAt::Project(&desk.project),
+            false => NeedsAt::Initiative(&initiative),
+        };
+        let number = desk.keeps(at, Action::Start).await?;
+        let kept = store.start_is_kept(&lead.worker).await?;
+        assert_eq!(kept.map(|one| one.number), Some(number), "wide: {wide}");
+        // It begins for what nothing keeps, whichever of the two is first.
+        desk.ask(&desk.ready("Another").await?).await?;
+        let kept = store.start_is_kept(&lead.worker).await?;
+        assert_eq!(kept.is_some(), wide);
+    }
+    Ok(())
+}
+
 /// To answer and go on is the owner's own tap for exactly this start. Only what they say after it counts
 /// more.
 #[tokio::test]
