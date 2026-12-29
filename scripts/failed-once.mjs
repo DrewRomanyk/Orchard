@@ -266,30 +266,35 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     return logs.get(its);
   };
   const isSame = (one, held) => held.name === one.name && (one.program ? programOf(held) === one.program : held.file === one.file && held.project === one.project);
-  /** The tests that failed in a whole run by its log, without those that these records have of it. One without a name stands for what nobody can read. */
+  /** The tests that failed in a whole run by its log, without those that these records have of this try. One without a name stands for what nobody can read. */
   const named = (status, commit, records) => {
     const tests = readTests(status, commit), nameless = { commit, by: status.context, created_at: status.created_at, status };
     // A red log that names nothing red says as little as one that nobody can read.
     if (!tests?.some(line => /^(FAIL|failed) {2}/.test(line))) return [nameless];
-    return [...hasNameless(tests) ? [nameless] : testlessIn(tests).length > 0 ? [{ ...nameless, isTestless: true }] : [], ...failuresIn(tests).filter(one => !records.some(held => held.commit === commit && held.by === status.context && isSame(one, held))).map((one) => {
+    return [...hasNameless(tests) ? [nameless] : testlessIn(tests).length > 0 ? [{ ...nameless, isTestless: true }] : [], ...failuresIn(tests).filter(one => !records.some(held => held.commit === commit && held.by === status.context && held.created_at === status.created_at && isSame(one, held))).map((one) => {
       const file = one.file ?? (one.program && (records.find(held => isSame(one, held))?.file ?? fileOf(one.program, commit)));
       return { ...nameless, ...one, file, key: file ? keyOf({ file, name: one.name }) : `${one.step} › ${one.program ? `${one.program} ` : ""}${one.name}` };
     })];
   };
   const records = once(() => {
     if (commits.length === 0) return { unread: [], reals: [], said: [], failures: [] };
-    const its = `checkSuites(first:10,filterBy:{checkName:"${CHANCE}"}){pageInfo{hasNextPage} nodes{app{slug} checkRuns(first:10,filterBy:{checkName:"${CHANCE}",checkType:ALL}){pageInfo{hasNextPage} nodes{text}}}}`;
+    const its = `checkSuites(first:10,filterBy:{checkName:"${CHANCE}"}){pageInfo{hasNextPage} nodes{app{slug} checkRuns(first:10,filterBy:{checkName:"${CHANCE}",checkType:ALL}){pageInfo{hasNextPage} nodes{text completedAt}}}}`;
     const answers = Object.values(graph(commits.map((commit, at) => `c${at}:object(oid:"${commit}"){...on Commit{oid status{contexts{context state description targetUrl createdAt}} ${its}}}`)));
     if (answers.length !== commits.length || !answers.every(Boolean)) throw new Error("GitHub does not say what failed once, so nobody can tell whether a guarding test did.");
     const said = answers.map(({ status, ...one }) => ({ ...one, results: (isRepeated().is.has(one.oid) ? statusesOf(one.oid)
       : (status?.contexts ?? []).map(({ state, targetUrl, createdAt, ...its }) => ({ ...its, state: state.toLowerCase(), target_url: targetUrl, created_at: createdAt }))).filter(its => WHOLES.includes(its.context)) }));
-    const unread = [], all = said.flatMap(({ oid, checkSuites }) => {
+    // A record names no try. It comes right after the status of its own, and that of another try says nothing of what failed there.
+    const tryOf = (results, by, completedAt) => {
+      const reds = results.filter(one => one.context === by && one.state === "failure");
+      return reds.length === 1 ? reds[0] : reds.find(one => Date.parse(one.created_at) <= Date.parse(completedAt));
+    };
+    const unread = [], all = said.flatMap(({ oid, results, checkSuites }) => {
       if (checkSuites.pageInfo.hasNextPage || checkSuites.nodes.some(suite => suite.checkRuns.pageInfo.hasNextPage)) unread.push({ at: oid, why: "GitHub has more records of tests that failed once than this script reads" });
-      return checkSuites.nodes.filter(one => one.app?.slug === "github-actions").flatMap(one => one.checkRuns.nodes).flatMap(({ text }) => {
+      return checkSuites.nodes.filter(one => one.app?.slug === "github-actions").flatMap(one => one.checkRuns.nodes).flatMap(({ text, completedAt }) => {
         const [, its] = HIDDEN("again").exec(text ?? "") ?? [];
         if (!its) unread.push({ at: oid, why: `the check "${CHANCE}" does not say which test failed` });
-        return JSON.parse(its ?? "[]");
-      }).map(one => ({ ...one, commit: oid }));
+        return JSON.parse(its ?? "[]").map(one => ({ ...one, commit: oid, created_at: tryOf(results, one.by, completedAt)?.created_at }));
+      });
     });
     // The record comes after the status, or never. Then the log has the names. Without these one of them may guard something.
     for (const { oid, results } of said) for (const status of results) {

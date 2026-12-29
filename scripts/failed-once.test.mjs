@@ -279,8 +279,9 @@ const PAGE = "web/tests/browser/quiet.spec.ts", REPEAT = { status: "completed", 
 /**
  * What closes `main` by all that Git and GitHub say, without a process for it. `results` has whole runs, the oldest first: the commit, the computer, what its
  * status says and the lines of its log. The commits are a, b, c and so on. `runs` has repeats: the commit, what GitHub says of the run, and its jobs.
+ * `records` has the checks "Failed by chance" about this test: the commit, the computer, and the minute, where each result takes one.
  */
-function closes(results, { runs = [], cause, says = `Cause of ${KEY}: two taps met`, reads = says, commits = [...new Set(results.map(([commit]) => commit))].toSorted() } = {}) {
+function closes(results, { runs = [], cause, says = `Cause of ${KEY}: two taps met`, reads = says, records = [], commits = [...new Set(results.map(([commit]) => commit))].toSorted() } = {}) {
   const all = results.map(([commit, context, description, tests], id) => ({ id, commit: sha(commit), context, description, tests, state: description.startsWith("Passed") ? "success" : "failure", created_at: at(id), target_url: `x/actions/runs/${id}` })).toReversed();
   const states = commits.map(sha).toReversed(), textAt = (_, file) => file === PAGE ? "// Guards nothing\n" : file === FILE ? "// Guards tap: a tap counts once\n" : undefined;
   const git = (...words) => {
@@ -290,7 +291,7 @@ function closes(results, { runs = [], cause, says = `Cause of ${KEY}: two taps m
   };
   const answers = [
     [/^graphql .*pullRequest/s, () => ({ data: { repository: { p7: { number: 7, body: says, mergedAt: at(50), mergeCommit: { oid: sha(cause) } } } } })],
-    [/^graphql /, () => ({ data: { repository: Object.fromEntries(states.map((oid, nth) => [`c${nth}`, { oid, status: null, checkSuites: { pageInfo: {}, nodes: [] } }])) } })],
+    [/^graphql /, () => ({ data: { repository: Object.fromEntries(states.map((oid, nth) => [`c${nth}`, { oid, status: null, checkSuites: { pageInfo: {}, nodes: records.filter(([commit]) => sha(commit) === oid).map(([, by, minute]) => ({ app: { slug: "github-actions" }, checkRuns: { pageInfo: {}, nodes: [{ completedAt: minute === undefined ? undefined : at(minute), text: `\n\n<!-- again ${JSON.stringify([record(undefined, { by })])} -->` }] } })) } }])) } })],
     [/repeat\.yml\/runs/, () => ({ workflow_runs: runs.map(([commit, more], nth) => ({ id: 900 + nth, run_number: nth + 1, event: "workflow_dispatch", path: ".github/workflows/repeat.yml", head_branch: "main", head_sha: states[0], created_at: at(40 + nth), html_url: `run/${nth + 1}`, display_title: titleOf({ commit: sha(commit), how: HOWS[0], key: KEY }), ...REPEAT, ...more })) })],
     // More runs than it lists, so it asks for each result of each commit.
     [/workflows\/\w+\.yml\/runs/, () => ({ total_count: 1000, workflow_runs: [] })],
@@ -345,6 +346,21 @@ test("only the computers that saw it fail, or may have, have to be green with th
   assert.match(after([BROKE]), /has to be green/);
   assert.match(after([`FAIL  ${STEP}`]), /has to be green/);
   assert.match(closes([...ONCE, ["b", HOME, GREEN, [LEFT_OUT]]], { cause: "b", runs: [RED_REPEAT] }), /has to be green/, "a green run that did not try it");
+});
+
+test("what one try left as chance says nothing of another try at the same commit", () => {
+  const CHANCE = ["a", HOME, CHANCED, [BROKE]], RED = ["a", HOME, REAL, [BROKE]], other = ["a", HUB, GREEN, [LINE]], fixed = ["b", HUB, GREEN, [LINE]], more = { cause: "b", runs: [["a"]] };
+  for (const [first, second, minute] of [[CHANCE, RED, 0], [RED, CHANCE, 1]]) {
+    const tries = [first, second, other, fixed], records = [["a", HOME, minute]];
+    assert.match(closes(tries, { ...more, records }), /has to be green with that change in it/);
+    assert.match(closes(tries, { ...more, records: [["a", HOME]] }), /has to be green/, "nobody knows whose it is");
+    assert.equal(closes([...tries, ["b", HOME, GREEN, [LINE]]], { ...more, records }), "");
+  }
+  // Beside a real failure of another test in its own try it is still chance, and so nothing that has to be green.
+  const quiet = "failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:1:1 › a";
+  assert.equal(closes([["a", HOME, REAL, [quiet]], ["a", HOME, REAL, [quiet, BROKE]], other, fixed], { ...more, records: [["a", HOME, 1]] }), "");
+  assert.equal(closes([["a", HOME, REAL, [quiet, BROKE]], other, fixed], { ...more, records: [["a", HOME]] }), "", "there is only one try");
+  assert.equal(closes([["a", HOME, REAL, [quiet]], ["a", HOME, REAL, [quiet, BROKE]], ["a", HUB, REAL, [FORMAT, LINE]], fixed], { ...more, records: [["a", HOME, 2]] }), "", "the other computer was red meanwhile");
 });
 
 test("a change explains only what failed before it, and only with a cause", () => {

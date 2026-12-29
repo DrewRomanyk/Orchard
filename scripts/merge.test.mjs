@@ -484,10 +484,11 @@ test("after an hour of a red trunk only a repair merges, and one that contains t
   const begin = git("rev-parse", "origin/trunk");
   says(begin, "success", "Passed the whole: 5 tests", { minutes: 300 });
   const bad = trunk({ "bad.txt": "bad\n" });
-  says(bad, "failure", "Red, and real: Web", { minutes: 90 });
+  // Its logs say that nothing failed which could guard something.
+  whole(bad, "failure", "Red, and real: Web", ["FAIL  Format"], { minutes: 90 });
   // Asked for once more, and red again. It counts from the first time, and from the first commit.
-  says(bad, "failure", "Red, and real: Web", { minutes: 5 });
-  says(trunk({ "more.txt": "more\n" }), "failure", "Red, and real: Web", { minutes: 1 });
+  whole(bad, "failure", "Red, and real: Web", ["FAIL  Format"], { minutes: 5 });
+  whole(trunk({ "more.txt": "more\n" }), "failure", "Red, and real: Web", ["FAIL  Format"], { minutes: 1 });
   pull(undefined, { onto: begin });
   refuses(new RegExp(`^trunk is red for (89|90) minutes, since ${bad.slice(0, 7)}: Red, and real: Web\\. After 60 only a repair merges\\.`));
   refuses(/^#1 does not contain \w{7}, where trunk became red/, "merge", "1", "--repairs", "It takes it back");
