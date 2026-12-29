@@ -1009,11 +1009,7 @@ impl Running {
         headers: &[(&str, String)],
         body: &str,
     ) -> Answer {
-        let mut request = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
-        for (name, value) in headers {
-            request += &format!("{name}: {value}\r\n");
-        }
-        request += &format!("Content-Length: {}\r\n\r\n{body}", body.len());
+        let request = written(method, path, headers, body);
         let mut stream = self.connect().await;
         // The Host may refuse and close before it read everything.
         let _ = stream.write_all(request.as_bytes()).await;
@@ -1029,11 +1025,7 @@ impl Running {
         let code = self.door.new_code();
         let answer = self.try_code(&code).await;
         assert_eq!(answer.status, 200, "{}", answer.body);
-        let cookie = answer.header("set-cookie").unwrap();
-        Owner {
-            cookie: cookie.split(';').next().unwrap().into(),
-            page_key: answer.json()["pageKey"].as_str().unwrap().into(),
-        }
+        Owner::of(&answer)
     }
 
     pub async fn try_code(&self, code: &str) -> Answer {
@@ -1057,6 +1049,15 @@ impl Drop for Running {
     }
 }
 
+/// A whole request, as it goes over the connection.
+pub fn written(method: &str, path: &str, headers: &[(&str, String)], body: &str) -> String {
+    let mut request = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        request += &format!("{name}: {value}\r\n");
+    }
+    request + &format!("Content-Length: {}\r\n\r\n{body}", body.len())
+}
+
 /// What the page keeps, beside the cookie. Empty while nobody is signed in.
 pub const PAGE_KEY: &str = "X-Orchard-Page-Key";
 
@@ -1064,6 +1065,17 @@ pub const PAGE_KEY: &str = "X-Orchard-Page-Key";
 pub struct Owner {
     pub cookie: String,
     pub page_key: String,
+}
+
+impl Owner {
+    /// Whom the answer to a code let in.
+    pub fn of(answer: &Answer) -> Self {
+        let cookie = answer.header("set-cookie").unwrap();
+        Self {
+            cookie: cookie.split(';').next().unwrap().into(),
+            page_key: answer.json()["pageKey"].as_str().unwrap().into(),
+        }
+    }
 }
 
 /// The same headers with one replaced, or left out if the value is empty.
