@@ -14,7 +14,7 @@ import { Inert } from "../text/Text.tsx";
 import { toSettings } from "../ui/groups.ts";
 import { Title, WaitPage } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
-import { href } from "../ui/route.ts";
+import { href, initiativeAt } from "../ui/route.ts";
 import { focusOn, useRead } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
 import { ArchiveArea, NoProject, useArchiving } from "./Archived.tsx";
@@ -53,7 +53,7 @@ function Whole({ project, work }: { project: Project; work: Work }) {
           {/* A phone has no room for the button. */}
           <DropdownMenuLink className="hidden max-sm:flex" href={toSettings(id)}><Gear />Settings</DropdownMenuLink>
           {!project.paused && <DropdownMenuItem onClick={pausing.pause}><Pause />Pause</DropdownMenuItem>}
-          <DropdownMenuLink href={href(["projects", id, "new-initiative"])}><Plus />New initiative</DropdownMenuLink>
+          <DropdownMenuLink href={initiativeAt(id)}><Plus />New initiative</DropdownMenuLink>
           {/* Only at its place on GitHub can somebody have opened one. */}
           {project.upstream && <DropdownMenuLink href={href(["projects", id, "review"])}><PullRequest />Review a pull request</DropdownMenuLink>}
         </PriorityMenu>

@@ -188,6 +188,25 @@ test("a lost answer is no loss: once the message is there, the page goes on to t
   await expect(wish(page)).toHaveValue("");
 });
 
+test("a thread that arrived without an answer is found also if its project has no Lead any more", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("threads/h1/task?project=prj-pack");
+  await wish(page).fill("Fold the log.");
+  mock.loseAnswers = mock.loseNews = true;
+  await hand(page).click();
+  await expect(unknown(page)).toBeVisible();
+  delete mock.project("prj-pack").lead;
+  mock.loseAnswers = mock.loseNews = false;
+  // It stays with its project, also if the owner comes back to hand it to another one.
+  await page.goto("about:blank");
+  await orchard.open("threads/h1/task?project=prj-orchard");
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  await orchard.open("threads/h1/task?project=prj-pack");
+  await expect(wish(page)).toHaveValue("");
+  await orchard.open("threads/h1");
+  await expect(page.getByText(/^Handed to the Lead of Engineering pack at/)).toHaveCount(1);
+});
+
 test("a project without a Lead gets one with the tap that hands the thread over", async ({ page, orchard }) => {
   orchard.mock.world.leadTalk.delete("prj-pack");
   delete orchard.mock.project("prj-pack").lead;
