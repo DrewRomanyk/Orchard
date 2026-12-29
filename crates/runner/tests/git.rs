@@ -472,6 +472,304 @@ fn a_folder_is_only_discarded_when_nothing_would_be_lost() {
     assert!(!desk.folder.exists());
 }
 
+/// What the folder of a run leaves when it is cleaned, and what is said about it.
+fn at_the_end(desk: &Desk) -> (bool, Vec<(String, Reason)>) {
+    let project = &desk.project;
+    let aside = project.set_aside(&desk.folder, &desk.base, &phase(), 1);
+    let left_out = aside.unwrap().left_out.other;
+    let keep = desk.root().join("kept");
+    let kept = project.clean(&desk.folder, &desk.base, &phase(), 1, &keep);
+    let kept = kept.unwrap();
+    assert_eq!(kept, fs::symlink_metadata(keep.join(".git")).is_ok());
+    assert_eq!(kept, !left_out.is_empty(), "{left_out:?}");
+    project.discard(&desk.folder, &desk.base).unwrap();
+    assert!(!desk.folder.exists());
+    (kept, left_out)
+}
+
+fn commit(folder: &Path, note: &str) -> String {
+    git(folder, &["add", "--all"]);
+    git(folder, &["commit", "-qm", note]);
+    git(folder, &["rev-parse", "HEAD"]).trim().to_owned()
+}
+
+/// The agent's only copy lies in the git of its folder. Each of these stood in no save and went with it.
+#[test]
+fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
+    type Case<'a> = (&'a str, &'a dyn Fn(&Path) -> (String, Reason));
+    let write = |folder: &Path, text: &str| fs::write(folder.join("only-here.txt"), text).unwrap();
+    let named = |name: &str, reason| (name.to_owned(), reason);
+    let stash = || named("the stash of its git", Reason::Stash);
+    let cases: [Case; 10] = [
+        ("a stash", &|folder| {
+            fs::write(folder.join("a.txt"), "changed").unwrap();
+            git(folder, &["stash"]);
+            stash()
+        }),
+        // Its own commit has the same files as the last save. The new file is only in a parent of it.
+        ("a stash of a new file", &|folder| {
+            write(folder, "new");
+            git(folder, &["stash", "--include-untracked"]);
+            stash()
+        }),
+        (
+            "the older of two, of which the newer came back",
+            &|folder| {
+                for text in ["one", "two"] {
+                    write(folder, text);
+                    git(folder, &["stash", "--include-untracked"]);
+                }
+                git(folder, &["stash", "pop"]);
+                fs::remove_file(folder.join("only-here.txt")).unwrap();
+                git(folder, &["pack-refs", "--all"]);
+                stash()
+            },
+        ),
+        ("another branch", &|folder| {
+            git(folder, &["switch", "-qc", "trial/one"]);
+            write(folder, "branch");
+            commit(folder, "Trial");
+            git(folder, &["switch", "-q", "orchard"]);
+            named("the branch trial/one of its git", Reason::Branch)
+        }),
+        ("the same, after git packed all of it", &|folder| {
+            git(folder, &["switch", "-qc", "trial"]);
+            write(folder, "branch");
+            commit(folder, "Trial");
+            git(folder, &["switch", "-q", "orchard"]);
+            git(folder, &["gc", "-q"]);
+            assert!(!folder.join(".git/refs/heads/trial").exists());
+            named("the branch trial of its git", Reason::Branch)
+        }),
+        ("the first branch, left for one from before", &|folder| {
+            write(folder, "first");
+            commit(folder, "First");
+            git(folder, &["switch", "-qc", "again", "HEAD~"]);
+            named("the branch orchard of its git", Reason::Branch)
+        }),
+        ("a tag", &|folder| {
+            write(folder, "tag");
+            commit(folder, "Tag");
+            git(folder, &["tag", "-am", "Tag", "mine"]);
+            git(folder, &["reset", "-q", "--hard", "HEAD~"]);
+            named("the tag mine of its git", Reason::Branch)
+        }),
+        ("a commit of no branch", &|folder| {
+            git(folder, &["switch", "-q", "--detach"]);
+            write(folder, "detached");
+            let id = commit(folder, "Detached");
+            git(folder, &["switch", "-q", "orchard"]);
+            named(
+                &format!("the commit {} of its git", &id[..12]),
+                Reason::Commit,
+            )
+        }),
+        ("one of another work folder, which is gone", &|folder| {
+            git(folder, &["worktree", "add", "-q", "--detach", "inner"]);
+            write(&folder.join("inner"), "elsewhere");
+            let id = commit(&folder.join("inner"), "Elsewhere");
+            fs::remove_dir_all(folder.join("inner")).unwrap();
+            named(
+                &format!("the commit {} of its git", &id[..12]),
+                Reason::Commit,
+            )
+        }),
+        ("a branch whose commit is not there", &|folder| {
+            fs::write(folder.join(".git/refs/heads/trial"), "1".repeat(40)).unwrap();
+            named("the branch trial of its git", Reason::Branch)
+        }),
+    ];
+    for (what, make) in cases {
+        let desk = Desk::new();
+        let says = make(&desk.folder);
+        booby_trap(&desk.folder.join(".git"), &desk.marker());
+        assert_eq!(at_the_end(&desk), (true, vec![says]), "{what}");
+        assert!(
+            !desk.marker().exists(),
+            "{what}: a program of the folder ran"
+        );
+    }
+}
+
+/// Nobody knows then what is in there, so it is no reason to remove it.
+#[test]
+fn a_git_that_nobody_can_read_is_kept() {
+    type Case<'a> = (&'a str, &'a dyn Fn(&Path));
+    let cases: [Case; 7] = [
+        ("a branch without a commit", &|git| {
+            fs::write(git.join("refs/heads/trial"), "what?").unwrap();
+        }),
+        ("a branch that is a link", &|git| {
+            symlink("orchard", git.join("refs/heads/trial")).unwrap();
+        }),
+        ("no word where it stands", &|git| {
+            fs::remove_file(git.join("HEAD")).unwrap();
+        }),
+        ("references kept in another way", &|git| {
+            fs::create_dir(git.join("reftable")).unwrap();
+        }),
+        ("a list that is far too long", &|git| {
+            fs::write(git.join("packed-refs"), "# note\n".repeat(1_300_000)).unwrap();
+        }),
+        ("more branches than anybody has", &|git| {
+            let line = |n| format!("{} refs/heads/{n}\n", "1".repeat(40));
+            let list: String = (0..5_001).map(line).collect();
+            fs::write(git.join("packed-refs"), list).unwrap();
+        }),
+        ("its git is somewhere else", &|git| {
+            let elsewhere = git.with_file_name("elsewhere");
+            fs::rename(git, &elsewhere).unwrap();
+            symlink(&elsewhere, git).unwrap();
+        }),
+    ];
+    for (what, make) in cases {
+        let desk = Desk::new();
+        make(&desk.folder.join(".git"));
+        let (kept, left_out) = at_the_end(&desk);
+        assert!(kept, "{what}");
+        let unread = (".git".to_owned(), Reason::Unreadable);
+        assert!(left_out.contains(&unread), "{what}: {left_out:?}");
+    }
+}
+
+/// A run's log is for people.
+#[test]
+fn of_many_branches_only_the_first_are_named() {
+    let desk = Desk::new();
+    let list: String = (100..125)
+        .map(|n| format!("{} refs/heads/{n}\n", "1".repeat(40)))
+        .collect();
+    fs::write(desk.folder.join(".git/packed-refs"), list).unwrap();
+    let (_, left_out) = at_the_end(&desk);
+    assert_eq!(left_out.len(), 21);
+    assert_eq!(left_out[0].0, "the branch 100 of its git");
+    assert_eq!(left_out[20].0, "5 more of these");
+}
+
+/// Most agents commit now and then. If that kept their folders, the disk would fill up.
+#[test]
+fn a_git_with_nothing_that_is_not_saved_goes() {
+    type Case<'a> = (&'a str, &'a dyn Fn(&Path));
+    let write = |folder: &Path, text: &str| fs::write(folder.join("work.txt"), text).unwrap();
+    let cases: [Case; 10] = [
+        ("nothing done", &|_| {}),
+        ("commits, and more work after them", &|folder| {
+            for text in ["one", "two"] {
+                write(folder, text);
+                commit(folder, text);
+            }
+            write(folder, "three");
+        }),
+        ("a commit that was made better", &|folder| {
+            write(folder, "one");
+            commit(folder, "One");
+            write(folder, "two");
+            git(folder, &["add", "--all"]);
+            git(folder, &["commit", "-q", "--amend", "-m", "Two"]);
+        }),
+        ("packed, and made better since", &|folder| {
+            write(folder, "one");
+            commit(folder, "One");
+            git(folder, &["gc", "-q"]);
+            write(folder, "two");
+            git(folder, &["add", "--all"]);
+            git(folder, &["commit", "-q", "--amend", "-m", "Two"]);
+        }),
+        ("a stash that came back", &|folder| {
+            write(folder, "one");
+            git(folder, &["stash", "--include-untracked"]);
+            git(folder, &["stash", "pop"]);
+        }),
+        ("a branch that was merged", &|folder| {
+            git(folder, &["switch", "-qc", "trial"]);
+            write(folder, "one");
+            commit(folder, "One");
+            git(folder, &["switch", "-q", "orchard"]);
+            git(folder, &["merge", "-q", "--no-ff", "--no-edit", "trial"]);
+        }),
+        ("a branch whose files came over as one commit", &|folder| {
+            git(folder, &["switch", "-qc", "trial"]);
+            for text in ["one", "two"] {
+                write(folder, text);
+                commit(folder, text);
+            }
+            git(folder, &["switch", "-q", "orchard"]);
+            git(folder, &["merge", "-q", "--squash", "trial"]);
+            commit(folder, "All of it");
+        }),
+        ("a look at an old commit", &|folder| {
+            git(folder, &["switch", "-q", "--detach", "HEAD"]);
+            git(folder, &["switch", "-q", "orchard"]);
+            git(folder, &["tag", "here"]);
+            git(folder, &["branch", "there"]);
+        }),
+        (
+            "work on a commit of no branch, in the folder still",
+            &|folder| {
+                git(folder, &["switch", "-q", "--detach"]);
+                write(folder, "one");
+                commit(folder, "One");
+            },
+        ),
+        // T3 Code keeps one of each turn, see `commits_that_a_tool_keeps_for_itself_never_leave_the_folder`.
+        ("what a tool keeps for itself", &|folder| {
+            write(folder, "one");
+            let id = commit(folder, "Checkpoint");
+            git(folder, &["update-ref", "refs/t3/checkpoints/1", &id]);
+            git(folder, &["pack-refs", "--all"]);
+            git(folder, &["update-ref", "refs/t3/checkpoints/2", &id]);
+            git(folder, &["reset", "-q", "--hard", "HEAD~"]);
+        }),
+    ];
+    for (what, make) in cases {
+        let desk = Desk::new();
+        make(&desk.folder);
+        assert_eq!(at_the_end(&desk), (false, vec![]), "{what}");
+    }
+    // And one that the agent removed.
+    let desk = Desk::new();
+    fs::remove_dir_all(desk.folder.join(".git")).unwrap();
+    assert_eq!(at_the_end(&desk), (false, vec![]));
+}
+
+/// Git takes the first for no repository and lists nothing of it, and leaves out the others by their name.
+#[test]
+fn a_damaged_repository_or_another_git_folder_is_named_and_kept() {
+    let damaged = |folder: &Path| {
+        fs::create_dir(folder.join("inner")).unwrap();
+        git(folder, &["init", "-q", "inner"]);
+        git(
+            &folder.join("inner"),
+            &["commit", "-q", "--allow-empty", "-m", "Work"],
+        );
+        fs::remove_file(folder.join("inner/.git/HEAD")).unwrap();
+    };
+    let holds = |folder: &Path, name: &str| {
+        fs::create_dir_all(folder.join(name)).unwrap();
+        fs::write(folder.join(name).join("hidden"), "Work").unwrap();
+    };
+    // Named, and the `.git` that makes it so.
+    let mut cases = vec![("inner", None), ("sub/deep", Some("sub/deep/.git"))];
+    if cfg!(target_os = "linux") {
+        cases.extend([("sub", Some("sub/.GIT")), (".GIT", Some(".GIT"))]);
+    }
+    for (name, inside) in cases {
+        let desk = Desk::new();
+        match inside {
+            Some(inside) => holds(&desk.folder, inside),
+            None => damaged(&desk.folder),
+        }
+        let named = vec![(name.to_owned(), Reason::Repository)];
+        assert_eq!(at_the_end(&desk), (true, named));
+    }
+    // What the project ignores is no loss, such as the repositories that a build fetched. An empty
+    // folder holds nothing.
+    let desk = Desk::new();
+    holds(&desk.folder, "target/fetched/.git");
+    fs::create_dir_all(desk.folder.join("empty/.git")).unwrap();
+    assert_eq!(at_the_end(&desk), (false, vec![]));
+}
+
 /// Plants everything known to make git run a program, where git would find it.
 fn booby_trap(git_dir: &Path, marker: &Path) {
     let run = format!("touch '{}'; cat", marker.display());

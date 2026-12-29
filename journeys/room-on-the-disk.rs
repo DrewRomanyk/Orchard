@@ -1008,6 +1008,48 @@ fn nothing_goes_that_could_be_the_only_copy() {
     git(&copy, &["fsck", "--full", "--strict"]);
 }
 
+/// The agent forgot what it had put aside. Its folder is the only place that has it, and the log says so.
+/// One that only commits leaves nothing that is not saved, so its folder goes as always.
+#[test]
+fn what_an_agent_left_in_the_git_of_its_folder_is_kept_and_said() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    let project = world.project();
+    let run = "run git -c user.name=Agent -c user.email=agent@localhost";
+    let puts_aside = format!(
+        "== run 1\ncall get_brief {{}}\nwrite only-here.txt Valuable.\n\
+         {run} stash push --include-untracked\ncrash 3\n\
+         == run 2\ncall get_brief {{}}\nwrite work.txt Saved.\n{run} add work.txt\n\
+         {run} commit --quiet -m Work\ncrash 3\n"
+    );
+    world.place.script("implement", &puts_aside);
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, BUILD);
+    host.until_status(&task, BUILD, "stopped");
+    let kept = || all(&world.data("kept"));
+    until("its folder is kept", || {
+        kept().len() == 1 && world.made().is_empty()
+    });
+    let one = || phase(&host.task(&task), BUILD).clone();
+    until("the page says where", || {
+        one()["run"]["kept"] == kept()[0].to_str().unwrap()
+    });
+    let says = "No save can hold the stash of its git: the agent put edits aside there and did not take \
+                them back.";
+    let log = host.log_text(&one());
+    assert_eq!(log.matches(says).count(), 1, "{log}");
+    let show = ["show", "stash@{0}^3:only-here.txt"];
+    assert_eq!(git(&kept()[0], &show).trim(), "Valuable.");
+
+    host.resume(&task, BUILD);
+    until("the second one ends", || {
+        let run = one()["run"].clone();
+        run["generation"] == 2 && run["setAside"]["files"] == 1
+    });
+    until("its folder goes", || world.made().is_empty());
+    assert_eq!(kept().len(), 1);
+}
+
 /// The owner puts a file beside prepared downloads after the look that let them go. Once more it does
 /// not matter when: before they are moved, or after that where they stood.
 #[test]
