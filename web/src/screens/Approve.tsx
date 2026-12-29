@@ -72,7 +72,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const untouched = revision === latest.number ? task.design.untouched : undefined;
   const asks = new Map(task.requests.map((r) => [r.id, r]));
   const now = {
-    revision, newest: latest.number, text: latest.text, publication: approvedOf(task), accepted: designing ? yesFor(task, DESIGNS) : undefined, plan: task.plan.version,
+    revision, newest: latest.number, text: textAt(task, "design").newest?.text, publication: approvedOf(task), accepted: designing ? yesFor(task, DESIGNS) : undefined, plan: task.plan.version,
     sections: edit && [edit.protectedSections, edit.otherSections],
     ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases),
     // Before the first approval the task has none of its own.
@@ -95,7 +95,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const before = kept && (lapsed || kept.revision !== newestOf(task)) ? { ...now, revision: kept.revision, publication: kept.approval } : undefined;
   // The agent beside the tap is there at once, and does not take the place of a list under the finger.
   const shown = useShown(known && (itself.sure || !begins) ? now : undefined, {
-    revision: (was) => `the ${designing ? "design" : "revision"}, which was ${nameOf(task, was)} when you switched something here`, newest: "the newest revision", text: "the text",
+    revision: (was) => `the ${designing ? "design" : "revision"}, which was ${nameOf(task, was)} when you switched something here`, newest: (_, now) => (now === designing?.brief.number ? "the brief, which has a newer revision" : "the newest revision"), text: "the text",
     publication: (was, now) => `${designChanged(was, now)}${lapsed ? ", so what you had switched here does not count any more" : ""}`, accepted: designChanged, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
@@ -170,7 +170,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} of={itself} />}
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched, word)} /></p>}
-      <Decide about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} />}
+      <Decide about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} begins={phases.find(({ id }) => on.some((step) => step.id === id))?.id} />}
          above={<Stops running={running} />}>
         {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the {word}</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}

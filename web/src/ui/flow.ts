@@ -64,13 +64,12 @@ export const designsIn = ({ phases }: Workflow): boolean => phases.some(({ desig
 /**
  * What sends the work of a step back by itself. A failed check does it only for the last step that changes files, so for an
  * earlier one it depends on whether the owner switches a later one on. A phase is switched on with all of its steps that are
- * not optional themselves. Nothing sends back a review that began from the link of a pull request, or an agent that designs.
+ * not optional themselves. Nothing sends back a review that began from the link of a pull request.
  */
 export function goesAgainFor(flow: Workflow, name: string): "check" | "check_unless_later" | "end" | "never" {
   if (isOfPullRequest(flow)) return "never";
   const all = stepsOfFlow(flow);
   const at = all.findIndex(({ one }) => one.step.name === name);
-  if (all[at]?.one.step.designs) return "never";
   if (at < 0 || all[at]!.one.step.readOnly) return "end";
   const later = all.slice(at + 1).filter(({ one }) => !one.step.readOnly);
   const comesToo = ({ phase, one }: (typeof all)[number]) => !one.off && (!phase.off || phase === all[at]!.phase);

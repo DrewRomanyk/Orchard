@@ -193,7 +193,7 @@ function StepCard({ flow, pack, words, who, phase, one }: Shown & { phase: FlowP
         <span className={SMALL}><Inert text={about} /></span>
       </Tap>
       <Below {...{ flow, pack, words, part }} name={plain(step.name)} />
-      <p className={cn(SMALL, "flex items-center gap-1.5 pt-2 pl-3")}><ArrowDown className="size-3.5 shrink-0" />{isLastDesigning(flow, one) ? "Then you approve the design" : <>Then it waits for {whoseYes(who, step.name)}</>}</p>
+      <p className={cn(SMALL, "flex items-center gap-1.5 pt-2 pl-3")}><ArrowDown className="size-3.5 shrink-0" />{step.designs ? isLastDesigning(flow, one) ? "Then you approve the design" : "Then the next step begins" : <>Then it waits for {whoseYes(who, step.name)}</>}</p>
     </li>
   );
 }
@@ -288,7 +288,7 @@ function Has({ name, children }: { name: string; children: ReactNode }) {
 function BriefBody({ flow, words }: { flow: Workflow; words: string | undefined }) {
   return <>
     {designsIn(flow)
-      ? <p>No step begins before you accept the brief. That is also where you choose the account and the model of the agent that designs. Nothing is built before you approve its design.</p>
+      ? <p>No step begins before you accept the brief. That is also where you choose the account and the model of the agent that designs, and how often Orchard may try again by itself. Nothing is built before you approve its design.</p>
       : <p>No step begins before you approve the brief. That is also where you choose the account and the model, and how often Orchard may try again by itself.</p>}
     <Framed by={words}><Has name="A new brief starts from this text"><Doc text={flow.briefTemplate ?? flow.designTemplate} top={4} /></Has></Framed>
   </>;
@@ -338,7 +338,7 @@ function StepBody({ flow, pack, words, phase, one }: Known & { phase: FlowPhase;
       ...(isReview(flow, one) ? [["Review", "It reviews what others made, and ends with a word: clear, or what it found."] satisfies [string, string]] : []),
       ["Model", "You choose it for each task. A workflow cannot name one yet."],
       ["Tries", again === "never" ? "Orchard does not send it back by itself." : `${WHEN[again]} ${HOW_OFTEN}`],
-      ["Its result", isOfPullRequest(flow) ? "It always comes to you." : step.designs ? "It always comes to you. You approve the design, and the Lead never does." : "It waits for you, unless you let the Lead of a project accept it."],
+      ["Its result", isOfPullRequest(flow) ? "It always comes to you." : step.designs ? isLastDesigning(flow, one) ? "You approve the design, and the Lead never does." : "It is done once its agent hands it in. You decide about the design, and the Lead never does." : "It waits for you, unless you let the Lead of a project accept it."],
       ...(step.accept ? [["Suggestion", `The workflow suggests: ${suggestionWords(step.accept)} That counts only if you choose it.`] satisfies [string, string]] : []),
     ]} />
   </>;

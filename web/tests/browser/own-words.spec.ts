@@ -258,7 +258,7 @@ test("a new wording whose answer was lost is not asked for again", async ({ page
   note!.outdated = true;
   await page.goto(`${orchard.url}#/tasks/t-pays?show=log&phase=t-pays-review`);
   orchard.mock.changed(["t-pays"]);
-  await expect(mine(page, "Softer")).toContainText("Said before the current approval");
+  await expect(mine(page, "Softer")).toContainText("Said before your newest yes");
   await expect(mine(page, "Softer").getByRole("button", { name: "Change it" })).toHaveAccessibleDescription("Your message has these words already.");
   await page.goto(`${orchard.url}#/tasks/t-pays`);
   await wording.fill("Softer still");

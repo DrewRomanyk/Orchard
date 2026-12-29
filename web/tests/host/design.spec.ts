@@ -231,7 +231,14 @@ test("a design whose answer got lost is saved anew for the brief that the owner 
   const other = await withNewerBrief(page, context, orchard);
   await losesTheAnswer(page);
   await acceptsLater(other);
-  await page.getByRole("button", { name: "My text fits brief r3" }).click();
+  await expect(part(page, "Brief")).toContainText("r3, accepted by you");
+  // The save before can still go out as it did, and that one is no design for r3.
+  const fits = page.getByRole("button", { name: "My text fits brief r3" });
+  await expect(fits).toHaveCount(0);
+  const text = page.getByRole("textbox", { name: "Design" });
+  await text.fill(design("Something else"));
+  await fits.click();
+  await text.fill(design("Mine"));
   await button(page, "Save as a new version").click();
   await expect(page.getByRole("region", { name: "Approve v3" })).toBeVisible();
   const [, first, second] = taps(orchard, "/design").map(({ body }) => body);

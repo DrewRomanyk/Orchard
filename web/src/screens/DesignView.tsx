@@ -337,16 +337,16 @@ function Editor({ task, at, draft, setDraft, saved, view }: {
           <button type="button" className="link" onClick={() => setDraft({ ...draft, after: latest.number })}>I included what I need. Save mine after {named(latest.number)}</button>
         </div>
       )}
-      {another && (
+      {another && !again && (
         <div className="note" role="status">
-          <p>You accepted brief {named(accepted.revision)} after you began this design. It is saved as a design for that one.</p>
+          <p>You accepted brief {named(accepted.revision)} after you began this design. Once you save it, it counts as a design for that one. <PanelLink panel={designPanel(task, "brief", accepted.revision)} className="link">Read brief {named(accepted.revision)}</PanelLink></p>
           <button type="button" className="link" onClick={() => setDraft({ ...draft, accepted: accepted.number })}>My text fits brief {named(accepted.revision)}</button>
         </div>
       )}
       <Field label={word === "design" ? "Design" : "Brief"} hint={`Plain text with # headings and - lists. Links and pictures stay as text.${at === "brief" && designing ? "" : ` ${ONLY_YOU}`}`}>
         {(ids) => <textarea {...ids} className="design-text" rows={26} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />}
       </Field>
-      <Decide next={<Follows view={view} brief={at === "brief" && designing !== undefined} />}>
+      <Decide next={<Follows view={view} begins={at === "brief" ? task.phaseDetails.find(({ designs }) => designs)?.id : undefined} />}>
         <Button variant="outline" onClick={() => (untouched || leaving ? setDraft(undefined) : setLeaving(true))}>
           {leaving && !untouched ? "Yes, throw my edit away" : untouched ? "Stop editing" : "Discard my edit"}
         </Button>
