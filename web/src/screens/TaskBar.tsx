@@ -96,7 +96,7 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
   const item = ({ key, name, bad }: Thing) => <DropdownMenuItem key={key} variant={bad ? "destructive" : "default"} onClick={() => afterMenu(doPanel(task.id, key))}><Inert text={name} /></DropdownMenuItem>;
   const groups = [
     [
-      !edits && <DropdownMenuItem key="exact" onClick={design.turn}>{design.exact ? "Read the design as usual" : "Show the exact text of the design"}</DropdownMenuItem>,
+      !edits && <DropdownMenuItem key="exact" onClick={design.turn}>{design.exact ? "Read the brief as usual" : "Show the exact text of the brief"}</DropdownMenuItem>,
       ...now!.map(item),
     ],
     [

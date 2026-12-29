@@ -48,7 +48,7 @@ export function Drop({ task }: { task: Task }) {
   });
   return (
     <>
-      <p>Nothing of it can start any more, and it leaves the sidebar. Its design and its work are kept, and you can take it up again at any time.</p>
+      <p>Nothing of it can start any more, and it leaves the sidebar. Its brief and its work are kept, and you can take it up again at any time.</p>
       {stops.length > 0 && <p className="note"><b>This stops <Inert text={list(stops.map((p) => p.name))} />,</b> which is at work now.</p>}
       {results.length + questions.length > 0 && (
         <div className="note">
@@ -105,7 +105,7 @@ export function Dropped({ task }: { task: Task }) {
       <h2 id="dropped" tabIndex={-1} className="text-lg font-semibold">This task is dropped</h2>
       {dropped && <p>You dropped it, <When at={dropped.at} />.</p>}
       {dropped?.note && <Said by="The note"><Doc text={dropped.note} top={4} /></Said>}
-      <p>Nothing of it can start. Its design and its work are kept.</p>
+      <p>Nothing of it can start. Its brief and its work are kept.</p>
       {task.phaseDetails.some(isRunning) && <p role="status">Its worker is still being stopped.</p>}
       {waiters && waiters.length > 0 && <div><p>{waiters.length === 1 ? "This task waits" : "These tasks wait"} for it in vain:</p><Links tasks={waiters} /></div>}
       {opens && <p>Its initiative <Inert text={opens.name} /> is complete. Taking this up opens it again.</p>}

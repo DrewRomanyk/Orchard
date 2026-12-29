@@ -63,7 +63,7 @@ function clause(holds: Held[], title: (id: string) => string, of: (now: PointRea
     const ids = [...new Set(named.filter(([w, now]) => of(now, w) === point).map(([w]) => w.on))];
     if (!ids.length) return [];
     const [names, s] = [and(ids.map((id) => `“${title(id)}”`)), ids.length > 1 ? "s" : ""];
-    const who = point === "design_approved" ? `the design${s} of ${names}` : ofFlag(point) ? `the flag${s} of ${names}` : names;
+    const who = point === "design_approved" ? `the brief${s} of ${names}` : ofFlag(point) ? `the flag${s} of ${names}` : names;
     return [`${who} ${s ? "are" : "is"} ${REACHED[point]}`];
   }));
 }
@@ -156,7 +156,7 @@ export function invalid(phases: string[], flag: string | undefined, waits: NewWa
   return undefined;
 }
 
-export const nameOf = (task: Task, step: Step) => (step === 0 ? "Designing" : step === MERGING ? "Merging" : task.phaseDetails[step - 1]!.name);
+export const nameOf = (task: Task, step: Step) => (step === 0 ? "Writing the brief" : step === MERGING ? "Merging" : task.phaseDetails[step - 1]!.name);
 
 export function placed(phases: string[], { on, step, phase, until }: Omit<NewWait, "why">): Waits {
   return { on, until, step: step === "designing" ? 0 : step === "merging" ? MERGING : phases.indexOf(phase!) + 1 };

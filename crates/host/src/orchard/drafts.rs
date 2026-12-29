@@ -198,7 +198,8 @@ impl DraftDesk for Orchard {
         let design = spelled_out(draft.design.as_deref().unwrap_or_default().trim_end());
         needs_words("The title", &title)?;
         needs_words("The outcome", &outcome)?;
-        // Only now, because it grew. The owner could not save a longer one.
+        // Only now, because it grew. The owner could not save a longer one. The
+        // tool knows the brief as its field `design`.
         let fits = fits("The title", &title, LONGEST_TITLE)
             .and_then(|()| fits("The design", &design, LONGEST_DESIGN));
         fits.map_err(|refusal| {
