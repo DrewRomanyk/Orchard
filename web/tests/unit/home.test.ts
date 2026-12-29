@@ -156,7 +156,7 @@ test("whatever speaks against a result is named in its row, and nothing else is"
   assert.deepEqual(few({ offer: { with: "owner", because: "The project has no Lead." } }), ["The project has no Lead"]);
   assert.deepEqual(few({ offer: { with: "owner", because: "It did not say yes.", note: "Look at the prices." } }), ["The Lead leaves it to you"]);
   assert.deepEqual(few({ steered: { word: "yes", products: ["A"], plugins: ["a"] } }), ["Somebody also wrote to this agent"]);
-  assert.deepEqual(few({}, { ...task, design: { ...task.design, edit: { protectedSections: [], otherSections: [], closes: [] } } }), ["A newer design waits for you"]);
+  assert.deepEqual(few({}, { ...task, design: { ...task.design, edit: { protectedSections: [], otherSections: [], closes: [] } } }), ["A newer brief waits for you"]);
   assert.deepEqual(few({}, task, { ...project, olderChecks: [{ taskId: task.id } as never] }), ["The project has other checks now"]);
   const [none] = against(result, [], task, project);
   assert.equal(none!.few, undefined, "how the checks ended says it already");

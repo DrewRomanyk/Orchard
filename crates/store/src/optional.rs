@@ -9,7 +9,7 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 use crate::{artifact_links::ends_waits, results::starts_anew, values::json};
 
 /// Why an agent of a step that was off waits for nothing any more.
-pub(crate) const SWITCHED_OFF: &str = "You approved the design without this phase meanwhile.";
+pub(crate) const SWITCHED_OFF: &str = "You approved the brief without this phase meanwhile.";
 
 /// The kind of what is optional. The two can have the same name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

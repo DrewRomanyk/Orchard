@@ -121,14 +121,14 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
         </>
       )}
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
-      {back.length > 0 && <p>You went on without <Inert text={list(back)} />. That was for {again ? "your last approval" : "the design before this one"}, so approving brings {back.length === 1 ? "it" : "them"} back.</p>}
+      {back.length > 0 && <p>You went on without <Inert text={list(back)} />. That was for {again ? "your last approval" : "the brief before this one"}, so approving brings {back.length === 1 ? "it" : "them"} back.</p>}
       <Plan task={task} />
-      {wrong !== undefined && <p className="note"><b>Orchard cannot read the schedule of a flag in this design:</b> <Inert text={wrong} /></p>}
+      {wrong !== undefined && <p className="note"><b>Orchard cannot read the schedule of a flag in this brief:</b> <Inert text={wrong} /></p>}
       {plans.length > 0 && (
         <>
           <Plans plans={plans} />
           {isReady(plans) ? <Tick checked={!alone} onTick={(yes) => moveAlone(!yes)}>Let Orchard move {plans.length === 1 ? "this flag" : "these flags"} by {plans.length === 1 ? "this schedule" : "these schedules"}</Tick>
-            : <p className="text-sm text-muted-foreground">You can approve the design now and say yes to this later, under Rollout.</p>}
+            : <p className="text-sm text-muted-foreground">You can approve the brief now and say yes to this later, under Rollout.</p>}
         </>
       )}
       {again && task.rollouts.some((one) => !isOver(one) && one.state !== "done") && <p>What you agreed to for {task.rollouts.length === 1 ? "the flag" : "its flags"} stays as it is. You can change that under Rollout.</p>}
@@ -136,11 +136,11 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} of={itself} />}
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched)} /></p>}
-      <Decide about={<span>Design r{revision}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} />}>
-        {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the design</Button>}
+      <Decide about={<span>Brief r{revision}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} />}>
+        {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the brief</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
       </Decide>
-      {refused && <p className="note"><b>The design is not approved yet.</b> Choose another agent, or approve it and start later.</p>}
+      {refused && <p className="note"><b>The brief is not approved yet.</b> Choose another agent, or approve it and start later.</p>}
     </section>
   );
 }

@@ -106,7 +106,7 @@ export function useAnswering(of: Answered | undefined, before?: ReadBefore) {
     questions: questionsChanged, receiver: workerChanged, outdates: () => (of?.replaces ? "the result that waits for you" : undefined), run: "the last worker",
     // One at work gets the answer, whatever it costs and waits for.
     plan: (_, now) => (receives ? undefined : now === undefined ? undefined : "what this task waits for"),
-    newest: () => (next === "continues" ? "the newest revision of the design" : undefined),
+    newest: () => (next === "continues" ? "the newest revision of the brief" : undefined),
     without: (_, now) => (receives || now === undefined ? undefined : "which merged code it may not get"),
     pause: (was, now) => (next !== "continues" || !was || !now ? undefined : pauseChanged(was.now, now.now)),
     from: (was, now) => (next === "continues" && was && now ? BRANCHES_CHANGED : undefined),
