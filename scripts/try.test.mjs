@@ -73,6 +73,10 @@ test("no words of a try sound like a check that passed, and nothing without a te
   assert.match(sayEnd({ ...END, notTried: ["Not tried: x needs y"] }, SHA).text, /\nNot tried: x needs y$/);
   const line = end => `2026-12-29T02:00:00.1234567Z TRIED ${JSON.stringify(end)}`;
   assert.equal(endOf(`${line(END)}\n${line({ ...END, failed: 1 })}\r\n`).failed, 1, "a test can print such a line, and the last one is ours");
+  for (const end of ["\u2028", "\u2029"]) {
+    assert.equal(endOf(`${line(END)}\n${line({ ...END, failed: 1, why: `left${end}right` })}\n`).failed, 1, "a pattern would see two lines there");
+    assert.equal(endOf(`x${end}${line(END)}\n`), undefined, "nor does one begin there");
+  }
   assert.equal(endOf("x\n"), undefined);
 });
 

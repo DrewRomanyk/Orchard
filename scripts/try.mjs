@@ -140,8 +140,9 @@ async function play() {
 
 /** What a log of GitHub says of how a try ended, by its last such line. */
 export const endOf = (log) => {
-  const line = [...log.matchAll(/^(?:\S+Z )?TRIED (\{.*\})\r?$/gm)].at(-1);
-  return line && JSON.parse(line[1]);
+  // Not by a pattern, for which a line also ends at U+2028. That can stand in what a test said, and then an earlier line would count that a test printed.
+  const line = log.split("\n").map(one => one.replace(/\r$/, "").replace(/^\S+Z /, "")).findLast(one => one.startsWith(`${TRIED}{`) && one.endsWith("}"));
+  return line && JSON.parse(line.slice(TRIED.length));
 };
 const sayTime = seconds => seconds < 100 ? `${Math.round(seconds)} s` : `${(seconds / 60).toFixed(1)} min`;
 /** The few lines that somebody reads, and what the script ends with. None of them may sound like a check that passed. */
