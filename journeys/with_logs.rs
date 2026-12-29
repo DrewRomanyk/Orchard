@@ -1,3 +1,4 @@
+// Guards leaves, rights, tap, data: logs go only to a provider that the owner allowed, and a flag goes up only after a clear word or a yes
 //! An agent reads a log before each further step. It can only hold the flag back, whatever becomes of it.
 //! The agent and the log are stand-ins.
 

@@ -1,3 +1,4 @@
+// Guards leaves, rights, tap: what the owner reads before a yes to who reads the logs, and how they take it back
 import type { Page } from "@playwright/test";
 import type { RolloutLogs } from "../../src/api/types.ts";
 import { audit, expect, part, startLater, test } from "./orchard.ts";

@@ -1,3 +1,4 @@
+// Guards data: a log that is too long says that it was cut, so that nobody takes it for whole
 // What a recorded case would be too large for. `node kinds/log-file/check.mjs`
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

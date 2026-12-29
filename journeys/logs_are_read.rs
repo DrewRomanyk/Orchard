@@ -1,3 +1,4 @@
+// Guards room, leaves, rights, tap, data: who reads the logs of a flag gets no other tool, none of the log is kept, and it holds the flag back until the owner answers
 //! An agent reads the logs of the shop before the flag opens further. A script plays it.
 
 use super::*;
