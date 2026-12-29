@@ -58,6 +58,21 @@ fn says_so(path: &str) -> bool {
         || words.any(|one| ["test", "tests", "spec", "conftest", "config"].contains(&one))
 }
 
+/// Whether a file with this name can say what a check runs, such as a `Makefile`, a script or the settings
+/// of a tool, and is no test itself. The data of a test can have the ending of a setting.
+fn can_say_what_runs(path: &str) -> bool {
+    let path = path.to_lowercase();
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let ending = Path::new(name).extension().and_then(|one| one.to_str());
+    let has = |some: &[&str]| folders.split('/').any(|one| some.contains(&one));
+    let mut words = name.split(|c: char| !c.is_alphanumeric());
+    has(&["scripts", "ci", ".github", ".cargo", ".config"])
+        || NAMES.contains(&name)
+        || words.any(|one| ["conftest", "config"].contains(&one))
+        || ending.is_some_and(|one| ["sh", "bash", "zsh", "ps1", "bat", "mk"].contains(&one))
+        || ending.is_some_and(|one| one != "snap" && ENDINGS.contains(&one)) && !has(&FOLDERS)
+}
+
 /// In any case and anywhere in the command, so nobody has to know what a shell makes of it, such as
 /// `cd web && ./check.sh`. A file with the same name in another folder counts too, and that only
 /// asks the owner once more.
@@ -75,6 +90,12 @@ fn is_named(path: &str, command: &[String]) -> bool {
 }
 
 impl Touched {
+    /// Of [`Self::others`], what can change which program a check runs and how.
+    pub fn say_what_runs(&self) -> Vec<String> {
+        let all = self.others.iter().filter(|path| can_say_what_runs(path));
+        all.cloned().collect()
+    }
+
     /// `changed` holds each path with whether it steers a tool, which the adapters know. `commands`
     /// are those of the project's checks.
     pub fn of(changed: &[(String, bool)], commands: &[Vec<String>]) -> Self {
@@ -158,4 +179,41 @@ fn a_change_of_a_check_a_test_or_a_script_is_named() {
     let changed = [("AGENTS.md".into(), true), ("tests/AGENTS.md".into(), true)];
     let steering = Touched::of(&changed, &commands).steering;
     assert_eq!(steering, ["AGENTS.md", "tests/AGENTS.md"]);
+}
+
+#[test]
+fn what_can_say_what_a_check_runs_is_told_apart_from_a_test() {
+    let of = |path: &str| {
+        let touched = Touched::of(&[(path.into(), false)], &[]);
+        assert_eq!(touched.others, [path], "{path}");
+        !touched.say_what_runs().is_empty()
+    };
+    for path in [
+        "Makefile",
+        "web/package.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        "build.rs",
+        "scripts/other.mjs",
+        ".github/workflows/a.yml",
+        ".cargo/config.toml",
+        "web/vite.config.ts",
+        "pytest.ini",
+        "tests/conftest.py",
+        "tests/run.sh",
+        "tests/Makefile",
+        "tests/jest.config.js",
+    ] {
+        assert!(of(path), "{path}");
+    }
+    for path in [
+        "crates/a/tests/a.rs",
+        "web/src/list.spec.ts",
+        "src/test_list.py",
+        "tests/fixtures/a.yml",
+        "a/__snapshots__/b.txt",
+        "src/list.snap",
+    ] {
+        assert!(!of(path), "{path}");
+    }
 }
