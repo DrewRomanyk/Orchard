@@ -668,13 +668,12 @@ fn a_build_that_moved_works_with_the_packs_and_the_extension_beside_it() {
     let mut words: Value = serde_json::from_slice(&fs::read(&pack).unwrap()).unwrap();
     words["description"] = "The pack of the build that moved.".into();
     fs::write(&pack, words.to_string()).unwrap();
-    let (runs, ran) = (
-        moved.join("extensions/run-checks/main.mjs"),
-        place.path("ran"),
-    );
+    let runs = moved.join("extensions/run-checks/main.mjs");
     let itself = fs::read_to_string(&runs).unwrap();
-    let marks = format!("import(\"node:fs\").then(fs => fs.writeFileSync({ran:?}, \"\"));");
-    fs::write(&runs, format!("{itself}\n{marks}\n")).unwrap();
+    let says = "const plain = (output) => ";
+    assert!(itself.contains(says));
+    let marked = format!("{says}\"By the one that moved. \" + ");
+    fs::write(&runs, itself.replace(says, &marked)).unwrap();
 
     place.script("implement", "call get_brief {}\nwrite quiet.txt Quiet.\ncall finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n");
     let orchard = Orchard::start_build(&program, &place, None);
@@ -686,8 +685,10 @@ fn a_build_that_moved_works_with_the_packs_and_the_extension_beside_it() {
     let task = orchard.add_task(&orchard.add_project(&place), "Quiet hours");
     orchard.start_phase(&task, "Implement");
     let done = orchard.until_checked(&task, "Implement");
-    assert_eq!(phase(&done, "Implement")["status"], "result");
-    assert!(ran.exists(), "another extension ran its checks");
+    let done = phase(&done, "Implement");
+    assert_eq!(done["status"], "result");
+    let said = text(&done["checks"][0]["output"]);
+    assert!(said.starts_with("By the one that moved."), "{said}");
     assert!(orchard.stop().success());
 }
 

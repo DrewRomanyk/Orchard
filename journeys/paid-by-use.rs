@@ -1193,7 +1193,7 @@ if sys.argv[1] == "exec":
         # The status and what it says.
         with socket.create_connection(("127.0.0.1", port), 3) as one:
             # The Host wants another name for its page than for programs.
-            name = "orchard.localhost" if "/api" in path else "127.0.0.1"
+            name = "127.0.0.1" if path.startswith(("/worker", "/reader")) else "orchard.localhost"
             sent = f"Authorization: Bearer {token}\r\n" if token else ""
             one.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}:{port}\r\n{sent}Connection: close\r\n\r\n".encode())
             said = b"".join(iter(lambda: one.recv(4096), b"")).decode()
@@ -1270,9 +1270,7 @@ fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it()
     assert_eq!(tried["others"], json!([stranger]), "{tried}");
     let nothing = json!([404, "Orchard has no such address."]);
     assert_eq!(tried["page with its token"], nothing);
-    let spelled = tried["spelled"].as_array().unwrap();
-    assert_eq!(spelled.len(), 6);
-    assert!(spelled.iter().all(|one| one[0] == 404), "{tried}");
+    assert_eq!(tried["spelled"], json!(vec![nothing; 6]));
     other.set_nonblocking(true).unwrap();
     assert!(other.accept().is_err(), "nobody came there");
     let said = "asked for a server that you did not confirm: elsewhere.example:443";
@@ -1284,27 +1282,32 @@ fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it()
 /// Opens whatever it can for some seconds, at the way out and at the tools. Then it does its work.
 #[cfg(target_os = "linux")]
 const FLOODS: &str = r#"#!/usr/bin/env python3
-import json, os, re, runpy, socket, sys, threading, time
+import json, os, re, resource, runpy, socket, sys, threading, time
 here = os.path.dirname(os.path.abspath(__file__))
 if sys.argv[1] == "exec":
     proxy = int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1])
     run = re.search(r'"mcp","--run","([^"]+)"', " ".join(sys.argv))[1]
     port = int(json.load(open(run))["host"].rsplit(":", 1)[1])
-    held, over = [], time.time() + 8
+    # Itself, it may open more than the Host.
+    most = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    resource.setrlimit(resource.RLIMIT_NOFILE, (min(most, 4096), most))
+    held, began = {proxy: [], port: []}, time.time()
+    over = began + 8
     def flood(port, first):
         while time.time() < over:
             try:
                 one = socket.create_connection(("127.0.0.1", port), 1); one.sendall(first)
-                if len(held) < 300: held.append(one)
+                if len(held[port]) < 1000: held[port].append(one)
                 else: one.close()
             except OSError: pass
     for one in ((proxy, b"CONNECT a"), (proxy, b"CONNECT a.example:1 HTTP/1.1\r\n\r\n"),
                 (port, b"GET /worker"), (port, b"GET / HTTP/1.1\r\n\r\n")):
         threading.Thread(target=flood, args=one, daemon=True).start()
-    while len(held) < 150: time.sleep(0.01)
+    # A Host that keeps all of them takes no more of them at some point.
+    while len(held[port]) < 1000 and time.time() < began + 3: time.sleep(0.01)
     open(here + "/full", "w").close()
     while time.time() < over: time.sleep(0.1)
-    for one in held: one.close()
+    for one in held[proxy] + held[port]: one.close()
     time.sleep(0.5)
 runpy.run_path(here + "/codex-itself", run_name="__main__")
 "#;
@@ -1320,6 +1323,11 @@ fn the_host_answers_the_owner_while_a_held_tool_floods_it() {
     write_program(&tool, FLOODS);
     keep(&place, "codex", &gateway.address, &counts(&place));
     let host = Orchard::start(&place);
+    // So few files that it could not keep all these connections and still answer.
+    let fewer = std::process::Command::new("prlimit")
+        .args(["--nofile=512:", "--pid", &host.id().to_string()])
+        .status();
+    assert!(fewer.unwrap().success());
     let account = ready(&host);
     let project = host.add_project(&place);
     let (longest, log) = thread::scope(|scope| {
