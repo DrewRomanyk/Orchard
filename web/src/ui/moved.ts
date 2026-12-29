@@ -61,12 +61,17 @@ let last: Press | undefined;
 let began: Press | undefined;
 /** The same for a click of a key. The browser makes that while it handles the key. */
 let key: Press | undefined;
-/** What went up or clicked last. The click that a menu makes for its row, while the browser handles one of these, is this one's. */
+/** What went up or clicked last. The click that a menu makes for its row, while the browser handles one of these, is this one's. Later ones have no press, such as those of software that taps by voice. */
 let going: Press | undefined;
 /** When the click began that is handled now, whichever it is. */
 let since: number | undefined;
-/** How long Enter counts, in milliseconds, if the page never hears that it went up. It clicks as it goes down. */
+/** How long Enter counts, in milliseconds, if the page never hears that it went up. It clicks as it goes down. What `going` has counts as long. */
 const ENDS = 1000;
+
+const goesOn = (press: Press | undefined) => {
+  going = press;
+  setTimeout(() => { if (going === press) going = undefined; }, ENDS);
+};
 
 /** Enter clicks as it goes down, and the space bar as it goes up. That it went up, the page may never hear, for example if another window comes. */
 const clicks = (name: string, within?: number) => {
@@ -84,8 +89,9 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
   addEventListener("pointercancel", ({ pointerId }) => { fingers.delete(pointerId); }, true);
   addEventListener("pointerup", ({ pointerId, timeStamp }) => {
     // One that went down where the page could not see it, such as in a closed frame, meant nothing here.
-    going = fingers.get(pointerId) ?? unseen();
-    lifted.push({ press: going, at: timeStamp, pointer: pointerId, nth: ++count });
+    const press = fingers.get(pointerId) ?? unseen();
+    goesOn(press);
+    lifted.push({ press, at: timeStamp, pointer: pointerId, nth: ++count });
     lifted = lifted.slice(-WAIT);
     fingers.delete(pointerId);
   }, true);
@@ -113,7 +119,7 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
     began = down ?? (unsure ? unseen() : its?.press);
     // One that the page makes itself leaves the browser's own to come.
     if (!isTrusted) return;
-    going = began;
+    goesOn(began);
     since = began?.at;
     if (down) return void fingers.delete(pointerId);
     // That one went up and nobody heard of it, or it goes up as one that nobody saw go down.

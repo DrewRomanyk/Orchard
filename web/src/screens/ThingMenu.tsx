@@ -159,7 +159,7 @@ function KnownThread({ thread, ...has }: Has & { thread: Thread }) {
   const { at: { from, place: where } } = has;
   // Nobody sees here what comes in meanwhile. So a tap is about how the thread stood when the menu opened, and the Host refuses if that is over.
   const [opened] = useState(thread);
-  const { busy, put } = usePutAway(opened, opened.newest, has.near, place);
+  const { busy, put } = usePutAway(opened, opened.newest, has.near, thread);
   const [snoozing, snooze] = useState(false);
   const works = place === "working" || opened.place === "working", settled = place === "settled", at = ["threads", id];
   return (
@@ -178,7 +178,7 @@ function KnownThread({ thread, ...has }: Has & { thread: Thread }) {
       </Menu>
       <Popover open={snoozing} onOpenChange={(open) => snooze(open)}>
         <PopoverContent anchor={{ getBoundingClientRect: () => where }} finalFocus={() => (from.isConnected ? from : true)} aria-label="Snooze" className="w-72 p-1.5">
-          <Until place={place} until={until} put={(on, until) => { if (put(on, until !== undefined, until)) snooze(false); }} />
+          <Until thread={id} place={place} until={until} put={(on, until) => { if (put(on, until !== undefined, until)) snooze(false); }} />
         </PopoverContent>
       </Popover>
     </>

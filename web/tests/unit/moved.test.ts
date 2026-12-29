@@ -500,6 +500,8 @@ test("what follows from a tap knows whether it began before a moment, and a scre
     t.mock.timers.tick(1000);
     click(0);
     assert.equal(isBefore(time), false, `the ${by} is over`);
+    itself();
+    assert.equal(isBefore(time), false, `software that taps by itself has nothing to do with the ${by}`);
   }
   // A busy page hears of it late.
   for (const by of ["finger", "key"] as const) {

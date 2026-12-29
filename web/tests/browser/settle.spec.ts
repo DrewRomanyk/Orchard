@@ -133,6 +133,113 @@ test("an answer that comes while the owner holds a key on \"Settle\" does not go
   await expect(page.getByText(SETTLED)).toHaveCount(0);
 });
 
+for (const from of ["its page", "the list"]) test(`letting the space bar go on "Take it back now", from ${from}, does not end a snooze that was moved elsewhere meanwhile`, async ({ page, orchard }) => {
+  elsewhere(orchard, Date.now() + HOUR);
+  await orchard.open(from === "its page" ? "threads/h1" : "settings");
+  if (from === "its page") await tool(page, "Snoozed").click();
+  else {
+    await (await group(page, "Snoozed")).click();
+    await (await row(page, "h1")).click({ button: "right" });
+    await tapRow(page.getByRole("menuitem", { name: "Snoozed…" }));
+  }
+  const until = choices(page).getByText(/^Snoozed until/);
+  const was = (await until.textContent())!;
+  await stood(page);
+  await choices(page).getByRole("button", { name: "Take it back now" }).focus();
+  await page.keyboard.down(" ");
+  elsewhere(orchard, Date.now() + 100 * HOUR);
+  await expect(until).not.toHaveText(was);
+  await page.keyboard.up(" ");
+  await expect(choices(page).getByRole("alert")).toContainText(CHANGED);
+  expect(awayOf(orchard)).toEqual([]);
+  expect(orchard.mock.thread("h1").away).toBeDefined();
+  await stood(page);
+  await page.keyboard.press(" ");
+  await expect.poll(() => awayOf(orchard).map(({ away }) => away)).toEqual([false]);
+});
+
+test("Enter that is still held down settles and takes back nothing more", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await stood(page);
+  const holds = async () => { for (let i = 0; i < 4; i++) await page.keyboard.down("Enter"); };
+  const back = choices(page).getByRole("button", { name: "Take it back now" });
+  await tool(page, "Snooze").click();
+  await choices(page).getByRole("button", { name: /^Tomorrow morning/ }).focus();
+  await page.keyboard.down(" ");
+  elsewhere(orchard, Date.now() + HOUR);
+  await expect(back).toBeVisible();
+  await page.keyboard.up(" ");
+  await stood(page);
+  // The focus goes from there to the first button.
+  await choices(page).getByRole("button", { name: "Dismiss" }).focus();
+  await page.keyboard.down("Enter");
+  await expect(back).toBeFocused();
+  await holds();
+  await page.keyboard.up("Enter");
+  await expect(choices(page).getByRole("alert")).toHaveCount(0);
+  expect(awayOf(orchard)).toEqual([]);
+  // A new press means it, and only once.
+  await page.keyboard.press("Enter");
+  await expect(choices(page)).toHaveCount(0);
+  await stood(page);
+  await tool(page, "Settle").focus();
+  await page.keyboard.down("Enter");
+  await expect(tool(page, "Take it back")).toBeFocused();
+  await holds();
+  await page.keyboard.up("Enter");
+  expect(awayOf(orchard).map(({ away }) => away)).toEqual([false, true]);
+  await expect(page.getByText(CHANGED)).toHaveCount(0);
+});
+
+test("software that taps by itself, without any press, settles a thread that a tap opened", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  await (await row(page, "h1")).click();
+  await expect(tool(page, "Settle")).toBeVisible();
+  await stood(page);
+  await tool(page, "Settle").evaluate((el: HTMLElement) => el.click());
+  await expect(page.getByText(SETTLED)).toBeVisible();
+  expect(awayOf(orchard).map(({ away }) => away)).toEqual([true]);
+});
+
+test("a choice of a time does not say what was refused for another thread", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await stood(page);
+  await tool(page, "Settle").focus();
+  await page.keyboard.down(" ");
+  elsewhere(orchard);
+  await expect(tool(page, "Take it back")).toBeVisible();
+  await page.keyboard.up(" ");
+  await expect(page.getByRole("alert")).toContainText(CHANGED);
+  await (await row(page, "h2")).click({ button: "right" });
+  await tapRow(page.getByRole("menuitem", { name: "Snooze…" }));
+  await expect(choices(page)).toBeVisible();
+  await expect(page.getByText(CHANGED)).toHaveCount(1);
+  await expect(choices(page).getByText(CHANGED)).toHaveCount(0);
+});
+
+test("while the answer to one tap is still to come, the menu of the same thread takes none", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await stood(page);
+  let answers = () => {};
+  const held = new Promise<void>((done) => { answers = done; });
+  await page.route("**/api/threads/h1/away", async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await tool(page, "Settle").click();
+  await expect(page.getByText(SETTLED)).toBeVisible();
+  await (await row(page, "h1")).click({ button: "right" });
+  const back = page.getByRole("menuitem", { name: "Take it back", exact: true });
+  await expect(back).toHaveAttribute("aria-disabled", "true");
+  answers();
+  await expect(back).not.toHaveAttribute("aria-disabled", "true");
+  await stood(page);
+  await tapRow(back);
+  await expect(page.getByText(SETTLED)).toHaveCount(0);
+  expect(awayOf(orchard).map(({ away }) => away)).toEqual([true, false]);
+});
+
 test("a click that comes with the press of another button does not take a thread back", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
   await expect(tool(page, "Settle")).toBeVisible();
@@ -467,6 +574,23 @@ test("an answer that comes right before the tap does not go out of sight with it
   await stood(page);
   await tool(page, "Settle").click();
   await expect(page.getByText(SETTLED)).toBeVisible();
+});
+
+test("a tap without any press, soon after an answer came, says to the Host what stood there before", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await stood(page);
+  const taps = page.evaluate(async () => {
+    const isThere = () => [...document.querySelectorAll("[role=log]")].some((one) => one.textContent.includes("Or not at all."));
+    while (!isThere()) await new Promise((done) => requestAnimationFrame(done));
+    // Half of the second for which it has to stand there. The page counts both, so a busy computer changes nothing.
+    await new Promise((done) => setTimeout(done, 500));
+    [...document.querySelectorAll<HTMLElement>("button")].find((one) => one.textContent === "Settle")!.click();
+  });
+  orchard.mock.agentReplies("h1", "Or not at all.");
+  await taps;
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(awayOf(orchard).map(({ newest }) => newest)).toEqual([2]);
+  expect(orchard.mock.thread("h1").away).toBeUndefined();
 });
 
 test("a thread that was read long ago comes back in sight, however many are newer", async ({ page, orchard }) => {

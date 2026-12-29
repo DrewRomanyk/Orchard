@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
@@ -231,10 +231,10 @@ function Tools({ thread, newest }: { thread: Thread; newest: number }) {
         <Popover open={snoozing} onOpenChange={(open) => snooze(open)}>
           <PopoverTrigger ref={sign} render={<Button variant="outline" className={cn(IN_BAR, ROOM)} disabled={works || busy} focusableWhenDisabled {...why} />}><Snoozed /><span className={WORDS}>{snoozes}</span></PopoverTrigger>
           <PopoverContent align="end" anchor={() => (sign.current?.checkVisibility() ? sign : menu).current} finalFocus={() => (sign.current?.checkVisibility() ? sign : menu).current} aria-label="Snooze" className="w-72 p-1.5">
-            <Until place={place} until={thread.until} put={(on, until) => { if (put(on, until !== undefined, until)) snooze(false); }} />
+            <Until thread={id} place={place} until={thread.until} put={(on, until) => { if (put(on, until !== undefined, until)) snooze(false); }} />
           </PopoverContent>
         </Popover>
-        <Button variant="outline" className={cn(IN_BAR, ROOM)} disabled={works || busy} focusableWhenDisabled {...why} onClick={({ currentTarget }) => put(currentTarget, !settled)}>{settled ? <Again /> : <Settled />}<span className={WORDS}>{settle}</span></Button>
+        <Button variant="outline" className={cn(IN_BAR, ROOM)} disabled={works || busy} focusableWhenDisabled {...why} onKeyDown={notHeld} onClick={({ currentTarget }) => put(currentTarget, !settled)}>{settled ? <Again /> : <Settled />}<span className={WORDS}>{settle}</span></Button>
         <PanelLink panel={turn} className={cn(buttonVariants(), SIZE, TURN, ROOM)}><ToTask /><span className={WORDS}>Turn into a task</span></PanelLink>
         <DropdownMenu>
           <DropdownMenuTrigger ref={menu} id="more-thread" render={<Button variant="ghost" size="icon" aria-label="More about this thread" />}><Dots /></DropdownMenuTrigger>
@@ -250,17 +250,23 @@ function Tools({ thread, newest }: { thread: Thread; newest: number }) {
   );
 }
 
+/** Enter that is still held down was meant for whatever had the focus before, or for what this button did before. */
+const notHeld = (event: KeyboardEvent) => { if (event.repeat && event.key === "Enter") event.preventDefault(); };
+
 /** So long something has to stand on the page before a tap can be meant for it too. */
 const STOOD = 1000;
 
 /**
  * Settles the thread, snoozes it until a time, or takes it back. "Settle" becomes "Take it back" at the same place, also under a
  * finger, if that happened elsewhere, and between the two taps of a double tap. So a tap does nothing that began before the
- * thread stood as it does now, right after it, or on another button. `near` is where a refusal belongs, and `place` is where the
- * page shows that the thread is.
+ * thread stood as it does now, right after it, or on another button. `near` is where a refusal belongs, and `now` is where the
+ * page shows that the thread is, and until when.
  */
-export function usePutAway({ id, status, run: { generation }, ...thread }: Thread, newest: number, near?: string, place = thread.place) {
+export function usePutAway({ id, status, run: { generation }, ...thread }: Thread, newest: number, near?: string, { place, until: ends }: Pick<Thread, "place" | "until"> = thread) {
   const change = useChange(near);
+  const at = `${paths.thread(id)}/away`;
+  // The menu and the page of a thread can both send, and the Host's client drops the second one without a word.
+  const sending = useSending(at);
   const { troubles } = useContext(VoiceContext);
   const clock = useClock();
   const working = status === "working";
@@ -277,7 +283,7 @@ export function usePutAway({ id, status, run: { generation }, ...thread }: Threa
     // Nobody aims at anything else where nothing was before.
     from.current = performance.now() + (from.current === undefined ? 0 : SETTLES);
     said.current = false;
-  }, [id, place, newest, generation, working]);
+  }, [id, place, ends, newest, generation, working]);
   /** Whether it was sent. A row of the menu names no button, because the menu asks where the tap began, and lets a mouse slide there from its own button. */
   const put = (on: Element | undefined, away: boolean, until?: Date) => {
     if (beganBefore(from.current!) || on && !beganOn(on)) {
@@ -286,14 +292,14 @@ export function usePutAway({ id, status, run: { generation }, ...thread }: Threa
         said.current = true;
         from.current = performance.now() + SETTLES;
       }
-      troubles.set({ text: "The thread had just changed, so nothing was sent.", places: ["thread-until", ...(near !== undefined ? [near] : [])], focus: false, at: paths.thread(id) });
+      troubles.set({ text: "The thread had just changed, so nothing was sent.", places: [untilPlace(id), ...(near !== undefined ? [near] : [])], focus: false, at: paths.thread(id) });
       return false;
     }
     const say = !away ? "The thread is back" : until ? `Snoozed. It comes back at ${clock(until)}, or with the next answer` : "Settled. It comes back with the next message";
-    void change.send<Thread, PutAway>(`${paths.thread(id)}/away`, { ...stood, away, ...(until && { until: until.getTime() }) }, { say, shows: paths.read.thread(id) });
+    void change.send<Thread, PutAway>(at, { ...stood, away, ...(until && { until: until.getTime() }) }, { say, shows: paths.read.thread(id) });
     return true;
   };
-  return { busy: change.busy, put };
+  return { busy: change.busy || sending, put };
 }
 
 /** Opens a long menu where its choice is, and not at midnight. */
@@ -304,8 +310,11 @@ function showIt(row: HTMLElement | null) {
   });
 }
 
+/** Two threads can each say something, and a choice shows only what is about its own. */
+const untilPlace = (thread: string) => `thread-until.${thread}`;
+
 /** Until when. Without a time it is back now. */
-export function Until({ place, until, put }: { place: Thread["place"]; until: string | undefined; put: (on: Element, until?: Date) => void }) {
+export function Until({ thread, place, until, put }: { thread: string; place: Thread["place"]; until: string | undefined; put: (on: Element, until?: Date) => void }) {
   const host = useHost();
   const clock = useClock();
   const { hours } = useSettings();
@@ -322,7 +331,7 @@ export function Until({ place, until, put }: { place: Thread["place"]; until: st
   const id = useId();
   return (
     // The words of a refusal stay in sight also where the choice has no room to grow.
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-1 [&>.trouble]:sticky [&>.trouble]:bottom-0 [&>.trouble]:z-1">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1 [&>.trouble]:sticky [&>.trouble]:bottom-0 [&>.trouble]:z-1" onKeyDown={notHeld}>
       {place === "snoozed" && until !== undefined && <p className="px-2 pt-1 text-sm text-muted-foreground">Snoozed until <When at={until} />.</p>}
       {place !== "yours" && <Button variant="ghost" className={ONE} onClick={({ currentTarget }) => put(currentTarget)}>Take it back now</Button>}
       {later.map(({ name, at }) => <Button key={name} variant="ghost" className={ONE} onClick={({ currentTarget }) => put(currentTarget, at)}>{name}<span className="ml-auto text-sm text-muted-foreground"><span className="sr-only">, </span>{clock(at)}</span></Button>)}
@@ -344,7 +353,7 @@ export function Until({ place, until, put }: { place: Thread["place"]; until: st
           {tried && over && <p id={`${id}-wrong`} role="alert" className="text-sm text-destructive">This time is over already.</p>}
         </div>
       )}
-      <Place id="thread-until" />
+      <Place id={untilPlace(thread)} />
     </div>
   );
 }
