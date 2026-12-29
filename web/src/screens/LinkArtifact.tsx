@@ -6,7 +6,7 @@ import { Button } from "../components/button.tsx";
 import { ArrowLeft, ChevronRight } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
 import { plain } from "../text/inert.ts";
-import { Inert } from "../text/Text.tsx";
+import { Inert, Where } from "../text/Text.tsx";
 import { ofArtifact } from "../ui/chips.ts";
 import { activeAgentRules, asFound, knownForProject, linkMeaning, matchKinds, shortKindName } from "../ui/linkArtifact.ts";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
@@ -397,11 +397,11 @@ function LinkCard({ one, kind, task, draft, keep, open, back }: {
   const there = task.artifacts.some(({ artifact }) => artifact.id === one.artifactId);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border bg-background px-3.5 py-3">
-      <div className="flex items-center gap-3">
-        <KindIcon icon={kind?.icon} />
+      <div className="flex items-start gap-3">
+        <span className="mt-0.5 inline-flex shrink-0"><KindIcon icon={kind?.icon} /></span>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-semibold"><Inert text={one.title} /></p>
-          <p className="truncate text-sm text-muted-foreground"><Inert text={title} />, <Inert text={one.link?.replace(/^https:\/\//, "") ?? one.theirs} /></p>
+          <p className="font-semibold wrap-anywhere"><Inert text={one.title} /></p>
+          <p className="text-sm text-muted-foreground"><Inert text={title} />, <Where text={one.link?.replace(/^https:\/\//, "") ?? one.theirs} /></p>
         </div>
         {back && <Button type="button" variant="ghost" size="sm" className="shrink-0 touch:min-h-touch" onClick={back}>Change</Button>}
       </div>
