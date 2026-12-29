@@ -1,6 +1,6 @@
 import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Check as Checked, Phase, Project, RunChecks, SeenCheck, StopCheck as Stop, Task } from "../api/types.ts";
+import type { Check as Checked, Decided, Phase, Project, RunChecks, SeenCheck, StopCheck as Stop, Task } from "../api/types.ts";
 import { cn } from "cn";
 import { buttonVariants } from "../components/button.tsx";
 import { Check, Failed } from "../components/icons.tsx";
@@ -34,7 +34,7 @@ export const ToMade = ({ what, phase, of, since, beside, ...props }: Omit<Compon
 
 const NAMES: Record<Made, string> = { talk: "Thread", changes: "Changes", checks: "Checks" };
 
-/** `of` is "t12.p34", and for changes "t12.p34.a41f09c2be70". */
+/** `of` is "t12.p34", or "t12.p34.a41f09c2be70" for one exact commit. */
 export function MadePanel({ what, of }: { what: Made; of: string }) {
   const [taskId = "", phaseId, ...rest] = of.split(".");
   const [commit, since] = rest.join(".").split("..").reverse();
@@ -53,7 +53,7 @@ export function MadePanel({ what, of }: { what: Made; of: string }) {
                 {!phase ? <p>This step is not here any more.</p>
                   : what === "talk" ? <TalkOf phase={phase} task={task} accounts={accounts} />
                   : what === "changes" ? <ChangesPage phase={phase} task={task} of={commit || undefined} since={since} />
-                  : <ChecksPage phase={phase} task={task} project={project} />}
+                  : <ChecksPage phase={phase} task={task} project={project} of={commit || undefined} />}
               </div>
               <DockPlace />
             </div>
@@ -68,11 +68,14 @@ const Which = ({ on, children, ...to }: { on: boolean; phase: Phase; of?: string
   <ToMade {...to} what="changes" aria-current={on || undefined} className={cn(buttonVariants({ variant: "outline" }), "text-foreground no-underline aria-[current=true]:bg-accent touch:min-h-touch")}>{on && <Check />}{children}</ToMade>
 );
 
+/** The runs that left edits after their last save, newest first. */
+export const asidesOf = (phase: Phase) => [phase.run, ...phase.history].flatMap((run) => (run?.setAside ? [{ generation: run.generation, ...run.setAside }] : []));
+
 /** Files of one exact commit or set-aside ref. The answer says itself what it compares, and that is what is shown. */
 function ChangesPage({ phase, of, since, task }: { phase: Phase; of: string | undefined; since: string | undefined; task: Task }) {
   const reviewed = task.review !== undefined;
-  const runs = [phase.run, ...phase.history].flatMap((run) => (run?.setAside ? [run] : []));
-  const aside = runs.find((run) => run.setAside!.ref === of);
+  const asides = asidesOf(phase);
+  const aside = asides.find((one) => one.ref === of);
   const newest = phase.save;
   const wanted = of ?? newest?.commit;
   const tried = since === undefined ? undefined : phase.tries?.all.find((one) => one.from === since && one.to === of);
@@ -80,10 +83,10 @@ function ChangesPage({ phase, of, since, task }: { phase: Phase; of: string | un
   const changes = useRead(wanted === undefined ? undefined : paths.read.changes(phase.id, wanted, since));
   return (
     <>
-      {runs.length > 0 && (
+      {asides.length > 0 && (
         <div className="flex flex-wrap gap-2" role="group" aria-label="Which changes">
           <Which on={!aside} phase={phase}>Saved work</Which>
-          {runs.map((run) => <Which key={run.generation} on={run === aside} phase={phase} of={run.setAside!.ref}>Set aside from worker {run.generation}</Which>)}
+          {asides.map((one) => <Which key={one.generation} on={one === aside} phase={phase} of={one.ref}>Set aside from worker {one.generation}</Which>)}
         </div>
       )}
       {aside && <p className="note">Unfinished edits from after the last save. They may be half done. They are not part of any save, result or check, and the next worker does not get them.</p>}
@@ -120,6 +123,23 @@ export const ended = ({ state, attempt }: Pick<Checked, "state" | "attempt">) =>
 export const checksFor = (commit: string, phase: Phase): Checked[] =>
   phase.checks.map((c) => (c.commit === commit ? c : { name: c.name, state: "waiting", commit, attempt: 0 }));
 
+/**
+ * How the checks stand on one exact commit, to read. The Host has them for the current work only. Once the work went on from a
+ * result, there is what its decision rested on, with that decision as `then`. Undefined if neither says anything about this commit.
+ */
+export function checksOn(commit: string, phase: Phase): { all: Checked[]; then?: Decided } | undefined {
+  const { checks, save, result } = phase;
+  if (checks.length > 0 ? checks.some((c) => c.commit === commit) : commit === (save ?? result)?.commit) return { all: checksFor(commit, phase) };
+  const then = result?.commit === commit ? result.decision : undefined;
+  return then?.checks && { all: then.checks.map((one) => ({ ...one, commit })), then };
+}
+
+/** One that still ran at a decision does not run now, so it has no sign that says so. */
+export const signOf = (state: Checked["state"], then: Decided | undefined): Checked["state"] => (then && state === "running" ? "waiting" : state);
+/** Neither do its words say so. */
+export const saidOf = (state: Checked["state"], then: Decided | undefined): string =>
+  (then && state === "running" ? "Had not ended" : then && state === "waiting" ? "Had not run" : checkWord[state]);
+
 const SIGNS: Record<Checked["state"], ReactNode> = {
   pass: <Glyph state="done" />, running: <Glyph state="working" />, fail: <Failed className="size-4 shrink-0 text-destructive" />,
   waiting: <Glyph state="waiting" />, cancelled: <Glyph state="dropped" />, skipped: <Glyph state="dropped" />, unknown: <Glyph state="waiting" />,
@@ -141,42 +161,56 @@ export function WaitsForCheck({ phase, commit, project }: { phase: Phase; commit
 
 const PART = "grid grid-cols-[minmax(0,1fr)] gap-2.5";
 
-/** What Orchard ran itself, and what the worker only says. */
-function ChecksPage({ phase, task, project }: { phase: Phase; task: Task; project: Project | undefined }) {
+/** What Orchard ran itself, and what the worker only says. Without an exact commit it is about the newest save. */
+function ChecksPage({ phase, task, project, of }: { phase: Phase; task: Task; project: Project | undefined; of: string | undefined }) {
   const dropped = task.stage === "dropped";
-  const commit = phase.save?.commit;
-  const checks = commit ? checksFor(commit, phase) : [];
+  const newest = phase.save;
+  const commit = of ?? newest?.commit;
+  const on = commit === undefined ? undefined : checksOn(commit, phase);
+  const { all: checks, then } = on ?? { all: [] };
+  const live = on !== undefined && !then;
+  const claims = live || commit === undefined ? phase.evidence : phase.evidence.filter((e) => e.commit === commit);
   const busy = checks.some((c) => c.state === "running");
   return (
     <>
       {!dropped && <OlderChecks task={task} project={project} focus="checks" />}
+      {commit && newest && commit !== newest.commit && (
+        <p className="note" role="status">
+          This is not the newest save. <ToMade what="checks" phase={phase} of={newest.commit} className="text-primary">See the checks of save {newest.number}</ToMade>
+        </p>
+      )}
       <section className={PART}>
         <div className="flex min-h-8.5 flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <h2 id="checks" tabIndex={-1} className="text-title font-semibold">Must pass</h2>
-          {commit && checks.length > 0 && !dropped && <RunAgain phase={phase} commit={commit} checks={checks.map(({ name, state, attempt }) => ({ name, state, attempt }))} busy={busy} />}
+          {live && commit && checks.length > 0 && !dropped && <RunAgain phase={phase} commit={commit} checks={checks.map(({ name, state, attempt }) => ({ name, state, attempt }))} busy={busy} />}
         </div>
-        {checks.length === 0 && <p>{commit ? "This task has no checks." : "Nothing is saved yet, so there is nothing to check."}</p>}
-        {checks.some((c) => ["running", "waiting"].includes(c.state)) && <Running phase={phase} checks={checks} />}
+        {checks.length === 0 && <p>{commit && !on ? <>How the checks stood on <code>{short(commit)}</code> is not known here any more.</> : then ? "This task had no checks then." : commit ? "This task has no checks." : "Nothing is saved yet, so there is nothing to check."}</p>}
+        {live && checks.some((c) => ["running", "waiting"].includes(c.state)) && <Running phase={phase} checks={checks} />}
         {commit && !dropped && <WaitsForCheck phase={phase} commit={commit} project={project} />}
         {checks.length > 0 && (
           <ul className="list-none divide-y divide-border border-y border-border">
             {checks.map((c) => (
               <li key={c.name} className="px-1.5 py-2">
-                <p className="grid min-h-6 grid-cols-[auto_minmax(0,1fr)_minmax(0,11rem)] items-center gap-2.5"><CheckSign state={c.state} /><b className="font-semibold"><Inert text={c.name} /></b><span className={c.state === "fail" ? "text-destructive" : "text-muted-foreground"}>{ended(c)}</span></p>
+                <p className="grid min-h-6 grid-cols-[auto_minmax(0,1fr)_minmax(0,11rem)] items-center gap-2.5"><CheckSign state={signOf(c.state, then)} /><b className="font-semibold"><Inert text={c.name} /></b><span className={c.state === "fail" ? "text-destructive" : "text-muted-foreground"}>{saidOf(c.state, then)}{c.attempt > 1 && `, run ${c.attempt}`}</span></p>
                 {c.output && <div className="pl-5"><Output text={c.output} state={c.state} /></div>}
               </li>
             ))}
           </ul>
         )}
-        {commit && checks.length > 0 && <p className="text-sm text-muted-foreground">Orchard ran these itself, on a clean copy of <code>{short(commit)}</code>.</p>}
+        {commit && then && checks.length > 0 && (
+          <p className="text-sm text-muted-foreground">
+            So they stood on <code>{short(commit)}</code> when {then.leadSaid === undefined ? "you" : "the Lead"} {then.kind === "accepted" ? "accepted it" : "sent it back"}, <When at={then.at} />. What they printed is not kept with that.
+          </p>
+        )}
+        {live && commit && checks.length > 0 && <p className="text-sm text-muted-foreground">Orchard ran these itself, on a clean copy of <code>{short(commit)}</code>.</p>}
       </section>
       <section className={`${PART} mt-3`}>
         <h2 className="text-title font-semibold">What the worker says it showed</h2>
-        {phase.evidence.length === 0 ? <p className="text-muted-foreground">{isRunning(phase) ? "No claims yet." : "The worker left no evidence."}</p> : (
+        {claims.length === 0 ? <p className="text-muted-foreground">{commit !== undefined && !live ? "The worker claimed nothing about this commit." : isRunning(phase) ? "No claims yet." : "The worker left no evidence."}</p> : (
           <>
             <p className="text-sm text-muted-foreground">These are the worker’s own claims. Orchard did not check them.</p>
             <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">
-              {phase.evidence.map((e, i) => (
+              {claims.map((e, i) => (
                 <li key={i} className={`grid grid-cols-[minmax(0,1fr)] gap-1 border-l-3 border-input pl-3.5 ${e.current ? "" : "border-dashed"}`}>
                   <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground"><b className="font-semibold">{e.current ? "Claim" : "Outdated claim"}</b><span>{e.current ? "For" : e.commit === phase.save?.commit ? "For an earlier result of" : "For the older commit"} <code>{short(e.commit)}</code></span></p>
                   <p><Inert text={e.claim} /></p>

@@ -14,6 +14,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Hear what really happened | [`what-is-told`](what-is-told.rs), above all when something went wrong |
 | Build on a change once it is merged | [`build-on-others`](build-on-others.rs), with merges, squashes and pull requests that Orchard opened |
 | Send my work, and follow it from then on | [`open-as-an-artifact`](open-as-an-artifact.rs), opened by a kind or by `gh`, with a stop at each point |
+| Have one change built, reviewed, repaired and merged while I am away | [`review-loop`](review-loop.rs), the whole story at [a made-up review service](review-service), with a killed Host. It says where Orchard still needs a tap. |
 | Know whether what I merged is live | [`merged-is-live`](merged-is-live.rs), with a small kind of its own. The deployments of GitHub have their own tests in [the kind](../kinds/deployment/README.md#tests) |
 | Let a new flag open step by step by itself, and go off when a number turns bad | [`open-a-flag`](open-a-flag.rs), with files as the flag and its number and a clock that the test turns. [`open-step-by-step`](open-step-by-step.rs) has everything that can go wrong with the time, a lost answer, a second Host or somebody's hand, without programs |
 | Let an agent ask for a pull request, and decide which ones leave without my tap | [`ask-to-open`](ask-to-open.rs), with a stop at each point |
@@ -41,7 +42,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Let another product run my agents | [`run-through-a-plugin`](run-through-a-plugin.rs), and [`plugin-runs`](plugin-runs.rs) for what a dead Host left, with a run that the test makes itself |
 | Run an agent in a closed room and free its place again | [`run-in-a-room`](run-in-a-room.rs). Linux only. A variable of debug builds opens this, because no owner can use it yet. |
 | Work on an account that is paid by use | [`paid-by-use`](paid-by-use.rs). With `-- --ignored` it takes the real Claude Code and Codex, in a network where every other address is a trap. That needs Linux, `claude`, `socat` and `codex`, and no account. |
-| Keep Orchard running as a service on Linux | [`as-a-service`](as-a-service.rs), only by hand with `-- --ignored`, in units of your own systemd |
+| Keep Orchard running as a service on Linux | [`as-a-service`](as-a-service.rs), in units of your own systemd. Checks play it only on GitHub's computers, and by hand it takes `-- --ignored`. |
 | Keep an agent away from the access to Omnigent in its room | [`real-omnigent`](real-omnigent.rs) with the real Omnigent and Codex. Linux only, by hand: [its README](../runners/omnigent/README.md#tests) has the command. |
 
 **With a real Host, and [a stand-in](host/mod.rs) for everything behind it:**
