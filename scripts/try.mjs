@@ -216,14 +216,18 @@ async function api(...args) {
 }
 const A = "repos/{owner}/{repo}/actions";
 const EVERY = 30_000;
-/** Who runs now, and with `isWhole` the jobs of the checks too, which costs one more question for each. */
+/**
+ * Who runs now, and with `isWhole` the jobs of the checks too, which costs one more question for each.
+ * `isTight` says whether somebody may have stopped a try to make room. A branch that is older than the rule about
+ * `main` here does that for a second run of it that only waits, and stops the tries of everybody.
+ */
 async function look(isRunning, isWhole = true) {
   // The whole of `main` holds its own jobs back, so one that is "queued" lacks no computer. One that is "pending" waits for the run before it.
   const isMain = run => run.event === "push", isHeld = run => run.status === "pending";
-  const { workflow_runs: runs } = await api(`${A}/runs?per_page=100&exclude_pull_requests=true`), its = runs.filter(isOf("github")).filter(run => !(isMain(run) && isHeld(run)));
+  const { workflow_runs: runs } = await api(`${A}/runs?per_page=100&exclude_pull_requests=true`), open = runs.filter(isOf("github")), its = open.filter(run => !(isMain(run) && isHeld(run)));
   // One check alone leaves room for all tries, so only a second one needs a look at its jobs.
-  const isTight = its.length > 1, all = !isWhole || isRunning && !isTight ? [] : await Promise.all(its.map(async run => ({ run, jobs: isHeld(run) ? [] : (await api(`${A}/runs/${run.id}/jobs?per_page=100`)).jobs })));
-  return { runs, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight };
+  const all = !isWhole || isRunning && its.length < 2 ? [] : await Promise.all(its.map(async run => ({ run, jobs: isHeld(run) ? [] : (await api(`${A}/runs/${run.id}/jobs?per_page=100`)).jobs })));
+  return { runs, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length > 1 };
 }
 
 const DOOR = join(cache, "door"), WAITS = join(cache, "waits.jsonl");

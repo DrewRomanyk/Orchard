@@ -342,6 +342,22 @@ test("one that waits makes room for a check too, and takes the place only once t
   assert.match(said, /^Waits: a job of a check waits for a computer\.$/m);
 });
 
+test("a try that plays beside the whole of main goes for a check that comes later, and starts again, also if an older script stopped it", async () => {
+  const asks = jobs => ({ ...check(2), event: "pull_request", jobs }), waits = { 2: { jobs: [job("Build", "completed"), job("rust:1/2", "queued")] } };
+  const first = await tries({ runs: [main(1), asks([job("Build", "completed"), job("rust:1/2")])], then: [{}, {}, waits, {}, { 2: DONE }, {}, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(first.code, 0, first.said);
+  assert.equal(first.asked.filter(one => one.includes("runs/102/cancel")).length, 1);
+  // An older one takes a second run of main that waits for a check.
+  const taken = { status: "completed", conclusion: "cancelled", jobs: [{ id: 9, conclusion: "cancelled", started_at: "2026-12-29T00:00:00Z", completed_at: "2026-12-29T00:00:17Z", steps: [{ name: "Try", conclusion: "cancelled" }] }] };
+  const second = await tries({ runs: [main(1), main(2, "pending")], then: [{}, {}, {}, { 102: taken }, {}, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(second.code, 0, second.said);
+  assert.match(second.said, /It lost its place, most likely to a check, and waits for one again\./);
+  // With 8 of main, 11 that a check may want and one try there is no place left.
+  const third = await tries({ runs: [main(1), asks([job("Build")]), { ...tried(900, 4), jobs: [] }], then: [{}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(third.code, 0, third.said);
+  assert.match(third.said, /^Waits: 1 check and a whole run of main may want 19 of GitHub's 20 computers\.$/m);
+});
+
 test("nobody waits for good behind a door that a dead script left", async () => {
   const cache = join(root, "home/.cache/orchard/tries"), old = new Date(Date.now() - 6 * 60_000);
   mkdirSync(cache, { recursive: true });
