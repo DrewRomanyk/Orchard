@@ -164,7 +164,7 @@ export function StartsItself({ task, accounts }: { task: Task; accounts: Account
   const goesOn = task.phaseDetails.some((step) => now.phaseIds.includes(step.id) && (step.sharesAgent || step.sameAgent));
   return (
     <section aria-label="Starts by itself" id="itself" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-3">
-      {now.stuck && <Stuck what="It could not start yet:" says={now.stuck} account={accounts?.find((one) => one.id === now.accountId)} />}
+      {now.stuck && <Stuck kept={task.kept} what="It could not start yet:" says={now.stuck} account={accounts?.find((one) => one.id === now.accountId)} />}
       <p><Inert text={now.says} /></p>
       <AskMeFirst task={task} number={now.number} focus="title" />
       <More title="Who and what">{() => (

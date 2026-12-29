@@ -27,6 +27,7 @@ import { draftsOf, NONE, saidTo, useBegun, type Begun, type Wording } from "./sa
 import { CLEANS_UP, ranAs } from "../talk/Composer.tsx";
 import type { TaskView } from "./Task.tsx";
 import { DesignWaits, Follows } from "./TaskHead.tsx";
+import { Why } from "./NeedsPerson.tsx";
 
 /** Whether the owner decides on this question now, which needs the bar. While `correcting` that is one the Lead answered. */
 export const decides = (r: HelpRequest, phase: Phase, task: Task, correcting: boolean): boolean =>
@@ -151,7 +152,7 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
         )}</More>
       )}
       {r.leadNote && <p><b>The Lead says:</b> <Quote text={r.leadNote} /></p>}
-      {r.ownerBecause && open && <p className="text-muted-foreground"><b>Why it is with you:</b> <Inert text={r.ownerBecause} /></p>}
+      {r.ownerBecause && open && <p className="text-muted-foreground"><b>Why it is with you:</b> <Why text={r.ownerBecause} kept={view.task.kept} /></p>}
       {one && reading}
       {r.original && <Original own={r.original} open={open} />}
       <Place id={`question ${r.id}`} />

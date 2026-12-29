@@ -395,6 +395,7 @@ fn it_goes_on_only_for_whoever_was_signed_in() {
 #[test]
 fn nothing_begins_if_the_yes_ended_while_it_got_ready() {
     let taken_back = "What you chose for this limit ended, because you took that back.";
+    let kept = "Starting an agent always needs a person in “";
     for (who, why) in [
         (
             "ben",
@@ -405,6 +406,7 @@ fn nothing_begins_if_the_yes_ended_while_it_got_ready() {
             "Stand-in does not say who is signed in there at the moment.",
         ),
         ("anna", taken_back),
+        ("anna", kept),
     ] {
         let place = Place::lasting();
         let (orchard, hold) = Orchard::start_and_hold_at(&place, "copied");
@@ -423,6 +425,9 @@ fn nothing_begins_if_the_yes_ended_while_it_got_ready() {
             let back = json!({ "requestId": new_id(), "number": number, "holds": holds });
             orchard.tap(AT_LIMIT, &back);
         }
+        if why == kept {
+            needs_person(&orchard, &project);
+        }
         hold.go_on();
         let ended = until_settled(&orchard, &task, 2);
         let run = phase(&ended, "Implement")["run"].clone();
@@ -433,8 +438,58 @@ fn nothing_begins_if_the_yes_ended_while_it_got_ready() {
         let began = log.matches("Connected. Tools:").count();
         assert_eq!(began, 1, "no second agent began: {log}");
         let holds = account(&orchard, STAND_IN)["atLimit"]["holds"].clone();
-        assert_eq!(holds, who.is_empty());
+        assert_eq!(holds, who.is_empty() || why == kept);
         stays_with(&orchard, &project, &task, 2);
+        orchard.stop();
+    }
+}
+
+/// The owner keeps every start in this project for a person. Gives the number of that.
+fn needs_person(orchard: &Orchard, project: &str) -> i64 {
+    let here = format!("/api/projects/{project}/needs-person");
+    let kept = orchard.tap(&here, &json!({ "action": "start" }));
+    kept[0]["here"]["number"].as_i64().unwrap()
+}
+
+/// The choice for the limit rests then, and the page says why. Once that ends it goes on only if they let it.
+#[test]
+fn where_a_start_needs_a_person_it_waits_for_a_tap() {
+    for lets in [false, true] {
+        let (place, orchard, project) = world();
+        choose(&orchard, "reset", STAND_IN, None);
+        let task = limited(&orchard, &project, "Alarms");
+        let number = needs_person(&orchard, &project);
+        let next = after(&orchard, &task);
+        assert_eq!(next["next"], "taps", "{next}");
+        assert_eq!(next.get("at"), None);
+        let says = orchard.task(&task)["kept"][0]["says"].clone();
+        assert_eq!(next["says"], says, "the way to the setting is found by it");
+        // Before the reset nothing can go on there, so nobody is asked yet either.
+        assert_eq!(row(&orchard, &task)["section"], "waiting");
+        two_hours_later(&place);
+        stays_with(&orchard, &project, &task, 1);
+        let asks = row(&orchard, &task);
+        assert_eq!(asks["section"], "needs_you", "{asks}");
+        assert!(text(&asks["detail"]).contains(text(&says)), "{asks}");
+
+        let then = orchard.get(&format!("/api/needs-person/{number}/goes-on"));
+        assert_eq!(then.as_array().unwrap().len(), 1, "{then}");
+        let words = text(&then[0]["says"]);
+        assert!(
+            words.contains("as you chose it for the limit of"),
+            "{words}"
+        );
+        let one = json!([{ "id": then[0]["id"], "about": then[0]["about"] }]);
+        let chosen = if lets { one.clone() } else { json!([]) };
+        let end = json!({ "number": number, "shown": one, "lets": chosen });
+        orchard.tap(&format!("/api/projects/{project}/needs-person/end"), &end);
+        if lets {
+            orchard.until_status(&task, "Implement", "result");
+            assert_eq!(ran(&orchard, &task), 2);
+        } else {
+            stays_with(&orchard, &project, &task, 1);
+            assert_eq!(after(&orchard, &task)["next"], "asks");
+        }
         orchard.stop();
     }
 }

@@ -20,6 +20,25 @@
       "t-4"
     ],
     "id": "t-1",
+    "kept": [
+      {
+        "action": "merge",
+        "level": "space",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "project",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "initiative",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      }
+    ],
     "onlyReads": false,
     "outcome": "People sleep.",
     "pace": 2,
@@ -316,6 +335,25 @@
     ],
     "id": "t-1",
     "initiativeId": "i-1",
+    "kept": [
+      {
+        "action": "merge",
+        "level": "space",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "project",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
+      {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "initiative",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      }
+    ],
     "leftOut": {
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",
@@ -952,6 +990,7 @@
         "byItself": [
           {
             "action": "merge",
+            "asks": true,
             "shown": "c04d",
             "title": "Merge"
           }
@@ -1088,6 +1127,12 @@
         "cleanUp": "14 days after everyone has it",
         "flag": "menu",
         "id": "o-1",
+        "kept": {
+          "action": "merge",
+          "id": "pr-1",
+          "level": "project",
+          "says": "Merging a pull request always needs a person in “Shop”."
+        },
         "moves": [
           {
             "actionId": "x-1",

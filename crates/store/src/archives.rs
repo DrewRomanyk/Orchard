@@ -17,6 +17,7 @@ use crate::{
     drafted::forget_drafts,
     identities::{self, Identity},
     leads::{Which, hand_up, hand_up_held},
+    needs_person::{keep_resting, resting_outside},
     pauses,
     read::{open_tasks, settled},
     rollouts::{RolloutsOf, watched},
@@ -461,6 +462,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     sqlx::query("PRAGMA defer_foreign_keys=ON")
         .execute(&mut *tx)
         .await?;
+    let rests = resting_outside(tx, space).await?;
     let ids: String = sqlx::query_scalar(
         "WITH own(id) AS (SELECT id FROM tasks WHERE space=?1 AND project=?2),
         steps(id) AS (SELECT id FROM phases WHERE space=?1 AND (project=?2 OR task IN own))
@@ -642,7 +644,7 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
             .execute(&mut *tx)
             .await?;
     }
-    Ok(())
+    keep_resting(tx, space, "", rests).await
 }
 
 async fn exists(

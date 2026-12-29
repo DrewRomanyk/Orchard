@@ -271,7 +271,8 @@ CREATE TABLE IF NOT EXISTS publications (
 ) STRICT;
 
 -- A phase has one worker. A fenced worker keeps its place until someone replaces it. `automatic`
--- means that Orchard started it by itself, without a tap of the owner. Nobody reads `reviewed_by` any
+-- means that Orchard started it by itself, without a tap of the owner. A Lead at work loses that once the
+-- owner gives it something. Nobody reads `reviewed_by` any
 -- more, and only older data has it. `undone_after` is NULL until earlier work is opened again. Then it is
 -- the newest worker of the phase at that moment, and what comes after that one has nothing to do with this.
 CREATE TABLE IF NOT EXISTS workers (
@@ -585,6 +586,10 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     settings TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings)),
     -- The project of its task was deleted, and another one still has the artifact.
     task_gone INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1)),
+    -- It went to the owner because a person has to do it, so nothing but their tap does it.
+    kept INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1)),
+    -- Which of the actions that the owner can keep for a person an agent proposed. Empty if nobody knows.
+    does TEXT CHECK (json_valid(does)),
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
@@ -640,6 +645,10 @@ CREATE TABLE IF NOT EXISTS rollouts (
     stands TEXT CHECK (json_valid(stands)),
     stands_since INTEGER,
     measured TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(measured)),
+    -- When the owner said yes to the next step, on the one clock.
+    next_turn INTEGER,
+    -- The step that waited for the owner only because a person opens flags there, see decision 021.
+    waited_for REAL,
     PRIMARY KEY (space, id),
     CHECK ((ended IS NULL) = (ended_at IS NULL)),
     FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number),
@@ -1137,6 +1146,10 @@ CREATE TABLE IF NOT EXISTS results (
     review TEXT CHECK (review IN ('clear', 'findings')),
     findings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(findings)),
     how_to_try TEXT CHECK (json_valid(how_to_try)),
+    -- The number of the setting in `needs_person` that kept pushing or opening for a person when this was
+    -- there already, once that setting ended. No draft opens by itself for it any more, and nothing of it
+    -- goes onto one. A number and no time, because a clock can go back.
+    draft_kept_by INTEGER,
     PRIMARY KEY (space, id),
     -- Finishing ends the run, so a worker has at most one result.
     UNIQUE (space, phase, generation),
@@ -2585,6 +2598,8 @@ CREATE TABLE IF NOT EXISTS beforehand_phases (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
     follows INTEGER NOT NULL DEFAULT 0,
+    -- It had its turn and rested, because the owner keeps starts for a person.
+    rested INTEGER NOT NULL DEFAULT 0 CHECK (rested IN (0, 1)),
     PRIMARY KEY (number, phase),
     FOREIGN KEY (number) REFERENCES beforehand (number),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)
@@ -2856,6 +2871,46 @@ END;
 CREATE TRIGGER IF NOT EXISTS proposal_decisions_insert AFTER INSERT ON proposal_decisions BEGIN
     INSERT INTO changes (space, project) SELECT space, project FROM proposals
         WHERE number = new.number;
+END;
+
+-- The owner keeps an action for a person, see decision 021. Without a project it is for the space, and
+-- with an initiative only for that. `at` and `ended_at` are times of the one clock. Saying it anew is
+-- another number, so an old page never ends a newer one.
+CREATE TABLE IF NOT EXISTS needs_person (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    project TEXT,
+    initiative TEXT,
+    action TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    ended_at INTEGER,
+    ended_by TEXT,
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    FOREIGN KEY (space, initiative, project) REFERENCES initiatives (space, id, project),
+    CHECK (initiative IS NULL OR project IS NOT NULL),
+    CHECK ((ended_at IS NULL) = (ended_by IS NULL))
+) STRICT;
+
+-- Until when a task was in an initiative that kept its push or its pull request for a person. What
+-- waited then stays with the owner.
+CREATE TABLE IF NOT EXISTS opening_needed_person (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    until INTEGER NOT NULL,
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS needs_person_once ON needs_person
+    (space, coalesce(project, ''), coalesce(initiative, ''), action) WHERE ended_at IS NULL;
+
+CREATE TRIGGER IF NOT EXISTS needs_person_insert AFTER INSERT ON needs_person BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.project, ''));
+END;
+
+CREATE TRIGGER IF NOT EXISTS needs_person_update AFTER UPDATE ON needs_person BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.project, ''));
 END;
 
 -- A project shows its initiatives.

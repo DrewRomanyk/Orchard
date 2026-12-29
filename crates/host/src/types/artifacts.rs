@@ -70,13 +70,16 @@ pub struct InputValue {
 
 /// What a rule of the owner lets happen by itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 #[serde(deny_unknown_fields)]
 pub struct ActsThen {
     pub action: Id,
     pub title: String,
     /// Stands for exactly what it does there, so a yes is one to that.
     pub shown: String,
+    /// The owner keeps it for a person there, so it asks them first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<bool>,
 }
 
 /// How a task wants one event. `event` is one of `Kind.events`.
@@ -474,6 +477,8 @@ sent! {
         contains: Vec<ChangeThere>,
         /// What the kind's own panel gets besides the rest, as JSON.
         data: String,
+        /// What always needs a person in one of its tasks.
+        kept: Vec<KeptForPerson>,
         ;
         /// Absent if the kind has none, or if its files changed.
         panel: PanelAt,
@@ -755,6 +760,8 @@ sent! {
         from: FromYou,
         /// Why it does nothing here now, although its conditions may hold.
         rests: String,
+        /// It asks the owner instead of doing it.
+        kept: KeptForPerson,
     }
 
     /// Such as `Test`, `“passed”` and `failed`.
@@ -821,6 +828,7 @@ sent! {
         /// Why it does nothing now, such as that the files of its kind changed. Saving it again is the
         /// yes that it needs.
         rests: String,
+        kept: KeptForPerson,
     }
 }
 

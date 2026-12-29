@@ -117,7 +117,10 @@ pub fn after(one: &store::AfterLimitView, stuck: Option<String>) -> AfterLimit {
     let (next, at, says) = match one.next {
         NextAfterLimit::GoesOn(0) => (NextAtLimit::GoesOn, None, None),
         NextAfterLimit::GoesOn(at) => (NextAtLimit::GoesOn, Some(show::moment(at * 1000)), None),
-        NextAfterLimit::Taps => (NextAtLimit::Taps, None, None),
+        NextAfterLimit::Taps => {
+            let needs = one.needs.as_ref();
+            (NextAtLimit::Taps, None, needs.map(|needs| needs.says()))
+        }
         NextAfterLimit::Asks(why) => (NextAtLimit::Asks, None, Some(why_asks(why))),
     };
     AfterLimit {
@@ -257,7 +260,10 @@ impl Orchard {
                 return Ok(());
             }
             Err(store::Refusal::Handoff(
-                Blocked::Paused | Blocked::NotStopped | Blocked::EditsNotKept,
+                Blocked::Paused
+                | Blocked::NeedsPerson
+                | Blocked::NotStopped
+                | Blocked::EditsNotKept,
             )) => return Ok(()),
             Err(why) => return Err(refused(why)),
         };

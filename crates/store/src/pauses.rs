@@ -2,16 +2,17 @@
 
 use std::collections::BTreeSet;
 
-use orchard_core::{Pace, lead::Skip};
+use orchard_core::{Pace, lead::Skip, needs_person::Action};
 use serde::Serialize;
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, ToStart, Worker,
-    beforehand::ready,
+    beforehand::{note_rests, ready},
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up, hand_up_held},
+    needs_person::{About, held_since},
     runs::{AtWork, Of, at_work, cut_off},
     tasks::project_of,
     values::json,
@@ -142,7 +143,7 @@ impl Store {
     /// What starts as soon as the project goes on, because the owner approved it beforehand and it
     /// got ready meanwhile. The page shows it before the tap.
     pub async fn starts_when_it_goes_on(&self, space: &str, project: &str) -> Result<Vec<ToStart>> {
-        ready(&mut *self.0.begin().await?, space, Some(project)).await
+        only_paused(&mut *self.0.begin().await?, space, project).await
     }
 
     /// End the pause with this number. `starts` is what [`Store::starts_when_it_goes_on`] gave, each
@@ -166,7 +167,7 @@ impl Store {
         {
             return Ok(earlier.into());
         }
-        let now = ready(&mut tx, space, Some(project)).await?;
+        let now = only_paused(&mut tx, space, project).await?;
         let now: BTreeSet<_> = now.iter().map(|one| (&*one.phase, one.approval)).collect();
         if now != shown {
             return Ok(Refusal::Outdated.into());
@@ -186,6 +187,7 @@ impl Store {
         if ended.rows_affected() == 0 {
             return Ok(Refusal::Outdated.into());
         }
+        note_rests(&mut tx, space).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -210,6 +212,7 @@ impl Store {
         if shown.number == 0 || !goes_on(&mut tx, tap.space, &project, task, shown).await? {
             return Ok(Refusal::Outdated.into());
         }
+        note_rests(&mut tx, tap.space).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -245,26 +248,49 @@ impl Store {
     }
 }
 
-/// The only place that says whether a pause counts for something. Read in the transaction that acts
-/// on it, so that no tap of the owner lands in between.
-pub(crate) async fn pace(tx: &mut SqliteConnection, space: &str, start: For<'_>) -> Result<Pace> {
-    let (held, id) = match start {
+/// What only the pause of this project holds.
+async fn only_paused(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+) -> Result<Vec<ToStart>> {
+    let mut all = ready(tx, space, Some(project)).await?;
+    all.retain(|one| one.needs.is_none());
+    Ok(all)
+}
+
+/// The only place that says whether something may start with a pause, or where the owner keeps every
+/// start for a person. Read in the transaction that acts on it, so that no tap of the owner lands in
+/// between. `tapped` is when they tapped for exactly this start, if they did.
+pub(crate) async fn pace(
+    tx: &mut SqliteConnection,
+    space: &str,
+    start: For<'_>,
+    tapped: Option<i64>,
+) -> Result<Pace> {
+    let (held, id, about) = match start {
         For::Thread | For::Nothing => return Ok(Pace::Runs),
         For::Phase(id) => (
             "SELECT EXISTS (SELECT 1 FROM held_tasks h JOIN phases p USING(space,task)
                 WHERE p.space=? AND p.id=?)",
             id,
+            About::Phase(id),
         ),
         For::Lead(id) => (
             "SELECT EXISTS (SELECT 1 FROM pauses
                 WHERE space=? AND project=? AND ended_at IS NULL)",
             id,
+            About::Project(id),
         ),
     };
     let held = sqlx::query_scalar(held).bind(space).bind(id);
-    Ok(match held.fetch_one(tx).await? {
-        true => Pace::Paused,
-        false => Pace::Runs,
+    if held.fetch_one(&mut *tx).await? {
+        return Ok(Pace::Paused);
+    }
+    let needs = held_since(tx, space, Action::Start, about, tapped).await?;
+    Ok(match needs {
+        Some(_) => Pace::NeedsPerson,
+        None => Pace::Runs,
     })
 }
 

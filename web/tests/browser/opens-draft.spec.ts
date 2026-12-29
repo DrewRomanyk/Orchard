@@ -205,3 +205,19 @@ test("only the owner ends a draft, and an older choice for that stays in sight u
   await expect(rests).toHaveCount(0);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/rules", body: { action: "make_ready", artifactId: id, who: "owner" } });
 });
+
+test("where pushing always needs a person, the page says before the tap that nothing opens", async ({ page, orchard }) => {
+  places(orchard);
+  const { mock } = orchard;
+  await orchard.open("tasks/t-guide?show=design");
+  const says = "It opens nothing now. Push a commit: this always needs a person.";
+  await expect(page.getByRole("main")).toContainText(said);
+  await expect(page.getByRole("main")).not.toContainText(says);
+  mock.person.keep({ level: "project", id: "prj-orchard" }, { requestId: "r", action: "push" }, "Drew");
+  await page.reload();
+  await expect(page.getByRole("main")).toContainText(says);
+  await expect(page.getByRole("main").getByRole("link", { name: "Change this setting" })).toBeVisible();
+  await audit(page);
+  await tick(page).click();
+  await expect(page.getByRole("main")).not.toContainText(says);
+});

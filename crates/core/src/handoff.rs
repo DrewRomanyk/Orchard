@@ -41,6 +41,8 @@ pub enum Blocked {
     AskOwner,
     /// The owner paused the project, and this is no start of theirs.
     Paused,
+    /// The owner said that a person always starts agents here, and this is no start of theirs.
+    NeedsPerson,
 }
 
 /// `policy` is the answer for whoever is asking. Blockers that a person must look into come before

@@ -15,6 +15,7 @@ pub mod limit;
 pub mod loose_words;
 pub mod may_create;
 pub mod moment;
+pub mod needs_person;
 pub mod own_work;
 pub mod pace;
 pub mod phase;
@@ -135,6 +136,11 @@ impl Trigger {
             Self::OwnerRequest | Self::ApprovedStart | Self::Answered
         )
     }
+
+    /// Words that go to a worker who is there start nobody.
+    fn starts_by_itself(self) -> bool {
+        !matches!(self, Self::OwnerRequest | Self::ChosenComment)
+    }
 }
 
 /// See decision 003.
@@ -143,6 +149,9 @@ pub enum Pace {
     /// Nobody paused the project, or the owner chose this task to go on meanwhile.
     Runs,
     Paused,
+    /// Whatever the pause says, the owner keeps starting an agent for a person here. See
+    /// [`needs_person`].
+    NeedsPerson,
 }
 
 /// From strictest to loosest, so the smaller of two answers is the one that holds.
@@ -177,14 +186,15 @@ pub struct RoutePolicy {
 impl RoutePolicy {
     /// The one answer to "may this start now".
     pub fn evaluate(self, trigger: Trigger, pace: Pace) -> Disposition {
-        let answer = self.unless_paused(trigger);
+        let answer = self.whatever_the_pace(trigger);
         match pace {
             Pace::Paused if trigger != Trigger::OwnerRequest => answer.min(Disposition::Inbox),
-            Pace::Paused | Pace::Runs => answer,
+            Pace::NeedsPerson if trigger.starts_by_itself() => answer.min(Disposition::Inbox),
+            Pace::Paused | Pace::NeedsPerson | Pace::Runs => answer,
         }
     }
 
-    fn unless_paused(self, trigger: Trigger) -> Disposition {
+    fn whatever_the_pace(self, trigger: Trigger) -> Disposition {
         if !(self.source_allowed
             && self.provider_allowed
             && self.data_allowed
@@ -333,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn in_a_paused_project_only_the_owner_starts_anything() {
+    fn where_it_is_paused_or_needs_a_person_only_the_owner_starts_anything() {
         let everything = [
             Trigger::OwnerRequest,
             Trigger::SharedJob,
@@ -370,6 +380,12 @@ mod tests {
                     };
                     let paused = policy.evaluate(trigger, Pace::Paused);
                     assert_eq!(paused, expected, "{route:?} {budget:?} {trigger:?}");
+                    let expected = match trigger {
+                        Trigger::ChosenComment => before,
+                        _ => expected,
+                    };
+                    let kept = policy.evaluate(trigger, Pace::NeedsPerson);
+                    assert_eq!(kept, expected, "{route:?} {budget:?} {trigger:?}");
                 }
             }
         }

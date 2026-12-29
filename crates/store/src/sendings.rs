@@ -868,6 +868,7 @@ impl Store {
             } else {
                 of.is_new
             }
+            && of.needs.is_none()
             && wishes::is_due(&mut tx, space, of).await?
             && still_so(&mut tx, space, (&project, task), (new, of_design)).await?;
         if !same {

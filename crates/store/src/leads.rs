@@ -10,6 +10,7 @@ use orchard_core::{
     lead::{
         LastRun, MINUTES, OnlyByTap, RUN_MINUTES, Skip, may_start_for_owner, may_take, only_by_tap,
     },
+    needs_person::Action,
     question::{Speaker, State},
 };
 use sqlx::{Result, SqliteConnection};
@@ -19,6 +20,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     lead_accepts::{self, to_owner},
+    needs_person::{About, held},
     pauses::{For, PauseShown, is_same, pace},
     projects::{dispatch, stored_policy},
     read::{limits, settled},
@@ -120,23 +122,16 @@ impl Store {
         }
         // The owner can have given one of a paused task to the Lead that just ended.
         hand_up_held(&mut tx, space, project).await?;
+        let kept = hand_up_kept(&mut tx, space, project).await?;
         // One that only the owner's hand gave to a Lead is no right to start another one. That one may
         // still answer it if it starts for something else.
-        let asks: Option<String> = sqlx::query_scalar(
-            "SELECT q.asks FROM lead_queue q
-            LEFT JOIN requests r ON r.space=q.space AND r.id=q.request
-            WHERE q.space=? AND q.project=? AND q.taken=0
-            AND (q.result IS NOT NULL OR r.version=1) LIMIT 1",
-        )
-        .bind(space)
-        .bind(project)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(asks) = asks else {
+        let asks = starts_for(&mut tx, space, &lead.phase).await?;
+        let Some(asks) = asks.into_iter().next() else {
             let why = Skip::NotHandled;
             let left = hand_up(&mut tx, space, project, Which::All, why).await?;
             tx.commit().await?;
             return Ok(LeadStarted::Skipped(match left {
+                0 if kept => Skip::NeedsPerson,
                 0 => Skip::Paused,
                 _ => why,
             }));
@@ -272,7 +267,9 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         let mut handed = None;
-        if !working {
+        if working {
+            lead.is_wanted(&mut tx).await?;
+        } else {
             if let Err(why) = may_start_for_owner(answer, lead.last, lead.settled) {
                 return Ok(Refusal::Handoff(why).into());
             }
@@ -714,7 +711,7 @@ impl Lead {
         let trigger = Trigger::LeadQuestion;
         let answer = dispatch(tx, &self.space, &self.account, policy, trigger, start).await?;
         let answer = answer.unwrap_or(Disposition::Block);
-        let pace = pace(tx, &self.space, start).await?;
+        let pace = pace(tx, &self.space, start, None).await?;
         let at_limit = limits(tx, &self.space, 0)
             .await?
             .contains_key(&self.account);
@@ -755,6 +752,17 @@ impl Lead {
         .fetch_all(tx)
         .await?;
         Ok(ids.into_iter().collect())
+    }
+
+    /// The owner tapped to give something to the run that is at work. It may still get ready, and from
+    /// now on it is a start of theirs, which no setting keeps back.
+    pub async fn is_wanted(&self, tx: &mut SqliteConnection) -> Result<()> {
+        sqlx::query("UPDATE workers SET automatic=0 WHERE space=? AND phase=? AND state='active'")
+            .bind(&self.space)
+            .bind(&self.phase)
+            .execute(tx)
+            .await?;
+        Ok(())
     }
 
     pub async fn start(
@@ -1010,6 +1018,54 @@ pub(crate) async fn hand_up_held(
     let held = lead_accepts::Which::HeldIn(project);
     to_owner(tx, space, held, Skip::Paused.words()).await?;
     Ok(())
+}
+
+/// The phases whose questions and results may start this Lead by itself.
+pub(crate) async fn starts_for(
+    tx: &mut SqliteConnection,
+    space: &str,
+    lead: &str,
+) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT q.asks FROM lead_queue q
+        LEFT JOIN requests r ON r.space=q.space AND r.id=q.request
+        WHERE q.space=? AND q.lead=? AND q.taken=0 AND (q.result IS NOT NULL OR r.version=1)",
+    )
+    .bind(space)
+    .bind(lead)
+    .fetch_all(tx)
+    .await
+}
+
+/// The same for each task whose agents a person starts, because a Lead would start for its question. One
+/// that runs already takes what waits, and nothing starts for that. Says whether there was one.
+async fn hand_up_kept(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<bool> {
+    let mut any = false;
+    let asks: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT asks FROM lead_queue WHERE space=? AND project=? AND taken=0",
+    )
+    .bind(space)
+    .bind(project)
+    .fetch_all(&mut *tx)
+    .await?;
+    for phase in asks {
+        let Some(held) = held(tx, space, Action::Start, About::Phase(&phase)).await? else {
+            continue;
+        };
+        sqlx::query(
+            "UPDATE requests SET version=version+1, with_lead=0, owner_because=?1 WHERE space=?2
+            AND id IN (SELECT request FROM lead_queue WHERE space=?2 AND asks=?3 AND taken=0)",
+        )
+        .bind(held.says())
+        .bind(space)
+        .bind(&phase)
+        .execute(&mut *tx)
+        .await?;
+        let of_phase = lead_accepts::Which::OfPhase(&phase);
+        to_owner(tx, space, of_phase, &held.says()).await?;
+        any = true;
+    }
+    Ok(any)
 }
 
 /// Give the owner what this Lead may not have any more, before it reads or answers. The owner or

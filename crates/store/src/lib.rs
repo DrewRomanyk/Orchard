@@ -28,6 +28,7 @@ mod lead_marks;
 mod leads;
 mod left_out;
 mod limits;
+mod needs_person;
 mod overrides;
 mod own_words;
 mod pauses;
@@ -108,6 +109,7 @@ pub use limits::{
     AfterLimitView, AgreedAtLimit, AtEnd, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit,
     ReachedLimit, ToGoOn, WhyAsks,
 };
+pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
@@ -131,7 +133,7 @@ pub use results::{
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
     AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView,
-    Way, asks,
+    WaitingFlag, Way, asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{
@@ -220,7 +222,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 70; // nothing-acts-at-a-draft
+pub const VERSION: i64 = 71; // drafts and what needs a person, a provisional number
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -616,6 +618,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "was_draft",
             "INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1))",
         ),
+        ("results", "draft_kept_by", "INTEGER"),
         ("sendings", "merge", "INTEGER"),
         (
             "artifact_actions",
@@ -724,6 +727,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
         ),
         ("tasks", "number", "INTEGER"),
+        (
+            "artifact_actions",
+            "kept",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1))",
+        ),
+        ("artifact_actions", "does", "TEXT CHECK (json_valid(does))"),
+        (
+            "beforehand_phases",
+            "rested",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (rested IN (0, 1))",
+        ),
+        ("rollouts", "next_turn", "INTEGER"),
+        ("rollouts", "waited_for", "REAL"),
         (
             "workers",
             "undone_after",

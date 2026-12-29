@@ -204,6 +204,13 @@
     ],
     "icon": "switch",
     "id": "artifact-1",
+    "kept": [
+      {
+        "action": "merge",
+        "level": "space",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      }
+    ],
     "kind": "Switch in a file",
     "kindFields": [
       {
@@ -319,6 +326,12 @@
           }
         ],
         "from": "place",
+        "kept": {
+          "action": "merge",
+          "id": "pr-1",
+          "level": "initiative",
+          "says": "Merging a pull request always needs a person in “Shop”."
+        },
         "number": 1,
         "projectId": "pr-1",
         "rests": "The project is paused.",
@@ -532,6 +545,13 @@
       }
     ],
     "id": "artifact-1",
+    "kept": [
+      {
+        "action": "merge",
+        "level": "space",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      }
+    ],
     "kind": "Switch in a file",
     "kindFields": [
       {
@@ -639,6 +659,12 @@
           }
         ],
         "from": "place",
+        "kept": {
+          "action": "merge",
+          "id": "pr-1",
+          "level": "initiative",
+          "says": "Merging a pull request always needs a person in “Shop”."
+        },
         "number": 1,
         "projectId": "pr-1",
         "rests": "The project is paused.",

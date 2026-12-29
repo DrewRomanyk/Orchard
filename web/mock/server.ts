@@ -14,6 +14,7 @@ import { Home } from "./home.ts";
 import { evidenceFile } from "./proof.ts";
 import { Limits } from "./limits.ts";
 import { Names } from "./names.ts";
+import { Person } from "./person.ts";
 import { Threads, type KeptThread } from "./threads.ts";
 import * as fates from "./fates.ts";
 import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, untouchedOf, usual, type SaidToLead, type World } from "./story.ts";
@@ -75,6 +76,7 @@ export class Mock {
   ahead = 0;
   /** True takes every connection and never answers, like a forwarded port whose other end is asleep. */
   silent = false;
+  readonly person = new Person();
   /** What a later build changes in the page. */
   build = (html: string) => html;
   get initiatives(): T.InitiativeSummary[] {
@@ -1005,7 +1007,7 @@ export class Mock {
   /** What the Host says there in place of the words of the tool. */
   #atTheLimit({ afterLimit, limitIsOver, run }: T.Phase): string | undefined {
     if (!run || afterLimit?.stuck) return afterLimit?.stuck;
-    const says = afterLimit?.next === "taps" ? `${this.#account(afterLimit.accountId).name}, your backup, waits for your tap.` : afterLimit?.says;
+    const says = afterLimit?.next === "taps" && afterLimit.says === undefined ? `${this.#account(afterLimit.accountId).name}, your backup, waits for your tap.` : afterLimit?.says;
     if (!says && !limitIsOver) return undefined;
     const { name } = this.#account(run.accountId);
     if (limitIsOver) return `The limit of ${name} has reset. ${says ?? "Continue when you want."}`;
@@ -1127,6 +1129,8 @@ export class Mock {
       if (after !== null) return all.filter((l) => l.n > Number(after)).slice(0, LOG_PAGE).map(inList);
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE).map(inList);
     };
+    if (kind === "needs-person") return part === "goes-on" ? [] : this.person.shown({ level: "space" });
+    if (part === "needs-person") return this.person.shown(this.#keptAt(kind!, id));
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
     if (kind === "archived-projects") return this.#archivedProjects();
     if (kind === "folders") return this.#folders(query.get("at") ?? "/Users/drew/code");
@@ -1206,6 +1210,12 @@ export class Mock {
     return { branch, commits: 3, conflicts: ["scripts/pack-engineering.py"], takenBack: [], ...(refused ? {} : would) };
   }
 
+  #keptAt(kind: string, id: string): Parameters<Person["shown"]>[0] {
+    if (kind === "projects") return { level: "project", id: this.project(id).id };
+    const one = this.initiative(id);
+    return { level: "initiative", id: one.id, projectId: one.projectId };
+  }
+
   #changes(phase: T.Phase, of: string | null): T.Changes {
     if (!of) throw new Refused("invalid", "Say which commit.");
     const aside = [phase.run, ...phase.history].some((run) => run?.setAside?.ref === of);
@@ -1221,6 +1231,14 @@ export class Mock {
       if (!repeat && id === "looked-at") for (const one of (body as T.LookedAt).questions) this.home.lookedAt.add(this.request(one)[0].id);
       this.changed();
       return this.#inbox();
+    }
+    if (kind === "needs-person" || part === "needs-person") {
+      const at = kind === "needs-person" ? { level: "space" as const } : this.#keptAt(kind!, id);
+      const ends = kind === "needs-person" ? id === "end" : more === "end";
+      if (!repeat && !ends) this.person.keep(at, body, this.world.owner);
+      if (!repeat && ends && !this.person.end(at, body)) throw outdated("This has changed since the page showed it.");
+      this.changed();
+      return this.person.shown(at);
     }
     if (part === "priority") {
       if (!repeat) this.#setPriority(kind!, id, body);
@@ -1660,6 +1678,12 @@ export class Mock {
     return { ...have, choices };
   }
 
+  /** What keeps pushing or opening for a person in this project. */
+  #keepsOpening(id: string): T.KeptForPerson | undefined {
+    const all = this.person.shown(this.#keptAt("projects", id)).filter(({ action }) => action === "push" || action === "open");
+    return all.flatMap(({ action, title, here, above }): T.KeptForPerson[] => (above ? [above] : here ? [{ action, says: `${title}: this always needs a person.`, level: "project", id }] : []))[0];
+  }
+
   /** Why nobody can ask GitHub who reads it there. */
   noDraft: string | undefined;
 
@@ -1672,9 +1696,11 @@ export class Mock {
     const by = this.artifacts.becomes(upstream, "", id);
     if (!by?.opens) return { why: "No kind of artifact opens pull requests here. Only one that you agreed to can do it without your tap." };
     const { host, repository, branch } = upstream;
+    const kept = this.#keepsOpening(id);
     return {
+      ...(kept && { kept }),
       says: `As soon as the work of ${task ? "this task" : "each task that you approve here"} is handed in, Orchard opens it as a draft pull request, before anybody accepted it. It goes to ${host}/${repository} for ${branch}. It is private. The author is Drew <drew@example.com>, and the account drew at ${host} opens it. Its title and text are Orchard’s own: the task, its phases and the checks. GitHub runs its checks there and can start programs with the repository’s secrets. Later work of the same task goes onto it. Everything else waits for you.`,
-      shown: JSON.stringify({ ...by, byItself: [] }), ...(this.#rights.get(id)?.who === "by_itself" && { afterYes: true }),
+      shown: JSON.stringify({ ...by, byItself: [], kept: kept !== undefined }), ...(this.#rights.get(id)?.who === "by_itself" && { afterYes: true }),
     };
   }
 

@@ -654,6 +654,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             .map(|request| self::request(request, around))
             .collect(),
         plan: task_plan(design),
+        kept: vec![],
         starts_itself: design.plan.starts.as_ref().map(|one| StartsItself {
             number: one.number,
             account_id: one.account.clone(),
@@ -1745,7 +1746,7 @@ pub fn project(
     }
 }
 
-fn title_of(tasks: &[store::TaskLine], id: &str) -> String {
+pub(super) fn title_of(tasks: &[store::TaskLine], id: &str) -> String {
     let task = tasks.iter().find(|task| task.id == id);
     task.map(|task| task.title.clone()).unwrap_or_default()
 }
@@ -1987,6 +1988,7 @@ pub fn blocked(why: Blocked) -> &'static str {
         }
         Blocked::AskOwner => "This needs your tap.",
         Blocked::Paused => "The project is paused.",
+        Blocked::NeedsPerson => "You chose that starting an agent always needs a person here.",
     }
 }
 
@@ -2767,7 +2769,9 @@ fn waits_to_ask(
     around: &Around,
 ) -> Option<i64> {
     let is_default = |after: &store::AfterLimitView| {
-        matches!(after.next, NextAfterLimit::Asks(store::WhyAsks::Over(_)))
+        // As it would go on by itself at the reset, but for the owner's setting.
+        let needs = after.needs.is_some() && after.step == After::Reset;
+        needs || matches!(after.next, NextAfterLimit::Asks(store::WhyAsks::Over(_)))
     };
     let rests = match phase.status {
         Status::Stopped => true,
@@ -2788,9 +2792,10 @@ fn after_limit(one: &store::AfterLimitView, held: bool, around: &Around) -> Stri
     let name = around.account(&one.account);
     match (one.next, one.step) {
         (NextAfterLimit::Asks(why), _) => limits::why_asks(why),
-        (NextAfterLimit::Taps, _) => {
-            format!("{name}, your backup, waits for your tap.")
-        }
+        (NextAfterLimit::Taps, _) => match &one.needs {
+            Some(needs) => needs.says(),
+            None => format!("{name}, your backup, waits for your tap."),
+        },
         (NextAfterLimit::GoesOn(_), _) if held => {
             format!("It goes on by itself with {name}, once the project goes on.")
         }

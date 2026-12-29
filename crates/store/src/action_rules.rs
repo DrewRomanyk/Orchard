@@ -9,6 +9,7 @@ use orchard_core::{
         Value, Values, Who,
     },
     effective::Again,
+    needs_person::{Action, Does, strictest},
     request::Unmet,
 };
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::HAS_YES,
     leads::may_act,
+    needs_person::{About, NeedsPerson, held},
     overrides::{self, BY_ITSELF},
     pauses::{For, pace},
     requests_outside::{self, Bound, Held},
@@ -87,6 +89,10 @@ pub struct RuleHere {
     pub fields: Values,
     /// The request that failed and is due for its next try by this rule.
     pub next_try: Option<String>,
+    /// The owner keeps this for a person, so the rule rests.
+    pub needs: Option<NeedsPerson>,
+    /// See [`NotNow::AskedOwner`].
+    pub asked_owner: bool,
 }
 
 /// Something that nobody taps now.
@@ -156,6 +162,11 @@ pub enum NotNow {
     Held(Held),
     /// Orchard moves this flag by the schedule of a design, and nobody beside it but the owner.
     HasSchedule,
+    /// Everything else lets it, but the owner keeps it for a person.
+    NeedsPerson(Box<NeedsPerson>),
+    /// It asked the owner about this version already, or an agent did, and they have not said yes. That
+    /// stays so when it needs no person any more.
+    AskedOwner,
     /// The kind does not take this input.
     Input(String),
     Rule(No),
@@ -166,6 +177,7 @@ impl NotNow {
     fn passes(&self) -> bool {
         match self {
             Self::Unknown | Self::Held(_) | Self::Input(_) | Self::HasSchedule => true,
+            Self::NeedsPerson(_) | Self::AskedOwner => true,
             // The reading that a rule is compared with next says whether a condition passes.
             Self::Rule(no) => !matches!(no, No::NotTheirs | No::Condition(_)),
             _ => false,
@@ -625,7 +637,11 @@ impl Store {
                 Some(0) => requests_outside::due(&mut tx, (space, artifact, action), now).await?,
                 _ => None,
             };
+            let here = (space, artifact, action.as_str());
+            let says = rule.choice.says_already();
             all.push(RuleHere {
+                needs: needs(&mut tx, here, (task, &says), (&there.kind, kind)).await?,
+                asked_owner: asked_owner(&mut tx, here, &there.reading.version).await?,
                 next_try,
                 rule,
                 task: task.clone(),
@@ -637,13 +653,14 @@ impl Store {
     }
 
     /// The rules that let something happen by itself for a project or task, at an artifact or where none is yet.
-    /// `kind` is as it is at that place. Whether anything holds them back now is another question.
+    /// `kind` is as it is at that place. With each one what keeps it for a person there now. Whether anything
+    /// else holds it back is another question.
     pub async fn by_itself_at(
         &self,
         space: &str,
         at: RulesFor<'_>,
         kind: (&str, &OfKind),
-    ) -> Result<Vec<RuleView>> {
+    ) -> Result<Vec<(RuleView, Option<NeedsPerson>)>> {
         let (name, of_kind) = kind;
         let mut tx = self.0.begin().await?;
         let (project, task, artifact) = match at {
@@ -668,9 +685,21 @@ impl Store {
                 action,
             };
             let rule = counts(&mut tx, place, name, of_kind).await?;
-            all.extend(
-                rule.filter(|rule| rule.choice.who == Who::ByItself && rule.digest == act.digest),
-            );
+            let rule =
+                rule.filter(|rule| rule.choice.who == Who::ByItself && rule.digest == act.digest);
+            let Some(rule) = rule else {
+                continue;
+            };
+            let about = match at {
+                RulesFor::Project(project) => About::Project(project),
+                RulesFor::Task(task, artifact) => About::Artifact {
+                    artifact: artifact.unwrap_or_default(),
+                    task,
+                },
+            };
+            let says = rule.choice.says_already();
+            let needs = needs_at(&mut tx, space, about, (action.as_str(), &says), kind).await?;
+            all.push((rule, needs));
         }
         Ok(all)
     }
@@ -694,6 +723,42 @@ impl Store {
         let started = save(&mut tx, space, wanted, now, rule, there, (input, words)).await?;
         tx.commit().await?;
         Ok(started)
+    }
+
+    /// A rule asked the owner for something that a person has to do, and wants it no more. `wanted` are the
+    /// actions that it still wants here. Says whether that took anything back.
+    pub async fn ask_no_more(
+        &self,
+        space: &str,
+        artifact: &str,
+        wanted: &[String],
+        now: i64,
+    ) -> Result<bool> {
+        const HERE: &str = "space=? AND artifact=? AND by='rule' AND state='asks'
+            AND action NOT IN (SELECT value FROM json_each(?))";
+        let there = format!("SELECT EXISTS (SELECT 1 FROM artifact_actions WHERE {HERE})");
+        let there: bool = sqlx::query_scalar(&there)
+            .bind(space)
+            .bind(artifact)
+            .bind(json(&wanted))
+            .fetch_one(&self.0)
+            .await?;
+        if !there {
+            return Ok(false);
+        }
+        let mut tx = self.write().await?;
+        let ended = sqlx::query(&format!(
+            "UPDATE artifact_actions SET state='outdated', why='What your rule waits for is different now.',
+            ended_at=? WHERE {HERE}"
+        ))
+        .bind(now)
+        .bind(space)
+        .bind(artifact)
+        .bind(json(&wanted))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(ended.rows_affected() > 0)
     }
 
     /// Only actions held before a send. A draft still belongs to its run.
@@ -778,7 +843,26 @@ impl Store {
                 words: &said,
             };
             let checked = allowed(tx, space, wanted, now).await?;
-            let reason = match checked {
+            if let Err(Not {
+                instead: Some(instead),
+                ..
+            }) = &checked
+                && what.draft.is_none()
+                && (&instead.version, &instead.input) == (&plan.version, &plan.given)
+            {
+                let sent = (plan.input.clone(), plan.words.clone());
+                ask_owner(
+                    tx,
+                    space,
+                    wanted,
+                    (&instead.version, &instead.why),
+                    sent,
+                    now,
+                )
+                .await?;
+                return Ok(Err("You chose that this needs a person here."));
+            }
+            let reason = match checked.map_err(|not| not.why) {
                 Ok((rule, there, given))
                     if rule == plan.rule
                         && there.reading.version == plan.version
@@ -808,6 +892,7 @@ impl Store {
                     }
                 }
                 Err(NotNow::Rule(No::Paused)) => "The project is paused.",
+                Err(NotNow::NeedsPerson(_)) => "You chose that this needs a person here.",
                 Err(NotNow::TaskIsOver) => "The task or its initiative ended.",
                 Err(NotNow::Rule(No::NotConfirmed)) => "The link is no longer confirmed.",
                 Err(NotNow::Rule(No::Draft(_))) => {
@@ -998,8 +1083,26 @@ async fn ready(
     {
         return Ok(Err(NotNow::Fenced));
     }
-    let found = allowed(tx, space, wanted, now)
-        .await?
+    let found = allowed(tx, space, wanted, now).await?;
+    if let Err(Not {
+        instead: Some(instead),
+        ..
+    }) = &found
+        && wanted.what.draft.is_none()
+        && let Ok(sent) = (wanted.words)(&instead.input, &instead.version)
+    {
+        ask_owner(
+            tx,
+            space,
+            wanted,
+            (&instead.version, &instead.why),
+            sent,
+            now,
+        )
+        .await?;
+    }
+    let found = found
+        .map_err(|not| not.why)
         .and_then(|(rule, there, given)| {
             let (input, words) =
                 (wanted.words)(&given, &there.reading.version).map_err(NotNow::Input)?;
@@ -1165,7 +1268,7 @@ async fn allowed(
     space: &str,
     wanted: ByRule<'_>,
     now: i64,
-) -> Result<std::result::Result<(RuleView, Now, Values), NotNow>> {
+) -> Result<std::result::Result<(RuleView, Now, Values), Not>> {
     let who = match wanted.what.draft {
         None => Who::ByItself,
         Some(draft) if draft.asker == Asker::Lead => Who::Lead,
@@ -1174,17 +1277,17 @@ async fn allowed(
     let is_over = is_over(tx, space, wanted.what.task, who).await?;
     let project = project_of(tx, space, wanted.what.task).await?;
     let Some(project) = project.filter(|_| !is_over) else {
-        return Ok(Err(NotNow::TaskIsOver));
+        return Ok(Err(NotNow::TaskIsOver.into()));
     };
     let there = known(tx, space, wanted.what.artifact).await?;
     let Some(there) = there.filter(|there| there.readable) else {
-        return Ok(Err(NotNow::Unknown));
+        return Ok(Err(NotNow::Unknown.into()));
     };
     if there.look != wanted.look {
-        return Ok(Err(NotNow::NotLooked));
+        return Ok(Err(NotNow::NotLooked.into()));
     }
     if is_moved(tx, space, wanted.what.artifact).await? {
-        return Ok(Err(NotNow::HasSchedule));
+        return Ok(Err(NotNow::HasSchedule.into()));
     }
     let place = Place {
         space,
@@ -1195,9 +1298,9 @@ async fn allowed(
     };
     let over = overrides::counts(tx, space, &there.kind).await?;
     if over.unwrap_or(0) != wanted.kind.over {
-        return Ok(Err(NotNow::Outdated));
+        return Ok(Err(NotNow::Outdated.into()));
     }
-    let not_theirs = Err(NotNow::Rule(No::NotTheirs));
+    let not_theirs = Err(NotNow::Rule(No::NotTheirs).into());
     let Some(rule) = counts(tx, place, &there.kind, wanted.kind).await? else {
         return Ok(not_theirs);
     };
@@ -1211,8 +1314,9 @@ async fn allowed(
     .fetch_one(&mut *tx)
     .await?;
     if unsure {
-        return Ok(Err(NotNow::Unsure));
+        return Ok(Err(NotNow::Unsure.into()));
     }
+    let here = (space, place.artifact, place.action);
     let (asker, wants) = match wanted.what.draft {
         None => (Asker::Orchard, Values::new()),
         Some(Draft {
@@ -1231,32 +1335,216 @@ async fn allowed(
             .fetch_optional(&mut *tx)
             .await?;
             let Some((input, reading)) = found else {
-                return Ok(Err(NotNow::Outdated));
+                return Ok(Err(NotNow::Outdated.into()));
             };
             if done_since(tx, space, place.artifact, place.action, reading).await? {
-                return Ok(Err(NotNow::DoneMeanwhile));
+                return Ok(Err(NotNow::DoneMeanwhile.into()));
             }
             let mut wants = values(&input)?;
             if let Some(act) = wanted.kind.acts.get(place.action) {
-                wants.retain(|name, _| !act.fixed.contains(name));
+                wants.retain(|name, _| !act.fixed.contains_key(name));
+            }
+            // Whatever else is in its way: the owner has it by now, and that stays so.
+            let of_kind = (&*there.kind, wanted.kind);
+            let kept = needs(tx, here, (place.task, &wants), of_kind).await?;
+            if keep_draft(tx, space, draft, kept.is_some()).await? && kept.is_none() {
+                return Ok(Err(NotNow::AskedOwner.into()));
             }
             (asker, wants)
         }
     };
+    if wanted.what.draft.is_none() && asked_owner(tx, here, &there.reading.version).await? {
+        return Ok(Err(NotNow::AskedOwner.into()));
+    }
     let standing = standing(tx, place, &rule, &there, wanted.kind, now).await?;
     let outcome = wanted.kind.later(place.action);
     let part = outcome.and_then(|one| one.later.part.as_deref());
     let fields = &there.reading.fields;
     let input = match rule.choice.allows(asker, &wants, fields, standing, part) {
         Ok(input) => input,
-        Err(no) => return Ok(Err(NotNow::Rule(no))),
+        Err(no) => return Ok(Err(NotNow::Rule(no).into())),
     };
     if let Some(outcome) = outcome
         && let Some(held) = requests_outside::held(tx, space, place.artifact, outcome).await?
     {
-        return Ok(Err(NotNow::Held(held)));
+        return Ok(Err(NotNow::Held(held).into()));
+    }
+    // Last, so that only what would really happen now goes to the owner.
+    let of_kind = (&*there.kind, wanted.kind);
+    if let Some(needs) = needs(tx, here, (place.task, &input), of_kind).await? {
+        return Ok(Err(Not {
+            instead: Some(Instead {
+                why: needs.says(),
+                version: there.reading.version,
+                input,
+            }),
+            why: NotNow::NeedsPerson(Box::new(needs)),
+        }));
+    }
+    if wanted.what.draft.is_none() && took_it_back(tx, here, &there.reading.version).await? {
+        return Ok(Err(Not {
+            instead: Some(Instead {
+                why: "You were asked about this before, and have not answered.".into(),
+                version: there.reading.version,
+                input,
+            }),
+            why: NotNow::AskedOwner,
+        }));
     }
     Ok(Ok((rule, there, input)))
+}
+
+/// Why nothing happens now.
+struct Not {
+    why: NotNow,
+    /// What the owner can do instead, because they keep only this for a person.
+    instead: Option<Instead>,
+}
+
+struct Instead {
+    /// Which setting keeps it, in one sentence.
+    why: String,
+    version: String,
+    input: Values,
+}
+
+impl From<NotNow> for Not {
+    fn from(why: NotNow) -> Self {
+        Self { why, instead: None }
+    }
+}
+
+/// All that this action of a kind counts as, see [`Does::all`].
+pub(crate) fn what_it_is(
+    (name, kind): (&str, &OfKind),
+    action: &str,
+    says: &Values,
+) -> Vec<Action> {
+    let (act, none) = (kind.acts.get(action), Values::new());
+    let does = Does {
+        kind: name,
+        name: action,
+        runs: act.map_or(action, |act| &act.runs),
+        later: kind.later(action).map(|one| &one.later),
+        share: kind.share.as_ref(),
+        said: [act.map_or(&none, |act| &act.fixed), says],
+    };
+    does.all()
+}
+
+async fn needs(
+    tx: &mut SqliteConnection,
+    (space, artifact, action): (&str, &str, &str),
+    (task, says): (&str, &Values),
+    kind: (&str, &OfKind),
+) -> Result<Option<NeedsPerson>> {
+    let about = About::Artifact { artifact, task };
+    needs_at(tx, space, about, (action, says), kind).await
+}
+
+async fn needs_at(
+    tx: &mut SqliteConnection,
+    space: &str,
+    about: About<'_>,
+    (action, says): (&str, &Values),
+    kind: (&str, &OfKind),
+) -> Result<Option<NeedsPerson>> {
+    let mut all = Vec::new();
+    for one in what_it_is(kind, action, says) {
+        all.extend(held(tx, space, one, about).await?);
+    }
+    Ok(strictest(all.into_iter().map(|one| (one.level, one))).map(|(_, one)| one))
+}
+
+/// Whether what a rule would do by itself for this version is with the owner, or they said no to it. That
+/// stays so when it needs no person any more.
+async fn asked_owner(
+    tx: &mut SqliteConnection,
+    (space, artifact, action): (&str, &str, &str),
+    version: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM artifact_actions WHERE space=? AND artifact=? AND action=?
+            AND version=? AND by='rule' AND state IN ('asks','declined'))",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(action)
+    .bind(version)
+    .fetch_one(tx)
+    .await
+}
+
+/// Whether the newest question of the rule about this version went away without an answer, such as when
+/// one look could not read it. Then the owner is asked again, also if it needs no person any more.
+async fn took_it_back(
+    tx: &mut SqliteConnection,
+    (space, artifact, action): (&str, &str, &str),
+    version: &str,
+) -> Result<bool> {
+    let newest: Option<bool> = sqlx::query_scalar(
+        "SELECT kept=1 AND by='rule' AND state='outdated' FROM artifact_actions
+        WHERE space=? AND artifact=? AND action=? AND version=?
+        -- What an agent only proposes answers nothing.
+        AND (by='rule' OR state NOT IN ('asks','declined','outdated'))
+        ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(action)
+    .bind(version)
+    .fetch_optional(tx)
+    .await?;
+    Ok(newest == Some(true))
+}
+
+/// Whether what an agent proposed is with the owner because a person has to do it, now or before.
+async fn keep_draft(
+    tx: &mut SqliteConnection,
+    space: &str,
+    draft: &str,
+    now: bool,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "UPDATE artifact_actions SET kept=max(kept,?) WHERE space=? AND id=? RETURNING kept",
+    )
+    .bind(now)
+    .bind(space)
+    .bind(draft)
+    .fetch_one(tx)
+    .await
+}
+
+/// A rule would do this now, so its exact words wait for the tap of the owner.
+async fn ask_owner(
+    tx: &mut SqliteConnection,
+    space: &str,
+    wanted: ByRule<'_>,
+    (version, why): (&str, &str),
+    (input, words): (Values, ActionWords),
+    now: i64,
+) -> Result<()> {
+    let id = new_id(tx, "x").await?;
+    sqlx::query(
+        "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,
+            task,at,why,reading,kept)
+        SELECT ?1,?2,id,?4,?5,?6,?7,?8,'asks','rule',?9,?10,?11,reading,1 FROM artifacts
+        WHERE space=?1 AND id=?3",
+    )
+    .bind(space)
+    .bind(id)
+    .bind(wanted.what.artifact)
+    .bind(wanted.what.action)
+    .bind(values_json(&input))
+    .bind(version)
+    .bind(&wanted.kind.digest)
+    .bind(json(&words))
+    .bind(wanted.what.task)
+    .bind(now)
+    .bind(why)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// Whether nobody may act for this task any more without the owner. The accepted result of the whole
@@ -1376,7 +1664,7 @@ async fn standing(
     .bind(task)
     .fetch_one(&mut *tx)
     .await?;
-    let paused = pace(tx, space, For::Lead(project)).await? == orchard_core::Pace::Paused;
+    let paused = pace(tx, space, For::Lead(project), None).await? == orchard_core::Pace::Paused;
     let (acted_on_version, before, in_a_row): (bool, Option<i64>, i64) = sqlx::query_as(
         "WITH here AS (SELECT * FROM artifact_actions WHERE space=?1 AND artifact=?2)
         SELECT EXISTS (SELECT 1 FROM here WHERE action=?3 AND version=?4

@@ -6,6 +6,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
+import { Why } from "./NeedsPerson.tsx";
 
 type Chosen = Pick<CreateChoice, "who" | "draft" | "words">;
 
@@ -71,6 +72,7 @@ function Form({ project, may, saved: done }: { project: Project; may: MayCreate;
           <p><Inert text={now.says} /></p>
           <p className="text-sm text-muted-foreground">You said so <When at={now.at} />.</p>
           {now.rests && <p className="note"><b>It opens nothing now.</b> <Inert text={now.rests} /></p>}
+          {now.kept && <p className="note"><b>It asks you first.</b> <Why text={now.kept.says} kept={[now.kept]} /></p>}
         </div>
       )}
       {choices.length > 0 ? (

@@ -241,6 +241,10 @@ Three choices, with their reason:
 2. **A chosen task goes on until it is held again** or until the next pause. If each phase needed its own tap, choosing a task would be no more than a start.
 3. **Checks go on,** and so do reading GitHub and handing out accepted work. They belong to work that was started before and use no plan.
 
+### Where a person starts every agent
+
+The owner can say that for the space, a project or an initiative ([021](021-needs-a-person.md)). `RoutePolicy::evaluate` gets it as another pace beside a pause, so nobody can start something without it. A pause that ends, or a task that is chosen during one, gives nothing of it back.
+
 ### What the providers say
 
 Checked 2026-12-28 against the public pages. This is our reading, not legal advice.

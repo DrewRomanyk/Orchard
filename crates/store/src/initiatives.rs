@@ -16,6 +16,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     drops::cancel,
     home::Priorities,
+    needs_person::{keep_resting, resting},
     rollouts::{RolloutsOf, watched},
     tasks::project_of,
     values::{PhaseFacts, json, new_id},
@@ -158,7 +159,8 @@ impl Store {
     }
 
     /// Put a task into an initiative of its project, or into none. `was` is what was on screen.
-    /// Tasks go only into an open one, and only out of an open one.
+    /// Tasks go only into an open one, and only out of an open one. What rested only because the old one
+    /// keeps it for a person waits for its own tap from now on, so nothing starts by the move.
     pub async fn move_task(
         &self,
         tap: Tap<'_>,
@@ -189,6 +191,7 @@ impl Store {
                 return Ok(not.into());
             }
         }
+        let rests = resting(&mut tx, space, task).await?;
         sqlx::query("DELETE FROM members WHERE space=? AND task=?")
             .bind(space)
             .bind(task)
@@ -203,6 +206,7 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
         }
+        keep_resting(&mut tx, space, task, rests).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

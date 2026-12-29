@@ -9,11 +9,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await orchard.open("settings");
     const nav = page.getByRole("navigation", { name: "Settings" });
     await expect(nav.getByRole("link")).toHaveText([
-      "Appearance", "Notifications", "Agents and plans", "Connected tools", "Workflows", "Artifact types", "Projects",
+      "Appearance", "Notifications", "Agents and plans", "Connected tools", "Workflows", "Artifact types", "Always needs a person", "Projects",
     ]);
     await audit(page);
 
-    for (const address of ["settings/appearance", "settings/notifications", "accounts", "connected-tools", "packs", "kinds", "settings/projects"]) {
+    for (const address of ["settings/appearance", "settings/notifications", "accounts", "connected-tools", "packs", "kinds", "settings/person", "settings/projects"]) {
       await page.goto(`${orchard.url}#/${address}`);
       await expect(page.locator("#main h1").filter({ visible: true })).toBeVisible();
       // The list stays beside each of them. A phone has room for one of the two.
@@ -324,4 +324,30 @@ test("the chosen look is there before the large script runs", async ({ page, orc
   await page.reload();
   await expect(page.locator("#root")).toBeEmpty();
   expect(await html.evaluate((el) => el.getAttributeNames())).toEqual(["lang"]);
+});
+
+test("what always needs a person is one switch per action, held by the widest place, and an initiative has it too", async ({ page, orchard }) => {
+  const of = (title: string) => page.getByRole("radiogroup", { name: `${title}: always needs a person` });
+  await orchard.open("projects/prj-orchard/settings/person");
+  await expect(page.getByRole("radiogroup")).toHaveCount(8);
+  const merge = of("Merge a pull request");
+  await merge.getByRole("radio", { name: "On" }).click();
+  await expect(merge.getByRole("radio", { name: "On" })).toBeChecked();
+  await expect(page.getByText("You turned this on")).toBeVisible();
+  await audit(page);
+
+  await page.goto(`${orchard.url}#/initiatives/i-handoff/change`);
+  await expect(page.getByText("On for the whole project.")).toBeVisible();
+  await expect(merge).toHaveCount(0);
+  await expect(page.getByRole("radiogroup", { name: /always needs a person$/ })).toHaveCount(7);
+  await audit(page);
+  await page.getByRole("link", { name: "Change it there" }).click();
+  await expect(page).toHaveURL(/projects\/prj-orchard\/settings\/person\?at=needs-person-merge$/);
+
+  // One tap only asks. The second one names what it loosens.
+  await merge.getByRole("radio", { name: "Off" }).click();
+  await expect(merge.getByRole("radio", { name: "On" })).toBeChecked();
+  await audit(page);
+  await page.getByRole("button", { name: /^Turn it off\b.*Merge a pull request$/ }).click();
+  await expect(merge.getByRole("radio", { name: "Off" })).toBeChecked();
 });
