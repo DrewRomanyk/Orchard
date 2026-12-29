@@ -3,17 +3,18 @@ use std::collections::BTreeSet;
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
-    Store, Worker,
+    Store, Worker, artifact_links,
     board::{Board, New, settle, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     initiatives::open_for,
-    lead_accepts::{Which, to_owner},
-    leads::hand_up_held,
+    lead_accepts::{Which, not_offered, to_owner},
     rollouts::{self, RolloutEnd, RolloutsOf, watched},
     runs::{Of, cut_off},
     tasks::project_of,
     values::json,
 };
+
+const DROPPED: &str = "You dropped the task meanwhile.";
 
 /// The owner drops a task, with what was on screen. Lists come in any order.
 #[derive(Clone, Copy, Debug, Default)]
@@ -95,7 +96,8 @@ impl Store {
         Ok(Tapped::Done(cut_off))
     }
 
-    /// Take a dropped task up again. It goes on where it was, and nothing starts by itself.
+    /// Take a dropped task up again. Its work is where it was, and nothing starts by itself. What let an agent
+    /// go on without a tap ended with the drop, see decision 009.
     pub async fn take_up(
         &self,
         tap: Tap<'_>,
@@ -137,10 +139,8 @@ impl Store {
         .await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
-        // A question that was with the Lead before comes back, and a pause can have begun since.
-        if let Some(project) = &project {
-            hand_up_held(&mut tx, space, project).await?;
-        }
+        artifact_links::ends_waits(&mut tx, space, task, DROPPED).await?;
+        starts_no_lead(&mut tx, space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -158,8 +158,7 @@ pub(crate) async fn cancel(
     initiative: Option<&str>,
 ) -> Result<Vec<Worker>> {
     // Afterwards the queue has none of them, and the task can come back.
-    let why = "You dropped the task meanwhile.";
-    to_owner(tx, tap.space, Which::OfTask(task), why).await?;
+    to_owner(tx, tap.space, Which::OfTask(task), DROPPED).await?;
     sqlx::query("INSERT INTO drops(space,task,at,by,note,initiative) VALUES (?,?,?,?,?,?)")
         .bind(tap.space)
         .bind(task)
@@ -173,4 +172,20 @@ pub(crate) async fn cancel(
     let of = RolloutsOf::Task(task);
     rollouts::end(tx, tap.space, of, RolloutEnd::Over, Some(tap.owner), None).await?;
     cut_off(tx, tap.space, Of::Task(task)).await
+}
+
+/// What no Lead has read of a task that is taken up goes to the owner. Otherwise a Lead would start for it. It is
+/// done here and not with the drop, because an older Orchard can have dropped the task.
+async fn starts_no_lead(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE requests SET version=version+1, with_lead=0, owner_because=?1
+        WHERE space=?2 AND task=?3
+        AND id IN (SELECT request FROM lead_queue WHERE space=?2 AND taken=0)",
+    )
+    .bind(DROPPED)
+    .bind(space)
+    .bind(task)
+    .execute(&mut *tx)
+    .await?;
+    not_offered(tx, space, task, DROPPED).await
 }

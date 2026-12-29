@@ -6,7 +6,7 @@ use orchard_core::point::Point;
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
-    Store,
+    Store, artifact_links,
     board::{Board, New, settle, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     tasks::project_of,
@@ -109,6 +109,8 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        let why = "You went on without this phase meanwhile.";
+        artifact_links::ends_waits(&mut tx, space, task, why).await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;

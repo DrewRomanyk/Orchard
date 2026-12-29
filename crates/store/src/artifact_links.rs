@@ -961,6 +961,30 @@ pub(crate) async fn goes_on(
     Ok(())
 }
 
+/// The owner put this work aside and takes it up again, which starts nothing. So no agent of the task goes on by
+/// itself for what it waited for, whether that came or not. The news stays for whoever comes next.
+pub(crate) async fn ends_waits(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    why: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE news_waits SET by_news=0, why=?3,
+            ended=coalesce(ended, CAST(round(unixepoch('subsec')*1000) AS INTEGER))
+        WHERE space=?1 AND (ended IS NULL OR by_news=1)
+        AND phase IN (SELECT id FROM phases WHERE space=?1 AND task=?2)
+        AND generation=(SELECT max(w.generation) FROM workers w
+            WHERE w.space=?1 AND w.phase=news_waits.phase)",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(why)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 async fn count_anew(tx: &mut SqliteConnection, space: &str, which: &str, of: &str) -> Result<()> {
     let sql =
         format!("UPDATE artifact_links SET batches=0 WHERE space=?1 AND {which} AND batches>0");
