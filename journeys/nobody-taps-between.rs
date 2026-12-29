@@ -11,9 +11,10 @@ use serde_json::{Value, json};
 
 const ALL: [&str; 3] = ["Implement", "Verify", "Review"];
 
-/// Passes only on the right word.
+/// Passes only on the right word. It names no file, because a change of a file that a check names is the owner's.
 fn checks() -> Value {
-    json!([{ "name": "Unit tests", "command": ["grep", "-q", "right", "notes.md"] }])
+    let command = ["grep", "-rqx", "--exclude-dir=.git", "right", "."];
+    json!([{ "name": "Unit tests", "command": command }])
 }
 
 /// One run that does these things and hands them in.
