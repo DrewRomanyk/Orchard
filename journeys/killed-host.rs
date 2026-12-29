@@ -6,7 +6,7 @@
 mod program;
 
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -19,10 +19,6 @@ use serde_json::{Value, json};
 
 const SOON: Duration = Duration::from_millis(40);
 const LONG: Duration = Duration::from_secs(60);
-/// How often what the owner sees may change in one life of the Host. The longest story needs eight:
-/// ready, its commit is known, working, asks, continue, working, result, done. The rest is for a stop
-/// or a start that failed. In seconds it would be a limit for the computer again.
-const MOST_CHANGES: usize = 20;
 
 /// Writes a file that only this edit makes, then notes outside that it did.
 const EDIT: &str = "set -e\necho \"$1\" >> \"$1.edit\"\necho \"$1\" >> \"$2\"\n";
@@ -58,6 +54,7 @@ struct Story {
     starts: usize,
     /// When each of the next Hosts dies: so many points after its start, and so many ms later.
     deaths: VecDeque<(u64, u64)>,
+    born: Instant,
 }
 
 impl Story {
@@ -92,6 +89,7 @@ impl Story {
             lives: 1,
             starts: 0,
             deaths: VecDeque::new(),
+            born: Instant::now(),
         }
     }
 
@@ -122,6 +120,7 @@ impl Story {
         let before = self.place.processes(&[]);
         let host = Self::start(&self.place);
         self.lives += 1;
+        self.born = Instant::now();
         let ids: Vec<_> = before.iter().map(|line| pid(line)).collect();
         // The last Host's checks may need a moment. Its agents are gone before anyone can ask.
         let now = self.place.processes(&[]);
@@ -239,40 +238,17 @@ impl Story {
     }
 
     fn go_on(&mut self) {
-        let (mut life, mut last, mut changes, mut since) = (0, None, 0, Instant::now());
+        self.born = Instant::now();
+        let mut spent = Spent::since(self.born);
         loop {
             let task = self.task();
             let implement = phase(&task, "Implement");
-            // How long a whole life takes says only how busy the computer is. So the time counts from
-            // the last change, and the changes of each life have a limit.
-            let seen = Some([
-                implement["status"].clone(),
-                implement["run"]["generation"].clone(),
-                implement["baseCommit"].clone(),
-            ]);
-            if life != self.lives {
-                (life, last, changes) = (self.lives, None, 0);
-            }
-            if last != seen {
-                (last, since) = (seen, Instant::now());
-                changes += 1;
-            }
-            let stuck = if since.elapsed() > LONG {
-                "nothing changes any more"
-            } else if self.starts > self.lives + 2 {
-                // Each life of the Host can cost one run. More means that a script is refused.
-                "it starts again and again"
-            } else if changes > MOST_CHANGES {
-                "it changes and gets nowhere"
-            } else {
-                ""
-            };
-            if !stuck.is_empty() {
+            spent.saw(self.born, implement);
+            // Each life of the Host can cost one run. More means that a script is refused.
+            if self.born.elapsed() > LONG || self.starts > self.lives + 2 {
                 let (lives, starts) = (self.lives, self.starts);
                 let log = self.host().log_text(implement);
-                panic!(
-                    "{stuck}: {lives} lives, {starts} starts, {changes} changes in this life\n{implement:#}\n{log}"
-                );
+                panic!("{lives} lives, {starts} starts, {spent}\n{implement:#}\n{log}");
             }
             // Someone's login has nothing to do with the stand-in.
             let settling = implement["handoffBlocked"].is_string();
@@ -526,6 +502,49 @@ impl Story {
         self.until_tidy();
         self.place.assert_untouched(&owners);
         self.lives
+    }
+}
+
+/// Where the time of one life of the Host went. Only a failure says it, and nothing depends on it.
+struct Spent {
+    born: Instant,
+    last: Instant,
+    state: String,
+    times: BTreeMap<String, Duration>,
+}
+
+impl Spent {
+    fn since(born: Instant) -> Self {
+        Self {
+            born,
+            last: born,
+            state: "before the first look".into(),
+            times: BTreeMap::new(),
+        }
+    }
+
+    /// The time since the last look belongs to what that one saw.
+    fn saw(&mut self, born: Instant, phase: &Value) {
+        if self.born != born {
+            *self = Self::since(born);
+        }
+        let now = Instant::now();
+        let commit = match phase["baseCommit"].is_string() {
+            true => "",
+            false => " without its commit",
+        };
+        let state = format!("{}{commit}", text(&phase["status"]));
+        let before = std::mem::replace(&mut self.state, state);
+        *self.times.entry(before).or_default() += now.duration_since(self.last);
+        self.last = now;
+    }
+}
+
+impl std::fmt::Display for Spent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "this life lasted {:.1?}:", self.last - self.born)?;
+        let mut times = self.times.iter();
+        times.try_for_each(|(state, time)| write!(f, " {state} {time:.1?},"))
     }
 }
 
