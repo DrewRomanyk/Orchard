@@ -10,6 +10,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFil
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { keep, say as sayKept } from "../failed-pages.mjs";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
 import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
 import { AREAS, saidStrict } from "../strict.mjs";
@@ -107,12 +108,41 @@ async function run() {
   }, 5000);
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
   clearInterval(tells);
-  if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", basisOf(event), "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
-    tests: leaves ? testsIn(readFileSync(log, "utf8")) : [],
-    again: leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")).again.filter(one => one.is === "held") : [] }));
+  if (!isStopped) {
+    const its = { commit, base: git("merge-base", basisOf(event), "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
+      tests: leaves ? testsIn(readFileSync(log, "utf8")) : [],
+      again: leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")).again.filter(one => one.is === "held") : [] };
+    writeFileSync(outcome(), JSON.stringify(its));
+    // The result stands before anything is copied, because that can be cut or fill the disk.
+    try {
+      writeFileSync(`${outcome()}.kept`, JSON.stringify({ commit, kept: keepFailed(commit) }));
+    } catch (error) {
+      console.log(`Nobody could write down where the pictures of failed page tests are: ${error.message}`);
+    }
+  }
   // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because
   // a file can have a second name elsewhere. before-job.sh takes what still stays.
   execFileSync("sh", ["-c", 'find "$1" -type d ! -perm -700 -exec chmod u+rwx {} \\;; rm -rf "$1" || true', "sh", own], { stdio: "inherit" });
+}
+
+/** Keeps what failed page tests left, beside the log, and says where. Also if all of them passed in the tries. Whatever goes wrong here changes nothing of the result. */
+function keepFailed(commit) {
+  try {
+    const home = join(process.env.RUNNER_TEMP, "../failed-pages"), its = keep(join(root, "web/test-results"), home, { commit, run: `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}` });
+    return sayKept(its, `the folder ${join(home, its.name)} on the computer that ran this`);
+  } catch (error) {
+    return `What failed page tests left could not be kept: ${error.message}`;
+  }
+}
+
+/** What `run` wrote down of them. On a full disk that is empty, and the result does not wait for it. */
+function keptOf(commit) {
+  try {
+    const about = JSON.parse(readFileSync(`${outcome()}.kept`, "utf8"));
+    return about.commit === commit && about.kept;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The tests that failed by chance and that nobody repaired in time. */
@@ -129,12 +159,13 @@ function say() {
   const { SHA: commit, GITHUB_REPOSITORY: repository, GITHUB_SERVER_URL: server, GITHUB_RUN_ID: id } = process.env;
   const put = existsSync(outcome()) ? JSON.parse(readFileSync(outcome(), "utf8")) : {};
   const { state, title, text = "", base, again = [], tests = [] } = put.commit === commit ? put : { state: "error", title: `${NONE}: it was stopped or cut before its end` };
+  const kept = keptOf(commit);
   const page = `${server}/${repository}/actions/runs/${id}`;
   execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", "context=Linux", "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`, "-f", `target_url=${page}`], { stdio: "inherit", timeout: 60_000 });
   // merge.mjs reads that, once somebody who may open an issue asks it to.
   if (again.length > 0) execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
     "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });
-  const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left its base at ${base.slice(0, 7)}` : ""}.`, "", cut(text, 30_000), ...late()].join("\n").replaceAll(homedir(), "~").trimEnd();
+  const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left its base at ${base.slice(0, 7)}` : ""}.`, "", ...(kept ? [kept, ""] : []), cut(text, 30_000), ...late()].join("\n").replaceAll(homedir(), "~").trimEnd();
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
   const word = crypto.randomUUID();
   console.log(`::stop-commands::${word}\n${clean}${tests.map(one => `\n${TEST}${one}`).join("")}\n::${word}::`);

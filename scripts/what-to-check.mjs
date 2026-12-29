@@ -53,7 +53,7 @@ const TABLE = [
   [/^scripts\/(check-contracts\.py(\.lock)?|(bundle|runner)_\w+\.py)$/, { contracts: true }],
   [/^scripts\/((try|wait)(\.test)?|places)\.mjs$/, { join: true }],
   [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],
-  [/^scripts\/((merge|lane)(\.test)?\.mjs|(strict|guards|quick|chance|first-wrong|chance-issues|what-ran|rust-files)\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],
+  [/^scripts\/((merge|lane)(\.test)?\.mjs|(strict|guards|quick|chance|first-wrong|chance-issues|what-ran|rust-files)\.mjs|failed-pages(\.test)?\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/callers(\.test)?\.mjs$/, { callers: true }],
   // Its tests always run.
@@ -61,11 +61,12 @@ const TABLE = [
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
-  [/^web\/(tests\/panel\/|playwright\.panel\.config\.ts$|scripts\/try-panel\.ts$)/, { web: true, browser: ["panel", "artifacts"] }],
+  [/^web\/playwright\.panel\.config\.ts$/, { join: true, web: true, browser: ["panel", "artifacts"] }],
+  [/^web\/(tests\/panel\/|scripts\/try-panel\.ts$)/, { web: true, browser: ["panel", "artifacts"] }],
   [/^web\/tests\/unit\//, { web: true }],
-  // Nothing in Rust reads how Playwright runs. The Host's settings are made of the others.
-  [/^web\/playwright\.config\.ts$/, { web: true, browser: EVERY_SPEC }],
-  [/^web\/playwright\.host\.config\.ts$/, { web: true, browser: ["host"] }],
+  // Nothing in Rust reads how Playwright runs. The Host's settings are made of the others. `join` has the test of what these record.
+  [/^web\/playwright\.config\.ts$/, { join: true, web: true, browser: EVERY_SPEC }],
+  [/^web\/playwright\.host\.config\.ts$/, { join: true, web: true, browser: ["host"] }],
   // The Host's types and answers, and the packs' list of hidden characters.
   [/^web\/src\/(api|text)\//, { web: true, page: true, browser: EVERY_SPEC }],
   [/^web\/(components|mock|public|src|tests)\//, { web: true, browser: EVERY_SPEC }],

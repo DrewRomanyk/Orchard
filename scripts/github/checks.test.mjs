@@ -3,7 +3,7 @@
 // What GitHub starts on the owner's computer, with stand-ins for GitHub, mise and systemctl. The lane is the real one, in a home of its own.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
@@ -14,8 +14,8 @@ import { ORIGINS, TRUNK } from "../trunk.mjs";
 import { choose, judge, soFar } from "./checks.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const PRIVATE = { repository: { full_name: "DrewRomanyk/Orchard", private: true } };
-const ofPull = (ref, full_name = "DrewRomanyk/Orchard") => ({ ...PRIVATE, pull_request: { head: { ref, repo: { full_name } } } });
+const PRIVATE = { repository: { full_name: "Zulbi-Labs/Orchard", private: true } };
+const ofPull = (ref, full_name = "Zulbi-Labs/Orchard") => ({ ...PRIVATE, pull_request: { head: { ref, repo: { full_name } } } });
 const report = (rows, { runs = "only what the changes need", left = "The Mac's part. On a Mac: x" } = {}) => `${rows.map(([is, name, said]) => `\n== ${name}: do it\n${said}\n${is.padEnd(4)}    1.0 s  ${name}\n`).join("")}
 What ran: ${runs}, 1.0 s:
 ${rows.map(([is, name]) => `${is.padEnd(7)}    1.0 s  ${name}`).join("\n")}
@@ -414,7 +414,7 @@ test("a runner is installed with a token from the input, where nobody is signed 
   }
   const { status, stderr } = install("404", "abc\n", "--token-from-input");
   assert.equal(status, 0, stderr);
-  assert.match(read("config"), /^abc --unattended --url https:\/\/github\.com\/DrewRomanyk\/Orchard --name second --no-default-labels --labels orchard-quick /);
+  assert.match(read("config"), /^abc --unattended --url https:\/\/github\.com\/Zulbi-Labs\/Orchard --name second --no-default-labels --labels orchard-quick /);
   assert.equal(read("gh"), "");
   assert.match(read("systemctl"), /restart orchard-checks/);
   // Where a list says who may start something, a new version can come although everybody can read the repository.
@@ -442,6 +442,11 @@ test("only people whom GitHub knows come onto the list of who may start somethin
   assert.equal(existsSync(join(root, list)), false);
 }));
 
+test("what installs a runner and what looks before each job name the same repository", () => {
+  const named = (file, name) => new RegExp(`^${name}=(.+)$`, "m").exec(readFileSync(join(ROOT, "scripts/github", file), "utf8"))[1];
+  assert.equal(named("before-job.sh", "allowed"), named("runner.sh", "repository"));
+});
+
 test("before-job.sh runs a push of the branch that every change merges into", () => {
   assert.equal(/^trunk=(.+)$/m.exec(readFileSync(join(ROOT, "scripts/github/before-job.sh"), "utf8"))[1], TRUNK);
 });
@@ -455,7 +460,7 @@ test("one computer checks the trunk, and it has that label before the other one 
   }
   assert.doesNotMatch(read("gh"), /-X/);
   assert.equal(whole("server").status, 0);
-  assert.deepEqual(read("gh").split("\n").filter(line => line.includes("-X")), ["api -X POST repos/DrewRomanyk/Orchard/actions/runners/9/labels --silent -f labels[]=orchard-whole", "api -X DELETE repos/DrewRomanyk/Orchard/actions/runners/7/labels/orchard-whole --silent"]);
+  assert.deepEqual(read("gh").split("\n").filter(line => line.includes("-X")), ["api -X POST repos/Zulbi-Labs/Orchard/actions/runners/9/labels --silent -f labels[]=orchard-whole", "api -X DELETE repos/Zulbi-Labs/Orchard/actions/runners/7/labels/orchard-whole --silent"]);
 }));
 
 const isLinux = process.platform === "linux";
@@ -478,7 +483,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a used disk", code: 1, http: "404", more: { LIGHT_MOST_USED: "0" } },
   ];
   // With the list of who may start something. These are what GitHub sends for a repository that everybody can read.
-  const LIST = "7 Owner\n8 second-one\n", OPEN = { id: 1, full_name: "DrewRomanyk/Orchard", private: false }, OWNER = { id: 7, login: "Owner" }, STRANGER = { id: 9, login: "stranger" };
+  const LIST = "7 Owner\n8 second-one\n", OPEN = { id: 1, full_name: "Zulbi-Labs/Orchard", private: false }, OWNER = { id: 7, login: "Owner" }, STRANGER = { id: 9, login: "stranger" };
   const pushed = { repository: OPEN, sender: OWNER, ref: `refs/heads/${TRUNK}`, deleted: false };
   const asked = (more = {}, repo = OPEN) => ({ repository: OPEN, sender: OWNER, pull_request: { head: { ref: "x", repo } }, ...more });
   const by = ({ id, login }, again = login) => ({ GITHUB_ACTOR_ID: `${id}`, GITHUB_ACTOR: login, GITHUB_TRIGGERING_ACTOR: again });
@@ -539,7 +544,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a public repository where the runner cannot be stopped", code: 1, http: "200", stops: true, fails: true },
     { name: "a public repository that a list allows, once that list is gone,", code: 1, http: "200", event: pushed, more: by(OWNER), stops: true },
   );
-  for (const { name, code, http, event = PRIVATE, kind = "push", repository = "DrewRomanyk/Orchard", stops = false, more, df, list, before, counts = false, isClosed, fails, worker = "Runner.Worker", files } of cases) {
+  for (const { name, code, http, event = PRIVATE, kind = "push", repository = "Zulbi-Labs/Orchard", stops = false, more, df, list, before, counts = false, isClosed, fails, worker = "Runner.Worker", files } of cases) {
     test(`before a job: ${name} is ${code === 0 ? "allowed" : "refused, and no step runs, also none with always()"}`, () => inside(async ({ root, write, read, env }) => {
       write("event.json", typeof event === "string" ? event : JSON.stringify(event));
       // Without an answer it fails as well.
@@ -587,9 +592,9 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     write("bin/mise", `#!/bin/bash\ncase "$*" in *check.mjs*) shift 4; printf '%s\\n' "$*" "$GH_TOKEN$GITHUB_SHA$CI$RUNNER_TEMP" "$TMPDIR" > "${root}/asked"; . "${root}/check" ;; esac\n`);
     write("check", check);
     write("summary", "");
-    mkdirSync(join(root, "temp"));
-    const given = { ...env, SHA: git("rev-parse", "HEAD"), CI: "true", GH_TOKEN: "secret", GITHUB_SHA: "x", GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7",
-      GITHUB_EVENT_PATH: join(root, "event.json"), GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, "temp") };
+    mkdirSync(join(root, "home/work/temp"), { recursive: true });
+    const given = { ...env, SHA: git("rev-parse", "HEAD"), CI: "true", GH_TOKEN: "secret", GITHUB_SHA: "x", GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "2",
+      GITHUB_EVENT_PATH: join(root, "event.json"), GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, "home/work/temp") };
     const step = async (what, until) => {
       const child = spawn(process.execPath, ["scripts/github/checks.mjs", what], { cwd: repo, env: given, stdio: ["ignore", "pipe", "inherit"] });
       let said = "";
@@ -607,7 +612,10 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     // It says the result once, and otherwise only reads the issues.
     const [status, ...others] = read("said").split("== the end\n").slice(0, -1);
     assert.deepEqual(others.map(one => one.split("\n").slice(0, 2)), [["api", "repos/{owner}/{repo}/issues?labels=chance&state=all&per_page=100"]]);
-    return { first, second, status, summary: read("summary"), left: read("home/left") };
+    const place = join(root, "home/work/failed-pages"), kept = lstatSync(place, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(place) : [];
+    // When the result was written, and when the first of what is kept.
+    const order = kept.length > 0 ? [join(root, "home/work/temp/outcome.json"), join(place, kept[0], "kept-by-orchard")].map(file => statSync(file, { bigint: true }).mtimeNs) : [];
+    return { first, second, status, summary: read("summary"), left: read("home/left"), kept, order };
   });
 
   test("a check that passed says so at the commit", async () => {
@@ -623,6 +631,28 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.match(summary, /failed: one::breaks/);
     // The runner takes no order from a test.
     assert.match(second.said, /^::stop-commands::(\S+)\n[\s\S]*\n::error::x\n[\s\S]*\n::\1::\n$/);
+  });
+  test("a check says where the pictures of failed page tests are, and ends the same without them", async () => {
+    const leaves = mode => `mkdir -p web/test-results/Browser-test-host/a; cd web/test-results/Browser-test-host/a; echo x > trace.zip; for one in $(seq 300); do echo x > test-failed-$one.png; done; chmod ${mode} *`;
+    // Also one that failed and then passed in all tries.
+    for (const [lines, code] of [[[BAD], 1], [[GOOD], 0]]) {
+      const its = await job(`cat <<'END'\n${quick(lines)}\nEND\n${leaves(644)}; exit ${code}`), without = await job(`cat <<'END'\n${quick(lines)}\nEND\n${leaves(0)}; exit ${code}`);
+      const nowhere = await job(`cat <<'END'\n${quick(lines)}\nEND\n${leaves(644)}; echo x > "$HOME/work/failed-pages"; exit ${code}`);
+      assert.equal(its.kept.length, 1);
+      assert.match(its.kept[0], /^\d{4}-\d\d-\d\d-[0-9a-f]{7}-7-2$/);
+      assert.match(its.summary, new RegExp(`for 7 days: the folder ~/work/failed-pages/${its.kept[0]} on the computer that ran this`), "everybody can read it, so it has no folder of the owner's");
+      assert.match(without.summary, /^301 more files found no room there or could not be read\.$/m);
+      assert.match(nowhere.summary, /^What failed page tests left could not be kept: E/m);
+      // Whatever breaks while so many files are copied, the result was there before.
+      assert(its.order[0] <= its.order[1], String(its.order));
+      // What an earlier check left there is of another commit, and cannot be replaced. On a full disk it is empty.
+      const other = await job(`cat <<'END'\n${quick(lines)}\nEND\n${leaves(644)}; cd "$HOME/work/temp"; echo '{"commit":"${"2".repeat(40)}","kept":"those of another"}' > outcome.json.kept; chmod 444 outcome.json.kept; exit ${code}`);
+      assert.doesNotMatch(other.summary, /those of another/);
+      assert.match(other.first.said, /Nobody could write down where the pictures of failed page tests are: EACCES/);
+      const empty = await job(`cat <<'END'\n${quick(lines)}\nEND\n${leaves(644)}; cd "$HOME/work/temp"; : > outcome.json.kept; chmod 444 outcome.json.kept; exit ${code}`);
+      assert.doesNotMatch(empty.summary, /failed page tests/);
+      for (const one of [its, without, nowhere, other, empty]) assert.deepEqual([one.second.code, /state=\w+/.exec(one.status)[0]], [code, code ? "state=failure" : "state=success"]);
+    }
   });
   test("a check that a newer one of its branch replaced has no result, also if it says that it passed", async () => {
     const { second, status } = await job(`cat <<'END'\n${quick([GOOD])}\nEND\necho '{"own":"another","commit":"${"2".repeat(40)}"}' > "$(ls $HOME/.cache/orchard/lane/branch-*.json)"; sleep 30`);

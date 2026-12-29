@@ -170,13 +170,13 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 1. the new and changed tests, each once, however long they take
 2. the others that stand nearest to the change, or in a changed file
 3. `right-repository`, `sign-in` and two files against a real Host with every change of the Host or the store, because these small ones found something again and again. Tests against a real Host that expect words which the change altered on the page. The closed frame of a panel with every change that can reach it.
-4. the tests that guard what the change touches: rights, the closed room, accounts, saved data and whatever goes outside. Those programs come first that take the least.
+4. the tests that guard what the change touches: rights, the closed room, accounts, saved data and whatever goes outside. Those programs come first that take the least. With a change of the page that is every file of page tests whose first line says that it guards something. A check by hand plays ten of these files and names the others, unless the change is strict about data, rights or starts.
 5. the new and changed tests [several times](#new-tests-run-several-times), if all else passed
 
 [`budget.mjs`](../../scripts/budget.mjs) decides what finds time shortly before each step begins, from how long each test took on that computer.
 
 - [`quick.mjs`](../../scripts/quick.mjs) says which tests guard what. A file that nobody knows gets all of them. A new program of tests runs with every change that has guards, until it has a place there too, also among those that guard nothing.
-- **It names what it left out:** `NO TIME for` with the number of tests in each file, the six guards that take too long for each branch, and the guards of the page on the screen of a phone. The whole check of `main` runs all of them.
+- **It names what it left out:** `NO TIME for` with the number of tests in each file, the six guards that take too long for each branch, the page tests that guard nothing, and the others on the screen of a phone. The whole check of `main` runs all of them.
 - **It says how many of the new and changed tests it repeated.**
 - **It can take longer than ten minutes** if Cargo builds for long, because the tests get at least four after that, if a change touches many tests, and if it is [strict](#merge-a-change). The result says how long it took, and each step.
 - [The decision](../decisions/005-join.md#a-quick-check-on-a-branch) has the reasons and the price.
@@ -265,6 +265,10 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 - **Nothing starts if the branch conflicts with `main`,** or goes into a branch that `check.yml` does not name. That is GitHub's rule for the first. For a pull request that goes into `main` only later, set the label.
 - A branch without `scripts/github` has to take in `main` first.
 - The whole output of the last check is in `~/.local/share/orchard-checks/work/last-check.log` on the computer that ran it, until the next one begins there. The log at GitHub names that computer under "Set up job". Nobody but the owner's Mac reaches the server's, so go by `gh run view --log-failed`.
+- **A page test that fails leaves its picture and its trace,** also if it then passes in the tries. The check says where:
+  - On the two computers they stay for a week in `~/.local/share/orchard-checks/work/failed-pages/<day>-<commit>-<run>`, all together with at most 2 GB. The oldest go first.
+  - On GitHub's computers they are files of the run for a week: `gh run download <run> --pattern 'failed-*'`. Everybody can read those, so nothing of a test against a real Host is kept there. No trace has the files that a test attaches. A new step with page tests is refused until [`failed-pages.mjs`](../../scripts/failed-pages.mjs) names it.
+  - By hand they are in `web/test-results` until the next check. `pnpm --dir web exec playwright show-trace <trace.zip>` opens a trace.
 
 ### New tests run several times
 
