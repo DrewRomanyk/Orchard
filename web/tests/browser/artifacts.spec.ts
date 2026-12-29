@@ -133,7 +133,7 @@ test("the tap that lets rules act counts only for what was on screen", async ({ 
 
 test("one tap lets rules act for every task of an initiative that is open again", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const id = mock.task("t-logs").initiativeId!;
+  const id = "i-handoff";
   await orchard.open(`initiatives/${id}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeAttached();
   await expect(page.getByRole("button", { name: LET })).toHaveCount(0);

@@ -2181,11 +2181,12 @@ fn tap_what_came_back(left: &mut Vec<taps::Tap>) {
     let into = json!({ "initiativeId": made["id"] });
     orchard.tap(&format!("{at}/initiative"), &into);
     let it = format!("/api/initiatives/{}", text(&made["id"]));
-    for (route, path) in [
-        ("POST /api/tasks/:id/let-rules-act", &at),
-        ("POST /api/initiatives/:id/let-rules-act", &it),
+    // Another share each time: a test counts for what the file says, so the same share again has passed already.
+    for (route, path, percent) in [
+        ("POST /api/tasks/:id/let-rules-act", &at, 10),
+        ("POST /api/initiatives/:id/let-rules-act", &it, 20),
     ] {
-        outside.change("new-menu", |switch| switch["percent"] = 10.into());
+        outside.change("new-menu", |switch| switch["percent"] = percent.into());
         let version = switch::look(&orchard, &menu)["version"].clone();
         let shown = orchard.task(&task);
         orchard.tap(&format!("{at}/drop"), &dropping(&shown));
