@@ -872,7 +872,7 @@ export class Mock {
   /** What only the budget of this account holds, as it is once that is allowed. */
   #allowing(account: T.Account): T.Allowing {
     const { budget } = account;
-    if (budget !== "not_set" && budget !== "spent") return { starts: [], goesOn: [] };
+    if (budget !== "not_set" && budget !== "spent") return { starts: [], goesOn: [], later: false };
     account.budget = "no_limit";
     try {
       const { starts, goesOn } = this.#then(this.world.tasks.filter((task) => !this.#held(task)));
@@ -880,6 +880,7 @@ export class Mock {
       return {
         starts: starts.filter((one) => one.accountId === account.id && (budget === "spent" || !answers(one.phaseId))),
         goesOn: goesOn.filter((one) => one.accountId === account.id),
+        later: this.#mayWake(account),
       };
     } finally {
       account.budget = budget;
@@ -887,7 +888,7 @@ export class Mock {
   }
 
   /** What of these tasks starts or goes on by itself as soon as nothing holds it. */
-  #then(tasks: T.Task[]): T.Allowing {
+  #then(tasks: T.Task[]): Omit<T.Allowing, "later"> {
     const starts = tasks.flatMap((task): T.StartsThen[] => {
       const answered = task.phaseDetails.find((p) => p.goesOn?.holds);
       if (answered) {
@@ -912,9 +913,13 @@ export class Mock {
   #heard({ phaseDetails }: T.Task): T.Phase[] {
     return phaseDetails.filter(({ status, waitsFor, run }) => {
       if (status !== "continue" || waitsFor?.ended === undefined || !run) return false;
-      const { starts, budget } = this.#account(run.accountId);
-      return starts !== "ask" && budget !== "not_set" && budget !== "spent";
+      return this.#mayWake(this.#account(run.accountId));
     });
+  }
+
+  /** Whether news starts an agent there. On an account that is paid by use it never does. */
+  #mayWake({ starts, budget, byUse }: T.Account): boolean {
+    return starts !== "ask" && byUse === undefined && budget !== "not_set" && budget !== "spent";
   }
 
   /** Who works on one of these accounts, the Leads and threads last. */

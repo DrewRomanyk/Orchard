@@ -1103,13 +1103,20 @@ impl OwnerDesk for Orchard {
             let why = self.why_not_right_then(&one, &account).await;
             starts.push((one, why));
         }
-        for one in (self.store.continues_when_allowed(SPACE, &account.id)).await? {
+        let continues = self.store.continues_when_allowed(SPACE, &account.id);
+        let continues = continues.await?;
+        let later = continues.is_some();
+        for one in continues.unwrap_or_default() {
             let why = self.why_no_agent(&account, &one.asks).await;
             goes_on.push((one, false, why));
         }
         let tasks = self.store.task_lines(SPACE, None).await?;
         let (starts, goes_on) = show::then(starts, goes_on, &tasks);
-        Ok(Allowing { starts, goes_on })
+        Ok(Allowing {
+            starts,
+            goes_on,
+            later,
+        })
     }
 
     async fn archiving(&self, project: &str) -> Reply<Archiving> {

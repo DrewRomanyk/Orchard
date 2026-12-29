@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use cuts::{Cuts, cut_short};
 use desk::*;
-use orchard_core::{Budget, phase::Status, wait::Step};
+use orchard_core::{AccountKind, Budget, phase::Status, wait::Step};
 use orchard_store::{
     Aim, Allows, Approve, Batch, Completing, Ending, LeadStarted, LinkIds, NewWait, Refusal,
     Running, Saving, Store, TakingUp, Tap, Tapped, Undoes, Waiting, WaitsFor, Worker,
@@ -646,7 +646,7 @@ async fn is_named_or_asks(back: Back) -> Result<()> {
     waits.news_comes(store).await?;
     host_looks(store).await?;
     let named = async || store.continues_when_allowed("home", "codex").await;
-    assert_eq!(named().await?.len(), 1, "only the budget holds it");
+    assert_eq!(named().await?.unwrap().len(), 1, "only the budget holds it");
     match back {
         Back::EarlierWork => {
             let undoes = Undoes {
@@ -667,7 +667,7 @@ async fn is_named_or_asks(back: Back) -> Result<()> {
             hits_a_limit(&desk, &other).await?;
         }
     }
-    assert_eq!(named().await?, [], "the page names nobody");
+    assert_eq!(named().await?.unwrap(), [], "the page names nobody");
     done(
         store
             .allow(tap(), "codex", Budget::NotSet, Allows::default())
@@ -737,17 +737,23 @@ async fn allowing_an_account_lets_only_the_named_agents_go_on() -> Result<()> {
         assert_eq!(tapped, Tapped::Refused(Refusal::Outdated), "{request}");
     }
     let still = store.continues_when_allowed("home", "codex").await?;
-    assert_eq!(still.len(), 2, "a refused tap takes nothing away");
+    assert_eq!(still.unwrap().len(), 2, "a refused tap takes nothing away");
     done(allow("both", &both).await?);
     // Its answer was lost, so the page sends it again.
     assert!(!matches!(allow("both", &both).await?, Tapped::Refused(_)));
     let goes_on = store.to_continue("home").await?.into_iter();
     let goes_on: BTreeSet<_> = goes_on.map(|one| one.phase).collect();
     assert_eq!(goes_on, BTreeSet::from(both));
-    // The news of this one comes after the tap, and the owner allowed that.
+    // The news of this one comes after the tap. The page says of an account whether that starts an agent.
     later.news_comes(store).await?;
     host_looks(store).await?;
     assert_eq!(store.to_continue("home").await?.len(), 3);
+    let claude = AccountKind::Claude;
+    store
+        .save_account("home", "claude", "Claude", claude)
+        .await?;
+    let on_a_claude_plan = store.continues_when_allowed("home", "claude").await?;
+    assert_eq!(on_a_claude_plan, None, "no news starts an agent there");
     Ok(())
 }
 

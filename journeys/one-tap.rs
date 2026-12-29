@@ -434,7 +434,8 @@ fn allowing_an_account_starts_what_the_page_named_and_nothing_else() {
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     let empty = orchard.get(SPENDS);
-    assert_eq!(empty, json!({ "starts": [], "goesOn": [] }));
+    let nothing = |later: bool| json!({ "starts": [], "goesOn": [], "later": later });
+    assert_eq!(empty, nothing(true));
     let approved = || {
         let (path, body) = approve_and_start(&orchard, &new_task(&orchard, &project));
         text(&orchard.tap(&path, &body)["id"]).to_owned()
@@ -471,7 +472,7 @@ fn allowing_an_account_starts_what_the_page_named_and_nothing_else() {
     }
     assert_eq!(
         orchard.get(SPENDS),
-        empty,
+        nothing(false),
         "nothing waits for this any more"
     );
     // Its answer was lost. The same tap again only shows what it did.
@@ -723,7 +724,7 @@ fn allowing_an_account_does_not_name_an_answer_that_waits_for_a_limit() {
         stuck.is_some_and(|why| why.contains("limit"))
     });
     let shown = orchard.get(SPENDS);
-    assert_eq!(shown, json!({ "starts": [], "goesOn": [] }));
+    assert_eq!(shown, json!({ "starts": [], "goesOn": [], "later": true }));
     orchard.tap(SPENDS, &allow(&shown));
     stays_with(&orchard, &project, &task, 1);
     limited("NULL");

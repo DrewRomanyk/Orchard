@@ -111,6 +111,15 @@ test("the tap that allows an account names the agents that go on, and says what 
   await expect(row("Claude Code").getByRole("button", { name: "Allow without a limit" })).toBeVisible();
   await expect(row("Claude Code")).not.toContainText(later);
 
+  // Also not on one that is paid by use, although it may start by itself.
+  const google = mock.world.accounts.find(({ id }) => id === "acc-google")!;
+  google.byUse = { mark: "a", number: 1 };
+  mock.changed();
+  await expect(row("Antigravity")).not.toContainText(later);
+  delete google.byUse;
+  mock.changed();
+  await expect(row("Antigravity")).toContainText(later);
+
   const task = mock.world.tasks.find(({ phaseDetails }) => phaseDetails.some(({ run }) => run))!;
   const phase = task.phaseDetails.find(({ run }) => run)!;
   const at = ago(600);

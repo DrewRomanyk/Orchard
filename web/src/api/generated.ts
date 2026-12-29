@@ -382,6 +382,8 @@ export type Allowing = {
    * itself on this account.
    */
   goesOn: Array<GoesOnThen>,
+  /** Whether an agent there whose news comes only after that tap goes on by itself too. */
+  later: boolean,
 };
 
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */

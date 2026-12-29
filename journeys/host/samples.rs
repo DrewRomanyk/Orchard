@@ -908,7 +908,11 @@ pub fn allowing() -> Allowing {
     let Pausing {
         starts, goes_on, ..
     } = pausing();
-    Allowing { starts, goes_on }
+    Allowing {
+        starts,
+        goes_on,
+        later: true,
+    }
 }
 
 pub fn archiving() -> Archiving {

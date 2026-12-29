@@ -627,14 +627,14 @@ impl Store {
     }
 
     /// The phases that go on as soon as the owner allows this account without a limit, because only its
-    /// budget holds them. The page names them before that tap.
+    /// budget holds them. The page names them before that tap. `None` if news starts nobody there after
+    /// it either.
     pub async fn continues_when_allowed(
         &self,
         space: &str,
         account: &str,
-    ) -> Result<Vec<ToContinue>> {
-        let all = held_by_budget(&mut *self.0.begin().await?, space, account).await?;
-        Ok(all.unwrap_or_default())
+    ) -> Result<Option<Vec<ToContinue>>> {
+        held_by_budget(&mut *self.0.begin().await?, space, account).await
     }
 
     /// Continue a phase, because its agent waited for news and that came. The account of the last
@@ -679,7 +679,8 @@ impl Store {
     }
 }
 
-/// The phases that only the budget of this account keeps from going on. `None` if none ever goes on because of it.
+/// The phases that only the budget of this account keeps from going on. `None` if none ever goes on
+/// because of it.
 pub(crate) async fn held_by_budget(
     tx: &mut SqliteConnection,
     space: &str,
