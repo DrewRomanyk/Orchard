@@ -206,6 +206,8 @@ async fn a_task_is_written_into_an_open_initiative_of_its_project_or_not_at_all(
         snapshot: "{}",
         phases: std::slice::from_ref(&phase),
         initiative,
+        optional: &[],
+        advice: &[],
     };
     let before = store.tasks("home").await?.len();
     for (initiative, why) in [
@@ -349,6 +351,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &[],
     };
     let approved = desk.store.approve(tap(), &task, approve).await?;
@@ -1418,6 +1421,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         outdates: std::slice::from_ref(&result),
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &[],
     };
     let said = store.approve(tap(), &undecided, approve).await?;
