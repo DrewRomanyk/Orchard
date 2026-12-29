@@ -985,11 +985,7 @@ impl Running {
         headers: &[(&str, String)],
         body: &str,
     ) -> Answer {
-        let mut request = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
-        for (name, value) in headers {
-            request += &format!("{name}: {value}\r\n");
-        }
-        request += &format!("Content-Length: {}\r\n\r\n{body}", body.len());
+        let request = written(method, path, headers, body);
         let mut stream = self.connect().await;
         // The Host may refuse and close before it read everything.
         let _ = stream.write_all(request.as_bytes()).await;
@@ -1027,6 +1023,15 @@ impl Drop for Running {
             runtime.shutdown_background();
         }
     }
+}
+
+/// A whole request, as it goes over the connection.
+pub fn written(method: &str, path: &str, headers: &[(&str, String)], body: &str) -> String {
+    let mut request = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        request += &format!("{name}: {value}\r\n");
+    }
+    request + &format!("Content-Length: {}\r\n\r\n{body}", body.len())
 }
 
 /// What the page keeps, beside the cookie. Empty while nobody is signed in.
