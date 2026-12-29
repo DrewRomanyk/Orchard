@@ -1548,6 +1548,25 @@ test("a lost answer to signing out confirms nothing once the owner signed in aga
   }
 });
 
+for (const fits of [true, false]) test(`words that another tab took out of the browser when it signed out come back in the one that still has them${fits ? "" : ", or that one waits with loading again"}`, async () => {
+  let renewed = 0;
+  const [kept, answers] = [words(), words()];
+  const { wire, host } = await open({ words: kept, answers, renew: () => void renewed++ });
+  host.setDraft("new task", "Ring only by day");
+  host.setDraft("answer 1", "By night too");
+  for (const one of [kept, answers]) one.clear({ demo: false });
+  if (!fits) kept.write = () => false;
+  wire.signedOut = true;
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.deepEqual([host.status().phase, host.stillHas()], [{ kind: "signed_out", ended: "itself" }, true]);
+  wire.signedOut = false;
+  wire.key = "another";
+  await host.signIn("code");
+  assert.deepEqual([renewed, kept.all.get("new task"), answers.all.get("answer 1"), host.draft("new task")], fits ? [1, "Ring only by day", "By night too", "Ring only by day"] : [0, undefined, "By night too", "Ring only by day"]);
+});
+
 test("a lost answer to signing out counts no more once the owner writes on", async () => {
   const { wire, host, asked } = await loading();
   wire.held.add("DELETE /api/session");

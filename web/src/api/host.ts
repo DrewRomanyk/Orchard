@@ -864,7 +864,12 @@ export class Host {
     const whose = { owner, demo: session.demo === true };
     if (this.#whose?.owner !== owner || this.#whose.demo !== whose.demo) this.#forgetDrafts();
     this.#whose = whose;
-    for (const [name, value] of [...this.#words.read(whose), ...this.#answers.read(whose)]) {
+    const there = new Map([...this.#words.read(whose), ...this.#answers.read(whose)]);
+    // Another tab can have signed out and cleared them, while the owner reads here that they come back.
+    for (const name of this.#lasting) {
+      if (!there.has(name) && !(isWish(name) ? this.#words : this.#answers).write(whose, name, this.#drafts.get(name))) this.#lasting.delete(name);
+    }
+    for (const [name, value] of there) {
       if (this.#drafts.has(name)) continue;
       this.#drafts.set(name, value);
       this.#lasting.add(name);
