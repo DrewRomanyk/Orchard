@@ -13,24 +13,30 @@ const OPENS: &str = "Open the pull request of this work";
 const GOES_ON: &str = "Go on with the pull request that was cut short";
 
 fn would((id, would): (String, Would)) -> RuleWould {
-    let (title, artifact) = match would {
+    let nothing_else = |title: &str| RuleWould {
+        id: id.clone(),
+        title: title.into(),
+        changes: None,
+        artifact_id: None,
+        on: None,
+        still_asks: None,
+    };
+    match would {
         Would::Act {
             title,
+            changes,
             artifact,
             on,
             still_asks,
-        } => (title, Some((artifact, on, still_asks))),
-        Would::Open => (OPENS.into(), None),
-        Would::GoOn => (GOES_ON.into(), None),
-    };
-    let still_asks = artifact.as_ref().is_some_and(|(_, _, still)| *still);
-    let (artifact_id, on) = artifact.map(|(id, on, _)| (id, on)).unzip();
-    RuleWould {
-        id,
-        title,
-        artifact_id,
-        on,
-        still_asks: still_asks.then_some(true),
+        } => RuleWould {
+            changes: Some(changes).filter(|says| !says.is_empty()),
+            artifact_id: Some(artifact),
+            on: Some(on),
+            still_asks: still_asks.then_some(true),
+            ..nothing_else(&title)
+        },
+        Would::Open => nothing_else(OPENS),
+        Would::GoOn => nothing_else(GOES_ON),
     }
 }
 
@@ -45,6 +51,7 @@ impl Orchard {
                 title: one.title,
                 since: one.since,
                 because: one.because.says().into(),
+                paused: one.paused.then_some(true),
                 then: one.then.into_iter().map(would).collect(),
             })
             .collect())
@@ -60,12 +67,19 @@ impl Orchard {
     }
 
     async fn rules_soon_for(&self, task: &str) -> Reply<()> {
-        for one in self.store.artifacts(SPACE).await? {
-            if one.links.iter().any(|link| link.task == task) {
-                self.rules_soon(&one.id);
-            }
+        for artifact in self.artifacts_of(&[task]).await? {
+            self.rules_soon(&artifact);
         }
         Ok(())
+    }
+
+    async fn artifacts_of(&self, tasks: &[&str]) -> Reply<Vec<String>> {
+        let all = self.store.artifacts(SPACE).await?.into_iter();
+        let theirs = all.filter(|one| {
+            let mut links = one.links.iter();
+            links.any(|link| tasks.contains(&&*link.task))
+        });
+        Ok(theirs.map(|one| one.id).collect())
     }
 
     pub(super) async fn let_act(
@@ -74,6 +88,12 @@ impl Orchard {
         at: RestsAt<'_>,
         shown: LetRulesAct,
     ) -> Reply<()> {
+        // What a rule would do and has not asked yet is not on screen either, so it asks now and the tap is late.
+        // Before the turn, because the programs of kinds take their time.
+        let tasks: Vec<_> = shown.tasks.iter().map(|one| &*one.task_id).collect();
+        for artifact in self.artifacts_of(&tasks).await? {
+            self.only_ask(&artifact).await;
+        }
         // Whatever else says what rules may do comes before this or after it.
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &shown.request_id);
@@ -81,6 +101,7 @@ impl Orchard {
             .map(|one| LetAct {
                 task: one.task_id,
                 since: one.since,
+                paused: one.paused.unwrap_or(false),
                 then: one.then.into_iter().collect(),
             })
             .collect();

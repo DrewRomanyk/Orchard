@@ -88,7 +88,7 @@ function wouldMerge({ mock }: Orchard) {
   const draft = pull.actions.find(({ id }) => id === "act-draft")!;
   const { why: _, ...one } = draft;
   pull.actions = [{ ...one, id: "act-merge", action: "merge", title: "Merge", input: [], by: "rule", why: BECAUSE, seenByOthers: true, canBeUndone: false }];
-  mock.rest({ taskId: "t-pays", title: mock.task("t-pays").title, since: 7, because: BECAUSE, then: [{ id: "act-merge", title: "Merge", artifactId: "art-pull", on: pull.title }] });
+  mock.rest({ taskId: "t-pays", title: mock.task("t-pays").title, since: 7, because: BECAUSE, then: [{ id: "act-merge", title: "Merge", changes: "It goes into main.", artifactId: "art-pull", on: pull.title }] });
 }
 
 test("a rule asks first for a task that came back, and one tap lets the rules act again", async ({ page, orchard }) => {
@@ -105,7 +105,7 @@ test("a rule asks first for a task that came back, and one tap lets the rules ac
   await expect(ask.getByRole("button", { name: "Dismiss" })).toBeVisible();
   const rests = page.getByRole("region", { name: "Your rules ask first" });
   await expect(rests).toContainText("If you let them act again, this happens now:");
-  await expect(rests.getByRole("listitem")).toHaveText(["Merge at “Show who pays before every start”"]);
+  await expect(rests.getByRole("listitem")).toHaveText(["Merge at “Show who pays before every start”It goes into main."]);
   await audit(page);
   expect(orchard.sent()).toEqual([]);
   await rests.getByRole("button", { name: LET }).click();
@@ -123,6 +123,10 @@ test("the tap that lets rules act counts only for what was on screen", async ({ 
   await expect(rests).toContainText(BECAUSE);
   await audit(page);
   const { rulesRest } = mock.task("t-pays");
+  // In a pause nothing happens at once, and the page does not say so.
+  rulesRest!.paused = true;
+  mock.changed(["t-pays"], ["prj-orchard"]);
+  await expect(rests).toContainText("If you let them act again, this happens once the project goes on:");
   rulesRest!.then.push({ id: "wish-1", title: "Open the pull request of this work" });
   mock.changed(["t-pays"], ["prj-orchard"]);
   await expect(rests.getByRole("listitem")).toHaveCount(2);

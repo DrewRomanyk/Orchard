@@ -41,6 +41,8 @@ impl CameBack {
 pub enum Would {
     Act {
         title: String,
+        /// What is different after it, in the words of its kind.
+        changes: String,
         artifact: String,
         /// The title of that.
         on: String,
@@ -61,6 +63,8 @@ pub struct RestView {
     /// On the one clock. Coming back once more is another rest.
     pub since: i64,
     pub because: CameBack,
+    /// Its project is paused, so nothing of this happens before that ends.
+    pub paused: bool,
     /// What happens at once when they act again, each with the ID of its question.
     pub then: Vec<(String, Would)>,
 }
@@ -79,6 +83,7 @@ pub enum RestsAt<'a> {
 pub struct LetAct {
     pub task: String,
     pub since: i64,
+    pub paused: bool,
     pub then: BTreeSet<String>,
 }
 
@@ -167,8 +172,9 @@ async fn rests(tx: &mut SqliteConnection, space: &str, at: RestsAt<'_>) -> Resul
             id,
         ),
     };
-    let rows: Vec<(String, String, i64, bool)> = sqlx::query_as(&format!(
-        "SELECT r.task, t.title, r.at, r.initiative IS NOT NULL FROM resting_rules r
+    let rows: Vec<(String, String, i64, bool, bool)> = sqlx::query_as(&format!(
+        "SELECT r.task, t.title, r.at, r.initiative IS NOT NULL, EXISTS (SELECT 1 FROM pauses p
+            WHERE p.space=t.space AND p.project=t.project AND p.ended_at IS NULL) FROM resting_rules r
         JOIN tasks t ON t.space=r.space AND t.id=r.task WHERE r.space=?1 AND {which} ORDER BY t.rowid"
     ))
     .bind(space)
@@ -176,7 +182,7 @@ async fn rests(tx: &mut SqliteConnection, space: &str, at: RestsAt<'_>) -> Resul
     .fetch_all(&mut *tx)
     .await?;
     let mut all = Vec::new();
-    for (task, title, since, opened) in rows {
+    for (task, title, since, opened, paused) in rows {
         if Touches::Task(&task).refused(tx, space).await?.is_some() {
             continue;
         }
@@ -186,6 +192,7 @@ async fn rests(tx: &mut SqliteConnection, space: &str, at: RestsAt<'_>) -> Resul
             title,
             since,
             because: why(opened),
+            paused,
             then,
         });
     }
@@ -196,7 +203,7 @@ async fn then(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<
     let acts: Vec<(String, String, String, String, bool)> = sqlx::query_as(
         "SELECT x.id, x.words, a.id, a.title, x.by<>'rule' FROM artifact_actions x
         JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
-        WHERE x.space=? AND x.task=? AND (x.by='rule' OR x.rests=1) AND x.state='asks' ORDER BY x.rowid",
+        WHERE x.space=? AND x.task=? AND x.rests IS NOT NULL AND x.state='asks' ORDER BY x.rowid",
     )
     .bind(space)
     .bind(task)
@@ -204,19 +211,20 @@ async fn then(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<
     .await?;
     let mut all = Vec::new();
     for (id, words, artifact, on, still_asks) in acts {
-        let title = from_json::<ActionWords>(&words)?.title;
+        let ActionWords { title, changes, .. } = from_json(&words)?;
         all.push((
             id,
             Would::Act {
                 title,
+                changes,
                 artifact,
                 on,
                 still_asks,
             },
         ));
     }
-    if let Some(wish) = wishes::asks_for_rest(tx, space, task).await? {
-        all.push((wish, Would::Open));
+    if let Some(id) = wishes::opens_after_rest(tx, space, task).await? {
+        all.push((id, Would::Open));
     }
     if let Some(sending) = sendings::rests(tx, space, task).await? {
         all.push((sending, Would::GoOn));
@@ -246,7 +254,7 @@ impl Store {
         };
         let named: Vec<_> = shown
             .iter()
-            .map(|one| (&one.task, one.since, &one.then))
+            .map(|one| (&one.task, one.since, one.paused, &one.then))
             .collect();
         let what = json(&("let rules act", id, named));
         let mut tx = self.write().await?;
@@ -257,7 +265,7 @@ impl Store {
         let is_so = |shown: &LetAct| {
             now.iter().any(|one| {
                 let then: BTreeSet<_> = one.then.iter().map(|(id, _)| id).collect();
-                (&one.task, one.since) == (&shown.task, shown.since)
+                (&one.task, one.since, one.paused) == (&shown.task, shown.since, shown.paused)
                     && then.into_iter().eq(&shown.then)
             })
         };
@@ -270,11 +278,13 @@ impl Store {
                 .bind(task)
                 .execute(&mut *tx)
                 .await?;
-            sqlx::query("UPDATE artifact_actions SET rests=0 WHERE space=? AND task=? AND rests=1")
-                .bind(space)
-                .bind(task)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "UPDATE artifact_actions SET rests=NULL WHERE space=? AND task=? AND by<>'rule' AND rests IS NOT NULL",
+            )
+            .bind(space)
+            .bind(task)
+            .execute(&mut *tx)
+            .await?;
             ask_no_more(
                 &mut tx,
                 space,

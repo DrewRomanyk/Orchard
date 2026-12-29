@@ -547,6 +547,7 @@ impl Desk {
 
 pub fn as_shown(rest: RestView) -> LetAct {
     LetAct {
+        paused: rest.paused,
         task: rest.task,
         since: rest.since,
         then: rest.then.into_iter().map(|(id, _)| id).collect(),

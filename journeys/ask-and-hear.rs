@@ -1783,9 +1783,14 @@ async fn a_prepared_retry_reports_what_keeps_it_waiting() -> Result<()> {
     Ok(())
 }
 
-/// Its program was reading when the owner dropped the task.
+/// Its program was reading when the owner dropped the task, or also took it up again.
 #[tokio::test]
 async fn a_prepared_action_of_a_dropped_task_never_goes_out() -> Result<()> {
+    drops_what_is_prepared(false).await?;
+    drops_what_is_prepared(true).await
+}
+
+async fn drops_what_is_prepared(taken_up: bool) -> Result<()> {
     let world = World::by_itself().await?;
     let wanted = ByRule {
         look: world.look().await?,
@@ -1802,10 +1807,23 @@ async fn a_prepared_action_of_a_dropped_task_never_goes_out() -> Result<()> {
     let (store, now) = (&world.desk.store, world.now.get());
     let plan = store.prepare_action("home", wanted, now).await?.unwrap();
     world.desk.drop(&world.task).await?;
+    let (why, states) = match taken_up {
+        true => (
+            "The task came back, so your rules ask you first.",
+            &[ActionState::Asks, ActionState::Outdated][..],
+        ),
+        false => (
+            "The task or its initiative ended.",
+            &[ActionState::Outdated][..],
+        ),
+    };
+    if taken_up {
+        world.desk.take_up(&world.task).await?;
+    }
     let said = store.send_prepared("home", &plan, now).await?;
-    assert_eq!(said, Err("The task or its initiative ended."));
+    assert_eq!(said, Err(why));
     let there = store.artifact("home", &world.ids.artifact).await?.unwrap();
-    let states: Vec<_> = there.actions.iter().map(|one| one.state).collect();
-    assert_eq!(states, [ActionState::Outdated]);
+    let all: Vec<_> = there.actions.iter().map(|one| one.state).collect();
+    assert_eq!(all, states);
     Ok(())
 }

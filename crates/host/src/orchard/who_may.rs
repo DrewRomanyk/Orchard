@@ -9,7 +9,7 @@ use orchard_core::{
         Value, Values, Who, condition_says, needs, says,
     },
     effective::{Again as OfCoreAgain, Place, Where},
-    request::in_the_way,
+    request::{Unmet, in_the_way},
 };
 use orchard_packs::CREATE;
 use orchard_store::{
@@ -191,9 +191,10 @@ impl Orchard {
         };
         did(self.store.set_rule(tap, project, rule, now()).await?)?;
         self.changed();
-        self.still_asks_soon().await?;
         if new.who == Some(WhoMay::ByItself) {
             self.look_for_rules(new.kind_id, Some(project)).await;
+        } else {
+            self.asks_anew_soon().await?;
         }
         self.show_rules(project).await
     }
@@ -225,7 +226,6 @@ impl Orchard {
         };
         did((self.store.end_rules(tap, project, &words, now())).await?)?;
         self.changed();
-        self.still_asks_soon().await?;
         self.show_rules(project).await
     }
 
@@ -411,9 +411,9 @@ impl Orchard {
         Ok(())
     }
 
-    /// What a rule asked the owner first goes away with that rule.
-    async fn still_asks_soon(&self) -> Reply<()> {
-        for artifact in self.store.asked_by_rules(SPACE).await? {
+    /// The question of a rule goes away with it, and another one can count now that was set for more.
+    async fn asks_anew_soon(&self) -> Reply<()> {
+        for artifact in self.store.artifacts_that_rest(SPACE).await? {
             self.rules_soon(&artifact);
         }
         Ok(())
@@ -432,16 +432,22 @@ impl Orchard {
             if self.is_closing() {
                 return;
             }
-            if let Err(refusal) = self.act_by_rules_at(id).await {
+            if let Err(refusal) = self.act_by_rules_at(id, false).await {
                 eprintln!("A rule could not act: {}", refusal.message);
             }
         }
     }
 
-    async fn act_by_rules_at(&self, id: &str) -> Reply<()> {
+    /// What rules would do here for tasks that came back is with the owner after this. It does nothing else.
+    pub(super) async fn only_ask(&self, id: &str) {
+        if let Err(refusal) = self.act_by_rules_at(id, true).await {
+            eprintln!("A rule could not ask: {}", refusal.message);
+        }
+    }
+
+    async fn act_by_rules_at(&self, id: &str, only_asks: bool) -> Reply<()> {
         if !self.store.acts_by_itself(SPACE).await? {
-            // Nobody has to say no to what no rule wants any more.
-            return self.ask_no_more(id, &[]).await;
+            return Ok(());
         }
         let Some(there) = self.store.artifact(SPACE, id).await? else {
             return Ok(());
@@ -455,6 +461,7 @@ impl Orchard {
         };
         let of_kind = known.of_kind(&there.artifact);
         let mut here = self.store.rules_here(SPACE, id, &of_kind, now()).await?;
+        here.retain(|one| !only_asks || one.came_back.is_some());
         // What still goes on for a task that was always there needs no question for another one.
         here.sort_by_key(|one| one.came_back.is_some());
         let mut wanted = vec![];
@@ -486,6 +493,13 @@ impl Orchard {
             }
             if one.came_back.is_some() {
                 wanted.push(of);
+                // Whoever waits for the next try of a request hears that it takes longer, and why is with the owner.
+                let waits = Unmet::Passes;
+                if one.next_try.is_some()
+                    && (self.store.next_try_waits(SPACE, &one, id, waits, now())).await?
+                {
+                    self.changed();
+                }
                 if one.asked_owner {
                     continue;
                 }

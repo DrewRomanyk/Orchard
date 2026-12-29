@@ -473,7 +473,7 @@ async fn rests_after(opened_again: bool) -> Result<()> {
         false => CameBack::TakenUp,
     };
     office.is_too_late(&of).await?;
-    // It can only ask. Nothing of it stands on a page before that.
+    // It can only ask. Before that, the result stands for what it would open.
     let rests = office.due(&task).await?.expect("a question");
     assert_eq!(rests.came_back, Some(because));
     let new = sending(&rests.result);
@@ -483,7 +483,16 @@ async fn rests_after(opened_again: bool) -> Result<()> {
     assert_eq!(sent, None, "nobody tapped");
     let at = RestsAt::Task(&task);
     let rest = store.resting_rules("home", at).await?.remove(0);
-    assert_eq!((rest.because, rest.then.len()), (because, 0));
+    let would = [(rests.result.clone(), Would::Open)];
+    assert_eq!((rest.because, &rest.then[..]), (because, &would[..]));
+    // In a pause it still would, once that ends.
+    let paused = "INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'drew')";
+    let project = &desk.project;
+    sqlx::query(paused).bind(project).execute(&desk.raw).await?;
+    assert_eq!(office.due(&task).await?, None);
+    let in_pause = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!((in_pause.paused, &in_pause.then[..]), (true, &would[..]));
+    sqlx::query("DELETE FROM pauses").execute(&desk.raw).await?;
     let before = as_shown(rest);
 
     let asks = (HOW, because.says());
@@ -504,6 +513,30 @@ async fn rests_after(opened_again: bool) -> Result<()> {
         .send_by_rule("home", &now, &new, (None, HOW), 6)
         .await?;
     assert!(sent.is_some(), "it goes without another tap");
+    Ok(())
+}
+
+/// With the right goes what it asked. What an agent asked for stays, and only for its own reason.
+#[tokio::test]
+async fn the_question_goes_with_the_right() -> Result<()> {
+    for because in [CameBack::TakenUp, CameBack::OpenedAgain] {
+        let office = Office::open(Who::ByItself).await?;
+        let (desk, store) = (&office.desk, &office.desk.store);
+        let task = office.accepted("A").await?;
+        desk.drop(&task).await?;
+        desk.take_up(&task).await?;
+        let rests = office.due(&task).await?.expect("a question");
+        let asks = (HOW, because.says());
+        assert!(store.wait_for_owner("home", &rests, None, asks, 5).await?);
+        office.allow(Who::ByItself).await?;
+        let wish = office.wish(&task).await?.expect("there was one");
+        assert_eq!(
+            (&wish.state, &*wish.problem),
+            (&WishState::Old(Old::Replaced), "")
+        );
+        let rest = store.resting_rules("home", RestsAt::Task(&task)).await?;
+        assert_eq!(rest[0].then, [], "a new right opens nothing for old work");
+    }
     Ok(())
 }
 

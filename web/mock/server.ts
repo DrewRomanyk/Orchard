@@ -1648,9 +1648,9 @@ export class Mock {
   }
 
   #letAct({ tasks }: T.LetRulesAct): void {
-    const same = ({ taskId, since, then }: T.RestShown) => {
+    const same = ({ taskId, since, paused, then }: T.RestShown) => {
       const rest = this.task(taskId).rulesRest;
-      return rest?.since === since && rest.then.map(({ id }) => id).join() === then.join();
+      return rest?.since === since && rest.paused === paused && rest.then.map(({ id }) => id).join() === then.join();
     };
     if (!tasks.length || !tasks.every(same)) throw outdated("What your rules would do has changed since.");
     for (const { taskId } of tasks) {

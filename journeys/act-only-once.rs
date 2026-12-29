@@ -105,14 +105,19 @@ impl Post {
     }
 
     async fn let_act(&self, who: Who) -> Result<()> {
+        self.set_rule(Some(&if_signed(who)), "If it is signed")
+            .await
+    }
+
+    async fn set_rule(&self, choice: Option<&Choice>, says: &str) -> Result<()> {
         let project = &self.desk.project;
         let rules = self.desk.store.rules("home", project).await?;
         let new = NewRule {
             kind: "letter",
             action: SEND,
             place: RulePlace::Project,
-            choice: Some(&if_signed(who)),
-            says: "If it is signed",
+            choice,
+            says,
             digest: &self.kind.digest,
             was: rules.first().map_or(0, |rule| rule.number),
         };
@@ -764,6 +769,7 @@ async fn rests_after(way: Returns) -> Result<()> {
     let rest = store.resting_rules("home", at).await?.remove(0);
     let would = Would::Act {
         title: words().title,
+        changes: words().changes,
         artifact: post.ids.artifact.clone(),
         on: "A letter".into(),
         still_asks: false,
@@ -832,6 +838,133 @@ async fn the_yes_to_one_question_does_not_let_the_rules_act() -> Result<()> {
     Ok(())
 }
 
+/// A page can show the words of a rule that counts no more. No yes to those does what another one wants.
+#[tokio::test]
+async fn a_question_belongs_to_the_rule_that_asked_it() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    let sends = |pages: f64| {
+        let mut choice = if_signed(Who::ByItself);
+        let input = Limit::Is(Value::Number(pages));
+        choice.input.insert("pages".into(), input);
+        choice
+    };
+    post.set_rule(Some(&sends(1.0)), "One page").await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let at = RestsAt::Task(task);
+    let old = [as_shown(
+        desk.store.resting_rules("home", at).await?.remove(0),
+    )];
+
+    post.set_rule(Some(&sends(7.0)), "Seven pages").await?;
+    assert_eq!(post.question().await?, None, "gone with its rule");
+    let late = desk.store.let_rules_act(tap(), at, &old).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(post.by_rule(None, 3).await?, rests, "it asks anew");
+    let question = post.question().await?.expect("a question");
+    assert_eq!(question.input, pages(7));
+
+    // A no is one to these words only.
+    done(desk.store.decline_action(tap(), &question.id, 4).await?);
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(None, 4).await?, asked);
+    post.set_rule(Some(&sends(3.0)), "Three pages").await?;
+    assert_eq!(post.by_rule(None, 5).await?, rests);
+    Ok(())
+}
+
+/// The owner takes back their yes to the kind, or wants something else of it.
+#[tokio::test]
+async fn a_question_goes_when_what_its_kind_does_is_decided_anew() -> Result<()> {
+    let mut post = Post::open().await?;
+    let agreed = BTreeMap::new();
+    done(
+        (post
+            .desk
+            .store
+            .agree_to_kind(tap(), "letter", "files", &agreed))
+        .await?,
+    );
+    post.let_act(Who::ByItself).await?;
+    post.desk.drop(&post.task).await?;
+    post.desk.take_up(&post.task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let yes = post.desk.store.kind_yeses("home").await?.remove(0).at;
+    done(post.desk.store.take_back_kind(tap(), "letter", yes).await?);
+    assert_eq!(post.question().await?, None);
+
+    let given = "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
+        VALUES ('home','letter',1,'{}','files','drew',1)";
+    let ended = "UPDATE kind_overrides SET ended_by='drew', ended_at=2";
+    for (sql, over) in [(given, 1), (ended, 0)] {
+        assert_eq!(post.by_rule(None, 3).await?, rests, "it asks anew");
+        sqlx::query(sql).execute(&post.desk.raw).await?;
+        assert_eq!(post.question().await?, None, "{sql}");
+        post.kind.over = over;
+    }
+    Ok(())
+}
+
+/// Both of them would send the same letter, so the owner is asked once.
+#[tokio::test]
+async fn one_question_is_enough_for_all_tasks_that_came_back() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let first = post.task.clone();
+    let other = post.desk.ready("Write to the other baker").await?;
+    link(&post.desk.store, "home", outside::letter("one", &other)).await?;
+    for task in [&first, &other] {
+        post.desk.drop(task).await?;
+        post.desk.take_up(task).await?;
+    }
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    post.task = other;
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(None, 2).await?, asked);
+    let question = post.question().await?.expect("a question");
+    done(
+        post.desk
+            .store
+            .decline_action(tap(), &question.id, 3)
+            .await?,
+    );
+    assert_eq!(post.by_rule(None, 3).await?, asked, "they said no to it");
+    Ok(())
+}
+
+/// In a pause nothing happens at once. A page from before it, or from in it, says something else.
+#[tokio::test]
+async fn letting_rules_act_in_a_pause_is_another_tap() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::ByItself).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let at = RestsAt::Task(task);
+    let before = desk.store.resting_rules("home", at).await?.remove(0);
+    assert!(!before.paused);
+    sqlx::query("INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'drew')")
+        .bind(&desk.project)
+        .execute(&desk.raw)
+        .await?;
+    let now = desk.store.resting_rules("home", at).await?.remove(0);
+    assert_eq!((now.paused, &now.then), (true, &before.then));
+    let old = [as_shown(before)];
+    let late = desk.store.let_rules_act(tap(), at, &old).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    desk.lets_rules_act(task).await?;
+    assert_eq!(post.question().await?, None);
+    Ok(())
+}
+
 /// Two tasks have the same letter, and only one of them was put aside. The other one never stopped.
 #[tokio::test]
 async fn a_rule_goes_on_for_a_task_that_was_never_dropped() -> Result<()> {
@@ -892,6 +1025,25 @@ async fn an_agent_also_waits_for_the_owner_in_a_task_that_came_back() -> Result<
     Ok(())
 }
 
+/// The draft stays, but no rule would send it any more, so nothing is left to let act.
+#[tokio::test]
+async fn a_draft_waits_for_no_rule_that_is_over() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::Worker).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let worker = done(desk.start(task, 0).await?).worker;
+    let draft = post.wants(&worker).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(Some(of(&draft, &worker)), 2).await?, rests);
+    post.set_rule(None, "").await?;
+    let rest = desk.store.resting_rules("home", RestsAt::Task(task));
+    assert_eq!(rest.await?.remove(0).then, []);
+    assert_eq!(post.question().await?.expect("still a draft").id, draft);
+    Ok(())
+}
+
 /// Data from before this has no such row, so whatever was taken up long ago goes on as before.
 #[tokio::test]
 async fn what_was_taken_up_before_the_update_goes_on() -> Result<()> {
@@ -903,6 +1055,17 @@ async fn what_was_taken_up_before_the_update_goes_on() -> Result<()> {
     sqlx::query("DROP TABLE resting_rules")
         .execute(&desk.raw)
         .await?;
+    for trigger in [
+        "asked_by_other_rule",
+        "asked_by_ended_rule",
+        "asked_before_other_yes",
+        "asked_before_override",
+        "asked_before_ended_override",
+    ] {
+        sqlx::query(&*format!("DROP TRIGGER {trigger}"))
+            .execute(&desk.raw)
+            .await?;
+    }
     sqlx::query("ALTER TABLE artifact_actions DROP COLUMN rests")
         .execute(&desk.raw)
         .await?;

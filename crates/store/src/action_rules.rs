@@ -632,10 +632,13 @@ impl Store {
                 Some(0) => requests_outside::due(&mut tx, (space, artifact, action), now).await?,
                 _ => None,
             };
+            let came_back = came_back(&mut tx, space, task).await?;
             let here = (space, artifact, action.as_str());
+            let of = (&**task, came_back.is_some(), &*rule.says);
+            let asked_owner = asked_owner(&mut tx, here, &there.reading.version, of).await?;
             all.push(RuleHere {
-                came_back: came_back(&mut tx, space, task).await?,
-                asked_owner: asked_owner(&mut tx, here, (task, &there.reading.version)).await?,
+                asked_owner,
+                came_back,
                 next_try,
                 rule,
                 task: task.clone(),
@@ -739,10 +742,12 @@ impl Store {
         Ok(ended.rows_affected() > 0)
     }
 
-    /// The artifacts at which a rule asked the owner first. Whoever changes rules has them looked at again.
-    pub async fn asked_by_rules(&self, space: &str) -> Result<Vec<String>> {
+    /// What a rule can ask the owner about first. Whoever changes rules takes their questions back, so these are
+    /// looked at again.
+    pub async fn artifacts_that_rest(&self, space: &str) -> Result<Vec<String>> {
         sqlx::query_scalar(
-            "SELECT DISTINCT artifact FROM artifact_actions WHERE space=? AND by='rule' AND state='asks'",
+            "SELECT DISTINCT l.artifact FROM resting_rules r JOIN artifact_links l
+                ON l.space=r.space AND l.task=r.task AND l.ended IS NULL WHERE r.space=?",
         )
         .bind(space)
         .fetch_all(&self.0)
@@ -1314,9 +1319,9 @@ async fn allowed(
         }
     };
     let here = (space, place.artifact, place.action);
-    if wanted.what.draft.is_none()
-        && asked_owner(tx, here, (place.task, &there.reading.version)).await?
-    {
+    let because = came_back(tx, space, place.task).await?;
+    let of = (place.task, because.is_some(), &*rule.says);
+    if wanted.what.draft.is_none() && asked_owner(tx, here, &there.reading.version, of).await? {
         return Ok(Err(NotNow::AskedOwner.into()));
     }
     let standing = standing(tx, place, &rule, &there, wanted.kind, now).await?;
@@ -1333,11 +1338,12 @@ async fn allowed(
         return Ok(Err(NotNow::Held(held).into()));
     }
     // Last, so that only what would really happen now goes to the owner.
-    if let Some(because) = came_back(tx, space, place.task).await? {
+    if let Some(because) = because {
         return Ok(Err(Not {
             why: NotNow::CameBack(because),
             instead: Some(Instead {
                 why: because.says(),
+                rule: rule.says,
                 version: there.reading.version,
                 input,
             }),
@@ -1357,6 +1363,8 @@ struct Not {
 
 struct Instead {
     why: &'static str,
+    /// The words of the rule.
+    rule: String,
     version: String,
     input: Values,
 }
@@ -1367,21 +1375,25 @@ impl From<NotNow> for Not {
     }
 }
 
-/// Whether what a rule would do by itself for this version and task is with the owner, or they said no to it.
+/// Whether what this rule would do by itself for this version is with the owner, or they said no to it. Once is enough
+/// for all tasks that came back, and says nothing for one that never went.
 async fn asked_owner(
     tx: &mut SqliteConnection,
     (space, artifact, action): (&str, &str, &str),
-    (task, version): (&str, &str),
+    version: &str,
+    (task, came_back, rule): (&str, bool, &str),
 ) -> Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM artifact_actions WHERE space=? AND artifact=? AND action=?
-            AND task=? AND version=? AND by='rule' AND state IN ('asks','declined'))",
+            AND version=? AND by='rule' AND state IN ('asks','declined') AND rests=? AND (task=? OR ?))",
     )
     .bind(space)
     .bind(artifact)
     .bind(action)
-    .bind(task)
     .bind(version)
+    .bind(rule)
+    .bind(task)
+    .bind(came_back)
     .fetch_one(tx)
     .await
 }
@@ -1396,7 +1408,8 @@ async fn ask_owner(
     now: i64,
 ) -> Result<()> {
     if let Some(draft) = wanted.what.draft {
-        sqlx::query("UPDATE artifact_actions SET rests=1 WHERE space=? AND id=? AND state='asks'")
+        sqlx::query("UPDATE artifact_actions SET rests=? WHERE space=? AND id=? AND state='asks'")
+            .bind(&instead.rule)
             .bind(space)
             .bind(draft.id)
             .execute(tx)
@@ -1406,8 +1419,8 @@ async fn ask_owner(
     let id = new_id(tx, "x").await?;
     sqlx::query(
         "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,
-            task,at,why,reading)
-        SELECT ?1,?2,id,?4,?5,?6,?7,?8,'asks','rule',?9,?10,?11,reading FROM artifacts
+            task,at,why,rests,reading)
+        SELECT ?1,?2,id,?4,?5,?6,?7,?8,'asks','rule',?9,?10,?11,?12,reading FROM artifacts
         WHERE space=?1 AND id=?3",
     )
     .bind(space)
@@ -1421,6 +1434,7 @@ async fn ask_owner(
     .bind(wanted.what.task)
     .bind(now)
     .bind(instead.why)
+    .bind(&instead.rule)
     .execute(tx)
     .await?;
     Ok(())

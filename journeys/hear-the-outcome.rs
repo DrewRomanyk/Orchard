@@ -409,6 +409,36 @@ fn no_next_try_waits_for_what_is_not_possible_any_more() {
     desk.stop();
 }
 
+/// Its question can stand for days, and an agent that waits for the next try hears that it takes longer.
+#[test]
+fn a_next_try_for_a_task_that_came_back_waits_for_the_owner_and_says_so() {
+    let desk = Desk::open(with_a_bot(), Orchard::start);
+    let (host, task) = (&desk.host, &desk.task);
+    host.tap(&desk.rules(), &desk.rule(json!({"when": "tested"})));
+    desk.passes();
+    desk.until_asked(1, "asked");
+    desk.bot("failed");
+    desk.look();
+    let there = host.task(task);
+    let path = format!("/api/tasks/{task}");
+    host.tap(&format!("{path}/drop"), &dropping(&there));
+    let up = json!({"publication": approval(&there)["publication"]});
+    host.tap(&format!("{path}/take-up"), &up);
+    let hour_ago =
+        "UPDATE action_requests SET next_at=unixepoch()*1000-61*60000 WHERE next_at IS NOT NULL";
+    desk.outside.place.sql(hour_ago);
+    let told = || {
+        let news = desk.look()["news"].as_array().unwrap().clone();
+        let of = |one: &&Value| one["event"] == "request.failed";
+        let why = |one: &Value| one["request"]["why"].clone();
+        news.iter().filter(of).map(why).collect::<Vec<_>>()
+    };
+    until("told", || (told() == ["waits"]).then_some(()));
+    until("asked", || host.task(task).get("rulesRest").cloned());
+    assert_eq!((told(), desk.wishes()), (vec![json!("waits")], 1));
+    desk.stop();
+}
+
 #[test]
 fn a_part_belongs_to_the_version_that_is_there() {
     let desk = Desk::open(with_a_bot(), Orchard::start);

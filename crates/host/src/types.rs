@@ -827,12 +827,17 @@ sent! {
         since: i64,
         because: String,
         then: Vec<RuleWould>,
+        ;
+        /// Its project is paused, so nothing of that happens before it goes on.
+        paused: bool,
     }
 
     struct RuleWould {
         id: Id,
         title: String,
         ;
+        /// What is different after it, in the words of its kind.
+        changes: String,
         artifact_id: Id,
         /// The title of that.
         on: String,
@@ -3786,7 +3791,7 @@ received! {
     struct LetRulesAct { request_id: RequestId, tasks: Vec<RestShown>, }
 
     /// `RulesRest` with the IDs of its `then`.
-    struct RestShown { task_id: Id, since: i64, then: Vec<Id>, }
+    struct RestShown { task_id: Id, since: i64, paused: Option<bool>, then: Vec<Id>, }
 
     /// Adds one accepted result to the owner's repository.
     struct AddBranch {

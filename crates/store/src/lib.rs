@@ -618,11 +618,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (read IN (0, 1))",
         ),
         ("artifact_actions", "runs", "TEXT"),
-        (
-            "artifact_actions",
-            "rests",
-            "INTEGER NOT NULL DEFAULT 0 CHECK (rests IN (0, 1))",
-        ),
+        ("artifact_actions", "rests", "TEXT"),
         (
             "artifact_actions",
             "settings",
