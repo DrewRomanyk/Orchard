@@ -13,6 +13,8 @@ export interface Voice {
 }
 
 export const VoiceContext = createContext<Voice>({ say: () => {}, troubles: new Troubles() });
+/** Tells a screen reader what a tap did that asked the Host nothing. */
+export const useSay = (): Voice["say"] => useContext(VoiceContext).say;
 
 /** Told of each change from inside that has happened, as a window is that closes then. */
 export const DoneContext = createContext<((how: "done" | "goes_on" | "unknown") => void) | undefined>(undefined);

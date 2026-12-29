@@ -1731,7 +1731,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "text": "And the import?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
             "generation": 2, "working": false, "newest": 4, "interrupt": true}),
         ),
-        ("SeeThread", json!({"requestId": "1", "newest": 4})),
+        (
+            "SeeThread",
+            json!({"requestId": "1", "newest": 4, "back": AT}),
+        ),
         (
             "PutAway",
             json!({"requestId": "1", "away": true, "until": 1798560000000_i64,

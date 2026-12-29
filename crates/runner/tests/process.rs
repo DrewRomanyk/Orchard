@@ -137,12 +137,19 @@ fn rest(events: &Receiver<Event>) -> (Vec<(LineKind, String)>, Ended) {
 }
 
 fn until(events: &Receiver<Event>, text: &str) {
+    if let Err(ended) = reaches(events, text) {
+        panic!("Ended early: {ended:?}");
+    }
+}
+
+/// Or how it ended before that.
+fn reaches(events: &Receiver<Event>, text: &str) -> Result<(), Ended> {
     loop {
         match events
             .recv_timeout(20 * SECOND)
             .expect("The line did not arrive")
         {
-            Event::Line(line) if line.text.contains(text) => return,
+            Event::Line(line) if line.text.contains(text) => return Ok(()),
             Event::Line(_)
             | Event::Sign
             | Event::Answered(_)
@@ -150,7 +157,7 @@ fn until(events: &Receiver<Event>, text: &str) {
             | Event::AsksFor(_)
             | Event::Heard(_)
             | Event::Shortened => {}
-            Event::Ended(ended) => panic!("Ended early: {ended:?}"),
+            Event::Ended(ended) => return Err(ended),
         }
     }
 }

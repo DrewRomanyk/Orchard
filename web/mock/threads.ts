@@ -85,8 +85,8 @@ export class Threads {
     return undefined;
   }
 
-  see(one: KeptThread, newest: number): void {
-    if (newest >= one.talk.at(-1)!.n) one.back = undefined;
+  see(one: KeptThread, newest: number, back?: string): void {
+    if (newest >= one.talk.at(-1)!.n && back === one.back) one.back = undefined;
     one.seen = Math.max(one.seen, ...one.talk.map(({ n }) => n).filter((n) => n <= newest));
   }
 

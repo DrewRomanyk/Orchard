@@ -44,7 +44,7 @@ Working, Snoozed and Settled are folded at first, and are there only if somethin
 - **Only the owner snoozes or settles,** never an agent, and not while one is at work. It deletes nothing, and starts nothing when it ends.
 - **A newer message ends it at once.** So does a new run without one: if that run fails, the owner has to see it.
 - **The time is a moment, and the Host's clock counts.** It looks every few seconds and after each start, so a night without Orchard changes nothing. What came back stays back, also if the clock is set back. If the clock is wrong while the owner snoozes, the time that they read on the page is wrong too.
-- **What comes back is in sight,** first and marked until a page showed it, however many others are newer.
+- **What comes back is in sight,** first and marked until a page showed it, however many others are newer. The page names the end of the snooze that it showed, so a word that arrives late takes no later reminder away.
 - **A tap takes nothing out of sight that came in the second before it.** It carries what had stood on the page that long: the last message, and the last run with whether that was at work, because a run can fail without a message. The Host refuses anything older.
 - **Many threads do not push the projects away.** The newest five are in sight, and each one whose message waits or that is back from a snooze. One row says how many more there are, and if there is a new answer among them.
 
