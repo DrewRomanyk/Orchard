@@ -44,7 +44,7 @@ test("each test program says once when it runs and what a worker can run", () =>
   const good = runs + inside + body;
   assert.deepEqual(wrong(good), []);
   assert.deepEqual(programIn(good).areas, ["rights", "start"]);
-  for (const text of [inside, runs, runs + good, inside + good, body + good, runs + "// In Orchard: no", runs + "// In Orchard: maybe",
+  for (const text of [inside, runs, runs + good, inside + good, body + good, "// Runs with room\n" + good, runs + "// In Orchard: no", runs + "// In Orchard: maybe",
     ...["rights, rights", "unknown", "none, rights", "slow", "slow room", "slow start, start"].map(value => `// Runs with: ${value}\n` + inside)]) {
     assert.match(wrong(text).join(), /mine.rs.*(Runs with|In Orchard):/, text);
     assert.deepEqual(programIn(text).areas, ["data", "rights", "start"]);

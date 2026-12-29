@@ -90,13 +90,15 @@ function decisive(file, text) {
   return own.split("\n").map(line => /\.ya?ml$/.test(file) ? line.trimEnd() : line.trim()).filter(line => line && !(file.endsWith(".sql") ? /^--/ : /^\/\/|^#\[(derive|must_use|allow|expect)\b[^\]]*\]$/).test(line)).join("\n");
 }
 
-const SOURCE = /^crates\/[^/]+\/src\/.*\.rs$/;
+export const SOURCE = /^crates\/[^/]+\/src\/(?!.*\.md$)/;
 const PROGRAM = /^(?:journeys|crates\/[^/]+\/tests)\/([^/]+)\.rs$/;
 const ordinary = file => DECIDES_NOTHING.some(one => one.test(file));
 
+const commentOf = file => file.endsWith(".sql") ? "--" : file.endsWith(".sh") ? "#" : "//";
+
 /** A source file can add areas to its row, or stand on its own where there is no row. */
 export function decisionsIn(file, text) {
-  const floor = areasOfFile(file), { lines, value } = header(text, "Decides");
+  const floor = areasOfFile(file), { lines, value } = header(text, "Decides", commentOf(file));
   const extra = value === "nothing" ? [] : namesIn(value, AREAS);
   const wrong = !extra && (lines.length > 0 || !floor.length && !ordinary(file));
   return { lines, wrong, areas: wrong ? AREAS : AREAS.filter(area => floor.includes(area) || extra?.includes(area)) };
@@ -104,7 +106,7 @@ export function decisionsIn(file, text) {
 
 export function wrongDecisions(file, text) {
   if (!SOURCE.test(file) || !decisionsIn(file, text).wrong) return [];
-  return [`${file} needs one line before its code: // Decides: <${AREAS.join(", ")}> or // Decides: nothing`];
+  return [`${file} needs one line before its code: ${commentOf(file)} Decides: <${AREAS.join(", ")}> or ${commentOf(file)} Decides: nothing`];
 }
 
 export const isOrdinary = (file, text = "") => decisionsIn(file, text).areas.length === 0;
@@ -116,16 +118,28 @@ function guardedBy(file) {
   const [, program] = PROGRAM.exec(file) ?? [];
   return AREAS.filter(one => hostTestsOfAreas([one]).includes(file) || program && guardsOfAreas([one]).includes(program));
 }
+// A separate tests.rs guards its module even when it declares no areas of its own.
+function moduleAreas(file, read) {
+  if (!file.endsWith("/tests.rs")) return [];
+  const base = file.slice(0, -"/tests.rs".length);
+  return [base + ".rs", base + "/mod.rs"].flatMap(path => {
+    const text = read(path);
+    return text ? decisionsIn(path, text).areas : [];
+  });
+}
+
 /** The files of crates/ that hold rules of these areas and have tests inside. */
 export const insideOf = (folder, areas) => execFileSync("git", ["ls-files", "-z", "crates/*/src/*.rs"], { cwd: folder, encoding: "utf8" }).split("\0")
   .filter(file => {
     if (!file || !existsSync(join(folder, file))) return false;
     const text = readFileSync(join(folder, file), "utf8");
-    return HAS_TEST.test(text) && decisionsIn(file, text).areas.some(area => areas.includes(area));
+    if (!HAS_TEST.test(text)) return false;
+    const parent = moduleAreas(file, path => existsSync(join(folder, path)) && readFileSync(join(folder, path), "utf8"));
+    return [...decisionsIn(file, text).areas, ...parent].some(area => areas.includes(area));
   });
 
 /** Compare the actual two versions, even when merge.mjs has neither checked out. */
-function selection(file, before, now, testsGone) {
+function selection(file, before, now, testsGone, isNew) {
   const source = SOURCE.test(file);
   if (!source && !PROGRAM.test(file)) return {};
   const read = text => source ? decisionsIn(file, text) : programIn(text);
@@ -134,7 +148,8 @@ function selection(file, before, now, testsGone) {
   const areas = [...(before ? old.areas : []), ...(now ? next.areas : [])];
   const invalid = source ? next.wrong : next.lines.length && next.wrong.length;
   const strict = changed ? ["rights", ...areas] : invalid && now ? [...AREAS] : [];
-  if (testsGone && (source || old.lines.length)) strict.push(...old.areas);
+  if (source && isNew && !areasOfFile(file).length && next.lines.length) strict.push(...AREAS);
+  if (testsGone && (source || old.lines.length)) strict.push(...areas);
   return { strict, decisions: source ? areas : undefined };
 }
 
@@ -177,7 +192,14 @@ export function changesOf(folder, from, to) {
     const others = pairs.filter(one => one.file !== file && /^crates\/[^/]+\/src\/(?!.*\/tests\.rs$)/.test(one.file)).map(one => one.now);
     const [was, is] = changed.get(file) ?? [], mayRun = was !== is && ![was, is].includes("000000");
     const testsGone = Math.max(tests[0] - tests[1], leftOut[1].length, 0);
-    return { file, ...selection(file, before, now, testsGone), isNew: was === "000000" || !changed.has(file), decides: mayRun || decisive(file, before) !== decisive(file, withoutNew(file, before, now, others)), testsGone, lost: lostIn(file, before, now, testsGone > 0) };
+    const isNew = was === "000000" || !changed.has(file);
+    const choice = selection(file, before, now, testsGone, isNew);
+    // An old unmarked test can move. Its disappearance already counts at the old path.
+    if (isNew && PROGRAM.test(file) && HAS_TEST.test(now) && !programIn(now).lines.length && !pairs.some(one => !one.now && one.before === now)) choice.strict.push(...AREAS);
+    if (testsGone && SOURCE.test(file)) {
+      for (const commit of [from, to]) choice.strict.push(...moduleAreas(file, path => at(commit, path)));
+    }
+    return { file, ...choice, isNew, decides: mayRun || decisive(file, before) !== decisive(file, withoutNew(file, before, now, others)), testsGone, lost: lostIn(file, before, now, testsGone > 0) };
   });
 }
 

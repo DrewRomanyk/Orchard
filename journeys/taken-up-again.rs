@@ -1,9 +1,9 @@
 // Guards rights, tap, data: taking up or going back starts no agent, and the news come once
-// Runs with: start
-// In Orchard: yes
 //! The owner puts work aside and takes it up again. That starts nothing, whatever they had allowed before, and
 //! the next agent reads once what came meanwhile. Each case runs over real connections to one SQLite file.
 //! The Host, the letters and the agents are stand-ins.
+// Runs with: start
+// In Orchard: yes
 
 mod cuts;
 #[allow(dead_code)] // Each journey uses its own part of it.

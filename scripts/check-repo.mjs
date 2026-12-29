@@ -1,5 +1,5 @@
 import { PROGRAMS, wrongPrograms } from "./programs.mjs";
-import { wrongDecisions } from "./strict.mjs";
+import { SOURCE, wrongDecisions } from "./strict.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -107,8 +107,8 @@ function checkInside() {
   const command = "node scripts/worker-tests.mjs";
   assert.equal(checksOnPage("docs/first-tasks/README.md").filter(line => line === command).length, 1, command);
   assert.deepEqual(wrongPrograms(process.cwd(), packages, PROGRAMS), []);
-  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "crates/*/src/*.rs"], { encoding: "utf8" });
-  assert.deepEqual(files.split("\0").filter(file => file && existsSync(file)).flatMap(file => wrongDecisions(file, read(file))), []);
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "crates/*/src/*"], { encoding: "utf8" });
+  assert.deepEqual(files.split("\0").filter(file => SOURCE.test(file) && existsSync(file)).flatMap(file => wrongDecisions(file, read(file))), []);
 }
 
 // The commands in the table that the owner copies into the project.

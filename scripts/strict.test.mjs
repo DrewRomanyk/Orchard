@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { decisionsIn, wrongDecisions, AREAS, areasOf, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, isOrdinary, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
+import { SOURCE, decisionsIn, wrongDecisions, AREAS, areasOf, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, isOrdinary, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const of = (file, { decides = true, testsGone = 0 } = {}) => areasOf([{ file, decides, testsGone }]).join(",");
@@ -44,8 +44,17 @@ test("a file in crates/ that nobody gave a place counts as all areas", () => {
 });
 
 test("each file of crates/ that is there has its place, and each name in the table is one of a file", () => {
+  // A line can explicitly name all three. Only the fallback to all three means nobody chose.
+  const of = file => {
+    if (SOURCE.test(file)) {
+      const { lines, wrong } = decisionsIn(file, readFileSync(join(root, file), "utf8"));
+      if (wrong) return ALL;
+      if (lines.length) return lines[0];
+    }
+    return areasOf([{ file, decides: true }]).join(",");
+  };
   const files = execFileSync("git", ["ls-files", "crates"], { cwd: root, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(root, file)));
-  assert.deepEqual(files.filter(file => of(file) === ALL && (!/^crates\/[^/]+\/src\/.*\.rs$/.test(file) || decisionsIn(file, readFileSync(join(root, file), "utf8")).wrong)), []);
+  assert.deepEqual(files.filter(file => of(file) === ALL), []);
   const text = execFileSync("cat", [join(root, "scripts/strict.mjs")], { encoding: "utf8" });
   for (const [, crate, names] of text.matchAll(/\b(core|store|host)\("([^"]+)"\)/g)) {
     // `orchard/(a|b)` stands behind the others.
@@ -113,6 +122,9 @@ test("a file can add to its row or give itself a place, and an unreadable line c
     assert.deepEqual(decisionsIn(file, text + body).areas, AREAS);
   }
   assert.deepEqual(wrongDecisions(file, mark + body), []);
+  assert.deepEqual(decisionsIn("crates/store/src/new.sql", "-- Decides: data").areas, ["data"]);
+  assert.deepEqual(decisionsIn("crates/runner/src/tool.sh", "#!/bin/sh\n# Decides: rights").areas, ["rights", "start"]);
+  assert.deepEqual(decisionsIn("crates/store/src/lib.rs", "// Decides start").areas, AREAS);
   assert.deepEqual(decisionsIn("crates/store/src/lib.rs", mark).areas, ["data", "start"]);
   assert.deepEqual(decisionsIn("crates/store/src/lib.rs", "// Decides: nothing").areas, ["data"]);
   assert(isOrdinary(file, "// Decides: nothing"));
@@ -125,6 +137,39 @@ test("a file can add to its row or give itself a place, and an unreadable line c
     write(file, body);
     assert.equal(now(), ALL);
   });
+});
+
+test("a new source file outside the table still needs every area on its first review", () => {
+  const file = "crates/store/src/new.rs";
+  folder({ "README.md": "" }, ({ git, write, now }) => {
+    const program = "journeys/unplaced.rs";
+    write(program, "// Guards nothing\n#[test]\nfn mine() {}\n");
+    assert.equal(now(), ALL);
+    git("add", ".");
+    git("commit", "--quiet", "-m", "Test without a group");
+    write(file, "// Decides: start\nfn a() {}\n");
+    assert.equal(now(), ALL);
+    git("add", ".");
+    assert.equal(now(), ALL);
+    git("commit", "--quiet", "-m", "New");
+    write(file, "// Decides: start\nfn b() {}\n");
+    assert.equal(now(), "start");
+  });
+});
+
+test("a module's extra areas reach its separate tests in the working tree and at both commits", () => {
+  const mark = "// Decides: start\n", body = "#[test]\nfn mine() {}\n";
+  for (const [name, ext, own, expected] of [["rollout", ".rs", "", "rights,start"], ["new", ".rs", "// Decides: nothing\n", "start"], ["new", "/mod.rs", "// Decides: data\n", "data,start"]]) {
+    const base = "crates/core/src/" + name, file = base + "/tests.rs";
+    folder({ [base + ext]: mark + "mod tests;\n", [file]: own + body }, ({ its, git, write, now }) => {
+      assert.deepEqual(insideOf(its, ["start"]), [file]);
+      write(file, own);
+      assert.equal(now(), expected);
+      git("commit", "--quiet", "-am", "Lost a test");
+      write(base + ext, "// Decides: rights\nmod tests;\n");
+      assert.equal(areasOf(changesOf(its, "HEAD~1", "HEAD")).join(","), expected);
+    });
+  }
 });
 
 test("selection lines count on both sides even with no change of code and neither version checked out", () => {

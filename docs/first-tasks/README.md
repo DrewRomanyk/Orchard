@@ -36,7 +36,7 @@ In a test program, put these lines beside its `// Guards` line, above the code.
 
 - [The quick check](../../scripts/quick.mjs) chooses groups by the changed files. Use one or more of `rights`, `room`, `accounts`, `start`, `data`, `outside`, `kinds` and `plugins`. Use `any` to run wherever a guard runs, `none` to guard no other file, or e.g. `slow data, start` to run only for strict changes of those areas. A change of the program itself still gets its own tests.
 - If a worker cannot run the program, say why, e.g. `// In Orchard: no, Needs a local port`. Give the Cargo test the name of the file without `.rs`.
-- A Rust source file in `crates/*/src` that [the table](../../scripts/strict.mjs) does not cover needs e.g. `// Decides: data, rights` above the code. Name one or more of `data`, `rights` and `start`, or write `// Decides: nothing`. A line can only add to the table. Changing any of these lines needs strict review.
+- A source file in `crates/*/src` that [the table](../../scripts/strict.mjs) does not cover needs e.g. `// Decides: data, rights` above the code. Name one or more of `data`, `rights` and `start`, or write `// Decides: nothing`. Use `--` in SQL and `#` in shell scripts. A line can only add to the table. Changing any of these lines needs strict review.
 
 ### Try a result in the browser
 
@@ -113,7 +113,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 - [`strict.mjs`](../../scripts/strict.mjs) says which files make a change strict. Who sees that one is and the files do not say so puts the line `Strict: rights` into the text of the pull request, then takes the label `check` off and puts it on again.
 - A pull request that has all of another open one of this repository in it waits for that one.
-- A new file in `crates/` counts as all three, and afterwards by its place in that table.
+- A new file in `crates/` counts as all three, and afterwards by the table and its own line.
 - **If your change made `main` red,** you repair it. If that takes long, take the change out of `main` first and bring it again later, with a new review and quick check.
 - **A failed quick check stops the merge,** whoever made the fault. Nothing passes yet because `main` has it too, and a failed test of the areas above never will.
 - A review and the Mac's part also count after `main` was merged in without a conflict. After anything else somebody reads the pull request again, and the Mac's part runs again. It also does once somebody pushed over the branch, so merge `main` and do not force. A commit on which a test failed in the Mac's part stays red: `mac` names the tests and does not run them again there. Only a commit with the repair helps, and the Mac's part has to pass there or later before the change merges, also if it needs none. If it says "No result", run it again. The quick check always has to be of the last commit.
