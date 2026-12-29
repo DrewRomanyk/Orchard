@@ -53,6 +53,18 @@ export class Proxy {
     for (const stream of this.#streams) stream.destroy();
   }
 
+  /** What the Host itself says at this address, as a page that signed in through here. It passes by all that a test breaks or slows down. */
+  async ask<T>(path: string): Promise<T> {
+    const headers = [...this.#sessions.values()].at(-1);
+    if (!headers) throw new Error("No page has signed in yet");
+    const answer = await new Promise<IncomingMessage>((done, failed) => {
+      request({ host: "127.0.0.1", port: this.#port, path, headers }, done).on("error", failed).end();
+    });
+    const said = (await buffer(answer)).toString();
+    if (answer.statusCode !== 200) throw new Error(`The Host answered ${answer.statusCode}: ${said}`);
+    return JSON.parse(said) as T;
+  }
+
   /** Signs every page out that signed in through here. The Host does it, as if the owner had done it in another tab. */
   async endSessions(): Promise<void> {
     this.ended = true;

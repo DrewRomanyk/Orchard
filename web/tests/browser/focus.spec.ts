@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { connected, drafted } from "../../mock/story.ts";
-import { audit, dock, expect, pick, sidebar, styled, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, pick, sidebar, styled, test, turning, type Orchard } from "./orchard.ts";
 
 // What comes by itself never takes the keyboard out of what the owner is in. Each test types on after it came.
 
@@ -445,6 +445,116 @@ test("the card of a pause gets the focus as soon as it is there, also after a sl
   await expect(page.locator("#paused")).toHaveCount(0);
   arrives();
   await expect(page.locator("#paused")).toBeFocused();
+});
+
+/** Types this into whatever has the focus, right after the page has drawn the field anew. No key of a person can come sooner. */
+const typeAsItIsExchanged = (page: Page, letter: string) => page.evaluate((letter) => {
+  const was = document.getElementById("wish")!;
+  const look = new MutationObserver(() => {
+    if (was.isConnected || !document.getElementById("wish")) return;
+    look.disconnect();
+    // After what the page itself does as soon as all is drawn, and before any task, such as a timer.
+    queueMicrotask(() => { document.execCommand("insertText", false, letter); document.body.dataset.exchanged = "yes"; });
+  });
+  look.observe(document, { subtree: true, childList: true });
+}, letter);
+const exchanged = (page: Page) => expect(page.locator("body")).toHaveAttribute("data-exchanged", "yes");
+
+/** Takes the Lead of this project away, and gives back what it was. */
+function withoutLead(mock: Orchard["mock"], id = "prj-pack") {
+  const lead = mock.project(id).lead!;
+  mock.world.leadTalk.delete(id);
+  delete mock.project(id).lead;
+  return lead;
+}
+
+for (const [what, change] of [
+  ["the project gets its first Lead", (mock: Orchard["mock"], lead: ReturnType<typeof withoutLead>) => { mock.project("prj-pack").lead = lead; }],
+  ["the project loses its Lead", (mock: Orchard["mock"]) => { withoutLead(mock); }],
+] as const) test(`no letter is lost while ${what} in another window`, async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const wish = page.locator("#wish");
+  const without = page.getByText("has no Lead yet");
+  const gets = what.includes("first");
+  const lead = gets ? withoutLead(mock) : mock.project("prj-pack").lead!;
+  await orchard.open("projects/prj-pack/new");
+  await expect(without).toHaveCount(gets ? 1 : 0);
+  await expect(wish).toBeFocused();
+  // In the middle of the text, where one that only gets the focus back would write at its start or end.
+  await page.keyboard.type("Rin by day");
+  for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowLeft");
+  await typeAsItIsExchanged(page, "g");
+  change(mock, lead);
+  mock.changed([], ["prj-pack"]);
+  await exchanged(page);
+  await page.keyboard.type(" only");
+  await expect(wish).toHaveValue("Ring only by day");
+  await expect(without).toHaveCount(gets ? 0 : 1);
+});
+
+test("a letter for one project is not written to another one that the owner went to", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  withoutLead(mock);
+  await orchard.open("projects/prj-pack/new");
+  await expect(page.locator("#wish")).toBeFocused();
+  await typeAsItIsExchanged(page, "g");
+  await page.evaluate(() => { location.hash = "#/projects/prj-orchard/new"; });
+  await exchanged(page);
+  await expect(page.locator("#wish")).toHaveValue("");
+});
+
+test("what was marked in the field stays marked when it is drawn anew", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = withoutLead(mock);
+  await orchard.open("projects/prj-pack/new");
+  const wish = page.locator("#wish");
+  await expect(wish).toBeFocused();
+  await page.keyboard.type("Ring by day");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+ArrowLeft");
+  const marked = () => wish.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd, el.selectionDirection]);
+  expect(await marked()).toEqual([8, 11, "backward"]);
+  mock.project("prj-pack").lead = lead;
+  mock.changed([], ["prj-pack"]);
+  await expect(page.getByText("has no Lead yet")).toHaveCount(0);
+  // On some computers the next key would otherwise take from the other end of it.
+  expect(await marked()).toEqual([8, 11, "backward"]);
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.type(" at night");
+  await expect(wish).toHaveValue("Ring by at night");
+});
+
+// Two fields to a Lead stand beside each other there. On a phone the panel takes the place of the page.
+for (const [whose, project] of [["another project", "Orchard"], ["the same project", "Engineering pack"]] as const)
+  for (const gets of [true, false]) test(`who writes in the panel for ${whose} stays there while the project of the page ${gets ? "gets its first" : "loses its"} Lead`, async ({ page, orchard }) => {
+    test.skip(phone(), "There is one field at a time.");
+    const { mock } = orchard;
+    const lead = gets ? withoutLead(mock) : undefined;
+    await orchard.open("projects/prj-pack?panel=turn.h2");
+    const field = turning(page).getByRole("textbox", { name: "What do you want from the Lead?" });
+    const beside = page.locator("#main").getByRole("textbox", { name: "Ask the Lead of Engineering pack" });
+    await turning(page).getByRole("button", { name: /^Project: / }).click();
+    await page.getByRole("menuitemradio", { name: project, exact: true }).click();
+    await expect(turning(page).getByRole("button", { name: `Project: ${project}` })).toBeVisible();
+    await expect(beside).toBeVisible();
+    await field.click();
+    await page.keyboard.type("Rin");
+    await typeAsItIsExchanged(page, "g");
+    if (lead) mock.project("prj-pack").lead = lead;
+    else withoutLead(mock);
+    mock.changed([], ["prj-pack"]);
+    await exchanged(page);
+    await page.keyboard.type(" only by day");
+    await expect(field).toHaveValue("Ring only by day");
+    await expect(beside).toHaveValue("");
+  });
+
+test("two threads beside each other have a field of their own each, so no letter can go on in the other one", async ({ page, orchard }) => {
+  test.skip(phone(), "There is one field at a time.");
+  await orchard.open("threads/h1?panel=thread.h2");
+  const fields = page.getByRole("textbox", { name: "Write back" });
+  await expect(fields).toHaveCount(2);
+  const ids = await fields.evaluateAll((all) => all.map(({ id }) => id));
+  expect(new Set(ids).size, ids.join(" and ")).toBe(2);
 });
 
 for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the field"} while another window gives the project its first Lead ${stays ? "goes on in the same place" : "does not get it back"}`, async ({ page, orchard }) => {
