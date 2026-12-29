@@ -1704,6 +1704,8 @@ impl OwnerDesk for Orchard {
         for artifact in self.store.stopped_actions(SPACE, project).await? {
             self.rules_soon(&artifact);
         }
+        // Nothing was asked in the pause.
+        self.asks_anew_soon().await?;
         self.full_project(project).await
     }
 

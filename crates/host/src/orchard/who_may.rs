@@ -411,8 +411,8 @@ impl Orchard {
         Ok(())
     }
 
-    /// The question of a rule goes away with it and with the yes to its kind, and another one can count now that was
-    /// set for more.
+    /// Something changed at which the next regular look would ask only later: another rule, another yes to a kind or the
+    /// end of a pause.
     pub(super) async fn asks_anew_soon(&self) -> Reply<()> {
         for artifact in self.store.artifacts_that_rest(SPACE).await? {
             self.rules_soon(&artifact);
