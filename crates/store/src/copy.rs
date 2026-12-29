@@ -187,7 +187,7 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 18] = [
+const ALLOWED: [Allowed; 19] = [
     // Before the accounts, which would end it for another reason.
     Allowed {
         table: "limit_choices",
@@ -475,7 +475,7 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 17] = [
+    const COUNTS: [(&str, &str); 18] = [
         // Its accounts have nothing that could end, so nothing else ends it.
         (
             "INSERT INTO limit_choices(space,account,step,onto,at,by)

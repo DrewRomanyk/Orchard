@@ -747,7 +747,7 @@ fn talking(assignment: Assignment, talk: &Talk, standing: &Standing) -> Assignme
         (RunFor::Lead { .. }, true, true) => INTERRUPTED_LEAD,
         (RunFor::Thread, true, true) => INTERRUPTED_THREAD,
         (_, true, false) if talk.began_step => GOES_ON,
-        (_, true, false) => NEXT_STEP,
+        (RunFor::Logs { .. }, true, _) | (_, true, false) => NEXT_STEP,
         (_, false, _) => &assignment.task,
     };
     Assignment {
