@@ -622,7 +622,7 @@ test("a quick check says that a change needs no test only if nothing that has te
   // Of a check in parts only the plan knows it.
   const tell = `${root}-testless.json`, planned = file => (of([file], [], "--plan", tell), JSON.parse(readFileSync(tell, "utf8")).testless);
   assert.deepEqual([planned("docs/handoff.md"), planned("web/src/screens/Home.tsx")], [2, false]);
-  for (const part of ["small", "lint"]) assert.doesNotMatch(of(["docs/handoff.md"], [], "--part", part, "--tell", tell).said, SAYS, part);
+  for (const part of ["small", "lint"]) assert.doesNotMatch(of(["docs/handoff.md"], [], "--part", part, "--tell", tell).said, /No test is needed/, part);
   rmSync(tell);
   for (const [name, files, ends] of [
     ["a step failed", ["docs/handoff.md"], [["check-repo", 1]]],
