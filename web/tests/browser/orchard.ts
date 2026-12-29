@@ -34,6 +34,21 @@ export const test = base.extend<{ orchard: Orchard }>({
   },
 });
 
+/** Holds a request at the mock until the test releases it. WebKit can go past a Playwright route. */
+export function holdRequest(mock: Mock, method: "GET" | "POST", path: string) {
+  const arrived = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  const handle = mock.handle.bind(mock);
+  mock.handle = async (req, res) => {
+    if (req.method === method && req.url === path) {
+      arrived.resolve();
+      await answer.promise;
+    }
+    return handle(req, res);
+  };
+  return { asked: arrived.promise, release: answer.resolve };
+}
+
 /** The page with every component, under the same policy. Opens it before the test. */
 export const testComponents = base.extend<{ url: string }>({
   url: [async ({ page, reuseContext }, use) => {
