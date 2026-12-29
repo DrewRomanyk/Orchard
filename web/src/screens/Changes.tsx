@@ -108,7 +108,7 @@ function Says({ phase, view: { task } }: { phase: Phase; view: TaskView }): Reac
   if (!result && review) return <>An earlier version, <code>{short(review.commit)}</code></>;
   if (!result) return save ? `Save ${save.number}` : phase.status === "left_out" && "Left out";
   const found = result.findings?.length ?? 0;
-  if (result.review) return <>{isReviewer(task, phase) && isOlder(task, phase) ? "An earlier version" : result.review.word === "clear" ? "Clear" : found ? count(found, "open finding") : "Findings"}, <code>{short(result.commit)}</code></>;
+  if (result.review) return <>{isReviewer(task, phase) && isOlder(task, phase) ? "An earlier version" : result.review.word === "clear" ? "Clear" : found ? count(found, "open finding") : "Findings"}{result.review.scope === "outside" && ", outside what you approved"}, <code>{short(result.commit)}</code></>;
   const { decision } = result;
   return <>{decision ? decision.kind === "accepted" ? `Accepted by ${decision.leadSaid === undefined ? "you" : "the Lead"}` : "Sent back" : result.offer?.with === "lead" ? "With the Lead" : "Not decided yet"}, <code>{short(result.commit)}</code></>;
 }

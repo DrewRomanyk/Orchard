@@ -439,7 +439,8 @@ mod tests {
         );
         fits::<FinishPhase>(
             Tool::FinishPhase,
-            json!({"summary": "Done.", "gaps": ["Windows"], "review": "findings", "handled": ["m-1"],
+            json!({"summary": "Done.", "gaps": ["Windows"], "review": "findings", "scope": "outside",
+                "outside": ["A dark mode"], "handled": ["m-1"],
                 "howToTry": {"command": ["node", "serve.mjs"], "opens": "/", "note": "Made-up data."},
                 "findings": [{"weight": "small", "text": "Late.", "evidence": "Read.", "place": {"file": "a.rs", "line": 1}}]}),
         );

@@ -263,7 +263,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   const checks = ready && phase ? checksFor(ready.commit, phase) : [];
   const speaks = ready && task ? against(ready, checks, task, project) : [];
   const decision = useShown(ready && task && {
-    result: { id: ready.id, commit: ready.commit, publication: ready.publication, summary: ready.summary, gaps: ready.gaps, findings: ready.findings, review: ready.review?.word },
+    result: { id: ready.id, commit: ready.commit, publication: ready.publication, summary: ready.summary, gaps: ready.gaps, findings: ready.findings, review: ready.review?.word, scope: ready.review?.scope, outside: ready.outside },
     design: approved(task), checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     steered: ready.steered, offer: ready.offer, newest: task.design.edit && task.design.latest.number, older: olderOf(task, project),
   }, {

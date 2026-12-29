@@ -696,6 +696,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "how_to_try",
             "TEXT CHECK (json_valid(how_to_try))",
         ),
+        // What a review from before did not say stays unknown.
+        (
+            "results",
+            "outside",
+            "TEXT CHECK (json_type(outside) = 'array')",
+        ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),

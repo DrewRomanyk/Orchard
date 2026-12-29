@@ -60,7 +60,7 @@ What the names of a step's fields do not say:
 | `skills` | Skills of this pack to read first |
 | `proof` | What must be shown before the step can end |
 | `earlierResults` | The earlier steps whose results the worker gets, of whatever phase. Left out, it gets all of them. `[]` gives it none. One that is off has none to give. A step that goes on with the agent of its phase cannot leave out what this agent knows already. |
-| `review` | This step is the [independent review](../../docs/decisions/012-who-decides.md#what-makes-a-review-independent) of what earlier ones changed. It always has an agent of its own, without `ownAgent`, and no step goes on from it. It has to be `readOnly` and come after one that may change files. Its result ends with [one word](../../docs/decisions/012-who-decides.md#the-word-of-a-review), `clear` or `findings`. |
+| `review` | This step is the [independent review](../../docs/decisions/012-who-decides.md#what-makes-a-review-independent) of what earlier ones changed. It always has an agent of its own, without `ownAgent`, and no step goes on from it. It has to be `readOnly` and come after one that may change files. Its result ends with [one word](../../docs/decisions/012-who-decides.md#the-word-of-a-review), `clear` or `findings`. Orchard itself also asks it [whether the change stayed inside the design](../../docs/decisions/012-who-decides.md#whether-the-change-stayed-inside-the-design), so no pack has to. |
 | `accept` | [Who should accept its result](#who-decides) |
 
 **A flat list still works.** Then `phases` holds the steps themselves, without `steps`, and each has an agent of its own. It means what it always meant, and a task keeps the same text. One file has one form.

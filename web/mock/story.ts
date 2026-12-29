@@ -685,7 +685,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
         run: run(1, "acc-claude", 490, { endedAt: ago(470), ending: "finished" }),
         save: { number: 1, commit: "b7c4410e9d2f", note: "Findings only", at: ago(470) },
         checks: [{ name: "Repository checks", state: "pass", commit: "b7c4410e9d2f", attempt: 1 }, { name: "Recovery journey", state: "pass", commit: "b7c4410e9d2f", attempt: 1 }],
-        result: { id: "res-index-r", commit: "b7c4410e9d2f", publication: 1, revision: 1, at: ago(470), summary: "No problem found. All four commands run as written.", gaps: [], review: { word: "clear", generation: 1 }, decision: { kind: "accepted", by: "Drew", at: ago(450) } },
+        result: { id: "res-index-r", commit: "b7c4410e9d2f", publication: 1, revision: 1, at: ago(470), summary: "No problem found. All four commands run as written.", gaps: [], review: { word: "clear", generation: 1, scope: "inside" }, decision: { kind: "accepted", by: "Drew", at: ago(450) } },
       }),
     ],
   });

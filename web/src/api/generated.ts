@@ -1106,6 +1106,12 @@ export type ChangeReview = {
   generation: number,
   at: string,
   word: ReviewWord,
+  scope: ReviewScope,
+  /**
+   * Each part of the change that is outside the approved design, in the reviewer's words. Only a
+   * claim of theirs.
+   */
+  outside: Array<string>,
   summary: string,
   /** What it should have looked at and could not. */
   gaps: Array<string>,
@@ -3411,6 +3417,11 @@ export type PhaseResult = {
   testIt?: TestIt,
   /** Present if its phase is the independent review. */
   review?: Reviewed,
+  /**
+   * What reviews of exactly this commit say is outside the approved design, oldest first. One that
+   * went back or was replaced still counts. Absent if none says so.
+   */
+  outside?: Array<OutsideClaim>,
   /** What a review found, the heaviest first. Absent if it has no such list. */
   findings?: Array<Finding>,
   /**
@@ -4182,7 +4193,21 @@ export type Reviewed = {
   word: ReviewWord,
   /** Its run in the phase. */
   generation: number,
+  /** Absent if nobody asked it, because it reviews a design or somebody else's pull request. */
+  scope?: ReviewScope,
 };
+
+/** What one reviewer says, and nothing that Orchard checked. */
+export type OutsideClaim = {
+  resultId: string,
+  phaseId: string,
+  /** The run of that phase which said it. */
+  generation: number,
+  /** At least one, in the reviewer's words. */
+  parts: Array<string>,
+};
+
+export type ReviewScope = "inside" | "outside" | "unknown";
 
 export type RevisionLine = {
   number: number,

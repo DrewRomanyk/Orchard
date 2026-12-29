@@ -454,7 +454,12 @@ const REVIEW: &str = "This phase is the independent review. Its result ends with
     `purpose` still says that each finding is a gap. It is no gap that a \
     command of the project cannot run inside a run, because checks are Orchard's part. Name that \
     command in `summary`. `clear` goes only with empty `gaps` and findings that are all `small`. The \
-    word is yours, and Orchard does not test it. It approves nothing.";
+    word is yours, and Orchard does not test it. It approves nothing. Say also in `scope` whether the \
+    change stayed inside `design`, which the owner approved: `inside`, or `outside` with each part that \
+    it does not ask for in the list `outside`, in plain words for the owner. Compare the whole change \
+    with it, also a part that is good, small or explained by its worker. That is another question than \
+    `review`, so `clear` can stand beside `outside`. If you cannot tell, leave `scope` out and say why in \
+    `summary`. Then the owner looks. You cannot widen the design, and only the owner can.";
 
 const REVIEW_OF_A_DESIGN: &str = "This phase is the independent review of the one version of a design \
     that `designSoFar` holds, before the owner decides on it. Its result ends with one word in `review` \

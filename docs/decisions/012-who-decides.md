@@ -60,6 +60,18 @@ A phase marked with `review` ends with `clear`, which means that nothing has to 
 - **Reviews from before there was a list** have what they found in their gaps. Nobody can tell that from what was not checked, so the page says that it can be either.
 - What an accepted review found and its gaps stand in the [text proposed for a pull request](014-publishing.md). That is wanted.
 
+### Whether the change stayed inside the design
+
+The review of a change also says `inside`, or `outside` with each part that the approved design does not ask for.
+
+- **It is another question than `clear`.** A part can be good and still be something that nobody approved.
+- **Outside goes to the owner, and so does no word.** It holds whatever conditions were named, and the Lead cannot overrule it. A reviewer that cannot tell leaves it out, because one that is made to answer would guess.
+- **One among several is enough.** If any review of the commit says outside, a later or another `inside` changes nothing until there is another commit or approval. If one that counts did not say, that is unknown. The same step can still say it when it runs again.
+- **A review only claims it.** The owner sees the parts in the reviewer's words beside the result, with who said it, and Orchard compares nothing itself. No review widens a design. If the owner accepts the result, the design stays as it is.
+- **It is asked only about an approved design.** The review of a design comes before there is one, and nobody approved one for [somebody else's pull request](016-review-of-others.md). A result that nobody reviewed yet, such as that of Implement, is not held up by this, because [accepting comes before the review](#012--who-decides-at-a-checkpoint).
+- **A review from before Orchard asked is unknown.** One that is with the Lead then goes to the owner as soon as the Lead says yes, and later results of the same commit do too, until the review ran again.
+- **The [text proposed for a pull request](014-publishing.md) leaves these parts out,** because they say what the owner approved and nothing is missing.
+
 ### What becomes of a finding in a change
 
 The owner reads the findings beside the code and chooses for each: follow, set aside or ask, with their own words. One tap sends them to the agent that made the change, and it goes on.
@@ -111,6 +123,7 @@ The last two rows cannot be changed. Whoever wrote an edit cannot pass it.
 A Lead can always say that it is unsure, but it can also be sure and wrong. So with `lead_when_sure` the Host also looks for signs:
 
 - The result names a gap, or a review of this commit found something or gave no clear word.
+- A review of this commit says that a part of the change is [outside the approved design](#whether-the-change-stayed-inside-the-design), or did not say whether one is.
 - The Lead answered a question itself in this phase. It would accept what rests on its own reading. If the same agent does several steps, an answer in one of them counts for all, also after a new agent took over.
 - The change touches a file whose name stands in a check's own command, or one that agents follow, such as `AGENTS.md`.
 - A check changed or ran again after Orchard looked at the change.
@@ -128,6 +141,7 @@ In the step that stores the Lead's answer, the Host compares everything that [th
 The [rules](../../crates/core/src/accept.rs) and the [step](../../crates/store/src/lead_accepts.rs) have a [test](../../journeys/lead-accepts.rs) for each way around the owner. What closes the less obvious ones:
 
 - **Accept something else than it read:** its yes is refused until it was given [every part](../../contracts/worker-tools/README.md#the-lead-and-a-result), and names one result.
+- **Accept what nobody asked for:** one review that says outside, or nothing about it, gives the result to the owner.
 - **Accept its own work, or steer the review:** only a worker makes a result, only the Lead has the tool, and an answer of the Lead in that phase sends the result to the owner.
 - **Tire the owner out:** the Lead cannot send work back, so no round goes on without a tap.
 - **Decide while the owner is at it:** whoever is stored first counts. The owner can reopen what the Lead accepted.

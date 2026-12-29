@@ -215,10 +215,11 @@ impl Store {
         gaps: &[String],
         review: Option<Word>,
     ) -> Result<Finished> {
-        (self.finish_review(worker, saving, summary, gaps, review, &[], None, &[])).await
+        (self.finish_review(worker, saving, summary, gaps, review, None, &[], None, &[])).await
     }
 
-    /// The same, with what a review found, with how the owner could try the result if their project does
+    /// The same, with what a review found, with the parts of the change that it says are outside the
+    /// approved design, or `None` if it did not say, with how the owner could try the result if their project does
     /// not say it yet, and with what became of the findings that the owner sent to this phase.
     #[allow(clippy::too_many_arguments)]
     pub async fn finish_review(
@@ -228,6 +229,7 @@ impl Store {
         summary: &str,
         gaps: &[String],
         review: Option<Word>,
+        outside: Option<&[String]>,
         findings: &[Finding],
         how_to_try: Option<&HowToTry>,
         answered: &[FindingAnswer],
@@ -240,11 +242,13 @@ impl Store {
         let heavy = findings.iter().filter(|one| one.weight != Weight::Small);
         let open = gaps.len() + heavy.count();
         let (gaps, listed) = (json(gaps), json(findings));
+        let outside = outside.map(json);
         let how_to_try = how_to_try.map(HowToTry::kept);
         let mut tx = self.write().await?;
         let before: Option<String> = sqlx::query_scalar(
             "SELECT id FROM results WHERE space=? AND phase=? AND generation=?
-            AND summary=? AND gaps=? AND review IS ? AND findings=? AND how_to_try IS ?",
+            AND summary=? AND gaps=? AND review IS ? AND outside IS ? AND findings=?
+            AND how_to_try IS ?",
         )
         .bind(space)
         .bind(phase)
@@ -252,6 +256,7 @@ impl Store {
         .bind(summary)
         .bind(&gaps)
         .bind(review.map(Word::name))
+        .bind(&outside)
         .bind(&listed)
         .bind(&how_to_try)
         .fetch_optional(&mut *tx)
@@ -276,12 +281,16 @@ impl Store {
         .bind(phase)
         .fetch_one(&mut *tx)
         .await?;
-        let has_list = is_review || is_of_pull_request(&mut tx, space, task).await?;
+        let of_others = is_of_pull_request(&mut tx, space, task).await?;
+        let has_list = is_review || of_others;
         if !findings.is_empty() && !has_list {
             return Ok(Finished::NoList);
         }
         if let Err(misfit) = may_end(is_review, review, open) {
             return Ok(Finished::Misfit(misfit));
+        }
+        if outside.is_some() && (!is_review || designs || of_others) {
+            return Ok(Finished::Misfit(Misfit::NoScope));
         }
         if designs && !is_review && !has_design {
             return Ok(Finished::NoDesign);
@@ -303,7 +312,7 @@ impl Store {
         let id = new_id(&mut tx, "r").await?;
         sqlx::query(
             "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
-            review,findings,how_to_try) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            review,outside,findings,how_to_try) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&id)
@@ -315,6 +324,7 @@ impl Store {
         .bind(summary)
         .bind(&gaps)
         .bind(review.map(Word::name))
+        .bind(&outside)
         .bind(&listed)
         .bind(&how_to_try)
         .execute(&mut *tx)

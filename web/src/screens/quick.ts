@@ -76,13 +76,16 @@ function foundInShort(findings: Finding[]): string {
 export const isCut = ({ summary }: Pick<PhaseResult, "summary">): boolean => summary.length > WORDS;
 
 export function against(result: PhaseResult, checks: unknown[], task: Pick<Task, "id" | "design" | "designing">, project: Project | undefined): Against[] {
-  const { gaps, findings = [], review, offer, steered } = result;
+  const { gaps, findings = [], outside = [], review, offer, steered } = result;
+  const beyond = [...new Set(outside.flatMap(({ parts }) => parts))];
   const { word, newest } = textAt(task, "design");
   const found: (Against | false | undefined)[] = [
     isCut(result) && { title: "What the worker says it made", all: [result.summary] },
     checks.length === 0 && { all: ["This task has no checks, so nothing but the worker’s word supports this result."] },
     findings.length > 0 ? { few: foundInShort(findings), title: "What the reviewer found", all: findings }
       : review?.word === "findings" && { few: "The review says: findings", all: ["Something has to be repaired or could not be checked."] },
+    beyond.length > 0 && { few: `A review says that ${count(beyond.length, "part")} ${beyond.length === 1 ? "is" : "are"} outside what you approved`, title: "Outside what you approved, as a review says", all: beyond },
+    review?.scope === "unknown" && { few: "The review does not say if it stays inside what you approved", all: ["The review did not say whether the change stayed inside what you approved."] },
     gaps.length > 0 && { few: `The ${review ? "reviewer" : "agent"} names ${count(gaps.length, "gap")}`, title: review ? titleOfGaps(review.word, findings) : "What the worker did not show", all: gaps },
     offer?.because !== undefined && { few: offer.note || offer.repair ? "The Lead leaves it to you" : bareEnd(offer.because), title: "Why you have this, and not the Lead", all: [offer.because, offer.note, offer.repair].filter((one) => one !== undefined && one !== "") as string[] },
     steered?.word === "yes" && { few: "Somebody also wrote to this agent", all: [steeredSays(steered)] },

@@ -9,7 +9,7 @@ use orchard_core::{
     document::Mentions,
     lead::MINUTES,
     phase::Status,
-    review::Word,
+    review::{Scope, Word},
     touched::Touched,
 };
 use sqlx::{Result, Row, SqliteConnection};
@@ -608,8 +608,8 @@ async fn why_owner(
     };
     // A review that said no about this commit counts also after somebody asked for another one. The
     // review of a design counts its yes in another table, so its number can be the same by chance.
-    let reviews: Vec<(String, String, bool)> = sqlx::query_as(
-        "SELECT r.phase, r.review, r.superseded=0 AND r.decision IS NOT 'sent_back'
+    let reviews: Vec<(String, String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT r.phase, r.review, r.superseded=0 AND r.decision IS NOT 'sent_back', r.outside
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
         WHERE r.space=? AND p.task=? AND p.designs=0 AND r.files=? AND r.publication=?
         AND r.review IS NOT NULL ORDER BY r.rowid",
@@ -620,8 +620,14 @@ async fn why_owner(
     .bind(found.publication)
     .fetch_all(&mut *tx)
     .await?;
-    let newest = reviews.iter().rfind(|(.., counts)| *counts);
-    let review = newest.and_then(|(_, word, _)| Word::named(word));
+    let newest = reviews.iter().rfind(|(_, _, counts, _)| *counts);
+    let review = newest.and_then(|(_, word, ..)| Word::named(word));
+    let mut scopes = Vec::with_capacity(reviews.len());
+    for (_, _, counts, outside) in &reviews {
+        let outside: Option<Vec<String>> = outside.as_deref().map(from_json).transpose()?;
+        scopes.push((Scope::of(outside.as_deref()), *counts));
+    }
+    let of_pull_request = is_of_pull_request(tx, space, found.task()).await?;
     let review_steered = match newest {
         Some((phase, ..)) => lead_answered(tx, space, phase).await?,
         None => false,
@@ -638,10 +644,13 @@ async fn why_owner(
     .fetch_one(&mut *tx)
     .await?;
     let seen = Seen {
-        of_pull_request: is_of_pull_request(tx, space, found.task()).await?,
+        of_pull_request,
         checks,
         review,
-        found_something: (reviews.iter()).any(|(_, word, _)| word == Word::Findings.name()),
+        found_something: (reviews.iter()).any(|(_, word, ..)| word == Word::Findings.name()),
+        outside_design: scopes.iter().any(|(says, _)| *says == Scope::Outside),
+        // Nobody approved the design of somebody else's change, so its reviewer is not asked.
+        scope_unknown: !of_pull_request && scopes.contains(&(Scope::Unknown, true)),
         review_steered,
         names_gaps: !from_json::<Vec<String>>(&gaps)?.is_empty(),
         lead_answered: lead_answered(tx, space, &found.phase).await?,
