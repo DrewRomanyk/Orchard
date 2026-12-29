@@ -45,6 +45,7 @@ impl Reading {
                 args: Vec::new(),
                 tools: Vec::new(),
             },
+            only_orchard: false,
             conversation: None,
             token: None,
             model: None,

@@ -174,6 +174,8 @@ pub struct Parts {
     reads_logs: log_readers::Kept,
     /// The rollouts that go on by themselves right now.
     moving: Mutex<BTreeSet<String>>,
+    /// Those whose logs somebody gets now.
+    fetching: Mutex<BTreeSet<String>>,
     /// Something can be read now that could not be read before.
     look_soon: Notify,
     /// Something happened that a kind may want to hear.
@@ -406,6 +408,7 @@ impl Orchard {
             artifacts: artifacts::Looks::default(),
             reads_logs: log_readers::Kept::default(),
             moving: Mutex::default(),
+            fetching: Mutex::default(),
             look_soon: Notify::new(),
             moments_soon: Notify::new(),
             checks: checks::Checks::default(),

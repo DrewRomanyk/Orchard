@@ -22,7 +22,7 @@ use crate::{
     board::Board,
     commands::{Refusal, Tap, Tapped, Touches},
     contained,
-    log_readers::{self, Fetched, LogReader, LogsView, Reader},
+    log_readers::{self, LogReader, LogsHere, LogsView, Reader},
     tasks::project_of,
     values::{from_json, json, new_id},
     waits::{By, NewWait, Plan, set},
@@ -180,8 +180,7 @@ pub struct Looked<'a> {
     pub place: AtPlace,
     /// `None` if nobody asked, because as far as Orchard knew nobody has the flag.
     pub measured: Option<&'a [Option<Measured>]>,
-    /// `None` if nobody asked, because it did not say yet that somebody has to read them.
-    pub logs: Option<Fetched<'a>>,
+    pub logs: LogsHere<'a>,
     /// `None` if its kind cannot do it any more.
     pub way: Option<Way<'a>>,
     pub kind: &'a OfKind,
@@ -353,6 +352,7 @@ fn stored(said: &Next) -> Stands {
                 },
             ),
             Why::ClockWentBack => word("clock_went_back"),
+            Why::LogsAreFetched => word("logs_are_fetched"),
             Why::LogsAreRead => word("logs_are_read"),
             Why::LogsUnknown(at) => Stands {
                 at: Some(*at),
@@ -410,6 +410,7 @@ fn read(text: &str) -> Result<Next> {
             has: share()?,
         }),
         "clock_went_back" => Next::Stands(Why::ClockWentBack),
+        "logs_are_fetched" => Next::Stands(Why::LogsAreFetched),
         "logs_are_read" => Next::Stands(Why::LogsAreRead),
         "nobody_read_logs" => Next::Stands(Why::LogsUnknown(one.at.ok_or_else(other)?)),
         _ => return Err(other()),
@@ -1359,17 +1360,21 @@ impl Store {
         }
         let (at, mut said) = next(&schedule, &given);
         let mut reading = None;
+        if matches!((&said, looked.logs), (Next::Reads(_), LogsHere::Coming)) {
+            said = Next::Stands(Why::LogsAreFetched);
+        }
         if let (Next::Reads(_), Some(reader)) = (&said, &reader) {
-            let Some(fetched) = looked.logs.filter(|logs| logs.from == at.since) else {
-                return Ok(FlagMove::LookAtLogs(at.since));
+            let fetched = match looked.logs {
+                LogsHere::Here(fetched) if fetched.from == at.since => fetched,
+                _ => return Ok(FlagMove::LookAtLogs(at.since)),
             };
             let project: &str = row.try_get("project")?;
-            let why_not = reader.why_not(&mut tx, project, &fetched).await?;
+            let agent = reader.may_begin(&mut tx, project, &fetched).await?;
             let failed = given.logs.last.filter(|last| last.says == Says::CannotTell);
             let read = Read {
-                says: match why_not {
-                    Some(_) => Says::CannotTell,
-                    None => Says::Reads,
+                says: match agent {
+                    Err(_) => Says::CannotTell,
+                    Ok(_) => Says::Reads,
                 },
                 until: fetched.until,
                 at: now,
@@ -1377,7 +1382,7 @@ impl Store {
             };
             given.logs.last = Some(read);
             said = next(&schedule, &given).1;
-            reading = Some((read, why_not, fetched));
+            reading = Some((read, agent));
         }
         // Whoever waits for the change asks for it as well, or it would wait for a look by chance.
         let needs_place = matches!(
@@ -1426,7 +1431,7 @@ impl Store {
         if let Some(reader) = &reader {
             let waits_since = reader.waits_since;
             let waits_since = match &said {
-                Next::Stands(Why::LogsAreRead | Why::LogsUnknown(_))
+                Next::Stands(Why::LogsAreFetched | Why::LogsAreRead | Why::LogsUnknown(_))
                 | Next::Asks(Ask::LogsUnknown(_)) => waits_since.or(Some(now)),
                 // It can pass, and says nothing about the logs.
                 Next::Stands(Why::FlagUnknown | Why::NumberUnknown(_)) => waits_since,
@@ -1434,9 +1439,10 @@ impl Store {
             };
             reader.waits(&mut tx, waits_since).await?;
             // After what changes the step, because that stops whoever reads.
-            if let Some((read, why_not, fetched)) = &reading {
+            if let Some((read, agent)) = &reading {
                 let step = (at.share, at.since);
-                let begun = reader.begin(&mut tx, step, *read, why_not.as_deref(), fetched);
+                let agent = agent.as_ref().copied().map_err(|why| &**why);
+                let begun = reader.begin(&mut tx, step, *read, agent);
                 handed = begun.await?;
             }
         }

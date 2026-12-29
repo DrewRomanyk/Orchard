@@ -133,6 +133,14 @@ impl Shop {
         Orchard::start_as(&self.place, Some(OFTEN))
     }
 
+    pub fn host_with(&self, more: &[(&str, &str)]) -> Orchard {
+        let program = Path::new(env!("CARGO_BIN_EXE_orchard"))
+            .canonicalize()
+            .unwrap();
+        let all = [&[OFTEN], more].concat();
+        Orchard::start_with(&program, &self.place, &all)
+    }
+
     /// The task with everything that its design names, not approved yet.
     pub fn task(&self, host: &Orchard) -> String {
         self.task_of(host, BUILD_A_CHANGE)

@@ -39,7 +39,9 @@ use super::{
     disk_room::{Door, Taken},
     fault,
     held_room::HeldRoom,
-    lock, places,
+    lock,
+    log_readers::WITHOUT_LOGS,
+    places,
     reading::{PART, Reading},
     runner, sentence,
 };
@@ -807,8 +809,10 @@ impl Orchard {
             };
             self.live.is_laid_out(&worker);
             // The disk can fill up while its folder is made. Nothing of it ran, so it waits after all.
+            // Only who reads a log does not: the log gets old, and the owner has to hear of it in time.
             let could_not = end.reason == Some(Because::NotStarted) && remains.is_none();
-            if could_not && !self.live.has_begun(&worker) && self.lacks_room(&worker).await {
+            let waits = could_not && !self.reads_logs.has(&worker);
+            if waits && !self.live.has_begun(&worker) && self.lacks_room(&worker).await {
                 continue;
             }
             break (end, remains);
@@ -1118,7 +1122,9 @@ impl Orchard {
                 (Role::Lead, LEAD, Some(project))
             }
             RunFor::Logs { .. } => {
-                self.has_logs(worker)?;
+                if !self.reads_logs.has(worker) {
+                    return Err(Refusal::new(Problem::Failed, WITHOUT_LOGS));
+                }
                 (Role::Logs, LOGS, None)
             }
             RunFor::Thread => {
@@ -1181,6 +1187,7 @@ impl Orchard {
                 files: tools.files,
                 task: task.into(),
                 mcp,
+                only_orchard: role == Role::Logs,
                 conversation: None,
                 token: None,
                 model,
@@ -1262,8 +1269,11 @@ impl Orchard {
         for event in batch.drain(..) {
             match event {
                 Event::Line(line) => {
-                    let line = new_line(line);
-                    lines.extend(self.reads_logs.without_them(worker, line));
+                    // Whatever the agent of a log says, thinks or gets can hold a part of it, also what
+                    // went wrong. The log of its run is kept for long.
+                    if !self.reads_logs.has(worker) {
+                        lines.push(new_line(line));
+                    }
                 }
                 Event::Sign => gave_sign = true,
                 Event::Answered(answered) => self.name_model(worker, answered).await,
@@ -1496,7 +1506,11 @@ impl Orchard {
             Failure::UsageLimit { .. } => (String::new(), Some(NO_RESET)),
             _ => (String::new(), None),
         };
-        let account = self.standing(worker).await.map(|standing| standing.account);
+        let standing = self.standing(worker).await;
+        if let Ok(RunFor::Logs { .. }) = standing.as_ref().map(|standing| &standing.is_for) {
+            return (without_words(&failure, &until), limited_until);
+        }
+        let account = standing.map(|standing| standing.account);
         let account = account.unwrap_or_default();
         let whose = Whose::of(&self.tools, &account);
         (
@@ -1663,8 +1677,14 @@ impl Orchard {
             worker.generation.unsigned_abs(),
         );
         let orchard = self.clone();
+        let reads_logs = matches!(standing.is_for, RunFor::Logs { .. });
         let work = move || {
             if fs::symlink_metadata(&folder).is_err() {
+                return Ok(Edits::default());
+            }
+            // It has nothing to leave there, and a part of the log would outlive its project.
+            if reads_logs {
+                orchard_runner::remove(&folder)?;
                 return Ok(Edits::default());
             }
             let last = laid_out(&copy, &standing)?;
@@ -2004,6 +2024,23 @@ fn explained(failure: &Failure, until: &str, sure: bool, whose: &Whose, said: &s
         said => format!(" It said: {}", sentence(said)),
     };
     format!("{what}. {helps}{said}")
+}
+
+/// For the agent of a log, whose words can hold a part of it. Nobody finds them in the log of its run
+/// either.
+fn without_words(failure: &Failure, until: &str) -> String {
+    let what = match failure {
+        Failure::UsageLimit { .. } if !until.is_empty() => {
+            format!("The usage limit is reached until {until}")
+        }
+        Failure::UsageLimit { .. } => "The usage limit is reached".into(),
+        Failure::SignedOut => "The tool is signed out".into(),
+        Failure::PermissionDenied => "The tool stopped because an action was not allowed".into(),
+        Failure::Refusal => "The model refused the work".into(),
+        Failure::Connection => "The provider could not be reached or was too busy".into(),
+        Failure::Unknown => "The tool ended with an error".into(),
+    };
+    format!("{what}. Orchard does not keep what it said, because that can hold a part of the logs.")
 }
 
 fn still_running(strange: &[u32]) -> String {

@@ -24,6 +24,13 @@ const MOST_SHOWN: i64 = 30;
 /// What a run of one of these is called wherever runs are listed.
 const NAME: &str = "Reads the logs";
 
+/// What an agent found and the owner did not answer yet.
+macro_rules! unanswered {
+    () => {
+        "(says IS 'found' AND is_over=0)"
+    };
+}
+
 const SAYS: [(Says, &str); 3] = [
     (Says::Clear, "clear"),
     (Says::Found, "found"),
@@ -48,12 +55,26 @@ pub struct LogReader<'a> {
 pub struct Fetched<'a> {
     pub from: i64,
     pub until: i64,
-    /// Why nobody can read them, such as a part that is missing. `None` if an agent may begin.
-    pub why_not: Option<&'a str>,
+    /// Or why nobody can read them, such as a part that is missing.
+    pub agent: std::result::Result<MayStart<'a>, &'a str>,
+}
+
+#[derive(Clone, Copy)]
+pub struct MayStart<'a> {
     pub policy: RoutePolicy,
     pub reach: Reach,
     /// The commit that the run begins with, which has no files.
     pub base: &'a str,
+}
+
+/// How far the Host is with the logs of a step.
+#[derive(Clone, Copy)]
+pub enum LogsHere<'a> {
+    /// Nobody asked for them, because it did not say yet that somebody has to read them.
+    NotYet,
+    /// A slow source can take minutes, and the flag is looked at meanwhile.
+    Coming,
+    Here(Fetched<'a>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,6 +85,8 @@ pub struct LogsView {
     pub used: i64,
     /// Set while one reads.
     pub reads: Option<Worker>,
+    /// An agent found something at this share, and the owner did not answer yet.
+    pub has_found: bool,
     /// The newest one first.
     pub readings: Vec<ReadingView>,
 }
@@ -251,10 +274,14 @@ impl Reader {
         .bind(&self.phase)
         .execute(&mut *tx)
         .await?;
-        let last: Option<(Option<String>, i64, i64, i64)> = sqlx::query_as(
+        let last: Option<(Option<String>, i64, i64, i64)> = sqlx::query_as(concat!(
             "SELECT says,read_to,at,tries FROM log_readings
-            WHERE space=? AND rollout=? AND share=? AND since=? ORDER BY number DESC LIMIT 1",
-        )
+            WHERE space=? AND rollout=? AND (",
+            unanswered!(),
+            " OR share=? AND since=?) ORDER BY ",
+            unanswered!(),
+            " DESC, number DESC LIMIT 1"
+        ))
         .bind(&self.space)
         .bind(&self.rollout)
         .bind(share)
@@ -273,61 +300,64 @@ impl Reader {
         })
     }
 
-    /// Why no agent may begin now. `None` if one may.
-    pub async fn why_not(
+    /// What an agent begins with now, or why none may.
+    pub async fn may_begin<'a>(
         &self,
         tx: &mut SqliteConnection,
         project: &str,
-        fetched: &Fetched<'_>,
-    ) -> Result<Option<String>> {
-        if let Some(why) = fetched.why_not {
-            return Ok(Some(why.into()));
-        }
+        fetched: &Fetched<'a>,
+    ) -> Result<std::result::Result<MayStart<'a>, String>> {
+        let agent = match fetched.agent {
+            Ok(agent) => agent,
+            Err(why) => return Ok(Err(why.into())),
+        };
         let of = (&*self.artifact, &*self.account);
         if !goes_to(tx, &self.space, project, of).await? {
             let why = "You took back that these logs go to the agent that reads them.";
-            return Ok(Some(why.into()));
+            return Ok(Err(why.into()));
         }
         let trigger = Trigger::LogsBeforeStep;
-        let (account, policy) = (&self.account, fetched.policy);
+        let (account, policy) = (&self.account, agent.policy);
         let may = dispatch(tx, &self.space, account, policy, trigger, For::Logs).await?;
         if may != Some(Disposition::EligibleForDispatch) {
             let why = "The account of the agent that reads them may not start by itself now.";
-            return Ok(Some(why.into()));
+            return Ok(Err(why.into()));
         }
         if limits(&mut *tx, &self.space).await?.contains_key(account) {
             let why = "The account of the agent that reads them is at its limit.";
-            return Ok(Some(why.into()));
+            return Ok(Err(why.into()));
         }
         let newest = Newest::read(tx, &self.space, &self.phase, account).await?;
         let why = "Orchard has not confirmed yet that the agent before it ended.";
-        Ok((!newest.settled || !newest.is_proven).then(|| why.into()))
+        Ok(match newest.settled && newest.is_proven {
+            true => Ok(agent),
+            false => Err(why.into()),
+        })
     }
 
-    /// Writes down that somebody wanted to hear it. Without a `why_not` that is an agent, which the Host
-    /// has to launch.
+    /// Writes down that somebody wanted to hear it. If one may begin, that is an agent, which the Host has
+    /// to launch.
     pub async fn begin(
         &self,
         tx: &mut SqliteConnection,
         (share, since): (f64, i64),
         read: Read,
-        why_not: Option<&str>,
-        fetched: &Fetched<'_>,
+        agent: std::result::Result<MayStart<'_>, &str>,
     ) -> Result<Option<Handed>> {
-        let handed = match why_not {
-            Some(_) => None,
-            None => {
+        let handed = match agent {
+            Err(_) => None,
+            Ok(agent) => {
                 let newest = Newest::read(tx, &self.space, &self.phase, &self.account).await?;
                 let order = Order {
                     account: &self.account,
                     publication: 0,
                     plan: 0,
                     pause: PauseShown::default(),
-                    policy: fetched.policy,
-                    reach: fetched.reach,
+                    policy: agent.policy,
+                    reach: agent.reach,
                     asks: &self.asks,
                 };
-                let (last, base) = (newest.worker.as_ref(), fetched.base);
+                let (last, base) = (newest.worker.as_ref(), agent.base);
                 Some(next_run(tx, &self.space, &self.phase, last, base, &order, true).await?)
             }
         };
@@ -343,8 +373,8 @@ impl Reader {
         .bind(since)
         .bind(read.until)
         .bind(handed.as_ref().map(|handed| handed.worker.generation))
-        .bind(why_not.map(|_| "cannot_tell"))
-        .bind(why_not.unwrap_or_default())
+        .bind(agent.err().map(|_| "cannot_tell"))
+        .bind(agent.err().unwrap_or_default())
         .bind(read.at)
         .bind(read.tries)
         .execute(tx)
@@ -371,6 +401,15 @@ impl Reader {
         .bind(&self.phase)
         .fetch_optional(&mut *tx)
         .await?;
+        let has_found: bool = sqlx::query_scalar(concat!(
+            "SELECT EXISTS (SELECT 1 FROM log_readings WHERE space=? AND rollout=? AND ",
+            unanswered!(),
+            ")"
+        ))
+        .bind(&self.space)
+        .bind(&self.rollout)
+        .fetch_one(&mut *tx)
+        .await?;
         let readings: Vec<(f64, Option<String>, String, i64)> = sqlx::query_as(
             "SELECT share,says,words,at FROM log_readings WHERE space=? AND rollout=?
             ORDER BY number DESC LIMIT ?",
@@ -383,6 +422,7 @@ impl Reader {
         let readings = readings.into_iter();
         Ok(LogsView {
             used,
+            has_found,
             reads: reads.map(|generation| Worker {
                 space: self.space,
                 phase: self.phase,

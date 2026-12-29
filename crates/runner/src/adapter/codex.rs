@@ -55,6 +55,11 @@ const OFF: &[&str] = &[
     "workspace_dependencies",
 ];
 
+/// With [`Assignment::only_orchard`]. Models that call their tools from a script keep that one, which
+/// has no files and no network of its own, and in it a tool that edits files. [`Codex::permissions`] stops
+/// that one. `tests/long_answers.rs` tries it.
+const ITS_OWN_TOOLS: &[&str] = &["shell_tool", "sleep_tool", "unified_exec", "view_image"];
+
 /// Also when it is only asked something.
 const QUIET: &[&str] = &[
     "check_for_update_on_startup=false",
@@ -155,8 +160,12 @@ impl Codex {
             .iter()
             .map(|(path, access)| format!("{}=\"{access}\"", quoted(path)))
             .collect();
+        let base = match assignment.only_orchard {
+            true => ":read-only",
+            false => ":workspace",
+        };
         format!(
-            "permissions.orchard={{extends=\":workspace\",filesystem={{{}}},network={{enabled=false}}}}",
+            "permissions.orchard={{extends=\"{base}\",filesystem={{{}}},network={{enabled=false}}}}",
             rules.join(",")
         )
     }
@@ -429,7 +438,8 @@ impl Adapter for Codex {
         for setting in settings.chain(own).chain(provider).chain(effort) {
             args.extend(["--config".into(), setting]);
         }
-        for feature in OFF {
+        let own = ITS_OWN_TOOLS.iter().filter(|_| assignment.only_orchard);
+        for feature in OFF.iter().chain(own) {
             args.extend(["--disable".into(), (*feature).into()]);
         }
         if let Some(id) = earlier {
@@ -438,7 +448,7 @@ impl Adapter for Codex {
         // Read the task from stdin, where other programs cannot see it.
         args.push("-".into());
         let mut task = assignment.task.clone();
-        if cfg!(target_os = "linux") {
+        if cfg!(target_os = "linux") && !assignment.only_orchard {
             task.push_str(ON_LINUX);
         }
         Ok(Launch {

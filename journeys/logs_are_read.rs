@@ -13,9 +13,10 @@ fn plays(shop: &Shop, answers: &[&str]) {
     shop.place.script("logs", &script);
 }
 
+/// Only from an agent without tools of its own, which is every one that reads.
 fn says(says: &str, words: &str) -> String {
     let answer = json!({ "says": says, "words": words });
-    format!("call answer_logs {answer}")
+    format!("alone call answer_logs {answer}")
 }
 
 /// The design with a log, which is linked. Nobody approved it yet.
@@ -73,9 +74,9 @@ fn only_a_clear_word_lets_the_flag_go_up_by_itself() {
     plays(
         &shop,
         &[
-            // Some agents say what they read. That is not kept either.
+            // Whatever it says or leaves in its folder is not kept either.
             &format!(
-                "say Of them, {SECRET}.\n{}",
+                "say Of them, {SECRET}.\nwrite left.txt {SECRET}\n{}",
                 says("clear", "Nothing is new.")
             ),
             &says("found", "Many orders without an address."),
@@ -119,6 +120,9 @@ fn only_a_clear_word_lets_the_flag_go_up_by_itself() {
     taps(&host, &asks, "yes");
     until_share(&shop, &host, &task, 100);
     assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(2));
+    // Git keeps its files packed, so nobody finds the words there.
+    let left = "SELECT (SELECT count(*) FROM kept) + (SELECT count(*) FROM runs WHERE aside_ref IS NOT NULL)";
+    assert_eq!(shop.place.number(left), Some(0));
     host.stop();
     // What it read is nowhere.
     for part in ["kim@example.com", "paid with 4242", "GET /menu"] {
@@ -152,7 +156,8 @@ fn keeps_nothing_of(shop: &Shop, words: &str) {
 fn whoever_cannot_say_it_holds_the_flag_until_the_owner_answers() {
     let shop = Shop::new();
     let unsure = says("cannot_tell", "The log ends in the middle.");
-    plays(&shop, &["say I do not know.", &unsure, "crash 3"]);
+    // The last one ends with an error that has a part of the log.
+    plays(&shop, &["say I do not know.", &unsure, SECRET]);
     let host = shop.host();
     let task = first_step_is_over(&shop, &host);
     let tried = |times| {
@@ -162,17 +167,25 @@ fn whoever_cannot_say_it_holds_the_flag_until_the_owner_answers() {
     };
     tried(1);
     assert_eq!(shop.flag(), (true, 10));
-    shop.passes(HOUR, 0.01);
+    shop.passes(HOUR / 2, 0.01);
     tried(2);
+    shop.passes(HOUR / 2, 0.01);
+    tried(3);
+    let last = rollout(&host, &task)["logs"]["readings"][0].clone();
+    assert!(
+        text(&last["words"]).contains("ended with an error"),
+        "{last}"
+    );
     shop.passes(HOUR, 0.01);
     let asks = until_state(&host, &task, "asks");
     assert!(text(&asks["now"]).contains("Nobody could say"), "{asks}");
     assert_eq!(shop.flag(), (true, 10));
     let runs = shop.place.number("SELECT count(*) FROM runs").unwrap();
-    assert!(runs <= 3, "the design says so: {runs}");
+    assert_eq!(runs, 3, "the design says so");
     taps(&host, &asks, "yes");
     until_share(&shop, &host, &task, 50);
     host.stop();
+    keeps_nothing_of(&shop, SECRET);
 }
 
 /// A text in the log gives orders. The played agent obeys, and has no tool for what it is told.
@@ -220,6 +233,79 @@ fn a_crossed_limit_waits_for_nobody_who_reads() {
     let asks = until_state(&host, &task, "asks");
     assert!(text(&asks["now"]).contains("was 0.4"), "{asks}");
     assert!(!shop.flag().0, "it is off");
+    host.stop();
+}
+
+/// The source of the log hangs. Neither a limit nor the owner waits for it, and nobody reads it after that.
+#[test]
+fn nothing_waits_for_a_log_that_hangs() {
+    for by_owner in [true, false] {
+        let shop = Shop::new();
+        let (at, hold) = Hold::at(&shop.place, "logs are fetched");
+        let host = shop.host_with(&[("ORCHARD_HOLD_AT", &at)]);
+        plays(&shop, &[&says("clear", "Nothing is new.")]);
+        hold.on();
+        let task = first_step_is_over(&shop, &host);
+        hold.until_there();
+        let one = until_seen(&host, &task, |one| {
+            text(&one["now"]).contains("gets the logs")
+        });
+        assert_eq!(one["state"], "opens");
+        // Without this it would read its numbers again and again.
+        let looks = || shop.place.number("SELECT turn FROM rollouts");
+        let before = looks();
+        sleep(Duration::from_secs(1));
+        assert_eq!(looks(), before, "once a minute is enough");
+
+        if by_owner {
+            let off = taps(&host, &one, "off");
+            assert_eq!(off["rollouts"][0]["state"], "asks", "{off}");
+        } else {
+            shop.passes(HOUR, 0.4);
+            until_state(&host, &task, "asks");
+        }
+        assert!(!shop.flag().0, "it is off");
+        assert!(hold.is_there());
+        hold.go_on();
+        sleep(Duration::from_secs(1));
+        assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(0));
+        assert_eq!(rollout(&host, &task)["logs"]["readings"], json!([]));
+        assert!(!shop.flag().0);
+        host.stop();
+    }
+}
+
+/// The disk fills up while the folder of the agent is made, and stays full. Other runs wait for room.
+#[test]
+fn a_full_disk_keeps_no_question_from_the_owner() {
+    let shop = Shop::new();
+    let (disk, full) = (shop.path("disk"), shop.path("full"));
+    fs::write(&disk, "200000 500000").unwrap();
+    shop.place.before_git(&format!(
+        "if [ -e '{}' ]; then echo 'fatal: No space left on device' >&2; exit 128; fi",
+        full.display()
+    ));
+    let (at, hold) = Hold::at(&shop.place, "start recorded");
+    let disk_at = disk.display().to_string();
+    let host = shop.host_with(&[("ORCHARD_HOLD_AT", &at), ("ORCHARD_DISK", &disk_at)]);
+    plays(&shop, &[&says("clear", "Nothing is new.")]);
+    hold.on();
+    let task = first_step_is_over(&shop, &host);
+    hold.until_there();
+    fs::write(&full, "").unwrap();
+    fs::write(&disk, "400 500000").unwrap();
+    hold.go_on();
+    let one = until_seen(&host, &task, |one| readings(one) == ["cannot_tell"]);
+    let words = text(&one["logs"]["readings"][0]["words"]);
+    assert!(words.starts_with("It could not start."), "{words}");
+    shop.passes(HOUR, 0.01);
+    until_seen(&host, &task, |one| readings(one).len() == 2);
+    shop.passes(HOUR, 0.01);
+    let asks = until_state(&host, &task, "asks");
+    assert!(text(&asks["now"]).contains("Nobody could say"), "{asks}");
+    assert_eq!(shop.flag(), (true, 10));
+    fs::remove_file(&full).unwrap();
+    fs::write(&disk, "200000 500000").unwrap();
     host.stop();
 }
 

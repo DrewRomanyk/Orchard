@@ -63,6 +63,12 @@ pub enum ExecutionRoute {
     Plugin,
 }
 
+impl ExecutionRoute {
+    pub fn keeps_what_it_reads(self) -> bool {
+        self == Self::PersonalSubscription(Subscription::Google)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccountKind {
     /// For tests and the demo. Nobody pays for it.
@@ -193,6 +199,11 @@ impl RoutePolicy {
             return Disposition::Block;
         }
 
+        // Its tool keeps every conversation, and cannot work without its own tools. See decision 020.
+        if trigger == Trigger::LogsBeforeStep && self.route.keeps_what_it_reads() {
+            return Disposition::Block;
+        }
+
         let may_start_itself = match self.route {
             ExecutionRoute::PersonalSubscription(plan) => plan.may_start_itself(),
             ExecutionRoute::Managed { .. } => true,
@@ -284,10 +295,15 @@ mod tests {
                 Trigger::Replacement,
                 Trigger::ChosenComment,
                 Trigger::LeadQuestion,
-                Trigger::LogsBeforeStep,
             ]
             .map(|t| policy.evaluate(t, Pace::Runs));
-            assert_eq!(answers, [answers[0]; 4], "one setting covers them all");
+            assert_eq!(answers, [answers[0]; 3], "one setting covers them all");
+            let logs = match route {
+                ExecutionRoute::PersonalSubscription(Subscription::Google) => Disposition::Block,
+                _ => answers[0],
+            };
+            let reads = policy.evaluate(Trigger::LogsBeforeStep, Pace::Runs);
+            assert_eq!(reads, logs, "it would keep the log");
             let on_a_plan = matches!(route, ExecutionRoute::PersonalSubscription(_));
             if on_a_plan {
                 assert_eq!(policy.evaluate(Trigger::Awaited, Pace::Runs), answers[0]);

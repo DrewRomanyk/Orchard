@@ -24,9 +24,9 @@ use orchard_core::{
 };
 use orchard_store::{
     About, ActionEnd, ActionState, ActionWords, Aim, Allowed, Approve, AtPlace, ByRule, Completing,
-    Dropping, Fetched, FlagMove, Kept, Looked, MayMove, NewLink, NewPhase, NewTask, NotNow, OfKind,
-    Refusal, RolloutEnd, RolloutTap, RolloutView, Running, Seen, SeenArchiving, TakingUp, Tapped,
-    ToActFor, Told, Way,
+    Dropping, FlagMove, Kept, LogsHere, Looked, MayMove, NewLink, NewPhase, NewTask, NotNow,
+    OfKind, Refusal, RolloutEnd, RolloutTap, RolloutView, Running, Seen, SeenArchiving, TakingUp,
+    Tapped, ToActFor, Told, Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -420,7 +420,7 @@ impl Menu {
         if let FlagMove::LookAtLogs(from) = moved {
             let fetched = self.logs.as_ref().unwrap().fetched(from, self.now);
             moved = self
-                .decide_reading(turn, flag, place, Some(fetched))
+                .decide_reading(turn, flag, place, LogsHere::Here(fetched))
                 .await?;
         }
         Ok(moved)
@@ -433,7 +433,8 @@ impl Menu {
         place: AtPlace,
         measures: bool,
     ) -> Result<FlagMove> {
-        self.decide_as(turn, flag, place, (measures, None)).await
+        self.decide_as(turn, flag, place, (measures, LogsHere::NotYet))
+            .await
     }
 
     async fn decide_reading(
@@ -441,7 +442,7 @@ impl Menu {
         turn: i64,
         flag: i64,
         place: AtPlace,
-        logs: Option<Fetched<'_>>,
+        logs: LogsHere<'_>,
     ) -> Result<FlagMove> {
         self.decide_as(turn, flag, place, (true, logs)).await
     }
@@ -451,7 +452,7 @@ impl Menu {
         turn: i64,
         flag: i64,
         place: AtPlace,
-        (measures, logs): (bool, Option<Fetched<'_>>),
+        (measures, logs): (bool, LogsHere<'_>),
     ) -> Result<FlagMove> {
         let one = self.view().await?;
         let numbers = [self.measured(one.at.read_to)];

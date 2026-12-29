@@ -2,7 +2,9 @@
 //! The agent and the log are stand-ins.
 
 use orchard_core::{AccountKind, Budget, RunFor, rollout::Says};
-use orchard_store::{Agent, Asks, Ending, LogReader, Reach, ReadingView, Role, Worker};
+use orchard_store::{
+    Agent, Asks, Ending, Fetched, LogReader, MayStart, Reach, ReadingView, Role, Worker,
+};
 
 use super::*;
 
@@ -26,13 +28,15 @@ impl Reading {
     }
 
     pub fn fetched(&self, from: i64, until: i64) -> Fetched<'_> {
-        Fetched {
-            from,
-            until,
-            why_not: self.why_not,
+        let agent = MayStart {
             policy: order().policy,
             reach: Reach::HostOnly,
             base: "nothing",
+        };
+        Fetched {
+            from,
+            until,
+            agent: self.why_not.map_or(Ok(agent), Err),
         }
     }
 }
@@ -196,6 +200,33 @@ async fn what_it_found_goes_up_only_with_a_yes() -> Result<()> {
     assert_eq!(menu.wrote, [10.0, 50.0]);
     // The yes was for one step.
     assert_eq!(menu.later(2 * DAY).await?, Next::Stands(Why::LogsAreRead));
+    Ok(())
+}
+
+/// The number went bad for a moment, so the time of the step began again. A later agent would read only
+/// the logs from then on, and could say that nothing is in them.
+#[tokio::test]
+async fn what_it_found_waits_for_an_answer_also_when_the_time_begins_again() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    assert!(menu.answers(Says::Found, "Prices are missing.").await?);
+    let asks = Next::Asks(Ask::LogsFound(50.0));
+    assert_eq!(menu.tick().await?, asks);
+    let was_good = menu.worst;
+    menu.worst = 0.15;
+    let said = menu.later(60_000).await?;
+    assert!(matches!(said, Next::Stands(Why::NotGood(_))), "{said:?}");
+    menu.worst = was_good;
+    assert_eq!(menu.later(60_000).await?, watching(60_000, DAY));
+    assert!(menu.view().await?.logs.unwrap().has_found);
+    assert_eq!(menu.later(DAY).await?, asks);
+    assert_eq!((menu.agents().await?, &*menu.wrote), (1, &[10.0][..]));
+
+    done(menu.yes(&menu.asked().await?).await?);
+    assert!(!menu.view().await?.logs.unwrap().has_found);
+    assert_eq!(menu.tick().await?, watching(0, 2 * DAY));
+    // The answer was about that step, so an agent reads before the next one.
+    assert_eq!(menu.later(2 * DAY).await?, Next::Stands(Why::LogsAreRead));
+    assert_eq!(menu.agents().await?, 2);
     Ok(())
 }
 
@@ -372,14 +403,14 @@ async fn logs_from_another_time_start_nobody() -> Result<()> {
     let turn = menu.view().await?.turn;
     let flag = menu.look_at_flag().await?;
     let logs = menu.logs.as_ref().unwrap();
-    let hands = |fetched| menu.decide_reading(turn, flag, AtPlace::NotYet, fetched);
-    let FlagMove::LookAtLogs(from) = hands(None).await? else {
+    let hands = |logs| menu.decide_reading(turn, flag, AtPlace::NotYet, logs);
+    let FlagMove::LookAtLogs(from) = hands(LogsHere::NotYet).await? else {
         panic!("it needs the log first")
     };
-    let old = hands(Some(logs.fetched(from - 1, menu.now))).await?;
+    let old = hands(LogsHere::Here(logs.fetched(from - 1, menu.now))).await?;
     assert_eq!(old, FlagMove::LookAtLogs(from));
     assert_eq!(menu.agents().await?, 1);
-    let right = hands(Some(logs.fetched(from, menu.now))).await?;
+    let right = hands(LogsHere::Here(logs.fetched(from, menu.now))).await?;
     assert!(matches!(right, FlagMove::Reads(_)), "{right:?}");
     Ok(())
 }
@@ -409,6 +440,17 @@ async fn only_an_agent_that_the_owner_lets_read_may_begin() -> Result<()> {
         .map(|one| (&*one.account, one.starts_itself, one.gets_them));
     let all: Vec<_> = all.collect();
     assert_eq!(all, [("codex", true, false), ("claude", false, true)]);
+    // Antigravity would keep the words of the log.
+    let google = AccountKind::Antigravity;
+    store
+        .save_account("home", "google", "Google", google)
+        .await?;
+    let budget = store.set_budget(tap(), "google", Budget::NoLimit, Budget::NotSet);
+    done(budget.await?);
+    done(store.set_balanced(tap(), "google", true, false).await?);
+    done(menu.lets_go("google", true).await?);
+    menu.logs.as_mut().unwrap().agent.account = "google".into();
+    assert!(no(menu.approve(1, 1, 0, true).await?), "it keeps them");
 
     menu.logs.as_mut().unwrap().agent.account = "codex".into();
     done(menu.lets_go("codex", true).await?);

@@ -17,8 +17,8 @@ use orchard_core::{
     },
 };
 use orchard_store::{
-    self as store, ArtifactView, AtPlace, FlagBefore, FlagMove, LogReader, Looked, MayMove,
-    MoveView, OfKind, ReadingView, RolloutEnd, RolloutTap, RolloutView, RolloutsOf, Tap,
+    self as store, ArtifactView, AtPlace, FlagBefore, FlagMove, LogReader, LogsHere, Looked,
+    MayMove, MoveView, OfKind, ReadingView, RolloutEnd, RolloutTap, RolloutView, RolloutsOf, Tap,
 };
 
 use tokio::{
@@ -536,6 +536,10 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                     Some(step) => {
                         let step = percent(step.share);
                         match (one.schedule.watch.is_empty(), one.schedule.logs.is_some()) {
+                            _ if one.logs.as_ref().is_some_and(|logs| logs.has_found) => {
+                                format!("Then it asks you about {step}, because of what an agent found in \
+                                     the logs.")
+                            }
                             (true, false) => format!("Then it asks you about {step}."),
                             (true, true) => {
                                 format!("Then an agent reads the logs, and it asks you about {step}.")
@@ -569,6 +573,7 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 "The time is over, but only {has} were measured for {}. It waits for more.",
                 title(*watch)
             ),
+            Why::LogsAreFetched => "Orchard gets the logs of this step for the agent that reads them.".into(),
             Why::LogsAreRead => "An agent reads the logs of this step. If they are clear, it goes on.".into(),
             Why::LogsUnknown(_) => format!(
                 "Nobody knows yet what the logs say.{} If that stays so, Orchard asks you.",
@@ -687,9 +692,12 @@ fn state(one: &RolloutView) -> RolloutState {
         _ if one.at.off && one.at.share > 0.0 => RolloutState::Off,
         Some(Next::Asks(_)) => RolloutState::Asks,
         _ if one.at.share <= 0.0 => RolloutState::Waits,
-        Some(Next::Stands(Why::Watching { .. } | Why::Moving | Why::LogsAreRead) | Next::Up(_)) => {
-            RolloutState::Opens
-        }
+        Some(
+            Next::Stands(
+                Why::Watching { .. } | Why::Moving | Why::LogsAreFetched | Why::LogsAreRead,
+            )
+            | Next::Up(_),
+        ) => RolloutState::Opens,
         _ => RolloutState::Stands,
     }
 }
@@ -1013,7 +1021,11 @@ impl Orchard {
     }
 
     pub(super) async fn move_and_say(&self, id: &str) {
-        if let Err(refusal) = self.move_flag(id).await {
+        self.move_with(id, None).await;
+    }
+
+    async fn move_with(&self, id: &str, to_hand: Option<ToHand>) {
+        if let Err(refusal) = self.move_flag(id, to_hand).await {
             eprintln!("A flag could not be moved: {}", refusal.message);
         }
         if let Err(error) = self.store.report_flags(SPACE, id).await {
@@ -1023,11 +1035,25 @@ impl Orchard {
         self.maybe_free.notify_one();
     }
 
-    async fn move_flag(&self, id: &str) -> Reply<()> {
+    /// In a task of its own, because the source of a log can take minutes, and meanwhile a limit can be
+    /// crossed or the owner can turn the flag off.
+    fn fetch_soon(&self, all: AllKinds, one: RolloutView, from: i64) {
+        if lock(&self.fetching).insert(one.id.clone()) {
+            self.spawn(|orchard| async move {
+                let to_hand = orchard.fetch_logs(&all, &one, from).await;
+                fault::point("logs fetched");
+                orchard.move_with(&one.id, Some(to_hand)).await;
+            });
+        }
+    }
+
+    async fn move_flag(&self, id: &str, mut to_hand: Option<ToHand>) -> Reply<()> {
         // Nobody else waits for this one, so whoever has it can wait for the turn of an artifact.
         let _own = self.artifacts.turn(&format!("rollout {id}")).await;
         let (mut place, mut may_be_open) = (AtPlace::NotYet, false);
-        let mut to_hand: Option<ToHand> = None;
+        if to_hand.is_some() {
+            lock(&self.fetching).remove(id);
+        }
         for _ in 0..IN_ONE_GO {
             if self.is_closing() {
                 return Ok(());
@@ -1072,7 +1098,11 @@ impl Orchard {
                 flag: look,
                 place,
                 measured: measured.as_deref(),
-                logs: to_hand.as_ref().map(ToHand::for_store),
+                logs: match &to_hand {
+                    Some(to_hand) => LogsHere::Here(to_hand.for_store()),
+                    None if lock(&self.fetching).contains(id) => LogsHere::Coming,
+                    None => LogsHere::NotYet,
+                },
                 way: way.as_ref().map(Way::for_store),
                 kind: &of_kind,
                 digest: way.as_ref().map_or("", |way| &way.digest),
@@ -1081,8 +1111,8 @@ impl Orchard {
             };
             // An agent that it writes down is looked after within one turn.
             let own = match looked.logs {
-                Some(_) => Some(self.owner_turn.lock().await),
-                None => None,
+                LogsHere::Here(_) => Some(self.owner_turn.lock().await),
+                _ => None,
             };
             let moved = self.store.move_on(SPACE, looked, now).await?;
             // Whoever has this turn never waits for that of an artifact.
@@ -1109,8 +1139,8 @@ impl Orchard {
                 }
                 FlagMove::LookAtLogs(from) => {
                     drop(turn);
-                    to_hand = Some(self.fetch_logs(&all, &one, from).await?);
-                    fault::point("logs fetched");
+                    to_hand = None;
+                    self.fetch_soon(all, one, from);
                     continue;
                 }
                 FlagMove::Reads(handed) => {

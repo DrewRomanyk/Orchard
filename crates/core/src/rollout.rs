@@ -719,6 +719,8 @@ pub enum Why {
         has: f64,
     },
     ClockWentBack,
+    /// Orchard gets the logs for the agent that reads them.
+    LogsAreFetched,
     /// An agent reads the logs right now.
     LogsAreRead,
     /// Nobody knows yet what the logs say. The owner is asked at this time.

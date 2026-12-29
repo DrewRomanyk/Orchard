@@ -225,7 +225,9 @@ impl Claude {
         let folder = text(&assignment.folder);
         let tools = assignment.mcp.tools.iter();
         let mut allow: Vec<String> = tools.map(|t| format!("mcp__orchard__{t}")).collect();
-        allow.extend(["Read".into(), rule("Edit", &assignment.folder)]);
+        if !assignment.only_orchard {
+            allow.extend(["Read".into(), rule("Edit", &assignment.folder)]);
+        }
         let home = env::home_dir().unwrap_or_else(|| "/Users".into());
         let mut open = vec![text(&assignment.folder), text(&assignment.scratch)];
         open.extend(assignment.readable.iter().map(|p| text(p)));
@@ -425,7 +427,9 @@ impl Adapter for Claude {
         });
         // Its words come while it writes them.
         args.push("--include-partial-messages".into());
-        args.extend(["--tools".into(), TOOLS.into()]);
+        // Its help says that nothing at all turns off every tool of its own.
+        let tools = if assignment.only_orchard { "" } else { TOOLS };
+        args.extend(["--tools".into(), tools.into()]);
         args.extend(["--append-system-prompt".into(), INSTRUCTIONS.into()]);
         args.extend(["--mcp-config".into(), text(&mcp)]);
         args.extend(["--settings".into(), text(&settings)]);

@@ -238,6 +238,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
             args: args.into(),
             tools: vec!["get_brief".into()],
         },
+        only_orchard: false,
         conversation: None,
         token: None,
         model: env::var("ORCHARD_REAL_MODEL").ok(),
