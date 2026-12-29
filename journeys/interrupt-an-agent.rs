@@ -610,6 +610,9 @@ async fn the_tap_covers_this_account_and_this_person_only() -> Result<()> {
             onto_person: Some("drew"),
             known: KnownAs::default(),
         };
+        sqlx::query("UPDATE accounts SET balanced=1")
+            .execute(&scene.desk.raw)
+            .await?;
         let first = StartsShown::default();
         done((store.choose_at_limit(tap(), "codex", first, Some(reset))).await?);
         scene.interrupts().await?;
@@ -711,6 +714,8 @@ async fn an_agent_that_could_not_go_on_is_not_stopped() -> Result<()> {
             .await?;
         let tried = scene.says(tap(), shown, now()).await;
         is_at_work(&scene, tried, Refusal::AtLimit).await?;
+        // To stop it is still possible, also there.
+        Between::Stops.happens(&scene).await?;
     }
 
     // In a paused project it may finish what it is at, and nothing begins but by a tap for that.

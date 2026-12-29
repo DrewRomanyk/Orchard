@@ -10,13 +10,15 @@ use orchard_core::{
     handoff::{Asker, Blocked},
     limit::{Asks as Rule, Over, Step},
     phase::Status,
+    same_agent::Agent,
 };
 use orchard_store::{
-    Asks, AtEnd, Ending, Handed, KnownAs, LimitChoiceView, NO_RESET, Named, NewLimitChoice,
-    NextAfterLimit, Order, ReachedLimit, Refusal, Replaced, Running, Saving, StartsShown, Store,
-    Tapped, ToGoOn, WhyAsks, Worker,
+    Asks, AtEnd, Ending, Handed, Interrupted, Interrupting, KnownAs, LimitChoiceView, NO_RESET,
+    Named, NewLimitChoice, NextAfterLimit, Now, Order, Reach, ReachedLimit, Receiver, Refusal,
+    Replaced, Running, Saving, StartsShown, Store, Tapped, ToGoOn, Until, WhyAsks, Worker,
 };
 use sqlx::Result;
+use std::time::Duration;
 
 const NOW: NextAfterLimit = NextAfterLimit::GoesOn(0);
 const SMALL: &str = "gpt-6-luna";
@@ -724,8 +726,55 @@ async fn it_steps_aside_only_once() -> Result<()> {
     Ok(())
 }
 
+/// The owner interrupts this agent, and the same one goes on with their words.
+async fn interrupted(desk: &Desk, agent: &Worker, who: &str) -> Result<Handed> {
+    let store = &desk.store;
+    let same = Now {
+        keeps: true,
+        person: Some(who),
+        had: Some("best"),
+    };
+    let decided = store.decide_agent(agent, same, || false).await?.unwrap();
+    // The first one at the backup is new there. After that it is always the same.
+    assert_eq!(decided.agent == Agent::Same, agent.generation > 2);
+    store.name_conversation(agent, "a talk").await?;
+    store.read_its_brief(agent).await?;
+    let at_work = Receiver {
+        generation: agent.generation,
+        working: true,
+        outdates: None,
+    };
+    let now = Interrupting {
+        policy: order().policy,
+        signed_in: Some(who),
+    };
+    let words = "Stop, use the cache.";
+    let told = store.interrupt_with_note(tap(), &agent.phase, words, 1, at_work, now);
+    assert_eq!(done(told.await?), *agent);
+    store.end_run(agent, Ending::Stopped, "", None).await?;
+    store.confirm_stopped(agent).await?;
+    store.set_aside(agent, None).await?;
+    let now = Interrupted {
+        policy: order().policy,
+        reach: Reach::HostOnly,
+        signed_in: Some(who),
+        edits: None,
+        until: Until::after(Duration::from_secs(60)),
+    };
+    let handed = store.start_interrupted(agent, now).await?.unwrap();
+    store.runs_for(&handed.worker, who).await?;
+    Ok(handed)
+}
+
 #[tokio::test]
 async fn a_backup_goes_on_and_the_approval_of_the_next_step_stays() -> Result<()> {
+    for interrupts in 0..3 {
+        the_next_step_stays_approved(interrupts).await?;
+    }
+    Ok(())
+}
+
+async fn the_next_step_stays_approved(interrupts: usize) -> Result<()> {
     let desk = desk().await?;
     done(desk.choose(Some(backup("google"))).await?);
     let task = desk.ready("One").await?;
@@ -735,14 +784,17 @@ async fn a_backup_goes_on_and_the_approval_of_the_next_step_stays() -> Result<()
     desk.hits(&first, desk.soon().await?).await?;
     let found = desk.store.to_go_on("home").await?;
     assert_eq!((found.len(), &*found[0].account), (1, "google"));
-    let handed = desk.go_on_as(&found[0], BOTH).await?.unwrap();
+    let mut handed = desk.go_on_as(&found[0], BOTH).await?.unwrap();
     // Somebody else than at Codex can be signed in there, and that says nothing about the approval.
     desk.store.runs_for(&handed.worker, "their google").await?;
+    for _ in 0..interrupts {
+        handed = interrupted(&desk, &handed.worker, "their google").await?;
+    }
     assert_eq!(desk.go_on().await?, []);
     desk.finish(&handed).await?;
     desk.time_goes_by().await?;
     let next = desk.start_approved().await?;
-    assert_eq!(next.len(), 1);
+    assert_eq!(next.len(), 1, "after {interrupts} interrupts");
     let view = desk.store.task("home", &task).await?.unwrap().summary;
     let accounts = [0, 1].map(|at: usize| view.phases[at].run.as_ref().unwrap().account.clone());
     assert_eq!(accounts, ["google", "codex"]);
@@ -1000,6 +1052,28 @@ async fn a_thread_and_a_run_that_the_owner_stopped_ask() -> Result<()> {
     desk.time_goes_by().await?;
     let (then, all) = (until - 14_400, desk.store.moments_after_limits("home", 0));
     assert!(all.await?.contains(&(then, task)));
+    Ok(())
+}
+
+/// Orchard can tell a run to end right after it reached the limit. Then nothing follows by itself.
+#[tokio::test]
+async fn a_run_that_was_told_to_end_at_its_limit_asks() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let task = desk.ready("One").await?;
+    let worker = desk.starts_as(&task, "drew").await?;
+    let limit = ReachedLimit {
+        until: desk.soon().await?,
+        end: desk.store.at_the_end(&worker).await?,
+    };
+    assert!(limit.end.choice.is_some(), "it held then");
+    let (store, stopped) = (&desk.store, Ending::Stopped);
+    let ended = store.end_run_for(&worker, stopped, None, "", Some(limit));
+    assert!(ended.await?);
+    assert_eq!(desk.next(&task).await?, None);
+    let count = "SELECT count(*) FROM after_limits";
+    let follow: i64 = sqlx::query_scalar(count).fetch_one(&desk.raw).await?;
+    assert_eq!(follow, 0);
     Ok(())
 }
 
