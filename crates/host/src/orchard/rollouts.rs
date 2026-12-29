@@ -1098,6 +1098,17 @@ impl Orchard {
                 let words = words(&action, &input, there.acts_as.clone());
                 Ok((input, words))
             };
+            // An agent that it writes down is looked after within one turn.
+            let own = match &to_hand {
+                Some(_) => Some(self.owner_turn.lock().await),
+                None => None,
+            };
+            if let Some(to) = &mut to_hand
+                && !self.still_may_read(to).await?
+            {
+                to_hand = None;
+                continue;
+            }
             let operation = operation();
             let looked = Looked {
                 rollout: id,
@@ -1115,11 +1126,6 @@ impl Orchard {
                 digest: way.as_ref().map_or("", |way| &way.digest),
                 operation: &operation,
                 words: &said,
-            };
-            // An agent that it writes down is looked after within one turn.
-            let own = match looked.logs {
-                LogsHere::Here(_) => Some(self.owner_turn.lock().await),
-                _ => None,
             };
             let moved = self.store.move_on(SPACE, looked, now).await?;
             // Whoever has this turn never waits for that of an artifact.

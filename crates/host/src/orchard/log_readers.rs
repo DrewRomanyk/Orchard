@@ -14,6 +14,7 @@ use super::{
     disk_room::Taken,
     fault,
     kinds::AllKinds,
+    limits::{LookedAt, YOURSELF},
     lock, nothing_here,
     owner::{did, tap},
     rollouts::percent,
@@ -75,6 +76,8 @@ struct Ready {
     account: String,
     who: Option<String>,
     room: Taken,
+    /// What the owner keeps of the limit of its account.
+    rest: LookedAt,
 }
 
 impl ToHand {
@@ -129,7 +132,10 @@ impl Orchard {
         let failed = |why| Refusal::new(Problem::Failed, why);
         let logs = one.logs.as_ref().ok_or_else(|| nothing_here("log"))?;
         let account = self.account(&logs.agent.account).await?;
-        self.reader_can_begin(&account, &logs.agent.asks).await?;
+        let rest = self.reader_can_begin(&account, &logs.agent.asks).await;
+        // The owner cannot start this one. What they can do is to let the flag go up.
+        let rest = rest
+            .map_err(|refusal| failed(refusal.message.replace(YOURSELF, "").trim_end().into()))?;
         let base = self.no_files().await?;
         let turn = self.artifacts.turn(&logs.artifact).await;
         fault::point("logs are fetched");
@@ -152,13 +158,32 @@ impl Orchard {
             who: self.tools.who(&account.id),
             account: account.id,
             room,
+            rest,
         })
     }
 
-    async fn reader_can_begin(&self, account: &AccountView, asks: &store::Asks) -> Reply<()> {
+    async fn reader_can_begin(&self, account: &AccountView, asks: &store::Asks) -> Reply<LookedAt> {
         self.is_known_to_have(account, asks).await?;
+        self.is_not_known_to_be_kept(account).await?;
         self.ask_before_start(&account.id).await?;
-        self.can_ask(account, asks, For::Start).await
+        self.can_ask(account, asks, For::Start).await?;
+        self.leaves_the_rest(account).await
+    }
+
+    /// Under the owner's turn, right before the store may make its worker. False means to fetch it all once
+    /// more. What took too long is a reason like any other, so the owner hears of it in the end.
+    pub(super) async fn still_may_read(&self, to: &mut ToHand) -> Reply<bool> {
+        let Ok(ready) = &to.ready else {
+            return Ok(true);
+        };
+        let account = self.account(&ready.account).await?;
+        match self.still_leaves_the_rest(&account, ready.rest) {
+            Ok(still) => Ok(still),
+            Err(refusal) => {
+                to.ready = Err(refusal.message);
+                Ok(true)
+            }
+        }
     }
 
     /// Launches the agent that the store just wrote down. Whoever calls this holds

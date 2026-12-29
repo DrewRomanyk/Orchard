@@ -152,6 +152,9 @@ pub fn why_asks(why: WhyAsks) -> String {
     })
 }
 
+/// Ends each reason why nothing starts by itself below what the owner keeps.
+pub(super) const YOURSELF: &str = "You can still start it yourself.";
+
 /// When a start by itself began to look at what is left. `None` if the owner kept nothing then.
 pub(super) type LookedAt = Option<std::time::Instant>;
 
@@ -269,7 +272,7 @@ impl Orchard {
                 };
                 return Ok(Some(format!(
                     "{name} has {}% of its limit \u{201c}{}\u{201d}{of} left, and you keep {keeps}%.{again} \
-                     You can still start it yourself.",
+                     {YOURSELF}",
                     one.left, one.name
                 )));
             }
@@ -278,7 +281,7 @@ impl Orchard {
         };
         Ok(Some(format!(
             "Orchard cannot tell how much of its limit {name} has left, and you keep {keeps}% of \
-             it.{unsure} You can still start it yourself."
+             it.{unsure} {YOURSELF}"
         )))
     }
 

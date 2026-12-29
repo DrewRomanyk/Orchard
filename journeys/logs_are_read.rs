@@ -310,6 +310,52 @@ fn a_full_disk_keeps_no_question_from_the_owner() {
     host.stop();
 }
 
+/// Nobody taps for this start, so it needs what the owner keeps of the limit like every other one.
+#[test]
+fn nobody_reads_below_what_the_owner_keeps_of_the_limit() {
+    let shop = Shop::new();
+    plays(&shop, &[&says("clear", "Nothing is new.")]);
+    let left = shop.place.scripts().join("left");
+    fs::write(&left, "19 360000").unwrap();
+    let host = shop.host();
+    let keeps = json!({ "percent": 20 });
+    host.tap("/api/accounts/stand-in/keeps", &keeps);
+    let task = first_step_is_over(&shop, &host);
+    let one = until_seen(&host, &task, |one| readings(one) == ["cannot_tell"]);
+    let words = text(&one["logs"]["readings"][0]["words"]);
+    assert!(words.contains("you keep 20%"), "{words}");
+    assert!(!words.contains("start it yourself"), "{words}");
+    assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(0));
+    assert_eq!(shop.flag(), (true, 10));
+    fs::write(&left, "20 360000").unwrap();
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 50);
+    host.stop();
+}
+
+/// It has enough, and the owner keeps more while the log is fetched. It is all fetched once more.
+#[test]
+fn what_the_owner_keeps_meanwhile_counts_for_whoever_would_read() {
+    let shop = Shop::new();
+    plays(&shop, &[&says("clear", "Nothing is new.")]);
+    let left = shop.place.scripts().join("left");
+    fs::write(&left, "50 360000").unwrap();
+    let (at, hold) = Hold::at(&shop.place, "logs fetched");
+    let host = shop.host_with(&[("ORCHARD_HOLD_AT", &at)]);
+    hold.on();
+    let task = first_step_is_over(&shop, &host);
+    hold.until_there();
+    let keeps = json!({ "percent": 60 });
+    host.tap("/api/accounts/stand-in/keeps", &keeps);
+    hold.go_on();
+    let one = until_seen(&host, &task, |one| readings(one) == ["cannot_tell"]);
+    let words = text(&one["logs"]["readings"][0]["words"]);
+    assert!(words.contains("you keep 60%"), "{words}");
+    assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(0));
+    assert_eq!(shop.flag(), (true, 10));
+    host.stop();
+}
+
 /// The owner takes the log back while an agent has it.
 #[test]
 fn whoever_may_not_have_the_log_any_more_is_stopped() {
