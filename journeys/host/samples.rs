@@ -2097,7 +2097,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "RestShown",
-            json!({"taskId": "t", "since": 7, "then": ["x"]}),
+            json!({"taskId": "t", "since": 7, "paused": true, "then": ["x"]}),
         ),
         (
             "TakeUpTask",

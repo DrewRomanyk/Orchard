@@ -1062,7 +1062,7 @@ async fn what_was_taken_up_before_the_update_goes_on() -> Result<()> {
         "asked_before_override",
         "asked_before_ended_override",
     ] {
-        sqlx::query(&*format!("DROP TRIGGER {trigger}"))
+        sqlx::query(&format!("DROP TRIGGER {trigger}"))
             .execute(&desk.raw)
             .await?;
     }
