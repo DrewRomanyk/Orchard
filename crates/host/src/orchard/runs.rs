@@ -1747,8 +1747,8 @@ impl Orchard {
             return Ok(());
         }
         let line = format!(
-            "Something in its folder could not be saved. The folder is kept in {}, without the \
-             files that the project ignores.",
+            "Something in its folder could not be saved. The folder is kept in {}. Files that \
+             the project ignores can be missing there.",
             folder.display()
         );
         self.write_down(worker, &[(LogKind::Problem, &line)]).await;

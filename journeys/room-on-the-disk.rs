@@ -793,7 +793,7 @@ fn a_kept_folder_has_nothing_that_was_only_built() {
     assert!(!kept.join("built/large").exists());
     let log = || host.log_text(phase(&host.task(&task), BUILD));
     until("the log says so", || {
-        log().contains("without the files that the project ignores")
+        log().contains("Files that the project ignores can be missing there.")
     });
 }
 

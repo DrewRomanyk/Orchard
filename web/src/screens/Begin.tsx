@@ -262,7 +262,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           )}
           {last.kept && (
             <p className="note">
-              Something it left could not be saved. Its folder is kept in <code><Inert text={last.kept} /></code>, without the files that the project ignores, and the next worker does not get it.
+              Something it left could not be saved. Its folder is kept in <code><Inert text={last.kept} /></code>, and the next worker does not get it. Files that the project ignores can be missing there.
             </p>
           )}
         </>

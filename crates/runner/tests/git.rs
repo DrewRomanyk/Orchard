@@ -220,6 +220,9 @@ fn only_what_the_project_ignores_goes_before_the_edits_are_kept() {
         fs::create_dir(owner.join("target")).unwrap();
         fs::write(owner.join("target/saved.txt"), "Of the project").unwrap();
         git(owner, &["add", "--force", "target/saved.txt"]);
+        fs::create_dir(owner.join("module")).unwrap();
+        let entry = format!("160000,{},module", "1".repeat(40));
+        git(owner, &["update-index", "--add", "--cacheinfo", &entry]);
     });
     let goes = [
         "target/deep/built",
@@ -227,7 +230,7 @@ fn only_what_the_project_ignores_goes_before_the_edits_are_kept() {
         "a.log",
         "sub/b.log",
     ];
-    // The last four are in a repository of their own, whatever git thinks of its `.git`.
+    // The last six are in a repository of their own, whatever git thinks of its `.git`.
     let stays = [
         "new.txt",
         "sub/new.txt",
@@ -237,6 +240,8 @@ fn only_what_the_project_ignores_goes_before_the_edits_are_kept() {
         "damaged/own.log",
         "spelled/deep/own.log",
         "target/inner/built",
+        "target/mirror.git/own.log",
+        "module/own.log",
     ];
     for file in goes.iter().chain(&stays) {
         desk.write(file, "Changed");
@@ -247,6 +252,7 @@ fn only_what_the_project_ignores_goes_before_the_edits_are_kept() {
     for inner in ["real", "target/inner"] {
         git(&desk.folder, &["init", "-q", inner]);
     }
+    git(&desk.folder, &["init", "-q", "--bare", "target/mirror.git"]);
     desk.write("damaged/.git/objects/own.log", "No HEAD");
     desk.write("spelled/.GIT", "gitdir: elsewhere");
     let outside = desk.root().join("outside");
@@ -270,8 +276,37 @@ fn only_what_the_project_ignores_goes_before_the_edits_are_kept() {
             assert_eq!(text.unwrap_or_default(), "Changed", "{file}");
         }
         assert!(desk.folder.join("damaged/.git/objects/own.log").is_file());
+        assert!(desk.folder.join("target/mirror.git/HEAD").is_file());
         assert!(outside.join("c.log").is_file());
     }
+}
+
+/// Tools write a `.gitignore` that ignores itself. Without it an edit would count as ignored, and a
+/// password or a repository beside it as an edit.
+#[test]
+fn a_gitignore_that_ignores_itself_still_holds_after_the_ignored_files_went() {
+    let desk = Desk::with(|owner| fs::write(owner.join(".gitignore"), "*.log\n").unwrap());
+    desk.write("logs/.gitignore", "*\n!keep.log\n");
+    desk.write("logs/keep.log", "An edit");
+    desk.write("logs/other.log", "None");
+    desk.write(".venv/.gitignore", "*\n");
+    desk.write(".venv/.env", "TOKEN=secret");
+    git(&desk.folder, &["init", "-q", ".venv/src/dep"]);
+    desk.write(".venv/src/dep/lib.py", "Not of this project");
+    let project = &desk.project;
+    project.drop_ignored(&desk.folder, &desk.base).unwrap();
+    for gone in ["logs/other.log", ".venv/.env"] {
+        assert!(!desk.folder.join(gone).exists(), "{gone}");
+    }
+    let aside = project.set_aside(&desk.folder, &desk.base, &phase(), 1);
+    let aside = aside.unwrap().kept.unwrap();
+    let private = desk.root().join("private/project.git");
+    let base = desk.base.as_str();
+    let changed = ["diff", "--name-only", base, aside.commit.as_str()];
+    assert_eq!(git(&private, &changed), "logs/keep.log\n");
+    let keep = desk.root().join("kept/1");
+    let cleaned = project.clean(&desk.folder, &desk.base, &phase(), 1, &keep);
+    assert!(!cleaned.unwrap(), "nothing of it has to be kept");
 }
 
 /// Not even the smallest file finds room beside Orchard's copy.
