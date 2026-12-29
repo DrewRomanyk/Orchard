@@ -1,0 +1,134 @@
+// Guards tap: what the owner reads before their yes to a design is about that design, and every way to what its agent needs leads there
+import type { Page } from "@playwright/test";
+import type { DesignVersion, HelpRequest, Phase, Run, Task } from "../../src/api/types.ts";
+import { audit, dock, expect, part, step, test, type Orchard } from "./orchard.ts";
+
+const AT = "2026-12-28T09:00:00Z";
+const run: Run = { generation: 1, accountId: "acc-codex", startedAt: AT, ownLogins: false, publication: 1, revision: 1, endedAt: AT, ending: "finished" };
+const yes = (number: number, revision: number) => ({ number, revision, by: "Drew", at: AT });
+const DRAFT = "t-guide-draft";
+const READS = "t-guide-reads";
+
+/** The first text is the brief, and `designs` says which of the others are designs. The accepted brief is the first one. */
+function designed({ mock }: Orchard, texts: string[], designs: number[], more: { version?: Partial<DesignVersion>; draft?: Partial<Phase>; reads?: Partial<Phase> } = {}): Task {
+  const task = mock.task("t-guide");
+  const [first] = task.phaseDetails;
+  const phase = (id: string, name: string, more: Partial<Phase>): Phase => ({ ...structuredClone(first!), id, name, purpose: `${name}.`, yes: 1, ...more });
+  const done = (id: string) => ({ status: "done", run, result: { id, commit: "", publication: 1, revision: 1, at: AT, summary: "One page.", gaps: [], decision: { kind: "accepted", by: "Orchard", at: AT } } }) satisfies Partial<Phase>;
+  task.phaseDetails = [
+    phase(DRAFT, "Draft the design", { partOf: "Design", designs: true, readOnly: true, ...done("res-draft"), ...more.draft }),
+    ...(more.reads ? [phase(READS, "Read the design", { partOf: "Design", designs: true, review: true, readOnly: true, ...done("res-reads"), ...more.reads })] : []),
+    phase("t-guide-build", "Build", { partOf: "Build", yes: 0, blockedBy: "The design is not approved yet." }),
+  ];
+  const revisions = texts.map((_, i) => ({ number: i + 1, author: designs.includes(i + 1) ? "acc-codex" : "Drew", at: AT }));
+  mock.world.texts.set(task.id, new Map(texts.map((text, i) => [i + 1, text])));
+  const newest = (all: number[]) => ({ number: all.at(-1)!, text: texts[all.at(-1)! - 1]! });
+  task.design = { id: task.design.id, title: task.title, revisions, latest: newest([texts.length]) };
+  task.designing = {
+    brief: newest(revisions.map(({ number }) => number).filter((number) => !designs.includes(number))),
+    versions: designs.map((revision) => ({ revision, by: "acc-codex", at: AT, forBrief: true, reviews: [], wrote: { phaseId: DRAFT, generation: 1 }, ...more.version })),
+    undoes: [], template: "", accepted: yes(1, 1), ...(designs.length && { design: newest(designs) }),
+  };
+  mock.changed([task.id]);
+  return task;
+}
+
+const BRIEF = "# Guide\n\n## Outcome\n\nSomeone new gets there alone.\n";
+const V1 = "# Guide\n\nThree pages.\n";
+const V2 = "# Guide\n\nOne page.\n";
+const approve = (page: Page, name: string) => page.getByRole("region", { name: `Approve ${name}` });
+const asked = (page: Page) => page.getByRole("region", { name: "What is asked of you" });
+
+test("what a review found in a design stands beside the yes to it, and a version that nobody reviewed says so", async ({ page, orchard }) => {
+  const review = { word: "findings" as const, generation: 1 };
+  const result = { id: "res-reads", commit: "", publication: 1, revision: 1, at: AT, summary: "The first page is missing.", gaps: ["Nobody says who signs in."], review, decision: { kind: "accepted" as const, by: "Orchard", at: AT } };
+  const task = designed(orchard, [BRIEF, V1], [2], { version: { reviews: [{ phaseId: READS, generation: 1 }] }, reads: { result } });
+  await orchard.open("tasks/t-guide");
+  await expect(approve(page, "v1")).toBeVisible();
+  const text = part(page, "Design");
+  await expect(text).toContainText("The review of v1: something has to be repaired or could not be checked.");
+  await text.getByRole("button", { name: "Read it", exact: true }).click();
+  const found = text.getByRole("region", { name: "Review of the design" });
+  await expect(found.getByRole("heading", { name: "Review of the design" })).toBeFocused();
+  await expect(found).toContainText("Nobody says who signs in.");
+  await expect(found).toContainText("The first page is missing.");
+  await expect(found).toContainText("It approves nothing.");
+  await expect(page.getByText("Nobody reviewed")).toHaveCount(0);
+  await audit(page);
+
+  // Its agent writes another one, which nobody looked at.
+  const { versions } = task.designing!;
+  orchard.mock.world.texts.get(task.id)!.set(3, V2);
+  task.design.revisions.push({ number: 3, author: "acc-codex", at: AT });
+  task.design.latest = task.designing!.design = { number: 3, text: V2 };
+  versions.push({ ...versions[0]!, revision: 3, reviews: [] });
+  orchard.mock.changed([task.id]);
+  await page.reload();
+  await expect(approve(page, "v2")).toBeVisible();
+  await expect(asked(page)).toContainText("Nobody reviewed v2.");
+  await expect(text).toContainText("Nobody reviewed v2. The review of v1:");
+  await expect(found).toContainText("v2 came after it.");
+});
+
+test("a question that the agent of a design asked leads to that question", async ({ page, orchard }) => {
+  const task = designed(orchard, [BRIEF, V1], [2]);
+  const answered = structuredClone(orchard.mock.world.tasks.flatMap(({ requests }) => requests).find(({ state, with: whose }) => state === "answered" && whose === "lead")!) satisfies HelpRequest;
+  task.requests = [{ ...answered, id: "req-guide", taskId: task.id, phaseId: DRAFT, ask: "Who reads the guide first?" }];
+  orchard.mock.changed([task.id]);
+  await orchard.open("tasks/t-guide");
+  await expect(approve(page, "v1")).toBeVisible();
+  await part(page, "Design").getByRole("region", { name: "Questions and answers" }).getByRole("link", { name: "Who reads the guide first?" }).click();
+  await expect(asked(page).getByRole("heading", { name: "Who reads the guide first?" })).toBeVisible();
+  await expect(approve(page, "v1")).toHaveCount(0);
+});
+
+test("what waits beside the yes to a design can be opened", async ({ page, orchard }) => {
+  designed(orchard, [BRIEF, V1], [2], { draft: { status: "stopped", run: { ...run, ending: "lost", detail: "Its tool ended." }, result: undefined } as unknown as Partial<Phase> });
+  await orchard.open("tasks/t-guide?show=design");
+  await expect(approve(page, "v1")).toBeVisible();
+  const other = asked(page).getByRole("listitem").filter({ hasText: "Waits for you too" });
+  await other.getByRole("link", { name: "Draft the design" }).click();
+  await expect(approve(page, "v1")).toHaveCount(0);
+  await expect(dock(page).getByRole("button", { name: /^Continue/ })).toBeVisible();
+});
+
+test("the address of a brief leaves the design as it is", async ({ page, orchard }) => {
+  designed(orchard, [BRIEF, V1, V2], [2, 3]);
+  await orchard.open("tasks/t-guide?show=brief&rev=1");
+  await expect(part(page, "Brief")).toContainText("Someone new gets there alone.");
+  await expect(part(page, "Design")).toContainText("One page.");
+  await expect(part(page, "Design")).not.toContainText("Someone new gets there alone.");
+  // And the other way round.
+  await page.goto(`${orchard.url}#/tasks/t-guide?show=design&rev=2`);
+  await expect(part(page, "Design")).toContainText("Three pages.");
+  await expect(part(page, "Brief")).not.toContainText("Three pages.");
+});
+
+test("a design from before the brief that was accepted since can still be decided about", async ({ page, orchard }) => {
+  const task = designed(orchard, [BRIEF, V1, "# Guide\n\nFor two people.\n"], [2], { version: { forBrief: false }, draft: { status: "ready", run: undefined, result: undefined } as unknown as Partial<Phase> });
+  task.designing!.accepted = yes(2, 3);
+  orchard.mock.changed([task.id]);
+  await orchard.open("tasks/t-guide");
+  await expect(approve(page, "v1")).toHaveCount(0);
+  await step(page, "Design").click();
+  await part(page, "Design").getByRole("button", { name: "Decide about v1" }).click();
+  await expect(approve(page, "v1")).toBeVisible();
+  await expect(part(page, "Design")).toContainText("It was written for an earlier brief than the one that you accepted.");
+});
+
+test("an edit of a brief is still there to copy after its design was approved in another window", async ({ page, orchard }) => {
+  const task = designed(orchard, [BRIEF, V1], [2]);
+  await orchard.open("tasks/t-guide?show=brief");
+  await part(page, "Brief").getByRole("button", { name: "Edit the brief" }).click();
+  await page.getByRole("textbox", { name: "Brief" }).fill("# Guide\n\nWith a film.\n");
+  task.design.publication = yes(1, 2);
+  task.phaseDetails.at(-1)!.status = "ready";
+  orchard.mock.changed([task.id]);
+  const mine = part(page, "Brief").getByRole("textbox", { name: "Your edit that was not saved" });
+  await expect(mine).toHaveValue("# Guide\n\nWith a film.\n");
+  await expect(part(page, "Brief")).toContainText("You approved design v1 since, so this edit of the brief cannot be saved any more.");
+  await audit(page);
+  await part(page, "Brief").getByRole("button", { name: "Throw my edit away" }).click();
+  await expect(mine).toHaveCount(0);
+  await expect(part(page, "Brief")).toContainText("Someone new gets there alone.");
+});

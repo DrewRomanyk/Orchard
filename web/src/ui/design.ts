@@ -1,4 +1,4 @@
-import type { DesignRevision, Publication, RevisionLine, Task } from "../api/types.ts";
+import type { DesignRevision, DesignVersion, Phase, Publication, RevisionLine, Task } from "../api/types.ts";
 
 // The texts that the owner says yes to. Every task has a brief, which says what somebody wants. Only where an agent designs is
 // there a design besides, which says what will be built. Both are revisions of one text, and the Host says which are designs.
@@ -52,3 +52,17 @@ export function newerIn({ design, designing }: Texts): TextAt | undefined {
 /** The brief that a design was written for. The Host says only whether that is the one that is accepted now. */
 export const madeFrom = (task: Pick<Task, "designing">, revision: number): string =>
   (task.designing?.versions.find((one) => one.revision === revision)?.forBrief ? nameOf(task, task.designing.accepted!.revision) : "an earlier brief than the one that you accepted");
+
+/** What a step of the phase Design said about one version. */
+export interface DesignReviewed { of: DesignVersion; phase: Phase; result: NonNullable<Phase["result"]> }
+
+/** The reviews that still count, each with the version that it got. */
+export const reviewsIn = ({ designing, phaseDetails }: Pick<Task, "designing" | "phaseDetails">): DesignReviewed[] => phaseDetails.flatMap((phase) => {
+  const { designs, result } = phase;
+  const of = designs && result?.review && designing?.versions.find(({ reviews }) => reviews.some((one) => one.phaseId === phase.id && one.generation === result.review!.generation));
+  return of ? [{ of, phase, result: result! }] : [];
+});
+
+/** Its workflow has a review of designs, and nobody got this version for that. */
+export const isUnreviewed = ({ designing, phaseDetails }: Pick<Task, "designing" | "phaseDetails">, revision: number): boolean =>
+  phaseDetails.some(({ designs, review }) => designs && review) && designing?.versions.find((one) => one.revision === revision)?.reviews.length === 0;

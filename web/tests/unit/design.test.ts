@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Designing, Phase, Task } from "../../src/api/types.ts";
-import { calledOf, madeFrom, nameOf, newerIn, textAt } from "../../src/ui/design.ts";
+import { calledOf, isUnreviewed, madeFrom, nameOf, newerIn, reviewsIn, textAt } from "../../src/ui/design.ts";
 import { phasesOf } from "../../src/ui/phases.ts";
 import { keyOf, nowAt, placeIn } from "../../src/ui/way.ts";
 
@@ -83,6 +83,36 @@ test("whoever comes for the design of an agent that stopped can decide about it"
   const atWork = task([1], [version(2)], [draft("working", { run: works, yes: 1 }), build()], { accepted: yes(1, 1) });
   assert.deepEqual(place(atWork, "show=design"), ["phase-draft", "design"], "it may still write another one");
   assert.deepEqual(place({ ...stopped, stage: "dropped" }, "show=design"), ["phase-draft", "design"]);
+  const older = task([1, 3], [version(2, { forBrief: false })], [draft("ready", { yes: 2 }), build()], { accepted: yes(2, 3) });
+  assert.deepEqual(place(older, ""), ["phase-draft", undefined], "its agent writes one for the new brief");
+  assert.deepEqual(place(older, "show=design"), ["design", undefined], "and the owner can still take the one from before");
+});
+
+test("an address leads to what an agent that designed was asked or still needs, also once the design is there", () => {
+  const requests = [{ id: "q", phaseId: "draft", publication: 1 }];
+  const answered = { ...written, requests } as unknown as Task;
+  assert.deepEqual(place(answered, "phase=draft&question=q"), ["phase-draft", undefined]);
+  assert.deepEqual(place(answered, "question=q"), ["phase-draft", undefined]);
+  assert.deepEqual(place(answered, "phase=draft&question=q&show=design"), ["design", undefined], "from there one gets back to it");
+  // The owner wrote a design while the agent waits for an answer.
+  const open = task([1], [version(2, { wrote: undefined })], [draft("asks", { run, yes: 1 }), build()], { accepted: yes(1, 1), requests });
+  assert.equal(now(open), "design");
+  assert.deepEqual(place(open, "phase=draft"), ["phase-draft", undefined]);
+  assert.deepEqual(place(byHand, "phase=draft"), ["phase-draft", undefined], "it can still begin");
+  const placed = placeIn(open, undefined, new URLSearchParams("phase=draft"));
+  assert.equal(placed.phase?.id, "draft", "what is asked is about that one");
+});
+
+test("a review belongs to the version that its run got, and the page knows which one nobody read", () => {
+  const reviewer = (generation?: number) => phase("review", "done", { designs: true, review: true, ...(generation && { result: { id: "r", review: { word: "findings", generation } } }) });
+  const read = (revision: number, generation: number) => version(revision, { reviews: [{ phaseId: "review", generation }] });
+  const once = task([1], [read(2, 1), version(3)], [draft("done", { run, yes: 1 }), reviewer(1), build()], { accepted: yes(1, 1) });
+  assert.deepEqual(reviewsIn(once).map(({ of, phase }) => [of.revision, phase.id]), [[2, "review"]]);
+  assert.deepEqual([2, 3].map((revision) => isUnreviewed(once, revision)), [false, true]);
+  const again = task([1], [read(2, 1), read(3, 2)], [draft("done", { run, yes: 1 }), reviewer(2), build()], { accepted: yes(1, 1) });
+  assert.deepEqual(reviewsIn(again).map(({ of }) => of.revision), [3]);
+  assert.equal(isUnreviewed(written, 3), false, "where no step reviews a design, nobody misses it");
+  assert.deepEqual(reviewsIn({ ...once, phaseDetails: [draft("done"), reviewer(), build()] }), [], "a result that does not count any more says nothing");
 });
 
 test("a newer brief waits only until a design is approved", () => {

@@ -8,7 +8,7 @@ import { Inert } from "../text/Text.tsx";
 import { Place, Quote } from "../ui/parts.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
-import { nameOf, newerIn, textAt, type TextAt } from "../ui/design.ts";
+import { isUnreviewed, nameOf, newerIn, textAt, type TextAt } from "../ui/design.ts";
 import { isText, type At } from "../ui/way.ts";
 import { accountName, isGoingOn, isRunning, short } from "../ui/words.ts";
 import { canAskAbout } from "./about.ts";
@@ -115,7 +115,7 @@ function DesignAsks({ at, view, phase }: { at: TextAt; view: TaskView; phase: Ph
     <>
       <div>
         <p className="font-semibold">{draft ? draft.after === 0 ? "Your own design is not saved yet" : `Your edit of ${nameOf(task, draft.after)} is not saved yet` : switches ? "You are changing the optional parts of this task" : `${newest ? nameOf(task, newest.number) : "Nothing"} of the ${word} waits for your yes`}</p>
-        <p className="text-muted-foreground">{switches ? "Nothing changes until you approve it." : until} <Button variant="link" className="h-auto px-0" onClick={() => leadTo(at)}>{switches ? "See it below" : "Read it below"}</Button></p>
+        <p className="text-muted-foreground">{switches ? "Nothing changes until you approve it." : until}{at === "design" && newest && isUnreviewed(task, newest.number) && ` Nobody reviewed ${nameOf(task, newest.number)}.`} <Button variant="link" className="h-auto px-0" onClick={() => leadTo(at)}>{switches ? "See it below" : "Read it below"}</Button></p>
       </div>
       {waits && <ul className={ROWS}><li className={LINE}><a className={LINK} href={href(["tasks", task.id], { phase: waits.id })}><Inert text={waits.name} /></a><span className="text-sm text-muted-foreground">Waits for you too</span></li></ul>}
     </>

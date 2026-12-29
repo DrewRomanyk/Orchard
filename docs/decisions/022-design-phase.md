@@ -29,7 +29,7 @@ The first phase of a workflow can say [`designs`](../../contracts/pack/README.md
 - **The project's checks do not run for it,** because it changed no file. Else a check that fails on the base branch would send a design back.
 - **It ends a step with a design.** `finish_phase` is refused as long as there is none that the step wrote for the accepted brief. One that the owner writes by hand takes the step's place, so nobody has to finish it.
 - **It can recommend yes or no for each [optional part](003-dispatch.md#optional-phases-and-steps),** with a reason. The same text with another recommendation is another version, because the owner can be reading the one before. In a task with this phase the Lead recommends none, because nobody has designed anything yet.
-- **A reviewer gets one exact version,** the newest when its run begins, which the database notes down itself, and says about that one what they found. If a newer version comes, the page says that nobody reviewed it.
+- **A reviewer gets one exact version,** the newest when its run begins, which the database notes down itself, and says about that one what they found. The page shows that beside the design before the owner approves it. If a newer version comes, the page says that nobody reviewed it.
 
 ## How it goes on
 

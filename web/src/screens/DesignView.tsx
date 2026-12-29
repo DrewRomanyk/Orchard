@@ -20,6 +20,7 @@ import { Approve, useSwitched } from "./Approve.tsx";
 import { Others } from "./Asked.tsx";
 import { WithChips } from "./Chip.tsx";
 import { OneOf } from "./Choices.tsx";
+import { ReviewLine, ReviewPart } from "./DesignReview.tsx";
 import { LeftToOwner, OPTIONAL } from "./Optional.tsx";
 import { leadTo } from "./Part.tsx";
 import { Reopen } from "./Reopen.tsx";
@@ -160,6 +161,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
         </div>
       )}
       <Place id={part} />
+      {version && <ReviewLine task={task} revision={shown} />}
       {version && !version.forBrief && !approved && <p className="note">It was written for an earlier brief than the one that you accepted.</p>}
       {!isLatest && (
         <p className="note" role="status">
@@ -167,7 +169,14 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
           <button type="button" className="link" onClick={() => read(latest.number)}>Read {named(latest.number)}</button>
         </p>
       )}
-      {draft && (
+      {draft && over && (
+        <div className="note">
+          <p>You approved design {named(design.publication!.revision)} since, so this edit of the brief cannot be saved any more. Its text is here to copy.</p>
+          <textarea aria-label="Your edit that was not saved" className="design-text" rows={12} readOnly value={draft.text} />
+          <Button variant="outline" onClick={() => setDraft(undefined)}>Throw my edit away</Button>
+        </div>
+      )}
+      {draft && !over && (
         <p className="note">
           You have an edit of {named(draft.after)} that is not saved. <button type="button" className="link" onClick={write}>Go on with my edit</button>
         </p>
@@ -208,6 +217,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
       {again && <Approve key={`again ${shown}`} view={view} shown={shown} off={off} write={undefined} again={{ leave: () => { setSwitched(undefined); view.design({ at: part }); } }} />}
       {!bar && text !== undefined && <p><PanelLink panel={designPanel(task, part, isLatest ? undefined : shown)} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">Keep it open beside the task</PanelLink></p>}
       {drafts && isLatest && <FromAgent phase={drafts} view={view} asks={bar && !dropped && !design.publication && !atWork} />}
+      {version && <ReviewPart view={view} revision={shown} />}
       {asked.length > 0 && isLatest && <Others title="Questions and answers" of={asked} task={task} />}
       {isLatest && !approved && !dropped && !over && !bar && (atWork ? <p className="text-muted-foreground">Its agents still work on it. You decide once they are done.</p>
         : <p><Button variant="outline" onClick={() => view.design({ at: part })}>Decide about {named(shown)}</Button></p>)}
