@@ -95,8 +95,7 @@ test("the owner can ask the tool again where they write to the Lead, and goes on
   const field = page.getByRole("textbox", { name: "Write to the Lead" });
   const send = page.getByRole("button", { name: "Send", exact: true });
   await field.fill("Look at the guide too.");
-  // The plan stands in sight beside it also while nobody knows yet whether the tool is ready.
-  await expect(send).toHaveAccessibleDescription("Claude plan Still checking.");
+  await expect(send).toHaveAccessibleDescription("Still checking.");
   await audit(page);
   mock.slow = 400;
   mock.toolSays = { available: true, asking: undefined, why: undefined } as object;
