@@ -279,7 +279,7 @@ const PAGE = "web/tests/browser/quiet.spec.ts", REPEAT = { status: "completed", 
 /**
  * What closes `main` by all that Git and GitHub say, without a process for it. `results` has whole runs, the oldest first: the commit, the computer, what its
  * status says and the lines of its log. The commits are a, b, c and so on. `runs` has repeats: the commit, what GitHub says of the run, and its jobs.
- * `records` has the checks "Failed by chance" about this test: the commit, the computer, and the minute, where each result takes one. `files` has what is there.
+ * `records` has the checks "Failed by chance" about this test: the commit, the computer, the minute, where each result takes one, and what else it says. `files` has what is there.
  */
 function closes(results, { runs = [], cause, says = `Cause of ${KEY}: two taps met`, reads = says, records = [], files = [FILE], commits = [...new Set(results.map(([commit]) => commit))].toSorted() } = {}) {
   const all = results.map(([commit, context, description, tests], id) => ({ id, commit: sha(commit), context, description, tests, state: description.startsWith("Passed") ? "success" : "failure", created_at: at(id), target_url: `x/actions/runs/${id}` })).toReversed();
@@ -291,7 +291,7 @@ function closes(results, { runs = [], cause, says = `Cause of ${KEY}: two taps m
   };
   const answers = [
     [/^graphql .*pullRequest/s, () => ({ data: { repository: { p7: { number: 7, body: says, mergedAt: at(50), mergeCommit: { oid: sha(cause) } } } } })],
-    [/^graphql /, () => ({ data: { repository: Object.fromEntries(states.map((oid, nth) => [`c${nth}`, { oid, status: null, checkSuites: { pageInfo: {}, nodes: records.filter(([commit]) => sha(commit) === oid).map(([, by, minute]) => ({ app: { slug: "github-actions" }, checkRuns: { pageInfo: {}, nodes: [{ completedAt: minute === undefined ? undefined : at(minute), text: `\n\n<!-- again ${JSON.stringify([record(undefined, { by })])} -->` }] } })) } }])) } })],
+    [/^graphql /, () => ({ data: { repository: Object.fromEntries(states.map((oid, nth) => [`c${nth}`, { oid, status: null, checkSuites: { pageInfo: {}, nodes: records.filter(([commit]) => sha(commit) === oid).map(([, by, minute, more]) => ({ app: { slug: "github-actions" }, checkRuns: { pageInfo: {}, nodes: [{ completedAt: minute === undefined ? undefined : at(minute), text: `\n\n<!-- again ${JSON.stringify([record(undefined, { by, ...more })])} -->` }] } })) } }])) } })],
     [/repeat\.yml\/runs/, () => ({ workflow_runs: runs.map(([commit, more], nth) => ({ id: 900 + nth, run_number: nth + 1, event: "workflow_dispatch", path: ".github/workflows/repeat.yml", head_branch: "main", head_sha: states[0], created_at: at(40 + nth), html_url: `run/${nth + 1}`, display_title: titleOf({ commit: sha(commit), how: HOWS[0], key: KEY }), ...REPEAT, ...more })) })],
     // More runs than it lists, so it asks for each result of each commit.
     [/workflows\/\w+\.yml\/runs/, () => ({ total_count: 1000, workflow_runs: [] })],
@@ -320,7 +320,11 @@ test("one that is real closes until its own computer passed, whatever another tr
   assert.match(closes([rerun, ["a", HUB, REAL, ["FAIL  Rust: build the tests"]]]), /so not every test could play, and it has not passed since$/, "the later try counts there too");
   assert.equal(closes([RED, rerun, ["b", HUB, GREEN, [LINE]]]), "");
   assert.equal(closes([RED, ["b", HUB, CHANCED, [`failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:1:1 › a`, LINE]]]), "");
-  assert.equal(closes([RED, ["b", HUB, GREEN, [`${LINE}_too`]]]), "", "a test that is gone");
+  const whole = tests => closes([RED, ["b", HUB, GREEN, tests]]), named = tests => closes([RED, ["b", HUB, GREEN, tests]], { cause: "b" });
+  for (const [tests, why] of [[[`${LINE}_too`], "it is gone"], [undefined, "nobody can read it"], [[LEFT_OUT], "it did not play"], [[LINE, LEFT_OUT], "its log says both"]]) assert.match(whole(tests), STILL, why);
+  assert.equal(whole([`4 of 5 named  ${STEP}`]), "", "the whole step passed");
+  assert.equal(named([`${LINE}_too`]), "", "a strict review read why it is gone");
+  assert.match(named(undefined), /has to be green with that change in it$/);
   // However many commits came since.
   const commits = Array.from({ length: 99 }, (_, nth) => `c${String(nth).padStart(2, "0")}`);
   assert.match(closes([RED, ["c98", HOME, GREEN, [LINE]]], { commits: ["a", ...commits] }), STILL);
@@ -330,7 +334,7 @@ test("what a red run cannot name closes too, and how the code is written waits i
   for (const [tests, says] of [[undefined, /nobody can read which tests that were, and it has not passed since$/], [[LINE], /nobody can read which/], [[`FAIL  ${STEP}`], /nobody can read which/], [["FAIL  A step from before"], /nobody can read which/], [["FAIL  Rust: build the tests"], /so not every test could play, and it has not passed since$/],
     [["failed  Script: merge  a"], /^it failed again/], [[FORMAT], /^$/], [["failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:1:1 › a"], /^$/], [[FORMAT, "1 of 2 named  Browser: test:panel"], /^$/]]) {
     assert.match(closes([["a", HOME, REAL, tests]]), says, String(tests));
-    assert.equal(closes([["a", HOME, REAL, tests], ["b", HOME, GREEN, [LINE]]]), "", String(tests));
+    assert.equal(closes([["a", HOME, REAL, tests], ["b", HOME, GREEN, [LINE, "passed  Script: merge  a"]]]), "", String(tests));
   }
   const later = first => closes([["a", HOME, REAL, [first]], ["b", HOME, GREEN, [LINE]], ["c", HOME, REAL, [BROKE]], ["d", HOME, GREEN, [LINE]]]);
   assert.match(later(`FAIL  ${STEP}`), /one of them may have failed at another commit too/);
@@ -371,6 +375,34 @@ test("only the computers that saw it fail, or may have, have to be green with th
   assert.match(after([BROKE]), /has to be green/);
   assert.match(after([`FAIL  ${STEP}`]), /has to be green/);
   assert.match(closes([...ONCE, ["b", HOME, GREEN, [LEFT_OUT]]], { cause: "b", runs: [RED_REPEAT] }), /has to be green/, "a green run that did not try it");
+});
+
+test("a cause opens only with a green run that played this very test, on each screen that played it before", () => {
+  const WITH = /^its cause is known, and now the whole run that found it has to be green with that change in it$/, green = (at, tests) => WHOLES.map(by => [at, by, GREEN, tests]);
+  // Only the repeat saw it fail, so no whole run has a record of it.
+  const after = tests => closes([...green("a", [LINE]), ...green("b", tests)], { cause: "b", runs: [RED_REPEAT] });
+  assert.equal(after([LINE]), "");
+  assert.equal(after([`${LINE}_too`]), "", "a strict review read why it is gone");
+  for (const tests of [[LEFT_OUT], [LINE.replace("passed", "skipped")], undefined]) assert.match(after(tests), WITH, String(tests));
+  assert.match(closes([...green("a", [LINE]), ["b", HOME, GREEN, [LINE]], ["b", HUB, GREEN, [LEFT_OUT]]], { cause: "b", runs: [RED_REPEAT] }), WITH, "one computer did not play it");
+  assert.equal(closes([["a", HOME, GREEN, [LEFT_OUT]], ["a", HUB, GREEN, [LINE]], ["b", HOME, GREEN, [LEFT_OUT]], ["b", HUB, GREEN, [LINE]]], { cause: "b", runs: [RED_REPEAT] }), "", "one computer never could");
+  assert.match(closes([...green("a", [LINE]), ["b", HOME, GREEN, [LINE]], ["b", HUB, "Failed: Format", [FORMAT, LINE]]], { cause: "b", runs: [RED_REPEAT] }), WITH, "not all of it was green");
+  assert.match(closes([...green("a", [LEFT_OUT]), ...green("b", [LEFT_OUT])], { cause: "b", runs: [RED_REPEAT] }), WITH, "no computer ever played it");
+
+  const LOUD = "web/tests/browser/loud.spec.ts › a", both = (phone, desktop) => [["phone", phone], ["desktop", desktop]].map(([screen, is]) => `${is}  Browser: test:browser  [${screen}] › tests/browser/loud.spec.ts:2:1 › a`);
+  const more = { cause: "b", says: `Cause of ${LOUD}: two taps met`, runs: [["a", { conclusion: "failure", display_title: titleOf({ commit: sha("a"), how: HOWS[0], key: LOUD }) }, RED_REPEAT[2]]] };
+  const passed = both("passed", "passed"), failed = both("failed", "failed");
+  for (const before of [[["a", HOME, CHANCED, failed], ["a", HUB, GREEN, passed]], green("a", passed), green("a", undefined)]) {
+    const screens = tests => closes([...before, ...green("b", tests)], more);
+    assert.equal(screens(passed), "", String(before));
+    for (const some of [both("passed", "skipped"), both("skipped", "passed")]) assert.match(screens(some), WITH, String(before));
+  }
+  const quiet = both("passed", "passed").map(line => line.replace("loud", "quiet"));
+  assert.match(closes([...green("a", passed), ...green("b", [...both("passed", "skipped"), ...quiet])], more), WITH, "another file has a test of the same name");
+  const gone = [["a", HOME, CHANCED, undefined], ["a", HUB, GREEN, both("passed", "skipped")], ...green("b", both("passed", "skipped"))];
+  assert.match(closes(gone, { ...more, records: [["a", HOME, undefined, { file: LOUD.split(" ")[0], name: "a", project: "desktop", step: "Browser: test:browser", said: "" }]] }), WITH, "only the record says on which screen");
+  const one = both("skipped", "passed");
+  assert.equal(closes([...green("a", one), ...green("b", one)], more), "", "it never played on the phone");
 });
 
 test("what one try left as chance says nothing of another try at the same commit", () => {

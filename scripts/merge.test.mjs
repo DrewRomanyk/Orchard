@@ -788,10 +788,11 @@ test("one break counts once, and it is over once the test passed on the same com
   pull();
   const clean = hub(), of = is => [`${is}  Rust: the tests  one-tap it_counts_once`], RED = of("failed"), GOOD = of("passed"), page = (name, screen = "phone") => `failed  Browser: test:browser  [${screen}] › tests/browser/${name}.spec.ts:2:1 › a`;
   const TWICE = /^trunk is closed, .*It failed at 2 commits/m, NAMELESS = /^trunk is closed, .*nobody can read which tests that were, and one of them may have failed at another commit too/m;
-  /** Each result, the oldest first: where, whether that run is red, and its lines. All ends with a green one. */
+  /** Each result, the oldest first: where, whether that run is red, and its lines. All ends with a green one, which names each test like a real one. */
   const course = (says_, results, how = () => {}) => {
     write(join(root, "hub.json"), JSON.stringify(clean));
-    for (const [nth, [at, isRed, tests, who = {}]] of [...results, [end, false, GOOD], [end, false, GOOD, HUB]].entries()) {
+    const all = [...new Set([...GOOD, ...results.flatMap(([, , tests]) => tests ?? []).filter(line => line.startsWith("failed  ")).map(line => line.replace("failed", "passed"))])];
+    for (const [nth, [at, isRed, tests, who = {}]] of [...results, [end, false, all], [end, false, all, HUB]].entries()) {
       whole(at, isRed ? "failure" : "success", isRed === "by chance" ? "Red by chance only: 1 test passed in all tries" : isRed ? "Red, and real: Something" : "Passed the whole: 5 tests", tests, { ...who, minutes: 90 - 10 * nth });
       if (isRed === "by chance") change(now => now.checks.push({ sha: at, output: { text: '\n\n<!-- again [{"file":"web/tests/browser/quiet.spec.ts","name":"a","step":"Browser: test:browser","project":"phone","is":"held","by":"Linux"}] -->' } }));
     }
