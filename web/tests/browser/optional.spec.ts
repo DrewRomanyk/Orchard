@@ -348,7 +348,7 @@ test("an own save that is sent again keeps what they switched, and a newer revis
   const task = await losesTheirSave(page, orchard);
   orchard.mock.addRevision(task, "Show it in the export.", "Sam");
   orchard.mock.changed([task.id]);
-  await expect(page.getByText(/^r3 waits for your yes/)).toBeVisible();
+  await expect(part(page, "Brief")).toContainText("r3, not approved yet");
   await dock(page).getByRole("button", { name: "Save as a new revision" }).click();
   await expect(page.getByText("r2, not the newest")).toBeVisible();
   await page.goto(`${orchard.url}#/settings/appearance`);
@@ -364,14 +364,34 @@ test("an own save that is sent again keeps what they switched, and a newer revis
 test("an own save whose answer never came keeps what they switched, once the page shows it", async ({ page, orchard }) => {
   const task = await losesTheirSave(page, orchard);
   orchard.mock.changed([task.id]);
-  await expect(page.getByText("r2 waits for your yes")).toBeVisible();
+  await expect(part(page, "Brief")).toContainText("r2, not approved yet");
   await page.getByRole("textbox", { name: "Brief" }).fill(`${MINE} And more.`);
   await expect(page.getByRole("heading", { name: "Editing r2" })).toBeVisible();
   await dock(page).getByRole("button", { name: "Discard my edit" }).click();
   await dock(page).getByRole("button", { name: "Yes, throw my edit away" }).click();
+  await page.getByRole("button", { name: "Read r2" }).click();
   await expect(box(approve(page), "Rollout")).not.toBeChecked();
   await expect(box(approve(page), "Rollout")).toBeEnabled();
   await expect(news(page)).toHaveCount(0);
+});
+
+test("an own save after one of somebody else does not carry past that one what they switched before it", async ({ page, orchard }) => {
+  usual(orchard);
+  const task = optional(orchard.mock);
+  await orchard.open("tasks/t-guide?show=design");
+  await box(approve(page), "Rollout").click();
+  await dock(page).getByRole("button", { name: "Edit the brief" }).click();
+  await page.getByRole("textbox", { name: "Brief" }).fill(MINE);
+  orchard.mock.addRevision(task, "Show it in the export.", "Sam");
+  orchard.mock.changed([task.id]);
+  await page.getByRole("button", { name: "I included what I need. Save mine after r2" }).click();
+  await news(page).getByRole("button", { name: "I read what changed" }).click();
+  await dock(page).getByRole("button", { name: "Save as a new revision" }).click();
+  await expect(news(page)).toContainText("the revision, which was r1 when you switched something here");
+  await expect(box(approve(page), "Rollout")).not.toBeChecked();
+  await expect(box(approve(page), "Rollout")).toBeDisabled();
+  await expect(dock(page).getByRole("button", { name: /^Approve/ }).first()).toBeDisabled();
+  expect(taps(orchard)).toEqual([]);
 });
 
 test("news about what can be left out stops the tap", async ({ page, orchard }) => {
