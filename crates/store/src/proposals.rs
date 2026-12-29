@@ -1170,7 +1170,17 @@ async fn fits(
         };
         let own = On::New(line.key.clone());
         let phases = u32::try_from(workflow.phases.len()).expect("a workflow is short");
-        if let Err(why) = check(&own, phases, &all[&own], &all, find) {
+        let designs = |on: &On| match on {
+            On::Task(id) => board.designs(id),
+            On::New(key) => {
+                let flow = lines
+                    .get(&**key)
+                    .and_then(|new| workflows.get(&new.workflow));
+                let phases = flow.into_iter().flat_map(|flow| &flow.phases);
+                phases.map(|phase| u32::from(phase.designs)).sum()
+            }
+        };
+        if let Err(why) = check(&own, phases, &all[&own], &all, designs, find) {
             return Ok(line.unfit(Unfit::Wait(why)));
         }
         let mut designing = (line.waits.iter()).filter(|wait| wait.step == Step::Designing);

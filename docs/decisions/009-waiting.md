@@ -24,7 +24,7 @@ Orchard approves designs and accepts results. It hears about merges and flags fr
 
 ## One rule for starting, two for undoing
 
-**A step starts when everything before it is reached,** inside a task and between tasks. `core` has one place for that and one search for circles. [Where an agent designs](022-design-phase.md), its phase comes before the approved design, so two such phases cannot wait for each other's design. Undoing differs: taking back a result discards the later phases of the same task, while another task keeps what it has and is only told.
+**A step starts when everything before it is reached,** inside a task and between tasks. `core` has one place for that and one search for circles. [Where an agent designs](022-design-phase.md), its phase comes before the approved design, so two such phases that wait for each other's design are refused. The owner could still end that by writing a design by hand, but nothing may count on it. Undoing differs: taking back a result discards the later phases of the same task, while another task keeps what it has and is only told.
 
 **No wait ever stops a worker.** If a wait becomes stricter or a reached point is undone while a step runs, it goes on, and the task says that it went ahead. Its result can be accepted, and the next step waits.
 

@@ -33,7 +33,8 @@ impl Step {
         }
     }
 
-    /// `designs`: how many of the first phases do that. The approval comes only after them.
+    /// `designs`: how many of the first phases do that. The approval comes after them, unless the owner
+    /// writes a design by hand, and nothing may wait for that.
     fn leads_to(self, point: Point, designs: u32) -> bool {
         match self {
             Self::Designing => true,

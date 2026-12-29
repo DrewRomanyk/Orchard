@@ -129,6 +129,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   };
   const agent = accounts?.find((a) => a.id === chosen.accountId);
   const first = on.find(({ id }) => itself.phases.some((phase) => phase.id === id));
+  const older = designing?.versions.find((one) => one.revision === revision)?.forBrief === false;
   const button = (
     <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || begins && whyNotStarting(task, project, chosen, accounts)} onAct={(was) => {
       if (!begins) return approve(was);
@@ -141,6 +142,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     <section aria-label={`Approve ${name}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
       {task.optional && <Switches word={word} of={task.optional} steps={steps} switched={switched} approved={publication !== undefined} disabled={change.busy || before !== undefined} set={setSwitched} />}
       {newerIn(task) === "brief" && <p className="note">This builds {name}, which was made from {madeFrom(task, revision)}. Brief {nameOf(task, designing!.brief.number)} is not part of it, and you can no longer accept it after this.</p>}
+      {older && newerIn(task) !== "brief" && <p className="note">This builds {name}, which was made from {madeFrom(task, revision)}. Brief {nameOf(task, designing!.brief.number)} is not part of it.</p>}
       {closes.length > 0 && (
         <>
           <p>Approving closes {count(closes.length, "open question")} about {publication ? nameOf(task, publication.revision) : "the brief"}, without an answer:</p>

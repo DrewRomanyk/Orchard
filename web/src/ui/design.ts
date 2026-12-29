@@ -63,6 +63,13 @@ export const reviewsIn = ({ designing, phaseDetails }: Pick<Task, "designing" | 
   return of ? [{ of, phase, result: result! }] : [];
 });
 
-/** Its workflow has a review of designs, and nobody got this version for that. */
-export const isUnreviewed = ({ designing, phaseDetails }: Pick<Task, "designing" | "phaseDetails">, revision: number): boolean =>
-  phaseDetails.some(({ designs, review }) => designs && review) && designing?.versions.find((one) => one.revision === revision)?.reviews.length === 0;
+/**
+ * Its workflow has a review of designs, and none about this version ended with a word. Whoever got it can have stopped before that.
+ * Of an earlier run only its ending is known, because a phase has the result of the last one.
+ */
+export const isUnreviewed = ({ designing, phaseDetails }: Pick<Task, "designing" | "phaseDetails">, revision: number): boolean => {
+  const version = designing?.versions.find((one) => one.revision === revision);
+  const ended = (id: string, generation: number) => phaseDetails.some((phase) => phase.id === id
+    && (phase.result?.review?.generation === generation || phase.history.some((run) => run.generation === generation && run.ending === "finished")));
+  return version !== undefined && phaseDetails.some(({ designs, review }) => designs && review) && !version.reviews.some(({ phaseId, generation }) => ended(phaseId, generation));
+};

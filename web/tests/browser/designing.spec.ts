@@ -113,7 +113,7 @@ test("a design from before the brief that was accepted since can still be decide
   await step(page, "Design").click();
   await part(page, "Design").getByRole("button", { name: "Decide about v1" }).click();
   await expect(approve(page, "v1")).toBeVisible();
-  await expect(part(page, "Design")).toContainText("It was written for an earlier brief than the one that you accepted.");
+  await expect(approve(page, "v1"), "beside the yes, because the text can be long").toContainText("This builds v1, which was made from an earlier brief than the one that you accepted. Brief r3 is not part of it.");
 });
 
 test("an edit of a brief is still there to copy after its design was approved in another window", async ({ page, orchard }) => {
