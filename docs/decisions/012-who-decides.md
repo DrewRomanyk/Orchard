@@ -49,6 +49,7 @@ Verify and Review are one more agent each. For one changed sentence that can be 
 - **“Always needs a person” wins over all of it.** The same step that stores the acceptance asks for that.
 - **Never without a check,** or if one failed, was skipped, or nobody saw how it ended. What failed goes back first as long as [a try is left](003-dispatch.md#a-failed-check-goes-back).
 - **Every sign of [“unsure”](#what-unsure-is) asks the owner,** except that a Lead could not read a file, because the checks do not go by reading. Nobody looks at the change before it is accepted, so a named gap asks in every step, also in Verify.
+- **A changed `Makefile`, script or setting of a tool asks too,** by its [name](../../crates/core/src/touched.rs), because it can say what a check runs and nobody reads it first. A Lead reads it, so there it is only named. A changed test does not ask, because most good changes touch one, but it stays named.
 - **Orchard looks once at each result,** as soon as every check has ended. What it left to the owner stays theirs, also if a check passes later. A pause holds the look until the project goes on.
 - **A repair is another commit,** so it needs its own checks. An acceptance never moves to it.
 
@@ -145,7 +146,7 @@ The owner chooses the command of a check, but what it runs lies in the repositor
 - **The owner decides** if the change touches a file whose name stands in the command, such as `check.mjs`, or one that agents follow.
 - **The Lead and the page name** every changed test, script and setting. That sends nothing to the owner, because most good changes touch a test.
 
-**This stays open:** a script that the named one calls, a file in a folder that the command names, one that a tool finds by itself, a `Makefile` behind `make check`, a test with an unusual name, and code that behaves differently while it is tried. The independent review reads the change and can see that. Whoever cannot live with it picks "You".
+**This stays open:** for the Lead a script that the named one calls and a `Makefile` behind `make check`, and also for the checks a file with a name that says nothing, one that a tool finds by itself, a changed test, a test with an unusual name, and code that behaves differently while it is tried. The independent review reads the change and can see that. Whoever cannot live with it picks "You".
 
 ### The "no" of the Lead
 

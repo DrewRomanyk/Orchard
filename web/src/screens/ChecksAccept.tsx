@@ -17,7 +17,7 @@ export function ChecksAccept({ on, set, can, busy = false }: { on: boolean; set:
     <div className="grid grid-cols-[minmax(0,1fr)]">
       <Tick checked={on} disabled={busy} onTick={set}>Accept a step by itself if every check passes</Tick>
       <p className="text-sm text-muted-foreground">{on
-        ? "The next step then starts without you. You still accept every review and the last step, and any step that names a gap, changes a check or gives another reason for doubt. Where you set who accepts a step, that counts."
+        ? "The next step then starts without you. You still accept every review and the last step, and any step that names a gap, changes what a check runs or gives another reason for doubt. Where you set who accepts a step, that counts."
         : "You accept each step before the next one starts."}</p>
     </div>
   );

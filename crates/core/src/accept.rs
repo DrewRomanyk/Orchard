@@ -140,6 +140,8 @@ pub enum Doubt {
     Steering(Vec<String>),
     CheckChanged(Vec<String>),
     Unread(Vec<String>),
+    /// No command names these, and a check can run something else because of them.
+    CanSayWhatRuns(Vec<String>),
 }
 
 impl Doubt {
@@ -199,6 +201,12 @@ impl Doubt {
             Self::CheckChanged(files) => {
                 format!(
                     "The change touches what a check runs: {}.",
+                    files.join(", ")
+                )
+            }
+            Self::CanSayWhatRuns(files) => {
+                format!(
+                    "The change touches files that can say what a check runs: {}.",
                     files.join(", ")
                 )
             }
@@ -266,8 +274,9 @@ pub fn checks_may_accept(step: Step) -> bool {
     step.next_follows && !step.is_review && !step.designs
 }
 
-/// The same signs where nobody reads the change before it is accepted. What a Lead could not read is no
-/// sign here, because the checks do not go by what they can read.
+/// The same signs where nobody reads the change before it is accepted, so whatever can say what a check
+/// runs is one more. What a Lead could not read is none here, because the checks do not go by what they
+/// can read, and such a file is sorted by its name like each other one.
 pub fn doubts_of_checks(seen: &Seen<'_>) -> Vec<Doubt> {
     let all = doubts(&[Need::ChecksPassed], seen).into_iter();
     let all = all.filter(|doubt| !matches!(doubt, Doubt::Unread(_)));
@@ -275,7 +284,9 @@ pub fn doubts_of_checks(seen: &Seen<'_>) -> Vec<Doubt> {
         Doubt::LeadAnswered => Doubt::AnswerUnseen,
         other => other,
     });
-    all.collect()
+    let runs = seen.touched.map(Touched::say_what_runs).unwrap_or_default();
+    all.chain((!runs.is_empty()).then_some(Doubt::CanSayWhatRuns(runs)))
+        .collect()
 }
 
 /// What a yes that lets the checks accept leads to, for as long as something of it is left.
@@ -435,6 +446,14 @@ mod tests {
                     ..Touched::default()
                 },
                 Doubt::CheckChanged(vec!["check.sh".into()]),
+            ),
+            // A Lead reads this one, and here nobody does.
+            (
+                Touched {
+                    others: vec!["Makefile".into(), "tests/a.rs".into()],
+                    ..Touched::default()
+                },
+                Doubt::CanSayWhatRuns(vec!["Makefile".into()]),
             ),
         ] {
             let seen = Seen {

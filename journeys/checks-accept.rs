@@ -465,6 +465,13 @@ async fn a_doubt_gives_the_step_to_the_owner() -> Result<()> {
             },
             "The change touches what a check runs: check.sh.",
         ),
+        (
+            Touched {
+                others: vec!["tests/loud.rs".into(), "Makefile".into()],
+                ..nothing()
+            },
+            "The change touches files that can say what a check runs: Makefile.",
+        ),
     ] {
         let (_, result) = trial.built(DESIGN, true).await?;
         trial.check(CheckState::Pass).await?;
