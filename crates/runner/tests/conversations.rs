@@ -553,6 +553,11 @@ fn codex_removes_one_conversation_and_never_another() {
         for unclear in [&there, &gone] {
             assert_eq!(forget(&found, &none, unclear), (false, vec![]));
         }
+        // There are more than Codex names at once.
+        let mut more = found.clone();
+        more["result"]["nextCursor"] = "next".into();
+        assert_eq!(forget(&more, &none, &first), (false, vec![]));
+        assert_eq!(forget(&found, &more, &first), (false, vec![]));
     }
     let whose = listed(json!([list(&folder, ONE, "vscode", None)]));
     assert_eq!(forget(&whose, &none, &first), (false, vec![]));

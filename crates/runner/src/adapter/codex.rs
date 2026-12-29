@@ -166,11 +166,15 @@ impl Codex {
         // The owner sees them among their own, and can put one into the archive. That is asked last, or one
         // that moves there meanwhile is missed.
         for archived in [false, true] {
-            let about = json!({ "cwd": folder, "modelProviders": [], "archived": archived,
+            let about = json!({ "cwd": folder, "modelProviders": [], "archived": archived, "limit": 1000,
                 "sourceKinds": ["exec", "vscode", "appServer"] });
             let Some(said) = self.answer("thread/list", about) else {
                 return refused("Codex did not say which conversations it keeps");
             };
+            // One that is on the next page would stay for good, and nobody would know.
+            if !said["nextCursor"].is_null() {
+                return refused("Codex did not name all conversations of the folder");
+            }
             for one in said["data"].as_array().into_iter().flatten() {
                 if at(one, "/cwd") != folder {
                     continue;
