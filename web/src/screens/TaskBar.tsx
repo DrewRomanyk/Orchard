@@ -13,7 +13,7 @@ import { nextWords, NextWords } from "../frame/Walk.tsx";
 import { Inert } from "../text/Text.tsx";
 import { closed, isField, onTop } from "../ui/focus.ts";
 import { placeOf } from "../ui/notices.ts";
-import { go, href, opensElsewhere, withPanel } from "../ui/route.ts";
+import { go, href } from "../ui/route.ts";
 import { useChange, useDraft } from "../ui/use.ts";
 import { leadPanel } from "./about.ts";
 import { LeadButton } from "./Ask.tsx";
@@ -22,6 +22,7 @@ import { WaitMenu } from "./ChangeWaits.tsx";
 import { useMerge } from "./Merge.tsx";
 import { doPanel, thingsFor, type Thing } from "./OnTask.tsx";
 import { PriorityChoices, usePriorityKey } from "./Priority.tsx";
+import { PanelItem } from "./ThingMenu.tsx";
 import type { TaskView } from "./Task.tsx";
 
 /**
@@ -127,16 +128,5 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
       <MoveMenu task={task} open={chooses === "initiative"} close={() => shut("initiative")} button={button} add={() => { choose(undefined); afterMenu(doPanel(task.id, "initiative")); }} />
       {merge?.question}
     </>
-  );
-}
-
-/** Leads from the menu to a panel. */
-function PanelItem({ panel, className, children }: { panel: string; className: string; children: string }) {
-  return (
-    <DropdownMenuLink className={className} href={withPanel(location.hash, panel)} onClick={(event) => {
-      if (opensElsewhere(event)) return;
-      event.preventDefault();
-      afterMenu(panel);
-    }}>{children}</DropdownMenuLink>
   );
 }

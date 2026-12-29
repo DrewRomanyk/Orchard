@@ -2717,7 +2717,7 @@ impl OwnerDesk for Orchard {
     }
 
     async fn see_thread(&self, _: &str, thread: &str, see: SeeThread) -> Reply<Thread> {
-        self.see_there(thread, see.newest).await
+        self.see_there(thread, &see).await
     }
 
     async fn put_away(&self, owner: &str, thread: &str, put: PutAway) -> Reply<Thread> {

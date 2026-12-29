@@ -18,6 +18,7 @@ import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHandsOver, useRead } from "../ui/use.ts";
 import { accountName, count, every, lastToChange, list as both, stillTemplate } from "../ui/words.ts";
+import { WithChips } from "./Chip.tsx";
 import { AgentWords, BeforeStart, MayGo, NotListed, PaidBy } from "./AgentLine.tsx";
 import { sentAsks, type Takes, takesChanged, useAllTakes } from "./Asks.tsx";
 import { useUsualIn, whyNotItself } from "./ByItself.tsx";
@@ -354,7 +355,7 @@ const MOST = 2000;
 function Design({ line: { design, approves, untouched }, cut, open, showAll }: { line: ProposalLine; cut: boolean; open: boolean; showAll: () => void }) {
   const own = open && approves;
   const box = useRef<HTMLDivElement>(null);
-  const text = <div className="rounded-lg border border-border px-4 py-3.5 sm:px-5"><Doc text={cut ? design.split("\n", MOST).join("\n") : design} top={4} /></div>;
+  const text = <div className="rounded-lg border border-border px-4 py-3.5 sm:px-5"><WithChips><Doc text={cut ? design.split("\n", MOST).join("\n") : design} top={4} /></WithChips></div>;
   const name = approves ? "Its brief" : "The draft of its brief";
   return (
     <div ref={box} tabIndex={-1} role="group" aria-label={name} className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
