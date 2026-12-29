@@ -213,7 +213,7 @@ Decided on 2026-12-27 for now, and it can change later. A pull request that Orch
 - What GitHub does by itself. If somebody turned on its own automatic merge, that is no rule of Orchard, and the sentence beside the tap does not name it.
 - Whether “Make ready for review” happened, if its answer was lost. It stays the owner's yes to that commit until they say that it did not happen.
 - That two entries are one pull request, if two kinds write its address in different ways and read it at different commits. Opening the work again then ends the yes under one of them only.
-- That a commit was taken out again before any look found it. The owner cannot say yes to the earlier one then, until another commit is there.
+- That a commit was taken out again before any look found it, or if only a kind found it that writes the address in another way. The owner cannot say yes to the earlier one then, until another commit is there.
 - Whether the program of a kind tells the truth. The owner agrees to its files.
 - That something is a pull request, if its kind names no `draft` and gives no address, or one that does not look like GitHub's.
 

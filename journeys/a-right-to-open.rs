@@ -2832,3 +2832,59 @@ async fn what_was_found_before_the_upgrade_counts_if_it_had_arrived() -> Result<
     }
     Ok(())
 }
+
+/// A look under one kind found the repair, and somebody took it out. Another kind has the same pull request.
+#[tokio::test]
+async fn what_a_look_found_counts_under_each_kind_that_reads_the_same_by_now() -> Result<()> {
+    for draft in [true, false] {
+        for comes_later in [true, false] {
+            let (office, task, other) = with_a_rule().await?;
+            let (first, mine) = office.has_a_draft(&task).await?;
+            office.reads(&mine, ADDRESS, "sent", Some(true)).await?;
+            let adds = async || {
+                let twin = office.adds(&other, OTHER_KIND, "seven", ADDRESS).await?;
+                office.reads(&twin, ADDRESS, "sent", Some(draft)).await?;
+                Ok::<_, sqlx::Error>(twin)
+            };
+            let refused = async |id: &str| {
+                Ok::<_, sqlx::Error>(match draft {
+                    true => office.finishes(id).await? == Tapped::Refused(Refusal::Outdated),
+                    false => {
+                        office.says_yes(id, "sent").await? == Tapped::Refused(Refusal::Outdated)
+                    }
+                })
+            };
+            let before = match comes_later {
+                true => None,
+                false => Some(adds().await?),
+            };
+            office.repairs(&task, &first).await?;
+            office.reads(&mine, ADDRESS, "sent-2", Some(true)).await?;
+            if let Some(twin) = &before {
+                assert!(
+                    refused(twin).await?,
+                    "it is there, and this kind did not look yet"
+                );
+            }
+            office.reads(&mine, ADDRESS, "sent", Some(draft)).await?;
+            let twin = match before {
+                Some(twin) => twin,
+                None => adds().await?,
+            };
+            assert!(!refused(&twin).await?, "draft {draft}, later {comes_later}");
+        }
+    }
+    // The same commits at another address say nothing about this one.
+    let (office, task, other) = with_a_rule().await?;
+    let (first, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(true)).await?;
+    office.repairs(&task, &first).await?;
+    let elsewhere = office.adds(&other, OTHER_KIND, "eight", EIGHT).await?;
+    office
+        .reads(&elsewhere, EIGHT, "sent-2", Some(true))
+        .await?;
+    office.reads(&elsewhere, EIGHT, "sent", Some(true)).await?;
+    let ends = office.finishes(&id).await?;
+    assert_eq!(ends, Tapped::Refused(Refusal::Outdated));
+    Ok(())
+}

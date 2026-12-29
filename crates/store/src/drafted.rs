@@ -15,14 +15,17 @@ use crate::{
 
 /// With this in a query, `a` is an artifact, and this says whether Orchard itself put a later commit
 /// there than the one that was read last, or is at it. If a look had found the later one before, somebody took
-/// it out again, unless it is on its way once more.
+/// it out again, unless it is on its way once more. That look can have been one under another kind, which reads
+/// the earlier one too by now.
 macro_rules! overtaken {
     () => {
         "EXISTS (SELECT 1 FROM sendings s JOIN sendings n ON n.space=s.space AND n.rowid>s.rowid
             AND (n.host, n.repository, n.onto)=(s.host, s.repository, coalesce(s.number, s.onto))
             AND n.commit_id<>s.commit_id AND (n.state='sending' OR n.branch_there<>'no')
-            WHERE s.space=a.space AND s.commit_id=a.version AND n.rowid>coalesce((SELECT k.rowid
-                FROM sendings k WHERE k.space=a.space AND k.id=a.newest_sent), 0))"
+            WHERE s.space=a.space AND s.commit_id=a.version AND n.rowid>coalesce((SELECT max(k.rowid)
+                FROM artifacts t JOIN sendings k ON k.space=t.space AND k.id=t.newest_sent
+                WHERE t.space=a.space AND t.version=a.version
+                    AND (t.id=a.id OR lower(t.link)=lower(a.link))), 0))"
     };
 }
 
