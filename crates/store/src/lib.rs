@@ -719,6 +719,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("tasks", "number", "INTEGER"),
         ("artifacts", "source_at", "INTEGER"),
+        ("artifacts", "older_since", "INTEGER"),
+        (
+            "artifacts",
+            "unclear",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (unclear IN (0, 1))",
+        ),
         (
             "workers",
             "undone_after",
@@ -833,6 +839,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
     identities::fill(&mut tx).await?;
+    // An agent can wait for the version that was there before anybody wrote them down.
+    tx.execute(
+        "INSERT INTO artifact_versions(space,artifact,reading,version)
+        SELECT space, id, reading, version FROM artifacts a WHERE digest<>'' AND NOT EXISTS
+            (SELECT 1 FROM artifact_versions v WHERE v.space=a.space AND v.artifact=a.id)",
+    )
+    .await?;
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.
         tx.execute(

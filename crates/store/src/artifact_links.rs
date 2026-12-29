@@ -856,6 +856,57 @@ pub(crate) async fn hand_on(
     Ok(())
 }
 
+/// Whether everybody who waits for this artifact through this link saw this version when they began.
+pub(crate) async fn saw(
+    tx: &mut SqliteConnection,
+    space: &str,
+    link: &Link,
+    artifact: &str,
+    version: &str,
+) -> Result<bool> {
+    let phases: Vec<String> = sqlx::query_scalar(
+        "SELECT phase FROM link_phases WHERE space=? AND link=? AND phase IS NOT NULL",
+    )
+    .bind(space)
+    .bind(&link.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut some = false;
+    for wait in waits(tx, space, None, true).await? {
+        let here = phases.contains(&wait.phase);
+        for one in wait
+            .on
+            .iter()
+            .filter(|one| here && one.artifact == artifact)
+        {
+            let saw: Option<String> = sqlx::query_scalar(
+                "SELECT version FROM artifact_versions WHERE space=? AND artifact=? AND reading<=?
+                ORDER BY reading DESC LIMIT 1",
+            )
+            .bind(space)
+            .bind(artifact)
+            .bind(one.reading)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if saw.as_deref() != Some(version) {
+                return Ok(false);
+            }
+            some = true;
+        }
+    }
+    Ok(some)
+}
+
+/// Whether an agent waits for news of this artifact.
+pub(crate) async fn is_waited_for(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<bool> {
+    let open = waits(tx, space, None, true).await?;
+    Ok((open.iter().flat_map(|wait| &wait.on)).any(|one| one.artifact == artifact))
+}
+
 /// Give a worker the news for its phase, with what may send itself on this account. It stays with the
 /// worker until its run is over, see `news_goes_back` in the schema.
 pub(crate) async fn take_news(
@@ -995,7 +1046,9 @@ async fn came_since(
         SELECT n.space, l.id, n.seq, iif(n.closed=1 OR n.action IS NOT NULL,'waiting','held'), ?6
         FROM artifact_links l JOIN artifact_news n ON n.space=l.space AND n.artifact=?3
         WHERE l.space=?1 AND l.id=?2 AND n.reading>?4
-        AND n.older=0 AND n.event IN (SELECT value FROM json_each(?5))
+        AND (n.older=0 OR n.entry IS NULL AND n.version=(SELECT v.version FROM artifact_versions v
+            WHERE v.space=?1 AND v.artifact=?3 AND v.reading<=?4 ORDER BY v.reading DESC LIMIT 1))
+        AND n.event IN (SELECT value FROM json_each(?5))
         AND (n.edited=1 OR NOT EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=n.space
             AND x.artifact=n.artifact AND x.entry=n.entry AND x.task=l.task))
         AND (n.event NOT IN (?7,?8) OR EXISTS (SELECT 1 FROM sendings s WHERE s.space=l.space

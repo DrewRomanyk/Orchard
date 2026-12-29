@@ -403,9 +403,10 @@ async fn a_push_back_to_an_earlier_version_is_news_and_ends_a_wait() -> Result<(
     Ok(())
 }
 
-/// Without a time, or with the same one for two versions, nobody can say which one is newer.
+/// Without a time, or with the same one for two versions, nobody can say which one is newer. That stays
+/// so for as long as the other version is there.
 #[tokio::test]
-async fn what_nobody_can_put_in_order_ends_no_wait_and_is_told_once() -> Result<()> {
+async fn what_nobody_can_put_in_order_ends_no_wait_for_another_version() -> Result<()> {
     for (phase, at) in [("without", None), ("same", Some(10))] {
         let desk = Desk::open().await?;
         let (worker, ids) = desk.working(phase).await?;
@@ -415,23 +416,47 @@ async fn what_nobody_can_put_in_order_ends_no_wait_and_is_told_once() -> Result<
         if at.is_none() {
             assert_eq!(waits().await?, Waiting::Began);
         }
-        let told: [(_, &[&str]); 2] = [(10, &["drafted", "wrong"]), (30, &["drafted"])];
-        for (now, told) in told {
-            let old = desk.tells(&ids, now, &wrong(1, at, 5)).await?;
-            assert_eq!(old, told, "{phase}");
-            let there = desk.tells(&ids, now + 10, &wrong(2, at, 0)).await?;
-            assert_eq!(there, ["drafted"], "{phase}");
+        let looks: [(_, _, &[&str]); 6] = [
+            (1, 0, &["drafted"]),
+            (1, 5, &["wrong"]),
+            (2, 0, &["drafted"]),
+            // An old state that comes back tells it no second time.
+            (1, 5, &["drafted"]),
+            (2, 0, &["drafted"]),
+            (1, 0, &["drafted"]),
+        ];
+        for (now, (draft, mistakes, told)) in (10..).zip(looks) {
+            let got = desk.tells(&ids, now, &wrong(draft, at, mistakes)).await?;
+            assert_eq!(got, told, "{phase} {now}");
         }
         if at.is_some() {
             assert_eq!(waits().await?, Waiting::Began);
         }
         assert_eq!(desk.ends_at(phase).await?, None, "{phase}");
         assert!(desk.end(HOUR).await?.is_empty(), "{phase}");
-        // What changes at the version that is there is as always.
+        // It waits for the draft that it saw, so what becomes of that one does count.
         let its = desk.tells(&ids, HOUR, &wrong(2, at, 1)).await?;
-        assert_eq!(its, ["wrong"]);
+        assert_eq!(its, ["drafted", "wrong"]);
         assert_eq!(desk.end(HOUR + 30 * SECOND).await?, [phase]);
     }
+    Ok(())
+}
+
+/// The agent saw the first draft. Whether the other one is newer is known once it has a later time.
+#[tokio::test]
+async fn what_was_unclear_counts_once_its_source_gives_a_later_time() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (worker, ids) = desk.working("write").await?;
+    desk.wait(&worker, (&ids, 1), &["wrong"], 2).await?;
+    for (now, mistakes, told) in [(3, 0, "drafted"), (4, 5, "wrong")] {
+        let got = desk.tells(&ids, now, &wrong(2, Some(10), mistakes)).await?;
+        assert_eq!(got, [told]);
+        assert_eq!(desk.ends_at("write").await?, None);
+    }
+    let got = desk.tells(&ids, 5, &wrong(2, Some(11), 5)).await?;
+    assert_eq!(got, ["wrong"]);
+    assert_eq!(desk.end(31 * SECOND).await?, ["write"]);
+    assert_eq!(desk.why("write").await?, None);
     Ok(())
 }
 
@@ -444,29 +469,62 @@ async fn a_source_that_only_answers_older_for_an_hour_begins_anew_without_news()
     desk.see(&ids, 2, &wrong(2, Some(20), 0)).await?;
     desk.wait(&worker, (&ids, 2), &["wrong"], 3).await?;
     let there = async || {
-        Ok::<_, sqlx::Error>(
-            desk.artifact("home", &ids.artifact)
-                .await?
-                .unwrap()
-                .artifact,
-        )
+        let there = desk.artifact("home", &ids.artifact).await?.unwrap();
+        Ok::<_, sqlx::Error>(there.artifact)
     };
-    for now in [10, 9 + HOUR] {
+    // The look after the hour can be kept before anybody ended the wait.
+    for now in [10, 9 + HOUR, 10 + HOUR] {
         assert_eq!(desk.see(&ids, now, &wrong(1, Some(5), 5)).await?, 0);
         assert_eq!(there().await?.why.as_deref(), Some(OLDER));
     }
     assert_eq!(desk.end(10 + HOUR).await?, ["write"]);
     let why = "“A letter” could not be read for an hour.";
     assert_eq!(desk.why("write").await?.as_deref(), Some(why));
-    assert_eq!(desk.see(&ids, 10 + HOUR, &wrong(1, Some(5), 5)).await?, 0);
+    assert_eq!(desk.see(&ids, 11 + HOUR, &wrong(1, Some(5), 5)).await?, 0);
     let now = there().await?;
     assert_eq!((now.why, now.began_again), (None, None));
     assert_eq!(now.version, "draft-1");
     // From here on its new clock counts.
-    let new = desk.tells(&ids, 11 + HOUR, &wrong(3, Some(6), 5)).await?;
+    let new = desk.tells(&ids, 12 + HOUR, &wrong(3, Some(6), 5)).await?;
     assert_eq!(new, ["drafted", "wrong"]);
-    assert_eq!(desk.see(&ids, 12 + HOUR, &wrong(1, Some(5), 5)).await?, 0);
+    assert_eq!(desk.see(&ids, 13 + HOUR, &wrong(1, Some(5), 5)).await?, 0);
     assert_eq!(there().await?.version, "draft-3");
+    Ok(())
+}
+
+/// The hour is one of older answers. Nobody could reach the source before, or it said that the letter
+/// is gone, and other faults can come in between.
+#[tokio::test]
+async fn only_older_answers_make_the_hour_after_which_an_older_state_counts() -> Result<()> {
+    let fault = Seen::Unknown("No answer.", None);
+    for before in [fault, Seen::Gone("It is burnt.")] {
+        let desk = Desk::open().await?;
+        let (_, ids) = desk.working("write").await?;
+        desk.see(&ids, 2, &wrong(2, Some(20), 0)).await?;
+        let say = async |seen, now| {
+            let look = desk.begin_look("home", &ids.artifact, now).await?.unwrap();
+            let kind = letters("files");
+            desk.keep_look("home", &ids.artifact, look, &kind, seen, now)
+                .await
+        };
+        let old = wrong(1, Some(5), 5).look();
+        say(before, 3).await?;
+        let from = 2 * HOUR;
+        for now in [from, from + 2, from + HOUR - 1] {
+            assert_eq!(say(Seen::Reading(&old), now).await?, Kept::Older);
+            say(fault, now + 1).await?;
+        }
+        let taken = say(Seen::Reading(&old), from + HOUR).await?;
+        assert!(matches!(taken, Kept::Kept { news: 0, .. }), "{taken:?}");
+        let now = desk.artifact("home", &ids.artifact).await?.unwrap();
+        assert_eq!(now.artifact.version, "draft-1");
+        assert_eq!((now.artifact.why, now.artifact.gone), (None, false));
+        // The next time that it goes back needs an hour of its own.
+        desk.see(&ids, from + HOUR + 1, &wrong(2, Some(20), 0))
+            .await?;
+        let again = say(Seen::Reading(&old), from + HOUR + 2).await?;
+        assert_eq!(again, Kept::Older);
+    }
     Ok(())
 }
 
@@ -490,11 +548,17 @@ async fn data_from_71_and_other_files_of_a_type_know_no_time_of_before() -> Resu
 
     let path = desk.dir.path().join("orchard.db");
     let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display())).await?;
-    let old = "ALTER TABLE artifacts DROP COLUMN source_at; PRAGMA user_version = 71";
+    let old = "ALTER TABLE artifacts DROP COLUMN source_at;
+        ALTER TABLE artifacts DROP COLUMN older_since;
+        ALTER TABLE artifacts DROP COLUMN unclear;
+        DROP TABLE artifact_versions; PRAGMA user_version = 71";
     sqlx::raw_sql(old).execute(&raw).await?;
     let host = Host::open(&path).await?;
     let there = host.artifact("home", &ids.artifact).await?.unwrap();
     assert_eq!(there.artifact.version, "draft-1");
+    let known = "SELECT reading||' '||version FROM artifact_versions";
+    let known: Vec<String> = sqlx::query_scalar(known).fetch_all(&raw).await?;
+    assert_eq!(known, ["3 draft-1"]);
     let look = wrong(1, Some(4), 5);
     see(&host, "home", &ids.artifact, 4, &look).await?;
     assert_eq!(
@@ -1350,7 +1414,7 @@ const FORTY: &str = "
     END;";
 
 const NEW_IN_41: &str = r#"["action_requests", "action_rules", "artifact_actions", "artifact_entries",
-    "artifact_links", "artifact_moments", "artifact_news", "artifacts", "kind_overrides",
+    "artifact_links", "artifact_moments", "artifact_news", "artifact_versions", "artifacts", "kind_overrides",
     "kind_yes", "link_news", "news_people", "news_waits", "rule_grounds"]"#;
 
 /// A store with a task that somebody works on, as version 40 left it.

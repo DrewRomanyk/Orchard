@@ -1,5 +1,5 @@
 {
-  "what": "What Orchard makes of one look after another. `looks` come one after the other, and `news` is what the last one brings. A text such as `comment 1` is an entry, `edited` that its text is another one, `older` that it is about another version and wakes nobody, `unclear` that nobody knows if its version is newer, so it wakes nobody either, and `held` that it can hold words of others.",
+  "what": "What Orchard makes of one look after another. `looks` come one after the other, and `news` is what the last one brings. A text such as `comment 1` is an entry, `edited` that its text is another one, `older` that it is about another version and wakes nobody, `unclear` that nobody knows if its version is the newest, so it wakes only who saw that version when they began to wait, and `held` that it can hold words of others.",
   "fields": [
     { "name": "checks", "type": "choice", "values": ["running", "passed", "failed"], "perVersion": true },
     { "name": "state", "type": "choice", "values": ["open", "merged"] },
@@ -38,8 +38,12 @@
       "looks": [{ "version": "a1", "fields": { "checks": "failed" } }, { "version": "b2", "fields": { "checks": "failed" } }], "news": ["new_version", "failed unclear"] },
     { "why": "another version at the same time, which orders nothing",
       "looks": [{ "version": "a1", "changedAt": 1 }, { "version": "b2", "changedAt": 1, "fields": { "checks": "passed", "state": "merged" } }], "news": ["new_version", "passed unclear", "merged"] },
-    { "why": "checks that end later, at a version that was unclear at first",
-      "looks": [{ "version": "a1" }, { "version": "b2", "fields": { "checks": "running" } }, { "version": "b2", "fields": { "checks": "passed" } }], "news": ["passed"] },
+    { "why": "checks that end later, at a version of which nobody knows if it is the newest",
+      "looks": [{ "version": "b2", "fields": { "checks": "running" } }, { "version": "a1", "fields": { "checks": "running" } }, { "version": "a1", "fields": { "checks": "passed" } }], "news": ["passed unclear"] },
+    { "why": "the same version at a later time is the newest one, so what was unclear counts now",
+      "looks": [{ "version": "a1", "changedAt": 1 }, { "version": "b2", "changedAt": 1, "fields": { "checks": "passed" } }, { "version": "b2", "changedAt": 2, "fields": { "checks": "passed" } }], "news": ["passed"] },
+    { "why": "and after that they end as always",
+      "looks": [{ "version": "a1", "changedAt": 1 }, { "version": "b2", "changedAt": 1 }, { "version": "b2", "changedAt": 2, "fields": { "checks": "running" } }, { "version": "b2", "changedAt": 2, "fields": { "checks": "passed" } }], "news": ["passed"] },
     { "why": "an older state than the last one is no news",
       "looks": [{ "version": "b2", "changedAt": 2, "fields": { "checks": "running" } }, { "version": "a1", "changedAt": 1, "fields": { "checks": "passed", "state": "merged" }, "entries": { "1": "Why?" } }], "news": [] },
     { "why": "and what comes after it is compared with the last one",

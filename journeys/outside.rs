@@ -211,6 +211,7 @@ pub async fn see(store: &Store, space: &str, id: &str, now: i64, letter: &Letter
     let said = letter.look();
     match (store.keep_look(space, id, look, &kind, Seen::Reading(&said), now)).await? {
         Kept::Kept { news, .. } => Ok(news),
+        Kept::Older => Ok(0),
         Kept::Late => panic!("nobody else looked"),
     }
 }

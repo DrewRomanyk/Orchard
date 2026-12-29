@@ -364,6 +364,9 @@ pub struct Known {
     pub version: String,
     /// The last time that its source gave for a change of it.
     pub source_at: Option<i64>,
+    /// This version came after another one, and nobody knows if it is the newer one. That stays so until
+    /// its source gives a later time.
+    pub unclear: bool,
     /// The last value of each field that anybody knew.
     pub fields: Values,
     /// The text of every entry that was ever read.
@@ -380,8 +383,8 @@ pub struct News {
     pub was: Option<Value>,
     pub is: Option<Value>,
     pub entry: Option<OfEntry>,
-    /// It is about one version only, and nobody knows if that one is newer than the last. It wakes
-    /// nobody and is told once.
+    /// It is about one version only, and nobody knows if that one is the newest. It wakes only who saw
+    /// this version when they began to wait.
     pub unclear: bool,
 }
 
@@ -417,10 +420,14 @@ impl Known {
         let compared = before.filter(|_| !anew);
         let of_old = |name: &str| compared.and_then(|known| known.fields.get(name));
         let moved = before.is_some_and(|known| known.version != now.version);
-        let unclear = moved && !before.is_some_and(|known| known.is_surely_before(now));
+        let unclear =
+            before.is_some_and(|known| (moved || known.unclear) && !known.is_surely_before(now));
+        // What was told while nobody knew that it is the newest one counts only now.
+        let own_anew = moved || before.is_some_and(|known| known.unclear && !unclear);
         let mut next = Self {
             version: now.version.clone(),
             source_at: now.source_at.or(compared.and_then(|known| known.source_at)),
+            unclear,
             fields: Values::new(),
             entries: before
                 .map(|known| known.entries.clone())
@@ -444,7 +451,7 @@ impl Known {
                 return Some(Value::Text(known.version.clone()));
             }
             let field = fields.iter().find(|field| field.name == name)?;
-            let forgotten = moved && field.per_version;
+            let forgotten = own_anew && field.per_version;
             known.fields.get(name).filter(|_| !forgotten).cloned()
         };
         let present = |name: &str| match name {

@@ -359,9 +359,10 @@ impl Orchard {
                 Seen::Unknown(why.unwrap_or_else(|| "Nobody looked at it.".into()), None)
             };
             let said = seen.remove(&one.theirs).unwrap_or_else(missing);
-            if let Seen::Reading(look) = &said {
-                measured = look.measured;
-            }
+            let number = match &said {
+                Seen::Reading(look) => look.measured,
+                _ => None,
+            };
             let said = match &said {
                 Seen::Reading(look) => store::Seen::Reading(look),
                 Seen::Unknown(why, until) => {
@@ -373,6 +374,10 @@ impl Orchard {
             let of_kind = known.of_kind(&there);
             let kept = (self.store).keep_look(SPACE, &one.id, look, &of_kind, said, now());
             let kept = kept.await?;
+            // An older answer says nothing about the time that somebody asked for either.
+            if kept != Kept::Older {
+                measured = measured.or(number);
+            }
             // The first reading of one is no change of it.
             if matches!(kept, Kept::Kept { reading, .. } if there.reading > 0 && reading != there.reading)
             {

@@ -114,11 +114,12 @@ A source with several copies of its data can answer with an older state after a 
 
 | `changedAt` | What Orchard does |
 |---|---|
-| **Earlier than before** | It refuses the whole answer. The last reading stays, nothing is news, no wait ends and nothing is done by itself until the next right answer. The page says why. If nothing newer comes for an hour, the clock of the source went back. Then Orchard takes the state as a first reading, which wakes nobody. |
+| **Earlier than before** | It refuses the whole answer. The last reading stays, nothing is news, no wait ends and nothing is done by itself until the next right answer. The page says why. If its older answers go on for an hour and nothing newer comes, the clock of the source went back. Then Orchard takes the state as a first reading, which wakes nobody. A wait on it ends before that with “could not be read for an hour”. |
 | Later than before | It is a new state, also if somebody pushed an earlier commit again. |
-| **Missing, or the same time with another version** | Nobody can say which one is newer. It becomes the reading all the same. News about a `perVersion` field of that version ends no wait, and comes once for each version and value. So "the checks passed" never lets an agent go on for the wrong version. What changes later at the same version is news as always, and so is each new `version` itself, because a text or a switch can really go back and forth. |
+| **Missing, or the same time with another version** | Nobody can say which one is newer. It becomes the reading all the same. For as long as it is there, news about a `perVersion` field ends only the wait of an agent that saw this version when it began to wait. So "the checks passed" lets no agent go on for another version than the one it knows. An old state that comes back tells it no second time. Once the source gives a later time for this version, it is the newest one, and its fields count anew for everybody. News about other fields and about the `version` itself is as always, because a text or a switch can really go back and forth. |
+| The same time and the same version | It is the state now. **Nobody notices an older state here,** such as checks that passed before they were started again, if the source does not move its time with them. |
 
-**So give `changedAt` if a field is `perVersion` and the source has it.** Otherwise a wait goes on if the checks of a new version had ended before the first look at it.
+**So give `changedAt` if a field is `perVersion` and the source has it.** Otherwise an agent that waits since before a new version came hears nothing of that one's checks until its deadline.
 
 **Orchard sees what is different between two looks, and nothing in between.** If a switch goes off and on again within a minute, nobody hears of it. If that matters, make it an entry, because those stay.
 

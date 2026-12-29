@@ -638,6 +638,86 @@ fn agrees_to_a_flag_that_can_hang(shop: &Shop, host: &Orchard) -> &'static str {
     KIND
 }
 
+/// A number whose program also says when its source last changed it, as the file `changed` has it. It
+/// writes down each time that it was asked to measure.
+fn agrees_to_a_number_with_a_time(shop: &Shop, host: &Orchard) -> &'static str {
+    const KIND: &str = "cafe/dated-number";
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds/number-file");
+    let folder = shop.place.data().join("kinds/dated-number");
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy(from.join("main.mjs"), folder.join("main.mjs")).unwrap();
+    let kind = fs::read(from.join("kind.json")).unwrap();
+    let mut kind: Value = serde_json::from_slice(&kind).unwrap();
+    kind["name"] = KIND.into();
+    kind["command"] = json!(["node", "./dated.mjs"]);
+    fs::write(folder.join("kind.json"), kind.to_string()).unwrap();
+    let program = r#"
+import { execFileSync } from "node:child_process";
+import { appendFileSync, readFileSync } from "node:fs";
+const input = readFileSync(0, "utf8");
+const changedAt = readFileSync(CHANGED, "utf8");
+const said = execFileSync("node", ["./main.mjs"], { input, encoding: "utf8" }).trim().split("\n").map(JSON.parse);
+for (const line of said) {
+  if (line.reading?.measured) appendFileSync(CHANGED + ".measured", `${changedAt}\n`);
+  console.log(JSON.stringify(line.reading ? { ...line, reading: { ...line.reading, changedAt } } : line));
+}
+"#;
+    let changed = json!(shop.path("changed").display().to_string()).to_string();
+    fs::write(
+        folder.join("dated.mjs"),
+        program.replace("CHANGED", &changed),
+    )
+    .unwrap();
+    agree(host, KIND);
+    KIND
+}
+
+/// A slow copy of the source answers with an older state, and its number is a good one.
+#[test]
+fn a_number_from_an_older_answer_opens_no_flag_further() {
+    let shop = Shop::new();
+    let changed = |day: &str| {
+        let time = format!("2026-12-{day}T08:00:00Z");
+        fs::write(shop.path("changed"), &time).unwrap();
+        time
+    };
+    changed("02");
+    let host = shop.host();
+    let task = shop.task(&host);
+    let kind = agrees_to_a_number_with_a_time(&shop, &host);
+    let number = shop.path("errors.jsonl").display().to_string();
+    let link = json!({ "kindId": kind, "theirs": number, "taskId": task, "role": "What it needs", "wants": [] });
+    shop.link(&host, FLAG, "flags.json#menu", &task);
+    shop.link(&host, places::PLACE, "shop.json", &task);
+    host.tap("/api/artifacts", &link);
+    approve(&host, &task);
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+
+    let old = changed("01");
+    shop.passes(DAY, 0.01);
+    // The one before the last was counted before the last one was asked for.
+    let end = Instant::now() + Duration::from_secs(60);
+    let measured = || {
+        let all = fs::read_to_string(shop.path("changed.measured")).unwrap_or_default();
+        all.lines().filter(|line| **line == old).count()
+    };
+    while measured() < 3 {
+        assert!(
+            Instant::now() < end,
+            "nobody asks for the number: {}",
+            rollout(&host, &task)
+        );
+        sleep(Duration::from_millis(50));
+    }
+    assert_eq!(shop.flag(), (true, 10), "{}", rollout(&host, &task));
+
+    changed("03");
+    until_share(&shop, &host, &task, 100);
+    host.stop();
+}
+
 /// The owner puts things away while the source of a flag gives no answer. The test itself waits for 30
 /// seconds, and the program of a kind has 60.
 #[test]
