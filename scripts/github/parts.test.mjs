@@ -9,7 +9,7 @@ import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share, WEIGHTS } from "../divide.mjs";
-import { MANY, ofAMatrix } from "../places.mjs";
+import { MANY, ofACheck, ofAMatrix } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
 import { forCheck, gaps, PAGE, partsOf, result } from "./parts.mjs";
@@ -211,6 +211,17 @@ test("a check goes into more parts where there are many places, and the tests wi
   assert.deepEqual(count("Browser: test:panel").alone, ["pages"], "nothing in it can be divided");
   const steps = [{ name: PAGES, kind: "pages", seconds: 99_999 }];
   assert.deepEqual([false, true].flatMap(hasMany => [false, true].map(othersWait => partsOf({ steps, othersWait, hasMany }).alone.length)), [5, 3, 5, 4], "a check that waits goes before the others");
+});
+
+test("a check can have no more jobs at once than places.mjs says", () => {
+  const names = ["Rust: the tests", "Browser: test:host", "Browser: test:host, 10 times", "Rust: Orchard as a service", "Browser: test:browser", "Format", "Contracts", "Repository"];
+  // The build ends before those behind it begin.
+  const count = (hasMany) => {
+    const { behind, alone } = partsOf({ hasMany, steps: names.map(name => ({ name, kind: kindOf(name), seconds: 99_999 })) });
+    return behind.length + alone.length;
+  };
+  assert.deepEqual([...new Set(names.map(kindOf)), "build"].sort(), [...PARTS].sort(), "one of each kind");
+  assert.deepEqual([count(false), count(true)], [MANY - 1, MANY].map(ofACheck));
 });
 
 test("every test belongs to exactly one share, in whatever order they come", () => {

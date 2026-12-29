@@ -3,7 +3,7 @@
 //
 // On a computer of the owner it stays for a week beside the log of the last check, and at GitHub it becomes a file of the run. Everybody
 // can read that one, so nothing of a test against a real Host goes there: its trace has a key and the paths of the computer.
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const DAY = 86_400_000, MB = 1 << 20;
@@ -62,51 +62,91 @@ function timeOf(mark) {
     return 0;
   }
 }
-/** Whether `keep` made a folder here. Of one that nobody may enter nobody can say it. */
+/** Whether `keep` made a folder here. Undefined of one that nobody may enter. */
 function isOurs(folder) {
   try {
     return lstatSync(join(folder, MARK), { throwIfNoEntry: false })?.isFile() ?? false;
   } catch {
-    return false;
+    return undefined;
   }
 }
-/** The folders that `keep` made here, the newest first. Everything else beside them is somebody else's. The place itself can be a link to a larger disk. */
-const ownIn = home => (statSync(home, { throwIfNoEntry: false })?.isDirectory() ? steps(home) : []).filter(name => NAME.test(name) && isOurs(join(home, name)))
-  .map(name => ({ folder: join(home, name), at: timeOf(join(home, name, MARK)) })).sort((a, b) => b.at - a.at);
+/** The folders that `keep` made here, the newest first, and those with such a name of which nobody can say it. Everything else beside them is somebody else's. The place itself can be a link to a larger disk. */
+const ownIn = home => (statSync(home, { throwIfNoEntry: false })?.isDirectory() ? steps(home) : []).filter(name => NAME.test(name)).map(name => ({ name, folder: join(home, name), isOurs: isOurs(join(home, name)) }))
+  .filter(one => one.isOurs !== false).map(one => ({ ...one, at: timeOf(join(one.folder, MARK)) })).sort((a, b) => b.at - a.at);
 
-/** Takes away what is older than a week, and the oldest as long as all of it is too large. What nobody can remove keeps nothing else from it. */
-export function clear(home, { now = Date.now(), most = MOST.all } = {}) {
-  let size = 0;
-  // One of a clock that was ahead must not take the room of a new one.
-  for (const { folder, at } of ownIn(home).sort((a, b) => (a.at > now) - (b.at > now))) {
+/** Lets us into every folder below one of ours, whatever a test made of it. */
+function open(folder) {
+  chmodSync(folder, 0o700);
+  for (const name of steps(folder)) open(join(folder, name));
+}
+/** The mark goes last, so that what stays after a failure is still ours. */
+function remove(folder, rm) {
+  for (const name of readdirSync(folder)) if (name !== MARK) rm(join(folder, name), { recursive: true });
+  rm(folder, { recursive: true });
+}
+
+/**
+ * Takes away what is older than a week, and the oldest as long as all of it is too large. What nobody can remove keeps nothing else from it, and takes its
+ * room from the others: a folder that nobody can look into counts as large as one can be. Says the names of those that stay for good.
+ */
+export function clear(home, { now = Date.now(), most = MOST.all, rm = rmSync } = {}) {
+  const stay = [], stuck = [];
+  let size = 0, total = 0;
+  const goes = (its) => {
     try {
-      size += sizeOf(folder);
-      if (!(now - at < DAYS * DAY) || size > most) rmSync(folder, { recursive: true });
+      remove(its.folder, rm);
+      total -= its.size;
     } catch {
-      // The next check tries it again.
+      stuck.push(its.name);
     }
+  };
+  // One of a clock that was ahead must not take the room of a new one.
+  for (const its of ownIn(home).sort((a, b) => (a.at > now) - (b.at > now))) {
+    its.size = MOST.one;
+    try {
+      if (its.isOurs) {
+        open(its.folder);
+        its.size = sizeOf(its.folder);
+      }
+    } catch {
+      // Then it counts as the largest.
+    }
+    size += its.size;
+    total += its.size;
+    if (!its.isOurs || !(now - its.at < DAYS * DAY) || size > most) goes(its);
+    else stay.push(its);
   }
+  while (total > most && stay.length > 0) goes(stay.pop());
+  return stuck.sort();
 }
 
 /** Keeps what failed tests left in a folder of its own, by day, commit, run and its attempt. Says the name of it, or nothing if there was nothing. */
-export function keep(from, home, { commit, run, now = Date.now(), one = MOST.one, all = MOST.all }) {
+export function keep(from, home, { commit, run, now = Date.now(), one = MOST.one, all = MOST.all, rm }) {
   const name = `${new Date(now).toISOString().slice(0, 10)}-${commit.slice(0, 7)}-${run}`, folder = join(home, name);
   if (!NAME.test(name)) throw new Error(`${name} is no name for a kept folder.`);
+  let its, stuck;
+  mkdirSync(home, { recursive: true });
   try {
+    // Only a new one, because what already stands there is not ours to mark and to clear.
+    mkdirSync(folder);
     // First the mark, so that one that was cut goes again too.
-    mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, MARK), String(now));
-    const its = take(from, folder, { most: one });
+    its = take(from, folder, { most: one });
     if (its.taken === 0) rmSync(folder, { recursive: true });
-    return { ...its, name };
   } finally {
-    clear(home, { now, most: all });
+    stuck = clear(home, { now, most: all, rm });
   }
+  // Where others take all the room and nobody can remove them, the new one went as well.
+  return { ...its, ...(!existsSync(folder) && { taken: 0, without: its.taken + its.without }), name, stuck };
 }
 
+/** On one line, because a file can have any name, and what reads the log of a check goes by its lines. */
+export const onOneLine = text => text.replaceAll(/[\s\x85]+/g, " ");
+
 /** One line for whoever reads the check. */
-export const say = ({ taken, without, refused = [] }, where) => [
+export const say = ({ taken, without, refused = [], stuck = [] }, where) => [
   ...(taken > 0 ? [`Pictures and traces of failed page tests, for ${DAYS} days: ${where}. "pnpm --dir web exec playwright show-trace <trace.zip>" opens one.`] : []),
   ...(without > 0 ? [`${without} more ${without === 1 ? "file" : "files"} found no room there or could not be read.`] : []),
   ...(refused.length > 0 ? [`Not kept, because everybody could read it: ${refused.join(", ")}.`] : []),
+  ...(stuck.length > 0 ? [`Beside it nobody can remove ${stuck.join(", ")}, which takes the room of others.`] : []),
 ].join(" ");

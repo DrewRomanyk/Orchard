@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { CHANCE } from "../chance-issues.mjs";
 import { verdict } from "../chance.mjs";
 import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
-import { say as sayKept, take } from "../failed-pages.mjs";
+import { onOneLine, say as sayKept, take } from "../failed-pages.mjs";
 import { outside } from "../lane.mjs";
 import { MANY, ofAMatrix, placesOf } from "../places.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
@@ -196,7 +196,7 @@ async function plan() {
 async function run(part) {
   mkdirSync(TOLD, { recursive: true });
   process.exitCode = await check("--verbose", "--part", sayPart(readPart(part)), "--tell", path(TOLD, `${part.replaceAll(/\W/g, "-")}.json`));
-  const kept = keepFailed();
+  const kept = onOneLine(keepFailed());
   if (kept) await quietly(() => console.log(kept));
 }
 /** For the step that makes a file of the run from it, also if what failed passed in the tries. Whatever goes wrong here changes nothing of the result. */

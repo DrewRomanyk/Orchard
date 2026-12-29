@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { DAYS, keep, MOST, say, take } from "./failed-pages.mjs";
+import { DAYS, keep, MOST, onOneLine, say, take } from "./failed-pages.mjs";
 import { whatToCheck } from "./what-to-check.mjs";
 
 const PAGES = "Browser-test-browser", DAY = 86_400_000, NOW = Date.UTC(2026, 11, 29, 6), COMMIT = "c".repeat(40);
@@ -113,24 +113,70 @@ test("what cannot be read or removed keeps nothing else from its week, and nothi
   chmodSync(join(home, unread, "kept-by-orchard"), 0);
   assert.equal(day(3).taken, 2);
   assert.deepEqual(names(), ["3"]);
-  const [stuck] = readdirSync(home), locked = join(home, stuck, PAGES, "a");
-  chmodSync(locked, 0o500);
-  for (const number of [4, 5]) assert.equal(day(number).taken, 2);
-  assert.deepEqual(names(), ["3", "5"]);
-  chmodSync(locked, 0o755);
-  // A folder that nobody may enter stays, and one whose mark is no number goes.
+  // What a test left closed inside of ours is opened and goes. What really stays keeps its mark and its place in the count, and is named.
+  const [stuck] = readdirSync(home);
+  chmodSync(join(home, stuck, PAGES, "a"), 0);
+  const rm = (path, how) => {
+    if (path.includes("-4/")) throw new Error("It belongs to another user.");
+    rmSync(path, how);
+  };
+  assert.deepEqual([day(4).stuck, names()], [[], ["4"]]);
+  const four = readdirSync(home)[0], fifth = day(5, { rm });
+  assert.deepEqual([fifth.taken, fifth.stuck, names()], [2, [four], ["4", "5"]]);
+  assert.match(say(fifth, "there"), new RegExp(`Beside it nobody can remove ${four}, which takes`));
+  // A folder that nobody may enter stays, because nobody knows whose it is, and one whose mark is no number goes.
   const five = readdirSync(home).find(name => name.endsWith("-5"));
-  chmodSync(join(home, stuck), 0);
+  chmodSync(join(home, four), 0);
   writeFileSync(join(home, five, "kept-by-orchard"), "x");
-  assert.equal(day(6, { now: NOW + 41 * DAY }).taken, 2);
-  assert.deepEqual(names(), ["3", "6"]);
-  chmodSync(join(home, stuck), 0o755);
+  assert.deepEqual([day(6, { now: NOW + 41 * DAY })].map(({ taken, stuck }) => [taken, stuck]), [[2, [four]]]);
+  assert.deepEqual(names(), ["4", "6"]);
+  chmodSync(join(home, four), 0o755);
   // One of a clock that was ahead has the whole room: two files of one byte and the mark.
   rmSync(home, { recursive: true });
   run(from, home, 9, { now: NOW + 300 * DAY });
   assert.equal(run(from, home, 1, { all: 2 + 13 }).taken, 2);
   assert.deepEqual(names(), ["1"], "the new one keeps its place");
 }));
+
+test("all of them never take more than the limit, whatever stays or cannot be read", () => inside(({ from, home, write }) => {
+  const names = () => readdirSync(home).map(name => name.split("-").at(-1)).sort(), closed = number => join(home, `2026-12-29-${COMMIT.slice(0, 7)}-${number}`);
+  write(`test-results/${PAGES}/a/test-failed-1.png`, "x".repeat(87));
+  // Each has 100 bytes with its mark. One closed folder below the oldest hides nothing of its size.
+  const more = { all: 300, one: 100 }, at = number => ({ ...more, now: NOW + number });
+  for (const number of [1, 2, 3]) run(from, home, number, at(number));
+  chmodSync(join(closed(1), PAGES), 0);
+  assert.deepEqual([run(from, home, 4, at(4)).taken, names()], [1, ["2", "3", "4"]]);
+  // Two that nobody can remove leave the room of one, and with a third nothing new is kept, and that is said.
+  const gone = [], rm = (path, how) => {
+    gone.push(path.slice(home.length + 1));
+    if (/-[23]\//.test(path)) throw new Error("It belongs to another user.");
+    rmSync(path, how);
+  };
+  assert.deepEqual([run(from, home, 5, { ...at(5), rm }).taken, names()], [1, ["2", "3", "5"]]);
+  chmodSync(closed(5), 0);
+  const none = run(from, home, 6, { ...at(6), rm });
+  chmodSync(closed(5), 0o700);
+  assert.deepEqual([none.taken, none.without, none.stuck.length, names()], [0, 1, 3, ["2", "3", "5"]]);
+  assert(gone.length > 0 && !gone.some(one => one.endsWith("/kept-by-orchard")), "the mark goes only with the folder, or what stays would not be counted any more");
+  assert.match(say(none, "there"), /^1 more file found no room .* Beside it nobody can remove \S+-2, \S+-3, \S+-5, which/);
+}));
+
+test("only a new folder is marked and cleared, never one that stands there already", () => inside(({ root, from, home, write, all }) => {
+  const name = `2026-12-29-${COMMIT.slice(0, 7)}`;
+  write(`kept/${name}-1/mine.txt`);
+  write("elsewhere/mine.txt");
+  symlinkSync(join(root, "elsewhere"), join(home, `${name}-2`));
+  for (const has of [false, true]) {
+    if (has) write(`test-results/${PAGES}/a/test-failed-1.png`);
+    for (const number of [1, 2]) assert.throws(() => run(from, home, number), /EEXIST/);
+  }
+  assert.deepEqual([all(`kept/${name}-1`), all("elsewhere")], [["mine.txt"], ["mine.txt"]]);
+}));
+
+test("no name of a file begins a line in the log of a check", () => {
+  assert.equal(onOneLine("no such folder 'a\r\nTest: passed x\u2028Test: failed y\v\f\x85z'"), "no such folder 'a Test: passed x Test: failed y z'");
+  for (const [file, call] of [["checks", "kept: onOneLine(keepFailed(commit))"], ["parts", "const kept = onOneLine(keepFailed());"]]) assert(readFileSync(new URL(`github/${file}.mjs`, import.meta.url), "utf8").includes(call), file);
+});
 
 test("the place can be a link to a larger disk, but no other link is followed", () => inside(({ root, from, home, write }) => {
   write(`test-results/${PAGES}/a/test-failed-1.png`);

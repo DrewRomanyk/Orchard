@@ -12,8 +12,8 @@ export const placesOf = said => /^\d{1,9}$/.test(String(said ?? "").trim()) ? Ma
 
 /** From so many on a check in more parts ends sooner, also beside two others, see partsOf in github/parts.mjs. With fewer its parts only wait for each other. */
 export const MANY = 12;
-/** So many a check has at once at most, if it finds all that it wants: its divided parts and a short job. */
-export const ofACheck = places => places >= MANY ? 15 : 11;
+/** So many a check can have at once: the parts into which github/parts.mjs divides its tests, the one with systemd, and three short ones. */
+export const ofACheck = places => places >= MANY ? 18 : 14;
 /** How many jobs the whole of `main` has at once in each of its two matrices: what is left if a check has enough to be quick, or as few as there can be. */
 export const ofAMatrix = places => Math.max(1, Math.floor((places - MANY) / 2));
 /** How many tries of single tests may run at once, see try.mjs. */
