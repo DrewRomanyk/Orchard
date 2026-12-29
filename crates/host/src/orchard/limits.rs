@@ -244,7 +244,7 @@ impl Orchard {
             return Ok(());
         }
         let view = self.still_has_its_merges(&one.phase).await?;
-        let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
+        let publication = view.yes_for(position);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         fault::point("limit is over");
         let handed = (self.store).go_on_after_limit(SPACE, one, order, known.as_deref());

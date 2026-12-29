@@ -180,7 +180,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
           <Task key={line.key} line={line} list={list} project={project} initiative={initiatives?.find((one) => one.id === line.initiativeId)} shows={shows(line)} fold={(yes) => fold(line, yes)}
             left={without.get(line.key)} toggle={() => toggle(line)} off={change.busy} draft={<FromDrafts line={line} list={list} reworded={reworded} />}
             starts={<>
-              {open && line.approves && line.optional && <Switches of={line.optional} steps={list.tasks[i]!.workflow.phases} switched={switchedAt(line.key)} approved={false} disabled={change.busy} set={(next) => setMine({ ...mine, switched: { ...switched, [line.key]: next } })} />}
+              {open && line.approves && line.optional && <Switches word="brief" of={line.optional} steps={list.tasks[i]!.workflow.phases} switched={switchedAt(line.key)} approved={false} disabled={change.busy} set={(next) => setMine({ ...mine, switched: { ...switched, [line.key]: next } })} />}
               {list.state === "accepted" && line.starts?.accountId !== undefined && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
               {open && <Starting line={line} accounts={accounts} usual={usual} starter={starter(line)} sure={sure} later={later} why={wants.find((one) => one.line === line)?.why} disabled={change.busy} choose={(next) => setMine({ ...mine, agents: { ...chosen, [line.key]: next } })} />}
             </>}>

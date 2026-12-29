@@ -754,11 +754,14 @@ async fn read(
             iif(c.step='reset', r.asked_effort, c.effort) AS asked_effort,
             p.redo_after>=a.generation
                 OR a.plan<>coalesce((SELECT version FROM plans v WHERE v.space=p.space AND v.task=p.task), 0)
-                OR (SELECT max(n.number) FROM revisions n WHERE n.space=p.space AND n.task=p.task)
-                    > (SELECT b.revision FROM publications b WHERE b.space=p.space AND b.task=p.task
+                -- The versions of an agent that designs are no other brief for it.
+                OR (SELECT max(n.number) FROM revisions n WHERE n.space=p.space AND n.task=p.task
+                        AND (p.designs=0 OR NOT EXISTS (SELECT 1 FROM design_versions v
+                            WHERE v.space=n.space AND v.task=n.task AND v.revision=n.number)))
+                    > (SELECT b.revision FROM step_yeses b WHERE b.space=p.space AND b.phase=p.id
                         ORDER BY b.number DESC LIMIT 1)
-                OR r.publication<>(SELECT max(b.number) FROM publications b
-                WHERE b.space=p.space AND b.task=p.task) OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space
+                OR r.publication<>(SELECT max(b.number) FROM step_yeses b
+                    WHERE b.space=p.space AND b.phase=p.id) OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space
                 AND d.task=p.task AND d.at>a.at) AS changed
         FROM after_limits a JOIN limit_choices c ON c.number=a.choice
         JOIN runs r ON r.space=a.space AND r.phase=a.phase AND r.generation=a.generation

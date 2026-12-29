@@ -8,14 +8,16 @@ use std::{os::unix::process::ExitStatusExt, path::Path};
 
 use desk::*;
 use orchard_core::{
+    limit::Step,
     phase::{Blocker, Status},
     point::Stage,
     question::Kind,
 };
 use orchard_store::{
     AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, Designed, Ending, Finished,
-    Handed, NewPhase, NewTask, Optional, Order, Part, PauseShown, Published, Refusal, Saving,
-    Shown, StartsByItself, StartsShown, Store, Tap, Tapped, TaskView, Undoes, Wording, Worker,
+    Handed, KnownAs, NewLimitChoice, NewPhase, NewTask, NextAfterLimit, Optional, Order, Part,
+    PauseShown, Published, Refusal, Saving, Shown, StartsByItself, StartsShown, Store, Tap, Tapped,
+    TaskView, Undoes, WhyAsks, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -503,6 +505,83 @@ async fn an_agent_that_fails_or_ends_without_a_design_is_no_dead_end() -> Result
     Ok(())
 }
 
+/// The owner lets this account go on after its reset. `with` happens between the limit and the reset, and
+/// then they see what follows.
+async fn after_the_limit_of_a_designer(work: &Work, with: Option<&str>) -> Result<NextAfterLimit> {
+    let store = &work.desk.store;
+    let known = KnownAs {
+        own: Some("drew"),
+        onto: Some("drew"),
+    };
+    let reset = NewLimitChoice {
+        step: Step::Reset,
+        onto: "codex",
+        asks: &Asks::NOTHING,
+        person: Some("drew"),
+        onto_person: Some("drew"),
+        known,
+    };
+    let raw = &work.desk.raw;
+    let balanced = sqlx::query("UPDATE accounts SET balanced=1");
+    balanced.execute(raw).await?;
+    let never = StartsShown::default();
+    done(
+        store
+            .choose_at_limit(tap(), "codex", never, Some(reset))
+            .await?,
+    );
+    let designer = done(work.desk.start(&work.task, DESIGN).await?);
+    store.runs_for(&designer.worker, "drew").await?;
+    // What it wrote itself is no other brief.
+    work.designs(&designer, 1, "v1").await?;
+    let soon = sqlx::query_scalar("SELECT unixepoch()+1800");
+    let soon: i64 = soon.fetch_one(raw).await?;
+    store
+        .end_run(&designer.worker, Ending::Failed, "Limit", Some(soon))
+        .await?;
+    store.confirm_stopped(&designer.worker).await?;
+    if let Some(text) = with {
+        done(store.revise(tap(), &work.task, text, 2).await?);
+    }
+    let later = sqlx::query(
+        "UPDATE runs SET limited_until=limited_until-7200,
+        ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours')",
+    );
+    later.execute(raw).await?;
+    let after = work.view().await?.summary.phases[DESIGN]
+        .after_limit
+        .clone();
+    Ok(after.unwrap().next)
+}
+
+/// No design is approved then, so it goes on for the yes to its brief, and only for that one.
+#[tokio::test]
+async fn a_designer_at_its_limit_goes_on_for_the_same_brief() -> Result<()> {
+    let work = Work::accepted().await?;
+    let next = after_the_limit_of_a_designer(&work, None).await?;
+    assert!(matches!(next, NextAfterLimit::GoesOn(_)), "{next:?}");
+    let store = &work.desk.store;
+    let ready = store.to_go_on("home").await?;
+    assert_eq!(ready.len(), 1);
+    let order = |publication| Order {
+        publication,
+        ..order()
+    };
+    let known = ready[0].known.as_deref();
+    let wrong = store.go_on_after_limit("home", &ready[0], order(0), known);
+    assert_eq!(wrong.await?, Err(Refusal::Outdated));
+    let started = store.go_on_after_limit("home", &ready[0], order(1), known);
+    let worker = started.await?.expect("it may go on").worker;
+    assert_eq!(worker.generation, 2);
+    work.is_never_built().await?;
+
+    let work = Work::accepted().await?;
+    let next = after_the_limit_of_a_designer(&work, Some("Another brief")).await?;
+    assert_eq!(next, NextAfterLimit::Asks(WhyAsks::Changed));
+    assert_eq!(work.desk.store.to_go_on("home").await?, []);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_design_goes_back_to_its_agent_until_building_began_from_it() -> Result<()> {
     let work = Work::designed().await?;
@@ -747,7 +826,7 @@ async fn task_at_work(desk: &Desk) -> Result<String> {
 /// The last number that a start was given in the older data. The rows of the newest ones are gone.
 const LAST_START: i64 = 40;
 
-/// `beforehand` as every Orchard before number 70 had it.
+/// `beforehand` as every Orchard before number 71 had it.
 async fn with_older_starts(file: &Path, made: &str, index: &str, number: i64) -> Result<()> {
     let table = made.lines().filter(|line| !line.contains("designs"));
     let table = table
