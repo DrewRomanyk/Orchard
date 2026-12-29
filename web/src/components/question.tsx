@@ -26,17 +26,18 @@ export function Question({ open, close, instead, className, children }: { open: 
   useEffect(() => {
     if (!open) return undefined;
     let gone = false;
-    const look = () => stand(placeOf(button()));
+    const look = () => { if (!gone) stand(placeOf(button())); };
     void closed().then(() => {
       if (gone) return;
       from.current = document.activeElement;
       look();
     });
-    // A window of another size is a new place for it.
-    window.addEventListener("resize", look);
+    // A window of another size is a new place for it, once a panel has moved too.
+    const later = () => requestAnimationFrame(look);
+    window.addEventListener("resize", later);
     return () => {
       gone = true;
-      window.removeEventListener("resize", look);
+      window.removeEventListener("resize", later);
       stand(undefined);
     };
   }, [open]);

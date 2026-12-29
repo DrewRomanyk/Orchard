@@ -21,12 +21,12 @@ const heightOf = (scrolls: Element | Window) => (scrolls instanceof Window ? doc
 export function useFollow(list: RefObject<HTMLElement | null>, foot: RefObject<HTMLElement | null>, end: RefObject<HTMLElement | null>, begins: boolean) {
   const follows = useRef(begins);
   const [away, setAway] = useState(false);
-  const tall = useRef(0);
+  const was = useRef({ tall: 0, wide: 0 });
   const down = useCallback(() => {
     follows.current = true;
     end.current?.scrollIntoView({ block: "end" });
-    if (end.current) tall.current = heightOf(whatScrolls(end.current));
-  }, [end]);
+    if (end.current) was.current = { tall: heightOf(whatScrolls(end.current)), wide: list.current!.offsetWidth };
+  }, [list, end]);
   const look = useCallback((event?: Event) => {
     const mark = end.current;
     if (!mark) return;
@@ -35,12 +35,13 @@ export function useFollow(list: RefObject<HTMLElement | null>, foot: RefObject<H
     const bottom = scrolls instanceof Window ? innerHeight : scrolls.getBoundingClientRect().bottom;
     const below = mark.getBoundingClientRect().bottom - bottom;
     const there = below <= NEAR;
-    const [before, now] = [tall.current, heightOf(scrolls)];
-    // A wider window makes the text shorter and can leave them at its end. A panel that moves then brings them back. More than one event can tell of it, and the observer below ends this.
-    if (event && !follows.current && there && now < before) return;
-    tall.current = now;
+    const before = was.current;
+    const now = { tall: heightOf(scrolls), wide: list.current!.offsetWidth };
+    // A wider window makes the text shorter and can leave them at its end, which more than one event tells. That is not the owner either: a panel that moves brings them back. `grows` hears of each other width too, and only then does this one count.
+    if (event && !follows.current && there && now.tall < before.tall && now.wide !== before.wide) return;
+    was.current = now;
     // Rows that are drawn on the way push the end further down. That is not the owner, who leaves it.
-    if (event && follows.current && !there && now !== before) return down();
+    if (event && follows.current && !there && now.tall !== before.tall) return down();
     // What opens at its beginning stays there until the owner goes to the end. While it is short, its end is in sight anyway.
     if (begins || event && list.current!.offsetHeight > innerHeight) follows.current = there;
     setAway(below > FAR);

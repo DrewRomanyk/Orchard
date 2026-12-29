@@ -127,6 +127,30 @@ test("whoever is on a tab finds the title of the panel once the tabs are drawn a
   await expect(page.locator("[role=tabpanel] h1")).toBeFocused();
 });
 
+for (const how of WAYS) test(`a question in a panel stays open with its words, and stands at its button again, ${how}`, async ({ page, orchard }) => {
+  await wide(page, WIDE);
+  orchard.mock.artifacts.fill();
+  await orchard.open("tasks/t-pays?panel=artifact.t-pays.art-pull");
+  await goes(page, how);
+  await page.getByText(/^All actions and permissions/).click();
+  const button = page.getByRole("button", { name: "Write a comment…" });
+  const at = await button.elementHandle();
+  await button.click();
+  const question = page.getByRole("dialog");
+  const field = question.getByLabel("Text", { exact: true });
+  await field.fill("My own words.");
+  for (const width of [NARROW, WIDE]) {
+    await wide(page, width);
+    await stands(page, width);
+    await expect(field).toHaveValue("My own words.");
+    await expect(field).toBeFocused();
+    await expect.poll(() => question.evaluate((el, at) => {
+      const [it, its] = [el.getBoundingClientRect(), at!.getBoundingClientRect()];
+      return Math.min(Math.abs(it.top - its.bottom), Math.abs(its.top - it.bottom)) < 20 && Math.abs(it.right - its.right) < 20;
+    }, at)).toBe(true);
+  }
+});
+
 for (const width of [NARROW, SMALL]) test(`going back to another tab of the same step gives its title the focus, ${width} wide`, async ({ page, orchard }) => {
   await wide(page, width);
   await orchard.open("tasks/t-pays?panel=changes.t-pays.t-pays-build");

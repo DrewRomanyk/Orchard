@@ -482,3 +482,61 @@ for (const [how, says] of [["stopped", /It goes on once you tap Continue, and th
     if (how !== "stopped") await expect(log).not.toContainText("Continue");
   });
 }
+
+/** How far the page or the panel is from its end. */
+const left = (page: Page) => page.evaluate(() => { const one = document.querySelector("[data-panel] [role=tabpanel]") ?? document.documentElement; return one.scrollHeight - one.clientHeight - one.scrollTop; });
+
+test("whoever closes a detail at the end of a worker's log still sees what comes", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const run = mock.phase("t-pays-review")[0].run!.generation;
+  const line = (n: number, more: Partial<LogLine> = {}) => says(n, `Line ${n}. ${"some words ".repeat(20)}`, { run, at: "2026-12-22T09:00:00Z", ...more });
+  const step = (n: number) => line(n, { kind: "ran", text: `step ${n}`, step: { id: `s${n}`, does: "command", state: "done" } });
+  mock.world.logs.set("t-pays-review", Array.from({ length: 84 }, (_, i) => (i === 78 || i === 79 ? step(i + 1) : line(i + 1, i > 79 ? { text: `Line ${i + 1}.` } : {}))));
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
+  const log = page.getByRole("log");
+  await latest(page).click();
+  const detail = log.locator("summary").filter({ hasText: /^Worked/ }).last();
+  await detail.click();
+  await expect(log.getByText("step 80", { exact: true })).toBeVisible();
+  // To the end again, as the owner would, and only then it closes.
+  await expect(async () => {
+    await page.evaluate(() => { const one = document.querySelector("[data-panel] [role=tabpanel]") ?? document.documentElement; one.scrollTop = one.scrollHeight; });
+    expect(await left(page)).toBeLessThan(2);
+    await expect(detail).toBeInViewport({ ratio: 1, timeout: 500 });
+  }).toPass();
+  await page.waitForTimeout(300);
+  await detail.click();
+  await expect(log.getByText("step 80", { exact: true })).toBeHidden();
+  await page.waitForTimeout(300);
+  mock.world.logs.get("t-pays-review")!.push(...[85, 86, 87, 88, 89, 90].map((n) => line(n)));
+  mock.changed(["t-pays"], [], []);
+  await expect(log.getByText("Line 90.")).toBeInViewport();
+  await expect.poll(() => left(page)).toBeLessThan(49);
+});
+
+test("whoever jumps to the end sees what comes, also after something above the thread went away", async ({ page, orchard }) => {
+  const { one, more } = atWork(orchard, Array.from({ length: 60 }, (_, i) => says(i + 1, `Line ${i + 1}. ${"some words ".repeat(20)}`)));
+  await orchard.open(`threads/${one.id}`);
+  const log = page.getByRole("log");
+  await expect(log.getByText("Line 60.")).toBeInViewport();
+  // Such as the line that says that Orchard does not answer.
+  await page.locator("#main").evaluate((main) => {
+    const above = document.createElement("div");
+    above.id = "above";
+    above.style.height = "60px";
+    above.style.flex = "none";
+    main.before(above);
+  });
+  // Until all that is on the way is drawn.
+  for (const to of [3000, 1500, 700, 0]) {
+    await page.evaluate((to) => scrollTo(0, to), to);
+    await page.waitForTimeout(150);
+  }
+  await expect(latest(page)).toBeVisible();
+  await page.locator("#above").evaluate((above) => above.remove());
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await expect(latest(page)).toHaveCount(0);
+  more(says(61, `Line 61. ${"some words ".repeat(20)}`), says(62, `Line 62. ${"some words ".repeat(20)}`));
+  await expect(log.getByText("Line 62.")).toBeInViewport();
+  await expect.poll(() => left(page)).toBeLessThan(49);
+});
