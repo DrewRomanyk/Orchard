@@ -397,5 +397,6 @@ test("Enter right after “Change it” brought words of another window sends no
   await rested(send(page));
   await field.press("End");
   await field.pressSequentially("light");
-  await expect(send(page)).not.toHaveAttribute("data-new");
+  // Looks once, because the mark would go by itself.
+  expect(await send(page).evaluate((button) => "new" in button.dataset)).toBe(false);
 });
