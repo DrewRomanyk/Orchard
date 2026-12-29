@@ -13,10 +13,10 @@ use std::collections::BTreeSet;
 
 use cuts::{Cuts, cut_short};
 use desk::*;
-use orchard_core::phase::Status;
+use orchard_core::{Budget, phase::Status, wait::Step};
 use orchard_store::{
-    Aim, Approve, Batch, Completing, LeadStarted, LinkIds, Refusal, Saving, Store, TakingUp, Tap,
-    Tapped, Undoes, Waiting, WaitsFor, Worker,
+    Aim, Approve, Batch, Completing, Ending, LeadStarted, LinkIds, NewWait, Refusal, Saving, Store,
+    TakingUp, Tap, Tapped, Undoes, Waiting, WaitsFor, Worker,
 };
 use outside::Letter;
 use sqlx::Result;
@@ -601,4 +601,94 @@ async fn a_question_of_a_task_that_is_taken_up_starts_no_lead() -> Result<()> {
     desk.take_up(&read).await?;
     assert!(store.request("home", &question).await?.unwrap().with_lead);
     Ok(())
+}
+
+/// What keeps an agent back whose news came, so that the page cannot say that it goes on.
+#[derive(Clone, Copy, Debug)]
+enum Back {
+    EarlierWork,
+    AnotherTask,
+    ALimit,
+}
+
+/// The news of an agent came on an account without a budget. While something else holds it back too, the owner
+/// allows that account without a limit, and the page names nobody.
+async fn is_named_or_asks(back: Back) -> Result<()> {
+    let desk = free().await?;
+    let store = &desk.store;
+    done(
+        store
+            .set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit)
+            .await?,
+    );
+    let task = desk.ready("A").await?;
+    let result = desk.accept(&task, 0).await?;
+    let other = desk.ready("Other").await?;
+    let waits = Waits::begin(&desk, task, 1).await?;
+    waits.news_comes(store).await?;
+    host_looks(store).await?;
+    let named = async || store.continues_when_allowed("home", "codex").await;
+    assert_eq!(named().await?.len(), 1, "only the budget holds it");
+    match back {
+        Back::EarlierWork => {
+            let undoes = Undoes {
+                publication: 1,
+                saves: &[(waits.phase.clone(), 1)],
+                ..Undoes::default()
+            };
+            done(store.reopen(tap(), &result, undoes, "Again").await?);
+        }
+        Back::AnotherTask => {
+            let wait = NewWait {
+                step: Step::Phase(2),
+                ..on(&other)
+            };
+            done(desk.set(&waits.task, None, &[wait]).await?.unwrap());
+        }
+        Back::ALimit => {
+            let run = done(desk.start(&other, 0).await?).worker;
+            let soon = sqlx::query_scalar("SELECT unixepoch()+1800");
+            let soon: i64 = soon.fetch_one(&desk.raw).await?;
+            let end = store.end_run(&run, Ending::Failed, "Usage limit reached.", Some(soon));
+            assert!(end.await?);
+            store.confirm_stopped(&run).await?;
+        }
+    }
+    assert_eq!(named().await?, [], "the page names nobody");
+    done(store.allow(tap(), "codex", Budget::NotSet, &[]).await?);
+    assert_eq!(store.to_continue("home").await?, []);
+    match back {
+        Back::EarlierWork => {
+            desk.accept(&waits.task, 0).await?;
+        }
+        Back::AnotherTask => {
+            desk.accept_all(&other).await?;
+            desk.merged(&other, true).await?;
+        }
+        Back::ALimit => {
+            let over = "UPDATE runs SET limited_until=limited_until-7200 WHERE limited_until>0";
+            sqlx::query(over).execute(&desk.raw).await?;
+        }
+    }
+    assert_eq!(
+        store.to_continue("home").await?,
+        [],
+        "{back:?}: no page named it"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn allowing_an_account_starts_no_agent_later_whose_earlier_work_is_open() -> Result<()> {
+    is_named_or_asks(Back::EarlierWork).await
+}
+
+#[tokio::test]
+async fn allowing_an_account_starts_no_agent_later_that_another_task_holds() -> Result<()> {
+    is_named_or_asks(Back::AnotherTask).await
+}
+
+#[tokio::test]
+async fn allowing_an_account_starts_no_agent_once_its_limit_is_over() -> Result<()> {
+    is_named_or_asks(Back::ALimit).await
 }
