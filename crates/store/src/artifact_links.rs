@@ -513,7 +513,7 @@ impl Store {
         .bind(now + days * DAY)
         .execute(&mut *tx)
         .await?;
-        close_run(&mut tx, worker, Ending::Finished, "", None).await?;
+        close_run(&mut tx, worker, Ending::Finished).await?;
         tx.commit().await?;
         Ok(Waiting::Began)
     }
@@ -745,7 +745,7 @@ async fn holds_back(
     account: &str,
 ) -> Result<Option<Blocked>> {
     // Another run can have found the limit a moment ago.
-    if limits(&mut *tx, space).await?.contains_key(account) {
+    if limits(&mut *tx, space, 0).await?.contains_key(account) {
         return Ok(Some(Blocked::Denied));
     }
     // Words of others that nobody let through start nobody. And two programs that answer each other
