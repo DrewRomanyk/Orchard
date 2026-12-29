@@ -42,7 +42,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Let another product run my agents | [`run-through-a-plugin`](run-through-a-plugin.rs), and [`plugin-runs`](plugin-runs.rs) for what a dead Host left, with a run that the test makes itself |
 | Run an agent in a closed room and free its place again | [`run-in-a-room`](run-in-a-room.rs). Linux only. A variable of debug builds opens this, because no owner can use it yet. |
 | Work on an account that is paid by use | [`paid-by-use`](paid-by-use.rs). With `-- --ignored` it takes the real Claude Code and Codex, in a network where every other address is a trap. That needs Linux, `claude`, `socat` and `codex`, and no account. |
-| Keep Orchard running as a service on Linux | [`as-a-service`](as-a-service.rs), only by hand with `-- --ignored`, in units of your own systemd |
+| Keep Orchard running as a service on Linux | [`as-a-service`](as-a-service.rs), in units of your own systemd. Checks play it only on GitHub's computers, and by hand it takes `-- --ignored`. |
 | Keep an agent away from the access to Omnigent in its room | [`real-omnigent`](real-omnigent.rs) with the real Omnigent and Codex. Linux only, by hand: [its README](../runners/omnigent/README.md#tests) has the command. |
 
 **With a real Host, and [a stand-in](host/mod.rs) for everything behind it:**
