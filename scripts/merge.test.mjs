@@ -208,11 +208,11 @@ test("a red check merges only if each of its failures was shown to be in trunk",
   says(head, "failure", "Failed: Rust");
   staysRed(/Rust\n$/);
   redBy(head, [LOOKS], { unnamed: ["Web"] });
-  staysRed(/More is wrong than the names of tests say: Web/);
+  staysRed(/More is wrong than the names of tests say: `Web`/);
   redBy(head, []);
   staysRed(/More is wrong/);
   redBy(head, [LOOKS]);
-  staysRed(/Nobody showed that this fails on trunk too:\n  web\/tests\/browser\/looks\.spec\.ts › it looks fine\n/);
+  staysRed(/Nobody showed that this fails on trunk too:\n  `web\/tests\/browser\/looks\.spec\.ts › it looks fine` \(`phone`\)\n/);
   for (const more of [{ failed: 0 }, { failed: 3 }, { of: 5 }, { author: "NONE" }]) {
     plays(head, [LOOKS], more);
     staysRed(/Nobody showed/);
@@ -225,7 +225,7 @@ test("a red check merges only if each of its failures was shown to be in trunk",
   redBy(head, [LOOKS, { ...LOOKS, project: "desktop" }]);
   staysRed(/Nobody showed/);
   redBy(head, [LOOKS]);
-  assert.match(works("merge", "1"), /These fail on trunk too, so they are not of this change:\n  web\/tests\/browser\/looks\.spec\.ts › it looks fine\n/);
+  assert.match(works("merge", "1"), /These fail on trunk too, so they are not of this change:\n  `web\/tests\/browser\/looks\.spec\.ts › it looks fine` \(`phone`\)\n/);
   assert(isMerged());
 });
 
@@ -255,10 +255,10 @@ test("a test that the change brings merges with a red check only if somebody sho
   const NEW = "tests/browser/new.spec.ts:7", OTHER = "journeys/a.rs it_is_new", head = pull(), of = (place, failed = 0, many = 10) => ({ place, here: { of: many, failed } });
   redBy(head, [LOOKS], { brought: [NEW, OTHER] });
   plays(head, [LOOKS]);
-  staysRed(/The change brings these tests, and nobody showed that they pass each time:\n  tests\/browser\/new\.spec\.ts:7\n  journeys\/a\.rs it_is_new\n/);
+  staysRed(/The change brings these tests, and nobody showed that they pass each time:\n  `tests\/browser\/new\.spec\.ts:7`\n  `journeys\/a\.rs it_is_new`\n/);
   for (const last of [of(OTHER, 1), of(OTHER, 0, 9), of(OTHER, 0, 0), of("journeys/a.rs it_is_old")]) {
     plays(head, [LOOKS], { repeated: [of(NEW), last] });
-    staysRed(/each time:\n  journeys\/a\.rs it_is_new\n/);
+    staysRed(/each time:\n  `journeys\/a\.rs it_is_new`\n/);
   }
   plays(head, [LOOKS], { repeated: [of(NEW), of(OTHER)] });
   works("merge", "1");
@@ -271,12 +271,12 @@ test("whoever merges with a red check reads which tests nobody tried, and none o
   const has = (left, here = { of: 10, failed: 0 }) => (redBy(head, [LOOKS], { brought: [NEW], left }), plays(head, [LOOKS], { repeated: [{ place: NEW, here }] }));
   for (const kind of ["time", "untried"]) {
     has([{ ...one, kind, ...touched }]);
-    staysRed(/Nobody tried these, so nobody knows whether they still hold:\n {2}`journeys\/a\.rs › it_waits`: .+\. It is a safety test for room in journeys\/a\.rs, which this change touches\n/);
+    staysRed(/Nobody tried these, so nobody knows whether they still hold:\n {2}`journeys\/a\.rs › it_waits`: .+\. It is a safety test for room in `journeys\/a\.rs`, which this change touches\n/);
   }
   has([], { of: 0, failed: 0, left: [{ ...one, name: "it_is_new", kind: "untried", why: "no systemd", ...touched }] });
-  staysRed(/Nobody tried these, [^]*it_is_new`: not tried on this computer, because it says: no systemd\. It is a safety test/);
+  staysRed(/Nobody tried these, [^]*it_is_new`: not tried on this computer, because it says: `no systemd`\. It is a safety test/);
   has([one, { ...one, name: "it_dozes", kind: "ignored", ...touched }], { of: 0, failed: 0, left: [{ file: "journeys/b.rs", name: "it_is_new", kind: "untried", why: "no room" }] });
-  assert.match(works("merge", "1"), /\nThese were left out, so nobody knows whether they pass:\n {2}`journeys\/a\.rs › it_waits`: there was no time for it\n {2}`journeys\/a\.rs › it_dozes`: Rust ignores it\n {2}`journeys\/b\.rs › it_is_new`: not tried on this computer, because it says: no room\n/);
+  assert.match(works("merge", "1"), /\nThese were left out, so nobody knows whether they pass:\n {2}`journeys\/a\.rs › it_waits`: there was no time for it\n {2}`journeys\/a\.rs › it_dozes`: Rust ignores it\n {2}`journeys\/b\.rs › it_is_new`: not tried on this computer, because it says: `no room`\n/);
   assert(isMerged());
 });
 
@@ -287,16 +287,26 @@ test("what failed on trunk counts no longer once trunk passed the whole, there o
   says(was, "success", "Passed the whole: 5 tests");
   staysRed(/trunk passed the whole at/);
   change(now => now.statuses = now.statuses.filter(one => one.sha !== was));
-  says(trunk({ "b.txt": "b\n" }), "success", "Passed the whole: 5 tests");
+  const later = trunk({ "b.txt": "b\n" });
+  says(later, "success", "Passed the whole: 5 tests");
   staysRed(/trunk passed the whole at/);
+  // The computers of GitHub play the whole too, and that is as good.
+  change(now => now.statuses = now.statuses.filter(one => one.sha !== later));
+  for (const at of [was, later]) {
+    says(at, "success", "Passed the whole: 5 tests", { context: "Linux at GitHub" });
+    says(at, "failure", "Red, and real: x");
+    staysRed(/trunk passed the whole at/);
+    change(now => now.statuses = now.statuses.filter(one => one.sha !== at));
+  }
+  works("merge", "1");
 });
 
 test("a safety test that failed stops the merge wherever it fails too, and so does a strict change", () => {
   const list = { file: "web/tests/browser/decisions.spec.ts", name: "a tap" }, inside = { file: "crates/store/src/lib.rs", name: "tests::it_stays" };
-  trunk({ [LOOKS.file]: NOTHING, "web/tests/browser/tap.spec.ts": "// Guards tap: x\ntest('a tap', () => {});\n", "web/tests/browser/unsorted.spec.ts": "test('a tap', () => {});\n", [list.file]: NOTHING, [inside.file]: "mod tests {}\n" });
+  trunk({ [LOOKS.file]: NOTHING, "web/tests/browser/tap.spec.ts": "// Guards tap: x\ntest('a tap', () => {});\n", "web/tests/browser/unsorted.spec.ts": "test('a tap', () => {});\n", [list.file]: NOTHING, [inside.file]: "mod tests {}\n", "journeys/a.rs": "// Guards nothing\nmod way;\n", "journeys/a/way.rs": "// Guards room: x\n#[test]\nfn a() {}\n" });
   const [tap, unsorted] = ["tap", "unsorted"].map(name => ({ file: `web/tests/browser/${name}.spec.ts`, name: "a tap" }));
   // One takes the mark away in the same change, which makes it strict as well.
-  for (const [files, test] of [[undefined, tap], [undefined, unsorted], [undefined, list], [undefined, inside], [{ [tap.file]: "// Guards nothing\ntest('a tap', () => {});\n" }, tap], [{ [LOOKS.file]: "// Guards tap: x\ntest('it looks fine', () => {});\n" }, LOOKS]]) {
+  for (const [files, test] of [[undefined, tap], [undefined, unsorted], [undefined, list], [undefined, inside], [undefined, { file: "journeys/a.rs", name: "way::a", stands: "journeys/a/way.rs" }], [{ [tap.file]: "// Guards nothing\ntest('a tap', () => {});\n" }, tap], [{ [LOOKS.file]: "// Guards tap: x\ntest('it looks fine', () => {});\n" }, LOOKS]]) {
     const head = pull(files);
     redBy(head, [test]);
     plays(head, [test]);
@@ -304,7 +314,12 @@ test("a safety test that failed stops the merge wherever it fails too, and so do
   }
   let head = pull();
   redBy(head, [{ ...LOOKS, file: "web/tests/browser/gone.spec.ts" }]);
-  staysRed(/Nobody can read web\/tests\/browser\/gone\.spec\.ts/);
+  staysRed(/Nobody can read `web\/tests\/browser\/gone\.spec\.ts`/);
+  // No title clears the lines of whoever merges.
+  redBy(head, [{ ...LOOKS, name: "it\u001b[2J\u202elooks" }], { brought: ["a \u001b[2J"], unnamed: [] });
+  staysRed(/looks\.spec\.ts › it\\u\{1b\}\[2J\\u\{202e\}looks`/);
+  redBy(head, [LOOKS], { unnamed: ["a \u001b[2J"] });
+  staysRed(/say: `a \\u\{1b\}\[2J`/);
   head = pull({ "crates/store/src/schema.sql": "x\n" });
   redBy(head, [LOOKS]);
   plays(head, [LOOKS]);

@@ -949,7 +949,7 @@ test("a quick check that failed puts down by name what it left out, and in which
   for (const { suites } of page.suites.slice(1)) Object.assign(suites[0].specs[0].tests[0], { expectedStatus: "skipped", annotations: [{ type: "skip", description: "Too small" }] });
   const of = (more, ends) => {
     rmSync(put, { force: true });
-    const { said } = runWith(more, [["Rust-the-nearest", 1, rust, "---- one-tap it_breaks stdout ----\npanicked at a.rs:1:1:\nleft\n"], ...ends], "--quick", "HEAD", "--write", put);
+    const { said } = runWith(more, [...ends, ["Rust-the-nearest", 1, rust, "---- one-tap it_breaks stdout ----\npanicked at a.rs:1:1:\nleft\n"]], "--quick", "HEAD", "--write", put);
     assert(existsSync(put), said);
     return JSON.parse(readFileSync(put, "utf8"));
   };
@@ -966,6 +966,21 @@ test("a quick check that failed puts down by name what it left out, and in which
     has({ file: MAY, name: "group › b", project: "phone", kind: "skipped", why: "Too small", touched: MAY });
     assert.equal(left.filter(one => one.name === "group › b").length, 1, "each once");
     assert.deepEqual(unnamed, []);
+    // What a script in Python or a whole step could not try stands in the file of the change that has it.
+    const PANEL = "web/tests/panel/closed-frame.spec.ts", PYTHON = "scripts/runner_cases.py", UNIT = "web/tests/unit/about.test.ts", MODULE = "crates/runner/tests/process/below.rs";
+    for (const one of ["kinds/flag-file/check.py", PYTHON, PANEL, UNIT, MODULE]) appendFileSync(join(root, one), "\n");
+    const inPython = /^ +def (test_\w+)/m.exec(readFileSync(join(root, PYTHON), "utf8"))[1], sits = { file: "crates/runner/tests/process.rs", name: "below::it_ends", kind: "untried" };
+    const its = of({ times: { "quick.json": { pages: {}, steps: { "Browser: test:panel": 1 } } } }, [["check-contracts", 0, undefined, `Not tried: no tmux\nskipped ${inPython} (A.${inPython}): NOT TRIED: no room\n# skipped 1\n`], ["test:panel", 0, pageReport([]), "Not tried: no walls\n"], ["web/scripts/check.mjs", 0, undefined, "skipped it is: NOT TRIED: no zone\n# skipped 1\n"],
+      ["Rust-the-nearest", 1, { ...rust, files: { ...rust.files, [sits.file]: { ran: 1, wrong: 1, untried: 0, failed: ["below::it_breaks"] } }, left: [sits] }, "---- one-tap it_breaks stdout ----\npanicked at a.rs:1:1:\nleft\n"]]);
+    const touched = name => its.left.find(one => one.name.startsWith(name))?.touched;
+    assert.deepEqual([touched(`Contracts › ${inPython}`), touched("Browser: test:panel › A part of it"), touched("Web › it is"), touched("below::it_ends")], [PYTHON, PANEL, UNIT, MODULE], JSON.stringify(its.left, null, 1));
+    assert(its.left.some(one => one.name === "Contracts › A part of it" && one.kind === "untried" && one.why === "no tmux"));
+    assert.deepEqual(its.again.map(one => [one.name, one.stands]).toSorted(), [["below::it_breaks", MODULE], ["it_breaks", undefined]], "a mark in the file of a module counts too");
+    // What never ran has no name of a test, whether time was missing or something before it broke.
+    git("checkout", "--quiet", PANEL);
+    appendFileSync(join(root, "web/tests/browser/artifacts.spec.ts"), "\n");
+    assert.deepEqual(of({ times: { "quick.json": { pages: {}, steps: { "Browser: test:panel": 9000 } } } }, []).unnamed, ["Browser: test:panel"]);
+    assert.deepEqual(of({}, [["cargo test --no-run", 1, undefined, "error: x\n"]]).unnamed.filter(name => name.startsWith("Rust: ")).toSorted(), ["Rust: build the tests", "Rust: the nearest tests and the guards"]);
     // More was skipped than has a name, so nobody can say what.
     assert.deepEqual(of({}, [["check-repo", 0, undefined, "ok 3 - small # SKIP It is small\n# skipped 2\n"]]).unnamed, ["Repository"]);
     // A guard of the page that would need all of the time by itself.

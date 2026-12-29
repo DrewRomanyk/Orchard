@@ -71,7 +71,7 @@ export function judge({ code, log, runs }) {
 const MOST_FAILED = 10, MOST_LEFT = 30_000;
 /** Which tests failed in a quick check, for on-trunk.mjs and merge.mjs. `unnamed` has all that no name of a test explains, and with that nothing here helps. */
 export function failedIn(put, page) {
-  const tests = (put?.again ?? []).map(({ file, name, project, step, first }) => ({ file, name, project, step, first: first && cut(first, 300) }));
+  const tests = (put?.again ?? []).map(({ file, name, project, stands, step, first }) => ({ file, name, project, ...(stands && { stands }), step, first: first && cut(first, 300) }));
   const unnamed = put ? [...put.unnamed, ...(tests.length > MOST_FAILED ? [`${tests.length} tests at once`] : [])] : ["a check that ended before it could name them"];
   const brought = put?.brought ?? [];
   if (brought.length > MOST_REPEATED) unnamed.push(`${brought.length} new and changed tests at once`);

@@ -45,11 +45,12 @@ export const skippedIn = said => [...said.matchAll(/^ *ok \d+ - (.+) # SKIP ?(.*
 export const hidesSkipped = said => count(said).skipped > skippedIn(said).length;
 /** Why a test can be left out of a check that counts all the same. on-trunk.mjs and merge.mjs name each of them, because a red check says it nowhere else. */
 export const LEFT = { time: "there was no time for it", untried: "not tried on this computer", absent: "not tried, because this computer has no such test", ignored: "Rust ignores it", skipped: "skipped" };
-/** What a test says stands in a comment, so it stays in its line and is nothing but text. */
-export const plain = (text, most = 200) => (text.length > most ? `${text.slice(0, most)}…` : text).replaceAll(/[\s`<>@|]+/g, " ").trim();
-const code = text => `\`${plain(text, 300)}\``;
-export const nameOf = ({ file, name, project }) => `${code(file ? `${file} › ${name}` : name)}${project ? ` (${plain(project)})` : ""}`;
-export const saysLeft = one => `${nameOf(one)}: ${LEFT[one.kind]}${one.why ? `, because it says: ${plain(one.why)}` : ""}`;
+/** Without a character that steers a terminal or turns the direction of a text, which anybody can put into a title. */
+export const harmless = text => text.replaceAll(/[\p{C}\p{Zl}\p{Zp}]/gu, one => `\\u{${one.codePointAt(0).toString(16)}}`);
+/** What a test says, in a comment and in the terminal of whoever merges. It stays in its line and is nothing but text: no mention, no picture and no link. */
+export const quoted = (text, most = 300) => `\`${harmless((text.length > most ? `${text.slice(0, most)}…` : text).replaceAll(/[\s`<>@|]+/g, " ").trim())}\``;
+export const nameOf = ({ file, name, project }) => `${quoted(file ? `${file} › ${name}` : name)}${project ? ` (${quoted(project)})` : ""}`;
+export const saysLeft = one => `${nameOf(one)}: ${LEFT[one.kind]}${one.why ? `, because it says: ${quoted(one.why, 200)}` : ""}`;
 /** What git log has to print for `mergesIn`. */
 export const MERGES = "%h%x00%s%x00%b%x01";
 /** The merges into `main` that this names, each with its pull request. */

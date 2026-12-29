@@ -414,6 +414,7 @@ test("the tests that failed are named once, and whatever has no name of a test i
   assert.match(of((at, told) => (fails(at(RUST), one), lost(at, told))).unnamed.join(), /^no part ran 1 of 10 tests of "[^"]+", such as journeys\/a\.rs test_\d$/);
   assert.deepEqual(of((at, told) => (fails(at(RUST), one).isNamed = false, lost(at, told))).unnamed.map(said => said.split(" of ")[0]), [RUST, "no part ran 1"], "it names all that it has, and one that nobody ran");
   assert.deepEqual(of((at, told) => (lost(at, told), delete Object.assign(fails(at(RUST), one), { isNamed: false }).share)).unnamed, [RUST], "it can have ended before it named its tests");
+  assert.match(of(at => delete fails(at(RUST), one).share.all).unnamed.join(), /^the parts of "[^"]+" do not agree on its tests$/, "it names what failed, and not what ran");
   assert.deepEqual(of(at => (fails(at(RUST), one), at("Browser: test:host").is = "not run")).unnamed, ["Browser: test:host"]);
   assert.deepEqual(of(at => fails(at(RUST), one).isNamed = false).unnamed, [RUST]);
   assert.deepEqual(of((at, told) => (fails(at(RUST), one), told.splice(told.findIndex(its => its.part === "small"), 1))).unnamed, ["small is missing"]);
@@ -435,7 +436,9 @@ test("all of trunk gets a status of its own name, so that it never replaces what
   const one = failed("test_1");
   told[1] = { ...told[1], failures: [one, failed("test_2", { is: "real" })] };
   told[1].steps[0].is = "FAIL";
-  assert.match(asJob("join", { event: PUSH, told, its }).output, /^chance=yes$/m);
+  const red = asJob("join", { event: PUSH, told, its });
+  assert.match(red.output, /^chance=yes$/m);
+  assert.deepEqual([red.asked.includes("state=failure"), red.asked.includes(`name=${FAILED}`)], [true, false], "only a pull request leaves a list of what failed");
   const left = asJob("chance", { event: PUSH, told });
   for (const line of [`repos/a/b/check-runs`, "name=Failed by chance", `head_sha=${SHA}`, "conclusion=neutral"]) assert(left.asked.includes(line), left.said);
   assert.deepEqual(JSON.parse(/<!-- again (.+) -->/.exec(left.asked.join("\n"))[1]), [one], "what is real gets no such issue");

@@ -28,13 +28,12 @@ import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { keyOf } from "./chance.mjs";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
 import { commitFromHere, handedOn, refuse } from "./from-here.mjs";
 import { failedAt, guardsLeft, leftIn, notRepeated, notShown, playedFor, readerAt, saysGuards } from "./on-trunk.mjs";
 import { AREAS, changesOf, safetyOf, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
-import { coveredBy, failedByThemselves, failedSoFar, failedTests, HIDDEN, last, lastLinux, ofFailed, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, saysLeft, WHOLES, whyFailed } from "./what-ran.mjs";
+import { coveredBy, failedByThemselves, failedSoFar, failedTests, harmless, HIDDEN, last, lastLinux, nameOf, ofFailed, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, quoted, read, saysLeft, WHOLES, whyFailed } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard");
 /** So long others may still merge while main is red. */
@@ -208,8 +207,6 @@ function strictnessOf(pull) {
   const byFiles = toGuard(why, []), said = texts.flatMap(({ body, where }) => strictLines(body).map(one => ({ ...one, where, more: one.areas.filter(area => !byFiles.includes(area)) }))).filter(one => one.more.length > 0);
   return { areas: AREAS.filter(one => why[one].length > 0 || asked.includes(one)), guarded: toGuard(why, asked), said };
 }
-/** Without a character that steers a terminal or turns the direction of a text. Anybody can open a pull request of a public repository, and give it any words. */
-const harmless = said => said.replaceAll(/[\p{C}\p{Zl}\p{Zp}]/gu, one => `\\u{${one.codePointAt(0).toString(16)}}`);
 /** How a line was read. */
 const sayRead = ({ line, areas, where }) => `"${harmless(line.length > 200 ? `${line.slice(0, 200)}…` : line)}" in ${where} counts as ${and(areas)}.`;
 /** Each line once, and of many only the first ones. */
@@ -227,24 +224,27 @@ function wasInTrunk(pull, check, areas) {
   const { number, headRefOid: head } = pull;
   const no = why => refuse(`The quick check of #${number} at ${short(head)} is not green: ${check.description}${why ? `\n${why}` : ""}`), failed = check.state === "failure" && failedAt(gh, head, check);
   if (!failed) no();
-  if (failed.unnamed.length > 0 || failed.tests.length === 0) no(`More is wrong than the names of tests say: ${failed.unnamed.join(", ")}`);
+  if (failed.unnamed.length > 0 || failed.tests.length === 0) no(`More is wrong than the names of tests say: ${failed.unnamed.map(one => quoted(one)).join(", ")}`);
   const textsOf = readerAt(git, head, ORIGINS);
   for (const test of failed.tests) {
     // Whoever takes its mark away in the same change gets nothing from that.
-    const texts = textsOf(test.file), [guards] = texts.map(text => safetyOf(test.file, text, test.name)).filter(Boolean);
-    if (texts.every(text => text === "")) no(`Nobody can read ${test.file}, where a test failed.`);
-    if (guards) no(`${keyOf(test)} is a safety test for ${and(guards.words)}, which stops every merge, also if it fails on ${TRUNK}: ${guards.why}`);
+    const texts = textsOf(test.file), its = test.stands ? [test.file, test.stands] : [test.file], [guards] = its.flatMap(file => textsOf(file).map(text => safetyOf(file, text, test.name))).filter(Boolean);
+    if (texts.every(text => text === "")) no(`Nobody can read ${quoted(test.file)}, where a test failed.`);
+    if (guards) no(`${nameOf(test)} is a safety test for ${and(guards.words)}, which stops every merge, also if it fails on ${TRUNK}: ${guards.why}`);
   }
   const untried = some => some.length > 0 && no(`Nobody tried these, so nobody knows whether they still hold:\n${some.map(one => `  ${saysGuards(one)}`).join("\n")}`);
   untried(guardsLeft(failed.left, textsOf));
   if (areas.length > 0) no(`A change of ${and(areas)} needs a green one, whatever fails on ${TRUNK}.`);
   const played = playedFor(saidAt(pull), head), open = notShown(failed.tests, played), once = notRepeated(failed.brought, played), how = `This plays them: node scripts/on-trunk.mjs ${number}`;
-  if (open.length > 0) no(`Nobody showed that this fails on ${TRUNK} too:\n${open.map(one => `  ${keyOf(one)}`).join("\n")}\n${how}`);
-  if (once.length > 0) no(`The change brings these tests, and nobody showed that they pass each time:\n${once.map(one => `  ${one}`).join("\n")}\n${how}`);
+  if (open.length > 0) no(`Nobody showed that this fails on ${TRUNK} too:\n${open.map(one => `  ${nameOf(one)}`).join("\n")}\n${how}`);
+  if (once.length > 0) no(`The change brings these tests, and nobody showed that they pass each time:\n${once.map(one => `  ${quoted(one)}`).join("\n")}\n${how}`);
   const left = leftIn(failed.brought, played);
   untried(guardsLeft(left, textsOf));
   if (!isBefore(played.trunk, ORIGINS)) no(`${short(played.trunk)}, where it was played, is no commit of ${TRUNK}.`);
-  const later = git("rev-list", "--first-parent", `${played.trunk}..${ORIGINS}`).split("\n").filter(Boolean), good = [...later, played.trunk].find(at => lastLinux(statusesOf(at))?.description.startsWith(PASSED_THE_WHOLE));
+  const later = git("rev-list", "--first-parent", `${played.trunk}..${ORIGINS}`).split("\n").filter(Boolean), good = [...later, played.trunk].find((at) => {
+    const all = statusesOf(at);
+    return WHOLES.some(context => lastLinux(all, context)?.description.startsWith(PASSED_THE_WHOLE));
+  });
   if (good) no(`${TRUNK} passed the whole at ${short(good)}, so what failed on ${short(played.trunk)} counts no longer. Check again.`);
   return { tests: failed.tests, left: [...failed.left, ...left] };
 }
@@ -291,7 +291,7 @@ function merge(number, flag, how) {
   if (without) refuse(`#${number} does not contain ${short(without.at)}, where ${TRUNK} became red, so its check says nothing about that. Take in ${TRUNK}.`);
 
   const since = git("rev-list", "--count", "--no-merges", `${head}..${ORIGINS}`);
-  if (ofTrunk.length > 0) console.log(`These fail on ${TRUNK} too, so they are not of this change:\n${ofTrunk.map(one => `  ${keyOf(one)}`).join("\n")}`);
+  if (ofTrunk.length > 0) console.log(`These fail on ${TRUNK} too, so they are not of this change:\n${ofTrunk.map(one => `  ${nameOf(one)}`).join("\n")}`);
   if (left.length > 0) console.log(`These were left out, so nobody knows whether they pass:\n${left.map(one => `  ${saysLeft(one)}`).join("\n")}`);
   console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${mac.state === "success" && mac.at !== head ? ` The Mac's part passed at ${short(mac.at)}, and only ${TRUNK} came after that.` : ""}${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${isRed ? `\n${sayRed(reds)}` : ""}`);
   if (isRed && how) gh("pr", "comment", number, "--body", `${sayRed(reds)}. This merges all the same, because it repairs that, says whoever merges: ${how}`);

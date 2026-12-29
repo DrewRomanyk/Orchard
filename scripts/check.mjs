@@ -767,7 +767,7 @@ function judge(one, isGood, file, said) {
   one.failures = (tests ?? Object.entries(files ?? {}).flatMap(([file, { failed }]) => failed.map((name) => {
     const its = saidBy(said, `${allPrograms.find(program => program.source === file)?.target} ${name}`);
     return { file, name, first: firstWrong(its).line, said: its };
-  }))).map(test => ({ ...test, step: one.name, commit: head, load: { ...load }, part: one.parts.find(part => !part.file || (part.sources ?? [part.file]).includes(test.file))?.name }));
+  }))).map(test => ({ ...test, stands: standsIn(test), step: one.name, commit: head, load: { ...load }, part: one.parts.find(part => !part.file || (part.sources ?? [part.file]).includes(test.file))?.name }));
   // A quick check has files of which no test found time, so there it is enough that the report has its end.
   one.isNamed = Boolean(isWhole) && !isCut && one.failures.length > 0 && one.failures.every(test => test.part) && (flags.quick || unknown.length === 0
     && [...one.failed].every(([name, tests]) => tests.length > 0 && one.failures.some(test => test.part === name)));
@@ -801,11 +801,22 @@ function readReport(one, file) {
   return { isWhole: said.errors.length === 0, files, tests, isCut, left };
 }
 
+/** The file of a module in which a test of Rust stands, if that is not the first one of its program. */
+function standsIn({ file, name }) {
+  if (!file.endsWith(".rs") || !existsSync(join(cwd, file))) return undefined;
+  const its = [...modulesOf(cwd, join(cwd, file))].filter(([, { module }]) => module === "" || name.startsWith(`${module}::`)).toSorted(([, a], [, b]) => b.module.length - a.module.length)[0]?.[0];
+  return its === file ? undefined : its;
+}
 /** The file of this change in which such a test stands. Of a step that names no files it is any that the step can have run. Nothing if the change does not touch it. */
 function touchedBy(one, { file, name }) {
-  if (!file) return files.find(file => hasTests(file, now(file)) && (one.command.some(part => part.split("=").at(-1) === file || part.endsWith(".py") && file.endsWith(".py")) || one.name.startsWith("Browser: test:panel") && file.startsWith("web/tests/panel/")));
+  if (!file) {
+    const isRunBy = file => one.command.some(part => part.split("=").at(-1) === file || part.endsWith(".py") && file.endsWith(".py")) || one.name.startsWith("Browser: test:panel") && file.startsWith("web/tests/panel/") || one.name === "Web" && file.startsWith("web/tests/unit/");
+    const some = files.filter(file => hasTests(file, now(file)) && isRunBy(file));
+    // unittest puts the class behind the name.
+    return some.find(file => now(file).includes(name.split(" (")[0])) ?? some[0];
+  }
   if (!file.endsWith(".rs")) return files.includes(file) ? file : undefined;
-  const its = [...modulesOf(cwd, join(cwd, file))].filter(([, { module }]) => module === "" || name.startsWith(`${module}::`)).toSorted(([, a], [, b]) => b.module.length - a.module.length)[0]?.[0];
+  const its = standsIn({ file, name }) ?? file;
   return name === "*" ? [...modulesOf(cwd, join(cwd, file)).keys()].find(file => files.includes(file)) : files.includes(its) ? its : undefined;
 }
 const isOfRust = one => one.command.includes("scripts/rust-tests.mjs");
@@ -1086,7 +1097,7 @@ function tell(what, failures) {
   writeFileSync(flags.tell, JSON.stringify({
     commit: head, since: since ?? head, part: flags.part, what, everyStep, guarded, leftOut, isStopped: Boolean(stopped),
     steps: [...steps, ...dropped.map(one => ({ ...one, is: one.isEmpty ? "none" : "no time" }))].map(({ name, is, took, said = "", command, share, isPlaywright, all, last, failures = [], isNamed, left, isSilent }) =>
-      ({ name, is, took, said, command: command.join(" "), share: share ?? (all && { all, ran: [] }), isRepeat: Boolean(last), isPlaywright, isNamed: Boolean(isNamed), left, isSilent, failures: failures.map(({ file, name, project, step, first }) => ({ file, name, project, step, first: clean(first, 300) })) })),
+      ({ name, is, took, said, command: command.join(" "), share: share ?? (all && { all, ran: [] }), isRepeat: Boolean(last), isPlaywright, isNamed: Boolean(isNamed), left, isSilent, failures: failures.map(({ file, name, project, stands, step, first }) => ({ file, name, project, stands, step, first: clean(first, 300) })) })),
     late: late.map(({ step, test, file, name }) => ({ step: step.name, key: test ? keyOfPage(test) : name && `${file} ${name}` })),
     repeated: brings, brought: broughtHere(),
     // A check of a branch tries no failure again, so it has no verdict.

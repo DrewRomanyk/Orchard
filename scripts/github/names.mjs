@@ -19,9 +19,9 @@ const gh = words => execFileSync("gh", words, { cwd: root, encoding: "utf8", max
 const ask = what => gh(["api", `repos/{owner}/{repo}/${what}`]);
 const statuses = JSON.parse(ask(`commits/${commit}/statuses?per_page=100`));
 const runs = WHOLES.map((context) => {
-  const its = lastLinux(statuses, context), id = /\/actions\/runs\/(\d+)$/.exec(its?.target_url ?? "")?.[1];
+  const its = lastLinux(statuses, context), [, id, attempt] = /\/actions\/runs\/(\d+)(\/attempts\/\d+)?$/.exec(its?.target_url ?? "") ?? [];
   if (!id) throw new Error(`"${context}" has no result at this commit.`);
-  const job = JSON.parse(ask(`actions/runs/${id}/jobs?per_page=100`)).jobs.find(({ name }) => ["Check", "Result"].includes(name));
+  const job = JSON.parse(ask(`actions/runs/${id}${attempt ?? ""}/jobs?per_page=100`)).jobs.find(({ name }) => ["Check", "Result"].includes(name));
   const tests = logOf(gh, job.id).split("\n").flatMap(line => /^\S+ (.*?)\r?$/.exec(line)?.[1].startsWith(TEST) ? [line.trimEnd().slice(line.indexOf(TEST) + TEST.length)] : []);
   if (tests.length === 0) throw new Error(`The log of "${context}" names no test. Runs from before 2026-12-29 name none.`);
   const file = join(folder, `${commit.slice(0, 9)}-${context.replaceAll(" ", "-")}.txt`);

@@ -17,7 +17,7 @@ import { keyOf } from "./chance.mjs";
 import { commitFromHere, handedOn, refuse, Refused } from "./from-here.mjs";
 import { safetyOf } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
-import { FAILED, hidden, HIDDEN, lastLinux, LEFT, MERGES, mergesIn, plain, saysLeft, sinceGood } from "./what-ran.mjs";
+import { FAILED, hidden, HIDDEN, lastLinux, LEFT, MERGES, mergesIn, nameOf, quoted, saysLeft, sinceGood } from "./what-ran.mjs";
 
 const cache = join(homedir(), ".cache/orchard"), copy = join(cache, "on-trunk");
 /** How often each test plays on either commit, and how many of those at once. One that fails now and then has to show it. */
@@ -74,7 +74,7 @@ export const guardsLeft = (left, read) => left.filter(({ kind, touched }) => tou
   const [guards] = [...new Set([one.file ?? one.touched, one.touched])].flatMap(file => read(file).map(text => safetyOf(file, text, name))).filter(Boolean);
   return guards ? [{ ...one, guards }] : [];
 });
-export const saysGuards = one => `${saysLeft(one)}. It is a safety test for ${one.guards.words.join(", ")} in ${plain(one.touched)}, which this change touches`;
+export const saysGuards = one => `${saysLeft(one)}. It is a safety test for ${one.guards.words.join(", ")} in ${quoted(one.touched)}, which this change touches`;
 /** What was left out while these places were played. The change brings all of it. */
 export const leftIn = (places, played) => (played?.repeated ?? []).filter(one => places.includes(one.place)).flatMap(({ here }) => here.left ?? []);
 /** The test at a place, in the words of repeat.mjs. A place can stand for a whole file, or in Rust for a module of it. */
@@ -126,7 +126,7 @@ export function saysPlayed({ of, failed, left = [] }) {
   return [ran, ...left.map(saysLeft)].filter(Boolean).join("; ");
 }
 /** The same in the table, where its name stands before it. */
-export const inTable = ({ of, failed, left = [] }, none) => of > 0 ? `${failed} of ${of}` : failed > 0 ? `failed ${failed} times` : left.map(({ kind, why }) => `${LEFT[kind]}${why ? `: ${plain(why)}` : ""}`).join("; ") || none;
+export const inTable = ({ of, failed, left = [] }, none) => of > 0 ? `${failed} of ${of}` : failed > 0 ? `failed ${failed} times` : left.map(({ kind, why }) => `${LEFT[kind]}${why ? `: ${quoted(why, 200)}` : ""}`).join("; ") || none;
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const ask = (command, args, cwd = root) => execFileSync(command, args, { cwd, encoding: "utf8", timeout: 120_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -149,7 +149,7 @@ function goTo(commit) {
     if (spawnSync("mise", ["exec", "--", "pnpm", "--dir", "web", ...command], { cwd: copy, env, stdio: ["ignore", "ignore", "inherit"] }).status !== 0) refuse(`The ${what} of the page could not be installed at ${short(commit)}.`);
   }
 }
-function play(test, commit, says = keyOf(test)) {
+function play(test, commit, says = nameOf(test)) {
   const report = join(copy, "target/on-trunk.json");
   mkdirSync(join(copy, "target"), { recursive: true });
   rmSync(report, { force: true });
@@ -169,12 +169,12 @@ function compare(number) {
   const head = commitFromHere(gh, number), check = lastLinux(statusesOf(head));
   if (check?.state !== "failure") refuse(`The last quick check of ${short(head)} is not red.`);
   const failed = failedAt(gh, head, check) ?? refuse(`The last quick check of ${short(head)} left no names of tests that failed.`);
-  if (failed.unnamed.length > 0) refuse(`In ${failed.unnamed.join(", ")} more is wrong than the names of tests say, so this is of the change.`);
+  if (failed.unnamed.length > 0) refuse(`In ${failed.unnamed.map(one => quoted(one)).join(", ")} more is wrong than the names of tests say, so this is of the change.`);
   if (failed.tests.length === 0) refuse(`No test failed at ${short(head)}.`);
   fetch(head);
   const trunk = git("rev-parse", ORIGINS), read = readerAt(git, head, trunk), sleeping = guardsLeft(failed.left, read);
   if (sleeping.length > 0) refuse(`The check did not try these, so it stays red:\n${sleeping.map(one => `  ${saysGuards(one)}`).join("\n")}`);
-  const again = failed.brought.map(place => ({ place, test: testAt(place) ?? refuse(`Nobody can play ${place} by itself, and the change brings it.`) }));
+  const again = failed.brought.map(place => ({ place, test: testAt(place) ?? refuse(`Nobody can play ${quoted(place)} by itself, and the change brings it.`) }));
   const at = (commit, test, says) => {
     const { isUnsure, ...its } = play(test, commit, says);
     if (isUnsure) refuse(`The scripts at ${short(commit)} do not say which tests they could not try. The branch has to take in ${TRUNK}.`);
@@ -186,13 +186,13 @@ function compare(number) {
   for (const test of some) test.here = at(head, test);
   // What failed on both does not say how the tests of the change itself do, and a red check does not say of each whether it ran.
   const repeated = again.map(({ place, test }) => {
-    const { left, ...here } = at(head, test, place);
+    const { left, ...here } = at(head, test, quoted(place));
     return { place, here: { ...here, ...(left && { left: left.map(one => ({ ...one, touched: test.file })) }) } };
   }), open = notRepeated(failed.brought, { repeated }), unknown = guardsLeft(leftIn(failed.brought, { repeated }), read);
-  const row = test => `| ${keyOf(test).replaceAll("|", "\\|")}${test.project ? ` (${test.project})` : ""} | ${inTable(test.trunk, "not there")} | ${test.here ? inTable(test.here, "did not run") : "not played"} | ${isOfTrunk(test) ? TRUNK : "this change"} |`;
+  const row = test => `| ${nameOf(test)} | ${inTable(test.trunk, "not there")} | ${test.here ? inTable(test.here, "did not run") : "not played"} | ${isOfTrunk(test) ? TRUNK : "this change"} |`;
   // merge.mjs takes every comment that begins otherwise for a possible no.
   const says = ["Answer: each test that failed in the quick check, played again:", "", `| Test | Failed on ${TRUNK}, ${short(trunk)} | Failed here, ${short(head)} | Counts for |`, "|---|---|---|---|", ...tests.map(row),
-    ...(repeated.length > 0 ? ["", "Tests that this change brings, played on it:", "", ...repeated.map(({ place, here }) => `- ${place}: ${saysPlayed(here)}${open.includes(place) ? `, and has to pass ${TIMES} of ${TIMES}` : ""}`)] : []),
+    ...(repeated.length > 0 ? ["", "Tests that this change brings, played on it:", "", ...repeated.map(({ place, here }) => `- ${quoted(place)}: ${saysPlayed(here)}${open.includes(place) ? `, and has to pass ${TIMES} of ${TIMES}` : ""}`)] : []),
     ...(unknown.length > 0 ? ["", "The check stays red, because nobody tried these:", "", ...unknown.map(one => `- ${saysGuards(one)}`)] : []),
     ...(failed.left.length > 0 ? ["", "Left out by the check itself, so nobody knows whether they pass:", "", ...failed.left.map(one => `- ${saysLeft(one)}`)] : [])].join("\n");
   gh("pr", "comment", number, "--body", `${says}\n\n${hidden({ head, trunk, tests, repeated }, "on-trunk")}`);
