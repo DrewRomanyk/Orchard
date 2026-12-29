@@ -2636,6 +2636,8 @@ export class Mock {
   #says(task: T.Task): Pick<T.Task, "startsItself"> {
     const starts = task.startsItself;
     if (!starts?.holds) return {};
+    // Every phase has begun, and it still holds for their tries.
+    if (!starts.phaseIds.length) return { startsItself: starts };
     const [first, ...later] = task.phaseDetails.filter((p) => starts.phaseIds.includes(p.id));
     const place = task.phaseDetails.indexOf(first!);
     const before = task.phaseDetails[place - 1];
