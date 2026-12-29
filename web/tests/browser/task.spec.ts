@@ -652,7 +652,8 @@ test("a task opens at a design that waits, and one tap below the text decides ab
   await expect(page.getByText("r4 of the design waits for you. The work goes on with r3 until then.")).toBeVisible();
   await page.getByRole("button", { name: "Read it", exact: true }).click();
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toBeVisible();
-  await page.getByLabel("Revision").selectOption("3");
+  await page.getByRole("button", { name: /^Revision: r4/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "r3 (approved)" }));
   await expect(part(page, "Design")).toContainText("Approved r3");
   await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveCount(0);
 });
@@ -837,7 +838,7 @@ test("a newer revision takes the place of the one being read only when the owner
   mock.addRevision(task, task.design.latest.text + "\n## Release\n\nShip it to everyone.\n", "Sam");
   mock.changed(["t-replay"]);
   await expect(page.getByText("r5 is the newest revision and was saved after you opened this.")).toBeVisible();
-  await expect(page.getByLabel("Revision")).toHaveValue("4");
+  await expect(page.getByRole("button", { name: /^Revision: r4/ })).toBeVisible();
   await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Read r5" }).click();
   await expect(approve).toBeVisible();

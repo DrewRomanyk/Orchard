@@ -5,7 +5,7 @@ import type { About, ArtifactSummary, TaskSummary, Thread } from "../api/types.t
 import { List, Outside, Talk } from "../components/icons.tsx";
 import { Glyph, ThreadGlyph } from "../frame/Glyph.tsx";
 import { PanelLink } from "../frame/SidePanel.tsx";
-import { statesOf } from "../frame/state.ts";
+import { statesOf, threadGroup } from "../frame/state.ts";
 import { plain, type Address } from "../text/inert.ts";
 import { Addresses, Inert } from "../text/Text.tsx";
 import { artifactAt, besideTask, inOneLine, ofArtifact, ofTask, ofThread, ownAt, taskAt, type ChipWords } from "../ui/chips.ts";
@@ -75,9 +75,12 @@ export function TaskChip({ of, ...looks }: { of: TaskSummary } & Looks) {
 
 export function ThreadChip({ of, ...looks }: { of: Thread } & Looks) {
   const { path } = usePlace();
-  const word = threadWord(of) ?? { yours: undefined, working: "At work", snoozed: "Snoozed", settled: "Settled" }[of.place];
+  const needs = useRead(paths.read.inbox).value?.threads;
+  const group = threadGroup(of, needs);
+  const word = (needs?.includes(of.id) && of.waits === undefined ? "Needs you" : threadWord(of))
+    ?? { yours: undefined, working: "Working", waiting: "Waiting", snoozed: "Snoozed", settled: "Settled" }[group];
   const at = ["threads", of.id];
-  return <Chip of={{ ...ofThread(of, addressOf(at)), ...(word !== undefined && { state: { word } }) }} about={`thread.${of.id}`} {...(path[1] === of.id ? { to: href(at) } : { panel: `thread.${of.id}` })} icon={<Talk />} sign={<ThreadGlyph thread={of} />} untitled {...looks} />;
+  return <Chip of={{ ...ofThread(of, addressOf(at)), ...(word !== undefined && { state: { word } }) }} about={`thread.${of.id}`} {...(path[1] === of.id ? { to: href(at) } : { panel: `thread.${of.id}` })} icon={<Talk />} sign={<ThreadGlyph thread={of} needs={needs} />} untitled {...looks} />;
 }
 
 /** What Orchard knows at this address, as a chip, or else `raw`. */

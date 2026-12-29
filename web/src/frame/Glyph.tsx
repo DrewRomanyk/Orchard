@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { cn } from "cn";
 import type { Pace, Thread } from "../api/types.ts";
 import { Settled, Snoozed, Talk } from "../components/icons.tsx";
-import type { LeadIs, State } from "./state.ts";
+import { threadGroup, type LeadIs, type State } from "./state.ts";
 
 // Drawn for Orchard on a field of 16 by 16. The filled amber one needs the owner, whatever for. A ring does not.
 // The shape says the same as the color, and whoever uses one also writes the word.
@@ -39,11 +39,15 @@ export const Sign = ({ state, children }: { state: State | "complete"; children:
   </span>
 );
 
-/** What waits, what is at work, and a dot for a new answer or what is back from a snooze. The names of the others stay in line. */
-export function ThreadGlyph({ thread: { waits, place, unread, back } }: { thread: Pick<Thread, "place" | "waits" | "unread" | "back"> }) {
-  const Rests = { yours: Talk, working: Talk, snoozed: Snoozed, settled: Settled }[place];
-  return waits ? <Glyph state="start" /> : place === "working" ? <Glyph state="working" />
-    : unread || back ? <NewAnswer /> : <Rests className="size-4 shrink-0 text-muted-foreground" />;
+/** What waits, what works, and a dot for a new answer or what is back from a snooze. The names of the others stay in line. */
+export function ThreadGlyph({ thread, needs }: { thread: Pick<Thread, "id" | "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing"> }; needs?: readonly string[] | undefined }) {
+  const group = threadGroup(thread, needs);
+  if (thread.waits !== undefined || needs?.includes(thread.id)) return <Glyph state="start" />;
+  if (group === "working") return <Glyph state="working" />;
+  if (group === "waiting") return <Glyph state="waiting" />;
+  if (thread.unread || thread.back !== undefined) return <NewAnswer />;
+  const Rests = { yours: Talk, snoozed: Snoozed, settled: Settled }[group];
+  return <Rests className="size-4 shrink-0 text-muted-foreground" />;
 }
 export const NewAnswer = () => <span data-unread="" className="m-1 size-2 shrink-0 rounded-full bg-primary" />;
 

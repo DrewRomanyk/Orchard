@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ArtifactField, ArtifactSummary } from "../../src/api/types.ts";
 import { addresses } from "../../src/text/inert.ts";
-import { artifactAt, besideTask, inOneLine, keyOf, ofArtifact, ofThread, ownAt, ticketOf } from "../../src/ui/chips.ts";
+import { artifactAt, besideTask, inOneLine, keyOf, ofArtifact, ofThread, openableAddress, ownAt, ticketOf } from "../../src/ui/chips.ts";
 
 const PULL = "https://github.example/orchard/orchard/pull/482";
 const field = (name: string, value: string | boolean): ArtifactField => ({ name, title: name, type: typeof value === "boolean" ? "yes_no" : "text", value });
@@ -67,10 +67,29 @@ test("a chip says what Orchard read, with the state before a title that could lo
   assert.deepEqual(ofArtifact(ticket()), { thing: "Ticket", name: "WEB-142", title: "Members call", state: { word: "In review" }, address: "https://team.example/browse/WEB-142" });
 });
 
-test("what cannot be read now is not said as if it still held", () => {
+test("what cannot be read now is not said as if it still held, and keeps its openable address", () => {
   for (const [state, word] of [["gone", "Gone"], ["new", "Not read yet"], ["unknown", "Cannot be read now"]] as const) {
-    assert.deepEqual(ofArtifact(thing({ state, fields: [field("state", "merged")] })).state, { word });
+    const words = ofArtifact(thing({ state, fields: [field("state", "merged")] }));
+    assert.deepEqual(words.state, { word });
+    assert.equal(words.address, PULL);
   }
+});
+
+test("only an exact http or https address without hidden signs or credentials can be opened", () => {
+  for (const good of [PULL, "http://127.0.0.1:4777/path?a=1#b", "https://example.com", "https://GitHub.Example/a/b"]) {
+    assert.equal(openableAddress(good), good, good);
+  }
+  for (const bad of [
+    undefined, "", "javascript:alert(1)", "data:text/html,hi", "file:///etc/passwd", "ftp://example.com/a",
+    "/Users/you/shop/flags.json", "not a url",
+    "https://github.example@evil.example/pr/1", "https://user:pass@evil.example/pr/1",
+    ` ${PULL}`, `${PULL} `, `${PULL}\n`, "https://example.com/a b", "https://good.example\\@evil.example",
+    "https://example.com/\u202e284/llup", "https://example.com/\u200bpr", "https://example.com/\u200dpr",
+    "https://example.com/\ufeffpr", "https://example.com/\u00adpr",
+  ]) {
+    assert.equal(openableAddress(bad), undefined, String(bad));
+  }
+  assert.equal(ofArtifact(thing({ link: "https://example.com/\u202e284" })).address, undefined);
 });
 
 test("words of a tracker bring no other place, no hidden signs and no endless name", () => {

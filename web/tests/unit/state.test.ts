@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { InboxItem, InitiativeSummary, PhaseStatus, TaskSummary } from "../../src/api/types.ts";
-import { groupOf, homeOf, inWords, leadIs, phaseDot, statesOf, unseenIn } from "../../src/frame/state.ts";
+import type { InboxItem, InitiativeSummary, PhaseStatus, TaskSummary, Thread } from "../../src/api/types.ts";
+import { groupOf, homeOf, inWords, leadIs, phaseDot, statesOf, threadGroup, unseenIn } from "../../src/frame/state.ts";
+import { threadWord } from "../../src/ui/words.ts";
 
 const task = (...statuses: PhaseStatus[]): TaskSummary => ({
   id: "t", shortName: "TT-1", projectId: "p", title: "T", workflow: "w", updatedAt: "2026-12-22T10:00:00Z",
@@ -108,4 +109,43 @@ test("each dot of a task has a shape of its own, so its color is never the only 
   const shape = (status: "done" | "working" | "waits", needs = false) => phaseDot({ id: "p", status } as Parameters<typeof phaseDot>[0], new Set(needs ? ["p"] : [])).replace(/-(done|working|needs)\b(-fill)?/g, "");
   const all = [shape("done"), shape("working"), shape("waits"), shape("done", true)];
   assert.equal(new Set(all).size, all.length, all.join(" | "));
+});
+
+test("threads group into your turn, working, waiting, snoozed and settled, and what needs the owner is never folded", () => {
+  type Shape = Pick<Thread, "id" | "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing"> };
+  const thread = (more: Partial<Shape> = {}): Shape => ({
+    id: "h", place: "yours", status: "idle", isEnding: false, unread: false, ...more,
+  });
+  assert.equal(threadGroup(thread()), "yours");
+  assert.equal(threadGroup(thread({ place: "working", status: "working" })), "working");
+  assert.equal(threadGroup(thread({ status: "working" })), "working");
+  assert.equal(threadGroup(thread({ isEnding: true })), "waiting", "cleaning up after a run waits for Orchard, not the owner");
+  assert.equal(threadGroup(thread({ run: { closing: true } })), "waiting");
+  assert.equal(threadGroup(thread({ place: "waiting" as Thread["place"] })), "waiting");
+  assert.equal(threadGroup(thread({ isEnding: true, unread: true })), "yours", "an unread answer stays in sight");
+  assert.equal(threadGroup(thread({ isEnding: true, back: "2026-12-28T10:00:00Z" })), "yours", "a thread back from snooze stays in sight");
+  assert.equal(threadGroup(thread({ place: "snoozed" })), "snoozed");
+  assert.equal(threadGroup(thread({ place: "settled" })), "settled");
+  for (const folded of [
+    thread({ place: "working", status: "working" }),
+    thread({ isEnding: true }),
+    thread({ place: "waiting" as Thread["place"] }),
+    thread({ place: "snoozed" }),
+    thread({ place: "settled" }),
+  ]) {
+    assert.equal(threadGroup({ ...folded, waits: "2026-12-28T10:00:00Z" }), "yours", "a waiting message of the owner is never folded");
+    assert.equal(threadGroup(folded, ["h"]), "yours", "a thread in the owner's inbox is never folded");
+  }
+});
+
+test("thread state words use the agreed vocabulary", () => {
+  const base = { place: "yours" as const, status: "idle" as const, isEnding: false, unread: false };
+  assert.equal(threadWord({ ...base, waits: "2026-12-28T10:00:00Z" }), "Your message waits");
+  assert.equal(threadWord({ ...base, place: "working", status: "working" }), "Working");
+  assert.equal(threadWord({ ...base, isEnding: true }), "Waiting");
+  assert.equal(threadWord({ ...base, unread: true }), "New answer");
+  assert.equal(threadWord({ ...base, back: "2026-12-28T10:00:00Z" }), "Back from a snooze");
+  assert.equal(threadWord(base), undefined);
+  assert.equal(threadWord({ ...base, place: "snoozed" }), undefined);
+  assert.equal(threadWord({ ...base, place: "settled" }), undefined);
 });

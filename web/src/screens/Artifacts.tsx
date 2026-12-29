@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import { useState, type MouseEvent } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact, Task, TaskArtifact } from "../api/types.ts";
@@ -7,6 +7,7 @@ import { ChevronRight, Plus } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
+import { openableAddress } from "../ui/chips.ts";
 import { firstFields, whatItIs } from "../ui/kinds.ts";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { hasOwnPart } from "../ui/phases.ts";
@@ -15,6 +16,7 @@ import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
 import { actsChanged, ActsThen, FieldValue, KindIcon } from "./Artifact.tsx";
+import { OpenLink, OpenOutside } from "./OpenLink.tsx";
 
 // The things outside that belong to a task: a pull request, a flag, a ticket. Each opens beside the task.
 
@@ -65,6 +67,8 @@ export function tapped(e: MouseEvent<HTMLElement>, id: string, open: (id: string
 
 function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: boolean; open: (id: string) => void; to: string }) {
   const { id, icon, state, asks, unseen, fields } = artifact;
+  const [outside, openOutside] = useState<string>();
+  const address = openableAddress(artifact.link);
   const waits = asks + held.length > 0;
   const shown = firstFields(fields);
   return (
@@ -86,7 +90,9 @@ function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: b
       </div>
       {waits ? <span className="shrink-0 text-sm"><Sign state="action">Needs you</Sign></span>
         : unseen > 0 && <span className="shrink-0 rounded-full bg-working-soft px-2 py-0.5 text-xs font-semibold text-working">{count(unseen, "update")}</span>}
+      {address !== undefined && <OpenOutside address={address} about={artifact.title} onOpen={openOutside} className="relative z-1" />}
       <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+      <OpenLink url={outside} close={() => openOutside(undefined)} />
     </li>
   );
 }
@@ -160,12 +166,16 @@ function Link({ one, kind, task, pasted, keep, open }: { one: FoundArtifact; kin
   const title = kind?.title ?? one.kindId;
   const role = pasted.role ?? `The ${title.toLowerCase()} of this task`;
   const there = task.artifacts.some(({ artifact }) => artifact.id === one.artifactId);
+  const [outside, openOutside] = useState<string>();
+  const address = openableAddress(one.link);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border bg-background px-3.5 py-3">
       <div className="flex items-center gap-3">
         <KindIcon icon={kind?.icon} />
-        <div className="min-w-0"><p className="truncate font-semibold"><Inert text={one.title} /></p><p className="truncate text-sm text-muted-foreground"><Inert text={title} />, <Inert text={one.link?.replace(/^https:\/\//, "") ?? one.theirs} /></p></div>
+        <div className="min-w-0 flex-1"><p className="truncate font-semibold"><Inert text={one.title} /></p><p className="truncate text-sm text-muted-foreground"><Inert text={title} />, <Inert text={one.link?.replace(/^https:\/\//, "") ?? one.theirs} /></p></div>
+        {address !== undefined && <OpenOutside address={address} about={one.title} onOpen={openOutside} />}
       </div>
+      <OpenLink url={outside} close={() => openOutside(undefined)} />
       {there ? <Button variant="outline" className="justify-self-start" onClick={() => open(one.artifactId!)}>It is on this task. Open it</Button> : (
         <>
           <Field label="What it is here" hint="An agent reads this too.">{(ids) => <Input {...ids} value={role} onChange={(e) => keep({ ...pasted, role: e.target.value })} />}</Field>
