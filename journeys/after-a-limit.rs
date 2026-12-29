@@ -1,3 +1,4 @@
+// Guards rights, tap, data: after a limit it goes on once, and only as the owner chose
 //! A plan is used up in the middle of the work. The owner chose beforehand what follows, for each
 //! account, or they are asked. Here the whole Host does it, with agents that are played. What may follow
 //! is in `at-a-limit`.

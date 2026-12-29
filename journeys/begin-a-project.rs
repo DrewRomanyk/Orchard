@@ -1,3 +1,4 @@
+// Guards rights, tap, data: one tap makes and starts all of it or nothing
 //! The owner says what they want from a project that is not there yet, or that has no Lead. One tap
 //! makes its folder, chooses its Lead and starts it with their words, or does nothing of this. Never
 //! twice, never over something, and in a demo never outside of its own folder.

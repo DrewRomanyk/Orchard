@@ -20,9 +20,12 @@ function run(name, ...args) {
 const NO_PORT = `data:text/javascript,import { Server } from "node:net";
   Server.prototype.listen = () => { throw new Error("A unit test opens no port, because the sandbox of a check allows none."); };`;
 
-// The dots alone do not say how many tests there were.
+// The dots alone do not say how many tests there were, nor which.
 const NUMBERS = `data:text/javascript,export default async function* (events) {
-  for await (const { type, data } of events) if (type === "test:diagnostic") yield data.message + "\\n";
+  for await (const { type, data } of events) {
+    if (type === "test:diagnostic") yield data.message + "\\n";
+    if (process.env.ORCHARD_NAME_TESTS && ["test:pass", "test:fail"].includes(type) && data.details.type !== "suite") yield "\\n" + (type === "test:fail" ? "FAIL: " : data.skip === undefined ? "passed " : "skipped ") + data.name + "\\n";
+  }
 }`;
 
 try {
