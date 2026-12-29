@@ -458,7 +458,7 @@ fn a_codex_that_does_not_say_all_of_this_hears_nothing() {
             Talks::No(why) => Some(why),
         }
     };
-    let talks = |answers| talks_if(false, answers);
+    let talks = |answers: [&Value; 3]| talks_if(false, answers);
     let good = [&settings, &features, &status("disabled")];
     assert_eq!(talks(good), None);
     let why = talks_if(true, good).unwrap();
