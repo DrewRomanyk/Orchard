@@ -88,7 +88,7 @@ const tried = (id, place, status = "in_progress") => ({ id, status, path: ".gith
 test("a try begins only if every check that runs can still have all that it may want", () => {
   const begins = [job("Plan", "completed"), job("Build"), job("plugins"), job("small")], behind = [job("Build", "completed"), job("small", "completed"), ...[1, 2, 3].map(at => job(`rust:${at}/3`))];
   assert.deepEqual([wants([job("Plan")]), wants([]), wants(begins), wants(behind), wants([job("Plan", "completed"), job("small")])], [18, 18, 18, 3, 1]);
-  assert.deepEqual([6, 11, 12, 60].map(places => [ofACheck(places), wants([], places)]), [[14, 14], [14, 14], [18, 18], [18, 18]]);
+  assert.deepEqual([6, 11, 12, 39, 40, 60].map(places => [ofACheck(places), wants([], places)]), [14, 14, 18, 18, 23, 23].map(many => [many, many]));
   assert.deepEqual(freePlace([], []), { place: "1" });
   assert.deepEqual(freePlace([tried(5, 1), tried(6, 3), tried(7, 2, "completed")], []), { place: "2" });
   assert.deepEqual(freePlace([check(), tried(5, 1), tried(7, 2, "completed")], [begins]), { place: "2" });

@@ -9,7 +9,7 @@ import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share, WEIGHTS } from "../divide.mjs";
-import { MANY, ofACheck, ofAMatrix } from "../places.mjs";
+import { divisionOf, MANY, MOST, ofACheck, ofAMatrix } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
 import { forCheck, gaps, PAGE, partsOf, result } from "./parts.mjs";
@@ -194,34 +194,37 @@ test("a page that only others need is no reason for a build", () => {
   assert.deepEqual([build, behind, alone], [[], [], ["pages", "small"]], "the longest first, because all of trunk does not begin at once");
 });
 
-test("a check goes into more parts where there are many places, and the tests with a real Host are divided only for their repeats", () => {
-  const counted = hasMany => (...names) => partsOf({ hasMany, steps: names.map(name => ({ name, kind: kindOf(name), seconds: kindOf(name) === "rust" ? 99_999 : secondsOfStep(name) })) });
-  const count = counted(false), many = counted(true);
+test("a check goes into more parts where there are many places, and the tests with a real Host without repeats only where there are most", () => {
+  const counted = division => (...names) => partsOf({ division, steps: names.map(name => ({ name, kind: kindOf(name), seconds: kindOf(name) === "rust" ? 99_999 : secondsOfStep(name) })) });
+  const [count, many, most] = ["few", "many", "most"].map(counted);
   const { behind, alone } = count(RUST, AGAIN, "Browser: test:host", "Browser: test:host, 10 times", "Browser: test:browser", PAGES, "Browser: test:browser, 10 times");
   assert.deepEqual([behind.length, alone.length], [7, 3]);
-  assert.deepEqual(count("Browser: test:host").behind, ["host"]);
+  assert.deepEqual([count, many, most].map(count => count("Browser: test:host").behind.length), [1, 1, 3]);
   // Without so much of Rust more computers take the pages.
   const pages = count => [[], ["Browser: test:host"], [RUST], [RUST, "Browser: test:host", "Browser: test:host, 10 times"]].map(names => count("Browser: test:panel", PAGES, ...names).alone.length);
-  assert.deepEqual([pages(count), pages(many)], [[5, 5, 5, 3], [5, 5, 5, 4]]);
-  const whole = many(RUST, AGAIN, "Browser: test:host", "Browser: test:host, 10 times", "Browser: test:browser", PAGES, "Browser: test:browser, 10 times");
-  assert.deepEqual([whole.behind.length, whole.alone.length], [10, 4]);
+  assert.deepEqual([count, many, most].map(pages), [[5, 5, 5, 3], [5, 5, 5, 4], [6, 6, 6, 6]]);
+  const whole = [many, most].map(count => count(RUST, AGAIN, "Browser: test:host", "Browser: test:host, 10 times", "Browser: test:browser", PAGES, "Browser: test:browser, 10 times"));
+  assert.deepEqual(whole.map(({ behind, alone }) => [behind.length, alone.length]), [[10, 4], [13, 6]]);
   // The seconds of all of Rust, as the weights have them.
-  const all = Object.values(WEIGHTS.programs).reduce((sum, one) => sum + one, 0), rust = hasMany => partsOf({ hasMany, steps: [{ name: RUST, kind: "rust", seconds: all }] }).behind.length;
-  assert.deepEqual([rust(false), rust(true)], [5, 8]);
+  const all = Object.values(WEIGHTS.programs).reduce((sum, one) => sum + one, 0), rust = division => partsOf({ division, steps: [{ name: RUST, kind: "rust", seconds: all }] }).behind.length;
+  assert.deepEqual(["few", "many", "most"].map(rust), [5, 8, 10]);
   assert.deepEqual(count("Browser: test:panel").alone, ["pages"], "nothing in it can be divided");
   const steps = [{ name: PAGES, kind: "pages", seconds: 99_999 }];
-  assert.deepEqual([false, true].flatMap(hasMany => [false, true].map(othersWait => partsOf({ steps, othersWait, hasMany }).alone.length)), [5, 3, 5, 4], "a check that waits goes before the others");
+  assert.deepEqual(["few", "many", "most"].map(division => [false, true].map(othersWait => partsOf({ steps, othersWait, division }).alone.length)), [[5, 3], [5, 4], [6, 6]], "a check that waits goes before the others");
+  for (const division of ["", "all", "toString", null]) assert.throws(() => partsOf({ steps, division }), /Nobody knows a division/);
+  assert.equal(partsOf({ steps }).alone.length, 5, "an older plan names none");
 });
 
 test("a check can have no more jobs at once than places.mjs says", () => {
   const names = ["Rust: the tests", "Browser: test:host", "Browser: test:host, 10 times", "Rust: Orchard as a service", "Browser: test:browser", "Format", "Contracts", "Repository"];
   // The build ends before those behind it begin.
-  const count = (hasMany) => {
-    const { behind, alone } = partsOf({ hasMany, steps: names.map(name => ({ name, kind: kindOf(name), seconds: 99_999 })) });
+  const count = (places) => {
+    const { behind, alone } = partsOf({ division: divisionOf(places), steps: names.map(name => ({ name, kind: kindOf(name), seconds: 99_999 })) });
     return behind.length + alone.length;
   };
   assert.deepEqual([...new Set(names.map(kindOf)), "build"].sort(), [...PARTS].sort(), "one of each kind");
-  assert.deepEqual([count(false), count(true)], [MANY - 1, MANY].map(ofACheck));
+  const all = [6, MANY - 1, MANY, MOST - 1, MOST, 60];
+  assert.deepEqual(all.map(count), all.map(ofACheck));
 });
 
 test("every test belongs to exactly one share, in whatever order they come", () => {
@@ -458,15 +461,15 @@ test("the variable of the repository decides how many jobs ask at once and into 
       return { most: Number(/^most=(\d+)$/m.exec(output)[1]), rust: output.match(/rust:\d+\/\d+/g).length, its, kept: { ...its, began: Date.now() } };
     };
     // Each of the two matrices of trunk has one at least, or it would never end. With enough places a whole check finds room beside both.
-    const { its: { hasMany: _, ...its } } = planned(PUSH);
-    for (const [said, places, of] of [["6", 6, 1], ["11", 11, 1], ["12", 12, 1], ["20", 20, 4], ["60", 60, 24], ["600", 60, 24], ["1", 6, 1], ["", 20, 4], ["all", 20, 4], [undefined, 20, 4]]) {
+    const { its: { division: _, ...its } } = planned(PUSH);
+    for (const [said, places, of] of [["6", 6, 1], ["11", 11, 1], ["12", 12, 1], ["20", 20, 4], ["39", 39, 13], ["40", 40, 14], ["60", 60, 24], ["600", 60, 24], ["1", 6, 1], ["", 20, 4], ["all", 20, 4], [undefined, 20, 4]]) {
       const ofTrunk = planned(PUSH, said), ofPull = planned(pullOf(OWN), said);
       assert.deepEqual([ofTrunk.most, ofPull.most, ofAMatrix(places)], [of, places, of], String(said));
       assert(places < 20 || 2 * of + MANY <= places);
-      for (const one of [ofTrunk, ofPull]) assert.deepEqual([one.rust, one.its], [places < MANY ? 3 : 4, { ...its, hasMany: places >= MANY }], "the same steps");
+      for (const one of [ofTrunk, ofPull]) assert.deepEqual([one.rust, one.its], [places < 12 ? 3 : places < 40 ? 4 : 5, { ...its, division: places < 12 ? "few" : places < 40 ? "many" : "most" }], "the same steps");
     }
     // The last job goes by the plan, whatever stands there by then, and says the same of a pass, a failure and a part that is missing.
-    for (const { kept } of [planned(pullOf(OWN), "6"), planned(pullOf(OWN), "60")]) {
+    for (const { kept } of ["6", "20", "60"].map(places => planned(pullOf(OWN), places))) {
       const failed = good(kept), part = failed.find(one => one.steps.some(step => step.name === RUST)), says = new Set();
       part.steps.find(step => step.name === RUST).is = "FAIL";
       for (const told of [good(kept), failed, good(kept).slice(1)]) {
@@ -614,7 +617,7 @@ test("a check takes more computers for the pages only if GitHub says that no oth
       assert.equal(its.status, 0, its.said);
       // The last job counts them again, from what the plan put down.
       const { began, ...kept } = JSON.parse(its.kept), joined = asJob("join", { event: pullOf(OWN), its: kept, told: good(kept) });
-      assert.deepEqual(kept, { ...large, othersWait: env.OTHERS_WAIT !== "no", hasMany: env.PLACES !== "6" });
+      assert.deepEqual(kept, { ...large, othersWait: env.OTHERS_WAIT !== "no", division: env.PLACES === "6" ? "few" : "many" });
       assert.match(joined.asked.join("\n"), /state=success/, joined.said);
       return JSON.parse(/^alone=(.+)$/m.exec(its.output)[1]).filter(one => one.startsWith("pages")).length;
     };
