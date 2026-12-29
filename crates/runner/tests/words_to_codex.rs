@@ -327,6 +327,22 @@ fn the_model_is_offered_and_told_the_same_as_with_exec() {
     }
 }
 
+/// Codex still takes them, and lists only the names of today.
+#[test]
+fn an_older_name_of_a_feature_does_not_bring_it_back() {
+    for name in ["connectors", "memory_tool", "telepathy"] {
+        let writes = |root: &Path| {
+            let home = root.join("private/run-1/codex");
+            fs::create_dir_all(&home).unwrap();
+            let all = format!("[features]\n{name} = true\n");
+            fs::write(home.join("config.toml"), all).unwrap();
+            String::new()
+        };
+        let Some(why) = refuses(writes) else { return };
+        assert!(why.contains("change a feature"), "{name}: {why}");
+    }
+}
+
 #[test]
 fn a_project_that_sets_up_codex_never_gets_a_thread() {
     let writes = |root: &Path| {

@@ -19,7 +19,7 @@ use super::{
     probe::{self, Next, Talked},
     started_by, steers, text, whole,
 };
-use talk::{Begins, Defaults, LeavesOut, Names, Rules, TalkReader};
+use talk::{Begins, Features, LeavesOut, Names, Rules, TalkReader};
 
 use crate::{
     error::{Result, refused},
@@ -59,6 +59,9 @@ const OFF: &[&str] = &[
     "tool_suggest",
     "workspace_dependencies",
 ];
+
+/// No Codex knows it. It stands where a name that is passed over would open the most.
+const UNKNOWN: &str = "permissions.orchard.no_codex_knows_this";
 
 /// Also when it is only asked something.
 const QUIET: &[&str] = &[
@@ -596,23 +599,47 @@ impl Adapter for Codex {
         for setting in own.chain(plan) {
             args.extend(["--config".into(), setting]);
         }
-        let Some([settings, features, remote]) = self.look(&args, &env, &assignment.folder) else {
-            let why = "This version of Codex did not answer what Orchard has to know before";
-            return Ok(Talks::No(why.into()));
-        };
-        // Whoever controls it from there could also give orders outside of the sandbox.
-        if at(&remote, "/status") != "disabled" {
-            return Ok(Talks::No("Codex lets another device control it".into()));
+        let no = |why: &str| Ok(Talks::No(why.into()));
+        let look = |args: &[String]| self.look(args, &env, &assignment.folder);
+        let silent = "This version of Codex did not answer what Orchard has to know before";
+        // `exec` has a switch that refuses every setting it does not know, and this one would also refuse
+        // the owner's. If it passes over such a name, nobody knows whether it has all of Orchard's.
+        let mut unknown = args.clone();
+        unknown.extend(["--config".into(), format!("{UNKNOWN}=1")]);
+        if look(&unknown).is_some() {
+            return no("This version of Codex could pass over a setting of Orchard");
         }
-        let Some(defaults) = Defaults::of(&features) else {
-            return Ok(Talks::No("Codex did not say which features it has".into()));
+        let Some([settings, features, mut remote]) = look(&args) else {
+            return no(silent);
         };
-        let leaves_out = match LeavesOut::of(&settings["layers"], names, &defaults) {
+        let Some(mut features) = Features::of(&features) else {
+            return no("Codex did not say which features it has");
+        };
+        let leaves_out = match LeavesOut::of(&settings["layers"], names, &features) {
             Ok(leaves_out) => leaves_out,
             Err(why) => return Ok(Talks::No(why)),
         };
-        for setting in &leaves_out.0 {
-            args.extend(["--config".into(), setting.clone()]);
+        if !leaves_out.settings.is_empty() {
+            for setting in &leaves_out.settings {
+                args.extend(["--config".into(), setting.clone()]);
+            }
+            // What counts is how all of it works together.
+            let Some([_, now, still]) = look(&args) else {
+                return no(silent);
+            };
+            let Some(now) = Features::of(&now) else {
+                return no(silent);
+            };
+            (features, remote) = (now, still);
+        }
+        if !features.are_as_with_exec() {
+            return no(
+                "Your settings of Codex change a feature that Orchard cannot set back for a run",
+            );
+        }
+        // Whoever controls it from there could also give orders outside of the sandbox.
+        if at(&remote, "/status") != "disabled" {
+            return no("Codex lets another device control it");
         }
         let reader = TalkReader::new(Begins {
             folder: text(&assignment.folder),
@@ -621,7 +648,7 @@ impl Adapter for Codex {
             earlier: earlier.map(Into::into),
             is_kept: kept.is_some(),
             names,
-            defaults,
+            features,
             leaves_out,
             rules,
         });
