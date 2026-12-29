@@ -8,7 +8,7 @@ mod desk;
 use std::collections::BTreeMap;
 
 use desk::*;
-use orchard_core::phase::Status;
+use orchard_core::{phase::Status, question::State};
 use orchard_store::{
     NewSending, Order, Refusal, SendingState, Stood, Store, Tapped, There, Undoes,
 };
@@ -267,6 +267,24 @@ async fn nothing_that_becomes_of_one_change_touches_another() -> Result<()> {
     let status: Vec<_> = status.iter().map(|phase| phase.1).collect();
     let (done, out) = (Status::Done, Status::LeftOut);
     assert_eq!(status, [done, out, out, done, done, done]);
+    Ok(())
+}
+
+/// Opening a change again closes the questions of its own later steps, which the page named.
+#[tokio::test]
+async fn a_question_about_another_change_stays_open() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Alarms").await?;
+    desk.another_change(&task).await?;
+    let first = desk.accept(&task, 0).await?;
+    let question = desk.ask_in(&task, 3).await?;
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    done(desk.store.reopen(tap(), &first, undoes, "Again").await?);
+    let question = desk.store.request("home", &question).await?.unwrap();
+    assert_eq!(question.state, State::Open);
     Ok(())
 }
 
