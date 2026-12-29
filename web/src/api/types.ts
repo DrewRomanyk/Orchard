@@ -144,7 +144,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/packs/:pack/skills/:skill   SkillText
  * GET    /api/bundles                      Bundles     Also packs that were refused
  * GET    /api/left-runs                    LeftRun[]   Runs that a plugin started, whose end nobody saw
- * POST   /api/left-runs/:phase/looked Looked → LeftRun[]   The owner looked, and that one does not work any more
+ * POST   /api/left-runs/:id/looked Looked → LeftRun[]   The owner looked, and that one does not work any more
  * GET    /api/kinds                        Kinds       Sorts of artifacts, each from one folder. Runs nothing. In `:kind` its slash is escaped, as `%2F`
  * POST   /api/kinds              BringKind → Kinds   Copies the folder of a kind. It then waits for a yes, and an update waits beside the one in force
  * POST   /api/kinds/:kind/take-out TakeOutKind → Kinds   Deletes Orchard's copy, or only the one that waits. Also takes back the yes

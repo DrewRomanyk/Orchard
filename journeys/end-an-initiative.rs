@@ -1090,7 +1090,6 @@ const STILL: &[(&str, &str)] = &[
     ("acted_before", "only reads"),
     ("accept_end", "about a run that ended"),
     ("add_to_end", "about a run that ended"),
-    ("take_back", "about an account"),
     ("allow_reader", "about a connected tool"),
     ("renew_reader", "about a connected tool"),
     ("take_back_reader", "about a connected tool"),

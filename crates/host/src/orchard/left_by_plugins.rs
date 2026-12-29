@@ -95,9 +95,13 @@ impl Orchard {
             go_at,
         } = left;
         let standing = self.standing(&worker).await?;
-        let what = match self.names(&standing, &worker).await? {
-            (task, phase, _) if !task.is_empty() => format!("{phase} of \"{task}\""),
-            (_, name, _) => format!("a {name}"),
+        let what = match standing.is_for {
+            RunFor::Task { .. } => {
+                let (task, phase, _) = self.names(&standing, &worker).await?;
+                format!("{phase} of \"{task}\"")
+            }
+            RunFor::Lead { .. } => "a Lead".into(),
+            RunFor::Thread => "a thread".into(),
         };
         let product = self.product_of(&plugin);
         let folder = self.places.work(&worker).display().to_string();

@@ -123,7 +123,10 @@ fn a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked() {
     assert!(why.contains("not confirmed"), "{why}");
     // Its agent can work on, but it is no worker of this task any more.
     fs::create_dir_all(token(&id).parent().unwrap()).unwrap();
-    fs::write(token(&id), &secret).unwrap();
+    // In use Orchard keeps its address. Here each start gets another one.
+    let mut run: Value = serde_json::from_slice(&secret).unwrap();
+    run["host"] = format!("127.0.0.1:{}", orchard.port()).into();
+    fs::write(token(&id), run.to_string()).unwrap();
     let theirs = json!({ "id": id, "run": { "generation": 1 } });
     let saved = call(
         &place,
@@ -131,7 +134,8 @@ fn a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked() {
         "save_progress",
         &json!({ "note": "Still here" }),
     );
-    assert!(saved.is_err(), "{saved:?}");
+    let why = saved.unwrap_err();
+    assert!(why.contains("This run has ended"), "{why}");
 
     // Another start of Orchard changes nothing about it, and says nothing twice.
     orchard.stop();
@@ -188,9 +192,14 @@ fn what_the_owner_accepted_for_a_whole_account_ends_none_of_its_runs() {
         VALUES ('home', 'stand-in', 1, 1, '2026-12-20T09:00:00.000Z')",
     );
     let orchard = Orchard::start(&place);
-    the_left_run(&orchard);
-    let waits = phase(&orchard.task(&task), BUILD)["handoffBlocked"].clone();
-    assert!(!waits.is_null());
+    let run = the_left_run(&orchard);
+    // It says so only once it found no word of the owner about this run.
+    soon("told", || {
+        let log = orchard.log_text(phase(&orchard.task(&task), BUILD));
+        (log.contains("Nothing else starts in this task")).then_some(())
+    });
+    assert_eq!(the_left_run(&orchard), run);
+    assert!(!phase(&orchard.task(&task), BUILD)["handoffBlocked"].is_null());
     orchard.stop();
 }
 
