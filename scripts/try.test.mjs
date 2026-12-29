@@ -356,6 +356,11 @@ test("with few places a single check gets the computer of a try, and an answer t
   assert.equal(other.code, 0, other.said);
   assert.match(other.said, /\nIt lost its place, most likely to a check, and waits for one again\.\n/);
   assert.equal(other.asked.filter(one => one.includes("/cancel")).length, 0);
+  // Whoever waits for a place stops one too, because the script of that one can be gone.
+  rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
+  const waiting = await tries({ runs: [{ ...check(1), jobs: waits.jobs }, tried(900, 1)], then: [{}, { 1: DONE, 900: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END), places: "6" }, "journeys/a.rs");
+  assert.equal(waiting.code, 0, waiting.said);
+  assert.equal(waiting.asked.filter(one => one.includes("runs/900/cancel")).length, 1);
 });
 
 test("one that another try pushed out before it began is started again", async () => {
