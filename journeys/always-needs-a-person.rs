@@ -828,6 +828,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "wait_for",
             "end_waits",
             "next_try_waits",
+            "wait_for_request_checks",
             "offer_result",
             "plan",
             "interpret",

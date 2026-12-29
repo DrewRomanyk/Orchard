@@ -70,13 +70,11 @@
                   "pageInfo": { "hasPreviousPage": false },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
+                  "pageInfo": { "hasNextPage": false },
+                  "nodes": [{"conclusion": "SUCCESS", "workflowRun": {"runNumber": 1, "event": "pull_request", "workflow": {"databaseId": 7, "name": "CI"}}}]
+                } } }] },
                 "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [{"conclusion": "SUCCESS", "workflowRun": {"runNumber": 1, "event": "pull_request", "workflow": {"databaseId": 7}}}]
-                    }
-                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -179,7 +177,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{"path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2}]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -434,13 +432,11 @@
                   "pageInfo": { "hasPreviousPage": false },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
+                  "pageInfo": { "hasNextPage": false },
+                  "nodes": [{"conclusion": "SUCCESS", "workflowRun": {"runNumber": 1, "event": "pull_request", "workflow": {"databaseId": 7, "name": "CI"}}}]
+                } } }] },
                 "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [{"conclusion": "SUCCESS", "workflowRun": {"runNumber": 1, "event": "pull_request", "workflow": {"databaseId": 7}}}]
-                    }
-                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -543,7 +539,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{"path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2}]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -584,7 +580,7 @@
             "place": "github.com/cafe/shop",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
             "actsAs": "sam",
-            "whyFailed": [{"name": "build", "says": "failure"}, {"name": "safety", "says": "3 of 40 cases failed"}],
+            "whyFailed": [{"name": "safety", "says": "3 of 40 cases failed"}],
             "fields": {
               "state": "open",
               "draft": false,
@@ -787,13 +783,11 @@
                   "pageInfo": { "hasPreviousPage": false },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
+                  "pageInfo": { "hasNextPage": false },
+                  "nodes": [{"conclusion": "SUCCESS", "workflowRun": {"runNumber": 1, "event": "pull_request", "workflow": {"databaseId": 7, "name": "CI"}}}]
+                } } }] },
                 "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [{"conclusion": "SUCCESS", "workflowRun": {"runNumber": 1, "event": "pull_request", "workflow": {"databaseId": 7}}}]
-                    }
-                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -896,7 +890,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{"path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2}]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -937,7 +931,7 @@
             "place": "github.com/cafe/shop",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
             "actsAs": "sam",
-            "whyFailed": [{"name": "build", "says": "failure"}, {"name": "safety", "says": "3 of 40 cases failed"}],
+            "whyFailed": [{"name": "safety", "says": "3 of 40 cases failed"}],
             "fields": {
               "state": "open",
               "draft": false,
@@ -1140,13 +1134,11 @@
                   "pageInfo": { "hasPreviousPage": false },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
+                  "pageInfo": { "hasNextPage": false },
+                  "nodes": [{"conclusion": "SUCCESS", "workflowRun": {"runNumber": 1, "event": "pull_request", "workflow": {"databaseId": 7, "name": "CI"}}}]
+                } } }] },
                 "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [{"conclusion": "SUCCESS", "workflowRun": {"runNumber": 1, "event": "pull_request", "workflow": {"databaseId": 7}}}]
-                    }
-                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": false, "endCursor": null },
                     "nodes": [
@@ -1249,7 +1241,7 @@
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [{"path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2}]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }

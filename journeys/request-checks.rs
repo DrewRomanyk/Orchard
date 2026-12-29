@@ -10,6 +10,7 @@ mod outside;
 
 use desk::{Desk, done, order, tap};
 use orchard_core::{
+    accept::Who,
     artifact::{Look, Value, WhyFailed},
     may_create::Bound,
     needs_person::Action,
@@ -19,9 +20,10 @@ use orchard_core::{
     touched::Touched,
 };
 use orchard_store::{
-    ByItself, CheckOn, CheckState, DraftRight, Finished, FoundSending, Handed, LinkedSending,
-    NeedsAt, NewPhase, NewProject, NewSending, NewTask, OfKind, Order, PhaseSummary, Saving,
-    SendingState, StartsByItself, Stood, Store, There, UpstreamView,
+    Accepts, ByItself, CheckOn, CheckState, DraftRight, Finished, FoundSending, Handed, LeadAnswer,
+    LeadStarted, LinkedSending, NeedsAt, NewPhase, NewProject, NewSending, NewTask, OfKind, Order,
+    PhaseSummary, Saving, SendingState, SetPhase, SetWhoAccepts, StartsByItself, Stood, Store,
+    There, UpstreamView,
 };
 use sqlx::Result;
 
@@ -93,6 +95,36 @@ impl Trial {
         let now = sqlx::query_scalar("SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)");
         let now = now.fetch_one(&desk.raw).await?;
         Ok(Self { desk, now })
+    }
+
+    /// The project has a Lead that may accept the first step.
+    async fn lead_accepts(&self) -> Result<()> {
+        let (store, project) = (self.store(), &self.desk.project);
+        done(store.set_balanced(tap(), "codex", true, false).await?);
+        done((store.set_lead(tap(), project, Some("codex"), true, None, None)).await?);
+        let phase = |name: &str, who, read_only, is_review| SetPhase {
+            read_only,
+            is_review,
+            designs: false,
+            accepts: Accepts {
+                phase: name.into(),
+                who,
+                needs: vec![],
+            },
+        };
+        let phases = [
+            phase("Implement", Who::LeadWhenSure, false, false),
+            phase("Verify", Who::Owner, true, false),
+            phase("Review", Who::Owner, true, true),
+        ];
+        let set = SetWhoAccepts {
+            workflow: "engineering/build-a-change",
+            snapshot: "{}",
+            phases: &phases,
+            lead: Some("codex"),
+        };
+        done(store.set_who_accepts(tap(), project, set, None).await?);
+        Ok(())
     }
 
     fn store(&self) -> &Store {
@@ -344,14 +376,17 @@ impl Trial {
         Ok(())
     }
 
-    /// The commit is there since so long.
-    async fn was_sent_before(&self, long: i64) -> Result<()> {
-        sqlx::query(
-            "UPDATE sendings SET at=CAST(unixepoch('subsec') AS INTEGER)-? WHERE later IS NULL",
-        )
-        .bind(long / 1000)
-        .execute(&self.desk.raw)
-        .await?;
+    /// Orchard counts how long a result waits. Gives for how many that is over.
+    async fn counts(&self) -> Result<usize> {
+        let over = self.store().wait_for_request_checks("home", self.now);
+        Ok(over.await?.len())
+    }
+
+    /// The only result that waits did so for this long.
+    async fn waited(&self, long: i64) -> Result<()> {
+        assert_eq!(self.counts().await?, 0);
+        let set = sqlx::query("UPDATE request_waits SET waited=? WHERE open=1").bind(long);
+        assert_eq!(set.execute(&self.desk.raw).await?.rows_affected(), 1);
         Ok(())
     }
 
@@ -405,7 +440,7 @@ async fn a_step_goes_on_only_once_they_passed_on_exactly_its_commit() -> Result<
     trial.is_sent(&task, "one").await?;
     trial.waits("nobody looked").await?;
     trial.sees("another", PASSED, 0).await?;
-    trial.sees("another", PASSED, QUIET).await?;
+    trial.sees("another", PASSED, MINUTE).await?;
     trial.waits("they passed on another commit").await?;
     trial.sees("sent one", RUNNING, 0).await?;
     trial.sees("sent one", RUNNING, QUIET).await?;
@@ -446,7 +481,7 @@ async fn an_older_yes_and_work_without_a_pull_request_wait_for_none() -> Result<
 
 #[tokio::test]
 async fn what_did_not_run_is_left_to_the_project_and_named_until_the_end() -> Result<()> {
-    let named = "These checks of the pull request did not run, so the project's own checks decided: \
+    let named = "These checks of the pull request did not run, so the project's own checks count: \
         Linux.";
     let (mut trial, task) = sent(0).await?;
     trial.sees("sent one", NOT_RUN, 0).await?;
@@ -530,8 +565,8 @@ async fn what_ended_without_a_yes_or_a_no_is_the_owners() -> Result<()> {
 
 #[tokio::test]
 async fn what_nobody_can_read_waits_and_then_asks() -> Result<()> {
-    let too_long = "The checks of the pull request did not end within three hours.";
-    let unreadable = "Orchard could not read the checks of the pull request for three hours.";
+    let too_long = "The checks of the pull request did not end, and Orchard waited three hours.";
+    let unreadable = "Orchard cannot read the checks of the pull request, and waited three hours.";
     for (seen, why) in [
         (Some(RUNNING), too_long),
         (None, unreadable),
@@ -559,9 +594,16 @@ async fn what_nobody_can_read_waits_and_then_asks() -> Result<()> {
                     .await?;
             }
         }
-        trial.was_sent_before(LONGEST - 2 * MINUTE).await?;
+        trial.waited(LONGEST - 1).await?;
         trial.waits(why).await?;
-        trial.was_sent_before(LONGEST).await?;
+        trial.now += MINUTE;
+        assert_eq!(trial.counts().await?, 0, "it only counts");
+        assert_eq!(
+            trial.counts().await?,
+            1,
+            "the page and the Lead hear of it once"
+        );
+        assert_eq!(trial.counts().await?, 0);
         assert_eq!(trial.looks(&task, 0).await?.as_deref(), Some(why));
         trial.nothing_starts().await?;
     }
@@ -584,8 +626,163 @@ async fn where_nothing_can_tell_the_owner_is_asked() -> Result<()> {
     let gone = "UPDATE sendings SET artifact=NULL";
     sqlx::query(gone).execute(&trial.desk.raw).await?;
     trial.waits("the link can still come").await?;
-    trial.was_sent_before(QUIET).await?;
+    trial.waited(QUIET).await?;
     assert_eq!(trial.looks(&task, 0).await?.as_deref(), Some(why));
+
+    // The owner takes it off the task before anybody read what the one that failed said.
+    let (mut trial, task) = sent(3).await?;
+    trial.sees("sent one", FAILED, MINUTE).await?;
+    trial.waits("it goes back with its words").await?;
+    let link = "SELECT id, number FROM artifact_links WHERE ended IS NULL";
+    let (link, number): (String, i64) = sqlx::query_as(link).fetch_one(&trial.desk.raw).await?;
+    done(
+        (trial.store())
+            .unlink(tap(), &link, number, trial.now)
+            .await?,
+    );
+    assert_eq!(trial.looks(&task, 0).await?.as_deref(), Some(why));
+    Ok(())
+}
+
+/// Such as one whose kind may not run any more.
+#[tokio::test]
+async fn one_that_failed_goes_back_also_if_nobody_ever_reads_its_words() -> Result<()> {
+    let (mut trial, task) = sent(3).await?;
+    trial.sees("sent one", FAILED, MINUTE).await?;
+    trial.waited(LONGEST - 1).await?;
+    trial.waits("its words can still come").await?;
+    trial.now += MINUTE;
+    trial.counts().await?;
+    let (name, again, _) = trial.starts().await?;
+    assert_eq!((&*name, again), ("Implement", true));
+    let tries = trial.step(&task, 0).await?.tries.all;
+    let orchard_core::tries::No::Checks(failed) = &tries[0].no else {
+        panic!("{tries:?}");
+    };
+    assert_eq!(
+        (&*failed[0].name, &*failed[0].output),
+        ("unit of the pull request", "")
+    );
+    Ok(())
+}
+
+/// The computer slept, or Orchard was closed. What it read before that is no reason to ask.
+#[tokio::test]
+async fn only_the_time_in_which_orchard_could_look_counts() -> Result<()> {
+    let night = 8 * 60 * MINUTE;
+    let (mut trial, task) = sent(0).await?;
+    // The last look before the night was older than the commit.
+    trial.sees("another", PASSED, 0).await?;
+    trial.counts().await?;
+    trial.now += night;
+    trial.counts().await?;
+    trial.waits("nobody looked since").await?;
+    trial.sees("sent one", RUNNING, 0).await?;
+    trial.counts().await?;
+    trial.now += night;
+    trial.counts().await?;
+    trial.waits("one ran in the evening").await?;
+    trial.sees("sent one", PASSED, 0).await?;
+    trial.waits("the first look finds that it ended").await?;
+    trial.sees("sent one", PASSED, SETTLES).await?;
+    assert_eq!(trial.looks(&task, 0).await?, None);
+
+    // The next step has its result long after the commit was sent, and one look fails.
+    trial.now += night;
+    trial.does("Verify", "one").await?;
+    let id = trial.artifact().await?;
+    let look = trial.store().begin_look("home", &id, trial.now).await?;
+    let nobody = orchard_store::Seen::Unknown("Nobody answers.", None);
+    (trial.store())
+        .keep_look("home", &id, look.unwrap(), &kind(), nobody, trial.now)
+        .await?;
+    trial.counts().await?;
+    trial.waits("the next look can read it").await?;
+    trial.sees("sent one", PASSED, MINUTE).await?;
+    assert_eq!(trial.looks(&task, 1).await?, None);
+    Ok(())
+}
+
+/// Nobody waits for a dropped task, and nobody looks at its pull request.
+#[tokio::test]
+async fn a_dropped_task_counts_no_time() -> Result<()> {
+    let (mut trial, task) = sent(0).await?;
+    trial.sees("sent one", RUNNING, 0).await?;
+    trial.waited(LONGEST - MINUTE).await?;
+    trial.desk.drop(&task).await?;
+    trial.now += 2 * MINUTE;
+    trial.counts().await?;
+    let waited = "SELECT waited FROM request_waits";
+    let waited: i64 = sqlx::query_scalar(waited)
+        .fetch_one(&trial.desk.raw)
+        .await?;
+    assert_eq!(waited, LONGEST - MINUTE);
+    Ok(())
+}
+
+/// The project lets its Lead accept the first step, and the yes with the tries counts them all the same.
+#[tokio::test]
+async fn the_lead_accepts_nothing_past_them() -> Result<()> {
+    let failed = "Checks of the pull request failed: unit.";
+    for (first, then) in [(FAILED, FAILED), (PASSED, FAILED), (NOT_RUN, NOT_RUN)] {
+        let mut trial = Trial::open().await?;
+        trial.lead_accepts().await?;
+        let task = trial.task(true, true, 0).await?;
+        // The Lead gets only what the owner started with a tap of their own.
+        let phase = trial.step(&task, 0).await?.id;
+        let Order { policy, reach, .. } = order();
+        let sees = Order {
+            pause: trial.desk.sees(&task).await?,
+            plan: trial.desk.plan(&task).await?.version,
+            ..order()
+        };
+        let started = (trial.store()).start(tap(), &phase, "base", &[], &[], sees);
+        let handed = done(started.await?);
+        trial.store().runs_for(&handed.worker, "drew").await?;
+        trial.store().lease(&handed.worker, policy).await?;
+        trial.hands_in(&handed, "one", None).await?;
+        trial.check(CheckState::Pass).await?;
+        let new = async |trial: &Trial| {
+            let project = &trial.desk.project;
+            trial.store().results_to_offer("home", project).await
+        };
+        assert_eq!(new(&trial).await?, [], "its draft is not there");
+        trial.is_sent(&task, "one").await?;
+        trial.sees("sent one", RUNNING, 0).await?;
+        assert_eq!(new(&trial).await?, [], "one still runs");
+        trial.sees("sent one", first, MINUTE).await?;
+        trial.sees("sent one", first, QUIET).await?;
+        let one = new(&trial).await?.remove(0);
+        let nothing = Touched::default();
+        let given = trial
+            .store()
+            .offer_result("home", &one, Some(&nothing), policy);
+        assert_eq!(given.await?, first != FAILED);
+        if first == FAILED {
+            let offer = trial.store().result_offer("home", &one.result).await?;
+            assert_eq!(offer.unwrap().because, failed);
+            continue;
+        }
+        let project = &trial.desk.project;
+        let lead = trial
+            .store()
+            .start_lead("home", project, "notes", policy, reach);
+        let LeadStarted::New(lead) = lead.await? else {
+            panic!("no Lead")
+        };
+        trial.store().lease(&lead.worker, policy).await?;
+        // One can run again and fail while the Lead reads.
+        trial.sees("sent one", then, MINUTE).await?;
+        let yes = (trial.store()).accept_as_lead(&lead.worker, &one.result, "Good.", policy);
+        let answer = yes.await?;
+        if then == FAILED {
+            assert_eq!(answer, LeadAnswer::OwnerHasIt(failed.into()));
+        } else {
+            assert_eq!(answer, LeadAnswer::Done);
+            let decided = trial.step(&task, 0).await?.result.unwrap().decision;
+            assert_eq!(decided.unwrap().not_run.as_deref(), Some("Linux"));
+        }
+    }
     Ok(())
 }
 
@@ -595,7 +792,7 @@ async fn a_commit_that_is_not_there_asks_the_owner() -> Result<()> {
     let (mut trial, task) = sent(0).await?;
     trial.sees("somebody else's", PASSED, MINUTE).await?;
     trial.waits("the look can be older than the push").await?;
-    trial.was_sent_before(QUIET).await?;
+    trial.sees("somebody else's", PASSED, QUIET).await?;
     assert_eq!(trial.looks(&task, 0).await?.as_deref(), Some(NOT_SENT));
 
     // Pushing needs a person here.
@@ -686,7 +883,7 @@ async fn data_from_before_has_a_yes_that_does_not_count_them() -> Result<()> {
     .await?;
     let before = format!(
         "{readers} DROP TABLE request_checks; ALTER TABLE beforehand DROP COLUMN request_checks;
-        ALTER TABLE check_looks DROP COLUMN not_run; PRAGMA user_version = {};",
+        DROP TABLE request_waits; ALTER TABLE result_decisions DROP COLUMN not_run; PRAGMA user_version = {};",
         orchard_store::VERSION - 1
     );
     sqlx::raw_sql(&before).execute(&trial.desk.raw).await?;

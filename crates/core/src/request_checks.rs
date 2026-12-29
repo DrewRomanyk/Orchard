@@ -54,6 +54,10 @@ impl ChecksOf {
         if let Some(failed) = names(&self.failed).filter(|failed| !failed.is_empty()) {
             return Said::Failed(failed.into());
         }
+        // And what waits for a person waits, also if it hides the others.
+        if let Some(stopped) = names(&self.stopped).filter(|stopped| !stopped.is_empty()) {
+            return Said::Stopped(stopped.into());
+        }
         let all = (
             running,
             names(&self.failed),
@@ -61,12 +65,10 @@ impl ChecksOf {
             names(&self.not_run),
             now.get(&self.field),
         );
-        let (Some(_), Some(_), Some(stopped), Some(not_run), Some(Value::Text(stand))) = all else {
+        let (Some(_), Some(_), Some(_), Some(not_run), Some(Value::Text(stand))) = all else {
             return Said::Unknown;
         };
-        if !stopped.is_empty() {
-            Said::Stopped(stopped.into())
-        } else if !not_run.is_empty() || *stand == self.none {
+        if !not_run.is_empty() || *stand == self.none {
             Said::NotRun(not_run.into())
         } else {
             Said::Passed
@@ -79,8 +81,11 @@ impl ChecksOf {
 pub const SETTLES: i64 = 60 * 1000;
 /// How long nothing may change before a check that is not there counts as one that does not run.
 pub const QUIET: i64 = 10 * SETTLES;
-/// After this the owner is asked, whatever is still at work or cannot be read.
+/// After Orchard waited so long, the owner is asked, whatever is still at work or cannot be read.
 pub const LONGEST: i64 = 180 * SETTLES;
+/// Orchard counts the time in which it waited, and no more than this between two looks at it. Else one that
+/// was closed over night would ask at once, before it read anything.
+pub const MOST_AT_ONCE: i64 = 2 * SETTLES;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stands {
@@ -98,9 +103,9 @@ pub enum Stands {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
     Stopped(String),
-    /// They still ran after [`LONGEST`].
+    /// They did not end in [`LONGEST`].
     TooLong,
-    /// Nobody could read them for that long.
+    /// Nobody can read them, and Orchard waited that long.
     Unreadable,
     /// The commit never got there, or something else is there now.
     NotSent,
@@ -108,16 +113,20 @@ pub enum Why {
     CannotTell,
 }
 
-/// `quiet` is how long the readings of this commit say the same, and `since` how long ago it was sent.
-pub fn stands(said: &Said, quiet: i64, since: i64) -> Stands {
+/// `quiet` is how long the readings of this commit say the same, and `waited` how long the result waited for
+/// an end, see [`MOST_AT_ONCE`].
+pub fn stands(said: &Said, quiet: i64, waited: i64) -> Stands {
     match said {
         Said::Failed(names) => Stands::Failed(names.clone()),
         Said::Passed if quiet >= SETTLES => Stands::Passed,
         Said::NotRun(names) if quiet >= QUIET => Stands::NotRun(names.clone()),
         Said::Stopped(names) if quiet >= SETTLES => Stands::Asks(Why::Stopped(names.clone())),
-        _ if since < LONGEST => Stands::Waits,
+        _ if waited < LONGEST => Stands::Waits,
         Said::Unknown => Stands::Asks(Why::Unreadable),
-        _ => Stands::Asks(Why::TooLong),
+        Said::Running => Stands::Asks(Why::TooLong),
+        // They ended just now, so the next looks settle it, unless nobody looks any more.
+        _ if waited < LONGEST + 2 * QUIET => Stands::Waits,
+        _ => Stands::Asks(Why::CannotTell),
     }
 }
 
@@ -151,10 +160,10 @@ impl Why {
                 format!("Checks of the pull request ended without a yes or a no: {names}.")
             }
             Self::TooLong => {
-                "The checks of the pull request did not end within three hours.".into()
+                "The checks of the pull request did not end, and Orchard waited three hours.".into()
             }
             Self::Unreadable => {
-                "Orchard could not read the checks of the pull request for three hours.".into()
+                "Orchard cannot read the checks of the pull request, and waited three hours.".into()
             }
             Self::NotSent => {
                 "The pull request does not have this commit, so its checks say nothing about it."
@@ -170,9 +179,9 @@ impl Why {
 /// What the owner reads beside the step and again at the end.
 pub fn did_not_run(names: &str) -> String {
     match names {
-        "" => "The pull request has no checks, so the project's own checks decided.".into(),
+        "" => "The pull request has no checks, so the project's own checks count.".into(),
         names => format!(
-            "These checks of the pull request did not run, so the project's own checks decided: {names}."
+            "These checks of the pull request did not run, so the project's own checks count: {names}."
         ),
     }
 }
@@ -251,6 +260,9 @@ mod tests {
             assert_eq!(kind.said(&less), Said::Unknown, "{field}");
         }
         assert_eq!(kind.said(&Values::new()), Said::Unknown);
+        // GitHub shows no check at all while a workflow waits for somebody's yes.
+        let waits = Values::from([("stopped".into(), Value::Text("CI".into()))]);
+        assert_eq!(kind.said(&waits), Said::Stopped("CI".into()));
         let no = Values::from([("failed".into(), Value::Text("unit".into()))]);
         assert_eq!(kind.said(&no), Said::Failed("unit".into()), "a no is a no");
     }
@@ -264,8 +276,11 @@ mod tests {
             (not_run, QUIET, Stands::NotRun("Linux".into())),
             (stopped, SETTLES, Stands::Asks(Why::Stopped("e2e".into()))),
         ] {
-            assert_eq!(stands(&said, long - 1, long), Stands::Waits, "{said:?}");
-            assert_eq!(stands(&said, long, long), then);
+            // Also if the first look after a long wait finds that they ended.
+            for waited in [0, LONGEST] {
+                assert_eq!(stands(&said, long - 1, waited), Stands::Waits, "{said:?}");
+                assert_eq!(stands(&said, long, waited), then);
+            }
         }
         let failed = Said::Failed("unit".into());
         assert_eq!(stands(&failed, 0, 0), Stands::Failed("unit".into()));
@@ -280,5 +295,7 @@ mod tests {
             assert_eq!(stands(&said, LONGEST, LONGEST - 1), Stands::Waits);
             assert_eq!(stands(&said, 0, LONGEST), Stands::Asks(why));
         }
+        let nobody_looks = stands(&Said::Passed, 0, LONGEST + 2 * QUIET);
+        assert_eq!(nobody_looks, Stands::Asks(Why::CannotTell));
     }
 }

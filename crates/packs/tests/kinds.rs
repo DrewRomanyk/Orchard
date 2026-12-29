@@ -609,13 +609,22 @@ fn a_kind_is_asked_what_a_failed_check_said_only_if_it_has_checks() {
     let (_, seen) = look(true, None);
     assert!(matches!(seen, Seen::Reading(look) if look.why_failed == Some(vec![])));
 
+    // Whoever named the check cannot make the pull request unreadable.
+    let odd = json!([{"name": " end-to-\u{202e}end\n tests ", "says": "no"},
+        {"name": "\u{200b} ", "says": "no"}, {"name": "unit", "says": ""}]);
+    let (_, seen) = look(true, Some(odd));
+    let Seen::Reading(there) = seen else {
+        panic!("{seen:?}");
+    };
+    let names = there.why_failed.unwrap().into_iter().map(|one| one.name);
+    assert_eq!(names.collect::<Vec<_>>(), ["end-to-end tests"]);
+
     let refused = |asks, given: Value| {
         let (_, seen) = look(asks, Some(given.clone()));
         assert!(matches!(seen, Seen::Unknown(..)), "{given}: {seen:?}");
     };
     refused(false, good.clone());
     refused(true, json!("unit"));
-    refused(true, json!([{"name": "", "says": "no"}]));
     refused(
         true,
         json!([{"name": "unit", "says": "no", "repair": "now"}]),

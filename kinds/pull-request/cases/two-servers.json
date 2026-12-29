@@ -101,26 +101,24 @@
                   },
                   "nodes": []
                 },
-                "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": {
-                        "hasNextPage": false
-                      },
-                      "nodes": [
-                        {
-                          "conclusion": null,
-                          "workflowRun": {
-                            "runNumber": 1,
-                            "event": "pull_request",
-                            "workflow": {
-                              "databaseId": 7
-                            }
-                          }
-                        }
-                      ]
-                    }
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
+                  "pageInfo": {
+                    "hasNextPage": false
                   },
+                  "nodes": [
+                    {
+                      "conclusion": null,
+                      "workflowRun": {
+                        "runNumber": 1,
+                        "event": "pull_request",
+                        "workflow": {
+                          "databaseId": 7, "name": "CI"
+                        }
+                      }
+                    }
+                  ]
+                } } }] },
+                "statusCheckRollup": {
                   "contexts": {
                     "pageInfo": {
                       "hasNextPage": false,
@@ -305,26 +303,24 @@
                   },
                   "nodes": []
                 },
-                "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": {
-                        "hasNextPage": false
-                      },
-                      "nodes": [
-                        {
-                          "conclusion": null,
-                          "workflowRun": {
-                            "runNumber": 1,
-                            "event": "pull_request",
-                            "workflow": {
-                              "databaseId": 7
-                            }
-                          }
-                        }
-                      ]
-                    }
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
+                  "pageInfo": {
+                    "hasNextPage": false
                   },
+                  "nodes": [
+                    {
+                      "conclusion": null,
+                      "workflowRun": {
+                        "runNumber": 1,
+                        "event": "pull_request",
+                        "workflow": {
+                          "databaseId": 7, "name": "CI"
+                        }
+                      }
+                    }
+                  ]
+                } } }] },
+                "statusCheckRollup": {
                   "contexts": {
                     "pageInfo": {
                       "hasNextPage": false,

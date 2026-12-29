@@ -86,7 +86,7 @@ impl Orchard {
         }
     }
 
-    fn tasks_changed(&self, tasks: Vec<String>) {
+    pub(super) fn tasks_changed(&self, tasks: Vec<String>) {
         if !tasks.is_empty()
             && let Some(outside) = self.outside.get()
         {
@@ -98,6 +98,7 @@ impl Orchard {
     }
 
     async fn start_approved(&self) {
+        self.wait_for_request_checks().await;
         // What it accepts can bring the next step its turn.
         self.accept_by_checks().await;
         let found = match self.store.to_start(SPACE).await {

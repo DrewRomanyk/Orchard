@@ -153,7 +153,8 @@ function forTheKind(pull) {
     threads: whole(pull.threads.map(({ id, path, line, isResolved, comments }) => ({ id, path, line, isResolved, isOutdated: false, originalLine: line, originalStartLine: null, diffSide: "RIGHT", comments: whole(comments.map((one) => said(one, "discussion_r"))) }))),
     files: whole(changed.map((one) => ({ ...one, changeType: "MODIFIED" }))),
     potentialMergeCommit: null,
-    statusCheckRollup: { commit: { checkSuites: whole([]) }, contexts: whole(pull.checks.map(check)) },
+    tip: whole([{ commit: { oid, checkSuites: whole([]) } }]),
+    statusCheckRollup: { contexts: whole(pull.checks.map(check)) },
   };
 }
 const idOf = ({ repository, number }) => `PR_${repository.replace("/", "_")}_${number}`;

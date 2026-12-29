@@ -99,6 +99,7 @@
                   },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": {
                   "pageInfo": {
@@ -137,6 +138,7 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": null
                 }
               }
@@ -354,6 +356,7 @@
                   },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": {
                   "pageInfo": {
@@ -392,6 +395,7 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": null
                 }
               }
@@ -619,6 +623,7 @@
                   },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": {
                   "pageInfo": {
@@ -657,6 +662,7 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": null
                 }
               }
@@ -886,6 +892,7 @@
                   },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": {
                   "pageInfo": {
@@ -924,6 +931,7 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": null
                 }
               }
@@ -1143,6 +1151,7 @@
                   },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": {
                   "pageInfo": {
@@ -1181,6 +1190,7 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": null
                 }
               }
@@ -1400,6 +1410,7 @@
                   },
                   "nodes": []
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } }] },
                 "statusCheckRollup": null,
                 "threads": {
                   "pageInfo": {
@@ -1438,6 +1449,7 @@
                 },
                 "potentialMergeCommit": {
                   "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+                  "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
                   "statusCheckRollup": null
                 }
               }

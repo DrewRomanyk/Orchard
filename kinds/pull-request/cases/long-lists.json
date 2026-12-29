@@ -76,13 +76,11 @@
                     }
                   ]
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
+                  "pageInfo": { "hasNextPage": false },
+                  "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }]
+                } } }] },
                 "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
-                    }
-                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": true, "endCursor": "c1" },
                     "nodes": [
@@ -141,7 +139,7 @@
                   "pageInfo": { "hasNextPage": true, "endCursor": "f1" },
                   "nodes": [{ "path": "a.js", "changeType": "ADDED", "additions": 1, "deletions": 0 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }
@@ -469,13 +467,11 @@
                     }
                   ]
                 },
+                "tip": { "nodes": [{ "commit": { "oid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "checkSuites": {
+                  "pageInfo": { "hasNextPage": false },
+                  "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } } }]
+                } } }] },
                 "statusCheckRollup": {
-                  "commit": {
-                    "checkSuites": {
-                      "pageInfo": { "hasNextPage": false },
-                      "nodes": [{ "conclusion": "SUCCESS", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
-                    }
-                  },
                   "contexts": {
                     "pageInfo": { "hasNextPage": true, "endCursor": "c1" },
                     "nodes": [
@@ -534,7 +530,7 @@
                   "pageInfo": { "hasNextPage": true, "endCursor": "f1" },
                   "nodes": [{ "path": "a.js", "changeType": "ADDED", "additions": 1, "deletions": 0 }]
                 },
-                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "checkSuites": { "pageInfo": { "hasNextPage": false }, "nodes": [] }, "statusCheckRollup": null }
               }
             }
           }

@@ -6,7 +6,6 @@ use orchard_core::{
     accept::{Seen, Step, checks_may_accept, doubts_of_checks},
     needs_person::Action,
     phase::Status,
-    request_checks::Stands,
     touched::Touched,
 };
 use sqlx::{Result, SqliteConnection};
@@ -101,28 +100,8 @@ async fn is_due(
     .await?;
     let rests = rests
         || goes_back(tx, space, phase).await?
-        || waits_for_request(tx, space, &one, phase).await?;
+        || request_checks::holds(tx, space, task, phase).await?;
     Ok((!rests).then_some(one))
-}
-
-/// Whether the checks of the pull request can still say something that matters. If one of the project's
-/// own said no already, nothing does.
-async fn waits_for_request(
-    tx: &mut SqliteConnection,
-    space: &str,
-    one: &Beforehand,
-    phase: &str,
-) -> Result<bool> {
-    let failed: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM check_states WHERE space=? AND phase=? AND counts=1
-            AND state='fail')",
-    )
-    .bind(space)
-    .bind(phase)
-    .fetch_one(&mut *tx)
-    .await?;
-    let of_request = request_checks::of_step(tx, space, one, phase).await?;
-    Ok(!failed && of_request.stands == Stands::Waits)
 }
 
 impl Store {
@@ -191,10 +170,11 @@ impl Store {
         };
         // Whatever is another one by now is looked at anew, with what it touches.
         let now = ran(&mut tx, space, &found.phase, &found.files).await?;
-        let Some(one) = one.filter(|one| one.number == new.beforehand && now == new.checks) else {
+        if one.is_none_or(|one| one.number != new.beforehand) || now != new.checks {
             return Ok(false);
-        };
-        let of_request = request_checks::of_step(&mut tx, space, &one, &found.phase).await?;
+        }
+        let of_request =
+            request_checks::of_result(&mut tx, space, found.task(), &found.phase).await?;
         let because = match touched {
             None => Some(UNREADABLE.into()),
             Some(touched) => {
@@ -202,18 +182,11 @@ impl Store {
                 why_owner(&mut tx, space, &found, result, new.beforehand, touched).await?
             }
         };
-        let all: Vec<_> = because
-            .into_iter()
-            .chain(of_request.stands.doubt())
-            .collect();
+        let all: Vec<_> = because.into_iter().chain(of_request.doubt()).collect();
         let because = (!all.is_empty()).then(|| all.join(" "));
-        let not_run = match of_request.stands {
-            Stands::NotRun(names) => Some(names),
-            _ => None,
-        };
         sqlx::query(
-            "INSERT INTO check_looks(space,result,beforehand,touched,checks,owner_because,not_run)
-            VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO check_looks(space,result,beforehand,touched,checks,owner_because)
+            VALUES (?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(result)
@@ -221,7 +194,6 @@ impl Store {
         .bind(kept(touched.unwrap_or(&Touched::default())))
         .bind(json(&new.checks))
         .bind(&because)
-        .bind(not_run)
         .execute(&mut *tx)
         .await?;
         let accepted = because.is_none();

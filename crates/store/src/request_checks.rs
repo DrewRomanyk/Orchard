@@ -4,14 +4,14 @@
 
 use orchard_core::{
     artifact::Look,
-    request_checks::{QUIET, Said, Stands, Why, stands},
+    request_checks::{LONGEST, MOST_AT_ONCE, QUIET, Said, Stands, Why, stands},
     tries::{Check, Failed},
 };
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
     OfKind, Store,
-    beforehand::Beforehand,
+    beforehand::{Beforehand, read},
     draft_rights,
     sendings::{SendingState, sending},
     values::{from_json, json},
@@ -29,6 +29,12 @@ pub(crate) struct OfStep {
 impl OfStep {
     fn only(stands: Stands) -> Self {
         Self { stands, why: None }
+    }
+
+    /// Whether something about them can still come. What failed waits for its words.
+    fn is_open(&self) -> bool {
+        self.stands == Stands::Waits
+            || matches!(self.stands, Stands::Failed(_)) && self.why.is_none()
     }
 
     /// For the tries: puts them beside the project's own checks. If one of those said no already, only
@@ -130,14 +136,18 @@ pub(crate) async fn of_step(
     phase: &str,
 ) -> Result<OfStep> {
     let nothing = OfStep::only(Stands::NotThere);
-    let Some((change, _)) = one.change.as_ref().filter(|_| one.request_checks) else {
+    let Some((change, _)) = one
+        .change
+        .as_ref()
+        .filter(|_| one.request_checks && one.ended.is_none())
+    else {
         return Ok(nothing);
     };
-    let found: Option<(String, String, i64, i64)> = sqlx::query_as(
-        "SELECT p.task, r.files, CAST(unixepoch(r.at,'subsec')*1000 AS INTEGER),
-            CAST(unixepoch('subsec')*1000 AS INTEGER)
+    let found: Option<(String, String, i64)> = sqlx::query_as(
+        "SELECT p.task, r.files, coalesce(w.waited,0)
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         JOIN results r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
+        LEFT JOIN request_waits w ON w.space=r.space AND w.result=r.id
         WHERE f.space=?1 AND f.phase=?2
         AND p.position>=(SELECT position FROM phases WHERE space=?1 AND id=?3)",
     )
@@ -146,7 +156,7 @@ pub(crate) async fn of_step(
     .bind(change)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((task, files, handed_in, now)) = found else {
+    let Some((task, files, waited)) = found else {
         return Ok(nothing);
     };
     let sent = sending(tx, space, &task).await?;
@@ -158,39 +168,57 @@ pub(crate) async fn of_step(
             Some((one, _)) => {
                 let kept = one.needs.is_some()
                     || kept_for_owner(tx, space, &task, &files).await?.is_some();
-                stands_unsent(kept, now - handed_in)
+                stands_unsent(kept, waited)
             }
             // Something of the task is there, and these files will not get there by themselves.
             None if is_there => Stands::Asks(Why::NotSent),
             None => Stands::NotThere,
         }));
     };
-    let since = now - sent.what.at * 1000;
     let SendingState::Opened { .. } = sent.state else {
         let goes_on = matches!(sent.state, SendingState::Sending)
             || sent.allowed.as_ref().is_some_and(|one| one.goes_on);
-        return Ok(OfStep::only(stands_unsent(!goes_on, since)));
+        return Ok(OfStep::only(stands_unsent(!goes_on, waited)));
     };
     let Some(artifact) = &sent.artifact else {
         // The link follows at once if some kind can read it.
-        return Ok(OfStep::only(match since >= QUIET {
+        return Ok(OfStep::only(match waited >= QUIET {
             true => Stands::Asks(Why::CannotTell),
             false => Stands::Waits,
         }));
     };
-    type Row = (bool, bool, Option<String>, String, i64, Option<String>);
-    let (readable, same, said, names, quiet, why): Row = sqlx::query_as(
-        "SELECT a.why IS NULL AND a.gone=0 AND a.read_at IS NOT NULL, a.version=?3, c.said,
-            coalesce(c.names,''), coalesce(c.read_at-c.since,0), c.why
+    type Row = (
+        bool,
+        bool,
+        bool,
+        bool,
+        Option<String>,
+        String,
+        i64,
+        Option<String>,
+    );
+    let (linked, readable, same, later, said, names, quiet, why): Row = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM artifact_links l WHERE l.space=a.space AND l.artifact=a.id
+                AND l.task=?4 AND l.ended IS NULL),
+            a.why IS NULL AND a.gone=0 AND a.read_at IS NOT NULL, a.version=?3,
+            coalesce(a.read_at>=?5,0), c.said, coalesce(c.names,''),
+            coalesce(c.read_at-c.since,0), c.why
         FROM artifacts a LEFT JOIN request_checks c ON c.space=a.space AND c.artifact=a.id
             AND c.version=a.version WHERE a.space=?1 AND a.id=?2",
     )
     .bind(space)
     .bind(artifact)
     .bind(&sent.what.commit)
+    .bind(&task)
+    .bind(sent.what.at * 1000 + QUIET)
     .fetch_one(&mut *tx)
     .await?;
-    if readable && !same && since >= QUIET {
+    // Nobody looks at it for this task any more.
+    if !linked {
+        return Ok(OfStep::only(Stands::Asks(Why::CannotTell)));
+    }
+    // A reading from right after the sending can still have what was there before it.
+    if readable && !same && later {
         return Ok(OfStep::only(Stands::Asks(Why::NotSent)));
     }
     let said = match said.filter(|_| readable && same) {
@@ -200,21 +228,133 @@ pub(crate) async fn of_step(
         },
         None => Said::Unknown,
     };
+    let why = match why {
+        Some(why) => Some(from_json(&why)?),
+        // It goes back with the names alone.
+        None => (waited >= LONGEST).then(Vec::new),
+    };
     Ok(OfStep {
-        stands: stands(&said, quiet, since),
-        why: why.map(|why| from_json(&why)).transpose()?,
+        stands: stands(&said, quiet, waited),
+        why,
     })
 }
 
+/// The same for whoever may accept the newest result of this step in the owner's place, under the newest
+/// yes to its task. Without a yes that counts them there is nothing to wait for.
+pub(crate) async fn of_result(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    phase: &str,
+) -> Result<Stands> {
+    Ok(match read(tx, space, Some(task)).await?.remove(task) {
+        Some(one) => of_step(tx, space, &one, phase).await?.stands,
+        None => Stands::NotThere,
+    })
+}
+
+/// Whether they can still say something that matters to whoever accepts in the owner's place. If a check of
+/// the project said no already, nothing does.
+pub(crate) async fn holds(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    phase: &str,
+) -> Result<bool> {
+    let failed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM check_states WHERE space=? AND phase=? AND counts=1
+            AND state='fail')",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(!failed && of_result(tx, space, task, phase).await? == Stands::Waits)
+}
+
 /// It is not there yet. `kept` is whether only the owner can send it now.
-fn stands_unsent(kept: bool, since: i64) -> Stands {
-    match kept || since >= orchard_core::request_checks::LONGEST {
+fn stands_unsent(kept: bool, waited: i64) -> Stands {
+    match kept || waited >= LONGEST {
         true => Stands::Asks(Why::NotSent),
         false => Stands::Waits,
     }
 }
 
+/// A result whose wait for the checks of its pull request is over, one way or the other.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitOver {
+    pub task: String,
+    pub project: String,
+}
+
 impl Store {
+    /// Counts for how long each result waits for the checks of its pull request, and says for which of them
+    /// that is over. Call it about once a minute, before anything that rests on it.
+    pub async fn wait_for_request_checks(&self, space: &str, now: i64) -> Result<Vec<WaitOver>> {
+        let some: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM beforehand WHERE space=? AND request_checks=1
+                AND ended IS NULL)",
+        )
+        .bind(space)
+        .fetch_one(&self.0)
+        .await?;
+        if !some {
+            return Ok(vec![]);
+        }
+        let mut tx = self.write().await?;
+        type Row = (
+            String,
+            String,
+            String,
+            String,
+            Option<i64>,
+            Option<i64>,
+            bool,
+        );
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT r.id, r.phase, f.task, f.project, w.waited, w.at, coalesce(w.open,0)
+            FROM beforehand b JOIN phase_facts f ON f.space=b.space AND f.task=b.task
+            JOIN results r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
+                AND r.decision IS NULL AND r.superseded=0
+            LEFT JOIN request_waits w ON w.space=r.space AND w.result=r.id
+            WHERE b.space=? AND b.request_checks=1 AND b.ended IS NULL
+            AND b.number=(SELECT max(o.number) FROM beforehand o WHERE o.space=b.space
+                AND o.task=b.task AND o.answers IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space=b.space AND x.task=b.task
+                AND x.taken_up IS NULL)",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut over = vec![];
+        for (result, phase, task, project, waited, at, was_open) in rows {
+            let Some(one) = read(&mut tx, space, Some(&task)).await?.remove(&task) else {
+                continue;
+            };
+            let open = of_step(&mut tx, space, &one, &phase).await?.is_open();
+            if !open && !was_open {
+                continue;
+            }
+            let more = at.filter(|_| was_open).map_or(0, |at| now - at);
+            sqlx::query(
+                "INSERT INTO request_waits(space,result,waited,at,open) VALUES (?1,?2,?3,?4,?5)
+                ON CONFLICT DO UPDATE SET waited=?3, at=?4, open=?5",
+            )
+            .bind(space)
+            .bind(&result)
+            .bind(waited.unwrap_or(0) + more.clamp(0, MOST_AT_ONCE))
+            .bind(now)
+            .bind(open)
+            .execute(&mut *tx)
+            .await?;
+            if !open {
+                over.push(WaitOver { task, project });
+            }
+        }
+        tx.commit().await?;
+        Ok(over)
+    }
+
     /// Whether the next look at this one asks what the checks that failed said. That happens once for each
     /// time that they fail on what Orchard sent last, and only if the yes to the task can send it back.
     pub async fn asks_why(&self, space: &str, artifact: &str) -> Result<bool> {

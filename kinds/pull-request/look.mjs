@@ -8,8 +8,9 @@ const REVIEW = `fullDatabaseId state url submittedAt authorCanPushToRepository c
 
 const ASKED = "__typename ... on Actor { login } ... on Team { combinedSlug }";
 
+// Of the commit itself. The rollup has them too, but there is none while every workflow waits for somebody's yes.
+const SUITES = "checkSuites(first: 100) { pageInfo { hasNextPage } nodes { conclusion workflowRun { runNumber event workflow { databaseId name } } } }";
 const contexts = (after) => `statusCheckRollup {
-    ${after ? "" : "commit { checkSuites(first: 100) { pageInfo { hasNextPage } nodes { conclusion workflowRun { runNumber event workflow { databaseId } } } } }"}
     contexts(first: 100${after}) { ${PAGE} nodes {
       ... on CheckRun { name status conclusion isRequired(pullRequestId: $id) detailsUrl url startedAt completedAt
         checkSuite { app { databaseId name } workflowRun { runNumber event workflow { databaseId name } } } }
@@ -19,7 +20,7 @@ const contexts = (after) => `statusCheckRollup {
 const LISTS = {
   checks: contexts,
   // The commit that GitHub makes to try the merge. Some services check that one.
-  testChecks: (after) => `potentialMergeCommit { oid ${contexts(after)} }`,
+  testChecks: (after) => `potentialMergeCommit { oid ${after ? "" : SUITES} ${contexts(after)} }`,
   threads: (after) => `threads: reviewThreads(first: 100${after}) { ${PAGE} nodes {
     id isResolved isOutdated path line originalLine originalStartLine diffSide
     comments(last: 50) { pageInfo { hasPreviousPage } nodes {
@@ -48,6 +49,7 @@ const ALL = `query($id: ID!) {
       refUpdateRule { requiredStatusCheckContexts }
       rules(first: 100) { pageInfo { hasNextPage } nodes { type parameters { ... on RequiredStatusChecksParameters { requiredStatusChecks { context integrationId } } } } }
     }
+    tip: commits(last: 1) { nodes { commit { oid ${SUITES} } } }
     autoMergeRequest { enabledAt }
     mergeQueueEntry { position state }
     labels(first: 100) { nodes { name } }
@@ -252,8 +254,9 @@ export async function look(host, id, room, follow = [], why = false) {
   const opinions = await whole(host, id, pr, hidden, "opinions");
   const asked = await whole(host, id, pr, hidden, "asked");
   const files = await whole(host, id, pr, hidden, "files", MOST_FILES);
-  const head = countedOn(pr.statusCheckRollup, await whole(host, id, pr, hidden, "checks"));
-  const test = countedOn(pr.potentialMergeCommit?.statusCheckRollup, await whole(host, id, pr, hidden, "testChecks"));
+  const tip = pr.tip?.nodes?.[0]?.commit;
+  const head = countedOn(tip?.oid === pr.headRefOid ? tip.checkSuites : null, await whole(host, id, pr, hidden, "checks"));
+  const test = pr.potentialMergeCommit ? countedOn(pr.potentialMergeCommit.checkSuites, await whole(host, id, pr, hidden, "testChecks")) : { checks: [], stopped: [], whole: true };
   const requirements = requirementsOf(pr.baseRef, hidden);
   const { checks, clear } = checksOf(head.checks, test.checks, requirements.required);
   // A job that only reports about a merge says nothing about the content, unless GitHub demands it.
@@ -310,7 +313,7 @@ export async function look(host, id, room, follow = [], why = false) {
       ...drafts(pr, known),
       checks: checksNow,
       checks_ended_well: checksNow && checksNow.startsWith("passed"),
-      ...apart(counted, seen && known("potentialMergeCommit", known("statusCheckRollup", true)) === true),
+      ...apart(counted, [...head.stopped, ...test.stopped], seen && known("potentialMergeCommit", known("statusCheckRollup", true)) === true),
       not_passed: notPassed(counted) || (status === "UNSTABLE" ? "one that GitHub does not show" : null),
       merge: pr.state === "OPEN" ? MERGE[status] ?? null : null,
       review: known("reviewDecision", DECISIONS[pr.reviewDecision] ?? "not_needed"),

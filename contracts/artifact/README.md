@@ -239,7 +239,8 @@ Checks of the project run on the owner's computer. Those of its source run elsew
 
 - **Each of the fields has `perVersion`,** because a check says something about one version only.
 - **An empty text says that there is none for sure.** If the program did not see all of them, the field is unknown. A name that it did see in `failed` stands there all the same.
-- **`whyFailed` is what each of them said last,** such as the end of its log: `[{"name":"unit","says":"…"}]`, 8 at most. Orchard asks for it once after a version failed, because it can cost a request each. It comes from outside, so it reaches the agent as data. Leave out what you cannot read.
+- **Names are separated by `; `,** so none has that in it. Orchard cuts such a text at 500 characters. Leave out whole names before that, and say how many.
+- **`whyFailed` is what each of them said last,** such as the end of its log: `[{"name":"unit","says":"…"}]`, 8 at most. Orchard asks for it once after a version failed, because it can cost a request each. It comes from outside, so it reaches the agent as data. Leave out what you cannot read: twice the same words are a reason to ask the owner.
 
 ## A share of the people
 

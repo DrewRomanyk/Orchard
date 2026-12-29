@@ -131,6 +131,7 @@ pub use proposals::{
 };
 pub use read::{Decision as Decided, *};
 pub use readers::ReaderView;
+pub use request_checks::WaitOver;
 pub use requests::{Answered, Asked, Asking, Choice, GoesOn, Receipt, Wording};
 pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{
@@ -553,7 +554,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "request_checks",
             "INTEGER NOT NULL DEFAULT 0 CHECK (request_checks IN (0, 1))",
         ),
-        ("check_looks", "not_run", "TEXT"),
+        ("result_decisions", "not_run", "TEXT"),
         ("runs", "signed_in", "TEXT"),
         (
             "runs",

@@ -50,7 +50,7 @@ test("what did not run on the pull request is named beside the step and in each 
   const { mock } = orchard;
   const [build, task] = mock.phase("t-late-build");
   for (const check of build.checks) check.state = "pass";
-  const says = "These checks of the pull request did not run, so the project's own checks decided: Windows.";
+  const says = "These checks of the pull request did not run, so the project's own checks count: Windows.";
   build.result!.requestChecks = { says: "The checks of the pull request passed.", passed: true };
   await orchard.open("tasks/t-late?phase=t-late-build");
   const main = page.getByRole("main");
@@ -64,9 +64,10 @@ test("what did not run on the pull request is named beside the step and in each 
   await expect(dock(page).getByRole("button", { name: /^Accept/ })).toBeDisabled();
   await audit(page);
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(main).toContainText("the project's own checks decided: Windows");
+  await expect(main).toContainText("the project's own checks count: Windows");
   build.status = "done";
   build.result!.decision = { kind: "accepted", by: "orchard", at: "2026-12-21T09:00:00Z", byChecks: { tests: [] } };
+  mock.changed([task.id], []);
   await orchard.open("tasks/t-late");
   await expect(step(page, "Build")).toHaveText(/, done$/);
   await expect(await made(page, "Build")).toContainText(says);

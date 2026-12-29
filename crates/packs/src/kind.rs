@@ -1384,14 +1384,20 @@ impl Kind {
         ensure(given.len() <= MOST_FAILED, || {
             format!("whyFailed has more than {MOST_FAILED}")
         })?;
+        // A check has the name that somebody gave it, and it is cleaned as in the field that `failed` names.
         let all = given.iter().map(|one| {
             let one = fields_of(one, &["name", "says"])?;
+            let text =
+                |name: &str, longest| prose(one.get(name).unwrap_or(&Json::Null), name, longest);
             Ok(WhyFailed {
-                name: line_of(one.get("name"), "name", 200)?,
-                says: prose(one.get("says").unwrap_or(&Json::Null), "says", LONGEST_WHY)?,
+                name: one_line(&text("name", SAYS)?),
+                says: text("says", LONGEST_WHY)?,
             })
         });
-        all.collect::<Result<_, _>>().map(Some)
+        let mut all = all.collect::<Result<Vec<_>, String>>()?;
+        // One that says nothing costs only itself. Else a name of somebody else's would hide the whole reading.
+        all.retain(|one| !one.name.is_empty() && !one.says.is_empty());
+        Ok(Some(all))
     }
 
     /// Nobody asked about another time, so an answer about one is none.

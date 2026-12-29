@@ -619,6 +619,18 @@ CREATE TABLE IF NOT EXISTS request_checks (
     CHECK (why IS NULL OR said = 'failed')
 ) STRICT;
 
+-- For how many milliseconds a result waited for the checks of its pull request while Orchard ran, up to
+-- `at`. `open` is 0 once nothing about them can come any more. See `request_checks`.
+CREATE TABLE IF NOT EXISTS request_waits (
+    space TEXT NOT NULL,
+    result TEXT NOT NULL,
+    waited INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    open INTEGER NOT NULL CHECK (open IN (0, 1)),
+    PRIMARY KEY (space, result),
+    FOREIGN KEY (space, result) REFERENCES results (space, id)
+) STRICT;
+
 -- Every entry that was ever read. `here` is 0 once its source does not have it any more.
 CREATE TABLE IF NOT EXISTS artifact_entries (
     number INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1428,7 +1440,8 @@ WHERE w.ended_at IS NULL;
 -- words. `checks` is a JSON list of name, state and attempt. `reviews` is one of
 -- result and word, for each review of the same commit and approval. With `checks` as the role nobody
 -- decided: every check had passed, and `beforehand` is the number of the owner's yes that allows it.
--- `turn` is when it was, on the one `clock`.
+-- `turn` is when it was, on the one `clock`. `not_run` has the names of those checks of the pull request
+-- that did not run then, and is empty if there were none at all.
 CREATE TABLE IF NOT EXISTS result_decisions (
     space TEXT NOT NULL,
     result TEXT NOT NULL,
@@ -1441,6 +1454,7 @@ CREATE TABLE IF NOT EXISTS result_decisions (
     checks TEXT NOT NULL CHECK (json_valid(checks)),
     reviews TEXT NOT NULL CHECK (json_valid(reviews)),
     turn INTEGER,
+    not_run TEXT,
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
     CHECK ((role = 'owner') = (permission = 'own_tap')),
@@ -1454,8 +1468,7 @@ CREATE TABLE IF NOT EXISTS result_decisions (
 -- A result that Orchard looked at because the owner's yes with the number `beforehand` lets the checks
 -- accept such a step. It happens once for each result, after every check has ended. `touched` and
 -- `checks` are as in `result_offers`. `owner_because` says in plain words why the owner has it, and
--- without it Orchard accepted the result in the same step. `not_run` has the names of those checks of the
--- pull request that did not run then, and is empty if there were none at all.
+-- without it Orchard accepted the result in the same step.
 CREATE TABLE IF NOT EXISTS check_looks (
     space TEXT NOT NULL,
     result TEXT NOT NULL,
@@ -1463,7 +1476,6 @@ CREATE TABLE IF NOT EXISTS check_looks (
     touched TEXT NOT NULL CHECK (json_valid(touched)),
     checks TEXT NOT NULL CHECK (json_valid(checks)),
     owner_because TEXT CHECK (owner_because <> ''),
-    not_run TEXT,
     PRIMARY KEY (space, result),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
     FOREIGN KEY (beforehand) REFERENCES beforehand (number)

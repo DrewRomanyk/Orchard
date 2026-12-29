@@ -310,7 +310,8 @@ fn a_check_of_the_pull_request_that_fails_goes_back_to_the_same_agent() {
         implement["run"]["generation"], 2,
         "the same agent once more"
     );
-    assert_eq!(implement["tries"]["used"], 1);
+    assert_eq!(implement["tries"]["all"].as_array().map(Vec::len), Some(1));
+    assert_eq!(now["startsItself"]["triesUsed"], 1);
     let asked = desk.asked("look").into_iter();
     let whys = asked.filter(|one| one["artifacts"][0]["whyFailed"] == true);
     assert_eq!(whys.count(), 1, "what it said is asked for once");
@@ -320,7 +321,7 @@ fn a_check_of_the_pull_request_that_fails_goes_back_to_the_same_agent() {
 
     // Nobody tapped, and what did not run is named beside each step and at the end.
     let named =
-        "These checks of the pull request did not run, so the project's own checks decided: Linux.";
+        "These checks of the pull request did not run, so the project's own checks count: Linux.";
     for step in ALL {
         assert_eq!(
             phase(&now, step)["result"]["requestChecks"],

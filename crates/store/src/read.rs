@@ -2020,7 +2020,7 @@ async fn phase_summaries(
     let rows = sqlx::query(
         "SELECT r.*, b.revision, d.setting AS rested_setting, d.checks AS rested_checks,
         d.reviews AS rested_reviews, iif(d.role='lead',d.reason,NULL) AS lead_said,
-        d.role IS 'checks' AS by_checks, k.not_run, k.owner_because AS checks_because, k.touched AS checks_touched,
+        d.role IS 'checks' AS by_checks, d.not_run, k.owner_because AS checks_because, k.touched AS checks_touched,
         o.result IS NOT NULL AS was_offered, coalesce(o.owner_because,'') AS offer_because,
         coalesce(o.lead_note,'') AS offer_note, coalesce(o.repair,'') AS offer_repair,
         o.result IS NOT NULL AND o.owner_because IS NULL

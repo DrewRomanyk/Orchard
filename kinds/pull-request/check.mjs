@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
+import { apart, notPassed } from "./checks.mjs";
 
 const HERE = import.meta.dirname;
 const TOKENS = { "api.github.com": "a-recorded-token", "git.cafe.example": "of-the-cafe" };
@@ -138,7 +139,10 @@ const FAULTS = [
   ["old-run.json", "checks.mjs", " && newest(run(check), runs.filter(({ event }) => event === run(check).event))", ""],
   ["old-run.json", "checks.mjs", "check.current && ", ""],
   ["old-run.json", "checks.mjs", "EVENTS.includes(run(check).event) && ", ""],
-  ["old-run.json", "checks.mjs", "whole: !silent && ", "whole: "],
+  ["old-run.json", "checks.mjs", "whole: !silent.length && ", "whole: "],
+  ["waits-for-a-yes.json", "look.mjs", "tip?.oid === pr.headRefOid ? tip.checkSuites : null", "pr.statusCheckRollup ? tip.checkSuites : { nodes: [], pageInfo: { hasNextPage: false } }"],
+  ["waits-for-a-yes.json", "checks.mjs", "silent.filter(({ conclusion }) => conclusion)", "silent"],
+  ["waits-for-a-yes.json", "checks.mjs", "whole || left.stopped.length ? ", "whole ? "],
   ["create.json", "create.mjs", "if (made.head.sha !== id)", "if (false)"],
   ["create.json", "create.mjs", "base, draft });", "base });"],
   ["create.json", "create.mjs", "error instanceof Refused ? ", "true ? "],
@@ -166,6 +170,7 @@ const FAULTS = [
   ["why-failed.json", "checks.mjs", 'ended === SAYS_NO ? "failed" : "stopped"', '"failed"'],
   ["why-failed.json", "checks.mjs", 'lines.findLastIndex((line) => line.startsWith("##[error]"))', "-1"],
   ["why-failed.json", "checks.mjs", "text.length > LONGEST_SAID ?", "false ?"],
+  ["why-failed.json", "checks.mjs", "says !== ended && says", "says"],
   ["why-failed.json", "checks.mjs", ".catch(() => null)", ""],
   ["why-failed.json", "github.mjs", "await reach(there)", "await reach(there, { headers: { authorization: `Bearer ${token}` } })"],
   ["why-failed.json", "github.mjs", '!there?.startsWith("https://")', "!there"],
@@ -246,6 +251,19 @@ async function longLists() {
   assert.match(shown, new RegExp(`Only ${reading.data.checks.length} of 2001 are here`));
 }
 
+/** Orchard refuses a name with something hidden in it or a space at its end, and cuts a field in the middle of one. */
+function names() {
+  const check = (name, state = "skipped") => ({ name, state, on: "head" });
+  const alike = Array.from({ length: 18 }, (_, at) => check(`Rust tests on Linux, part ${at + 1} of 18`));
+  const { checks_not_run: listed } = apart(alike, [], true);
+  assert(listed.length <= 500);
+  const all = listed.split("; ");
+  const more = Number(all.pop().match(/^and (\d+) more$/)[1]);
+  assert.deepEqual([all, all.length + more], [alike.slice(0, all.length).map(({ name }) => name), 18]);
+  assert.equal(notPassed([check(`${"a".repeat(79)} b`, "failed")]), "a".repeat(79));
+  assert.equal(notPassed([check(" lint;\n\u202eall ", "failed"), check("\u200b", "failed")]), "lint, all; a check without a name");
+}
+
 async function strangers() {
   const [{ reading }] = read("strangers.json").steps[0].answers;
   const shown = panel(reading);
@@ -312,6 +330,7 @@ for (const action of ["comment", "answer"]) {
 }
 await fourAtOnce(FAULTS, withFault);
 await longLists();
+names();
 await strangers();
 merges();
 console.log(`All cases fit, and ${FAULTS.length} deliberate faults were noticed.`);

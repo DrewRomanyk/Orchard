@@ -60,14 +60,14 @@ The [rule](../../crates/core/src/accept.rs) and the [step](../../crates/store/sr
 
 ### The checks of the pull request count too
 
-**A pick of the project lead of 2026-12-29, not confirmed yet.** Once [a draft of the work](014-publishing.md) is there, the checks at its place look at the same commit. They count like the project's own ones, for the last step that changes files and for each one after it. The yes says so in a sentence of its own, and a yes without that sentence does not have it.
+**A pick of the project lead of 2026-12-29, not confirmed yet.** Once [a draft of the work](014-publishing.md) is there, the checks at its place look at the same commit. They count like the project's own ones, for the last step that changes files and for each one after it, whether the checks or the Lead accept it. The yes says so in a sentence of its own, and a yes without that sentence does not have it.
 
 | What they say about exactly the commit that Orchard sent | Then |
 |---|---|
 | All passed | The step goes on as above |
 | One failed, and all have ended | [A try](003-dispatch.md#a-failed-check-goes-back), with the end of what it printed as data. Without a try the owner is asked. |
-| One runs or waits, nobody could read them, or the commit is still on its way | Orchard waits, and asks the owner after three hours |
-| One was cancelled, ran out of time or wants something from a person | The owner is asked |
+| One runs or waits, nobody could read them, or the commit is still on its way | Orchard waits, and asks the owner after three hours. Only time in which it ran counts, so a computer that slept asks nothing by itself. |
+| One was cancelled, ran out of time or wants something from a person, such as a workflow that waits for a yes | The owner is asked |
 | Nothing runs any more, and one was skipped, neutral or never there, or there is none at all | After ten quiet minutes the project's own checks decide, and Orchard names those that did not run |
 | The commit cannot get there without the owner, or nothing can tell how they stand | The owner is asked |
 

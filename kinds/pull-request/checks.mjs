@@ -32,18 +32,21 @@ const called = (check) => check.context ?? check.name;
 const sameWorkflow = (one, other) => one.workflow.databaseId === other.workflow.databaseId;
 const newest = (one, all) => !all.some((other) => sameWorkflow(one, other) && other.runNumber > one.runNumber);
 
-/** What counts on one commit. It is not `whole` if a run that counts shows no check, such as one that waits for somebody's yes. */
-export function countedOn(rollup, contexts) {
-  const suites = rollup?.commit.checkSuites;
+/**
+ * What counts on one commit, whose `suites` are unknown without a list. It is not `whole` if a run that counts shows no
+ * check. `stopped` has the workflows of those that ended so, such as one that waits for somebody's yes.
+ */
+export function countedOn(suites, contexts) {
   const counted = (suites?.nodes ?? []).filter(({ workflowRun }) => EVENTS.includes(workflowRun?.event));
   const runs = counted.map(({ workflowRun }) => workflowRun);
-  const silent = counted.some(({ conclusion, workflowRun: one }) => newest(one, runs) && !["passed", "skipped"].includes(OUTCOMES[conclusion])
+  const silent = counted.filter(({ conclusion, workflowRun: one }) => newest(one, runs) && !["passed", "skipped"].includes(OUTCOMES[conclusion])
     && !contexts.some((check) => run(check) && sameWorkflow(run(check), one) && run(check).runNumber === one.runNumber));
   return {
     // A failure for another event stays, but only the newest run of all can meet a requirement.
     checks: contexts.filter((check) => !run(check) || (EVENTS.includes(run(check).event) && newest(run(check), runs.filter(({ event }) => event === run(check).event))))
       .map((check) => ({ ...check, current: !run(check) || newest(run(check), runs) })),
-    whole: !silent && !suites?.pageInfo.hasNextPage,
+    stopped: silent.filter(({ conclusion }) => conclusion).map(({ workflowRun: one }) => one.workflow.name),
+    whole: !silent.length && suites?.pageInfo.hasNextPage === false,
   };
 }
 
@@ -98,13 +101,20 @@ export function outcome(checks, known) {
   return (required.length ? required : checks).every(({ state }) => state === "passed") ? "passed" : "passed_some_skipped";
 }
 
-/** One name for a check wherever it is named, so that the same one can be found again. */
-const named = ({ name, on }) => `${name.slice(0, 80)}${on === "test_merge" ? " (test merge)" : ""}`;
+/** One name for a check wherever it is named, so that the same one can be found again. Nothing in it looks like the end of one. */
+const named = ({ name, on }) => `${name.replace(/;/g, ",").replace(/[\s\p{C}]+/gu, " ").trim().slice(0, 80).trim() || "a check without a name"}${on === "test_merge" ? " (test merge)" : ""}`;
+
+/** Orchard cuts a field at 500 characters. So only whole names are there, and how many more there are. */
+function listed(names) {
+  const text = (most) => [...names.slice(0, most), ...(names.length > most ? [`and ${names.length - most} more`] : [])].join("; ");
+  let most = Math.min(names.length, 20);
+  while (text(most).length > 500) most -= 1;
+  return text(most);
+}
 
 /** The names of those that did not pass, for the question before a merge. */
 export function notPassed(checks) {
-  const names = checks.filter(({ state }) => ["failed", "missing", "running"].includes(state)).map(named);
-  return [...names.slice(0, 20), ...(names.length > 20 ? [`and ${names.length - 20} more`] : [])].join("; ");
+  return listed(checks.filter(({ state }) => ["failed", "missing", "running"].includes(state)).map(named));
 }
 
 /** Only this says no to the work. After any other end somebody has to look, such as after a cancelled run or a service that broke. */
@@ -112,22 +122,22 @@ const SAYS_NO = "failure";
 
 /**
  * What did not pass, by the reason. With `whole` false there can be more that nobody saw, so an empty list is unknown then.
+ * `workflows` ended without any check, so there is no other name for what they would have checked.
  * One name can be there twice, such as after a second run for another event. The worst of them counts.
  */
-export function apart(checks, whole) {
-  const left = { failed: [], stopped: [], not_run: [] };
+export function apart(checks, workflows, whole) {
+  const left = { failed: [], stopped: [...new Set(workflows.map((name) => named({ name })))], not_run: [] };
   for (const check of checks) {
     const { state, ended } = check;
     const where = state === "failed" ? (ended === SAYS_NO ? "failed" : "stopped") : ["missing", "skipped"].includes(state) ? "not_run" : null;
     if (where && !left[where].includes(named(check))) left[where].push(named(check));
   }
-  const text = (all) => [...all.slice(0, 20), ...(all.length > 20 ? [`and ${all.length - 20} more`] : [])].join("; ");
   const running = checks.filter(({ state }) => state === "running").length;
   return {
     checks_running: whole || running ? running : null,
-    checks_failed: whole || left.failed.length ? text(left.failed) : null,
-    checks_stopped: whole ? text(left.stopped) : null,
-    checks_not_run: whole ? text(left.not_run) : null,
+    checks_failed: whole || left.failed.length ? listed(left.failed) : null,
+    checks_stopped: whole || left.stopped.length ? listed(left.stopped) : null,
+    checks_not_run: whole ? listed(left.not_run) : null,
   };
 }
 
@@ -137,7 +147,7 @@ const LONGEST_SAID = 4_000;
 
 /**
  * The end of the log of each job that failed. Only a job of GitHub Actions has one that GitHub gives out. The words
- * are those of whatever ran there, so they are nothing but text.
+ * are those of whatever ran there, so they are nothing but text. That it failed is no word about why.
  */
 export async function whyFailed(host, repository, checks) {
   const job = new RegExp(`^https://[^/]+/${repository.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/actions/runs/\\d+/job/(\\d+)$`, "i");
@@ -145,10 +155,10 @@ export async function whyFailed(host, repository, checks) {
   const first = failed.filter((check, at) => failed.findIndex((one) => named(one) === named(check)) === at);
   const all = [];
   for (const check of first.slice(0, MOST_FAILED)) {
-    const { says, link } = check;
+    const { says, link, ended } = check;
     const [, id] = link?.match(job) ?? [];
     const log = id && await textOf(host, `/repos/${repository}/actions/jobs/${id}/logs`).catch(() => null);
-    const end = log ? endOf(log) : says;
+    const end = log ? endOf(log) : says !== ended && says;
     if (end) all.push({ name: named(check), says: end });
   }
   return all;
