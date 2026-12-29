@@ -1,9 +1,9 @@
+import { TAKES } from "./takes.ts";
+
 /** Whoever slides further than this, in pixels, changed their mind. */
 const SLIPS = 8;
 /** What opens and closes a section. */
 const HEADING = "summary, [data-slot=collapsible-trigger]";
-/** What takes a tap itself. */
-const TAKES = "a[href], button, summary, input, select, textarea, label, iframe, [role^=menuitem], [role=option], [role=tab]";
 
 const at = (x: number, y: number, what: string) => document.elementFromPoint(x, y)?.closest(what);
 /** Neither hidden, nor out of the window, nor behind something that came over the page. Some of it is enough, because it is often pushed over the edge. */

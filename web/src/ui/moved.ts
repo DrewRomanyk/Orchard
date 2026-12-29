@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import type { Host } from "../api/host.ts";
+import { TAKES } from "./takes.ts";
 import { useHost } from "./use.ts";
 
 /** How long a button that the page moved takes no tap, in milliseconds. A finger on its way arrives by then. */
@@ -35,8 +36,29 @@ const own = () => {
   setTimeout(() => (owns = false));
 };
 
-/** What a finger, the mouse or a key went down on. The rest is there only if that was a button that sends. */
-interface Press { on: EventTarget | null; nth?: number; button?: HTMLElement; stand?: Stand | undefined; means?: string | undefined; early?: boolean }
+/** How a button was when something went down on it or beside it. Only one that sends means something. */
+interface Was { stand?: Stand | undefined; means?: string | undefined; early?: boolean | undefined }
+/**
+ * What a finger, the mouse or a key went down on. `button` is there only if that was one that sends, and `beside` only if
+ * it was nothing that takes a tap itself: then a browser can give the tap to one of these.
+ */
+interface Press extends Was { on: EventTarget | null; nth?: number; x?: number; y?: number; button?: HTMLElement; beside?: Map<Element, Was> | undefined }
+/** Farther from a finger than this, in pixels, no browser looks for something that takes its tap. Safari on a phone looks 7, and not 12. */
+const REACH = 16;
+/** What every button that sends does now, and whether the page has just moved it. */
+const guards = new WeakMap<Element, { means: () => string | undefined; moved: () => boolean }>();
+
+function besideOf(target: EventTarget | null, x: number, y: number): Press["beside"] {
+  if (!(target instanceof Element) || target.closest(TAKES)) return undefined;
+  const near = [...document.querySelectorAll<HTMLElement>(TAKES)].filter((el) => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    return Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom)) <= REACH;
+  });
+  return new Map(near.map((el) => {
+    const guard = guards.get(el);
+    return [el, { stand: standOf(el), means: guard?.means(), early: guard?.moved() }];
+  }));
+}
 /** What is down now, a finger or the mouse. Each by itself, because one can rest somewhere while another one taps. */
 const fingers = new Map<number, Press>();
 /**
@@ -74,7 +96,9 @@ const clicks = (name: string, within?: number) => {
  */
 export function followPresses(host: Pick<Host, "subscribe">): void {
   for (const kind of ["click", "keydown", "input"]) addEventListener(kind, own, true);
-  addEventListener("pointerdown", ({ target, pointerId }) => { fingers.set(pointerId, last = { on: target, nth: ++count }); }, true);
+  addEventListener("pointerdown", ({ target, pointerId, clientX: x, clientY: y }) => {
+    fingers.set(pointerId, last = { on: target, nth: ++count, x, y, beside: besideOf(target, x, y) });
+  }, true);
   addEventListener("pointercancel", ({ pointerId }) => { fingers.delete(pointerId); }, true);
   addEventListener("pointerup", ({ pointerId, timeStamp }) => {
     // One that went down where the page could not see it, such as in a closed frame, meant nothing here.
@@ -169,14 +193,13 @@ export function useMoved(button: RefObject<HTMLElement | null>): Meant {
   };
   return {
     press: (el, by, means) => { if (last) Object.assign(last, { button: el, stand: standOf(el), means, early: by === "finger" && moved() }); },
-    isMeant: (el, by, means) => {
-      if (by === "key") return !key?.button || key.button === el && key.means === means && key.stand?.says === el.textContent;
-      if (moved()) return false;
-      // A screen reader can tap without any press. If there was one, it has to be on this button, as it is now.
-      if (!began) return true;
-      const now = standOf(el);
-      return began.button === el && !began.early && began.means === means && !(began.stand && now && hasMoved(began.stand, now));
+    misses: (el, by, means) => {
+      if (by === "finger") return moved() ? "changed" : !began || began.button !== el ? missOf(el, means) : isAsItWas(el, began, means) ? undefined : "changed";
+      if (!key?.button) return undefined;
+      if (key.button !== el) return key.button.isConnected ? "unclear" : "changed";
+      return key.means === means && key.stand?.says === el.textContent ? undefined : "changed";
     },
+    stands: (el, means) => { if (el) guards.set(el, { means, moved }); },
   };
 }
 
@@ -184,8 +207,39 @@ export function useMoved(button: RefObject<HTMLElement | null>): Meant {
 export interface Meant {
   /** Something went down on it. */
   press: (el: HTMLElement, by: "finger" | "key", means: string | undefined) => void;
-  /** Whether the click that is handled now began on it, and it stood there and did the same then. A key has no place, so there only what it did and said counts. */
-  isMeant: (el: HTMLElement, by: "finger" | "key", means: string | undefined) => boolean;
+  /**
+   * Why the click that is handled now was not meant for it, if it was not. It has to begin on it or right beside it, and the button has to stand
+   * there and do the same then. A key has no place, so there only what it did and said counts.
+   */
+  misses: (el: HTMLElement, by: "finger" | "key", means: string | undefined) => Miss | undefined;
+  /** For a tap that begins beside it. Call it whenever the button is drawn. */
+  stands: (el: HTMLElement | null, means: () => string | undefined) => void;
+}
+
+/** The page changed what stands there, or nobody can tell what the owner meant. */
+export type Miss = "changed" | "unclear";
+/** What stands beside a button is short, or the button would move for it. */
+export const UNCLEAR = "It was not clear what you meant, so nothing was sent.";
+
+const isAsItWas = (el: HTMLElement, was: Was, means?: string) => {
+  const now = standOf(el);
+  return !was.early && was.means === means && !(was.stand && now && hasMoved(was.stand, now));
+};
+
+/**
+ * Why the click that is handled now was not meant for this, if it was not. On a touch screen a browser gives a tap also to what is right
+ * beside the finger. That counts if the finger went down on nothing that takes a tap itself, if this stood there then as it does
+ * now, and if nothing came or went under the finger. Without any press it is a screen reader.
+ */
+export function missOf(el: HTMLElement, means?: string): Miss | undefined {
+  if (!began || beganOn(el) && !guards.has(el)) return undefined;
+  const { on, x, y, beside } = began;
+  if (!on) return "unclear";
+  if (document.elementFromPoint(x!, y!) !== on) return "changed";
+  // What takes a tap itself was meant itself.
+  if (!beside) return "unclear";
+  const was = beside.get(el);
+  return was?.stand && isAsItWas(el, was, means) ? undefined : "changed";
 }
 
 /** For a button that is no answer by itself: whether the click began on it, or without any press. */

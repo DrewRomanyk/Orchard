@@ -11,7 +11,7 @@ import { arrive, isUnheard, staysThere } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock, useSettings } from "./settings.ts";
 import { useNothingShown, type Shown } from "./shown.ts";
-import { beganOn, useMoved } from "./moved.ts";
+import { beganOn, UNCLEAR, useMoved, type Miss } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
 import { VoiceContext, useHost, useSent, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
@@ -54,9 +54,8 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   const own = useId();
   const mine = useRef<HTMLButtonElement>(null);
   const button = given ?? mine;
-  const { press, isMeant } = useMoved(button);
-  // Whether the owner reads that a tap was not meant for this.
-  const [missed, miss] = useState(false);
+  const { press, misses, stands } = useMoved(button);
+  const [missed, miss] = useState<Miss>();
   const { facts, changed } = shown;
   const reason = !online ? "Off until Orchard answers again."
     : changed.length ? "Off until you have read what changed."
@@ -69,7 +68,10 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   const draw = ({ name, onAct, look = "plain", title }: (typeof all)[number], i: number) => (
     <button
       key={i}
-      ref={i === 0 ? button : undefined}
+      ref={(one) => {
+        if (i === 0) button.current = one;
+        stands(one, means);
+      }}
       id={i === 0 ? own : undefined}
       type="button"
       title={title}
@@ -85,9 +87,9 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       // The second tap of a double tap was aimed at whatever was here before.
       onClick={(event) => {
         if (disabled || !facts || event.detail > 1) return;
-        const meant = isMeant(event.currentTarget, event.detail === 0 ? "key" : "finger", means());
-        miss(!meant);
-        if (meant) onAct(facts);
+        const why = misses(event.currentTarget, event.detail === 0 ? "key" : "finger", means());
+        miss(why);
+        if (!why) onAct(facts);
       }}
     >
       {name}
@@ -99,7 +101,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       {!second && changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
       {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div> : all.map(draw)}
       {reason ? <span className={hush === "all" || hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
-        : missed && <span className="hint" role="status">The page had just changed here, so nothing was sent.</span>}
+        : missed && <span className="hint" role="status">{missed === "changed" ? "The page had just changed here, so nothing was sent." : UNCLEAR}</span>}
       {!second && change.busy && <Sending text={sending} late={late} />}
     </div>
   );

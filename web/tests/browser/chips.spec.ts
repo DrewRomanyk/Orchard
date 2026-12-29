@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, presses, reads, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, expect, presses, reads, sidebar, tapRow, tapsBeside, test, type Orchard } from "./orchard.ts";
 
 // A thing that Orchard knows is one chip everywhere, and one menu belongs to it, to a task, a thread and a project.
 
@@ -201,6 +201,23 @@ test("a finger that went down on the button of another row opens no menu", async
   await lift();
   await noMenu(page);
   await page.touchscreen.tap(at.x, at.y);
+  await expect(menu(page)).toBeVisible();
+  // Before it has the keyboard, that would close the drawer too.
+  await expect.poll(() => page.evaluate(() => document.activeElement?.closest("[role=menu]") !== null)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(menu(page)).toHaveCount(0);
+  // Right beside it is near enough, but not on something else that takes a tap.
+  const near = (takes: boolean) => more.first().evaluate((el, takes) => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    for (let x = left - 6; x <= right + 6; x++) for (let y = top - 6; y <= bottom + 6; y++) {
+      const there = document.elementFromPoint(x, y);
+      if (there && !el.contains(there) && (there.closest("a, button, input, summary") !== null) === takes) return { x, y };
+    }
+    throw new Error("nothing like that is beside it");
+  }, takes);
+  await tapsBeside(page, await near(true), more.first());
+  await noMenu(page);
+  await tapsBeside(page, await near(false), more.first());
   await expect(menu(page)).toBeVisible();
 });
 

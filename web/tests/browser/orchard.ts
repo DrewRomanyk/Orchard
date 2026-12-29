@@ -46,6 +46,8 @@ export const testComponents = base.extend<{ url: string }>({
   }, { auto: true }],
 });
 
+/** What it says if the page changed nothing, and nobody can tell what the owner meant. */
+export const UNCLEAR = "It was not clear what you meant, so nothing was sent.";
 /** What a button says that took no tap because the page had just moved or changed it, or because the tap began on something else. */
 export const NOTHING_SENT = "The page had just changed here, so nothing was sent.";
 
@@ -73,6 +75,23 @@ export async function presses(page: Page, { x, y }: { x: number; y: number }): P
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
   return async () => void await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+/**
+ * A tap that goes down there, and that the browser gives to this one beside it. Safari says so only with the click, and tells the page that
+ * the finger went down on the box around both. Chrome gives this one the whole tap, so here the page is told what Safari tells it.
+ */
+export async function tapsBeside(page: Page, at: { x: number; y: number }, one: Locator, meanwhile: () => unknown = () => {}): Promise<void> {
+  const tells = (el: Element, kind: string, { x, y }: { x: number; y: number }) =>
+    el.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: 77, pointerType: "touch", clientX: x, clientY: y, detail: kind === "click" ? 1 : 0 }));
+  await page.evaluate(`window.tells = ${tells}`);
+  const says = (kind: string) => page.evaluate(({ kind, x, y }) => {
+    (window as unknown as { tells: typeof tells }).tells(document.elementFromPoint(x, y)!, kind, { x, y });
+  }, { kind, ...at });
+  await says("pointerdown");
+  await meanwhile();
+  await says("pointerup");
+  await one.evaluate((el, at) => { (window as unknown as { tells: typeof tells }).tells(el, "click", at); }, at);
 }
 
 /**
