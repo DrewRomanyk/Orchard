@@ -91,10 +91,13 @@ hang
   await approve(page).click();
   const checks = page.getByRole("main").getByRole("link", { name: /^Checks / });
   await expect(checks).toHaveText(/Unit tests failed$/, PLAYED);
+  // Else its end is news that the owner has to read before the tap.
+  await page.reload();
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
   await dock(page).getByRole("textbox").fill("Say it right.");
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
   // The work went on, and nothing is handed in yet.
+  await page.getByRole("region", { name: "Changes", exact: true }).locator("summary").filter({ hasText: "Implement" }).click();
   await expect(checks).toHaveText([/The one that must pass did$/, /When sent back: Unit tests failed$/], PLAYED);
   await expect(page.getByText("The newest save is “Said it right”")).toBeVisible();
   const task = page.url();
