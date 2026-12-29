@@ -529,9 +529,16 @@ async fn an_agent_that_fails_or_ends_without_a_design_is_no_dead_end() -> Result
     Ok(())
 }
 
+/// What the owner wrote while the designer waits at its limit.
+enum Meanwhile {
+    Nothing,
+    AnotherBrief,
+    ByHand,
+}
+
 /// The owner lets this account go on after its reset. `with` happens between the limit and the reset, and
 /// then they see what follows.
-async fn after_the_limit_of_a_designer(work: &Work, with: Option<&str>) -> Result<NextAfterLimit> {
+async fn after_the_limit_of_a_designer(work: &Work, with: Meanwhile) -> Result<NextAfterLimit> {
     let store = &work.desk.store;
     let known = KnownAs {
         own: Some("drew"),
@@ -564,8 +571,14 @@ async fn after_the_limit_of_a_designer(work: &Work, with: Option<&str>) -> Resul
         .end_run(&designer.worker, Ending::Failed, "Limit", Some(soon))
         .await?;
     store.confirm_stopped(&designer.worker).await?;
-    if let Some(text) = with {
-        done(store.revise(tap(), &work.task, text, 2).await?);
+    match with {
+        Meanwhile::Nothing => {}
+        Meanwhile::AnotherBrief => {
+            done(store.revise(tap(), &work.task, "Another", 2).await?);
+        }
+        Meanwhile::ByHand => {
+            done(store.revise_design(tap(), &work.task, "Mine", 2).await?);
+        }
     }
     let later = sqlx::query(
         "UPDATE runs SET limited_until=limited_until-7200,
@@ -582,7 +595,7 @@ async fn after_the_limit_of_a_designer(work: &Work, with: Option<&str>) -> Resul
 #[tokio::test]
 async fn a_designer_at_its_limit_goes_on_for_the_same_brief() -> Result<()> {
     let work = Work::accepted().await?;
-    let next = after_the_limit_of_a_designer(&work, None).await?;
+    let next = after_the_limit_of_a_designer(&work, Meanwhile::Nothing).await?;
     assert!(matches!(next, NextAfterLimit::GoesOn(_)), "{next:?}");
     let store = &work.desk.store;
     let ready = store.to_go_on("home").await?;
@@ -599,10 +612,13 @@ async fn a_designer_at_its_limit_goes_on_for_the_same_brief() -> Result<()> {
     assert_eq!(worker.generation, 2);
     work.is_never_built().await?;
 
-    let work = Work::accepted().await?;
-    let next = after_the_limit_of_a_designer(&work, Some("Another brief")).await?;
-    assert_eq!(next, NextAfterLimit::Asks(WhyAsks::Changed));
-    assert_eq!(work.desk.store.to_go_on("home").await?, []);
+    // Another brief ends the yes, and a design that the owner wrote themselves waits for them.
+    for with in [Meanwhile::AnotherBrief, Meanwhile::ByHand] {
+        let work = Work::accepted().await?;
+        let next = after_the_limit_of_a_designer(&work, with).await?;
+        assert_eq!(next, NextAfterLimit::Asks(WhyAsks::Changed));
+        assert_eq!(work.desk.store.to_go_on("home").await?, []);
+    }
     Ok(())
 }
 

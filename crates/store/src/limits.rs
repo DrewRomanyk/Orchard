@@ -760,6 +760,11 @@ async fn read(
                             WHERE v.space=n.space AND v.task=n.task AND v.revision=n.number)))
                     > (SELECT b.revision FROM step_yeses b WHERE b.space=p.space AND b.phase=p.id
                         ORDER BY b.number DESC LIMIT 1)
+                -- One by the owner's own hand waits for them, and they may want no other one.
+                OR p.designs=1 AND EXISTS (SELECT 1 FROM design_versions v
+                    WHERE v.space=p.space AND v.task=p.task AND v.phase IS NULL
+                    AND v.accepted=r.publication AND v.revision=(SELECT max(w.revision)
+                        FROM design_versions w WHERE w.space=p.space AND w.task=p.task))
                 OR r.publication<>(SELECT max(b.number) FROM step_yeses b
                     WHERE b.space=p.space AND b.phase=p.id) OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space
                 AND d.task=p.task AND d.at>a.at) AS changed
