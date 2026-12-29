@@ -136,6 +136,21 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
     add("LeftOut", vec![json(&full.left_out)]);
+    let parts = all(OptionalPart::ALL, |part| {
+        json(&Optional {
+            part,
+            advice: None,
+            fixed: None,
+            ..optional()
+        })
+    });
+    add("Optional", [vec![json(&optional())], parts].concat());
+    add("OptionalAdvice", vec![json(&optional_advice())]);
+    let alone = OffStep {
+        part_of: None,
+        ..off_step()
+    };
+    add("OffStep", vec![json(&off_step()), json(&alone)]);
     let quiet = Rollout {
         share: None,
         was: None,
@@ -501,7 +516,9 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Pack",
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
     );
-    add("Workflow", vec![json(&pack().workflows[0])]);
+    let mut plain = pack().workflows.remove(0);
+    plain.optional = None;
+    add("Workflow", vec![json(&pack().workflows[0]), json(&plain)]);
     add("SkillText", vec![json(&skill_text())]);
     add("Bundles", vec![json(&bundles())]);
     add("Refused", bundles().refused.iter().map(json).collect());
@@ -1009,6 +1026,8 @@ fn the_host_reads_what_the_client_sends() {
             "StartReview" => reads::<StartReview>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
             "Approval" => reads::<Approval>(name, &body, required),
+            "ChosenOptional" => reads::<ChosenOptional>(name, &body, required),
+            "LineOptional" => reads::<LineOptional>(name, &body, required),
             "LetMove" => reads::<LetMove>(name, &body, required),
             "ReadPlan" => reads::<ReadPlan>(name, &body, required),
             "MoveRollout" => reads::<MoveRollout>(name, &body, required),
