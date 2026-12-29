@@ -242,9 +242,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: exec mise exec -- node scripts/github/parts.mjs join
-      # Else the status says for good that the check runs, for example of a branch from before this workflow.
+      # Else the status says for good that the check runs, for example of a branch from before this workflow, or if this job was cut at its limit.
       - name: Say that nobody could join them
-        if: failure() && steps.join.outputs.said != 'yes' && env.IS_FORK == 'false'
+        if: (failure() || cancelled()) && steps.join.outputs.said != 'yes' && env.IS_FORK == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
