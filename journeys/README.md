@@ -14,6 +14,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Hear what really happened | [`what-is-told`](what-is-told.rs), above all when something went wrong |
 | Build on a change once it is merged | [`build-on-others`](build-on-others.rs), with merges, squashes and pull requests that Orchard opened |
 | Send my work, and follow it from then on | [`open-as-an-artifact`](open-as-an-artifact.rs), opened by a kind or by `gh`, with a stop at each point |
+| Have one change built, reviewed, repaired and merged while I am away | [`review-loop`](review-loop.rs), the whole story at [a made-up review service](review-service), with a killed Host. It says where Orchard still needs a tap. |
 | Know whether what I merged is live | [`merged-is-live`](merged-is-live.rs), with a small kind of its own. The deployments of GitHub have their own tests in [the kind](../kinds/deployment/README.md#tests) |
 | Let a new flag open step by step by itself, and go off when a number turns bad | [`open-a-flag`](open-a-flag.rs), with files as the flag and its number and a clock that the test turns. [`open-step-by-step`](open-step-by-step.rs) has everything that can go wrong with the time, a lost answer, a second Host or somebody's hand, without programs |
 | Let an agent ask for a pull request, and decide which ones leave without my tap | [`ask-to-open`](ask-to-open.rs), with a stop at each point |

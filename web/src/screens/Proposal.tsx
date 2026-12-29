@@ -278,7 +278,7 @@ function Task({ line, list, project, initiative, shows, fold, left, toggle, off,
           </div>
         )}
         <details open={shows} onToggle={(e) => { if (e.target === e.currentTarget && e.currentTarget.open !== shows) fold(e.currentTarget.open); }}>
-          <Summary id={briefOf(list, line)}>Whole brief</Summary>
+          <Summary id={briefOf(list, line)}>All about it</Summary>
           {shows && (
             <div className="grid grid-cols-[minmax(0,1fr)] gap-3 pt-1">
               {children}
@@ -314,12 +314,12 @@ function Task({ line, list, project, initiative, shows, fold, left, toggle, off,
  */
 function FromDrafts({ line, list: { drafts }, reworded }: { line: ProposalLine; list: Proposal; reworded: ReturnType<typeof rewordedIn> }) {
   const taken = drafts.find((one) => one.number === line.draft);
-  if (taken) return <p>Its design is <TheDraft draft={taken} />, word for word.</p>;
+  if (taken) return <p>Its brief is <TheDraft draft={taken} />, word for word.</p>;
   return reworded.map(({ draft, at }) => (
     at === line.key && !draft.earlier ? <Reworded key={draft.number} line={line} draft={draft} />
       : (
         <div key={draft.number} className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-          {at === line.key && <p>You gave the Lead <TheDraft draft={draft} /> with another message. No design here is that one word for word.</p>}
+          {at === line.key && <p>You gave the Lead <TheDraft draft={draft} /> with another message. No brief here is that one word for word.</p>}
           <More title={`Compare with “${draft.title}”`}>{() => <Reworded line={line} draft={draft} />}</More>
         </div>
       )
@@ -336,10 +336,10 @@ function Reworded({ line, draft }: { line: ProposalLine; draft: ProposalDraft })
   const [all, showAll] = useState(false);
   const before = draft.design;
   const rows = useMemo(() => (before !== undefined ? condense(compare(before, line.design)) : []), [before, line.design]);
-  if (before === undefined) return <p>The Lead wrote its design, because <TheDraft draft={draft} /> has none.</p>;
+  if (before === undefined) return <p>The Lead wrote its brief, because <TheDraft draft={draft} /> has none.</p>;
   return (
     <div role="group" aria-label="What differs from the draft" className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-      <p>Its design differs from <TheDraft draft={draft} />:</p>
+      <p>Its brief differs from <TheDraft draft={draft} />:</p>
       <Compared rows={all ? rows : rows.slice(0, MOST)} />
       {!all && rows.length > MOST && <Button variant="outline" className="justify-self-start" onClick={() => showAll(true)}>Show {count(rows.length - MOST, "more line")}</Button>}
     </div>
@@ -373,7 +373,7 @@ function Design({ line: { design, approves, untouched }, cut, open, showAll }: {
   const own = open && approves;
   const box = useRef<HTMLDivElement>(null);
   const text = <div className="rounded-lg border border-border px-4 py-3.5 sm:px-5"><WithChips><Doc text={cut ? design.split("\n", MOST).join("\n") : design} top={4} /></WithChips></div>;
-  const name = approves ? "Its design" : "The draft of its design";
+  const name = approves ? "Its brief" : "The draft of its brief";
   return (
     <div ref={box} tabIndex={-1} role="group" aria-label={name} className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
       <h3 className="font-semibold">{name}</h3>
@@ -396,7 +396,7 @@ function Starting({ line, accounts, usual, starter, sure, later, why, disabled, 
   const { starts } = line;
   const box = useRef<HTMLDivElement>(null);
   useHandsOver(box, "title");
-  if (!starts) return <p className="text-muted-foreground">Nothing of it starts. Its design stays a draft, and you approve that later.</p>;
+  if (!starts) return <p className="text-muted-foreground">Nothing of it starts. Its brief stays a draft, and you approve that later.</p>;
   if (later) return <p className="text-muted-foreground">It asks you before each start.</p>;
   const account = accounts?.find((a) => a.id === starter?.accountId);
   const lead = suggested(line, usual);
@@ -507,7 +507,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
     return held === undefined ? [] : [`“${line.title}” cannot start by itself. ${held} Or choose “Ask me first” for it.`];
   })[0];
   const accept = (
-    <Act look="go" change={change} shown={shown} about={approved.some(({ untouched }) => untouched) ? "untouched" : undefined} off={declining.busy ? "Off while the list is being declined." : !tasks.length ? "Every task is left out. Take one back, or decline the list." : unread ? `First show the whole design of “${unread.title}”.` : stuck} onAct={(was) =>
+    <Act look="go" change={change} shown={shown} about={approved.some(({ untouched }) => untouched) ? "untouched" : undefined} off={declining.busy ? "Off while the list is being declined." : !tasks.length ? "Every task is left out. Take one back, or decline the list." : unread ? `First show the whole brief of “${unread.title}”.` : stuck} onAct={(was) =>
       void change.send<Proposal[], AcceptProposal>(`${paths.project(list.projectId)}/proposals/accept`, {
         proposal: was.list.number, ...(was.leaves.length > 0 && { leaves: was.leaves }), ...was.from, flags: was.flags,
         starts: begins.flatMap(({ line }) => {
@@ -540,7 +540,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
       })}
       {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
       <p>
-        {approved.length > 0 && <>You approve the {approved.length === 1 ? "design" : "designs"} of <Titles of={approved} />.</>}
+        {approved.length > 0 && <>You approve the {approved.length === 1 ? "brief" : "briefs"} of <Titles of={approved} />.</>}
         {drafts.length > 0 && <> <Titles of={drafts} /> {drafts.length === 1 ? "stays a draft" : "stay drafts"} for later.</>}
         {approved.length > 0 && checks.length === 0 && " This project has no checks."}
         {left.length > 0 && <> <Titles of={left} /> {left.length === 1 ? "is" : "are"} left out, and no task is made of {left.length === 1 ? "it" : "them"}.</>}
