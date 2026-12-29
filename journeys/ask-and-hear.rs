@@ -130,6 +130,8 @@ struct World {
     state: Cell<&'static str>,
     checks: Cell<&'static str>,
     place: Cell<Option<&'static str>>,
+    /// When its source last changed it, if that says so.
+    changed: Cell<Option<i64>>,
     /// `None` if the source cannot tell.
     runs: RefCell<Option<Vec<Part>>>,
     /// The last look did not ask about this part.
@@ -154,6 +156,7 @@ impl World {
             state: Cell::new("open"),
             checks: Cell::new("passed"),
             place: Cell::new(Some("github.com/acme/site")),
+            changed: Cell::new(None),
             runs: Some(vec![]).into(),
             unasked: Cell::new(""),
         };
@@ -251,7 +254,7 @@ impl World {
             acts_as: None,
             reading: Reading {
                 version,
-                source_at: None,
+                source_at: self.changed.get(),
                 fields: fields.map(|(name, is)| (name.to_owned(), text(is))).into(),
                 entries: vec![],
                 more: false,
@@ -1217,6 +1220,23 @@ async fn a_part_that_is_only_a_proof_counts_like_any_other() -> Result<()> {
         world.unasked.set("");
         assert!(world.asks(MERGE).await?.is_some());
     }
+    Ok(())
+}
+
+/// The rule holds for the last state and for the old one, and nobody knows what is there now.
+#[tokio::test]
+async fn an_older_answer_lets_no_rule_act() -> Result<()> {
+    let world = World::by_itself().await?;
+    let says = |version, changed| {
+        world.version.set(version);
+        world.changed.set(Some(changed));
+    };
+    says(2, 20);
+    world.look().await?;
+    says(1, 19);
+    assert_eq!(world.holds(MERGE).await?, NotNow::Unknown);
+    says(2, 20);
+    assert!(world.asks(MERGE).await?.is_some());
     Ok(())
 }
 
