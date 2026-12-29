@@ -116,14 +116,20 @@ fn the_same_run_gets_the_words_once_and_goes_on_with_its_work() {
     assert_eq!(story.runs(), 1);
     // Once more, long after.
     orchard.tap(&path, &body);
-    assert_eq!(story.place.number(&format!("SELECT count(*) FROM events WHERE value='{WORDS}'")), Some(1));
+    assert_eq!(
+        story.place.number(&format!(
+            "SELECT count(*) FROM events WHERE value='{WORDS}'"
+        )),
+        Some(1)
+    );
     orchard.stop();
 }
 
 /// The words are on their way, and the owner thinks again.
 #[test]
 fn words_taken_back_on_the_way_reach_nobody() {
-    let (story, orchard) = Story::with(&HEARS.replace("say Now I look.", "wait 3\nsay Now I look."));
+    let (story, orchard) =
+        Story::with(&HEARS.replace("say Now I look.", "wait 3\nsay Now I look."));
     let (path, body) = story.tap(&orchard);
     let task = orchard.tap(&path, &body);
     let part = phase(&task, PART);
@@ -197,7 +203,9 @@ fn a_run_that_hears_nothing_refuses_and_keeps_nothing() {
     assert_eq!(part["status"], "working");
     assert_eq!(waiting(&part).len(), 0, "{part:#}");
     // The same words may still wait in line.
-    body.as_object_mut().unwrap().retain(|name, _| name != "steer" && name != "interrupt");
+    body.as_object_mut()
+        .unwrap()
+        .retain(|name, _| name != "steer" && name != "interrupt");
     orchard.tap(&path, &body);
     story.words_wait(&orchard);
     orchard.stop();

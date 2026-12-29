@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use super::{
-    Adapter, Answered, Antigravity, Assignment, Availability, Claude, Codex, Conversation, Ending,
-    Became, Exit, Failure, Heard, Kind, LineKind, LogLine, OwnerWords, Person, Reader, Reset, Steered,
-    Stream, Talks, WhyNot, at, check, environment, text,
+    Adapter, Answered, Antigravity, Assignment, Availability, Became, Claude, Codex, Conversation,
+    Ending, Exit, Failure, Heard, Kind, LineKind, LogLine, OwnerWords, Person, Reader, Reset,
+    Steered, Stream, Talks, WhyNot, at, check, environment, text,
 };
 use crate::{error::Result, run::Launch};
 
@@ -91,9 +91,13 @@ impl Adapter for StandIn {
     /// If its script has a step for that.
     fn talks(&self, assignment: &Assignment) -> Result<Talks> {
         let script = std::fs::read_to_string(&self.script).unwrap_or_default();
-        let mut steps = script.lines().filter_map(|line| line.split_whitespace().next());
+        let mut steps = script
+            .lines()
+            .filter_map(|line| line.split_whitespace().next());
         if !steps.any(|step| ["hear", "refuse"].contains(&step)) {
-            return Ok(Talks::No("This stand-in takes no words while it works".into()));
+            return Ok(Talks::No(
+                "This stand-in takes no words while it works".into(),
+            ));
         }
         let launch = Launch {
             stdin: Some(assignment.run.pipe()?),

@@ -21,8 +21,8 @@ use orchard_core::{
 use orchard_runner::{
     Adapter, Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand,
     Kind, LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded,
-    Reset, Run, RunFolder, Seen, Step, StepState, Stopped, Talks, TokenCommand, Traces, Waiting, park,
-    stop_guarded, stop_hidden,
+    Reset, Run, RunFolder, Seen, Step, StepState, Stopped, Talks, TokenCommand, Traces, Waiting,
+    park, stop_guarded, stop_hidden,
 };
 use orchard_store::{
     AtEnd, Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, ReachedLimit,
