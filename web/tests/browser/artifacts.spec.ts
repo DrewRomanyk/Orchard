@@ -962,6 +962,39 @@ for (const height of [130, 600]) {
   });
 }
 
+for (const height of [130, 640]) {
+  test(`a tap below a panel counts, also if the panel said right before it that it wants to be ${height} px high`, async ({ page, orchard }) => {
+    orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+    await orchard.open(FLAG);
+    const [line, its] = [page.getByText(/^All actions and permissions/), page.locator('iframe[title="Panel by orchard/flag-file"]')];
+    const frame = (await (await its.elementHandle())!.contentFrame())!;
+    await frame.waitForFunction("typeof say === 'function'");
+    // What React leaves for later waits here until the owner presses. A slow computer does the same.
+    await page.evaluate(() => {
+      const waits: (() => void)[] = [];
+      const post = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (this: MessagePort, ...all: unknown[]) { waits.push(() => Reflect.apply(post, this, all)); };
+      Object.assign(window, {
+        heard: new Promise<void>((done) => { addEventListener("message", () => done(), { once: true }); }),
+        draws: () => { MessagePort.prototype.postMessage = post; waits.forEach((go) => go()); },
+      });
+    });
+    await frame.evaluate(`say("ui/notifications/size-changed", { height: ${height} });`);
+    await page.evaluate(() => (window as unknown as { heard: Promise<void> }).heard);
+    await line.evaluate((el) => el.scrollIntoView({ block: "end" }));
+    const at = async () => (await line.boundingBox())!;
+    const was = await at();
+    const lift = await presses(page, { x: was.x + 20, y: was.y + was.height / 2 });
+    await page.evaluate(() => (window as unknown as { draws: () => void }).draws());
+    // Nothing on the page tells that there is nothing left to draw.
+    await page.waitForTimeout(200);
+    expect((await at()).y, "it stands still under the finger").toBe(was.y);
+    await lift();
+    await expect(doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" })).toBeVisible();
+    expect(await its.evaluate((el) => el.clientHeight)).toBe(height);
+  });
+}
+
 for (const late of ["kinds", "artifacts/art-flag"]) {
   test(`a yes names the words on screen, also while ${late} is still the old answer`, async ({ page, orchard }) => {
     const { mock } = orchard;
