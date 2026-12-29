@@ -192,6 +192,8 @@ export interface Then<T> {
   done?: (value: T) => void;
   /** Orchard said no, so nothing happened. It is not called while nobody knows. */
   refused?: (why: Refusal) => void;
+  /** The very same went out before, and nobody knows the end of that. Being signed out says nothing about it, only that nobody looked at this one. */
+  again?: boolean;
   /** What happens next, and what to focus. Only if the owner is still where they tapped. */
   next?: (value: T) => void;
   /** Of several, the first that is there. A function gets the answer. */
@@ -236,7 +238,7 @@ export function useChange(near = FRAME, keep = false): Change {
       if (stayed) then.next?.(outcome.value);
       if (stayed && then.focus && !writesElsewhere(had)) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
     }
-    if (outcome.kind === "refused") then.refused?.(outcome.refusal);
+    if (outcome.kind === "refused" && !(then.again && outcome.refusal.error === "signed_out")) then.refused?.(outcome.refusal);
     if (outcome.kind === "unknown") told?.("unknown");
     const text = outcome.kind === "refused" ? outcome.refusal.message
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +
