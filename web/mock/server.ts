@@ -2054,7 +2054,7 @@ export class Mock {
   /** The owner says by hand how far an accepted result is. */
   #say(task: T.Task, { resultId, flag, newest, point, reached, note = "" }: T.SayPoint): void {
     const { plan } = task;
-    const result = this.#delivered(task);
+    const result = this.#delivered(this.#one(task, { result: resultId }));
     if (result !== resultId || flag !== plan.flag || newest !== Math.max(0, ...plan.words.map((word) => word.number))) throw outdated("What is known about this task has changed.");
     if (point === "design_approved" || point === "accepted") throw new Refused("blocked", "Orchard knows this itself. Approve the brief or accept the result instead.");
     if (flag === undefined && (point === "flag_some" || point === "flag_everyone")) throw new Refused("blocked", "This task ships behind no flag.");

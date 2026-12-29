@@ -77,6 +77,59 @@ test("the owner reads what another version makes of each change, and approves ex
   expect(orchard.sent().at(-1)!.body).toMatchObject({ changes: { named: [{ name: "data", id: "t-late-1", merged: true }, { name: "watch", id: "t-late-3" }, { name: "mail" }], out: [{ id: "t-late-2" }], leftOut: [] } });
 });
 
+test("a yes to start counts for a change that comes back, and the owner reads that beside it", async ({ page, orchard }) => {
+  const task = takesOut(orchard);
+  const names = task.namesChanges!;
+  const [, page2, watch] = task.changes!;
+  Object.assign(page2!, { state: "out" });
+  names.changes = [names.changes[0]!, { name: "page", title: page2!.title, says: "Comes back", id: page2!.id, anew: true }, { name: "watch", title: watch!.title, says: "Stays", id: watch!.id }];
+  names.out = [];
+  await orchard.open("tasks/t-late?show=design");
+  const approve = page.getByRole("region", { name: "Approve r2" });
+  await expect(approve).toContainText("Refuse them on the page. Comes back.");
+  await expect(approve).toContainText("What you let start by itself counts for the change that comes back too.");
+  await expect(approve).not.toContainText("This takes");
+  names.changes[1] = { name: "page", title: page2!.title, says: "New", anew: true };
+  orchard.mock.changed([task.id], []);
+  await expect(approve).toContainText("counts for the new change too.");
+});
+
+test("the owner says of one change that it is merged, and of the flag only once each of them is", async ({ page, orchard }) => {
+  const task = several(orchard.mock);
+  const { plan } = task;
+  const [data, onPage, watch] = task.changes!;
+  const resultOf = ({ phaseIds }: { phaseIds: string[] }) => task.phaseDetails.findLast(({ id }) => phaseIds.includes(id))!.result!.id;
+  Object.assign(plan, { words: [], flag: "late-saves" });
+  delete data!.pullRequest;
+  await orchard.open("tasks/t-late?change=t-late-1");
+  const merged = page.getByRole("region", { name: "Is it merged and on?" });
+  await expect(merged).toContainText("That is about all of its changes, so you can say more about it once each of them is merged.");
+  await merged.getByText("Say it by hand").click();
+  await expect(merged.getByRole("radio")).toHaveCount(2);
+  await merged.getByRole("radio", { name: "It is merged", exact: true }).click();
+  await audit(page);
+  await merged.getByRole("button", { name: "Say so" }).click();
+  await expect(page.locator("#main")).toContainText("1 of 3 merged");
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-late/points", body: { resultId: resultOf(data!), flag: "late-saves", point: "merged", reached: true } });
+  await expect(line(page, data!.title)).toContainText("Merged.");
+
+  // The last one is out, so both that are left are merged now.
+  for (const phase of task.phaseDetails.filter(({ id }) => onPage!.phaseIds.includes(id))) {
+    phase.status = "done";
+    phase.result ??= { ...task.phaseDetails[0]!.result!, id: `res-${phase.id}` };
+    phase.result.decision = { kind: "accepted", at: "2026-12-21T09:00:00Z", by: "Sam", note: "" } as never;
+  }
+  watch!.state = "out";
+  plan.words.push({ number: 90, by: "repository", point: "merged", reached: true, resultId: resultOf(onPage!), at: "2026-12-21T09:00:00Z", readAt: "2026-12-21T09:00:00Z", fresh: true, proof: "" });
+  orchard.mock.changed([task.id], [task.projectId]);
+  await expect(page.locator("#main")).toContainText("2 of 2 merged");
+  await expect(merged).not.toContainText("once each of them is merged");
+  await merged.getByText("Say it by hand").click();
+  await merged.getByRole("radio", { name: "It is on for everyone", exact: true }).click();
+  await merged.getByRole("button", { name: "Say so" }).click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ resultId: resultOf(onPage!), flag: "late-saves", point: "flag_everyone", reached: true });
+});
+
 test("a design whose list of changes nobody can read is not approved", async ({ page, orchard }) => {
   const task = takesOut(orchard);
   task.namesChanges = { changes: [], out: [], wrong: "There are two changes “data”." };
