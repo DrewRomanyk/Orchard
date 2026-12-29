@@ -250,6 +250,29 @@ test("after the owner's change it says until when the page can still show what w
   assert.deepEqual([host.status().online, host.isRenewing()], [true, false]);
 });
 
+test("while everything loads after the owner's change, only what replaces an answer from after it is news of somebody else", async () => {
+  const { wire, host } = await open();
+  host.watch(THING);
+  host.watch("/api/slow");
+  await settle();
+  const event = (n: number) => wire.streams.at(-1)!.send(`id: ${n}\ndata: {"tasks":[],"projects":[],"threads":[]}\n\n`);
+  event(1);
+  await settle();
+  assert.equal(host.news(), 0, "at any other time every difference is news");
+  wire.held.add("GET /api/slow");
+  wire.thing = 2;
+  await host.change("/api/act", {}, THING);
+  await settle();
+  assert.deepEqual([host.peek(THING).value, host.isRenewing(), host.news()], [{ n: 2 }, true, 0], "that is the owner's own change");
+  wire.thing = 3;
+  event(2);
+  await settle();
+  assert.deepEqual([host.peek(THING).value, host.isRenewing(), host.news()], [{ n: 3 }, true, 1]);
+  await host.change("/api/act", {}, THING);
+  await settle();
+  assert.equal(host.news(), 1, "what was there is from before this one");
+});
+
 test("whoever comes after a change gets nothing from before it, also if a load for nobody was still on its way", async () => {
   const { wire, host } = await open();
   const leave = host.watch(THING);

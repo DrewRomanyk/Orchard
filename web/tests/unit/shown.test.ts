@@ -16,18 +16,27 @@ before(async () => {
 after(() => vite.close());
 
 /** What a button knows after each of these stood on the page, one after the other. */
-async function reads<T extends object>(names: Names<T>, ...stood: T[]): Promise<Shown<T>[]> {
+const reads = <T extends object>(names: Names<T>, ...stood: T[]) => readsWhile(names, ...stood.map((now) => ({ now })));
+
+/** The same, and whether the page was then still loading after a change of the owner's, and how much came from somebody else. */
+async function readsWhile<T extends object>(names: Names<T>, ...stood: { now: T; renewing?: boolean; news?: number; began?: T }[]): Promise<Shown<T>[]> {
   const { useShown } = (await vite.ssrLoadModule("/src/ui/shown.ts")) as typeof import("../../src/ui/shown.ts");
   const { HostContext } = (await vite.ssrLoadModule("/src/ui/use.ts")) as typeof import("../../src/ui/use.ts");
   const knew: Shown<T>[] = [];
+  const host = new Host({ tabs: tab() });
+  let drawn = 0;
+  host.isRenewing = () => stood[drawn]!.renewing ?? false;
+  host.news = () => stood[drawn]!.news ?? 0;
   function Button() {
     const [at, go] = useState(0);
-    knew[at] = useShown(stood[at], names);
+    drawn = at;
+    const { now, began } = stood[at]!;
+    knew[at] = began ? useShown(now, names, began) : useShown(now, names);
     // A change while it is drawn draws it again at once, with all that it remembers.
     if (at + 1 < stood.length) go(at + 1);
     return null;
   }
-  renderToStaticMarkup(createElement(HostContext, { value: new Host({ tabs: tab() }) }, createElement(Button)));
+  renderToStaticMarkup(createElement(HostContext, { value: host }, createElement(Button)));
   assert.equal(knew.length, stood.length);
   return knew;
 }
@@ -47,6 +56,31 @@ test("a change that takes nothing from what the owner read is then what they rea
   const names: Names<typeof result> = { commit: "the result", checks: (_, now) => (now === "passed" ? undefined : "a check") };
   const [first, then] = await reads(names, { ...result, checks: "running" }, result);
   assert.deepEqual([then!.facts, then!.changed, then!.round], [result, [], first!.round]);
+});
+
+test("what the owner changed themselves is no news, and what somebody else changed before the page had it all is", async () => {
+  const names = { commit: "the result", checks: "a check" };
+  const [old, late] = [{ ...result, commit: "a0" }, { ...result, commit: "b2" }];
+  const [before, own, all] = await readsWhile(names, { now: old, renewing: true }, { now: result, renewing: true }, { now: result });
+  assert.deepEqual([before!.facts, own!.facts, own!.changed], [undefined, undefined, []]);
+  assert.deepEqual([all!.facts, all!.changed], [result, []]);
+
+  const [read, told, then] = await readsWhile(names, { now: result, renewing: true }, { now: late, renewing: true, news: 1 }, { now: late, news: 1 });
+  assert.deepEqual([read!.facts, read!.changed], [undefined, []]);
+  assert.deepEqual([told!.facts, told!.changed], [result, ["the result"]]);
+  assert.deepEqual([then!.facts, then!.changed, then!.round], [result, ["the result"], told!.round]);
+
+  // What came was about something else, and only then the owner's own change arrived here.
+  const [, , last] = await readsWhile(names, { now: old, renewing: true }, { now: old, renewing: true, news: 1 }, { now: result, news: 1 });
+  assert.deepEqual([last!.facts, last!.changed], [result, []]);
+});
+
+test("whoever began before this was on the page is told what is different, also right after a change of their own", async () => {
+  const names = { commit: "the result", checks: "a check" };
+  const began = { ...result, commit: "a0" };
+  const [first, then] = await readsWhile(names, { now: result, began, renewing: true }, { now: result, began });
+  assert.deepEqual([first!.facts, first!.changed], [undefined, []]);
+  assert.deepEqual([then!.facts, then!.changed], [began, ["the result"]]);
 });
 
 test("one tap on two things is off while either changed, and reading counts only for what stood there of both", async () => {

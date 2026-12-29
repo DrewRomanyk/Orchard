@@ -61,6 +61,8 @@ interface Entry {
   again: boolean;
   /** Goes up when answers on their way must not be shown any more. */
   round: number;
+  /** How many changes of the owner's went out before it was asked for what is here. */
+  after: number;
   loaded: Loaded<unknown>;
 }
 
@@ -168,6 +170,7 @@ export class Host {
   /** How many changes the owner sent, and up to which of them everything on screen was loaded again. */
   #changes = 0;
   #renewed = 0;
+  #news = 0;
   /** Aborted when the session ends. Its identity also tells old answers from new ones. */
   #life = new AbortController();
   /** Whether this page is finding out who is signed in, and whether somebody signed in elsewhere since it asked. */
@@ -595,7 +598,7 @@ export class Host {
   #entry(path: string): Entry {
     let entry = this.#entries.get(path);
     if (!entry) {
-      entry = { users: 0, again: false, round: 0, loaded: NOTHING };
+      entry = { users: 0, again: false, round: 0, after: 0, loaded: NOTHING };
       this.#entries.set(path, entry);
     }
     return entry;
@@ -625,7 +628,7 @@ export class Host {
     try {
       do {
         entry.again = false;
-        const round = entry.round;
+        const [round, after] = [entry.round, this.#changes];
         const next = isLog(path) ? await this.#follow(path, entry, line.signal) : await this.#read(path, line.signal);
         if (life !== this.#life || line !== this.#line) return false;
         if (next === "signed_out") {
@@ -633,7 +636,9 @@ export class Host {
           return false;
         }
         if (next && round === entry.round) {
+          if (this.isRenewing() && entry.loaded.value !== undefined && entry.after === after) this.#news++;
           entry.loaded = next;
+          entry.after = after;
           this.#tell();
         } else if (round !== entry.round && isLook(path)) entry.again = true; // Nothing else asks for a look again.
       } while (entry.again && entry.users > 0);
@@ -760,6 +765,12 @@ export class Host {
    * before, so nobody begins to decide on that.
    */
   isRenewing = (): boolean => this.#renewed < this.#changes;
+
+  /**
+   * Goes up when, in that time, something was loaded again that was already from after the owner's change. Whatever is
+   * different then comes from somebody else.
+   */
+  news = (): number => this.#news;
 
   #changed(): Promise<boolean> {
     this.#changes += 1;

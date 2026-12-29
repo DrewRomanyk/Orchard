@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { useRenewing } from "./use.ts";
+import { useNews, useRenewing } from "./use.ts";
 
 /**
  * How to name each fact when it changes, or how to say what it was and what it is now. It says nothing
@@ -24,6 +24,8 @@ interface Held<T> {
   latest: T;
   changed: string[];
   round: number;
+  /** Only while nobody begins to read: the number of `useNews` when this stood there. */
+  news?: number;
 }
 
 /** What was confirmed before there was anything to read counts for nothing. */
@@ -40,31 +42,35 @@ export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.strin
  * The only exception is a change that `names` says nothing about. It is then what they read.
  *
  * What the owner saved themselves is no news to them. So nobody begins to read right after it, while the page can
- * still show what was there before. Whoever had begun already is told, because more than that can come with it.
+ * still show what was there before. Whoever had begun already is told, because more than that can come with it. And
+ * so is everybody of what somebody else changes meanwhile, because the words that it takes away could be read already.
  *
  * `began` is what the owner read when they began, if that was before this was on the page.
  */
 export function useShown<T extends object>(now: T | undefined, names: Names<T>, began = now): Shown<T> {
   const [held, hold] = useState<Held<T>>();
-  const renewing = useRenewing();
+  const [renewing, news] = [useRenewing(), useNews()];
+  const waits = renewing && Object.keys(names).length > 0;
   let next = held;
-  if (now && !held && renewing && Object.keys(names).length) next = undefined;
-  else if (now && !held) next = { facts: began ?? now, latest: began ?? now, changed: [], round: 0 };
-  else if (now && held && !same(held.latest, now)) {
+  if (now && (!held || (held.news !== undefined && (held.news === news || same(held.latest, now))))) {
+    const facts = waits ? now : (began ?? now);
+    if (!held || held.news !== (waits ? news : undefined) || !same(held.latest, facts)) next = { facts, latest: facts, changed: [], round: 0, ...(waits && { news }) };
+  } else if (now && held && !same(held.latest, now)) {
     const changed = (Object.keys(names) as (keyof T)[])
       .filter((key) => !same(held.facts[key], now[key]))
       .flatMap((key) => {
         const name = names[key];
         return (typeof name === "string" ? name : name(held.facts[key], now[key])) ?? [];
       });
-    if (!changed.length && !held.changed.length && !same(held.facts, now)) next = { ...held, facts: now, latest: now };
-    else next = { ...held, latest: now, changed: changed.length ? changed : held.changed, round: held.round + 1 };
+    if (!changed.length && !held.changed.length && !same(held.facts, now)) next = { ...held, facts: now, latest: now, ...(held.news !== undefined && { news }) };
+    else next = { facts: held.facts, latest: now, changed: changed.length ? changed : held.changed, round: held.round + 1 };
   }
   if (next !== held) hold(next);
   const read = useCallback((round: number) => {
     hold((h) => (h && h.round === round ? { ...h, facts: h.latest, changed: [] } : h));
   }, []);
-  return { facts: now && next?.facts, changed: next?.changed ?? [], round: next?.round ?? UNREAD, read };
+  const begun = next?.news === undefined ? next : undefined;
+  return { facts: now && begun?.facts, changed: begun?.changed ?? [], round: begun?.round ?? UNREAD, read };
 }
 
 /** For a button whose whole meaning is what the owner typed. */
