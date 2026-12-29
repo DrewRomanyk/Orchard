@@ -1,32 +1,56 @@
 [
  {
+  "file": "crates/store/src/holds.rs",
+  "line": 357,
+  "old": "WHERE is_here IS 1",
+  "new": "WHERE 1"
+ },
+ {
+  "file": "crates/store/src/holds.rs",
+  "line": 383,
+  "old": " AND NOT EXISTS (SELECT 1 FROM unclear)",
+  "new": " AND 1"
+ },
+ {
+  "file": "crates/store/src/holds.rs",
+  "line": 387,
+  "old": " UNION ALL SELECT 1 FROM unclear",
+  "new": ""
+ },
+ {
+  "file": "crates/store/src/wishes.rs",
+  "line": 700,
+  "old": " AND (p.line=? OR p.line IS NULL)",
+  "new": " AND (?<>'' OR 1)"
+ },
+ {
+  "file": "crates/store/src/copy.rs",
+  "line": 422,
+  "old": "false => \"AND ?4=?4\"",
+  "new": "false => \"AND ?4<>?4\""
+ },
+ {
   "file": "crates/store/src/schema.sql",
-  "line": 3411,
-  "old": " AND t.line = sendings.line",
-  "new": ""
+  "line": 2633,
+  "old": "BEFORE UPDATE OF task, line, result ON sendings",
+  "new": "BEFORE UPDATE OF text ON sendings"
  },
  {
   "file": "crates/store/src/schema.sql",
-  "line": 3417,
-  "old": " AND t.line = new.line",
-  "new": ""
+  "line": 2715,
+  "old": "BEFORE UPDATE OF task, phase, line ON create_wishes",
+  "new": "BEFORE UPDATE OF why ON create_wishes"
  },
  {
-  "file": "crates/store/src/drafted.rs",
-  "line": 26,
-  "old": "NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space=a.space AND c.artifact=a.id)",
-  "new": "0"
+  "file": "crates/store/src/schema.sql",
+  "line": 238,
+  "old": "BEFORE UPDATE OF space, id, task ON lines",
+  "new": "BEFORE UPDATE OF number ON lines"
  },
  {
-  "file": "crates/store/src/drafted.rs",
-  "line": 28,
-  "old": "AND c.line=s.line",
-  "new": ""
- },
- {
-  "file": "crates/store/src/drafted.rs",
-  "line": 28,
-  "old": "c.line=s.line",
-  "new": "a.id=s.artifact"
+  "file": "crates/store/src/schema.sql",
+  "line": 242,
+  "old": "CREATE TRIGGER IF NOT EXISTS a_change_goes_with_its_task BEFORE DELETE ON lines",
+  "new": "CREATE TRIGGER IF NOT EXISTS a_change_goes_with_its_task BEFORE UPDATE OF number ON lines"
  }
 ]
