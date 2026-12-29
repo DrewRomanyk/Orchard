@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import queue
+import select
 import shutil
 import socket
 import subprocess
@@ -36,7 +37,7 @@ class Server(ThreadingHTTPServer):
         self.refresh, self.accesses, self.gives = uuid.uuid4().hex, set(), {}
         self.asked, self.polls, self.late, self.is_admin = [], 0, None, False
         self.hosts, self.gone, self.sessions, self.starts, self.lasts = set(), set(), {}, 0, HOUR
-        self.takes, self.away, self.restless, self.counted = 0, set(), set(), 0
+        self.takes, self.slow_since, self.away, self.restless, self.counted = 0, None, set(), set(), 0
         self.is_away, self.holds, self.held, self.loses, self.ignores = False, False, [], False, False
         # How long a stop takes, and what somebody does just before it.
         self.stops_after, self.on_stop, self.refuses = 0, None, None
@@ -256,6 +257,16 @@ class Handler(BaseHTTPRequestHandler):
             self.connection.recv(1)
         self.server.waited.put(time.monotonic() - began)
 
+    def is_left_alone(self):
+        """Takes its time for an answer, and hears if nobody waits for it any more. How long that took counts from the first
+        question that was slow."""
+        all_ = self.server
+        all_.slow_since = all_.slow_since or time.monotonic()
+        if not select.select([self.connection], [], [], all_.takes)[0]:
+            return False
+        all_.waited.put(time.monotonic() - all_.slow_since)
+        return True
+
     def tell(self, status, said):
         body = said if isinstance(said, bytes) else json.dumps(said).encode()
         self.send_response(status)
@@ -267,7 +278,8 @@ class Handler(BaseHTTPRequestHandler):
         all_, url = self.server, urlsplit(self.path)
         body = self.rfile.read(int(self.headers.get("content-length", 0))).decode(errors="replace")
         all_.asked.append(url.path)
-        time.sleep(all_.takes)
+        if all_.takes and self.is_left_alone():
+            return self.connection.close()
         if all_.is_away:
             return self.connection.close()
         if url.path in all_.gives:
