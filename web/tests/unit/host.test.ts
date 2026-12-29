@@ -250,6 +250,39 @@ test("after the owner's change it says until when the page can still show what w
   assert.deepEqual([host.status().online, host.isRenewing()], [true, false]);
 });
 
+test("while everything loads after the owner's change, only what replaces an answer from after it is news of somebody else", async () => {
+  const { wire, host } = await open();
+  host.watch(THING);
+  host.watch("/api/slow");
+  await settle();
+  const event = (n: number) => wire.streams.at(-1)!.send(`id: ${n}\ndata: {"tasks":[],"projects":[],"threads":[]}\n\n`);
+  event(1);
+  await settle();
+  assert.equal(host.news(), 0, "at any other time every difference is news");
+  wire.held.add("GET /api/slow");
+  wire.thing = 2;
+  await host.change("/api/act", {}, THING);
+  await settle();
+  assert.deepEqual([host.peek(THING).value, host.isRenewing(), host.news()], [{ n: 2 }, true, 0], "that is the owner's own change");
+  wire.thing = 3;
+  event(2);
+  await settle();
+  assert.deepEqual([host.peek(THING).value, host.isRenewing(), host.news()], [{ n: 3 }, true, 1]);
+  await host.change("/api/act", {}, THING);
+  await settle();
+  assert.equal(host.news(), 1, "what was there is from before this one");
+
+  wire.held.add(`GET ${THING}`).add("POST /api/act");
+  const tap = host.change("/api/act", {}, THING);
+  wire.posts().at(-1)!.answer(200, { n: 4 });
+  await tap;
+  await settle();
+  assert.deepEqual([host.peek(THING).value, host.news()], [{ n: 4 }, 1]);
+  wire.reads().at(-1)!.answer(200, { n: 5 });
+  await settle();
+  assert.deepEqual([host.peek(THING).value, host.isRenewing(), host.news()], [{ n: 5 }, true, 2], "the answer to the tap was read too");
+});
+
 test("whoever comes after a change gets nothing from before it, also if a load for nobody was still on its way", async () => {
   const { wire, host } = await open();
   const leave = host.watch(THING);
@@ -1135,6 +1168,25 @@ test("words that the browser does not take count as ones that would be lost", as
   const { host } = await open({ words: { ...words(), write: () => false } });
   host.setDraft("new task", "Ring only by day");
   assert.equal(host.hasDrafts(), true);
+});
+
+test("what the browser keeps by now is what another window wrote there, unless this page could not write its own", async () => {
+  const kept = words();
+  let full = false;
+  const { host } = await open({ words: { ...kept, write: (whose, key, value) => !full && kept.write(whose, key, value) } });
+  assert.equal(host.keptDraft("new task"), undefined);
+  host.setDraft("new task", "Ring");
+  kept.all.set("new task", "Fewer bells");
+  assert.equal(host.draft("new task"), "Ring");
+  assert.equal(host.keptDraft("new task"), "Fewer bells");
+  kept.all.delete("new task");
+  assert.equal(host.keptDraft("new task"), "Ring", "it is still here");
+  host.setDraft("new task", "Ring");
+  full = true;
+  host.setDraft("new task", "Ring only by day");
+  assert.equal(host.keptDraft("new task"), "Ring only by day", "what stands there is older");
+  host.setDraft("note", "half a sen");
+  assert.equal(host.keptDraft("note"), "half a sen");
 });
 
 test("signing out takes the kept words along", async () => {

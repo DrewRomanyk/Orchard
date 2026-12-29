@@ -105,7 +105,7 @@ pub use interrupts::{EditsTo, Interrupt, InterruptView, Interrupted, Interruptin
 pub use kinds::{ChosenPerson, KindYes};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use lead_marks::{Mark, MarkKind, MarkedLead};
-pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
+pub use leads::{Begins, LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
 pub use limits::{
     AfterLimitView, AgreedAtLimit, AtEnd, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit,
