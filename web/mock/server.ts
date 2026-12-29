@@ -425,6 +425,7 @@ export class Mock {
 
   /** All of it or nothing, so everything that can be refused comes first. */
   #beginWithLead(body: T.BeginWithLead): string {
+    if (body.initiative !== undefined && body.newInitiative) throw new Refused("invalid", "Name an initiative, or a new one. Not both.");
     const { project: fresh, newInitiative: aim } = body;
     if ((body.projectId === undefined) === (fresh === undefined)) throw new Refused("invalid", "Name a project, or a new one. Not both.");
     if (!body.text?.trim() && body.draft === undefined) throw new Refused("invalid", "Say what you want.");
@@ -450,7 +451,7 @@ export class Mock {
       ...(body.text !== undefined && { text: body.text }), ...(body.thread && { thread: body.thread }), ...(body.draft !== undefined && { draft: body.draft }), ...(initiative !== undefined && { initiative }),
       ...(body.signedIn !== undefined && { signedIn: body.signedIn }), ...(body.pause !== undefined && { pause: body.pause }),
     });
-    return project.id;
+    return [project.id, ...(aim ? [initiative!] : [])].join(" ");
   }
 
   #writeToLead(projectId: string, body: T.WriteToLead): void {
@@ -459,7 +460,9 @@ export class Mock {
     if (text === "") throw new Refused("invalid", "The message is empty.");
     if (text !== undefined && text.length > LONGEST_MESSAGE) throw new Refused("invalid", `The message has ${text.length} characters. At most ${LONGEST_MESSAGE} are possible.`);
     if (text === undefined && body.thread) throw new Refused("invalid", "Say what the Lead should do with the thread.");
-    if (text === undefined && body.initiative) throw new Refused("invalid", "Say what the Lead should do in the initiative.");
+    if (body.initiative !== undefined && body.newInitiative) throw new Refused("invalid", "Name an initiative, or a new one. Not both.");
+    if (body.newInitiative) this.#aim(body.newInitiative);
+    if (text === undefined && (body.initiative || body.newInitiative)) throw new Refused("invalid", "Say what the Lead should do in the initiative.");
     const account = this.#account(body.accountId);
     if (!body.working && !account.available && !account.limit) throw new Refused("blocked", account.why ?? `${account.name} is not available.`);
     if (!body.working) {
@@ -481,10 +484,13 @@ export class Mock {
     if (!working && lead.isEnding)
       throw new Refused("blocked", "Orchard has not confirmed yet that the last worker stopped. If this takes longer than a minute, the end of its log says what may still run. End that, or restart your computer.");
     if (text !== undefined) {
-      const initiative = this.#openIn(projectId, body.initiative);
+      this.#openIn(projectId, body.initiative);
       const thread = body.thread && this.thread(body.thread.threadId);
       const no = thread && this.threads.handOver(thread, projectId, body.thread!.newest);
       if (no) throw new Refused(...no);
+      // All that can be refused came before.
+      const made = body.newInitiative && this.#newInitiative(projectId, { requestId: "", ...body.newInitiative });
+      const initiative = made ?? this.#openIn(projectId, body.initiative);
       this.leftForLead(projectId, text, thread && { threadId: thread.id, begins: this.threads.shown(thread.id).begins, newest: body.thread!.newest }, body.about, initiative && { initiativeId: initiative.id, name: initiative.name }, this.#give(projectId, body.draft));
       if (thread) this.changed([], [], [thread.id]);
     }
@@ -1258,7 +1264,10 @@ export class Mock {
       if (!repeat) this.#setMayCreate(id, body);
       return this.#mayCreate(id);
     }
-    if (kind === "beginnings") return { projectId: repeat ?? this.#beginWithLead(body) } satisfies T.Begun;
+    if (kind === "beginnings") {
+      const [projectId, initiativeId] = (repeat ?? this.#beginWithLead(body)).split(" ");
+      return { projectId: projectId!, ...(initiativeId !== undefined && { initiativeId }) } satisfies T.Begun;
+    }
     if (kind === "projects" && !id) return repeat ? this.project(repeat) : this.#newProject(body);
     if (kind === "projects" && part === "tasks") return repeat ? this.#full(this.task(repeat)) : this.#newTask(id, body);
     if (kind === "projects" && part === "reviews") return repeat ? this.#full(this.task(repeat)) : this.#newReview(id, body);

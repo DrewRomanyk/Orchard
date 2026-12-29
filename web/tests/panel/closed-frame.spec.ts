@@ -1,3 +1,4 @@
+// Guards leaves: nothing gets out of a panel
 import { expect, test, type Page } from "@playwright/test";
 import { serve, Stranger } from "./trial.ts";
 

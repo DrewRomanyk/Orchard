@@ -925,6 +925,8 @@ export type BeginWithLead = {
 /** The project that the tap made or gave a Lead. */
 export type Begun = {
   projectId: string,
+  /** The initiative that it made with the message. */
+  initiativeId?: string,
 };
 
 export type BringBack = {
@@ -5762,6 +5764,11 @@ export type WriteToLead = {
   /** With a text: the open initiative of the project in which the owner wants it. */
   initiative?: string,
   /**
+   * With a text: one that the same tap makes for it, or nothing happens. Not together with
+   * `initiative`.
+   */
+  newInitiative?: NewAim,
+  /**
    * The Lead gets this draft of a connected tool to read, and it waits for the owner no more.
    * Without a text the message says to make a task of it.
    */
@@ -6078,5 +6085,5 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   WorkflowPhase: { accept: "SuggestedAccept" },
   WouldAct: { byItself: "ActsThen" },
   WriteInThread: { asks: "Asks" },
-  WriteToLead: { thread: "UpTo", about: "About" },
+  WriteToLead: { thread: "UpTo", about: "About", newInitiative: "NewAim" },
 };

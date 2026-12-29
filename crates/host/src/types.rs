@@ -693,7 +693,12 @@ sent! {
     struct NewFolder { path: String, }
 
     /// The project that the tap made or gave a Lead.
-    struct Begun { project_id: Id, }
+    struct Begun {
+        project_id: Id,
+        ;
+        /// The initiative that it made with the message.
+        initiative_id: Id,
+    }
 
     struct OneFolder {
         name: String,
@@ -3830,6 +3835,9 @@ received! {
         about: Option<About>,
         /// With a text: the open initiative of the project in which the owner wants it.
         initiative: Option<Id>,
+        /// With a text: one that the same tap makes for it, or nothing happens. Not together with
+        /// `initiative`.
+        new_initiative: Option<NewAim>,
         /// The Lead gets this draft of a connected tool to read, and it waits for the owner no more.
         /// Without a text the message says to make a task of it.
         draft: Option<i64>,

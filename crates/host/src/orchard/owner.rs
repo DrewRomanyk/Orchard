@@ -1921,10 +1921,11 @@ impl OwnerDesk for Orchard {
         } else if write.about.is_some() {
             let why = "Say what the Lead should know or do about that.";
             return Err(Refusal::new(Problem::Invalid, why));
-        } else if write.initiative.is_some() {
+        } else if write.initiative.is_some() || write.new_initiative.is_some() {
             let why = "Say what the Lead should do in the initiative.";
             return Err(Refusal::new(Problem::Invalid, why));
         }
+        let aim = plans::new_aim(&write.new_initiative, &write.initiative)?;
         let tap = tap(owner, &write.request_id);
         // A Lead at work gets the message whatever its tool says now. Nothing starts.
         if !write.working && !self.store.was_made(tap).await? {
@@ -1962,6 +1963,7 @@ impl OwnerDesk for Orchard {
                 newest: up_to.newest,
             }),
             initiative: write.initiative.as_deref(),
+            aim,
             draft: write.draft,
         });
         // What the Lead asks its tool for is its own setting, which the store reads.

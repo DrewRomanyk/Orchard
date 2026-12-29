@@ -41,9 +41,11 @@ A restart of a dead session counts as a new worker, because the first process mi
 
 ### A Lead may start workers
 
-**Accepted on 2026-12-22. Not built, see issue old-8.** A Lead that the owner started may start any workers for its project, also Claude workers on a Claude subscription. A project or an initiative limits how many tasks run at once.
+**Accepted on 2026-12-22. Not built, see issue old-8.** A Lead that the owner started may start any workers for its project, but none on a Claude subscription. A project or an initiative limits how many tasks run at once.
 
-Anthropic says that `claude -p` and third-party apps [draw from the limits of the plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). No page says whether a Claude session may start others through a separate tool. The remaining risk is Drew's choice. A comment from somebody else and an automatic restart still never start work on a Claude subscription.
+**On a Claude subscription a Lead alone never starts anything, since 2026-12-28.** Nothing runs there unless the owner approved it for that task or action. This replaces the choice of 2026-12-22, which let such a Lead start Claude workers too. One yes of the owner may name several tasks, such as a Lead's list, if it says for each that it runs on the Claude plan.
+
+Anthropic says that `claude -p` and third-party apps [draw from the limits of the plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). No page says whether a Claude session may start others through a separate tool. A comment from somebody else and an automatic restart still never start work on a Claude subscription.
 
 ### Which models a tool offers
 
@@ -190,6 +192,7 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 **Where the page says so, changed on 2026-12-25:** the account and who pays stand under "Details" at the prompt for a new task. In front of its button stands only what costs money for each use, what the owner has to read before a start, and what is in the way. Before, all of it stood there each time, and the owner found it in the way (old-566). If one of these facts changes meanwhile, the tap still sends nothing before the owner read it.
 
 - **The same tap can make what is missing, decided on 2026-12-27** (old-723). A new task is a prompt and nothing else, so the form for writing one is gone. In a project without a Lead the owner chooses its account and model at the prompt, and in a new project also the name and the folder. All of that and the start happen together or not at all, and only the account on screen starts. The folder of a new project gets a fresh git repository beside the other projects, at the path that stood on screen. It never takes the place of anything, nothing is made on GitHub, and if the tap is refused the folder goes again. A worker's question does not start this Lead before the owner allows it in the settings.
+- **A new initiative is a prompt too, decided on 2026-12-28.** The tap makes the initiative and gives its words to the Lead, which starts as for a new task. Both happen or neither, and the same tap again finds what it made. If the Lead cannot start and the page knows it, nothing is made and the words stay in the field. If its run fails after the tap, the initiative and the message stay and start nothing. The Lead gets no right to change the initiative.
 - **The right to start belongs to the tap, never to the message.** If the Lead is at work, the message waits. If that run fails, the message stays and starts nothing, whatever happens later, and the page says that it waits for a tap.
 - **The same holds for a thread and for a note to the worker of a task.** Another wording for a message that waits, or taking it back, starts nothing either and gives no right. [What the owner can choose there](017-threads.md#words-to-an-agent-at-work).
 - **The conversation belongs to the project** and outlives every run. The next Lead gets the last 20 messages and every one without an answer.
