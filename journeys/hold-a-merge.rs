@@ -22,6 +22,7 @@ use sqlx::Result;
 
 const MERGE: &str = "merge";
 const ADDRESS: &str = "https://github.com/tide/timer/pull/7";
+const OTHER: &str = "https://github.com/tide/timer/pull/8";
 
 fn field(name: &str, test: Test) -> Vec<Condition> {
     vec![Condition {
@@ -144,6 +145,13 @@ impl Change {
             task,
             id: ids.artifact,
         };
+        // Without this the store lets nothing out at all.
+        let (store, files) = (&change.desk.store, BTreeMap::new());
+        done(
+            store
+                .agree_to_kind(tap(), "letter", "files", &files)
+                .await?,
+        );
         change.reads(&good("one")).await?;
         let choice = Choice {
             who: Who::ByItself,
@@ -453,31 +461,60 @@ async fn a_hold_that_nobody_can_read_stops_it_too() -> Result<()> {
 /// The program has everything ready and asks for the last time. A hold from right before that counts.
 #[tokio::test]
 async fn a_hold_in_the_last_moment_still_stops_it() -> Result<()> {
-    for at_its_source in [false, true] {
+    for by in ["nobody", "the owner", "a label"] {
         let change = Change::open().await?;
-        let store = &change.desk.store;
-        let plan = change.plan().await?.expect("it is ready");
         let operation = outside::request();
         let tapped = done(change.taps_as(MERGE, &operation).await?);
-        match at_its_source {
-            true => change.reads(&held("one")).await?,
-            false => drop(change.hold().await?),
+        match by {
+            "the owner" => drop(change.hold().await?),
+            "a label" => change.reads(&held("one")).await?,
+            _ => {}
         }
-        let sent = store.send_tapped("home", &tapped, &operation, &change.kind, 9);
-        assert!(!sent.await?, "{at_its_source}");
+        let sent = (change.desk.store).send_tapped("home", &tapped, &operation, &change.kind, 9);
+        assert_eq!(sent.await?, by == "nobody", "a tap, held by {by}");
+    }
+    for is_held in [false, true] {
         let change = Change::open().await?;
-        let store = &change.desk.store;
-        let plan = change.plan().await?.or(Some(plan)).unwrap();
-        change.hold().await?;
-        let why = store.send_prepared("home", &plan, 9).await?.unwrap_err();
-        assert!(why.contains("holds this merge"), "{why}");
+        let plan = change.plan().await?.expect("it is ready");
+        if is_held {
+            change.hold().await?;
+        }
+        let sent = change.desk.store.send_prepared("home", &plan, 9).await?;
         let began = "SELECT count(*) FROM artifact_actions WHERE state='running'";
-        let began: i64 = sqlx::query_scalar(began)
-            .fetch_one(&change.desk.raw)
-            .await?;
-        assert_eq!(began, 0, "nothing is written down as sent");
+        let began = sqlx::query_scalar(began).fetch_one(&change.desk.raw);
+        let began: i64 = began.await?;
+        assert_eq!((sent.is_ok(), began), (!is_held, i64::from(!is_held)));
+        if let Err(why) = sent {
+            assert!(why.contains("holds this merge"), "{why}");
+        }
     }
     Ok(())
+}
+
+/// It is about this one change and no setting. Everything else merges as before.
+#[tokio::test]
+async fn a_hold_on_one_change_holds_no_other() -> Result<()> {
+    let mut change = Change::open().await?;
+    let held = change.id.clone();
+    change.hold().await?;
+    let store = &change.desk.store;
+    let kept = store.kept_at_artifact("home", &held).await?;
+    assert!(kept.is_empty(), "a hold is told as one: {kept:?}");
+    let kept = store.kept_at_task("home", &change.task).await?;
+    assert!(kept.is_empty(), "{kept:?}");
+    let mut new = outside::letter("8", &change.task);
+    new.link = Some(OTHER);
+    change.id = outside::link(store, "home", new).await?.artifact;
+    let mut look = good("one");
+    look.link = Some(OTHER.into());
+    change.reads(&look).await?;
+    let id = goes(change.by_rule().await?);
+    let of = "SELECT artifact FROM artifact_actions WHERE id=?";
+    let of = sqlx::query_scalar(of).bind(&id).fetch_one(&change.desk.raw);
+    let of: String = of.await?;
+    assert_eq!(of, change.id);
+    change.id = held;
+    change.rests_as(Merging::Held, "the first one").await
 }
 
 /// Two kinds know the same pull request. A hold is about the change, whoever would merge it.
