@@ -2106,6 +2106,17 @@ pub fn inbox(
     let mut items: Vec<_> = (tasks.clone())
         .flat_map(|task| about(task, &known.tasks, around))
         .collect();
+    for one in &around.rollouts {
+        let task = known.put_away.iter().find(|task| task.id == one.task);
+        let detail = task.and_then(|task| {
+            let names = (task.title.as_str(), task.project_name.as_str());
+            rollouts::asks_although_put_away(one, &around.outside, names)
+        });
+        items.extend(
+            task.zip(detail)
+                .map(|(task, detail)| flag_asks(task, one, detail)),
+        );
+    }
     // What they looked at stands with its task.
     items.retain(|item| {
         let request = item.request_id.as_ref();
@@ -2586,6 +2597,21 @@ fn item(task: &store::TaskSummary) -> InboxItem {
     }
 }
 
+fn flag_asks(task: &store::TaskSummary, one: &store::RolloutView, detail: String) -> InboxItem {
+    InboxItem {
+        id: format!("{}:rollout:{}", task.id, one.id),
+        section: Section::NeedsYou,
+        kind: InboxKind::Rollout,
+        title: match one.flag_title == task.title {
+            true => "Its flag stands still".into(),
+            false => format!("The flag {} stands still", one.flag_title),
+        },
+        detail,
+        at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
+        ..item(task)
+    }
+}
+
 fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
     let approved = task.publication.as_ref().map(|p| p.revision);
     let mut items = Vec::new();
@@ -2663,21 +2689,9 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
         });
     }
     for one in around.rollouts.iter().filter(|one| one.task == task.id) {
-        let Some(detail) = rollouts::asks_owner(one, &around.outside) else {
-            continue;
-        };
-        items.push(InboxItem {
-            id: format!("{}:rollout:{}", task.id, one.id),
-            section: Section::NeedsYou,
-            kind: InboxKind::Rollout,
-            title: match one.flag_title == task.title {
-                true => "Its flag stands still".into(),
-                false => format!("The flag {} stands still", one.flag_title),
-            },
-            detail,
-            at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
-            ..item(task)
-        });
+        items.extend(
+            rollouts::asks_owner(one, &around.outside).map(|detail| flag_asks(task, one, detail)),
+        );
     }
     for news in around.news.iter().filter(|news| news.task == task.id) {
         let Some((many, since)) = asks_for(news, task.plan.stage) else {

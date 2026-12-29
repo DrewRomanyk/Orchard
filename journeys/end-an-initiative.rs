@@ -1239,6 +1239,10 @@ const STILL: &[(&str, &str)] = &[
     ("move_on", "the drop ended what it would move"),
     ("may_still_move", "the drop ended what it would move"),
     ("tap_rollout", "the drop ended what it is about"),
+    (
+        "saw_flag",
+        "the drop ended what it is about, see `open-step-by-step`",
+    ),
 ];
 
 /// The names of the methods that write, read from the store itself.
