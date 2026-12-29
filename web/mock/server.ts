@@ -1130,7 +1130,8 @@ export class Mock {
       this.posts.push({ path: url.pathname, body });
       if (this.slow) await new Promise((done) => setTimeout(done, this.slow));
       const answer = this.#change(path, body as never, this.#seen.get(body.requestId));
-      this.#seen.set(body.requestId, (answer as { id?: string }).id ?? (answer as Partial<T.Begun>).projectId ?? "done");
+      const { projectId, initiativeId } = answer as Partial<T.Begun>;
+      this.#seen.set(body.requestId, (answer as { id?: string }).id ?? ([projectId, initiativeId].filter(Boolean).join(" ") || "done"));
       if (this.loseAnswers) return void req.socket.destroy();
       return reply(200, answer);
     } catch (error) {
@@ -1176,6 +1177,7 @@ export class Mock {
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies T.SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
     if (kind === "left-runs") return w.leftRuns;
+    if (kind === "workflow-uses") return this.#workflowUses();
     if (kind === "readers") return this.#readers();
     if (kind === "drafts") return id ? found([...w.drafts, ...this.given].find((one) => one.number === Number(id))) : w.drafts;
     if (kind === "initiatives") return id ? this.#initiative(this.initiative(id)) : this.initiatives.map((one) => ({ ...one, priority: this.home.ofInitiative(one) }));
@@ -2819,6 +2821,17 @@ export class Mock {
     if (!trial) return;
     Object.assign(trial, how);
     this.changed([], [id]);
+  }
+
+  /** So many open tasks keep an earlier text of a workflow, by its ID. */
+  readonly earlier = new Map<string, number>();
+
+  #workflowUses(): T.WorkflowUse[] {
+    const open = this.world.tasks.filter(({ stage }) => stage !== "done" && stage !== "dropped");
+    return this.world.packs.flatMap(({ workflows }) => workflows).flatMap(({ id, name }) => {
+      const tasks = open.filter(({ workflow }) => workflow === name).length;
+      return tasks ? [{ workflow: id, tasks, earlier: this.earlier.get(id) ?? 0 }] : [];
+    });
   }
 
   /** What the owner set, by project. */

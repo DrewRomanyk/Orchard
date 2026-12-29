@@ -324,7 +324,7 @@ const still = EVERY_KIND.filter(name => !need.kinds.includes(name));
 if (still.length > 0) leftOut.push(`The own tests of the kinds ${still.join(", ")}`);
 if (need.pack) step("Skill pack", [...python, "--no-project", "scripts/pack-engineering.py", "--check"], { isBrief });
 else leftOut.push("Skill pack");
-if (need.join) step("Script: try", [process.execPath, "--test", "scripts/try.test.mjs"]);
+if (need.join) step("Script: try", [process.execPath, "--test", "scripts/github/asks.test.mjs", "scripts/try.test.mjs", "scripts/wait.test.mjs"]);
 if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/callers.test.mjs"]);
 else leftOut.push("The tests of scripts/callers.mjs");
 if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.test.mjs"]);

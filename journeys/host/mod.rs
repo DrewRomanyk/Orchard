@@ -264,6 +264,7 @@ impl OwnerDesk for Desk {
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
         show left_runs() -> Vec<LeftRun> = vec![samples::left_run()];
+        show workflow_uses() -> Vec<WorkflowUse> = vec![samples::workflow_use()];
         show threads() -> Vec<Thread> = vec![samples::thread(LeadStatus::Idle)];
         show readers() -> Vec<Reader> = vec![samples::reader()];
         show drafts() -> Vec<Draft> = vec![samples::draft()];

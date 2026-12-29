@@ -22,6 +22,7 @@ const ANSWERS: Record<string, string> = {
   "/api/packs": "Pack",
   "/api/packs/*/skills/*": "SkillText",
   "/api/bundles": "Bundles",
+  "/api/workflow-uses": "WorkflowUse",
   "/api/projects/*/tasks": "TaskSummary",
   "/api/tasks": "TaskSummary",
   "/api/tasks/*": "Task",

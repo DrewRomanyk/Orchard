@@ -137,9 +137,9 @@ export const notesOf = (id: string, account: Account | undefined, paused?: Pause
 export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, above, undo, ways, waits = false, draft = false, children }: {
   above?: ReactNode; ways?: ReactNode; undo?: () => void; waits?: boolean; draft?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text"> & { told: unknown; set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
 }) {
-  const { hash } = usePlace();
+  const place = usePlace();
   const field = useRef<HTMLTextAreaElement>(null);
-  useGoesOnTyping(field, hash);
+  useGoesOnTyping(field, place);
   // The key does not send later by itself: who answers and what that costs may not have been on the page yet. So the page says that it did nothing.
   const [lost, lose] = useState<string>();
   const isLost = lost === text;
@@ -371,7 +371,10 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       if (text || draft) written.tell(tapped);
       void change.send<unknown, Body>(to.talk, told, {
         at,
-        say: told.interrupt ? `${begins ? "The initiative is there. " : ""}Interrupted. ${GOES_ON_SOON}` : begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); putAway(host, written.key, told.text); done?.(told.about); }, refused: (why) => { if (why.error !== "signed_out") over(); }, copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }),
+        say: told.interrupt ? `${begins ? "The initiative is there. " : ""}Interrupted. ${GOES_ON_SOON}` : begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); putAway(host, written.key, told.text); done?.(told.about); },
+        // Without an ID the page lets go of it after signing in, see `anew`. One with an ID would stay unknown, though a first one that nobody looked at did not happen.
+        refused: (why) => { if (why.error !== "signed_out" || requestId !== undefined) over(); }, again: written.told !== undefined,
+        copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }),
       });
     }}>{says ?? SEND}</Act>
   );

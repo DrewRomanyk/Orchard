@@ -42,7 +42,7 @@ const allowing = (sample("accounts") as Account[]).map(({ id }) => paths.read.al
 
 const common = {
   "/api/session": sample("session"), [paths.read.projects]: sample("projects"), [paths.read.accounts]: sample("accounts"),
-  [paths.read.packs]: sample("packs"), [paths.read.bundles]: sample("bundles"), [paths.read.leftRuns]: sample("host/LeftRun"), [paths.read.inbox]: sample("inbox"), [paths.read.allTasks]: sample("tasks"),
+  [paths.read.packs]: sample("packs"), [paths.read.bundles]: sample("bundles"), [paths.read.workflowUses]: sample("host/WorkflowUse"), [paths.read.leftRuns]: sample("host/LeftRun"), [paths.read.inbox]: sample("inbox"), [paths.read.allTasks]: sample("tasks"),
   [paths.read.initiatives]: sample("host/InitiativeSummary"), [paths.read.artifacts]: [],
   ...Object.fromEntries(allowing.map((path) => [path, sample("host/Allowing")[0]])),
 };

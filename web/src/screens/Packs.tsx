@@ -1,40 +1,107 @@
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, type ReactNode } from "react";
+import { cn } from "cn";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Bundle, BundlePart, Bundles, Optional, Pack, Refused, Skill, Workflow } from "../api/types.ts";
+import type { Bundle, BundlePart, Bundles, Optional, Pack, Refused, Skill, Workflow, WorkflowUse } from "../api/types.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
-import { plain } from "../text/inert.ts";
+import { ArrowRight, ChevronRight } from "../components/icons.tsx";
 import { Inert, Said } from "../text/Text.tsx";
+import { firstSentence, flowPath } from "../ui/flow.ts";
 import { Quote, Wait } from "../ui/parts.tsx";
 import { phasesOfFlow } from "../ui/phases.ts";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { count, NEW_AGENT, packFrom, suggestionWords } from "../ui/words.ts";
+import { count, packFrom, quoted } from "../ui/words.ts";
 
-/** What is unfolded stands in the address, so that Back and a bookmark find it again. */
+/** The list of the workflows, each with a page of its own. What is unfolded stands in the address, so that Back and a bookmark find it again. */
 export function PacksSection({ params }: { params: URLSearchParams }) {
   const all = together({ packs: useRead(paths.read.packs), bundles: useRead(paths.read.bundles) });
-  const open = new Set(params.get("open")?.split(" "));
+  const { value: uses } = useRead(paths.read.workflowUses);
+  const open = params.get("open")?.split(" ").filter(Boolean) ?? [];
   const fold: Fold = {
-    isOpen: (id) => open.has(id),
+    isOpen: (id) => open.some((one) => one === id || one.startsWith(`${id}/`)),
     set: (id, isOpen) => {
-      const next = [...open].filter((one) => one !== id).concat(isOpen ? id : []).join(" ");
-      go(href(["packs"], { open: next || undefined }), { replace: true });
+      // Closing the last skill leaves its pack open.
+      const pack = /^.+\/skills(?=\/)/.exec(id)?.[0];
+      const next = new Set([...open.filter((one) => one !== id && !one.startsWith(`${id}/`)), ...(isOpen ? [id] : []), ...(pack ? [pack] : [])]);
+      go(href(["packs"], { open: [...next].join(" ") || undefined }), { replace: true });
     },
   };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-4">
-      <p className="text-muted-foreground">Workflows and skills are read from disk. A skill is a text for agents. You accept each phase unless you let the Lead do it.</p>
+      <p className="text-muted-foreground">A workflow is the way of a task from your brief to a result. You accept each step unless you let the Lead do it.</p>
       <Wait of={all} what="workflows">
-        {({ packs, bundles }) => (
-          <div className="grid grid-cols-[minmax(0,1fr)] divide-y divide-border">
+        {({ packs, bundles }) => (open.length === 1 && packs.some((pack) => wasOpen(pack, open[0]!)) ? <ToFlow id={open[0]!} /> : (
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
             {bundles.refused.length > 0 && <LeftOut refused={bundles.refused} />}
+            {packs.some(({ workflows }) => workflows.length > 0) ? packs.filter(({ from }) => from === "orchard").map((pack) => <Flows key={pack.folder} pack={pack} uses={uses} />) : <p>There is no workflow.</p>}
+            {packs.filter(({ from, workflows }) => from !== "orchard" && workflows.length > 0).map((pack) => (
+              <Said key={pack.folder} by={wordsOf(pack, bundles)!}><Flows pack={pack} uses={uses} /></Said>
+            ))}
+            <Part name="Packs">
+              <p className={QUIET}>Workflows come in packs, together with skills, which are texts for agents. Orchard reads them from disk.</p>
+              <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">{packs.map((pack) => <PackRow key={pack.folder} pack={pack} bundles={bundles} fold={fold} />)}</ul>
+            </Part>
             <Attached bundles={bundles.attached} />
-            {packs.map((pack) => <PackPart key={pack.folder} pack={pack} bundles={bundles} fold={fold} />)}
           </div>
-        )}
+        ))}
       </Wait>
     </div>
+  );
+}
+
+/** Before each had a page, a workflow was unfolded here under its ID. The skills of a pack still are, and a workflow can have that name too. */
+const wasOpen = ({ name, workflows }: Pack, id: string) => id !== `${name}/skills` && workflows.some((flow) => flow.id === id);
+
+function ToFlow({ id }: { id: string }) {
+  useEffect(() => go(href(flowPath(id)), { replace: true }), [id]);
+  return null;
+}
+
+function Flows({ pack, uses }: { pack: Pack; uses: WorkflowUse[] | undefined }) {
+  if (pack.workflows.length === 0) return null;
+  return (
+    <ul aria-label={`Workflows of ${pack.name}`} className="list-none divide-y divide-border overflow-hidden pl-0! rounded-lg border border-border bg-background">
+      {pack.workflows.map((flow) => <FlowRow key={flow.id} flow={flow} uses={uses} />)}
+    </ul>
+  );
+}
+
+function FlowRow({ flow, uses }: { flow: Workflow; uses: WorkflowUse[] | undefined }) {
+  const tasks = uses?.find(({ workflow }) => workflow === flow.id)?.tasks ?? 0;
+  return (
+    <li>
+      <a href={href(flowPath(flow.id))} className="flex min-h-touch items-center gap-3 px-4 py-3 text-foreground no-underline hover:bg-hover">
+        <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
+          <span className="font-semibold"><Inert text={flow.name} /></span>
+          <span className={QUIET}><Inert text={firstSentence(flow.description)} /></span>
+          <Drawing flow={flow} />
+          {/* Nobody knows how many before the Host said so. */}
+          {uses && <span className="text-xs text-muted-foreground">{tasks === 0 ? "No open task" : count(tasks, "open task")}</span>}
+        </span>
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+      </a>
+    </li>
+  );
+}
+
+/** The phases in a row, with a dot for each step. What is optional has a dashed edge. */
+function Drawing({ flow }: { flow: Workflow }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-1 gap-y-1.5 py-0.5 text-xs">
+      {phasesOfFlow(flow).map(({ word, off, steps }, i) => (
+        <span key={i} className="flex min-w-0 items-center gap-1">
+          {i > 0 && <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" />}
+          <span className={cn("flex min-w-0 items-center gap-1.5 rounded-sm border px-1.5 py-0.5", off ? "border-dashed border-input" : "border-border bg-muted")}>
+            <span className="min-w-0"><Inert text={word} /></span>
+            <span aria-hidden="true" className="flex shrink-0 gap-0.75">
+              {steps.map(({ step, off }) => <span key={step.name} className={cn("size-1.5 rounded-full border border-muted-foreground", !off && "bg-muted-foreground")} />)}
+            </span>
+            <span className="sr-only">{off && ", optional"}, {count(steps.length, "step")}</span>
+          </span>
+        </span>
+      ))}
+    </span>
   );
 }
 
@@ -49,14 +116,14 @@ const QUIET = "text-sm text-muted-foreground";
 function Part({ name, children }: { name: ReactNode; children: ReactNode }) {
   const id = useId();
   return (
-    <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-2.5 py-4">
+    <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
       <h2 id={id} className={HEAD}>{name}</h2>
       {children}
     </section>
   );
 }
 
-const Folder = ({ path }: { path: string }) => <span className="font-mono text-sm wrap-anywhere"><Inert text={path} /></span>;
+export const Folder = ({ path }: { path: string }) => <span className="font-mono text-sm wrap-anywhere"><Inert text={path} /></span>;
 
 function LeftOut({ refused }: { refused: Refused[] }) {
   return (
@@ -114,41 +181,45 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
   return <div className="contents"><dt className="text-muted-foreground max-sm:-mb-1.5">{name}</dt><dd>{children}</dd></div>;
 }
 
-function PackPart({ pack, bundles, fold }: { pack: Pack; bundles: Bundles; fold: Fold }) {
-  const bundle = pack.from === "bundle" ? bundles.attached.find((one) => one.packs.includes(pack.name)) : undefined;
+/** Whose words a pack is made of, for the frame around them. Orchard's own need none. */
+export function wordsOf(pack: Pack, bundles: Bundles): string | undefined {
+  if (pack.from === "orchard") return undefined;
+  const bundle = bundleOf(pack, bundles);
   // A name has only small letters, digits and "-", so it cannot pass for more words of Orchard's.
-  const words = bundle ? `Words of the bundle ${bundle.name}` : `Words of the pack ${pack.name}`;
+  return bundle ? `Words of the bundle ${bundle.name}` : `Words of the pack ${pack.name}`;
+}
+
+const bundleOf = ({ from, name }: Pack, { attached }: Bundles) => (from === "bundle" ? attached.find(({ packs }) => packs.includes(name)) : undefined);
+
+/** Where a pack is from. */
+export function Source({ pack, bundles }: { pack: Pack; bundles: Bundles }) {
+  const bundle = bundleOf(pack, bundles);
+  return <>{packFrom[pack.from]}{bundle && <> <Inert text={bundle.name} /></>}{pack.from === "folder" && <>: <Folder path={pack.folder} /></>}</>;
+}
+
+function PackRow({ pack, bundles, fold }: { pack: Pack; bundles: Bundles; fold: Fold }) {
+  const words = wordsOf(pack, bundles);
   const all = <>
     <p><Inert text={pack.description} /></p>
-    {pack.workflows.length > 0 && (
-      <Rows name={count(pack.workflows.length, "workflow")}>
-        {pack.workflows.map((flow) => (
-          <Row key={flow.id} id={flow.id} fold={fold} name={flow.name} about={flow.description}>
-            <Phases flow={flow} />
-          </Row>
-        ))}
-      </Rows>
-    )}
     {pack.skills.length > 0 && (
-      <Rows name={count(pack.skills.length, "skill")}>
-        {pack.skills.map((skill) => <SkillRow key={skill.name} skill={skill} pack={pack.name} fold={fold} />)}
-      </Rows>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
+        <h3 className="font-sans text-sm font-semibold text-muted-foreground">{count(pack.skills.length, "skill")}</h3>
+        <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
+          {pack.skills.map((skill) => <SkillRow key={skill.name} skill={skill} pack={pack.name} fold={fold} />)}
+        </ul>
+      </div>
     )}
   </>;
   return (
-    <Part name={<><Inert text={pack.name} /> <Version of={pack.version} /></>}>
-      <p className={QUIET}>{packFrom[pack.from]}{bundle && <> <Inert text={bundle.name} /></>}{pack.from === "folder" && <>: <Folder path={pack.folder} /></>}</p>
-      {pack.from === "orchard" ? all : <Said by={words}>{all}</Said>}
-    </Part>
-  );
-}
-
-function Rows({ name, children }: { name: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
-      <h3 className="font-sans text-sm font-semibold text-muted-foreground">{name}</h3>
-      <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">{children}</ul>
-    </div>
+    <li>
+      <Collapsible open={fold.isOpen(`${pack.name}/skills`)} onOpenChange={(open) => fold.set(`${pack.name}/skills`, open)}>
+        <CollapsibleTrigger className="text-left"><span><Inert text={pack.name} /> <Version of={pack.version} /></span></CollapsibleTrigger>
+        <p className={`${QUIET} pl-5.5`}><Source {...{ pack, bundles }} /></p>
+        <CollapsibleContent>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 pt-2 pb-1 sm:pl-5.5">{words === undefined ? all : <Said by={words}>{all}</Said>}</div>
+        </CollapsibleContent>
+      </Collapsible>
+    </li>
   );
 }
 
@@ -164,37 +235,7 @@ function Row({ id, name, about, fold, children }: { id: string; name: string; ab
   );
 }
 
-const Off = ({ of }: { of: Optional }) => <p className={QUIET}>Off until you switch it on for a task. <Quote text={of.worth} /></p>;
-
-function Phases({ flow }: { flow: Workflow }) {
-  return (
-    <ol aria-label={`Phases of ${plain(flow.name)}`} className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
-      {phasesOfFlow(flow).map(({ word, off, steps }, i) => (
-        <li key={i} className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-          <div>
-            <h4 className="font-sans text-base font-semibold"><Inert text={word} /></h4>
-            {off && <Off of={off} />}
-          </div>
-          <ol aria-label={`Steps of ${plain(word)}`} className="grid list-decimal gap-2.5 pl-5">
-            {steps.map(({ step, begins, off }) => {
-              const also = [begins && NEW_AGENT, step.review && "independent review", step.readOnly && (step.review ? "changes no files" : "reads only, changes no files")].filter(Boolean).join(", ");
-              return (
-                <li key={step.name}>
-                  <p><b className="font-semibold"><Inert text={step.name} /></b>{also && <span className={QUIET}> {also}</span>}</p>
-                  {off && <Off of={off} />}
-                  <p><Inert text={step.purpose} /></p>
-                  <p className={QUIET}>Done when: <Inert text={step.proof} /></p>
-                  {step.skills.length > 0 && <p className={QUIET}>Skills: <Inert text={step.skills.join(", ")} /></p>}
-                  {step.accept && <p className={QUIET}>Suggests: {suggestionWords(step.accept)}</p>}
-                </li>
-              );
-            })}
-          </ol>
-        </li>
-      ))}
-    </ol>
-  );
-}
+export const Off = ({ of }: { of: Optional }) => <p className={QUIET}>Off until you switch it on for a task. <Inert text={quoted(of.worth)} /></p>;
 
 function SkillRow({ skill, pack, fold }: { skill: Skill; pack: string; fold: Fold }) {
   return (
@@ -205,6 +246,6 @@ function SkillRow({ skill, pack, fold }: { skill: Skill; pack: string; fold: Fol
 }
 
 /** The whole file as it is, not as a document, because this is where one checks what an agent is told. Read once it is open. */
-function SkillText({ pack, name }: { pack: string; name: string }) {
+export function SkillText({ pack, name }: { pack: string; name: string }) {
   return <Wait of={useRead(paths.read.skill(pack, name))} what="the skill">{({ text }) => <pre className="exact"><Inert text={text} /></pre>}</Wait>;
 }

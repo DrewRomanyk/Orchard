@@ -277,6 +277,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         ),
         show!("/api/bundles", bundles),
         show!("/api/left-runs", left_runs),
+        show!("/api/workflow-uses", workflow_uses),
         read(
             "/api/repository",
             async |State(app): Host<D>, Query(Folder { folder }): Query<Folder>| {

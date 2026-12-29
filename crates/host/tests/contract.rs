@@ -513,6 +513,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Workflow", vec![json(&pack().workflows[0]), json(&plain)]);
     add("SkillText", vec![json(&skill_text())]);
     add("Bundles", vec![json(&bundles())]);
+    add("WorkflowUse", vec![json(&workflow_use())]);
     add("Refused", bundles().refused.iter().map(json).collect());
     let unused = Reader {
         last_used_at: None,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { cn } from "cn";
 import type { Artifact, InputValue, Kind } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -171,8 +172,10 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
           send(input);
           return send(result(of));
         case "size":
-          if (!settled) still(() => setHeight(Math.round(Math.min(HIGHEST, Math.max(LOWEST, asked.height)))));
+          // Before the height, because that asks for it as it is drawn.
           setWanted(Math.ceil(asked.height));
+          // Drawn at once: left to React, it would come a moment later, and by then the owner can be pressing.
+          if (!settled) still(() => flushSync(() => setHeight(Math.round(Math.min(HIGHEST, Math.max(LOWEST, asked.height))))));
           said = true;
           return next();
         case "ping": return send(answer(asked.id));
