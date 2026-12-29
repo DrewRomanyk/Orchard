@@ -43,9 +43,9 @@ export function PhasesOfFlow({ flow }: { flow: Workflow }) {
   return (
     <div className="@container w-full">
       <PhaseCards label={`Phases of ${plain(flow.name)}`} count={phases.length}>
-        {phases.map(({ word, steps }, i) => (
-          <PhaseCard key={i} word={word} head={<p className="min-w-0 text-base font-semibold"><Inert text={word} /></p>}
-            steps={steps.map(({ step, begins }) => <StepLine key={step.name} word={step.name} end={begins ? NEW_AGENT : undefined} />)} />
+        {phases.map(({ word, off, steps }, i) => (
+          <PhaseCard key={i} word={word} head={<p className="min-w-0 text-base font-semibold"><Inert text={word} />{off && <span className="text-sm font-normal text-muted-foreground"> optional</span>}</p>}
+            steps={steps.map(({ step, begins, off }) => <StepLine key={step.name} word={step.name} end={[off && "Optional", begins && NEW_AGENT].filter(Boolean).join(" · ") || undefined} />)} />
         ))}
       </PhaseCards>
     </div>

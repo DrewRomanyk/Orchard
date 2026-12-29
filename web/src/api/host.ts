@@ -170,6 +170,11 @@ export class Host {
   #renewed = 0;
   /** Aborted when the session ends. Its identity also tells old answers from new ones. */
   #life = new AbortController();
+  /** Whether this page is finding out who is signed in, and whether somebody signed in elsewhere since it asked. */
+  #asks = false;
+  #asksAgain = false;
+  /** Whether another tab said that a session began, and this one is not in it yet. */
+  #awaits = false;
   /** One event stream and every read made under it. Aborted when the stream is lost. */
   #line = new AbortController();
   #sessions = 0;
@@ -194,12 +199,14 @@ export class Host {
         const { kind } = this.#status.phase;
         if (typeof data === "object") return this.#hears(data as Left);
         if (data === "began" && kind === "signed_in") this.#lost(); // Coming back finds out whose session this is.
-        if (data === "began" && kind === "signed_out") {
-          this.#old = true;
-          void this.open();
+        if (data === "began") {
+          this.#awaits = true;
+          this.#began();
         }
       };
     }
+    // Not before the news, which would make the page look a second time whose session it is.
+    this.#keep.follow(() => { if (this.#awaits) this.#began(); });
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -296,11 +303,25 @@ export class Host {
     });
   }
 
+  /**
+   * The owner signed in in another tab. This page can hear that before it can read the key, and then asks again with the key.
+   * An answer that is on its way can be from before that, so then it asks once more after it.
+   */
+  #began(): void {
+    const { kind } = this.#status.phase;
+    if (kind === "signed_in") return;
+    if (kind === "signed_out") this.#old = true;
+    if (this.#asks) this.#asksAgain = true;
+    else void this.open();
+  }
+
   /** Finds out who is signed in, and signs in with a code if there is one. */
   async open(code?: string): Promise<Outcome<Session>> {
     const turn = ++this.#turn;
+    this.#asks = true;
     for (let tries = 0; turn === this.#turn; tries++) {
       try {
+        this.#asksAgain = false;
         const key = this.#key = this.#keep.read();
         const session = await this.#inTime(async (signal) => {
           const answer = await this.#ask("GET", "/api/session", undefined, signal);
@@ -310,15 +331,21 @@ export class Host {
         });
         if (session?.left && key !== undefined) this.#left(key, session.began, session.demo === true);
         if (turn !== this.#turn) break;
+        if (this.#asksAgain) continue;
         if (session?.signedIn) {
           // First, because a page that loads again takes its key and every request with it.
-          const next = code ? await this.#spend(code) : undefined;
-          this.#enter(next ?? session, next?.pageKey ?? key);
+          const own = code === undefined ? undefined : await this.#spend(code);
+          if (this.#asksAgain && !own) {
+            code = undefined; // It works once.
+            continue;
+          }
+          this.#enter(own ?? session, own?.pageKey ?? key);
           return { kind: "done", value: session };
         }
-        this.#keep.drop(key);
+        this.#asks = false;
         this.#key = undefined;
-        this.#set({ phase: { kind: "signed_out" }, online: true });
+        const { phase } = this.#status;
+        this.#set({ phase: phase.kind === "signed_out" ? phase : { kind: "signed_out" }, online: true });
         return code ? await this.#signIn(code) : { kind: "ignored" };
       } catch {
         if (turn !== this.#turn) break;
@@ -387,7 +414,6 @@ export class Host {
       if ("error" in session) return refused(session);
       if (!session.signedIn) return refused({ error: "signed_out", message: "That code did not work." });
       this.#enter(session);
-      this.#tabs?.postMessage("began");
       return { kind: "done", value: session };
     } catch {
       this.#didNotSignIn("Orchard did not answer. Check that it is running, then try again.");
@@ -421,7 +447,11 @@ export class Host {
       return { kind: "unknown" };
     }
     // The stream can end first, and then only this answer says why. The page can even be in the next session by now.
-    if (key !== undefined) this.#left(key, began, demo);
+    if (key !== undefined) {
+      // Only this tab does. Any other one can still read the old key after the next one came, and would drop that.
+      this.#keep.drop(key);
+      this.#left(key, began, demo);
+    }
     if (this.#key === undefined || this.#key === key) this.#end();
     return { kind: "done", value: undefined };
   }
@@ -431,7 +461,6 @@ export class Host {
    * that takes it along: a wish that never arrived, or a session that ended by itself, leaves it.
    */
   #left(left: string, began: number | undefined, demo: boolean): void {
-    this.#keep.drop(left);
     const said: Left = { left, began, demo };
     this.#forget(said);
     this.#tabs?.postMessage(said);
@@ -808,7 +837,11 @@ export class Host {
   /** Starts a session from nothing. Of an earlier one only the same owner's drafts are left. */
   #enter(session: Session, key = session.pageKey ?? this.#key): void {
     this.#turn++;
-    if (session.pageKey !== undefined) this.#keep.write(session.pageKey);
+    this.#asks = this.#awaits = false;
+    if (session.pageKey !== undefined) {
+      this.#keep.write(session.pageKey);
+      this.#tabs?.postMessage("began");
+    }
     const owner = session.owner ?? "You";
     const whose = { owner, demo: session.demo === true, began: session.began };
     // What is kept of a real one stays while a demo runs in its place. What another owner left goes as soon as it is read.
@@ -901,12 +934,18 @@ export class Host {
     if (!answer.ok && answer.status !== 401) throw new Error("No session answer");
     const session: Session = answer.ok ? ((await answer.json()) as Session) : { signedIn: false };
     if (life !== this.#life) return false;
-    if (session.signedIn && key === this.#key) return true;
+    if (session.signedIn && key === this.#key) {
+      this.#awaits = false;
+      return true;
+    }
     if (session.signedIn) this.#enter(session, key);
     else {
       // Another tab can have begun the newer one that this is about. How this page's own ended, nobody says then.
       if (session.left && key !== undefined) this.#left(key, session.began, session.demo === true);
       this.#end(session.left && key === this.#key ? undefined : "itself");
+      // Another one is newer, and what said that the session ended was only late.
+      const kept = this.#keep.read();
+      if (kept !== undefined && kept !== key) this.#began();
     }
     return false;
   }
@@ -923,7 +962,6 @@ export class Host {
   }
 
   #end(ended?: "itself" | "elsewhere"): void {
-    this.#keep.drop(this.#key);
     this.#clear();
     this.#old = true;
     this.#set({ phase: { kind: "signed_out", ...(ended && { ended }) }, online: true });
