@@ -262,7 +262,7 @@ export const lastToChange = <T extends { readOnly: boolean }>(phases: T[]): T | 
 export const UNNAMED = "Build";
 
 /** What the agent of these steps does with the task, beside its name. A phase with another name can change files only to save a document. */
-export const whatItDoes = (task: Pick<Task, "review">, steps: Pick<Phase, "readOnly" | "review" | "partOf">[]): string =>
+export const whatItDoes = (task: Pick<Task, "review">, steps: (Pick<Phase, "readOnly" | "partOf"> & { review?: boolean })[]): string =>
   steps.some(({ readOnly, partOf = UNNAMED }) => !readOnly && partOf === UNNAMED) ? "Builds it" : task.review || (steps.length > 0 && steps.every(({ review }) => review)) ? "Reviews it" : "Works on it";
 
 /** Every one of several. Nobody says "all 2". */

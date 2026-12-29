@@ -1,6 +1,6 @@
 // Guards rights, tap: an approval sends exactly what the boxes show, and nothing that is off starts
 import type { Locator, Page } from "@playwright/test";
-import { optional, PARTS } from "../../mock/optional.ts";
+import { optional, PARTS, step } from "../../mock/optional.ts";
 import { audit, dock, expect, part, test, startLater, type Orchard } from "./orchard.ts";
 
 const approve = (page: Page) => page.getByRole("region", { name: /^Approve r/ });
@@ -61,6 +61,20 @@ test("a phase that the owner leaves out never starts, and is on no way of the ta
   await expect(way(page)).toContainText("Your OK");
   await expect(way(page)).not.toContainText("Rollout");
   expect(taps(orchard)).toMatchObject([{ optional: [{ on: false }, { on: false }], startsItself: { phases: [{ phaseId: "t-guide-0" }, { phaseId: "t-guide-1" }] } }]);
+});
+
+test("beside the model stands what its agent does, also with a step that this tap switches on", async ({ page, orchard }) => {
+  usual(orchard);
+  const steps = [step("Implement", "Build", false), step("Polish", "Build", false, { optional: true }), step("Review", "Build", true, { review: true })];
+  const task = optional(orchard.mock, steps, [{ part: "step", name: "Polish", on: false, worth: "When people look at it.", may: "An agent may change files, on a branch of its own." }]);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  task.phaseDetails[0]!.status = "done";
+  await orchard.open("tasks/t-guide?show=design");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await expect(approve(page)).toContainText("Reviews it:");
+  await box(approve(page), "Polish").click();
+  await expect(approve(page)).toContainText("Builds it:");
+  await expect(approve(page)).not.toContainText("Reviews it:");
 });
 
 test("a later change needs another approval, and what cannot change says why", async ({ page, orchard }) => {

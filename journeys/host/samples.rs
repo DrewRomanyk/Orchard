@@ -324,7 +324,7 @@ pub fn full_phase() -> Phase {
             outdated: Some(true),
             has_it: None,
         }],
-        blocked_by: Some(s("Its design is not approved.")),
+        blocked_by: Some(s("Its brief is not approved.")),
         starts_without: Some(WithoutMerge {
             says: s(
                 "“Alarms” is merged, but Verify starts from the work of Implement, which does not \
