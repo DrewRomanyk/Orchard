@@ -534,13 +534,27 @@ impl Desk {
         let shown = self.store.resting_rules("home", at).await?;
         // As if the Host had looked right before.
         let looked_at = self.store.to_create("home").await?;
-        let shown = shown.into_iter().map(|one| LetAct {
-            looked_at: looked_at.clone(),
-            ..as_shown(one)
-        });
-        let shown: Vec<_> = shown.collect();
+        let mut all = Vec::new();
+        for one in shown {
+            all.push(LetAct {
+                looked_at: looked_at.clone(),
+                ..self.as_shown(one).await?
+            });
+        }
+        let shown = all;
         done(self.store.let_rules_act(tap(), at, &shown).await?);
         Ok(())
+    }
+
+    pub async fn as_shown(&self, rest: RestView) -> Result<LetAct> {
+        let all = self.store.artifacts("home").await?.into_iter();
+        Ok(LetAct {
+            task: rest.task,
+            since: rest.since,
+            then: rest.then.into_iter().map(|(id, _)| id).collect(),
+            looked_at: vec![],
+            read: all.map(|one| (one.id, one.reading)).collect(),
+        })
     }
 
     /// What was said since the last time that this was asked.
@@ -548,15 +562,6 @@ impl Desk {
         let news = self.store.news_after("home", *after, 1000).await?;
         *after = news.last().map_or(*after, |last| last.seq);
         Ok(news.into_iter().map(|news| news.says).collect())
-    }
-}
-
-pub fn as_shown(rest: RestView) -> LetAct {
-    LetAct {
-        task: rest.task,
-        since: rest.since,
-        then: rest.then.into_iter().map(|(id, _)| id).collect(),
-        looked_at: vec![],
     }
 }
 

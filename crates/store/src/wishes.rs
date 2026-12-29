@@ -226,12 +226,13 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
             .bind(row.try_get::<i64, _>("generation")?)
             .fetch_optional(&mut *tx)
             .await?;
+    let id: String = row.try_get("id")?;
     let problem = match &own {
-        Some(own) => kept_for_owner(tx, space, &task, own).await?,
+        Some(own) => kept_for_owner(tx, space, (&task, own), Some(&id)).await?,
         None => None,
     };
     Ok(WishView {
-        id: row.try_get("id")?,
+        id,
         by: all
             .find(|(_, name)| *name == by)
             .map_or(WishBy::Rule, |(by, _)| *by),
@@ -248,21 +249,25 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
 }
 
 /// Why these files wait for the owner, if something spoke against sending them by a right before. That
-/// stays so for the same files, whoever hands them in and whoever asks for them.
+/// stays so for the same files, whoever hands them in and whoever asks for them. But that the task came back is only the
+/// question of the wish `own`: once another run handed the same in, nobody asks it any more, and the next look has to.
 async fn kept_for_owner(
     tx: &mut SqliteConnection,
     space: &str,
-    task: &str,
-    files: &str,
+    (task, files): (&str, &str),
+    own: Option<&str>,
 ) -> Result<Option<String>> {
     sqlx::query_scalar(
         "SELECT w.problem FROM create_wishes w JOIN results o
             ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
-        WHERE w.space=? AND w.task=? AND o.files=? AND w.problem<>'' ORDER BY w.turn DESC LIMIT 1",
+        WHERE w.space=? AND w.task=? AND o.files=? AND w.problem<>''
+            AND (w.id=? OR w.problem NOT IN (SELECT value FROM json_each(?))) ORDER BY w.turn DESC LIMIT 1",
     )
     .bind(space)
     .bind(task)
     .bind(files)
+    .bind(own)
+    .bind(json(&CameBack::ALL.map(CameBack::says)))
     .fetch_optional(tx)
     .await
 }
@@ -499,13 +504,16 @@ async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Resu
     let mut all = Vec::new();
     for row in &rows {
         let (task, files) = (row.try_get("task")?, row.try_get("files")?);
-        if kept_for_owner(tx, space, task, files).await?.is_none() {
-            let there = wish(tx, space, task).await?;
-            let there = there.filter(|one| one.state == WishState::Asks);
-            if let Some(mut one) = may(row, there.as_ref())? {
-                one.came_back = came_back(tx, space, task).await?;
-                all.push(one);
-            }
+        let there = wish(tx, space, task).await?;
+        let there = there.filter(|one| one.state == WishState::Asks);
+        let own = there.as_ref().map(|one| &*one.id);
+        if kept_for_owner(tx, space, (task, files), own)
+            .await?
+            .is_none()
+            && let Some(mut one) = may(row, there.as_ref())?
+        {
+            one.came_back = came_back(tx, space, task).await?;
+            all.push(one);
         }
     }
     Ok(all)
@@ -604,17 +612,17 @@ pub(crate) async fn wish_of_rule(
     }
 }
 
-/// The question of a right that only asks because the task came back.
+/// The question of a right that only asks because the task came back, and whether an agent wanted it.
 pub(crate) async fn asks_for_rest(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-) -> Result<Option<String>> {
+) -> Result<Option<(String, bool)>> {
     let there = wish(tx, space, task).await?;
     let sentences = CameBack::ALL.map(CameBack::says);
     let there = there
         .filter(|one| one.state == WishState::Asks && sentences.contains(&one.problem.as_str()));
-    Ok(there.map(|one| one.id))
+    Ok(there.map(|one| (one.id, one.by != WishBy::Rule)))
 }
 
 /// With what a right can open something once this task rests no more, as long as nobody asked the owner about it.
@@ -626,6 +634,9 @@ pub(crate) async fn not_asked(
     Ok(due(tx, space, Some(task)).await?.pop())
 }
 
+/// Why the wish of an agent stays with the owner after their rules act again. They have it on the page already.
+const LEFT: &str = "An agent asked for this while your rules rested, so it waits for you.";
+
 /// The owner let their rules act for the task again. What else spoke against sending its work stays with them.
 pub(crate) async fn rests_no_more(
     tx: &mut SqliteConnection,
@@ -633,6 +644,14 @@ pub(crate) async fn rests_no_more(
     task: &str,
 ) -> Result<()> {
     let sentences = json(&CameBack::ALL.map(CameBack::says));
+    if let Some((id, true)) = asks_for_rest(tx, space, task).await? {
+        sqlx::query("UPDATE create_wishes SET problem=? WHERE space=? AND id=?")
+            .bind(LEFT)
+            .bind(space)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
     for sql in [
         // Nobody asked for it but the right, and that does not have to ask now.
         "UPDATE create_wishes SET state='replaced', ended_by='rule',

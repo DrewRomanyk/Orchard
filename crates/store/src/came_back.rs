@@ -50,8 +50,11 @@ pub enum Would {
         still_asks: bool,
     },
     /// Open something new for the work.
-    Open,
-    /// Go on with the opening that was cut short.
+    Open {
+        /// An agent asked for it, so it still waits for the owner's yes too.
+        still_asks: bool,
+    },
+    /// Go on with the opening that was cut short, or that is on its way and stops at its next step.
     GoOn,
 }
 
@@ -87,6 +90,9 @@ pub struct LetAct {
     /// Not from the screen: what the Host just looked at, so if it is still due, it opens nothing. Another one would,
     /// and nobody saw it.
     pub looked_at: Vec<ToCreate>,
+    /// The number of the reading of each artifact, from before the Host looked what rules would do there. A newer one
+    /// can let another rule act, and nobody saw that either.
+    pub read: Vec<(String, i64)>,
 }
 
 /// From now on rules rest for this task.
@@ -207,7 +213,7 @@ async fn then(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<
         same_question!(),
         " ORDER BY y.rowid LIMIT 1), x.id), x.words, a.id, a.title, x.by<>'rule' FROM artifact_actions x
         JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
-        WHERE x.space=? AND x.task=? AND x.rests IS NOT NULL AND x.state='asks' ORDER BY x.rowid"
+        WHERE x.space=? AND x.task=? AND x.rests<>'' AND x.state='asks' ORDER BY x.rowid"
     ))
     .bind(space)
     .bind(task)
@@ -227,8 +233,8 @@ async fn then(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<
             },
         ));
     }
-    if let Some(id) = wishes::asks_for_rest(tx, space, task).await? {
-        all.push((id, Would::Open));
+    if let Some((id, still_asks)) = wishes::asks_for_rest(tx, space, task).await? {
+        all.push((id, Would::Open { still_asks }));
     }
     if let Some(sending) = sendings::rests(tx, space, task).await? {
         all.push((sending, Would::GoOn));
@@ -282,6 +288,17 @@ impl Store {
             if missed.is_some_and(|due| !one.looked_at.contains(&due)) {
                 return Ok(Refusal::Outdated.into());
             }
+            let there: Vec<(String, i64)> = sqlx::query_as(
+                "SELECT DISTINCT a.id, a.reading FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
+                WHERE l.space=? AND l.task=? AND l.ended IS NULL",
+            )
+            .bind(space)
+            .bind(&one.task)
+            .fetch_all(&mut *tx)
+            .await?;
+            if !there.iter().all(|read| one.read.contains(read)) {
+                return Ok(Refusal::Outdated.into());
+            }
         }
         for LetAct { task, .. } in shown {
             sqlx::query("DELETE FROM resting_rules WHERE space=? AND task=?")
@@ -290,7 +307,7 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
             sqlx::query(
-                "UPDATE artifact_actions SET rests=NULL WHERE space=? AND task=? AND by<>'rule' AND rests IS NOT NULL",
+                "UPDATE artifact_actions SET rests='' WHERE space=? AND task=? AND by<>'rule' AND rests IS NOT NULL",
             )
             .bind(space)
             .bind(task)

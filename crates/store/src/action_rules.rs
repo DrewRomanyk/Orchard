@@ -1288,13 +1288,15 @@ async fn allowed(
     if unsure {
         return Ok(Err(NotNow::Unsure.into()));
     }
+    // It went to the owner because the task came back. An agent that says the same again does not take it from them.
+    let mut is_left = false;
     let (asker, wants) = match wanted.what.draft {
         None => (Asker::Orchard, Values::new()),
         Some(Draft {
             id: draft, asker, ..
         }) => {
-            let found: Option<(String, i64)> = sqlx::query_as(
-                "SELECT input, reading FROM artifact_actions WHERE space=? AND id=? AND state='asks'
+            let found: Option<(String, i64, bool)> = sqlx::query_as(
+                "SELECT input, reading, rests IS NOT NULL FROM artifact_actions WHERE space=? AND id=? AND state='asks'
                 AND artifact=? AND action=? AND version=? AND task=?",
             )
             .bind(space)
@@ -1305,9 +1307,10 @@ async fn allowed(
             .bind(wanted.what.task)
             .fetch_optional(&mut *tx)
             .await?;
-            let Some((input, reading)) = found else {
+            let Some((input, reading, was_left)) = found else {
                 return Ok(Err(NotNow::Outdated.into()));
             };
+            is_left = was_left;
             if done_since(tx, space, place.artifact, place.action, reading).await? {
                 return Ok(Err(NotNow::DoneMeanwhile.into()));
             }
@@ -1321,7 +1324,9 @@ async fn allowed(
     let here = (space, place.artifact, place.action);
     let because = came_back(tx, space, place.task).await?;
     let of = (place.task, &*rule.says);
-    if wanted.what.draft.is_none() && asked_owner(tx, here, &there.reading.version, of).await? {
+    if is_left && because.is_none()
+        || wanted.what.draft.is_none() && asked_owner(tx, here, &there.reading.version, of).await?
+    {
         return Ok(Err(NotNow::AskedOwner.into()));
     }
     let standing = standing(tx, place, &rule, &there, wanted.kind, now).await?;
