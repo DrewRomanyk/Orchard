@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { failedGuard, failuresIn, hasNameless, hasPassed, HOWS, howItEnded, isGuarding, readKey, saysCause, STEPS, TIMES, titleOf, whatCloses } from "./failed-once.mjs";
+import { failedGuard, failuresIn, hasNameless, hasPassed, howItEnded, HOWS, isCleared, isGuarding, readKey, saysCause, STEPS, TIMES, titleOf, whatCloses } from "./failed-once.mjs";
 import { hasFailed, MOST, roundOf, wrongWith } from "./repeat-at-rest.mjs";
 import { AT_GITHUB } from "./what-ran.mjs";
 
@@ -21,7 +21,7 @@ const status = (context, state, minute = 10) => ({ context, state, description: 
 const run = (number, is = "passed", { minute = 20 + number, commit = "b", how = HOWS[0], ...more } = {}) => ({ run_number: number, is, isOurs: true, created_at: at(minute), display_title: titleOf({ commit, how, key: KEY }), html_url: `run/${number}`, ...more });
 /** One failure at `b` on one computer and a pass on the other, repeated at rest. The commits are a, b, c, and so on, in the order of `main`. */
 const hub = (more = {}) => ({
-  unread: () => [], reals: () => [], isEnded: () => false, hasPassedIn: () => false, triesOf: () => [at(10)], isAbout: () => true, failures: () => [record("b")], earlier: () => [], causesOf: () => [], hasPassedSince: () => false, isBefore: (one, other) => one <= other,
+  unread: () => [], reals: () => [], isEnded: () => false, isClearedIn: () => false, triesOf: () => [at(10)], isAbout: () => true, failures: () => [record("b")], earlier: () => [], causesOf: () => [], hasPassedSince: () => false, isBefore: (one, other) => one <= other,
   statusesOf: () => [status("Linux", "failure"), status(AT_GITHUB, "success")], testsOf: () => [LINE], repeats: () => [run(1)], howItEnded: one => one.is, ...more,
 });
 /** One that failed again when a check tried it. */
@@ -132,8 +132,8 @@ test("a failure that was more than chance counts too, and one break counts once"
   assert.match(why({ ...next, isEnded: () => true }), HIDES);
   assert.match(why({ ...next, reals: () => [real("b"), nameless] }), HIDES);
   assert.match(why({ ...next, failures: () => [record("b", { by: AT_GITHUB })], reals: () => [nameless] }), HIDES);
-  assert.equal(why({ ...next, reals: () => [real("b"), nameless], hasPassedIn: (one, other) => one.commit === "a" && other.key === KEY }), "", "its log says that this one passed");
-  assert.match(why({ failures: () => [], reals: () => [{ ...nameless, commit: "b" }, nameless], isEnded: () => true, hasPassedIn: () => true }), HIDES, "two without a name say nothing about each other");
+  assert.equal(why({ ...next, reals: () => [real("b"), nameless], isClearedIn: (one, other) => one.commit === "a" && other.key === KEY }), "", "its log says that this one passed");
+  assert.match(why({ failures: () => [], reals: () => [{ ...nameless, commit: "b" }, nameless], isEnded: () => true, isClearedIn: () => true }), HIDES, "two without a name say nothing about each other");
   // Whether the one with a name passed in between, wherever it stands.
   const isEnded = (one, other) => one.key === KEY && one.commit === "a" && other.commit === "b";
   assert.match(why({ ...next, isEnded }), HIDES);
@@ -174,6 +174,14 @@ test("what no script can repeat is for the keeper of main, and no line says how 
 test("a red step without all of its names may hide one, and one that plays no tests hides none", () => {
   for (const [isIt, ...lines] of [[true, "FAIL  Rust: the tests"], [true, "failed  Contracts  a", "1 of 2 named  Contracts"], [true, "FAIL  Kind: deployment"], [false, "1 of 2 named  Contracts"], [false, "failed  Contracts  a"],
     [false, "FAIL  Rust: build the tests"], [false, "FAIL  Web: build the page"], [false, "FAIL  Rust: lint"], [false, "FAIL  Format"], [false, "FAIL  Repository"], [true, "FAIL  A step from before"], [false, "passed  Web  a"]]) assert.equal(hasNameless(lines), isIt, String(lines));
+});
+
+test("a red log clears a test of the page only with a line for each screen", () => {
+  const one = { file: "web/tests/browser/a.spec.ts", name: "a › b", step: "Browser: test:browser", project: "phone" }, line = (is, screen) => `${is}  Browser: test:browser  [${screen}] › tests/browser/a.spec.ts:2:1 › a › b`;
+  assert.equal(isCleared([line("passed", "phone"), line("passed", "desktop")], one), true);
+  assert.equal(isCleared([line("passed", "phone"), line("skipped", "desktop")], one), true);
+  for (const lines of [[line("passed", "phone")], [line("skipped", "phone"), line("passed", "desktop")], [line("passed", "phone"), line("failed", "desktop")]]) assert.equal(isCleared(lines, one), false, String(lines));
+  assert.equal(isCleared(["passed  Rust: the tests  one-tap it_works"], { file: "journeys/one-tap.rs", program: "one-tap", name: "it_works", step: "Rust: the tests" }), true);
 });
 
 test("a log names each test that failed, whatever kind it is", () => {

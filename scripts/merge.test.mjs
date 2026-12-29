@@ -848,6 +848,9 @@ test("one break counts once, and it is over once the test passed on the same com
   course(undefined, [[a, true, [...PART, ...GOOD]], [b, false, GOOD], [c, "by chance", RED], [c, false, GOOD, HUB]], recordAt(c));
   course(NAMELESS, [[a, true, PART], [b, false, GOOD], [c, "by chance", RED], [c, false, GOOD, HUB]], recordAt(c));
   course(undefined, [[a, "by chance", RED], [a, true, [...PART, ...GOOD]], [a, false, GOOD, HUB]], recordAt(a));
+  const on = (is, screen) => page("loud", screen).replace("failed", is);
+  course(NAMELESS, [[a, true, [...PART, on("passed", "phone")]], [b, false, GOOD], [c, true, [page("loud")]]]);
+  course(undefined, [[a, true, [...PART, on("passed", "phone"), on("passed", "desktop")]], [b, false, GOOD], [c, true, [page("loud")]]]);
   course(undefined, [[a, true, ["FAIL  Rust: build the tests"]], [b, false, GOOD], [c, true, RED]]);
   course(undefined, [[a, true, [page("quiet")]], [b, false, GOOD], [c, true, [page("quiet")]]]);
   // On the other screen the same test failed by chance.
