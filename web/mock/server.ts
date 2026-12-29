@@ -8,7 +8,7 @@ import { seen } from "../src/text/inert.ts";
 import { actsMore, isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { onlyByTap, setAccepts } from "./accepts.ts";
-import { cannotWait, holding, impossible, invalid, MERGING, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
+import { cannotWait, CHECKS_ACCEPT, holding, impossible, invalid, MERGING, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { Artifacts } from "./artifacts.ts";
 import { Home } from "./home.ts";
 import { Parts } from "./optional.ts";
@@ -635,6 +635,8 @@ export class Mock {
           add({ ...at, section: open.with === "lead" ? "waiting" : "needs_you", kind: "question", title: open.ask, detail: task.title, requestId: open.id, at: open.askedAt });
         } else if (phase.status === "result" && phase.tries?.next?.is === "later") {
           add({ ...at, section: "working", kind: "waiting", title: name, detail: "Its checks run.", at: phase.result!.at });
+        } else if (phase.status === "result" && phase.result!.checksFirst) {
+          add({ ...at, section: "working", kind: "waiting", title: name, detail: "Orchard looks at its checks first.", at: phase.result!.at });
         } else if (phase.status === "result") {
           add({ ...at, section: phase.result!.offer?.with === "lead" ? "waiting" : "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
         } else if (phase.status === "stopped" && phase.afterLimit?.next === "goes_on" && !phase.afterLimit.stuck) {
@@ -2539,7 +2541,10 @@ export class Mock {
     if (paused?.number !== pause || (paused && task.pace !== pace) || phases.some(({ phaseId, generation }) => ran(phaseId) !== generation)) throw outdated("This has changed since the page showed it. Look at it again.");
   }
 
-  #startsItself(task: T.Task, { accountId, phases, signedIn, before, asks, keep, pause, pace, startsFrom, tries = 0 }: T.ByItself): void {
+  /** Whose steps the checks may accept. This stand-in only says so. The tests against the real Host have the rest. */
+  #checksAccept = new Set<string>();
+
+  #startsItself(task: T.Task, { accountId, phases, signedIn, before, asks, keep, pause, pace, startsFrom, tries = 0, checksAccept = false }: T.ByItself): void {
     this.#asSeen(task, phases, { ...(pause !== undefined && { pause }), ...(pace !== undefined && { pace }), startsFrom });
     const phaseIds = phases.map(({ phaseId }) => phaseId);
     const known = task.startsBefore ?? { number: 0, holds: false };
@@ -2552,6 +2557,7 @@ export class Mock {
     this.#keepAgent(task.projectId, keep, accountId, asks);
     const number = known.number + 1;
     task.startsItself = { number, accountId, phaseIds, ...(asks && { asks }), by: this.world.owner, at: iso(), holds: true, tries, triesUsed: 0, says: "" };
+    this.#checksAccept[checksAccept ? "add" : "delete"](task.id);
     task.startsBefore = { number, holds: true };
     task.pace++;
     this.#later(2, () => this.startApproved(task));
@@ -2647,7 +2653,7 @@ export class Mock {
     const { name, budget, runsAs } = this.#account(starts.accountId);
     const but = ["not_set", "spent"].includes(budget) ? ` But first decide what ${name} may spend. Until then nothing starts.` : "";
     const held = this.#held(task) ? " But the project is paused. Nothing starts before it goes on." : "";
-    return { startsItself: { ...starts, says: `${startsWhen(first!.name, name, after, holds, later.map((p) => p.name), (id) => this.task(id).title)}${runsAs ? ` ${runsAs}` : ""}${but}${held}` } };
+    return { startsItself: { ...starts, says: `${startsWhen(first!.name, name, after, holds, later.map((p) => p.name), (id) => this.task(id).title)}${this.#checksAccept.has(task.id) ? ` ${CHECKS_ACCEPT}` : ""}${runsAs ? ` ${runsAs}` : ""}${but}${held}` } };
   }
 
   #unblock(task: T.Task): void {

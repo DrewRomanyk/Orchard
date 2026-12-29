@@ -128,6 +128,8 @@ pub enum Doubt {
     ReviewFound,
     Gaps,
     LeadAnswered,
+    /// The same where no Lead accepts.
+    AnswerUnseen,
     DesignSays(Vec<String>),
     /// Nobody can tell under which heading these words stand.
     DesignUnclear(Vec<String>),
@@ -162,6 +164,9 @@ impl Doubt {
             Self::LeadAnswered => {
                 "The Lead answered a question of this phase, so it would accept its own reading."
                     .into()
+            }
+            Self::AnswerUnseen => {
+                "The Lead answered a question of this step, and you have not seen that yet.".into()
             }
             Self::DesignSays(about) => {
                 format!("The brief says something under {}.", about.join(", "))
@@ -247,6 +252,36 @@ pub fn doubts(needs: &[Need], seen: &Seen<'_>) -> Vec<Doubt> {
     all.map(|(_, doubt)| doubt).collect()
 }
 
+/// Where the checks may accept a result: a step that the owner let start by itself, and after which the
+/// next one starts by itself because of the same yes. So the last step and every review stay the
+/// owner's, and nobody accepts a design but them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub is_review: bool,
+    pub designs: bool,
+    pub next_follows: bool,
+}
+
+pub fn checks_may_accept(step: Step) -> bool {
+    step.next_follows && !step.is_review && !step.designs
+}
+
+/// The same signs where nobody reads the change before it is accepted. What a Lead could not read is no
+/// sign here, because the checks do not go by what they can read.
+pub fn doubts_of_checks(seen: &Seen<'_>) -> Vec<Doubt> {
+    let all = doubts(&[Need::ChecksPassed], seen).into_iter();
+    let all = all.filter(|doubt| !matches!(doubt, Doubt::Unread(_)));
+    let all = all.map(|doubt| match doubt {
+        Doubt::LeadAnswered => Doubt::AnswerUnseen,
+        other => other,
+    });
+    all.collect()
+}
+
+/// What a yes that lets the checks accept leads to, for as long as something of it is left.
+pub const CHECKS_ACCEPT: &str = "If every check passes on a step, Orchard accepts it by itself. \
+    Every review, the last step, and a step with a gap or another reason for doubt still wait for you.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,6 +357,101 @@ mod tests {
             assert_eq!(Need::named(need.name()), Some(need));
         }
         assert_eq!(Who::named("lead"), None, "not yet");
+    }
+
+    #[test]
+    fn the_checks_never_accept_a_review_a_design_or_the_last_step() {
+        let good = Step {
+            is_review: false,
+            designs: false,
+            next_follows: true,
+        };
+        assert!(checks_may_accept(good));
+        for never in [
+            Step {
+                is_review: true,
+                ..good
+            },
+            Step {
+                designs: true,
+                ..good
+            },
+            Step {
+                next_follows: false,
+                ..good
+            },
+        ] {
+            assert!(!checks_may_accept(never), "{never:?}");
+        }
+    }
+
+    #[test]
+    fn whatever_makes_a_lead_unsure_keeps_the_checks_from_accepting() {
+        let touched = Touched {
+            unread: vec!["bell.png".into()],
+            others: vec!["tests/a.rs".into()],
+            ..Touched::default()
+        };
+        let good = Seen {
+            of_pull_request: false,
+            checks: Checks::Passed,
+            review: None,
+            found_something: false,
+            review_steered: false,
+            names_gaps: false,
+            lead_answered: false,
+            design: &Mentions::default(),
+            same_account: true,
+            same_checks: true,
+            touched: Some(&touched),
+        };
+        assert_eq!(doubts_of_checks(&good), []);
+        let one = |change: fn(&mut Seen<'_>)| {
+            let mut seen = good.clone();
+            change(&mut seen);
+            doubts_of_checks(&seen)
+        };
+        assert_eq!(one(|s| s.checks = Checks::None), [Doubt::NoChecks]);
+        assert_eq!(
+            one(|s| s.checks = Checks::NotPassed),
+            [Doubt::ChecksNotPassed]
+        );
+        assert_eq!(one(|s| s.names_gaps = true), [Doubt::Gaps]);
+        assert_eq!(one(|s| s.found_something = true), [Doubt::ReviewFound]);
+        assert_eq!(one(|s| s.lead_answered = true), [Doubt::AnswerUnseen]);
+        assert_eq!(one(|s| s.of_pull_request = true), [Doubt::OfPullRequest]);
+        assert_eq!(one(|s| s.touched = None), [Doubt::UnknownChange]);
+        for (files, doubt) in [
+            (
+                Touched {
+                    steering: vec!["AGENTS.md".into()],
+                    ..Touched::default()
+                },
+                Doubt::Steering(vec!["AGENTS.md".into()]),
+            ),
+            (
+                Touched {
+                    checks: vec!["check.sh".into()],
+                    ..Touched::default()
+                },
+                Doubt::CheckChanged(vec!["check.sh".into()]),
+            ),
+        ] {
+            let seen = Seen {
+                touched: Some(&files),
+                ..good.clone()
+            };
+            assert_eq!(doubts_of_checks(&seen), [doubt]);
+        }
+        let money = Mentions::of("# Plan\n\n## Money\n\nIt costs 5.\n");
+        let seen = Seen {
+            design: &money,
+            ..good.clone()
+        };
+        assert_eq!(
+            doubts_of_checks(&seen),
+            [Doubt::DesignSays(vec!["Money".into()])]
+        );
     }
 
     #[test]

@@ -1,0 +1,267 @@
+//! A step that Orchard accepts by itself, because every check passed on exactly its commit and the owner
+//! allowed that with “Approve and start”. See decision 012. Whatever speaks for asking them is looked at
+//! in the step that stores the acceptance. It starts nothing. The next step starts by the same yes.
+
+use orchard_core::{
+    accept::{Checks, Seen, Step, checks_may_accept, doubts_of_checks},
+    needs_person::Action,
+    phase::Status,
+    touched::Touched,
+};
+use sqlx::{Result, SqliteConnection};
+
+use crate::{
+    Store,
+    beforehand::{Beforehand, read},
+    board::{tell, tick},
+    commands::Touches,
+    lead_accepts::{Facts, Ran, UNREADABLE, kept, ran},
+    needs_person::{About, held},
+    results::{Decided, Proposal},
+    tries::goes_back,
+    values::{PhaseFacts, json},
+    who_accepts::in_force,
+};
+
+/// A result whose checks have all ended, under a yes that lets them accept it. The Host says which files
+/// changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToAccept {
+    pub result: String,
+    pub project: String,
+    /// Where the work of the step began, or `None` if nobody knows.
+    pub base: Option<String>,
+    pub commit: String,
+    /// The number of the owner's yes, see [`crate::StartsView`].
+    pub beforehand: i64,
+    pub checks: Vec<Ran>,
+}
+
+/// The newest result of this step, if the checks can accept it under this yes and Orchard did not look at
+/// it yet. Its checks can still run. Where the project says who accepts the step, that counts and not
+/// this, and a no can still go back to the agent first.
+pub(crate) async fn waits_for_checks(
+    tx: &mut SqliteConnection,
+    space: &str,
+    one: &Beforehand,
+    phase: &str,
+) -> Result<Option<String>> {
+    let covers = one.begun.iter().any(|named| named.id == phase);
+    if !one.checks_accept || one.ended.is_some() || !covers {
+        return Ok(None);
+    }
+    type Row = (String, bool, bool, Option<String>);
+    let found: Option<Row> = sqlx::query_as(
+        "SELECT r.id, p.review, p.designs, (SELECT l.phase FROM phase_facts l WHERE l.space=f.space
+            AND l.task=f.task AND l.position>f.position ORDER BY l.position LIMIT 1)
+        FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
+        JOIN results r ON r.space=f.space AND r.phase=f.phase AND r.generation=f.generation
+            AND r.files=f.files AND r.publication=f.publication
+        WHERE f.space=?1 AND f.phase=?2 AND f.open_question=0 AND r.decision IS NULL AND r.superseded=0
+        AND NOT EXISTS (SELECT 1 FROM check_looks k WHERE k.space=r.space AND k.result=r.id)
+        AND NOT EXISTS (SELECT 1 FROM reviews v WHERE v.space=f.space AND v.task=f.task)",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((result, is_review, designs, next)) = found else {
+        return Ok(None);
+    };
+    let step = Step {
+        is_review,
+        designs,
+        next_follows: next.is_some_and(|next| one.phases.iter().any(|named| named.id == next)),
+    };
+    if !checks_may_accept(step) || in_force(tx, space, phase).await?.is_some() {
+        return Ok(None);
+    }
+    Ok(Some(result))
+}
+
+/// The yes that lets the checks accept this result now, or `None` if it is not its turn: a pause, a check
+/// that still runs, or a failed one that goes back.
+async fn is_due(
+    tx: &mut SqliteConnection,
+    space: &str,
+    (task, phase, result): (&str, &str, &str),
+) -> Result<Option<Beforehand>> {
+    let Some(one) = read(tx, space, Some(task)).await?.remove(task) else {
+        return Ok(None);
+    };
+    if waits_for_checks(tx, space, &one, phase).await?.as_deref() != Some(result) {
+        return Ok(None);
+    }
+    let rests: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM held_tasks WHERE space=?1 AND task=?2)
+        OR EXISTS (SELECT 1 FROM check_states WHERE space=?1 AND phase=?3
+            AND state IN ('waiting','running'))",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(phase)
+    .fetch_one(&mut *tx)
+    .await?;
+    let rests = rests || goes_back(tx, space, phase).await?;
+    Ok((!rests).then_some(one))
+}
+
+impl Store {
+    /// The results that the checks may accept now, oldest first. Pass each to
+    /// [`Store::accept_by_checks`], which looks at everything again.
+    pub async fn results_for_checks(&self, space: &str) -> Result<Vec<ToAccept>> {
+        let mut tx = self.0.begin().await?;
+        type Row = (String, String, String, String, String, Option<String>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT r.id, r.phase, f.task, r.files, f.project, f.started_from
+            FROM beforehand b JOIN beforehand_phases s ON s.number=b.number
+            JOIN results r ON r.space=s.space AND r.phase=s.phase AND r.decision IS NULL
+                AND r.superseded=0
+            JOIN phase_facts f ON f.space=r.space AND f.phase=r.phase
+            WHERE b.space=? AND b.checks_accept=1 AND b.ended IS NULL
+            AND b.number=(SELECT max(o.number) FROM beforehand o WHERE o.space=b.space
+                AND o.task=b.task AND o.answers IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space=b.space AND x.task=b.task
+                AND x.taken_up IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM check_looks k WHERE k.space=r.space AND k.result=r.id)
+            ORDER BY r.rowid",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut all = vec![];
+        for (result, phase, task, commit, project, base) in rows {
+            let Some(one) = is_due(&mut tx, space, (&task, &phase, &result)).await? else {
+                continue;
+            };
+            all.push(ToAccept {
+                checks: ran(&mut tx, space, &phase, &commit).await?,
+                beforehand: one.number,
+                result,
+                project,
+                base,
+                commit,
+            });
+        }
+        Ok(all)
+    }
+
+    /// Accept a result of [`Store::results_for_checks`], or give it to the owner with the reason. Either
+    /// happens once for each result, so a yes that ended or a check that ran again is never made up for
+    /// later. `touched` is about exactly its commit and its checks, or `None` if Orchard could not read
+    /// the change. True if it was accepted.
+    pub async fn accept_by_checks(
+        &self,
+        space: &str,
+        new: &ToAccept,
+        touched: Option<&Touched>,
+    ) -> Result<bool> {
+        let result = &*new.result;
+        let mut tx = self.write().await?;
+        if (Touches::Result(result).refused(&mut tx, space).await?).is_some() {
+            return Ok(false);
+        }
+        let Some(found) = Proposal::read(&mut tx, space, result).await? else {
+            return Ok(false);
+        };
+        let waits = found.facts.status == Status::Result && found.waits(&new.commit);
+        let of = (found.task(), &*found.phase, result);
+        let one = match waits {
+            true => is_due(&mut tx, space, of).await?,
+            false => None,
+        };
+        // Whatever is another one by now is looked at anew, with what it touches.
+        let now = ran(&mut tx, space, &found.phase, &found.files).await?;
+        if one.is_none_or(|one| one.number != new.beforehand) || now != new.checks {
+            return Ok(false);
+        }
+        let because = match touched {
+            None => Some(UNREADABLE.into()),
+            Some(touched) => {
+                let touched = new.base.as_ref().map(|_| touched);
+                why_owner(&mut tx, space, &found, result, touched).await?
+            }
+        };
+        sqlx::query(
+            "INSERT INTO check_looks(space,result,beforehand,touched,checks,owner_because)
+            VALUES (?,?,?,?,?,?)",
+        )
+        .bind(space)
+        .bind(result)
+        .bind(new.beforehand)
+        .bind(kept(touched.unwrap_or(&Touched::default())))
+        .bind(json(&new.checks))
+        .bind(&because)
+        .execute(&mut *tx)
+        .await?;
+        let accepted = because.is_none();
+        if accepted {
+            let decided = Decided {
+                verdict: "accepted",
+                by: "orchard",
+                note: "",
+                despite_checks: false,
+                role: "checks",
+                permission: "beforehand",
+                setting: None,
+                beforehand: Some(new.beforehand),
+                generation: None,
+                reason: "",
+            };
+            found.decide(&mut tx, space, result, &decided).await?;
+            let (phase, title): (String, String) = sqlx::query_as(
+                "SELECT p.name, t.title FROM phases p JOIN tasks t ON t.space=p.space AND t.id=p.task
+                WHERE p.space=? AND p.id=?",
+            )
+            .bind(space)
+            .bind(&found.phase)
+            .fetch_one(&mut *tx)
+            .await?;
+            // Nobody asks the owner about it, so they hear that it happened.
+            let says = format!("Every check passed, so Orchard accepted {phase} of “{title}”.");
+            let at = tick(&mut tx).await?;
+            tell(&mut tx, space, &says, at, &[found.task().into()]).await?;
+        }
+        tx.commit().await?;
+        Ok(accepted)
+    }
+}
+
+/// Everything that speaks for the owner, as one text, or `None`.
+async fn why_owner(
+    tx: &mut SqliteConnection,
+    space: &str,
+    found: &Proposal,
+    result: &str,
+    touched: Option<&Touched>,
+) -> Result<Option<String>> {
+    // Whatever the yes allows and however good it is.
+    if let Some(held) = held(tx, space, Action::Accept, About::Phase(&found.phase)).await? {
+        return Ok(Some(held.says()));
+    }
+    let facts = Facts::read(tx, space, found, result).await?;
+    let all = doubts_of_checks(&Seen {
+        // Compared above, and no Lead has a part in this.
+        same_checks: true,
+        same_account: true,
+        ..facts.seen(touched)
+    });
+    let words: Vec<_> = all.iter().map(|doubt| doubt.words()).collect();
+    Ok((!words.is_empty()).then(|| words.join(" ")))
+}
+
+/// For the page of a task: whether Orchard looks at the result of this step before the owner has to.
+pub(crate) async fn looks_first(
+    tx: &mut SqliteConnection,
+    space: &str,
+    one: Option<&Beforehand>,
+    phase: &str,
+    status: Status,
+) -> Result<bool> {
+    Ok(match one {
+        Some(one) if status == Status::Result => {
+            waits_for_checks(tx, space, one, phase).await?.is_some()
+        }
+        _ => false,
+    })
+}

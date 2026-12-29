@@ -1692,6 +1692,11 @@ sent! {
         decision: Decided,
         /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
         offer: LeadOffer,
+        /// Present if the owner lets the checks accept such results and Orchard looks at this one before
+        /// the owner has to. They may decide it in any case.
+        checks_first: bool,
+        /// Why the owner has it although they let the checks accept such results.
+        checks_left: String,
         /// Absent once it is decided, and if its phase changed no files.
         test_it: TestIt,
         /// Present if its phase is the independent review.
@@ -1744,6 +1749,12 @@ sent! {
         repair: String,
     }
 
+    struct ByChecks {
+        /// Tests, scripts and settings that the same change touches, so a check can say something else
+        /// because of it.
+        tests: Vec<String>,
+    }
+
     /// What one worker says, and never a check that passed. So show who said it.
     struct Reviewed {
         word: ReviewWord,
@@ -1769,6 +1780,9 @@ sent! {
         note: String,
         /// Present if the Lead accepted it by the owner's setting. This is its own reason.
         lead_said: String,
+        /// Present if nobody decided it: every check had passed, and the owner allows that with
+        /// “Approve and start”.
+        by_checks: ByChecks,
         /// Every required check as it was at that moment, by name. One can run again later. Absent
         /// for a decision from before Orchard kept this.
         checks: Vec<CheckThen>,
@@ -3605,6 +3619,9 @@ received! {
         starts_from: String,
         /// `StartsItself.tries` that the owner chose, at most 3. Absent is 0.
         tries: Option<i64>,
+        /// Orchard may accept a step by itself if every check passes on it, but never a review or the
+        /// last step. Absent is false, and then the owner accepts each one.
+        checks_accept: Option<bool>,
     }
 
     /// The same for a design that is approved already, and only for phases without a worker so far.
@@ -3627,9 +3644,10 @@ received! {
         /// `Task.plan.version` on screen.
         plan: i64,
         asks: Option<Asks>,
-        /// Both as in `ByItself`.
+        /// These as in `ByItself`.
         starts_from: String,
         tries: Option<i64>,
+        checks_accept: Option<bool>,
     }
 
     /// Nothing of this starts by itself any more.
@@ -4181,8 +4199,9 @@ received! {
         /// `Paused.number` on screen, with `starts`. What starts then waits until the project goes on.
         /// Absent if the project is not paused. If that is different now, the tap is outdated.
         pause: Option<i64>,
-        /// As in `ByItself`, for each task of `starts`. Absent without one.
+        /// Both as in `ByItself`, for each task of `starts`. Absent without one.
         tries: Option<i64>,
+        checks_accept: Option<bool>,
         /// With the same tap: Orchard may open the work of each task as a draft whose design this
         /// approves.
         drafts: Option<YesToDrafts>,

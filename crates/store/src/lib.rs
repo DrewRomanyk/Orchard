@@ -9,6 +9,7 @@ mod begin;
 mod board;
 mod briefs;
 mod checks;
+mod checks_accept;
 mod commands;
 mod contained;
 mod conversations;
@@ -82,6 +83,7 @@ pub use begin::{Begin, BegunWithLead, In};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use briefs::{AcceptBrief, Designed, FindingAnswer};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
+pub use checks_accept::ToAccept;
 pub use commands::{Refusal, Tap, Tapped};
 pub use contained::Change;
 pub use conversations::{Conversation, Known, Now, SameAgent, WhoGoesOn};
@@ -226,7 +228,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 74; // drafts, design review and what needs a person, a provisional number
+pub const VERSION: i64 = 78; // the checks accept a step, a provisional number
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -540,6 +542,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "tries",
             "INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0)",
         ),
+        (
+            "beforehand",
+            "checks_accept",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (checks_accept IN (0, 1))",
+        ),
         ("runs", "signed_in", "TEXT"),
         (
             "runs",
@@ -837,6 +844,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     rebuild::actions(&mut tx).await?;
     rebuild::requests(&mut tx).await?;
     rebuild::beforehand(&mut tx).await?;
+    rebuild::decisions(&mut tx).await?;
     // It knew only questions about an approval. Now one can be about a brief.
     tx.execute("DROP TRIGGER IF EXISTS a_question_is_about_an_approval")
         .await?;

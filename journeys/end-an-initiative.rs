@@ -1019,6 +1019,7 @@ const STILL: &[(&str, &str)] = &[
     ("offer_result", "refused, see lead-accepts.rs"),
     ("give_unreadable", "only gives a result to the owner"),
     ("accept_as_lead", "refused, see lead-accepts.rs"),
+    ("accept_by_checks", "refused, see checks-accept.rs"),
     ("hand_up_result", "refused, see lead-accepts.rs"),
     ("take_result", "refused, see lead-accepts.rs"),
     ("send_by_rule", "refused, see the next test"),

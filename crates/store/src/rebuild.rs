@@ -58,6 +58,15 @@ pub(crate) async fn beforehand(tx: &mut SqliteConnection) -> Result<()> {
     anew(tx, "beforehand", &[]).await
 }
 
+/// Before this, only the owner or the Lead decided about a result. Each of those stays as it is.
+pub(crate) async fn decisions(tx: &mut SqliteConnection) -> Result<()> {
+    let has = columns(tx, "result_decisions").await?;
+    if has.is_empty() || has.iter().any(|column| column == "beforehand") {
+        return Ok(());
+    }
+    anew(tx, "result_decisions", &[]).await
+}
+
 /// `schema.sql` and `host.sql` make again whatever is in `old`.
 ///
 /// The connection needs foreign keys off, or dropping the old table would delete what refers to it,

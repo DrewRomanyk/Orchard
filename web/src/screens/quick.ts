@@ -48,7 +48,7 @@ export const reasoned = (request: Pick<HelpRequest, "options" | "recommendation"
 
 /** The result that the owner can accept now. One for an older approval, or that the worker goes on from, can only be opened. */
 export const acceptable = ({ status, result, yes }: Pick<Phase, "status" | "result" | "yes">, { stage }: Pick<Task, "stage">): PhaseResult | undefined =>
-  (status === "result" && result && !result.decision && result.offer?.with !== "lead" && stage !== "dropped" && yes === result.publication ? result : undefined);
+  (status === "result" && result && !result.decision && result.offer?.with !== "lead" && !result.checksFirst && stage !== "dropped" && yes === result.publication ? result : undefined);
 
 /** How the checks ended, in a few words. The first part says of how many. */
 export function checksInShort(checks: Pick<Check, "state">[]): string {
@@ -75,7 +75,7 @@ function foundInShort(findings: Finding[]): string {
 export const isCut = ({ summary }: Pick<PhaseResult, "summary">): boolean => summary.length > WORDS;
 
 export function against(result: PhaseResult, checks: unknown[], task: Pick<Task, "id" | "design" | "designing">, project: Project | undefined): Against[] {
-  const { gaps, findings = [], review, offer, steered } = result;
+  const { gaps, findings = [], review, offer, steered, checksLeft } = result;
   const { word, newest } = textAt(task, "design");
   const found: (Against | false | undefined)[] = [
     isCut(result) && { title: "What the worker says it made", all: [result.summary] },
@@ -84,6 +84,7 @@ export function against(result: PhaseResult, checks: unknown[], task: Pick<Task,
       : review?.word === "findings" && { few: "The review says: findings", all: ["Something has to be repaired or could not be checked."] },
     gaps.length > 0 && { few: `The ${review ? "reviewer" : "agent"} names ${count(gaps.length, "gap")}`, title: review ? "What the review could not check" : "What the worker did not show", all: gaps },
     offer?.because !== undefined && { few: offer.note || offer.repair ? "The Lead leaves it to you" : bareEnd(offer.because), title: "Why you have this, and not the Lead", all: [offer.because, offer.note, offer.repair].filter((one) => one !== undefined && one !== "") as string[] },
+    checksLeft !== undefined && { few: bareEnd(checksLeft), title: "Why Orchard did not accept this by itself", all: [checksLeft] },
     steered?.word === "yes" && { few: "Somebody also wrote to this agent", all: [steeredSays(steered)] },
     task.design.edit && newest && { few: `A newer ${word} waits for you`, all: [`${nameOf(task, newest.number)} of the ${word} waits for you. This was made with ${nameOf(task, result.revision)}.`] },
     olderOf(task, project) && { few: "The project has other checks now", all: ["The project has other checks now. This task keeps those from its first approval."] },
