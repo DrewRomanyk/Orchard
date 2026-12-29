@@ -54,10 +54,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         path: s("/code/bells"),
     };
     add("NewFolder", vec![json(&free)]);
-    let begun = Begun {
+    let begun = [None, Some(s("i-1"))].map(|initiative_id| Begun {
         project_id: s("project-1"),
-    };
-    add("Begun", vec![json(&begun)]);
+        initiative_id,
+    });
+    add("Begun", begun.iter().map(json).collect());
     add(
         "Repository",
         [None, Some("next")]
