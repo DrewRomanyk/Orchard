@@ -1,14 +1,14 @@
 import { useRef, type ComponentProps, type MouseEvent, type PointerEvent } from "react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { cn } from "cn";
-import { LeavesFocus } from "../ui/focus.ts";
+import { LeavesFocus, useGoesWithPage } from "../ui/focus.ts";
 import { beganOn, missOf } from "../ui/moved.ts";
 import { Check, ChevronRight } from "./icons.tsx";
 import { heading, line, popup, row } from "./popup.ts";
 
 type Styled<T> = Omit<T, "className"> & { className?: string };
 
-export const DropdownMenu = MenuPrimitive.Root;
+export const DropdownMenu = (props: Omit<MenuPrimitive.Root.Props, "actionsRef">) => <MenuPrimitive.Root actionsRef={useGoesWithPage()} {...props} />;
 export const DropdownMenuTrigger = MenuPrimitive.Trigger;
 export const DropdownMenuGroup = MenuPrimitive.Group;
 export const DropdownMenuRadioGroup = MenuPrimitive.RadioGroup;

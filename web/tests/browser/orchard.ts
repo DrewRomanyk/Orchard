@@ -134,6 +134,10 @@ export function tapsLikeAPerson(page: Page): void {
  * session of the developer tools set, keys that are still down, the place where its mouse presses or turns the wheel next, and
  * the history, which ends at 50 steps, so that a test which counts them would see none. The returned function takes back the
  * last two, and throws the page away after any of the others, or if the history does not go.
+ *
+ * It also throws it away after a second tab, open or closed. To clear the storage, Playwright goes to the address of the test
+ * before, where public/sw.js answers that Orchard is gone, with a page that loads again after 5 s. After one tab Chrome clears
+ * in 30 ms, but after two it can take seconds. Then that page breaks it off, and the next test fails before it begins.
  */
 function staysAsItWas(page: Page): () => Promise<void> {
   const context = page.context(), { keyboard, mouse } = page, down = new Set<string>();
@@ -144,6 +148,7 @@ function staysAsItWas(page: Page): () => Promise<void> {
   };
   const reset = context.newCDPSession.bind(context);
   for (const name of ["grantPermissions", "newCDPSession"] as const) marks(context, name, () => { isMarked = true; });
+  context.on("page", () => { isMarked = true; });
   marks(keyboard, "down", (key) => down.add(key));
   marks(keyboard, "up", (key) => down.delete(key));
   marks(mouse, "down", () => down.add("mouse"));
@@ -597,3 +602,16 @@ export async function audit(page: Page): Promise<void> {
   });
   expect(found).toEqual([]);
 }
+
+/** Presses Escape in the page itself, because over the wire nobody can hit one frame. */
+export const ESCAPE = `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`;
+
+/** Closes the open menu, and does this as soon as it begins to fade out. */
+export const asItFades = (page: Page, act: string) => page.evaluate(`new Promise((done) => {
+  const fades = () => document.querySelector("[role=menu][data-closed]");
+  const now = () => { look.disconnect(); ${act}; done(); };
+  const look = new MutationObserver(() => { if (fades()) now(); });
+  look.observe(document, { subtree: true, childList: true, attributes: true });
+  ${ESCAPE};
+  if (fades()) now();
+})`);
