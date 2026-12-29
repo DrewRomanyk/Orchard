@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { failedByThemselves, failedTests } from "./what-ran.mjs";
 
 let root, atMetadata;
 beforeEach(() => {
@@ -187,10 +188,21 @@ test("whoever stops it reads which ones still ran, and nothing of them goes on",
   assert.equal(status, 1);
   assert.match(said, /^so far\nIt still ran after [\d.]+ s, when SIGTERM came\.$/m);
   assert.match(said, /^SIGTERM stopped this\. 1 never began\. These still ran:\n {4}one hangs$/m);
+  assert.deepEqual([failedTests(said), failedByThemselves(said)], [["hangs"], []], "a signal is no failure of the test");
   assert.match(said, /^test result: FAILED\. 0 passed; 1 failed/m);
   assert.equal(JSON.parse(readFileSync(join(root, "report"), "utf8")).isWhole, false);
-  assert.throws(() => process.kill(Number(readFileSync(join(root, "pid"), "utf8")), 0), { code: "ESRCH" });
+  // It is dead at once, but a busy computer needs a moment to clear it away. Left alone it would go on for a minute.
+  const pid = Number(readFileSync(join(root, "pid"), "utf8")), until = Date.now() + 20_000;
+  while (isThere(pid) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });
+const isThere = (pid) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
 
 test("the times of last time can be missing, empty or impossible to keep", () => {
   const cache = join(root, ".cache/orchard");

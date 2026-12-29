@@ -29,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
 import { AREAS, changesOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
-import { coveredBy, failedSoFar, failedTests, HIDDEN, last, lastLinux, ofFailed, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, whyFailed } from "./what-ran.mjs";
+import { coveredBy, failedByThemselves, failedSoFar, failedTests, HIDDEN, last, lastLinux, ofFailed, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, whyFailed } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard");
 /** So long others may still merge while main is red. */
@@ -156,15 +156,19 @@ function macOf(statuses) {
   return its.find(one => one.state === "failure") ?? its[0];
 }
 /**
- * What a Mac last said of the change, and at which commit. A later no is never passed over for an earlier yes. It could stand at a commit
- * that somebody took out of the branch, for example to merge `main` again. Then only the last commit counts.
+ * What a Mac last said of the change, and at which commit. A red one counts until a later commit passed, whatever else is unknown: a later run
+ * without a result takes no red one back. An earlier yes counts only if no later no can be missing. That one could stand at a commit that
+ * somebody took out of the branch, for example to merge `main` again.
  */
 function macsLast(number, head) {
+  let none;
   for (const at of onlyMerged(head)) {
-    if (at !== head && !hasAllItHad(number)) return undefined;
-    const found = macOf(statusesOf(at));
-    if (found) return { ...found, at };
+    const its = macOf(statusesOf(at)), found = its && { ...its, at };
+    if (found?.state === "failure") return found;
+    if (found?.state === "success") return none ?? (at === head || hasAllItHad(number) ? found : undefined);
+    none ??= found;
   }
+  return none;
 }
 
 const FIELDS = "number,title,state,isDraft,baseRefName,headRefName,headRefOid,body,comments,reviews";
@@ -268,17 +272,19 @@ const HANDED_ON = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "LANG",
 /** No step of a check ends with this. */
 const CHANGED = 78, MOVED = 79;
 /** What breaks a step without a word about the commit. Some tests play a full disk and say the same, so there has to be no room now either. */
-const NO_ROOM = /No space left on device|\bENOSPC\b|database or disk is full/, NO_NETWORK = /Could not resolve host|failed to download|spurious network error|error sending request|\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ERR_PNPM_\w*FETCH\w*)\b/;
+const NO_ROOM = /No space left on device|\bENOSPC\b|database or disk is full/, NO_NETWORK = /Could not resolve host|failed to download|Timeout was reached|error sending request|\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ERR_PNPM_\w*FETCH\w*)\b/;
+/** Cargo and pnpm warn of each try that fails, and go on. */
+const withoutWarnings = said => said.replaceAll(/^ *(warning: |\[?WARN\b).*$/gm, "");
 const hasRoom = folder => (disk => disk.bavail * disk.bsize)(statfsSync(folder)) >= 2 ** 30;
 /**
  * What failed by the time that this was written, or why nothing did and the run only broke. `why` says what cut the run, if anything did.
- * A test that failed by its name counts whatever cut the run later. Of a step without one nobody knows then.
+ * A test that failed by its name counts whatever cut the run later, also if its step never ended. Of a step without one nobody knows then.
  */
 function whatFailed(log, folder, why) {
-  const { steps, first } = failedSoFar(log), isFull = !hasRoom(folder), isNamed = one => failedTests(one.said).length > 0;
-  const broke = one => isFull && NO_ROOM.test(ofFailed(one.said)) ? "the disk was full" : isNamed(one) ? undefined : why ?? (NO_NETWORK.test(one.said) ? "something did not arrive over the network" : undefined);
+  const { steps, first } = failedSoFar(log), isFull = !hasRoom(folder), isNamed = one => one.name === first?.step || failedByThemselves(one.said).length > 0;
+  const broke = one => isFull && NO_ROOM.test(ofFailed(one.said)) ? "the disk was full" : isNamed(one) ? undefined : why ?? (NO_NETWORK.test(withoutWarnings(one.said)) ? "something did not arrive over the network" : undefined);
   const bad = steps.filter(one => !broke(one));
-  if (bad.length === 0 && first && steps.length === 0) return { bad: [{ name: first, said: "" }] };
+  if (first && !steps.some(one => one.name === first.step)) bad.unshift({ name: first.test, said: "" });
   return { bad, why: steps.map(broke).find(Boolean) ?? why };
 }
 /** The names of the tests that failed, or of a step that names none, as many as a status has room for. Everybody can read it, so no path of a computer stands there. */

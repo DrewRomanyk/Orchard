@@ -607,6 +607,10 @@ test("a full disk is no result, and a test that only plays one and fails is red,
 const stepOf = (name, said, is = "FAIL") => `\n== ${name}: x\n${said}\n${is}   60.0 s  ${name}\n`;
 const RUST = (...names) => `The longest: 1 s\n\nfailures:\n${names.map(name => `    ${name}\n`).join("")}\ntest result: FAILED. 1 passed; ${names.length} failed; 0 ignored; 0 measured`;
 const tableOf = (...names) => `\nWhat ran: the Mac's part, 60.0 s:\n${names.map(name => `FAIL       60.0 s  ${name}\n`).join("")}`;
+/** What check.mjs says of its tries after a failure. */
+const TRIES = "\n== Again: crates/a.rs a_guard: x\nIt ended with 101.\nFAIL    2.0 s  Again, 0 of 5 times: crates/a.rs a_guard\n\n== Its file: tests/a.test.ts: x\nwrong\nFAIL    2.0 s  Its whole file in one process: web/tests/a.test.ts\n";
+/** The end of rust-tests.mjs if a signal came while a test ran. */
+const CUT = "     Running tests/a.rs (target/a)\ntest still_ran ... FAILED\n---- process still_ran stdout ----\nIt still ran after 2.0 s, when SIGTERM came.\n\nThe longest: process still_ran 2.0 s\n\nSIGTERM stopped this. 1 never began. These still ran:\n    process still_ran\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.00s";
 /** What `mac` makes of each of these, all at the same commit, which nothing of the one before reaches. */
 function endsAs(head, cases, { free = 2 ** 31, folder = join(home, ".cache/orchard/mac") } = {}) {
   const before = hub(), room = `data:text/javascript,import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module"; fs.statfsSync = () => ({ bavail: ${free}, bsize: 1 }); syncBuiltinESMExports();`;
@@ -626,6 +630,10 @@ test("a test that failed by its name counts whatever ended the run afterwards, a
     [part, "exit 143", RED],
     [part + tableOf("Rust: the Mac's part"), "echo x > new.txt; exit 1", RED],
     ["So far: Rust: the Mac's part failed, first with process a_guard. The rest still runs.\n", "exit 137", RED],
+    // Another step ended before the signal, or its own did by it and had no time for its list.
+    [`So far: Rust: the Mac's part failed, first with process a_guard. The rest still runs.\n${stepOf("Lint", "x.js: wrong")}`, "exit 137", RED],
+    [stepOf("Rust: the Mac's part", "Failed just now: process a_guard"), "exit 137", RED],
+    [part + TRIES, "exit 1", RED],
   ]);
 });
 
@@ -633,6 +641,8 @@ test("a run that only broke is no result, and may run again, also on a Mac", () 
   const head = pull(), build = "Rust: build the Mac's part", cargo = "error: failed to download from `https://index.crates.io/x`";
   endsAs(head, [
     [stepOf("Rust: the Mac's part", "running 5 tests") + tableOf("Rust: the Mac's part"), "exit 143", "error No result: a signal ended it with 143"],
+    [stepOf("Rust: the Mac's part", CUT), "exit 143", "error No result: a signal ended it with 143"],
+    [stepOf(build, "warning: spurious network error (3 tries remaining): [6] Could not resolve host: index.crates.io\nerror[E0308]: mismatched types") + tableOf(build), "exit 1", `failure Failed: ${build}`],
     [stepOf(build, cargo) + tableOf(build), "exit 1", "error No result: something did not arrive over the network"],
     [stepOf(build, "error[E0308]: mismatched types") + tableOf(build), "exit 1", `failure Failed: ${build}`],
     [stepOf(build, cargo) + stepOf("Rust: the Mac's part", RUST("process a_guard")) + tableOf(build, "Rust: the Mac's part"), "exit 1", "failure Failed: process a_guard"],
@@ -645,6 +655,7 @@ test("one step without room on the disk excuses no other, also on a Mac", () => 
   endsAs(pull(), [
     [stepOf(build, full) + tableOf(build), "exit 1", "error No result: the disk was full"],
     [stepOf("Rust: a", `${full}\n${RUST("a b")}`) + tableOf("Rust: a"), "exit 1", "error No result: the disk was full"],
+    [stepOf("Rust: a", `${full}\n${RUST("a b")}`) + TRIES + tableOf("Rust: a"), "exit 1", "error No result: the disk was full"],
     [stepOf(build, full) + stepOf("Rust: a", RUST("a b")) + tableOf(build, "Rust: a"), "exit 1", "failure Failed: a b"],
   ], { free: 0 });
 });
@@ -674,6 +685,19 @@ test("a red Mac's part also stops a change that needs none", () => {
   assert.match(run("merge", "1").error, /red on a Mac/);
   change(now => now.statuses = now.statuses.filter(one => one.context !== "Mac"));
   says(head, "error", "No result: the disk was full", { context: "Mac" });
+  works("merge", "1");
+});
+
+test("a red Mac's part from before trunk was merged in stops the merge until a later commit passed, whatever else is unknown", () => {
+  const red = pull(), head = merged(red, trunk({ "b.txt": "b\n" })), ofMac = (at, state, words) => says(at, state, words, { context: "Mac" });
+  ofMac(red, "failure", "Failed: process a_guard");
+  const before = hub();
+  for (const how of [() => {}, () => ofMac(head, "error", "No result: somebody stopped it"), () => edit(one => one.pushedOver = true), () => change(now => now.isSilent = ["graphql"])]) {
+    how();
+    refuses(new RegExp(`is red on a Mac, because the Mac's part did not pass at ${red.slice(0, 7)}: Failed: process a_guard`));
+    write(join(root, "hub.json"), JSON.stringify(before));
+  }
+  ofMac(head, "success", "Passed the Mac's part: 5 tests");
   works("merge", "1");
 });
 
