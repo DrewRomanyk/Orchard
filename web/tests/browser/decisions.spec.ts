@@ -2094,7 +2094,8 @@ test("a tap right beside Accept counts, unless it began on something else that t
   const at = { x: x + width / 2, y: y - 4 };
   await tapsBeside(page, at, now, async () => {
     again(orchard, one);
-    await expect(now).toBeVisible();
+    // Not the one from before, which ends in "…".
+    await expect(dock(page).getByRole("button", { name: "Accept", exact: true })).toBeVisible();
     // The page marks what it moved one frame after it drew it. Once that is over, only the beginning of the tap can tell.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await expect(now).not.toHaveAttribute("data-moved");
