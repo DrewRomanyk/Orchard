@@ -69,9 +69,13 @@ export function whatGuards(file, text, name) {
   return some.length === 0 ? undefined : { words: WORDS.filter(word => some.some(one => one.words.includes(word))), why: [...new Set(some.map(one => one.why))].join("; ") };
 }
 
-/** Every mark that nobody would heed, and every file of tests without one or at a place that nobody looks at. */
+/** What looks like a file of the page's tests, and the only names under which the checks look for one. */
+const OF_PAGE = /^web\/tests\/.*[.](spec|test)[.][cm]?[jt]sx?$/, FOUND = /^web\/tests\/((browser|host|panel)\/[^/]+\.spec|unit\/[^/]+\.test)\.ts$/;
+
+/** Every mark that nobody would heed, and every file of tests without one or at a place where nobody looks. */
 export function wrongGuards(root, files) {
   return files.flatMap((file) => {
+    if (OF_PAGE.test(file) && !FOUND.test(file)) return [`${file} would be left out without a word. Tests of the page are web/tests/unit/<name>.test.ts, or <name>.spec.ts in web/tests/browser, host or panel, and in no folder below`];
     const text = readFileSync(join(root, file), "utf8");
     if (!hasTests(file, text)) {
       if (FILES.test(file) || !CODE.test(file)) return [];

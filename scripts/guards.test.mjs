@@ -75,6 +75,28 @@ test("a mark that nobody would heed is refused", () => {
   }
 });
 
+test("a file of page tests that no check would find is refused, whatever it says", () => {
+  const folder = mkdtempSync(join(tmpdir(), "guards-")), text = `// ${mark} tap: x\n${TESTS[page]}`;
+  try {
+    const wrongOf = (file, says = text) => {
+      mkdirSync(dirname(join(folder, file)), { recursive: true });
+      writeFileSync(join(folder, file), says);
+      return wrongGuards(folder, [file]);
+    };
+    for (const at of ["browser", "host", "panel"]) {
+      for (const name of ["below/a.spec.ts", "below/again/a.spec.ts", "a.test.ts", "a.spec.tsx", "below/a.test.mjs"]) {
+        for (const says of [text, "all();\n"]) assert.match(wrongOf(`web/tests/${at}/${name}`, says).join("\n"), /^web\/tests\/\S+ would be left out without a word\./, name);
+      }
+      for (const name of ["a.spec.ts", "a-b.spec.ts"]) assert.deepEqual(wrongOf(`web/tests/${at}/${name}`), [], name);
+      assert.deepEqual(wrongOf(`web/tests/${at}/below/helper.ts`, "export const a = 1;\n"), []);
+    }
+    for (const file of ["unit/below/a.test.ts", "unit/a.test.tsx", "unit/a.spec.ts", "a.spec.ts", "another/a.spec.ts"]) assert.match(wrongOf(`web/tests/${file}`).join("\n"), /would be left out/, file);
+    assert.deepEqual(wrongOf("web/tests/unit/a.test.ts"), []);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});
+
 test("every file of tests here has its mark, and what may fail by chance guards nothing", () => {
   const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").filter(file => file && existsSync(join(root, file)));
   assert.deepEqual(wrongGuards(root, files), []);
