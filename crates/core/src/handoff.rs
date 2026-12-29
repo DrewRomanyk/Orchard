@@ -21,6 +21,8 @@ pub enum Asker {
     Host,
     /// The news came that the last worker ended its run to wait for.
     News,
+    /// The last worker ended at a usage limit, and the owner chose for its account what follows.
+    Limit,
     /// The owner, with the tap that answered the last worker's question.
     Answer,
     /// The owner, with the tap that approved a new design and the work on it.
@@ -89,7 +91,13 @@ mod tests {
             stopped: true,
             ..logins
         };
-        for asker in [Asker::Owner, Asker::News, Asker::Answer, Asker::Approval] {
+        for asker in [
+            Asker::Owner,
+            Asker::News,
+            Asker::Limit,
+            Asker::Answer,
+            Asker::Approval,
+        ] {
             let may = |old, policy| may_replace(old, policy, asker);
             assert_eq!(may(logins, Allowed), Err(Blocked::NotStopped), "{asker:?}");
             // Nobody has to read first what it did.

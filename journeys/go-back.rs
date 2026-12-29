@@ -1481,6 +1481,47 @@ fn marked_models_are_kept_and_data_from_before_them_can_be_upgraded_and_restored
     orchard.stop();
 }
 
+/// Before this nobody could choose what follows at a limit, so everybody was asked, and that is what holds
+/// for every account that was there. A yes from later does not come back with the older data.
+#[test]
+fn accounts_from_before_ask_at_a_limit_and_a_choice_goes_with_the_newer_data() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    orchard.stop();
+    // Older data has none of this, so also nothing on another table that names these.
+    place.rows("DROP TRIGGER limit_choices_end");
+    place.rows("DROP TABLE after_limits");
+    place.rows("DROP TABLE limit_choices");
+    let older = make_older(&place);
+
+    let orchard = Orchard::start(&place);
+    assert_eq!(number(&place), orchard_store::VERSION);
+    let choices = |orchard: &Orchard| -> Vec<Value> {
+        let all = orchard.get("/api/accounts");
+        let all = all.as_array().unwrap().iter();
+        all.map(|one| one["atLimit"].clone()).collect()
+    };
+    let nothing = |orchard: &Orchard| {
+        for one in choices(orchard) {
+            assert_eq!((&one["number"], &one["holds"]), (&json!(0), &json!(false)));
+        }
+    };
+    nothing(&orchard);
+    let who = orchard.signed_in(STAND_IN);
+    let then = json!({ "step": "reset", "accountId": STAND_IN, "signedIn": who, "theirs": who });
+    let choice = json!({ "number": 0, "holds": false, "then": then });
+    let path = format!("/api/accounts/{STAND_IN}/at-limit");
+    assert_eq!(orchard.tap(&path, &choice)["atLimit"]["holds"], true);
+    orchard.stop();
+
+    went_back(&place, &[], &format!("{older}\n"));
+    assert_eq!(number(&place), older);
+    let orchard = Orchard::start(&place);
+    nothing(&orchard);
+    orchard.stop();
+}
+
 /// The table of the questions is made anew by an upgrade, so what it held has to be there after it, and again after the way back.
 #[test]
 fn a_question_stays_as_it_was_after_an_upgrade_and_after_going_back() {

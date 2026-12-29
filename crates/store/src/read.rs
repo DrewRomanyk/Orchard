@@ -26,6 +26,7 @@ use crate::{
     initiatives::{asking, members},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
+    limits::{AfterLimitView, LimitChoiceView, choices, view, views},
     optional::{self, OffStep, OptionalView},
     own_words::{Fate, note_fate, place},
     pauses::{self, For, PauseView},
@@ -78,6 +79,8 @@ pub struct AccountView {
     /// not which tool works.
     pub plugin: Option<String>,
     pub limit: Option<AtLimit>,
+    /// What the owner chose for its limit last. `None` if they never did.
+    pub at_limit: Option<LimitChoiceView>,
 }
 
 /// What a tap on such an account rests on.
@@ -97,6 +100,8 @@ pub struct AtLimit {
     pub said: String,
     /// When the limit resets.
     pub until: String,
+    /// The same in Unix seconds.
+    pub until_at: i64,
     /// Nobody said when, so it counts for an hour after that run.
     pub guessed: bool,
 }
@@ -431,6 +436,8 @@ pub struct PhaseSummary {
     /// The newest one that a reopened phase did not undo.
     pub result: Option<ResultView>,
     pub tries: TriesView,
+    /// What follows after its newest run, if that ended at a limit for which the owner chose something.
+    pub after_limit: Option<AfterLimitView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -739,33 +746,44 @@ pub struct Changes {
 }
 
 /// The accounts that are at their usage limit now. A time after the year 9999 has no name in
-/// SQLite, so it counts like none.
+/// SQLite, so it counts like none. One counts for `more` seconds after its end.
 pub(crate) async fn limits(
     from: impl sqlx::SqliteExecutor<'_>,
     space: &str,
+    more: i64,
 ) -> Result<HashMap<String, AtLimit>> {
-    let rows: Vec<(String, String, String, bool)> = sqlx::query_as(
+    let rows: Vec<(String, String, String, i64, bool)> = sqlx::query_as(
         "WITH named AS (SELECT *, limited_until<=?2 OR datetime(limited_until,'unixepoch') IS NULL
             AS guessed FROM runs WHERE space=?1 AND limited_until IS NOT NULL),
         hits AS (SELECT account, detail, ended_at, guessed,
-            iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named)
-        SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until,'unixepoch'), guessed
-        FROM hits h WHERE unixepoch()<until
-        AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
-            AND n.started_at>h.ended_at AND n.ending IN ('asked','finished'))
-        ORDER BY ended_at",
+            iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named h
+            WHERE NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
+                AND n.started_at>h.ended_at AND n.ending IN ('asked','finished')
+                -- A lighter model that works says nothing about the one that reached the limit.
+                AND NOT EXISTS (SELECT 1 FROM after_limits a JOIN limit_choices c ON c.number=a.choice
+                    WHERE a.space=n.space AND a.phase=n.phase AND a.next=n.generation
+                    AND c.step='lighter')))
+        SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until,'unixepoch'), until, guessed
+        FROM hits h WHERE unixepoch()-?3<until
+        -- A guess says nothing if a tool named the time of a limit that held at that moment. Otherwise it
+        -- would come back once that time is over.
+        AND NOT (guessed AND EXISTS (SELECT 1 FROM hits k WHERE k.account=h.account AND NOT k.guessed
+            AND k.until>unixepoch(h.ended_at)))
+        -- The last row counts: what a tool said before a guess, and of those the one that takes longest.
+        ORDER BY guessed DESC, until, ended_at",
     )
     .bind(space)
     .bind(NO_RESET)
+    .bind(more)
     .fetch_all(from)
     .await?;
-    // The newest one counts.
     Ok(rows
         .into_iter()
-        .map(|(account, said, until, guessed)| {
+        .map(|(account, said, until, until_at, guessed)| {
             let limit = AtLimit {
                 said,
                 until,
+                until_at,
                 guessed,
             };
             (account, limit)
@@ -905,20 +923,23 @@ impl Store {
             i64,
             Option<String>,
         );
-        let mut limits = limits(&self.0, space).await?;
+        let mut tx = self.0.begin().await?;
+        let mut limits = limits(&mut *tx, space, 0).await?;
+        let mut chosen = choices(&mut tx, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT id,name,kind,budget,balanced,by_use,choice,plugin FROM accounts a
             LEFT JOIN plugin_accounts p ON p.space=a.space AND p.account=a.id
             WHERE a.space=? ORDER BY id",
         )
         .bind(space)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await?;
         let rows = rows.into_iter();
         Ok(rows
             .map(
                 |(id, name, kind, budget, balanced, by_use, number, plugin)| AccountView {
                     limit: limits.remove(&id),
+                    at_limit: chosen.remove(&id),
                     id,
                     name,
                     kind: kind_named(&kind),
@@ -1864,6 +1885,7 @@ async fn phase_summaries(
     .fetch_all(&mut *tx)
     .await?;
     let mut tried = tries::all(&mut *tx, space, task).await?;
+    let mut after = views(&mut *tx, space, task).await?;
     let mut tasks: BTreeMap<String, Vec<PhaseSummary>> = BTreeMap::new();
     for row in &rows {
         let id: String = row.try_get("phase")?;
@@ -1877,6 +1899,7 @@ async fn phase_summaries(
             status,
             told_at: row.try_get("told_at")?,
             run: runs.remove(&id),
+            after_limit: view(status, after.remove(&id)),
             result: results.remove(&id),
             id,
         };

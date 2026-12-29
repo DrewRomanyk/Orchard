@@ -22,8 +22,8 @@ use orchard_runner::{
     stop_hidden,
 };
 use orchard_store::{
-    Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, Reason as Because, SetAside,
-    Standing, Worker,
+    AtEnd, Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, ReachedLimit,
+    Reason as Because, SetAside, Standing, Worker,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -236,6 +236,8 @@ struct Watched {
     only_news: bool,
     /// Its tool said so. From then on only a whole brief counts.
     is_shortened: bool,
+    /// Its agent ended, and this held then.
+    ended: Option<AtEnd>,
 }
 
 /// Its agent may still be working, but nobody can tell.
@@ -308,6 +310,7 @@ impl Live {
             answers: HashMap::new(),
             only_news: false,
             is_shortened: false,
+            ended: None,
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -590,6 +593,17 @@ impl Live {
         })
     }
 
+    /// The last one counts if another agent took over in the same run.
+    fn has_ended(&self, worker: &Worker, end: AtEnd) {
+        if let Some(run) = lock(&self.0).get_mut(&key(worker)) {
+            run.ended = Some(end);
+        }
+    }
+
+    fn at_the_end(&self, worker: &Worker) -> Option<AtEnd> {
+        lock(&self.0).get(&key(worker))?.ended
+    }
+
     fn was_shortened(&self, worker: &Worker) -> bool {
         let live = lock(&self.0);
         live.get(&key(worker)).is_some_and(|run| run.is_shortened)
@@ -704,7 +718,7 @@ pub struct End {
     /// Only [`Because::NoResult`] lets anything start again.
     pub reason: Option<Because>,
     pub detail: String,
-    pub limited_until: Option<i64>,
+    pub limit: Option<ReachedLimit>,
 }
 
 impl End {
@@ -713,7 +727,7 @@ impl End {
             ending,
             reason: None,
             detail: detail.into(),
-            limited_until: None,
+            limit: None,
         }
     }
 
@@ -861,8 +875,17 @@ impl Orchard {
                 // Its other phases still start by themselves.
                 let standing = self.standing(worker).await;
                 if standing.is_ok_and(|now| now.automatic && now.is_for.task().is_some()) {
-                    detail += " You approved one start by itself, and this was it. The next one needs \
-                               your tap.";
+                    // Nobody knows if the store does not say it, and then nothing is claimed.
+                    detail += match self.store.agreed_at_limit(worker).await {
+                        Ok(Some(_)) => {
+                            " It was to go on after a limit. The next try needs your tap."
+                        }
+                        Ok(None) => {
+                            " You approved one start by itself, and this was it. The next one needs \
+                             your tap."
+                        }
+                        Err(_) => " The next one needs your tap.",
+                    };
                 }
                 let end = End::new(Ending::Failed, detail).because(Because::NotStarted);
                 (end, None)
@@ -1059,6 +1082,7 @@ impl Orchard {
                 Person::Unknown => self.store.person_is_unknown(worker).await?,
             }
         }
+        self.is_as_agreed_at_limit(worker, account).await?;
         fault::point("asked again");
         let last = told.clone();
         let go = move || {
@@ -1094,7 +1118,7 @@ impl Orchard {
         Err(self.somebody_else(account).await)
     }
 
-    async fn somebody_else(&self, account: &str) -> Refusal {
+    pub(super) async fn somebody_else(&self, account: &str) -> Refusal {
         match self.usable(account).await {
             Ok(usable) => {
                 let why = format!("Somebody else is signed in to {} now.", usable.name);
@@ -1263,6 +1287,11 @@ impl Orchard {
     }
 
     async fn take_down(&self, worker: &Worker, batch: &mut Vec<Event>) -> Option<Ended> {
+        // Before anything is written down, because the owner can choose something new meanwhile.
+        if batch.iter().any(|event| matches!(event, Event::Ended(_))) {
+            self.live.has_ended(worker, self.at_the_end(worker).await);
+            fault::point("end heard");
+        }
         let mut ended = None;
         let mut lines = Vec::new();
         let mut gave_sign = false;
@@ -1317,6 +1346,15 @@ impl Orchard {
         }
         self.write_steps(worker, lines).await;
         ended
+    }
+
+    /// If nobody can tell what the owner chose, nothing follows by itself.
+    async fn at_the_end(&self, worker: &Worker) -> AtEnd {
+        let end = self.store.at_the_end(worker).await;
+        end.unwrap_or_else(|error| {
+            eprintln!("What held when a run ended is not known: {error}");
+            AtEnd::default()
+        })
     }
 
     async fn brief_may_be_gone(&self, worker: &Worker) {
@@ -1479,32 +1517,30 @@ impl Orchard {
                     Failure::Connection => Because::Connection,
                     Failure::Unknown => Because::Crashed,
                 };
-                let (detail, limited_until) = self.failure(worker, failure, sure, &detail).await;
+                let (detail, limit) = self.failure(worker, failure, sure, &detail).await;
                 End {
                     ending: Ending::Failed,
                     reason: Some(reason),
                     detail,
-                    limited_until,
+                    limit,
                 }
             }
         }
     }
 
-    /// The sentence for the owner, and until when the account is at its limit. Nothing starts again
-    /// because of it.
+    /// The sentence for the owner, and the limit that it ended at.
     async fn failure(
         &self,
         worker: &Worker,
         failure: Failure,
         sure: bool,
         said: &str,
-    ) -> (String, Option<i64>) {
-        let (until, limited_until) = match &failure {
-            Failure::UsageLimit {
-                resets: Some(Reset::At(at)),
-            } => (self.store.clock(*at).await.unwrap_or_default(), Some(*at)),
-            Failure::UsageLimit { .. } => (String::new(), Some(NO_RESET)),
-            _ => (String::new(), None),
+    ) -> (String, Option<ReachedLimit>) {
+        let is_limit = matches!(failure, Failure::UsageLimit { .. });
+        // What the owner chooses while this asks a tool is for the next time.
+        let end = match self.live.at_the_end(worker) {
+            Some(end) => end,
+            None => self.at_the_end(worker).await,
         };
         let standing = self.standing(worker).await;
         if let Ok(RunFor::Logs { .. }) = standing.as_ref().map(|standing| &standing.is_for) {
@@ -1512,10 +1548,30 @@ impl Orchard {
         }
         let account = standing.map(|standing| standing.account);
         let account = account.unwrap_or_default();
+        let failure = match failure {
+            Failure::UsageLimit {
+                resets: resets @ (None | Some(Reset::Said(_))),
+            } => {
+                let at = self.store.now().await.unwrap_or_default();
+                let (orchard, id) = (self.clone(), account.clone());
+                let shown = blocking(move || orchard.tools.when_it_resets(&id, &at));
+                let shown = shown.await.ok().flatten().map(Reset::At);
+                Failure::UsageLimit {
+                    resets: shown.or(resets),
+                }
+            }
+            other => other,
+        };
+        let (when, until) = match &failure {
+            Failure::UsageLimit {
+                resets: Some(Reset::At(at)),
+            } => (self.store.clock(*at).await.unwrap_or_default(), *at),
+            _ => (String::new(), NO_RESET),
+        };
         let whose = Whose::of(&self.tools, &account);
         (
-            explained(&failure, &until, sure, &whose, said),
-            limited_until,
+            explained(&failure, &when, sure, &whose, said),
+            is_limit.then_some(ReachedLimit { until, end }),
         )
     }
 
@@ -1531,14 +1587,14 @@ impl Orchard {
             ending,
             reason,
             detail,
-            limited_until,
+            limit,
         } = end;
         let detail = self.tokens.hide(&detail);
         if fault::fails("end recorded") {
             return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
         }
         // The first ending holds. This also fences, so nothing can be saved from here on.
-        let news = (self.store).end_run_for(worker, ending, reason, &detail, limited_until);
+        let news = (self.store).end_run_for(worker, ending, reason, &detail, limit);
         if news.await? && !detail.is_empty() {
             let kind = match ending {
                 Ending::Failed | Ending::Lost => LogKind::Problem,
@@ -1979,7 +2035,7 @@ fn explained(failure: &Failure, until: &str, sure: bool, whose: &Whose, said: &s
                 None => String::new(),
             };
             let helps = match resets {
-                Some(_) => "Wait for that, or choose another account.",
+                Some(_) => "You can go on after that, or now with another account.",
                 None => "Look at the account at its provider, or choose another one.",
             };
             (format!("The usage limit is reached{when}"), helps.into())
@@ -2281,16 +2337,16 @@ fn a_failure_says_what_helps_and_keeps_the_words_of_the_tool() {
             true,
             &codex,
             "No more today",
-            "The usage limit is reached until 23:08. Wait for that, or choose another account. It \
-             said: No more today.",
+            "The usage limit is reached until 23:08. You can go on after that, or now with another \
+             account. It said: No more today.",
         ),
         (
             limit(Some(said_when)),
             false,
             &codex,
             "Try again at 11:08 PM.",
-            "It looks like the usage limit is reached, and the tool says it resets at 11:08 PM. Wait \
-             for that, or choose another account. It said: Try again at 11:08 PM.",
+            "It looks like the usage limit is reached, and the tool says it resets at 11:08 PM. You \
+             can go on after that, or now with another account. It said: Try again at 11:08 PM.",
         ),
         (
             limit(None),

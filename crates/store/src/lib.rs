@@ -25,6 +25,7 @@ mod lead_accepts;
 mod lead_marks;
 mod leads;
 mod left_out;
+mod limits;
 mod log_readers;
 mod optional;
 mod overrides;
@@ -101,6 +102,10 @@ pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use lead_marks::{Mark, MarkKind, MarkedLead};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
+pub use limits::{
+    AfterLimitView, AgreedAtLimit, AtEnd, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit,
+    ReachedLimit, ToGoOn, WhyAsks,
+};
 pub use log_readers::{Fetched, LogReader, LogsHere, LogsView, MayRead, MayStart, ReadingView};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;

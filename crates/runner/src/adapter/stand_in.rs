@@ -4,8 +4,8 @@ use serde_json::Value;
 
 use super::{
     Adapter, Answered, Antigravity, Assignment, Availability, Claude, Codex, Conversation, Ending,
-    Exit, Heard, Kind, LineKind, LogLine, Person, Reader, Stream, WhyNot, at, check, environment,
-    text,
+    Exit, Failure, Heard, Kind, LineKind, LogLine, Person, Reader, Reset, Stream, WhyNot, at,
+    check, environment, text,
 };
 use crate::{error::Result, run::Launch};
 
@@ -94,6 +94,7 @@ impl Adapter for StandIn {
 #[derive(Default)]
 struct StandInReader {
     finished: bool,
+    limit: Option<Failure>,
     did_something: bool,
     shortened: bool,
     conversation: Option<String>,
@@ -144,6 +145,11 @@ impl Reader for StandInReader {
             "edited" => LineKind::Edited,
             "orchard" => LineKind::Orchard,
             "repeats" => return self.repeated(at(&event, "/tool"), at(&event, "/text")),
+            "limit" => {
+                let resets = at(&event, "/text").parse().ok().map(Reset::at);
+                self.limit = Some(Failure::UsageLimit { resets });
+                return Vec::new();
+            }
             "shortened" => {
                 self.shortened = true;
                 return Vec::new();
@@ -186,6 +192,13 @@ impl Reader for StandInReader {
     fn end(&mut self, exit: Exit) -> Ending {
         if self.finished && exit.code == Some(0) {
             return Ending::Finished;
+        }
+        if let Some(failure) = self.limit.take() {
+            return Ending::Failed {
+                failure,
+                sure: true,
+                detail: "The plan of the stand-in is used up".into(),
+            };
         }
         Ending::unexplained(exit, &self.last_error)
     }

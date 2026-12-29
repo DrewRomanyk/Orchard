@@ -437,7 +437,7 @@ impl Store {
         }
         let progress = save_in(&mut tx, lead, saving).await?;
         if matches!(progress, Progress::Saved(_)) {
-            close_run(&mut tx, lead, Ending::Finished, "", None).await?;
+            close_run(&mut tx, lead, Ending::Finished).await?;
             tx.commit().await?;
         }
         Ok(progress)
@@ -716,7 +716,9 @@ impl Lead {
         let answer = dispatch(tx, &self.space, &self.account, policy, trigger, start).await?;
         let answer = answer.unwrap_or(Disposition::Block);
         let pace = pace(tx, &self.space, start).await?;
-        let at_limit = limits(tx, &self.space).await?.contains_key(&self.account);
+        let at_limit = limits(tx, &self.space, 0)
+            .await?
+            .contains_key(&self.account);
         Ok(may_take(self.allowed, answer, self.last, at_limit, pace))
     }
 
