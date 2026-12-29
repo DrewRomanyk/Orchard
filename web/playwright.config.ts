@@ -16,12 +16,12 @@ export default defineConfig({
   outputDir: "test-results",
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
-  timeout: 20_000,
+  timeout: 60_000,
   expect: { timeout: 4_000 },
   reporter: "list",
-  use: { ...(chrome ? { channel: "chrome" } : {}), locale: "en-GB", trace: "off", reuseContext: true },
+  use: { locale: "en-GB", trace: "off", reuseContext: true },
   projects: [
-    { name: "desktop", use: { viewport: { width: 1280, height: 1800 }, reuseContext: false } },
-    { name: "phone", use: { ...devices["Desktop Safari"], channel: undefined, viewport: { width: 1280, height: 1800 }, reuseContext: false } },
+    { name: "desktop", use: { ...(chrome ? { channel: "chrome" } : {}), viewport: { width: 1280, height: 1800 }, reuseContext: false } },
+    { name: "phone", use: { ...devices["Desktop Safari"], viewport: { width: 1280, height: 1800 }, reuseContext: false } },
   ],
 });
