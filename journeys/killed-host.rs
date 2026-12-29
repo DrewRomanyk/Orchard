@@ -7,7 +7,7 @@
 mod program;
 
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -240,17 +240,23 @@ impl Story {
 
     fn go_on(&mut self) {
         self.born = Instant::now();
+        let mut spent = Spent::since(self.born);
         loop {
             let task = self.task();
             let implement = phase(&task, "Implement");
+            spent.saw(self.born, implement);
             // Each life of the Host can cost one run. More means that a script is refused.
             if self.born.elapsed() > LONG || self.starts > self.lives + 2 {
-                panic!("{implement:#}\n{}", self.host().log_text(implement));
+                let (lives, starts) = (self.lives, self.starts);
+                let log = self.host().log_text(implement);
+                panic!("{lives} lives, {starts} starts, {spent}\n{implement:#}\n{log}");
             }
             // Someone's login has nothing to do with the stand-in.
             let settling = implement["handoffBlocked"].is_string();
             let status = text(&implement["status"]).to_owned();
             let ended = |check: &Value| !["waiting", "running"].contains(&text(&check["state"]));
+            // Only then the page lets the owner start it. A busy computer can need a moment for it.
+            let is_known = implement["baseCommit"].is_string();
             let checked = implement["checks"].as_array().unwrap().iter().all(ended);
             match &*status {
                 "blocked" => {
@@ -258,7 +264,7 @@ impl Story {
                     let body = approval(&task);
                     self.tap(&path, body);
                 }
-                "ready" | "continue" | "stopped" if !settling => {
+                "ready" | "continue" | "stopped" if !settling && is_known => {
                     if self.locked && status == "ready" {
                         self.lock_aside(implement);
                     }
@@ -497,6 +503,49 @@ impl Story {
         self.until_tidy();
         self.place.assert_untouched(&owners);
         self.lives
+    }
+}
+
+/// Where the time of one life of the Host went. Only a failure says it, and nothing depends on it.
+struct Spent {
+    born: Instant,
+    last: Instant,
+    state: String,
+    times: BTreeMap<String, Duration>,
+}
+
+impl Spent {
+    fn since(born: Instant) -> Self {
+        Self {
+            born,
+            last: born,
+            state: "before the first look".into(),
+            times: BTreeMap::new(),
+        }
+    }
+
+    /// The time since the last look belongs to what that one saw.
+    fn saw(&mut self, born: Instant, phase: &Value) {
+        if self.born != born {
+            *self = Self::since(born);
+        }
+        let now = Instant::now();
+        let commit = match phase["baseCommit"].is_string() {
+            true => "",
+            false => " without its commit",
+        };
+        let state = format!("{}{commit}", text(&phase["status"]));
+        let before = std::mem::replace(&mut self.state, state);
+        *self.times.entry(before).or_default() += now.duration_since(self.last);
+        self.last = now;
+    }
+}
+
+impl std::fmt::Display for Spent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "this life lasted {:.1?}:", self.last - self.born)?;
+        let mut times = self.times.iter();
+        times.try_for_each(|(state, time)| write!(f, " {state} {time:.1?},"))
     }
 }
 

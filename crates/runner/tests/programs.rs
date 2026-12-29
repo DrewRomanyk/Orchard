@@ -11,7 +11,7 @@ use std::{
     process::{Command, Output},
 };
 
-use common::Desk;
+use common::{Desk, written_program::write_program};
 use orchard_runner::{
     Adapter, Assignment, Codex, Launch, McpCommand, Name, Outcome, RunFolder, StandIn, Toolbox,
     Tried, Where, before_mise, mise_ignores, try_programs,
@@ -73,8 +73,7 @@ fn a_program_that_starts_is_told_from_one_that_does_not() {
     let bin = desk.root().join("bin");
     fs::create_dir(&bin).unwrap();
     let write = |name: &str, script: &str| {
-        fs::write(bin.join(name), format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&bin.join(name), &format!("#!/bin/sh\n{script}\n"));
     };
     write("odd", "exit 3");
     write("npm", "echo 'no settings' >&2; exit 1");
@@ -221,8 +220,7 @@ fn mise_starts_nothing_of_somebody_else() {
     let write = |folder: &Path| {
         fs::create_dir_all(folder.join("below")).unwrap();
         let node = folder.join("node");
-        fs::write(&node, format!("#!/bin/sh\ntouch {}/ran\n", home.display())).unwrap();
-        fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&node, &format!("#!/bin/sh\ntouch {}/ran\n", home.display()));
         let settings = format!(
             "[env]\nX = \"{{{{ exec(command='touch {home}/ran') }}}}\"\n_.path = ['{folder}']\n\
              [tasks.hello]\nrun = 'touch {home}/ran'\n",

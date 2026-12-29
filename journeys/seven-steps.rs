@@ -624,8 +624,7 @@ fn orchard_may_open_more_files_where_the_system_allows_it() {
         let place = Place::lasting();
         let script = |path: &Path, text: &str| {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(path, &format!("#!/bin/sh\n{text}\n"));
         };
         let (starter, told) = (place.path("starter"), place.path("told"));
         let start = format!("{limits} && exec '{}' \"$@\"", program.display());
@@ -1272,8 +1271,7 @@ models) echo "Gemini" ;;
     exec sleep 600 ;;
 esac
 "#;
-    std::fs::write(&agy, script).unwrap();
-    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&agy, script);
     // The owner's own Antigravity may be set up in a way that no run may start with.
     let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
     let began = Instant::now();

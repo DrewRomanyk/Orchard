@@ -254,7 +254,7 @@ mod tests {
     /// Reads from that server with this program in place of `gh`, and gives what the server heard. `held`
     /// takes the token before somebody else signs in.
     fn heard(gh: &str, held: bool) -> String {
-        use std::{io::BufRead, os::unix::fs::PermissionsExt, process::Stdio};
+        use std::{io::BufRead, process::Stdio};
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
         for program in ["openssl", "node"] {
@@ -280,9 +280,8 @@ mod tests {
         let said = server.stdout.take().unwrap();
         std::io::BufReader::new(said).read_line(&mut port).unwrap();
 
-        fs::write(at("gh"), gh).unwrap();
+        crate::written_program::write_program(&at("gh"), gh);
         fs::write(at("account"), "kim").unwrap();
-        fs::set_permissions(at("gh"), fs::Permissions::from_mode(0o755)).unwrap();
         fs::write(at(".netrc"), "default login everyone password y\n").unwrap();
         let env = [
             ("HOME", dir.path().to_str().unwrap()),
@@ -328,12 +327,10 @@ mod tests {
 
     #[test]
     fn a_held_token_is_the_only_one_and_nobody_prints_it() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("gh");
         let says = |script: &str| {
-            fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            crate::written_program::write_program(&program, &format!("#!/bin/sh\n{script}\n"));
         };
         says("echo one");
         let own = ["HOME", "GH_TOKEN", "GITHUB_TOKEN"].map(|name| (name.into(), "another".into()));

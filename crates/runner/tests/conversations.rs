@@ -5,6 +5,8 @@
 
 #[path = "common/model.rs"]
 mod model;
+#[path = "common/written_program.rs"]
+mod written_program;
 
 use std::{
     env, fs,
@@ -20,6 +22,7 @@ use orchard_runner::{
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use written_program::write_program;
 
 const ONE: &str = "01a2b649-3cbd-7de3-a7c6-85fb93b15862";
 const OTHER: &str = "01a2b649-3cbd-7de3-a7c6-85fb93b15863";
@@ -103,10 +106,7 @@ impl Place {
     fn program(&self, script: &str) -> PathBuf {
         let path = self.root.join("tool");
         let all = format!("#!/bin/sh\necho \"$*\" >> \"{}\"\n{script}\n", self.calls());
-        let new = self.root.join("tool.new");
-        fs::write(&new, all).unwrap();
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(new, &path).unwrap();
+        write_program(&path, &all);
         path
     }
 

@@ -9,7 +9,7 @@ mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod sending;
 
-use std::fs;
+use std::{fs, path::PathBuf};
 
 use opening::*;
 use program::*;
@@ -861,30 +861,205 @@ fn an_exception_for_the_task_and_a_link_that_ended_say_that_nothing_happens_by_i
     assert!(would["sends"]["becomes"].is_null(), "{would}");
 }
 
+/// Two taps at once with what one page showed. One goes through, and the other one says so.
+fn twice(orchard: &Orchard, path: &str, tap: &Value) {
+    let tap = || orchard.try_tap(path, tap).unwrap();
+    let mut both = std::thread::scope(|scope| {
+        let both = [(); 2].map(|()| scope.spawn(tap));
+        both.map(|one| one.join().unwrap())
+    });
+    both.sort_by_key(|(code, _)| *code);
+    one_went_through(&both);
+}
+
+fn one_went_through([first, second]: &[(u16, Value); 2]) {
+    assert_eq!((first.0, second.0), (200, 409), "{first:?}\n{second:?}");
+    assert!(text(&second.1["message"]).contains(ANOTHER), "{second:?}");
+}
+
+const ANOTHER: &str = "Another tap sent this task's work already, so this one sent nothing.";
+
 #[test]
 fn two_taps_at_once_open_one() {
     let desk = Desk::new();
     let orchard = Orchard::start(&desk.place);
     let (_, task, path) = ready(&desk, &orchard);
     let tap = draft(&orchard.get(&path));
-    let twice = |path: &str, tap: &Value| {
-        std::thread::scope(|scope| {
-            let both = [(); 2].map(|()| scope.spawn(|| orchard.try_tap(path, tap).unwrap().0));
-            let mut both = both.map(|one| one.join().unwrap());
-            both.sort_unstable();
-            both
-        })
-    };
     desk.set("kind-refuses", true);
-    assert_eq!(twice(&path, &tap), [200, 409]);
+    twice(&orchard, &path, &tap);
     let half = ended(&orchard, &task, 1);
     assert_eq!(desk.asked("create").len(), 1);
     desk.set("kind-refuses", false);
     let shown = json!({ "shown": half["shown"] });
-    assert_eq!(twice(&format!("{path}/finish"), &shown), [200, 409]);
+    twice(&orchard, &format!("{path}/finish"), &shown);
     desk.is_there_once(&orchard, &task);
     assert_eq!(desk.asked("create").len(), 2);
     assert_eq!(desk.read("opened"), "7\n");
+}
+
+/// Both taps in the same second make the same commit and keep it under the same name. Here all seconds
+/// are the same, and Git holds that name for the first one much longer than it lets the second one wait.
+#[test]
+fn two_taps_that_keep_the_same_commit_at_once_open_one() {
+    let desk = Desk::new();
+    let held = desk.place.path("held");
+    let at = held.display();
+    desk.place.before_git(&format!(
+        "[ \"$GIT_AUTHOR_NAME\" = Orchard ] || export GIT_AUTHOR_DATE='@0 +0000' GIT_COMMITTER_DATE='@0 +0000'\n\
+         case \"$*\" in\n\
+         'show --no-patch'*) echo >> '{at}.made';;\n\
+         'update-ref refs/orchard/sent/'*) if mv '{at}' '{at}.here' 2>/dev/null; then\n\
+         {{ printf 'start\\nupdate %s %s\\nprepare\\n' \"$2\" \"$3\"\n\
+         while [ -e '{at}.here' ]; do sleep 0.02; done; echo commit; }} | $git update-ref --stdin\n\
+         exit; fi;;\nesac"
+    ));
+    let orchard = Orchard::start(&desk.place);
+    let (_, task, path) = ready(&desk, &orchard);
+    let tap = draft(&orchard.get(&path));
+    fs::write(&held, "").unwrap();
+    let here = desk.place.path("held.here");
+    let made = desk.place.path("held.made");
+    let mut both = std::thread::scope(|scope| {
+        let both = [(); 2].map(|()| scope.spawn(|| orchard.try_tap(&path, &tap).unwrap()));
+        until("both made the commit and one keeps it", || {
+            let made = fs::read_to_string(&made).unwrap_or_default();
+            here.exists() && made.lines().count() == 2
+        });
+        // Git waits 100 ms for a name.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        fs::remove_file(&here).unwrap();
+        both.map(|one| one.join().unwrap())
+    });
+    both.sort_by_key(|(code, _)| *code);
+    one_went_through(&both);
+    desk.is_there_once(&orchard, &task);
+    assert_eq!(desk.asked("create").len(), 1);
+    assert_eq!(desk.read("opened"), "7\n");
+}
+
+/// The other tap comes when the first one is already on its way, half there or open. Each of these had a
+/// reason of its own to stop it, and none of them said what had happened.
+#[test]
+fn a_tap_after_another_one_hears_that_it_was_sent() {
+    let desk = Desk::new();
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "sending ended");
+    let (project, task, path) = ready(&desk, &orchard);
+    let finish = format!("{path}/finish");
+    let too_late = |path: &str, tap: &Value| {
+        let (code, why) = orchard.refused(path, tap);
+        assert_eq!(code, 409, "{why}");
+        assert!(why.contains(ANOTHER), "{why}");
+    };
+    let tap = draft(&orchard.get(&path));
+    desk.set("kind-refuses", true);
+    hold.on();
+    orchard.tap(&path, &tap);
+    hold.until_there();
+    assert_eq!(orchard.task(&task)["pullRequest"]["state"], "sending");
+    too_late(&path, &tap);
+    hold.go_on();
+    let half = ended(&orchard, &task, 1);
+    assert_eq!(half["state"], "half", "{half}");
+    too_late(&path, &tap);
+
+    let shown = json!({ "shown": half["shown"] });
+    let anew = send_all(&orchard.get(&path));
+    desk.set("kind-refuses", false);
+    orchard.tap(&finish, &shown);
+    desk.is_there_once(&orchard, &task);
+    too_late(&finish, &shown);
+    too_late(&path, &anew);
+    too_late(&path, &tap);
+    assert_eq!(desk.asked("create").len(), 2);
+    assert_eq!(desk.read("opened"), "7\n");
+
+    // What is wrong with the tap itself or with its project is still said.
+    let mut wrong = tap.clone();
+    wrong["title"] = "".into();
+    assert_eq!(orchard.refused(&path, &wrong).0, 400);
+    let archive = format!("/api/projects/{project}/archive");
+    let card = orchard.get(&archive);
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+        "pullRequests": [{ "taskId": task, "number": 7 }], "waitedForBy": [] });
+    orchard.tap(&archive, &seen);
+    let (code, why) = orchard.try_tap(&path, &tap).unwrap();
+    assert_eq!(
+        (code, &why["archivedProject"]),
+        (422, &json!(project)),
+        "{why}"
+    );
+}
+
+/// While this file is there, Git keeps no commit.
+fn git_keeps_nothing(desk: &Desk) -> PathBuf {
+    let fails = desk.place.path("fails");
+    desk.place.before_git(&format!(
+        "case \"$*\" in 'update-ref refs/orchard/sent/'*)\n\
+         [ ! -e '{}' ] || {{ echo 'fatal: made up' >&2; exit 128; }};;\nesac",
+        fails.display()
+    ));
+    fails
+}
+
+fn made_up() -> (u16, String) {
+    (500, "git: fatal: made up.".into())
+}
+
+/// Nobody else tapped, so whatever Git says is what the owner reads.
+#[test]
+fn a_tap_alone_that_git_fails_is_a_failure() {
+    let desk = Desk::new();
+    let fails = git_keeps_nothing(&desk);
+    let orchard = Orchard::start(&desk.place);
+    let (_, task, path) = ready(&desk, &orchard);
+    let failed = |tap: &Value| {
+        let was = orchard.task(&task)["pullRequest"].clone();
+        fs::write(&fails, "").unwrap();
+        assert_eq!(orchard.refused(&path, tap), made_up());
+        fs::remove_file(&fails).unwrap();
+        assert_eq!(orchard.task(&task)["pullRequest"], was);
+    };
+    let tap = draft(&orchard.get(&path));
+    failed(&tap);
+    assert_eq!((desk.asked("create").len(), desk.branches()), (0, 0));
+    desk.set("kind-refuses", true);
+    orchard.tap(&path, &tap);
+    ended(&orchard, &task, 1);
+    // The one before is on screen, so it is not another one either.
+    desk.set("kind-refuses", false);
+    let anew = send_all(&orchard.get(&path));
+    failed(&anew);
+    assert_eq!(desk.asked("create").len(), 1);
+    orchard.tap(&path, &anew);
+    desk.is_there_once(&orchard, &task);
+}
+
+/// The page sent the same tap twice, and only the slower one failed. That one is no other tap, whether
+/// it had looked at the task by then or not.
+#[test]
+fn a_tap_that_came_through_on_another_way_does_not_say_that_it_sent_nothing() {
+    ["send refused", "send looked"].into_iter().for_each(slower);
+}
+
+fn slower(point: &str) {
+    let desk = Desk::new();
+    let fails = git_keeps_nothing(&desk);
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, point);
+    let (_, task, path) = ready(&desk, &orchard);
+    let tap = with_id(&draft(&orchard.get(&path)));
+    fs::write(&fails, "").unwrap();
+    hold.on();
+    std::thread::scope(|scope| {
+        let slower = scope.spawn(|| orchard.refused(&path, &tap));
+        hold.until_there();
+        fs::remove_file(&fails).unwrap();
+        orchard.tap(&path, &tap);
+        hold.go_on();
+        assert_eq!(slower.join().unwrap(), made_up(), "{point}");
+    });
+    orchard.tap(&path, &tap);
+    desk.is_there_once(&orchard, &task);
+    assert_eq!(desk.asked("create").len(), 1);
 }
 
 #[test]
