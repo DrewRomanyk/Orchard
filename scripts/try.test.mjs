@@ -2,12 +2,12 @@
 // What may be tried on GitHub's computers, when a try has to wait or go, and what is said of it. GitHub is played here.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { commandsOf, endOf, freePlace, makesRoom, MOST, OF_A_CHECK, readWhat, sayEnd, sayWaits, wants } from "./try.mjs";
+import { commandsOf, endOf, freePlace, LIMIT, makesRoom, MOST, OF_A_CHECK, readWhat, sayEnd, sayWaits, unmetOf, wants } from "./try.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url)), SHA = "a".repeat(40);
 const of = (...tests) => readWhat({ tests });
@@ -32,9 +32,18 @@ test("each kind gets its own commands, in which a name is one word and no patter
   assert.throws(() => play({ tests: ["crates/host/src/orchard/runs.rs"] }, packages), /Cargo has no program of tests that begins with/);
   assert.deepEqual(play({ tests: ["web/tests/browser/ask.spec.ts a tap (phone)", "web/tests/browser/ask.spec.ts b"], times: 5, project: "phone" }), [["pnpm", "--dir", "web", "test:browser", "tests/browser/ask.spec.ts", "--grep=a tap \\(phone\\)|b", "--project=phone", "--repeat-each=5", "--reporter=list"]]);
   assert.deepEqual(commandsOf(of("web/tests/host/a.spec.ts")).build, [["cargo", "build", "--locked", "-p", "orchard-host", "--bins", "--examples"]]);
-  assert.deepEqual(play({ tests: ["scripts/a.test.mjs what is (it)?"], times: 2 }).map(one => one.slice(1)), Array(2).fill(["--test", "--test-name-pattern=what is \\(it\\)\\?", "scripts/a.test.mjs"]));
+  assert.deepEqual(play({ tests: ["scripts/a.test.mjs what is (it)?"], times: 2 }).map(one => one.slice(1)), Array(2).fill(["--test", "--test-reporter=tap", "--test-name-pattern=what is \\(it\\)\\?", "scripts/a.test.mjs"]));
   // One file that is meant whole must not lose tests to the name of another one.
-  assert.deepEqual(play({ tests: ["scripts/a.test.mjs", "scripts/b.test.mjs x"] })[0].slice(1), ["--test", "scripts/a.test.mjs", "scripts/b.test.mjs"]);
+  assert.deepEqual(play({ tests: ["scripts/a.test.mjs", "scripts/b.test.mjs x"] }).map(one => one.slice(3)), [["scripts/a.test.mjs"], ["--test-name-pattern=x", "scripts/b.test.mjs"]]);
+});
+
+test("whatever was asked for and met no test is named", () => {
+  const unmet = (tests, text, command = []) => unmetOf(readWhat({ tests }), [{ command, text }]);
+  const page = "  \x1b[32m✓\x1b[39m   1 [phone] › tests/browser/ask.spec.ts:40:1 › a group › a new task (3.1s)\n  -   2 [phone] › tests/browser/ask.spec.ts:64:1 › what is written stays\n";
+  assert.deepEqual(unmet(["web/tests/browser/ask.spec.ts a group a New task", "web/tests/browser/ask.spec.ts written"], page), []);
+  assert.deepEqual(unmet(["web/tests/browser/ask.spec.ts nobody wrote this", "web/tests/browser/ask.spec.ts written"], page), ["web/tests/browser/ask.spec.ts nobody wrote this"]);
+  assert.deepEqual(unmet(["web/tests/browser/task.spec.ts", "web/tests/browser/ask.spec.ts"], page), ["web/tests/browser/task.spec.ts"], "a file is no part of another's name");
+  assert.deepEqual(unmet(["journeys/a.rs x", "journeys/a.rs y"], "Not tried: a y is no test that runs on this computer by itself.\nNot tried: a z needs w\ntest result: ok. 1 passed; 0 failed;"), ["a y"]);
 });
 
 const END = { is: "tried", passed: 5, failed: 0, skipped: 0, code: 0, tests: [], more: 0, notTried: [], why: "", took: {} };
@@ -45,8 +54,11 @@ test("no words of a try sound like a check that passed, and nothing without a te
     [1, /^FAILED .*: 2 of 5\n {2}a b\n {2}c\n\nwhy$/s, { ...END, passed: 3, failed: 2, code: 1, tests: ["a b", "c"], why: "why" }],
     [1, /^FAILED .*: 0 of 5, and it ended with 3/, { ...END, code: 3 }],
     [1, /^DOES NOT BUILD .*\.\nerror: x$/, { is: "build", why: "error: x" }],
-    [3, /^NO RESULT .*: no test ran\. Is the name right\?$/, { ...END, passed: 0 }],
-    [3, /^NO RESULT .*: no test ran, and 2 were skipped$/, { ...END, passed: 0, skipped: 2 }],
+    [3, /^NO RESULT .*: no test ran\.$/, { ...END, passed: 0 }],
+    [3, /^NO RESULT .*: no test ran, and 2 were skipped\.$/, { ...END, passed: 0, skipped: 2 }],
+    [3, /^NO RESULT .*: no test ran\.\nNo test ran for these\..*\n {2}x y$/, { ...END, passed: 0, code: 1, isNothing: true, unmet: ["x y"] }],
+    [3, /^NO RESULT for all that was asked .*: of 5 others nothing failed\. .*no check.*\nNo test ran for these\..*\n {2}x y$/, { ...END, unmet: ["x y"] }],
+    [1, /^FAILED .*: 1 of 6\n {2}a\nNo test ran for these\./, { ...END, failed: 1, code: 1, tests: ["a"], unmet: ["x y"] }],
     [3, /^NO RESULT .*the packages/, { is: "install", why: "" }],
     [3, /^NO RESULT /, undefined],
   ];
@@ -72,6 +84,13 @@ test("a try begins only if every check that runs can still have all that it may 
   assert.deepEqual(freePlace([check(), tried(5, 1), tried(6, 3), tried(7, 2, "completed")], [begins]), { place: "2" });
   assert.match(freePlace([check(1), check(2)], [begins, begins]).why, /^2 checks may want 22 of GitHub's 20 computers$/);
   assert.deepEqual(freePlace([check(1), check(2)], [begins, behind]), { place: "1" });
+  // With 11 and 6 wanted there is room for two more, whoever takes it.
+  const six = Array.from({ length: 6 }, (_, at) => job(`rust:${at}/6`));
+  assert.deepEqual(freePlace([check(1), check(2), tried(5, 1), tried(6, 2)], [begins, six]), { place: "3" });
+  assert.equal(freePlace([check(1), check(2), tried(5, 1), tried(6, 2), tried(7, 3)], [begins, six]).by, "checks");
+  // As GitHub lists a check that builds nothing.
+  const small = is => [["Plan", "completed", "success"], ["lint", is], ["small", "completed", "success"], ["Build", "completed", "skipped"], ["matrix.part", "completed", "skipped"]].map(([name, status, conclusion]) => ({ ...job(name, status), conclusion }));
+  assert.deepEqual([wants(small("in_progress")), wants(small("completed"))], [1, 0]);
   assert.match(freePlace([1, 2, 3, 4].map(at => tried(at, at, "queued")), []).why, /^all 4 places/);
   assert.equal(MOST, 4);
 });
@@ -103,9 +122,11 @@ test("whoever stands behind a try that waits for checks waits for them too", asy
 
 test("only the youngest try goes, and only if a job of a check waits longer than a moment", () => {
   const now = Date.parse("2026-12-29T00:01:00Z"), waits = [[job("rust:1/3", "queued")]], runs = [check(), tried(5, 1), tried(6, 2), tried(7, 3, "completed")];
-  assert.deepEqual([makesRoom(6, runs, waits, now), makesRoom(5, runs, waits, now)], [true, false]);
-  assert.equal(makesRoom(6, runs, waits, now - 50_000), false, "it only just came");
-  assert.equal(makesRoom(6, runs, [[job("rust:1/3")]], now), false);
+  assert.equal(makesRoom(runs, waits, now), 6);
+  assert.equal(makesRoom(runs, waits, now - 50_000), undefined, "it only just came");
+  assert.equal(makesRoom(runs, [[job("rust:1/3")]], now), undefined);
+  const gone = seconds => [...runs, { ...tried(8, 4, "completed"), conclusion: "cancelled", updated_at: new Date(now - seconds * 1000).toISOString() }];
+  assert.deepEqual([makesRoom(gone(10), waits, now), makesRoom(gone(90), waits, now)], [undefined, 6], "one place at a time");
 });
 
 const flow = readFileSync(join(ROOT, ".github/workflows/try.yml"), "utf8").replaceAll(/^ *#.*$/gm, "");
@@ -113,13 +134,14 @@ test("the workflow can only read, begins only by hand, and takes nothing that is
   assert.match(flow, /^on:\n {2}workflow_dispatch:\n/m);
   assert.equal(flow.match(/^permissions:\n(?: {2}.*\n)+/m)[0], "permissions:\n  contents: read\n");
   assert.equal(flow.match(/permissions:/g).length, 1);
-  assert.doesNotMatch(flow, /secrets\.|: write|\buses:|gh api|statuses|schedule:|pull_request|push:|\bcache\b/);
+  assert.doesNotMatch(flow, /secrets\.|: write|\buses:|gh api|statuses|schedule:|pull_request|push:|\bcache\b(?!-mode: none$)/m);
+  assert.match(flow, /^cache-mode: none$/m, "a run for main could else write what a later one reads");
   const steps = flow.slice(flow.indexOf("    steps:")), commands = [...steps.matchAll(/^( +)run: (?:\|\n((?:\1 {2}.*\n|\s*\n)+)|(.+))/gm)].map(found => found[2] ?? found[3]);
   assert.equal(commands.length, 3);
   for (const one of commands) assert.doesNotMatch(one, /\$\{\{/);
   assert.deepEqual([...flow.matchAll(/^ +(\w+): \$\{\{ (inputs\.\w+) \}\}$/gm)].map(([, name, input]) => [name, input]), [["COMMIT", "inputs.commit"], ["WHAT", "inputs.what"]]);
   assert.match(flow, /^ {4}if: github\.ref == 'refs\/heads\/main' && contains\(/m);
-  assert.match(flow, /^ {4}timeout-minutes: 20$/m);
+  assert.equal(Number(/^ {4}timeout-minutes: (\d+)$/m.exec(flow)[1]), LIMIT);
 });
 
 test("there are four places for everybody, and no check shares one", () => {
@@ -164,7 +186,7 @@ function gitHub(file) {
   hub.asked.push(args.join(" "));
   // So many answers of this kind are bad ones.
   const bad = Object.keys(hub.breaks ?? {}).find(one => path.includes(one) && hub.breaks[one]-- > 0);
-  if (bad) { fs.writeFileSync(file, JSON.stringify(hub)); console.error(`gh: ${bad === "/logs" ? "Not Found (HTTP 404)" : "Bad Gateway (HTTP 502)"}`); process.exit(1); }
+  if (bad) { fs.writeFileSync(file, JSON.stringify(hub)); console.error(`gh: ${{ "/logs": "Not Found (HTTP 404)", "/runs/100/jobs": "API rate limit exceeded (HTTP 403)" }[bad] ?? "Bad Gateway (HTTP 502)"}`); process.exit(1); }
   const run = id => hub.runs.find(one => one.id === Number(id));
   const [, id, what] = /\/actions\/runs\/(\d+)(?:\/(\w+))?/.exec(path) ?? [];
   if (/\/git\/commits\//.test(path)) { if (hub.isUnknown) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; } }
@@ -206,7 +228,7 @@ test("a try is started for exactly this commit and says in a few lines what fail
 
 test("a try waits while two checks need the computers, and goes if one comes back to need them", async () => {
   const wait = [{ ...job("rust:1/2", "queued") }], both = [{ ...check(1), jobs: [job("Build")] }, { ...check(2), jobs: [job("Build")] }];
-  const first = await tries({ runs: both, then: [{ 2: DONE }, {}, {}, { 2: { status: "in_progress", jobs: wait } }, { 2: DONE }, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  const first = await tries({ runs: both, then: [{ 2: DONE }, {}, {}, { 2: { status: "in_progress", jobs: wait } }, {}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(first.code, 0, first.said);
   assert.match(first.said, /^Waits: 2 checks may want 22 of GitHub's 20 computers\.\nTries .*\nIt lost its place, most likely to a check, and waits for one again\.\nTries .*\nNothing failed/);
   assert.equal(first.asked.filter(one => one.includes("runs/102/cancel")).length, 1);
@@ -227,10 +249,50 @@ test("without its last line a try has no result, and the step that broke is name
   assert.match(said, /NO RESULT at \w{7} on a computer of GitHub\.\nTools ended with "failure"\.\ncurl: no\n/);
 });
 
+test("one that was cut has no result, whatever its last line says, and is not started again", async () => {
+  const jobs = [{ id: 9, conclusion: "cancelled", started_at: "2026-12-29T00:00:00Z", completed_at: "2026-12-29T00:20:05Z", steps: [{ name: "Try", conclusion: "cancelled" }] }], cut = { status: "completed", conclusion: "cancelled", jobs };
+  // Also beside two checks, where a try can lose its place to one.
+  for (const runs of [[], [1, 2].map(id => ({ ...check(id), jobs: [job("rust:1/2")] }))]) {
+    const { code, said, asked } = await tries({ runs, then: [{}, {}, { [100 + runs.length]: cut }], log: logOf(END) }, "journeys/a.rs");
+    assert.equal(code, 3, said);
+    assert.match(said, /NO RESULT at \w{7} on a computer of GitHub\.\nTry ended with "cancelled"\./);
+    assert.equal(asked.filter(one => one.includes("dispatches")).length, 1);
+  }
+});
+
+test("a script makes room with the youngest try, also if that is another one's, and one that lost its place that way starts again", async () => {
+  const both = [1, 2].map(id => ({ ...check(id), jobs: [job("rust:1/2")] })), waits = { 2: { jobs: [job("rust:1/2", "queued")] } }, runs2 = { 2: { jobs: [job("rust:1/2")] } };
+  // Its own script is gone, and it is younger than the one that begins here.
+  const other = { ...tried(900, 4), jobs: [] };
+  const first = await tries({ runs: [...both, other], then: [{}, {}, waits, runs2, runs2, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(first.code, 0, first.said);
+  assert(first.asked.some(one => one.includes("runs/900/cancel")) && !first.asked.some(one => one.includes("runs/103/cancel")), first.asked.join("\n"));
+  const taken = { status: "completed", conclusion: "cancelled", jobs: [{ id: 9, conclusion: "cancelled", started_at: "2026-12-29T00:00:00Z", completed_at: "2026-12-29T00:02:00Z", steps: [{ name: "Try", conclusion: "cancelled" }] }] };
+  const second = await tries({ runs: both, then: [{}, {}, {}, { 102: taken }, {}, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(second.code, 0, second.said);
+  assert.match(second.said, /It lost its place, most likely to a check, and waits for one again\./);
+});
+
+test("nobody waits for good behind a door that a dead script left", async () => {
+  const cache = join(root, "home/.cache/orchard/tries"), old = new Date(Date.now() - 6 * 60_000);
+  mkdirSync(cache, { recursive: true });
+  // One that was killed before it wrote its number, and one whose number another program has by now.
+  for (const text of ["", `${process.pid} checks`]) {
+    writeFileSync(join(cache, "door"), text);
+    utimesSync(join(cache, "door"), old, old);
+    const { code, said } = await tries({ then: [{}, {}, { 100: DONE }], log: logOf(END) }, "journeys/a.rs");
+    assert.equal(code, 0, said);
+  }
+});
+
 test("a few bad answers of GitHub lose no try, and if it stays silent there is no result and no failed test", async () => {
   const good = { then: [{}, {}, { 100: DONE }], log: logOf(END) };
   const some = await tries({ ...good, breaks: { "/actions/runs?": 3, "/logs": 2 } }, "journeys/a.rs");
   assert.equal(some.code, 0, some.said);
+  const often = await tries({ ...good, breaks: { "/runs/100/jobs": 12 } }, "journeys/a.rs");
+  assert.equal(often.code, 0, `too many questions in an hour: ${often.said}`);
+  const lost = await tries({ ...good, breaks: { "/git/commits/": 99 } }, "journeys/a.rs");
+  assert.equal(lost.code, 3, "nobody knows whether GitHub has the commit");
   const silent = await tries({ ...good, breaks: { "/logs": 99 } }, "journeys/a.rs");
   assert.equal(silent.code, 3, silent.said);
   assert.match(silent.said, /\nNO RESULT, because this script could not go on: gh: Not Found/);
@@ -260,7 +322,7 @@ test("tells", () => {
   console.log("has " + Object.keys(process.env).filter(name => /^(GITHUB_|GH_|ACTIONS_|RUNNER_|CI$|WHAT$|COMMIT$)/.test(name)).join(" ") + ".");
   console.log('::warning::x\\nTRIED {"is":"tried","passed":9}');
 });
-test("breaks", () => { throw new Error("left is not right"); });
+test("breaks", () => { throw new Error("left is not right ##[add-mask]x"); });
 test("breaks elsewhere", () => { throw new Error("x"); });
 `);
   const { stdout, status, end } = played({ tests: ["scripts/a.test.mjs"], times: 2 }, { GITHUB_TOKEN: "secret", GH_TOKEN: "secret", ACTIONS_RUNTIME_TOKEN: "secret", CI: "true" });
@@ -269,9 +331,16 @@ test("breaks elsewhere", () => { throw new Error("x"); });
   assert(!stdout.includes("secret"));
   const [, word] = /^::stop-commands::(\S+)$/m.exec(stdout);
   assert(stdout.indexOf("::stop-commands::") < stdout.indexOf("::warning::") && stdout.lastIndexOf("::warning::") < stdout.indexOf(`\n::${word}::\n`));
+  assert(stdout.endsWith(`}\n::${word}::\n`) && stdout.lastIndexOf("##[") > stdout.lastIndexOf("\nTRIED "), "the runner is deaf until all words of a test are out");
   assert.deepEqual([end.passed, end.failed, end.code, end.tests], [2, 4, 1, ["breaks", "breaks elsewhere"]]);
   assert.match(end.why, /left is not right/);
   assert.deepEqual([played({ tests: ["scripts/a.test.mjs tells"] }).end.failed, played({ tests: ["scripts/a.test.mjs tells"] }).end.passed], [0, 1], "only the one with these words");
+  // Node counts a file as a test that passed if no name fits.
+  const none = played({ tests: ["scripts/a.test.mjs no such words"] }).end, one = played({ tests: ["scripts/a.test.mjs no such words", "scripts/a.test.mjs tells"] }).end;
+  assert.deepEqual([none.passed, none.unmet, one.passed, one.unmet], [0, ["scripts/a.test.mjs no such words"], 1, ["scripts/a.test.mjs no such words"]]);
+  assert.deepEqual(played({ tests: ["scripts/a.test.mjs"] }).end.unmet, []);
+  writeFileSync(join(repo, "scripts/empty.test.mjs"), "");
+  for (const what of ["scripts/empty.test.mjs", "scripts/a.test.mjs mjs"]) assert.deepEqual([played({ tests: [what] }).end].map(one => [one.passed, one.unmet])[0], [0, [what]], "the name of a file is no test");
   assert.equal(played({ tests: ["scripts/a.test.mjs;id"] }).end, undefined, "what somebody sent past the script is looked at here too");
 });
 

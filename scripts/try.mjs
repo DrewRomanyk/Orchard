@@ -10,12 +10,13 @@
 // The commit has to be at GitHub, and what nobody committed is not in it. A push to a branch without a pull request starts no check.
 //
 // Start it in the background and go on. It waits for a place, starts the try, waits for its end and then says in a few lines what failed.
-// It ends with 0 if nothing failed, 1 if something did, 2 if it was asked for something wrong and 3 without a result. At most four run at
-// once for everybody, and none begins or goes on where a check needs the computer. docs/decisions/005-join.md has the reasons.
+// It ends with 0 if nothing failed, 1 if something did, 2 if it was asked for something wrong and 3 without a result, also if only one of
+// several names fits no test. At most four run at once for everybody, and none begins or goes on where a check needs the computer.
+// docs/decisions/005-join.md has the reasons.
 //
 //   node scripts/try.mjs --waits    how many tries of this computer had to wait for checks, and how long
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -36,7 +37,7 @@ const KINDS = {
   host: [/^web\/tests\/host\/[\w-]+\.spec\.ts$/],
   script: [/^scripts\/(github\/)?[\w-]+\.test\.mjs$/],
 };
-/** The words of a name in a page's or a script's test. Nothing that a shell or a log could take for an order. */
+/** The words of a name in a page's or a script's test. pnpm hands them to a shell, in quotes, so whoever allows more here has to try that too. */
 const WORDS = /^[\p{L}\p{N}][\p{L}\p{N} _,.:;'’()›#=/+%?!-]{0,199}$/u;
 const PROJECTS = ["desktop", "phone"], MOST_FILES = 20, MOST_TIMES = 20;
 
@@ -58,12 +59,15 @@ export function readWhat({ tests, times = 1, project, ...others }) {
 }
 
 const inPattern = (text) => text.replaceAll(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
-/** The commands of a try, each as a list, because no shell may read any of it. `packages` is what Cargo says of the workspace. */
+/** The commands of a try, each as a list and never as one text for a shell. `packages` is what Cargo says of the workspace. */
 export function commandsOf({ kind, tests, times, project }, packages = []) {
   const files = [...new Set(tests.map(one => one.file))], names = tests.map(one => one.name).filter(Boolean), node = process.execPath;
   // A file that stands there without a name is meant whole.
   const isPart = tests.every(one => one.name);
-  if (kind === "script") return { install: [], build: [], play: Array(times).fill([node, "--test", ...(isPart ? names.map(name => `--test-name-pattern=${inPattern(name)}`) : []), ...files]) };
+  if (kind === "script") return { install: [], build: [], play: files.flatMap((file) => {
+    const its = tests.filter(one => one.file === file);
+    return Array(times).fill([node, "--test", "--test-reporter=tap", ...(its.every(one => one.name) ? its.map(one => `--test-name-pattern=${inPattern(one.name)}`) : []), file]);
+  }) };
   if (kind === "rust") {
     const which = files.map((file) => {
       const found = packages.flatMap(({ name, targets }) => targets.map(target => ({ crate: name, ...target }))).find(one => one.src_path.endsWith(`/${file}`) && ["lib", "bin", "test"].includes(one.kind[0]));
@@ -76,6 +80,19 @@ export function commandsOf({ kind, tests, times, project }, packages = []) {
   return { install: [["pnpm", "--dir", "web", "install", "--frozen-lockfile"]], build: kind === "host" ? [["cargo", "build", "--locked", "-p", "orchard-host", "--bins", "--examples"]] : [],
     play: [["pnpm", "--dir", "web", kind === "host" ? "test:host" : "test:browser", ...files.map(file => file.slice("web/".length)), ...(isPart ? [`--grep=${names.map(inPattern).join("|")}`] : []), ...(project ? [`--project=${project}`] : []), `--repeat-each=${times}`, "--reporter=list"]] };
 }
+
+/**
+ * What was asked for and met no test, by what each command said. Node counts a file of which no name fits as one test that
+ * passed, and nobody else says that one name of several is wrong.
+ */
+export function unmetOf({ kind, tests }, outputs) {
+  const said = outputs.map(one => one.text).join("\n").replaceAll(/\x1b\[[\d;]*m/g, "");
+  if (kind === "rust") return [...new Set([...said.matchAll(/^Not tried: (.+) (?:is|has) no test that runs on this computer by itself\.$/gm)].map(([, name]) => name))];
+  const met = kind === "script" ? ({ file, name = "" }) => outputs.some(one => one.command.at(-1) === file && namesIn(one.text).some(its => !its.endsWith(file) && its.includes(name)))
+    : ({ file, name = "" }) => [...said.matchAll(/^ +\S+ +\d+ (.*?(\S+\.spec\.ts):\d+:\d+ › .+)$/gm)].some(([, line, its]) => `/${file}`.endsWith(`/${its}`) && line.replaceAll(" › ", " ").toLowerCase().includes(name.toLowerCase()));
+  return [...new Set(tests.filter(one => !met(one)).map(({ file, name }) => name ? `${file} ${name}` : file))];
+}
+const namesIn = text => [...text.matchAll(/^ *(?:not )?ok \d+ - (.+?)(?: # (?:SKIP|TODO)\b.*)?$/gm)].map(([, name]) => name.replaceAll(/\\([#\\])/g, "$1"));
 
 const TRIED = "TRIED ";
 /** On GitHub's computer: plays it and says in its last line how that ended. */
@@ -90,9 +107,10 @@ async function play() {
   console.log(`::stop-commands::${word}`);
   let ended = { is: "tried" };
   for (const [stage, commands] of stages) {
-    const from = performance.now(), said = [];
+    const from = performance.now(), said = [], outputs = [];
     let code = 0;
     for (const [command, ...args] of commands) {
+      const before = said.length;
       console.log(`\n== ${[command, ...args].join(" ")}`);
       code = await new Promise((done) => {
         const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -100,19 +118,23 @@ async function play() {
         child.on("error", error => done(error.message));
         child.on("close", (code, signal) => done(code ?? signal));
       }) || code;
+      outputs.push({ command: [command, ...args], text: Buffer.concat(said.slice(before)).toString() });
       if (stage !== "play" && code !== 0) break;
     }
     took[stage] = Math.round((performance.now() - from) / 1000);
     const text = Buffer.concat(said).toString();
     if (stage === "play") {
-      const { passed, failed, skipped } = count(text), names = [...new Set(failedTests(text))], notTried = [...new Set(text.match(/^Not tried: .+$/gm))];
-      ended = { is: "tried", passed, failed, skipped, code, tests: names.slice(0, 20), more: Math.max(0, names.length - 20), notTried: notTried.slice(0, 5), why: code === 0 ? "" : whyFailed(text).text.slice(0, 2500) };
+      const { passed, failed, skipped } = count(text), names = [...new Set(failedTests(text))], unmet = unmetOf(what, outputs);
+      const notTried = [...new Set(text.match(/^Not tried: .+$/gm))].filter(line => !unmet.some(one => line.startsWith(`Not tried: ${one} `)));
+      const isNothing = failed === 0 && /^Error: No tests found/m.test(text), empty = what.kind === "script" ? outputs.filter(one => namesIn(one.text).every(name => name.endsWith(one.command.at(-1)))).length : 0;
+      ended = { is: "tried", passed: Math.max(0, passed - empty), failed, skipped, unmet, isNothing, code, tests: names.slice(0, 20), more: Math.max(0, names.length - 20), notTried: notTried.slice(0, 5), why: code === 0 ? "" : whyFailed(text).text.slice(0, 2500) };
     } else if (code !== 0) {
       ended = { is: stage, why: whyFailed(text).text.slice(0, 2500) };
       break;
     }
   }
-  console.log(`\n::${word}::\n${TRIED}${JSON.stringify({ ...ended, took })}`);
+  // Before the word, because the words of a test in it can be an order too.
+  console.log(`\n${TRIED}${JSON.stringify({ ...ended, took })}\n::${word}::`);
 }
 
 /** What a log of GitHub says of how a try ended, by its last such line. */
@@ -127,19 +149,22 @@ export function sayEnd(end, commit) {
   if (!end) return { code: 3, text: `NO RESULT ${at}.` };
   if (end.is === "install") return { code: 3, text: `NO RESULT ${at}: the packages of the page did not arrive.\n${end.why}` };
   if (end.is === "build") return { code: 1, text: `DOES NOT BUILD ${at}.\n${end.why}` };
-  const { passed, failed, skipped, code, tests, more, notTried, why } = end, all = passed + failed;
-  const left = notTried.length > 0 ? `\n${notTried.join("\n")}` : "";
-  if (failed > 0 || code !== 0) return { code: 1, text: `FAILED ${at}: ${failed} of ${all}${tests.length > 0 ? `\n${tests.map(one => `  ${one}`).join("\n")}${more > 0 ? `\n  and ${more} more` : ""}` : `, and it ended with ${code}`}${left}\n\n${why}` };
-  if (all === 0) return { code: 3, text: `NO RESULT ${at}: no test ran${skipped > 0 ? `, and ${skipped} were skipped` : ". Is the name right?"}${left}` };
+  const { passed, failed, skipped, unmet = [], isNothing, code, tests, more, notTried, why } = end, all = passed + failed;
+  const left = `${unmet.length > 0 ? `\nNo test ran for these. Are the names right, and does this computer run them?\n${unmet.map(one => `  ${one}`).join("\n")}` : ""}${notTried.length > 0 ? `\n${notTried.join("\n")}` : ""}`;
+  if (failed > 0 || code !== 0 && !isNothing) return { code: 1, text: `FAILED ${at}: ${failed} of ${all}${tests.length > 0 ? `\n${tests.map(one => `  ${one}`).join("\n")}${more > 0 ? `\n  and ${more} more` : ""}` : `, and it ended with ${code}`}${left}\n\n${why}` };
+  if (all === 0) return { code: 3, text: `NO RESULT ${at}: no test ran${skipped > 0 ? `, and ${skipped} were skipped` : ""}.${left}` };
+  if (unmet.length > 0) return { code: 3, text: `NO RESULT for all that was asked ${at}: of ${all} others nothing failed. ${NO_CHECK}${left}` };
   return { code: 0, text: `Nothing failed ${at}: ${all} tried${skipped > 0 ? `, ${skipped} skipped` : ""}. ${NO_CHECK}${left}` };
 }
 
 // The first is GitHub's number for everybody, the second how many a check had at once at most on 2026-12-28.
 export const PLACES = 20, OF_A_CHECK = 11, MOST = 4;
+/** After so many minutes GitHub cuts a try, as try.yml says. */
+export const LIMIT = 20;
 const isOf = name => run => run.path === `.github/workflows/${name}.yml` && run.status !== "completed";
-/** How many computers a check may still want. Which parts come after its build shows only once they are there. */
-export function wants(jobs) {
-  const parts = jobs.filter(one => !["Plan", "Build", "Result"].includes(one.name)), build = jobs.find(one => one.name === "Build");
+/** How many computers a check may still want. Which parts come after its build shows only once they are there. One without a build lists it as skipped. */
+export function wants(all) {
+  const jobs = all.filter(one => one.conclusion !== "skipped"), parts = jobs.filter(one => !["Plan", "Build", "Result"].includes(one.name)), build = jobs.find(one => one.name === "Build");
   const isKnown = parts.some(one => /^(rust|host)/.test(one.name)) || !build && parts.length > 0;
   return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
 }
@@ -151,22 +176,29 @@ export function freePlace(runs, checks) {
   const need = checks.reduce((sum, jobs) => sum + wants(jobs), 0);
   return need + tries.length < PLACES ? { place } : { by: "checks", why: `${checks.length} checks may want ${need} of GitHub's ${PLACES} computers` };
 }
-/** Whether this try has to make room: a job of a check waits, and no younger try is there to go first. */
-export function makesRoom(id, runs, checks, now = Date.now()) {
-  const youngest = runs.filter(isOf("try")).toSorted((a, b) => b.id - a.id)[0];
-  return youngest?.id === id && checks.flat().some(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000);
+/** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
+export function makesRoom(runs, checks, now = Date.now()) {
+  if (!checks.flat().some(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000)) return undefined;
+  if (runs.some(run => run.path === ".github/workflows/try.yml" && run.conclusion === "cancelled" && now - Date.parse(run.updated_at) < 60_000)) return undefined;
+  return runs.filter(isOf("try")).toSorted((a, b) => b.id - a.id)[0]?.id;
 }
 
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard/tries");
 const ask = (command, args) => execFileSync(command, args, { cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
 /** GitHub does not always answer, and one bad answer in 20 minutes must not lose a try. */
 async function textOf(...args) {
-  for (let left = 4; ; left--) {
+  for (let left = 4, minutes = LIMIT; ;) {
     try {
       return ask("gh", ["api", ...args]);
     } catch (error) {
+      const said = error.stderr ?? "";
+      // All agents share one number of questions in an hour.
+      if (/rate limit/i.test(said) && minutes-- > 0) {
+        await pause(60_000);
+        continue;
+      }
       // A log comes a moment after its job has ended.
-      if (left === 0 || /HTTP 4(0[0134]|22)/.test(error.stderr ?? "") && !args[0].endsWith("/logs")) throw error;
+      if (left-- === 0 || /HTTP 4(0[014]|22)/.test(said) && !args[0].endsWith("/logs")) throw error;
       await pause(10_000);
     }
   }
@@ -177,11 +209,12 @@ async function api(...args) {
 }
 const A = "repos/{owner}/{repo}/actions";
 const EVERY = 30_000;
-async function look(isRunning) {
+/** Who runs now, and with `isWhole` the jobs of the checks too, which costs one more question for each. */
+async function look(isRunning, isWhole = true) {
   const { workflow_runs: runs } = await api(`${A}/runs?per_page=100&exclude_pull_requests=true`), its = runs.filter(isOf("github"));
   // One check alone leaves room for all tries, so only a second one needs a look at its jobs.
-  const checks = isRunning && its.length < 2 ? [] : await Promise.all(its.map(async run => (await api(`${A}/runs/${run.id}/jobs?per_page=100`)).jobs));
-  return { runs, checks };
+  const isTight = its.length > 1, checks = !isWhole || isRunning && !isTight ? [] : await Promise.all(its.map(async run => (await api(`${A}/runs/${run.id}/jobs?per_page=100`)).jobs));
+  return { runs, checks, isTight };
 }
 
 const DOOR = join(cache, "door"), WAITS = join(cache, "waits.jsonl");
@@ -223,7 +256,8 @@ async function door() {
       if (error.code !== "EEXIST") throw error;
     }
     const [pid, by] = readOr(DOOR).split(" ");
-    if (Number(pid) > 0 && !isAlive(Number(pid))) rmSync(DOOR, { force: true });
+    // Whoever asks writes there at each look. A number can belong to another program by now, or never have come.
+    if (Number(pid) > 0 && !isAlive(Number(pid)) || Date.now() - lastWritten(DOOR) > 5 * 60_000) rmSync(DOOR, { force: true });
     // Whoever stands behind one that waits for checks waits for them too.
     else if (by === "checks") putOff();
     await pause(3000);
@@ -236,6 +270,7 @@ const readOr = (file) => {
     return "";
   }
 };
+const lastWritten = file => statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now();
 function isAlive(pid) {
   try {
     return process.kill(pid, 0);
@@ -246,12 +281,22 @@ function isAlive(pid) {
 
 let started, leaves;
 const asked = Date.now();
-const stop = id => api("--method", "POST", `${A}/runs/${id}/cancel`).catch(() => {});
+/** Not for long, because somebody can wait for this script to end. */
+async function stop(id) {
+  for (let left = 3; left > 0; left--) {
+    try {
+      return ask("gh", ["api", "--method", "POST", `${A}/runs/${id}/cancel`]);
+    } catch {
+      await pause(2000);
+    }
+  }
+}
 async function start(commit, what) {
   leaves = await door();
   try {
     for (let told; ;) {
-      const { runs, checks } = await look(false), { place, why, by } = freePlace(runs, checks);
+      const { runs, checks } = await look(false), { place, why, by } = freePlace(runs, checks), inTheWay = makesRoom(runs, checks);
+      if (inTheWay) await stop(inTheWay);
       if (place) {
         const { workflow_run_id: id } = await api("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`);
         started = id;
@@ -270,18 +315,26 @@ async function start(commit, what) {
   }
 }
 
-/** Waits for its end. `undefined` if it made room for a check, or another one took its place before it began, which GitHub calls cancelled. */
+/**
+ * Waits for its end. `undefined` if it lost its place: to a check, or to another try before it began. Whichever script sees first that
+ * a check needs a computer stops the youngest try, because the own script of that one can be gone.
+ */
 async function wait(id) {
-  for (;;) {
+  let wasTight = false;
+  for (let at = 0; ; at++) {
     await pause(EVERY);
-    const { runs, checks } = await look(true), mine = runs.find(run => run.id === id) ?? await api(`${A}/runs/${id}`);
-    if (mine.status === "completed" && mine.conclusion === "cancelled" && !(await api(`${A}/runs/${id}/jobs`)).jobs.some(job => job.steps?.length > 0)) return started = undefined;
-    if (mine.status === "completed") return mine;
-    if (!makesRoom(id, runs, checks)) continue;
-    note("made room");
-    await stop(id);
-    started = undefined;
-    return undefined;
+    const { runs, checks, isTight } = await look(true, at % 2 === 0), mine = runs.find(run => run.id === id) ?? await api(`${A}/runs/${id}`);
+    wasTight ||= isTight;
+    if (mine.status === "completed") {
+      if (mine.conclusion !== "cancelled") return mine;
+      const { jobs: [job] } = await api(`${A}/runs/${id}/jobs`), hasBegun = job?.steps?.length > 0;
+      // GitHub calls it cancelled too if it cut one at its limit, or somebody did by hand.
+      if (hasBegun && (!wasTight || Date.parse(job.completed_at) - Date.parse(job.started_at) > (LIMIT - 1) * 60_000)) return mine;
+      if (hasBegun) note("made room");
+      return started = undefined;
+    }
+    const youngest = makesRoom(runs, checks);
+    if (youngest) await stop(youngest);
   }
 }
 
@@ -298,7 +351,10 @@ async function main() {
       refuse(`${file} is not in ${commit.slice(0, 7)}.`);
     }
   }
-  await api(`repos/{owner}/{repo}/git/commits/${commit}`, "--silent").catch(() => refuse(`GitHub does not have ${commit.slice(0, 7)}. Push it first. A branch without a pull request gets no check by that.`));
+  await api(`repos/{owner}/{repo}/git/commits/${commit}`, "--silent").catch((error) => {
+    if (!/HTTP 4(04|22)/.test(error.stderr ?? "")) throw error;
+    refuse(`GitHub does not have ${commit.slice(0, 7)}. Push it first. A branch without a pull request gets no check by that.`);
+  });
   const open = ask("git", ["status", "--porcelain"]).trim();
   if (open && !flags.commit) console.log("What nobody committed here is not in it.");
   mkdirSync(cache, { recursive: true });
@@ -319,9 +375,10 @@ async function main() {
   }
   const { jobs: [job] } = await api(`${A}/runs/${run.id}/jobs`), log = await textOf(`${A}/jobs/${job.id}/logs`), file = join(cache, `${run.id}.log`);
   writeFileSync(file, log);
-  const { code, text } = sayEnd(endOf(log), commit), seconds = (one, other) => (Date.parse(other) - Date.parse(one)) / 1000;
+  // The last line of one that was cut can be the words of a test.
+  const ended = job.conclusion === "success" ? endOf(log) : undefined, { code, text } = sayEnd(ended, commit), seconds = (one, other) => (Date.parse(other) - Date.parse(one)) / 1000;
   const wrong = code === 3 && job.conclusion !== "success" ? `\n${job.steps.find(step => !["success", "skipped"].includes(step.conclusion))?.name ?? "It"} ended with "${job.conclusion}".\n${last(log.replaceAll(/^\S+Z /gm, ""), 10)}` : "";
-  const took = Object.entries(endOf(log)?.took ?? {}).filter(([, one]) => one > 0).map(([name, one]) => `${name} ${sayTime(one)}`);
+  const took = Object.entries(ended?.took ?? {}).filter(([, one]) => one > 0).map(([name, one]) => `${name} ${sayTime(one)}`);
   end(code, `${text}${wrong}\n\nIn ${sayTime((Date.now() - began) / 1000)}, of which waiting ${sayTime(seconds(new Date(began), job.started_at))}, tools ${sayTime(job.steps.filter(step => step.name !== "Try").reduce((sum, step) => sum + (seconds(step.started_at, step.completed_at) || 0), 0))}${took.map(one => `, ${one}`).join("")}. All of it: ${file}`);
 }
 function end(code, text) {

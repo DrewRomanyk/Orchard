@@ -22,6 +22,8 @@ on:
         options: ["1", "2", "3", "4"]
 permissions:
   contents: read
+# This runs for main, so without this line the code of a branch could write what a later run of main reads.
+cache-mode: none
 concurrency:
   group: try-${{ inputs.place }}
   cancel-in-progress: false
