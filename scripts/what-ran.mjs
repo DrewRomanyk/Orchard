@@ -85,7 +85,9 @@ export function testsIn(log) {
     // A test of Rust that found no way to try passes, and only says so. The other run may really have tried.
     const lacks = ({ index }) => kind === NAMED[0] && /Not tried: /.test(said.slice(index).split(/^---- \S+ \S+ (?:stdout|ignored) ----$/m)[1]);
     const its = all === 0 || !kind ? [] : [...said.matchAll(kind)].map(one => `${one.groups.bad ? "failed" : one.groups.out ? "skipped" : lacks(one) ? "not tried" : "passed"}  ${step}  ${one.groups.name}`);
-    return [...its, ...(all === 0 ? [`${is}  ${step}`] : its.length === all ? [] : [`${its.length} of ${all} named  ${step}`])];
+    // It can also fail after its last test, and then none of its lines would say so.
+    if (is === "FAIL" && all > 0 && !its.some(line => line.startsWith("failed  "))) its.push(`${is}  ${step}`);
+    return [...its, ...(all === 0 ? [`${is}  ${step}`] : its.filter(line => !line.startsWith("FAIL  ")).length === all ? [] : [`${its.filter(line => !line.startsWith("FAIL  ")).length} of ${all} named  ${step}`])];
   }).toSorted();
 }
 /** The lines that stand in the first list more often than in the second. A name that ran twice here and once there shows. */

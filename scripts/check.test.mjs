@@ -175,7 +175,7 @@ function runWith({ times = {}, lists, ...more }, ends, ...args) {
       const folder = args.some(one => /playwright\\.host|test:host/.test(one)) ? "host" : "browser", places = args.filter(one => one.startsWith("tests/")), after = name => args[args.indexOf(name) + 1];
       const chosen = args.includes("--test-list") && fs.readFileSync(after("--test-list"), "utf8").trim().split("\\n"), times = args.includes("--repeat-each") ? Number(after("--repeat-each")) : 1;
       const some = JSON.parse(process.env.LISTS).filter(one => one.file.startsWith("tests/" + folder + "/")).filter(one => chosen ? chosen.includes("[" + one.project + "] › " + one.file.split("/").slice(2).join("/") + " › " + one.title)
-        : (places.length === 0 || places.some(place => place === one.file || place === one.file + ":" + one.line)) && (!args.includes("--project=desktop") || one.project === "desktop"));
+        : (places.length === 0 || places.some(place => place === one.file || place === one.file + ":" + one.line)) && args.every(arg => !arg.startsWith("--project=") || arg === "--project=" + one.project));
       return { config: { rootDir: ${JSON.stringify(root)} + "/web/tests/" + folder, metadata: { actualWorkers: 1 } }, errors: [], suites: [{ title: "", specs: some.flatMap(one => Array(times).fill({ title: one.title, ok: true, file: one.file.split("/").slice(2).join("/"), line: one.line, tests: [{ projectName: one.project, status: "expected", expectedStatus: "passed", results: [{ duration: 1000 }] }] })) }] };
     }
     cp.spawn = (command, args, options) => {
@@ -229,7 +229,13 @@ test("a result names every step and every file of tests, and which of them faile
   const files = { "crates/core/src/lib.rs": { ran: 1, failed: [] }, "journeys/one-tap.rs": { ran: 2, failed: ["it_breaks"] } };
   const spec = (file, ok) => ({ title: file, specs: [], suites: [{ title: "group", specs: [{ title: "a tap", ok, file }] }] });
   const page = { config: { rootDir: join(root, "web/tests/browser") }, errors: [], suites: [spec("ask.spec.ts", true), spec("asks.spec.ts", false)] };
-  const { status, passed, failed, commit, what } = run([["rust-tests.mjs --at-once", 1, { isWhole: true, files }], ["test:browser", 1, page], ["uv run", 1]]);
+  // Where those of the panel would lie nobody can look. That says nothing, and the steps after it still run.
+  mkdirSync(join(root, "web/test-results"), { recursive: true });
+  writeFileSync(join(root, "web/test-results/Browser-test-panel"), "x");
+  mkdirSync(join(root, "web/test-results/Browser-test-browser/asks"), { recursive: true });
+  const { status, passed, failed, commit, what, said } = run([["rust-tests.mjs --at-once", 1, { isWhole: true, files }], ["test:browser", 1, page], ["test:panel", 1], ["uv run", 1]]);
+  rmSync(join(root, "web/test-results"), { recursive: true });
+  assert.deepEqual(said.match(/^What Playwright kept .*$/gm), ["What Playwright kept of the failed tests is in web/test-results/Browser-test-browser, until the next check."]);
   assert.deepEqual([status, commit, what, Object.keys(passed)], [1, head(), "the whole", [head()]]);
   const has = passed[head()];
   for (const name of ["Web", "Rust: lint", "Browser: test:host", "crates/core/src/lib.rs", "web/tests/browser/ask.spec.ts"]) assert(has.includes(name), name);
@@ -552,6 +558,11 @@ test("a quick check has what is nearest and what guards it, and names all that i
   assert.match(page.leftOut, /^ *On the screen of a phone: accepts, .*decisions/m);
   assert.match(page.leftOut, /^ *Page tests in \d+ files: .*settings/m);
   assert.match(page.leftOut, /^ *Tests against a real Host$/m);
+  // With its limit of time it plays ten of those that guard something, so that they take none from the repeats, and names the others.
+  const [, guards] = /^ *Page tests that guard something, in \d+ files that GitHub's check of a pull request plays: (.*)$/m.exec(page.leftOut);
+  for (const name of ["model-picker", "question-lead-refresh", "waits"]) assert(guards.split(", ").includes(name) && !page.steps["Browser: test:browser, the guards"].includes(`/${name}.spec.ts`), name);
+  for (const name of ["decisions", "settings"]) assert(!guards.split(", ").includes(name), name);
+  assert.doesNotMatch(/^ *Page tests in \d+ files: (.*)$/m.exec(page.leftOut)[1], /waits/, "each is named once");
   // Its button has other words now, and tests against a real Host tap it.
   const screen = join(root, "web/src/screens/NewProject.tsx"), before = readFileSync(screen, "utf8"), after = before.replace('children: "Add project"', 'children: "Add it"');
   assert.notEqual(after, before);
@@ -675,6 +686,32 @@ test("a quick check says that a change needs no test only if nothing that has te
   }
 });
 
+test("a check at GitHub plays all page tests that guard something, and its plan chooses the same steps", () => {
+  const tell = root + "-page.json", guards = "Browser: test:browser, the guards", ten = ["accepts", "app", "artifacts", "connected-tools", "decisions", "journey", "pause", "plugins", "proof", "pull-request"].map(name => `web/tests/browser/${name}.spec.ts`);
+  // On 2026-12-29 a change of this one turned `main` red in these two, which nobody had played: no test has its name.
+  const shared = compared("linux", ["web/src/talk/Composer.tsx"], "--quick", "HEAD", "--browser", "--part", "pages:1/5", "--tell", tell), [, left] = /^ *Page tests in \d+ files: (.*)$/m.exec(shared.leftOut);
+  for (const name of ["question-lead-refresh", "model-picker", "waits", "decisions"]) assert(shared.steps[guards].includes(` tests/browser/${name}.spec.ts `), name);
+  assert.doesNotMatch(shared.leftOut, /guard something/);
+  assert(left.split(", ").includes("settings"), "it guards nothing, and says so");
+  // Whoever changes the ten themselves still gets the others, of which only the plan can tell the parts.
+  for (const file of ["web/src/talk/Composer.tsx", ...ten]) appendFileSync(join(root, file), "\n");
+  try {
+    assert.equal(runWith({}, [], "--quick", "HEAD", "--plan", tell).status, 0);
+    assert(JSON.parse(readFileSync(tell, "utf8")).steps.some(one => one.name === guards));
+    // A change of rights plays the ten on a phone too, and nothing twice.
+    git("checkout", "--quiet", ".");
+    appendFileSync(join(root, "web/src/talk/Composer.tsx"), "\n");
+    const lists = ["decisions", "waits"].flatMap(name => ["desktop", "phone"].map(project => ({ file: `tests/browser/${name}.spec.ts`, title: "a tap", line: 1, project })));
+    const its = runWith({ lists }, [], "--quick", "HEAD", "--strict", "rights", "--part", "pages:1/1", "--tell", tell), { steps } = JSON.parse(readFileSync(tell, "utf8"));
+    assert.equal(its.status, 0, its.said);
+    const ran = name => steps.find(one => one.name === name).share.ran.map(one => one.split(" › ")[0]);
+    assert.deepEqual([ran(guards), ran(guards + " on a phone")], [["[desktop] web/tests/browser/decisions.spec.ts", "[desktop] web/tests/browser/waits.spec.ts"], ["[phone] web/tests/browser/decisions.spec.ts"]]);
+  } finally {
+    git("checkout", "--quiet", ".");
+    rmSync(tell, { force: true });
+  }
+});
+
 test("a quick check leaves out what finds no time, the guards before all else, and names it with its count", () => {
   const at = (file, line, title, project = "desktop") => ({ file: `tests/${file}.spec.ts`, line, title, project }), key = one => `[${one.project}] web/${one.file} › ${one.title}`;
   const first = head(), spec = "web/tests/browser/ask.spec.ts", NEW = readFileSync(join(root, spec), "utf8").split("\n").length + 1;
@@ -705,6 +742,12 @@ test("a quick check leaves out what finds no time, the guards before all else, a
     assert.match(began("Browser-test-browser-the-guards"), /test:browser --test-list \S+ --reporter/);
     assert.match(began("Browser-test-browser-10-times"), /--test-list \S+ --repeat-each 10 --reporter/);
     assert.match(began("Rust-the-nearest"), / --until \d+ --always 0 --write /);
+
+    // The other page tests that guard something take no time from the repeats: this one alone would need all of it.
+    const waits = at("browser/waits", 1, "another guard"), many = quick([], [], { lists: [waits, ...lists], times: { "quick.json": { pages: { ...took(Array(7).fill(1)), [key(waits)]: 400 * workers }, steps: { "Browser: test:panel": 1 } } } });
+    assert.equal(many.status, 0, many.said);
+    assert.match(many.said, /^Repeated: 2 of 2 new and changed tests$/m);
+    assert.doesNotMatch(many.said, /NO TIME/);
 
     // What the change itself touched runs, however long it takes. Only its repeats find no time then.
     const large = quick([1, 600 * workers, 1, 1, 1, 1, 1]);
@@ -784,8 +827,11 @@ test("a strict change has every guard of its area, without a limit of time but f
   assert.match(data.leftOut, /^ *Guards that take too long for each branch: build-on-others, let-a-bot-merge, open-as-an-artifact, what-is-told$/m);
   const page = comparedBy("\nfunction Act() {\n}\n", "linux", ["web/src/ui/parts.tsx"], "--quick", "HEAD", "--browser");
   assert.doesNotMatch(quick("web/src/ui/parts.tsx").said, /strict/);
-  assert.match(page.steps["Browser: test:browser, the guards"], /tests\/browser\/decisions\.spec\.ts (?!.*--project)/, "on the phone too");
-  assert.doesNotMatch(page.leftOut, /screen of a phone/);
+  assert.match(page.steps["Browser: test:browser, the guards"], /tests\/browser\/decisions\.spec\.ts .*tests\/browser\/waits\.spec\.ts .*--project=desktop /);
+  const onPhone = page.steps["Browser: test:browser, the guards on a phone"];
+  assert.match(onPhone, /tests\/browser\/decisions\.spec\.ts .*--project=phone /);
+  assert.doesNotMatch(onPhone, /waits/);
+  assert.match(page.leftOut, /^ *On the screen of a phone: (?!.*(accepts|decisions)).*waits/m, "those that are not about rights stay named");
   assert.match(page.steps["Browser: test:host"], / tests\/host\/proof\.spec\.ts tests\/host\/stranger\.spec\.ts /);
   assert(page.steps[rust].includes("journeys/what-is-told.rs"));
   const said = compared("linux", ["crates/store/src/home.rs"], "--quick", "HEAD", "--browser", "--strict", "start");

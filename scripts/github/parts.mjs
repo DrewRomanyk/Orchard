@@ -6,6 +6,7 @@
 //   node scripts/github/parts.mjs unpack
 //   node scripts/github/parts.mjs join          the result of all, written to the commit as the status `Linux`, or `Linux at GitHub` for all of `main`
 //   node scripts/github/parts.mjs wait          before all of `main` begins: waits while a check of a pull request finds no computer
+//   node scripts/github/parts.mjs others        before a plan: whether another check waits for a computer, so that this one takes fewer
 //   node scripts/github/parts.mjs chance        leaves what failed by chance for merge.mjs, as checks.mjs does
 //
 // Only `join` may say that a check passed. It goes by the plan: a part that is missing, was cut or ran another commit is no
@@ -19,7 +20,9 @@ import { fileURLToPath } from "node:url";
 import { CHANCE } from "../chance-issues.mjs";
 import { verdict } from "../chance.mjs";
 import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
+import { onOneLine, say as sayKept, take } from "../failed-pages.mjs";
 import { outside } from "../lane.mjs";
+import { divisionOf, ofAMatrix, placesOf } from "../places.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
 import { ORIGINS } from "../trunk.mjs";
 import { AT_GITHUB, hidden, ONLY_BY_CHANCE, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
@@ -27,16 +30,27 @@ import { choose, judge } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /**
- * Seconds of tests that one job takes, and how many jobs a kind may have. All pull requests share 20 jobs, and each needs up to 20
- * seconds for its tools. One check has at most 10 of these at once, so those of two checks fit. The short jobs beside them can still wait.
+ * Seconds of tests that one job takes, and how many jobs a kind may have. Each job needs up to 20 seconds for its tools, and all pull requests share the places
+ * of places.mjs, which says which of these divisions a check takes. A whole check takes the `most` of each kind. The short jobs beside them can still wait.
+ * The pages get up to 5 if Rust and the tests with a real Host leave them, but no more than their `most` while another check waits for a computer.
  */
-export const DIVIDED = { rust: { seconds: 1500, most: 5 }, pages: { seconds: 700, most: 3 }, host: { seconds: 1000, most: 2 } };
+const HOST = { seconds: 1000, most: 2 };
+export const DIVISIONS = {
+  few: { rust: { seconds: 1500, most: 5 }, host: HOST, pages: { seconds: 700, most: 3 } },
+  many: { rust: { seconds: 1100, most: 8 }, host: HOST, pages: { seconds: 700, most: 4 } },
+  most: { rust: { seconds: 800, most: 10 }, host: { seconds: 300, most: 3 }, pages: { seconds: 700, most: 6 } },
+};
+const PAGES_ALONE = 5;
 
-/** The parts that a plan of check.mjs needs, those behind the build by themselves. */
-export function partsOf({ steps }) {
-  const all = [...Map.groupBy(steps, one => one.kind)].flatMap(([kind, its]) => {
-    const { seconds, most } = DIVIDED[kind] ?? { seconds: Infinity, most: 1 };
-    const of = its.some(one => isDivided(one.name)) ? Math.min(most, Math.max(1, Math.ceil(its.reduce((sum, one) => sum + one.seconds, 0) / seconds))) : 1;
+/** The parts that a plan of check.mjs needs, those behind the build by themselves. `othersWait` says whether another check had no computer when this one was planned, and `division` is the one of places.mjs from then. */
+export function partsOf({ steps, othersWait = false, division = "few" }) {
+  if (!Object.hasOwn(DIVISIONS, division)) throw new Error(`Nobody knows a division called ${JSON.stringify(division)}.`);
+  const DIVIDED = DIVISIONS[division], atOnce = DIVIDED.rust.most + DIVIDED.host.most + DIVIDED.pages.most;
+  const kinds = Map.groupBy(steps, one => one.kind);
+  const partsFor = (kind, most) => (kinds.get(kind) ?? []).some(one => isDivided(one.name)) ? Math.min(most, Math.max(1, Math.ceil(kinds.get(kind).reduce((sum, one) => sum + one.seconds, 0) / DIVIDED[kind].seconds))) : 1;
+  const [rust, host] = ["rust", "host"].map(kind => kinds.has(kind) ? partsFor(kind, DIVIDED[kind].most) : 0), forPages = Math.min(othersWait ? DIVIDED.pages.most : Math.max(PAGES_ALONE, DIVIDED.pages.most), atOnce - rust - host);
+  const all = [...kinds].flatMap(([kind, its]) => {
+    const of = kind in DIVIDED ? partsFor(kind, kind === "pages" ? forPages : DIVIDED[kind].most) : 1;
     // The page alone is no reason for a build: whoever needs it builds it, see check.mjs.
     if (kind === "build" && its.every(one => one.name === "Web: build the page")) return [];
     return Array.from({ length: of }, (_, at) => ({ kind, at: at + 1, of }));
@@ -155,7 +169,7 @@ const event = () => JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8
 /** What checks.mjs chooses on the own computers too. */
 const chosen = () => choose(event());
 /** What check.mjs gets. No test may have the job's token, nor words such as CI, which change what tools do. check.mjs needs to know that GitHub throws the computer away, and hands that on to nobody. */
-export const forCheck = env => ({ ...outside(env), ...(env.RUNNER_ENVIRONMENT === "github-hosted" && { ORCHARD_AT_GITHUB: "1" }) });
+export const forCheck = ({ PLACES, ...env }) => ({ ...outside(env), ...(env.RUNNER_ENVIRONMENT === "github-hosted" && { ORCHARD_AT_GITHUB: "1" }) });
 const env = { ...forCheck(process.env), ORCHARD_IN_LANE: "1", PLAYWRIGHT_BROWSERS_PATH: path(homedir(), process.platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright") };
 
 /** What a test says could look like an order to the runner. Until it hears this word, it takes none. */
@@ -173,11 +187,13 @@ async function plan() {
   mkdirSync(TOLD, { recursive: true });
   const code = await check("--plan", PLAN);
   if (code !== 0) return process.exitCode = code;
-  const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now() };
+  // Nobody asks for the whole of the trunk, which goes behind all others anyway.
+  // The last job counts the parts again, and by then the variable can have another number. So the plan says by which one it went.
+  const places = placesOf(process.env.PLACES), said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now(), othersWait: process.env.OTHERS_WAIT !== "no", division: divisionOf(places) };
   writeFileSync(PLAN, JSON.stringify(said));
   // The trunk as it is now, for all parts, because it can move until they begin.
   const trunk = execFileSync("git", ["rev-parse", ORIGINS], { cwd: root, encoding: "utf8" }).trim();
-  for (const [name, value] of Object.entries({ ...partsOf(said), trunk })) {
+  for (const [name, value] of Object.entries({ ...partsOf(said), trunk, most: event().pull_request ? places : ofAMatrix(places) })) {
     console.log(`${name}: ${JSON.stringify(value)}`);
     appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${JSON.stringify(value)}\n`);
   }
@@ -186,6 +202,16 @@ async function plan() {
 async function run(part) {
   mkdirSync(TOLD, { recursive: true });
   process.exitCode = await check("--verbose", "--part", sayPart(readPart(part)), "--tell", path(TOLD, `${part.replaceAll(/\W/g, "-")}.json`));
+  const kept = onOneLine(keepFailed());
+  if (kept) await quietly(() => console.log(kept));
+}
+/** For the step that makes a file of the run from it, also if what failed passed in the tries. Whatever goes wrong here changes nothing of the result. */
+function keepFailed() {
+  try {
+    return sayKept(take(path(root, "web/test-results"), path(temporary, "failed"), { isPublic: true }), "the files of this run whose names begin with \"failed-\"");
+  } catch (error) {
+    return `What failed page tests left could not be kept: ${error.message}`;
+  }
 }
 
 /** All that `pnpm built` makes. A part with a real Host builds none of it, and serves both. */
@@ -237,7 +263,7 @@ function chance() {
   const again = byChance(readdirSync(TOLD).filter(one => one !== "plan.json").map(name => JSON.parse(readFileSync(path(TOLD, name), "utf8"))));
   if (again.length === 0) return;
   execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
-    "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });
+    "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again.map(one => ({ ...one, by: AT_GITHUB })), "again")}`], { stdio: "inherit", timeout: 60_000 });
 }
 
 /** Minutes that all of `main` lets pull requests go first. After that it begins anyway, or with many of them it never would. */
@@ -248,6 +274,16 @@ const waiting = () => {
   return ask("workflows/github.yml/runs?event=pull_request&per_page=50", '.workflow_runs[] | select(.status != "completed") | .id')
     .filter(id => ask(`runs/${id}/jobs?per_page=100`, '.jobs[] | select(.status == "queued") | .id').length > 0).length;
 };
+/** For `plan`, which has no right to ask. */
+function others() {
+  let says = "yes";
+  try {
+    says = waiting() > 0 ? "yes" : "no";
+  } catch {
+    console.log("GitHub does not say who waits, so this takes few computers.");
+  }
+  appendFileSync(process.env.GITHUB_OUTPUT, `wait=${says}\n`);
+}
 /** GitHub gives places in the order of asking. So whoever can wait has to do that before it asks. */
 async function wait() {
   for (const end = Date.now() + POLITE * 60_000; Date.now() < end; await pause(30_000)) {
@@ -264,7 +300,7 @@ async function wait() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join, wait, chance }[name];
-  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join | wait | chance");
+  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join, wait, others, chance }[name];
+  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join | wait | others | chance");
   await what(...more);
 }

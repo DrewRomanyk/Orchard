@@ -5,6 +5,10 @@
 // guard, and so does a file that what-to-check.mjs does not know. SLOW guards too, and takes too long for every branch.
 // Each quick check names what it left out.
 
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { whatGuards } from "./guards.mjs";
+
 /** Programs of Rust tests by what they guard. */
 export const GUARDS = {
   rights: ["a-right-to-open", "accept-a-list", "answer-once", "archive-a-project", "begin-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "optional-phases", "pause-a-project",
@@ -101,5 +105,13 @@ export function hostTestsThatSay(diff, tests) {
   return Object.entries(tests).filter(([, code]) => textsOf(code).some(text => gone.some(one => says(text, one) || text.length >= 12 && says(one, text)))).map(([file]) => file).sort();
 }
 
-/** Files of web/tests/browser about the closed frame, rights, signing in and what a tap decides. Any change of the page reaches them. */
+/**
+ * The names of all files of web/tests/browser that guard something, by what each says itself. Any change of the page plays them, whatever it changed. By a measurement of
+ * 2026-12-29 nearly every change reaches at least 40 of these 53, so to choose among them would save nearly nothing and could leave out the one that matters.
+ */
+export function guardsOfPage(root) {
+  const folder = "web/tests/browser", names = readdirSync(join(root, folder)).filter(name => name.endsWith(".spec.ts")).sort();
+  return names.filter(name => whatGuards(`${folder}/${name}`, readFileSync(join(root, folder, name), "utf8"))).map(name => name.replace(".spec.ts", ""));
+}
+/** Those of them about the closed frame, rights, signing in and what a tap decides. A check with a limit of time plays only these of them, so that its repeats and slow tests of Rust keep theirs. A change of rights plays them on the screen of a phone too. */
 export const GUARDS_OF_PAGE = ["accepts", "app", "artifacts", "connected-tools", "decisions", "journey", "pause", "plugins", "proof", "pull-request"];

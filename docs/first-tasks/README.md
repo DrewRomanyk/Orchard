@@ -152,7 +152,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 |---|---|
 | strict, by its files or because somebody said so | `Strict review at …` in the first line and `Strict: data, rights, start` in the second, with those that it alters. Its quick check runs every test that guards these, without a limit of time. Of the scripts that decide what merges their own tests run anyway. |
 | strict for `start` | The Mac's part |
-| a repair, after `main` was red for more than an hour | `--repairs "<how>"`, and the commit where the fault began. Nothing else merges then. |
+| a repair, after `main` was red for more than an hour, or [a guarding test](#a-guarding-test-that-failed) closed it | `--repairs "<how>"`, and the commit where the fault began. Nothing else merges then. |
 
 - [`strict.mjs`](../../scripts/strict.mjs) says which files make a change strict. Who sees that one is and the files do not say so puts the line `Strict: rights` into the text of the pull request, then takes the label `check` off and puts it on again.
 - A pull request that has all of another open one of this repository in it waits for that one.
@@ -170,13 +170,13 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 1. the new and changed tests, each once, however long they take
 2. the others that stand nearest to the change, or in a changed file
 3. `right-repository`, `sign-in` and two files against a real Host with every change of the Host or the store, because these small ones found something again and again. Tests against a real Host that expect words which the change altered on the page. The closed frame of a panel with every change that can reach it.
-4. the tests that guard what the change touches: rights, the closed room, accounts, saved data and whatever goes outside. Those programs come first that take the least.
+4. the tests that guard what the change touches: rights, the closed room, accounts, saved data and whatever goes outside. Those programs come first that take the least. With a change of the page that is every file of page tests whose first line says that it guards something. A check by hand plays ten of these files and names the others, unless the change is strict about data, rights or starts.
 5. the new and changed tests [several times](#new-tests-run-several-times), if all else passed
 
 [`budget.mjs`](../../scripts/budget.mjs) decides what finds time shortly before each step begins, from how long each test took on that computer.
 
 - [`quick.mjs`](../../scripts/quick.mjs) says which tests guard what. A file that nobody knows gets all of them. A new program of tests runs with every change that has guards, until it has a place there too, also among those that guard nothing.
-- **It names what it left out:** `NO TIME for` with the number of tests in each file, the six guards that take too long for each branch, and the guards of the page on the screen of a phone. The whole check of `main` runs all of them.
+- **It names what it left out:** `NO TIME for` with the number of tests in each file, the six guards that take too long for each branch, the page tests that guard nothing, and the others on the screen of a phone. The whole check of `main` runs all of them.
 - **It says how many of the new and changed tests it repeated.**
 - **It can take longer than ten minutes** if Cargo builds for long, because the tests get at least four after that, if a change touches many tests, and if it is [strict](#merge-a-change). The result says how long it took, and each step.
 - [The decision](../decisions/005-join.md#a-quick-check-on-a-branch) has the reasons and the price.
@@ -192,10 +192,31 @@ A whole check runs each test that failed again, in at least five copies at once,
 
 - **Each test has one issue for good,** with the label `chance`. A later failure is added there, and a closed one opens again. The last line of its text is for the scripts.
 - After two days without a repair each report lists it as late.
-- The check of `main` stays red, but one that is `Red by chance only` stops no merge. `node scripts/merge.mjs chance main` opens the issues of what it says.
+- The check of `main` stays red, but one that is `Red by chance only` stops no merge, unless [a guarding test](#a-guarding-test-that-failed) is among it. `node scripts/merge.mjs chance main` opens the issues of what it says.
 - Only tests of Rust and of the page run again. Another step that fails has no names of tests to try.
 - A test may fail by chance only if `MAY_BE_CHANCE` in [`chance.mjs`](../../scripts/chance.mjs) has its file. Those are ten files about looks and focus. A test about what a tap decides or starts, or about a stranger's text, goes into another file.
 - A test of Rust that hangs is stopped after 15 minutes and has failed.
+
+### A guarding test that failed
+
+A test guards something if [its file says so](../../scripts/guards.mjs). If one fails in a whole run of `main`, this decides whether anything but a repair merges. `node scripts/merge.mjs status` names the test and what has to be done, and `merge` says it too.
+
+| What happened | Merging |
+|---|---|
+| It failed once and passed on the other computer at the same commit | **Stays open. Repeat it at once,** 20 times at rest, at GitHub: `status` prints the line that starts this. One failure there closes, and no later pass takes that back. |
+| The other computer has no result for this commit yet | Closed until it has one. Get that first, because nothing else opens it: `status` prints how. A run that a newer commit pushed aside has to be started again. That of `Linux` plays on a computer of the owner, so only the keeper of `main` starts it. |
+| It failed in a repeat, or passed nowhere else | Closed until a change names the cause, and then the whole run of each computer that saw it fail is green with that change in it, also if the test fails anew meanwhile |
+| It failed a second time, at another commit of `main` or when somebody started the whole run of the same one again, whether by chance, for real or in a repeat | Closed until a change names the cause. If one of the failures was more than chance, also a whole green run with that change in it |
+| The whole run says `Red, and real` | Closed until the whole passes on the same computer at a later commit and plays the test. Another try at the same commit ends nothing, because it only shows that the test passes now and then. It is enough only where no test failed for real: a build broke, a part was missing, or more than three tests failed by chance. As long as the test itself has not passed there again, it is one failure, however many commits saw it |
+| Nobody can read which test it was, or how a repeat ended | Closed. Right after a red run the names are only some seconds late. If they never come, the keeper of `main` decides with the lead, and until 100 newer commits are in, each merge needs `--repairs`. |
+
+- **A change names the cause** with a line in its text: ``Cause of `<file> › <test>`: <what it was>``. It needs a strict review that has such a line too, with why that is proven. Mostly the change is also the repair. "Nobody found it" is no cause. A reviewer who does not find it proven leaves that line out. It explains only what failed before it, and no failure of its own. What somebody edits after the merge does not count, and neither does an edited review, so write a new one.
+- **Do not stop a run that repeats, and do not start it again.** If nobody can say what it found, that closes as well. If GitHub itself lost the computer, the keeper of `main` decides with the lead.
+- If the run says that a round of the whole file takes too long, start it once more with `--alone`.
+- It repeats only tests of Rust and of the page, and only at GitHub. What stands in `web/tests/panel` or does not play at GitHub closes, and the keeper of `main` decides with the lead.
+- **The Mac's part is not in this yet.** If a guarding test fails there, `status` says that `main` is red on a Mac, and `merge` does not stop. The keeper then lets nothing merge but its repair, also if the test passed on another computer.
+- The test gets its issue all the same, with `node scripts/merge.mjs chance <commit>`. `status` says if it has none yet. The rule looks at the last 100 commits of `main`, and of older failures only the issue knows.
+- A demo and the owner's own Orchard still need one commit on which everything passed.
 
 ### The lane
 
@@ -231,7 +252,7 @@ mise exec -- node scripts/try.mjs "scripts/merge.test.mjs nothing merges that is
 - **It is no check.** It writes nothing at the commit, and no merge counts it. Whatever it says, the change still needs its quick check.
 - Nobody has to ask GitHub how far it is. The script waits, until the next hour if everybody together asked GitHub too much, and ends with 0 if nothing failed, 1 if something did, 2 if the order was wrong and 3 without a result. It names the failed tests, and each name that fitted no test, which is no result. The whole log is in `~/.cache/orchard/tries`.
 - A test in Rust has to build first, each time from nothing. On 2026-12-28 a program of ten journeys took 4.1 minutes, of which 2 for the tools, 1.8 to build and 20 seconds to play. A file of the page five times took 1.2 minutes, and all tests of `merge.mjs` 1.8. None waited for a computer.
-- At most four run at once for everybody. None begins while the running checks may want all of GitHub's computers, and the youngest one ends if a job of a check has to wait. It then starts again by itself. The whole of `main` counts only with the computers that it has, because it holds its other jobs back on purpose. `node scripts/try.mjs --waits` says how many tries of a computer had to wait for checks, and how long.
+- How many run at once for everybody goes by the number of computers that GitHub gives: a quarter of them, and never fewer than four. The variable `PLACES` of the repository says that number. So play small tests on your own computer first while there are few. None begins while the running checks may want all of GitHub's computers, and the youngest one ends if a job of a check has to wait. It then starts again by itself. The whole of `main` counts only with the computers that it has, because it holds its other jobs back on purpose. `node scripts/try.mjs --waits` says how many tries of a computer had to wait for checks, and how long.
 - What differs on a Mac, and what needs more than 4 processors, still needs your own computers.
 
 ### GitHub starts the checks
@@ -265,6 +286,10 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 - **Nothing starts if the branch conflicts with `main`,** or goes into a branch that `check.yml` does not name. That is GitHub's rule for the first. For a pull request that goes into `main` only later, set the label.
 - A branch without `scripts/github` has to take in `main` first.
 - The whole output of the last check is in `~/.local/share/orchard-checks/work/last-check.log` on the computer that ran it, until the next one begins there. The log at GitHub names that computer under "Set up job". Nobody but the owner's Mac reaches the server's, so go by `gh run view --log-failed`.
+- **A page test that fails leaves its picture and its trace,** also if it then passes in the tries. The check says where:
+  - On the two computers they stay for a week in `~/.local/share/orchard-checks/work/failed-pages/<day>-<commit>-<run>`, all together with at most 2 GB. The oldest go first. If nobody can remove one, the check names it, and it takes the room of the others.
+  - On GitHub's computers they are files of the run for a week: `gh run download <run> --pattern 'failed-*'`. Everybody can read those, so nothing of a test against a real Host is kept there. No trace has the files that a test attaches. A new step with page tests is refused until [`failed-pages.mjs`](../../scripts/failed-pages.mjs) names it.
+  - By hand they are in `web/test-results` until the next check. `pnpm --dir web exec playwright show-trace <trace.zip>` opens a trace.
 
 ### New tests run several times
 

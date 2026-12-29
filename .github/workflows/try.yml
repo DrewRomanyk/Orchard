@@ -16,10 +16,9 @@ on:
         required: true
         type: string
       place:
-        description: One of the four places, so that there are never more
+        description: One of the places that there are, see scripts/places.mjs, so that there are never more
         required: true
-        type: choice
-        options: ["1", "2", "3", "4"]
+        type: string
 permissions:
   contents: read
 # This runs for main, so without this line the code of a branch could write what a later run of main reads.
@@ -33,7 +32,7 @@ defaults:
 jobs:
   try:
     # The scripts that read what somebody asks for are always those of main, whatever the branch has.
-    if: github.ref == 'refs/heads/main' && contains(fromJSON('["1", "2", "3", "4"]'), inputs.place)
+    if: github.ref == 'refs/heads/main'
     name: Try, which is no check
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -55,6 +54,11 @@ jobs:
           git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main "$COMMIT" "$GITHUB_SHA"
           git worktree add --quiet --detach "$RUNNER_TEMP/own" "$GITHUB_SHA"
           git checkout --quiet --force --detach "$COMMIT"
+      - name: A place that there is
+        env:
+          PLACE: ${{ inputs.place }}
+          PLACES: ${{ vars.PLACES }}
+        run: exec node "$RUNNER_TEMP/own/scripts/places.mjs"
       - name: Tools
         env:
           GITHUB_TOKEN: ${{ github.token }}
