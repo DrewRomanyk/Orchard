@@ -209,6 +209,19 @@ for (const [where, begins] of [["to begin with a Lead", true], ["to a Lead that 
   });
 }
 
+test("what the owner writes after a refusal is for the project that they are in", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring only by day");
+  await page.route(`**${PACK}`, (route) => (route.request().method() === "POST" ? route.fulfill({ status: 409, json: { error: "blocked", message: "Not now." } }) : route.fallback()));
+  await send(page).click();
+  await expect(page.getByText("Not now.")).toBeVisible();
+  const goesFor = () => page.evaluate(() => JSON.parse(localStorage.getItem("orchard.words.1 new task in") ?? "{}").value);
+  await wish(page).fill("");
+  expect(await goesFor()).toBeUndefined();
+  await wish(page).fill("Paint the tower");
+  await expect.poll(goesFor).toBe("prj-pack");
+});
+
 test("signing out takes the words along, also if its answer got lost and the page loads again before it knows", async ({ page, orchard, playwright }) => {
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");

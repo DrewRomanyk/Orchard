@@ -40,7 +40,8 @@ struct Sessions {
 }
 
 impl Sessions {
-    /// Goes on by this computer's clock, so that it also orders those from before a restart.
+    /// Goes on by this computer's clock, so that it also orders those from before a restart, unless the
+    /// clock was set back between the two.
     fn begin(&mut self) -> i64 {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |now| now.as_millis() as i64);
@@ -67,7 +68,7 @@ struct Code {
 struct Session {
     /// The hash of the second half, which only the page has.
     page_key: String,
-    /// In Unix milliseconds, and higher than for every one that began before it.
+    /// In Unix milliseconds, and higher than for every one that this Host began before it.
     began: i64,
     /// When it began, or when the owner signed out of it.
     since: Instant,
@@ -80,7 +81,7 @@ struct Session {
 #[derive(Clone, Debug)]
 pub struct Visitor {
     pub owner: String,
-    /// Higher than for every session that began before this one.
+    /// Higher than for every session that this Host began before this one.
     pub began: i64,
     token: String,
     until: Deadline,
@@ -242,7 +243,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_session_begins_after_the_one_before_also_within_a_millisecond() {
+    fn every_session_begins_after_the_one_before_whatever_the_clock_says() {
         let clock = || {
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -255,5 +256,10 @@ mod tests {
             .collect();
         assert!(before <= began[0] && began[0] <= clock());
         assert!(began.is_sorted_by(|one, next| one < next));
+        // As if the clock had been set back since.
+        let ahead = clock() + 3_600_000;
+        lock(&door.sessions).newest = ahead;
+        let next = door.sign_in(&door.new_code()).unwrap().visitor.began;
+        assert_eq!(next, ahead + 1);
     }
 }

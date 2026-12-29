@@ -1513,6 +1513,21 @@ test("a tap from before the update takes along what was there then", async () =>
   }
 });
 
+test("a tap from before the update leaves other words alone, which another window wrote then", async () => {
+  const taps = { "to a Lead that is there": ["sent", (text: string) => ({ project: "prj-1", told: { text } })], "in a thread": ["sent", (text: string) => ({ text })], "to begin with a Lead": ["begun", (text: string) => ({ body: { text } })] } as const;
+  for (const [what, words] of [["new task", (text: string) => text], ["new initiative", (goal: string) => ({ goal })]] as const) for (const [how, [end, tapped]] of Object.entries(taps)) for (const [there, sent] of [["Fewer bells", "Calm nights"], [" Calm nights\n", "Calm nights"]] as const) {
+    const { another, shared } = await twoWindows();
+    const left = { [what]: words(there), [`${what} start`]: { agent: 1 } };
+    for (const [key, value] of Object.entries({ ...left, [`${what} ${end}`]: tapped(sent) })) shared.setItem(`orchard.words.1 ${key}`, JSON.stringify({ owner: "Drew", value }));
+    const host = another();
+    await host.open();
+    await settled();
+    sentAway(host, what, `${what} ${end}`);
+    const found = Object.fromEntries([...keptIn(() => shared).read({ owner: "Drew", demo: false })].map(([key, { value }]) => [key, value]));
+    assert.deepEqual(found, there === "Fewer bells" ? left : {}, `${what} ${how}`);
+  }
+});
+
 test("a session whose key found no room takes the words from before it along too", async () => {
   const { wire, hosts: [here], over, write, kept } = await twoWindows();
   write();

@@ -1005,12 +1005,7 @@ impl Running {
     pub async fn sign_in(&self) -> Owner {
         let code = self.door.new_code();
         let answer = self.try_code(&code).await;
-        assert_eq!(answer.status, 200, "{}", answer.body);
-        let cookie = answer.header("set-cookie").unwrap();
-        Owner {
-            cookie: cookie.split(';').next().unwrap().into(),
-            page_key: answer.json()["pageKey"].as_str().unwrap().into(),
-        }
+        Owner::of(&answer)
     }
 
     pub async fn try_code(&self, code: &str) -> Answer {
@@ -1041,6 +1036,18 @@ pub const PAGE_KEY: &str = "X-Orchard-Page-Key";
 pub struct Owner {
     pub cookie: String,
     pub page_key: String,
+}
+
+impl Owner {
+    /// Whom this answer to a sign-in let in.
+    pub fn of(answer: &Answer) -> Self {
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        let cookie = answer.header("set-cookie").unwrap();
+        Self {
+            cookie: cookie.split(';').next().unwrap().into(),
+            page_key: answer.json()["pageKey"].as_str().unwrap().into(),
+        }
+    }
 }
 
 /// The same headers with one replaced, or left out if the value is empty.

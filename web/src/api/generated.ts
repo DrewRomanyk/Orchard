@@ -4511,8 +4511,9 @@ export type Session = {
   /** Only stand-ins work here, and everything is gone when Orchard stops. */
   demo?: boolean,
   /**
-   * Higher than for every session that began before this one. Only the Host can say so: what
-   * a browser remembers of them can be thrown away.
+   * Higher than for every session that began before this one, unless the computer's clock was
+   * set back and Orchard started again between the two. A browser cannot order them itself,
+   * because what it remembers can be thrown away.
    */
   began?: number,
   /**

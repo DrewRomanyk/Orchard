@@ -101,15 +101,16 @@ function Ask({ where, projects, draft: has }: { where: Where; projects: Project[
   // The way to a new task leads back here for as long as it is not sent.
   const [, keepIn] = useDraft<string>(WISH_IN);
   const writes = number === undefined && wish.text !== "";
-  // A tap whose end nobody knows can lead to its project, and that says nothing about where newer words of another window go.
-  const led = useRef<string>(undefined);
+  // A tap whose end nobody knows can lead to its project. That says nothing about where the words are for that stand here then,
+  // which can be those of another window, until the owner writes on.
+  const led = useRef<{ to: string; text: string }>(undefined);
+  const stays = led.current?.to === here && led.current?.text === wish.text;
   useEffect(() => {
     if (number !== undefined) return;
-    if (under !== undefined) led.current = under;
-    else if (here !== led.current) led.current = undefined;
+    led.current = under !== undefined ? { to: under, text: wish.text } : stays ? led.current : undefined;
     if (!writes) keepIn(undefined);
     else if (led.current === undefined) keepIn(here);
-  }, [number, writes, here, under, keepIn]);
+  }, [number, writes, here, under, keepIn, stays]);
   const pick = (to: string) => { goTo(to); focusOn(to === NEW ? WISH : PROJECT); };
   return (
     <>

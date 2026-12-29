@@ -61,10 +61,10 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         "signed_out"
     );
 
-    let owner = host.sign_in().await;
-    let signed = host.signed(&owner);
+    let fresh = host.try_code(&host.door.new_code()).await;
+    let signed = host.signed(&Owner::of(&fresh));
     let session = host.ask("GET", "/api/session", &signed, "").await.json();
-    let began = session["began"].as_i64().unwrap();
+    let began = fresh.json()["began"].as_i64().unwrap();
     let said = json!({ "signedIn": true, "owner": "Drew", "began": began });
     assert_eq!(session, said);
     let inbox = host.ask("GET", "/api/inbox", &signed, "").await;

@@ -263,10 +263,11 @@ export class Host {
     }
   }
 
-  /** Whether this went out with that tap, and nobody wrote it anew since. */
-  wentWith(key: string, tap: string): boolean {
+  /** Whether this went out with that tap, and nobody wrote it anew since. Undefined if both are from before there were marks. */
+  wentWith(key: string, tap: string): boolean | undefined {
     const [one, other] = [this.#drafts.get(key), this.#drafts.get(tap)];
-    return one !== undefined && other !== undefined && one.mark === other.mark;
+    if (!one || !other) return false;
+    return one.mark === undefined && other.mark === undefined ? undefined : one.mark === other.mark;
   }
 
   #keptAt = (key: string): Kept | undefined => (isWish(key) ? this.#words : key.startsWith(ANSWER) ? this.#answers : undefined);
