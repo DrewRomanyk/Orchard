@@ -37,7 +37,7 @@ export function useFollow(list: RefObject<HTMLElement | null>, foot: RefObject<H
     const there = below <= NEAR;
     const before = was.current;
     const now = { tall: heightOf(scrolls), wide: list.current!.offsetWidth };
-    // A wider window makes the text shorter and can leave them at its end, which more than one event tells. That is not the owner either: a panel that moves brings them back. `grows` hears of each other width too, and only then does this one count.
+    // A wider window makes the text shorter and can leave them at its end, which more than one event tells. That is not the owner either: a panel that moves brings them back. Each other width is also heard of below, and only then does this one count.
     if (event && !follows.current && there && now.tall < before.tall && now.wide !== before.wide) return;
     was.current = now;
     // Rows that are drawn on the way push the end further down. That is not the owner, who leaves it.

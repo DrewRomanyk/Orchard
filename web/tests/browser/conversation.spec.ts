@@ -491,7 +491,7 @@ test("whoever closes a detail at the end of a worker's log still sees what comes
   const run = mock.phase("t-pays-review")[0].run!.generation;
   const line = (n: number, more: Partial<LogLine> = {}) => says(n, `Line ${n}. ${"some words ".repeat(20)}`, { run, at: "2026-12-22T09:00:00Z", ...more });
   const step = (n: number) => line(n, { kind: "ran", text: `step ${n}`, step: { id: `s${n}`, does: "command", state: "done" } });
-  mock.world.logs.set("t-pays-review", Array.from({ length: 84 }, (_, i) => (i === 78 || i === 79 ? step(i + 1) : line(i + 1, i > 79 ? { text: `Line ${i + 1}.` } : {}))));
+  mock.world.logs.set("t-pays-review", Array.from({ length: 81 }, (_, i) => (i === 78 || i === 79 ? step(i + 1) : line(i + 1, i > 79 ? { text: `Line ${i + 1}.` } : {}))));
   await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
   const log = page.getByRole("log");
   await latest(page).click();
@@ -502,15 +502,17 @@ test("whoever closes a detail at the end of a worker's log still sees what comes
   await expect(async () => {
     await page.evaluate(() => { const one = document.querySelector("[data-panel] [role=tabpanel]") ?? document.documentElement; one.scrollTop = one.scrollHeight; });
     expect(await left(page)).toBeLessThan(2);
-    await expect(detail).toBeInViewport({ ratio: 1, timeout: 500 });
+    // Under the bar at the top, Playwright would scroll away from the end to tap it.
+    expect(await detail.evaluate((el) => { const { x, y, width, height } = el.getBoundingClientRect(); return [y, y + height - 1].every((at) => el.contains(document.elementFromPoint(x + width / 2, at))); })).toBe(true);
   }).toPass();
   await page.waitForTimeout(300);
+  expect(await left(page)).toBeLessThan(2);
   await detail.click();
   await expect(log.getByText("step 80", { exact: true })).toBeHidden();
   await page.waitForTimeout(300);
-  mock.world.logs.get("t-pays-review")!.push(...[85, 86, 87, 88, 89, 90].map((n) => line(n)));
+  mock.world.logs.get("t-pays-review")!.push(...[82, 83, 84, 85, 86, 87].map((n) => line(n)));
   mock.changed(["t-pays"], [], []);
-  await expect(log.getByText("Line 90.")).toBeInViewport();
+  await expect(log.getByText("Line 87.")).toBeInViewport();
   await expect.poll(() => left(page)).toBeLessThan(49);
 });
 
