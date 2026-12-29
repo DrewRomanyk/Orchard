@@ -256,9 +256,13 @@ fn a_stop_ends_it_also_while_words_are_on_their_way() {
     let stage = starts("signal.pause()");
     assert!(stage.steer(ONE, "the flag"));
     assert!(stage.run.stop(Duration::from_secs(5)).confirmed);
-    let (got, _, ended) = stage.all();
-    assert_eq!(got, [] as [String; 0]);
-    assert_eq!(ended.ending, Ending::Stopped);
+    // They were on their way, or the stop was quicker.
+    let (steered, _, ended) = stage.hear("");
+    assert!(
+        steered.iter().all(|one| one.became != Became::Got),
+        "{steered:?}"
+    );
+    assert_eq!(ended.unwrap().ending, Ending::Stopped);
 }
 
 /// Every wall of a run stands in its arguments, its settings and its environment.
