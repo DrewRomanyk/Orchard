@@ -5,8 +5,10 @@
 use std::time::Duration;
 
 use orchard_core::phase::Status;
-use orchard_runner::{Apart, Commit, Joined, Sent, WouldJoin};
-use orchard_store::{JoinedView, Joins, LogKind, PhaseView, ProjectView, TaskView, Worker};
+use orchard_runner::{Apart, Commit, Joined, Sent, WorkSoFar, WouldJoin};
+use orchard_store::{
+    JoinedView, Joins, LineView, LogKind, PhaseView, ProjectView, TaskView, Worker,
+};
 use tokio::{
     sync::watch,
     time::{Instant, timeout},
@@ -86,7 +88,14 @@ pub(super) fn can_get(view: &TaskView, position: usize) -> bool {
     view.begins(position)
         && !full.read_only
         && full.base.is_some()
+        && below(view, position).is_none_or(|below| below.is_merged)
         && matches!(line.status, Status::Stopped | Status::Continue)
+}
+
+/// The change that the one of this phase stands on.
+pub(super) fn below(view: &TaskView, position: usize) -> Option<&LineView> {
+    let own = view.line(view.summary.phases[position].line.as_deref()?)?;
+    view.line(own.stands_on.as_deref()?)
 }
 
 /// Where the work on the change of this phase begins. For a phase that designs, that on the last change.
@@ -114,6 +123,8 @@ struct Sides {
     start: Commit,
     work: Commit,
     newer: Commit,
+    /// The change that this one stands on is merged.
+    on_merged: bool,
 }
 
 impl Sides {
@@ -124,6 +135,14 @@ impl Sides {
         head: Head,
         (newer, save): (&str, i64),
     ) -> Reply<Self> {
+        let below = below(view, position);
+        if let Some(below) = below.filter(|below| !below.is_merged) {
+            let title = below.title.as_deref().unwrap_or("the change below");
+            return Err(blocked(format!(
+                "This stands on “{title}”, which is not merged yet. The newest base branch can come in \
+                 once that one is part of it."
+            )));
+        }
         if !can_get(view, position) {
             return Err(blocked(format!(
                 "The newest base branch can only come into the work where that begins, and only if \
@@ -156,7 +175,17 @@ impl Sides {
             start: Commit::parse(full.base.as_ref().unwrap_or(work))?,
             work: Commit::parse(work)?,
             newer: Commit::parse(newer)?,
+            on_merged: below.is_some(),
         })
+    }
+
+    fn work<'a>(&'a self, sent: &'a [Sent]) -> WorkSoFar<'a> {
+        WorkSoFar {
+            start: &self.start,
+            files: &self.work,
+            sent,
+            on_merged: self.on_merged,
+        }
     }
 }
 
@@ -228,12 +257,16 @@ impl Orchard {
         }
     }
 
-    /// Of the change that this phase builds.
+    /// Of the change that this phase builds, and of the one that it stands on.
     async fn sent_so_far(&self, view: &TaskView, position: usize) -> Reply<Vec<Sent>> {
-        let Some(line) = &view.summary.phases[position].line else {
-            return Ok(vec![]);
-        };
-        sent_before(&self.store.opened_so_far(super::SPACE, line).await?)
+        let own = view.summary.phases[position].line.as_ref();
+        let below = below(view, position).map(|below| &below.id);
+        let mut all = vec![];
+        for line in [own, below].into_iter().flatten() {
+            let its = self.store.opened_so_far(super::SPACE, line).await?;
+            all.extend(sent_before(&its)?);
+        }
+        Ok(all)
     }
 
     /// What a tap on Continue would bring in, for the owner to see before it. On a busy computer git
@@ -312,13 +345,8 @@ impl Orchard {
         let sides = Sides::of(&view, position, &project, head, (of, save))?;
         let sent = self.sent_so_far(&view, position).await?;
         let copy = self.copy_of(&project.id).await?;
-        let Sides {
-            branch,
-            start,
-            work,
-            newer,
-        } = sides;
-        let would = runner(move || copy.would_join(GOES_ON, (&start, &work), &newer, &sent));
+        let branch = sides.branch.clone();
+        let would = runner(move || copy.would_join(GOES_ON, sides.work(&sent), &sides.newer));
         let WouldJoin {
             commits,
             conflicts,
@@ -347,18 +375,13 @@ impl Orchard {
         let project = self.project_view(&view.summary.project).await?;
         let head = self.newest_base(&project, attempt).await?;
         let sides = Sides::of(view, position, &project, head, (newer, shown.save))?;
-        let Sides {
-            branch,
-            start,
-            work,
-            newer,
-        } = sides;
+        let branch = sides.branch.clone();
         let said = format!("Brought in the newest {branch}.");
         let (copy, note) = (self.copy_of(&project.id).await?, said.clone());
         let limit = fault::patience().unwrap_or(COMPARING);
         let sent = self.sent_so_far(view, position).await?;
         let joined =
-            runner(move || copy.join(limit, (&start, &work), &newer, &sent, &note)).await?;
+            runner(move || copy.join(limit, sides.work(&sent), &sides.newer, &note)).await?;
         let Some(joined) = joined else {
             return Err(outdated("This work has the newest base branch already."));
         };

@@ -796,6 +796,12 @@ fn of_merge(merging: Merging) -> Option<&'static str> {
         Merging::HoldUnknown => {
             Some("Nobody can tell now whether somebody holds this merge, so nothing merges it.")
         }
+        Merging::OnOpen => {
+            Some("The change that it stands on is not merged yet, so nothing merges it.")
+        }
+        Merging::OnAnother => Some(
+            "The change that it stands on was merged as something else than this was built on. So nobody has checked both together, and nothing merges it by itself. Bring in the newest base branch, or merge it yourself.",
+        ),
         Merging::Opposed => Some(
             "Somebody still wants changes in it, or nobody can tell. So nothing merges it by itself.",
         ),

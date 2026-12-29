@@ -42,6 +42,7 @@ fn sending(result: &str, files: &str) -> NewSending {
         commit: "sent".into(),
         onto: None,
         joined: None,
+        stands_on: None,
         draft: false,
         chose: None,
         shown: None,
@@ -656,6 +657,13 @@ async fn first_of(desk: &Desk, task: &str, name: &str) -> Result<usize> {
     Ok(phases.iter().position(|phase| phase.0 == first).unwrap())
 }
 
+/// The commit that this step can start on now, or `None` for the newest one of the branch.
+async fn begins_on(desk: &Desk, task: &str, at: usize) -> Result<Option<String>> {
+    let view = desk.store.task("home", task).await?.unwrap();
+    assert_eq!(view.summary.phases[at].status, Status::Ready);
+    Ok(view.phases[at].base.clone())
+}
+
 /// Builds all of this change, and the owner accepts it. Gives its result.
 async fn builds(desk: &Desk, task: &str, name: &str) -> Result<String> {
     let first = first_of(desk, task, name).await?;
@@ -781,7 +789,7 @@ async fn one_agent_works_on_one_change_after_the_other() -> Result<()> {
         "{refused}"
     );
 
-    // A result that waits for the owner holds up no other change, but only a merge lets one stand on it.
+    // A result that waits for the owner holds up no other change, but nothing stands on it before their yes.
     let result = desk.propose(&first).await?;
     assert_eq!(
         why(desk.start(&task, 3).await?),
@@ -790,22 +798,20 @@ async fn one_agent_works_on_one_change_after_the_other() -> Result<()> {
     let other = done(desk.start(&task, 6).await?);
     accepts(&desk, &task, &other).await?;
     done(desk.decide(&desk.store, tap(), &result).await?);
-    let mut last = result;
-    for at in 1..3 {
-        last = desk.accept(&task, at).await?;
-    }
+    desk.accept(&task, 1).await?;
     assert_eq!(
         why(desk.start(&task, 3).await?),
-        blocked(Blocker::ChangeBelow)
+        blocked(Blocker::ChangeBelow),
+        "not all of it is accepted"
     );
-    desk.store.report(repository(&task, &last, true)).await?;
-    assert_eq!(
-        told(&desk, &task).await?,
-        ["1 data merged", "2 page", "3 watch"]
-    );
+    let last = desk.accept(&task, 2).await?;
     let page = done(desk.start(&task, 3).await?);
-    // Whatever is said about the one below, work that began goes on.
-    desk.store.report(repository(&task, &last, false)).await?;
+    // Whatever becomes of the one below, work that began goes on.
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    done(desk.store.reopen(tap(), &last, undoes, "Again").await?);
     assert_eq!(desk.phases(&task).await?[3].1, Status::Working);
     accepts(&desk, &task, &page).await?;
     Ok(())
@@ -921,12 +927,14 @@ async fn a_yes_to_start_begins_one_change_after_the_other() -> Result<()> {
     done(desk.decide(&desk.store, tap(), &result).await?);
     assert_eq!(next().await?, [0_usize; 0]);
     accepts(&desk, &task, &other).await?;
-    let mut last = String::new();
     for at in 1..3 {
-        last = accepts(&desk, &task, &begin(at).await?).await?;
+        assert_eq!(
+            next().await?,
+            [at],
+            "nothing begins on what is not accepted"
+        );
+        accepts(&desk, &task, &begin(at).await?).await?;
     }
-    assert_eq!(next().await?, [7], "nothing begins on what is not merged");
-    desk.store.report(repository(&task, &last, true)).await?;
     assert_eq!(next().await?, [3], "in the order of the design");
     Ok(())
 }
@@ -952,18 +960,19 @@ async fn the_owner_says_that_one_change_is_merged_whatever_became_of_the_others(
     };
     let page = first_of(&desk, &task, "page").await?;
     done(says(true).await?);
-    assert_eq!(desk.phases(&task).await?[page].1, Status::Ready);
+    // Their word brings nothing into the branch, so the next one begins on the accepted work all the same.
+    assert!(begins_on(&desk, &task, page).await?.is_some());
     assert_eq!(told(&desk, &task).await?[0], "1 data merged");
     done(says(false).await?);
-    let below = Status::Blocked(Blocker::ChangeBelow);
-    assert_eq!(desk.phases(&task).await?[page].1, below);
+    assert!(begins_on(&desk, &task, page).await?.is_some());
     assert_eq!(told(&desk, &task).await?[0], "1 data");
     Ok(())
 }
 
-/// What was read once keeps a change merged. Nothing begins on it before somebody can read it again.
+/// What was read once keeps a change merged. As long as nobody can read it again, the next one begins on the
+/// accepted work and not on the branch.
 #[tokio::test]
-async fn a_change_begins_only_on_a_merge_that_can_be_seen_now() -> Result<()> {
+async fn a_change_begins_in_the_branch_only_on_a_merge_that_can_be_seen_now() -> Result<()> {
     let desk = Desk::open().await?;
     let task = desk.task("Alarms").await?;
     approved(&desk, &task, &THREE).await?;
@@ -981,11 +990,10 @@ async fn a_change_begins_only_on_a_merge_that_can_be_seen_now() -> Result<()> {
             .await
     };
     cannot_read(&watch).await?;
-    let steps = desk.phases(&task).await?;
-    assert_eq!(steps[page].1, Status::Ready, "that is about another one");
+    let on = begins_on(&desk, &task, page).await?;
+    assert_eq!(on, None, "that is about another one");
     cannot_read(&data).await?;
-    let below = Refusal::PhaseBlocked(Blocker::ChangeBelow);
-    assert_eq!(why(desk.start(&task, page).await?), Some(below));
+    assert!(begins_on(&desk, &task, page).await?.is_some());
     let now = ["1 data merged", "2 page", "3 watch merged"];
     assert_eq!(told(&desk, &task).await?, now);
 
@@ -1004,15 +1012,17 @@ async fn a_change_that_began_waits_once_it_stands_on_another() -> Result<()> {
     let task = desk.task("Alarms").await?;
     approved(&desk, &task, &[("data", "nothing"), ("page", "nothing")]).await?;
     let page = first_of(&desk, &task, "page").await?;
-    let begun = done(desk.start(&task, page).await?);
+    let begun = done(desk.start_on(&task, page, "earlier").await?);
     desk.store.fence(&begun.worker).await?;
     assert!((desk.store.end_run(&begun.worker, Ending::Stopped, "", None)).await?);
     assert_eq!(desk.phases(&task).await?[page].1, Status::Stopped);
 
     approved(&desk, &task, &[("data", "nothing"), ("page", "data")]).await?;
-    let below = Refusal::PhaseBlocked(Blocker::ChangeBelow);
-    assert_eq!(why(desk.start(&task, page).await?), Some(below));
+    let below = || Some(Refusal::PhaseBlocked(Blocker::ChangeBelow));
+    assert_eq!(why(desk.start(&task, page).await?), below());
+    // What is accepted of that one is not in this work, so only the merge brings it here.
     let data = builds(&desk, &task, "data").await?;
+    assert_eq!(why(desk.start(&task, page).await?), below());
     desk.store.report(repository(&task, &data, true)).await?;
     done(desk.start(&task, page).await?);
     Ok(())

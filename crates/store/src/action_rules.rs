@@ -911,6 +911,9 @@ impl Store {
                 Err(NotNow::Rule(No::Merging(Merging::Held | Merging::HoldUnknown))) => {
                     "Somebody holds this merge, or nobody can tell."
                 }
+                Err(NotNow::Rule(No::Merging(Merging::OnOpen | Merging::OnAnother))) => {
+                    "The changes of its task stand differently now."
+                }
                 Err(NotNow::Rule(No::Merging(_))) => {
                     "Exactly this commit is not checked and reviewed any more."
                 }

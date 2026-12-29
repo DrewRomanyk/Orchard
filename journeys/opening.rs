@@ -12,7 +12,7 @@ pub const KIND: &str = "cafe/pull";
 /// The files in the folder of [`GH`] whose names begin with `kind-` change how it answers: `more` is a
 /// commit of somebody else on top of ours, `late` is there only once somebody moves it to `all`, `job`
 /// is a check that passed, and `squashes` has the repository where a merge makes a commit of its own. It
-/// writes down every question.
+/// writes down every question. With `counts` each one that it opens gets the next number from 7 on.
 pub const PROGRAM: &str = r#"
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, readSync, writeFileSync } from "node:fs";
@@ -65,11 +65,12 @@ switch (asked.question) {
     const { commit: { id, base }, input: { title, text, draft }, place: at } = asked;
     if (is("refuses")) { say({ refused: "This sign-in may open nothing here." }); break; }
     const repo = { full_name: "tide/timer" };
-    const one = { number: 7, title, body: text, user: { login: is("theirs") ? "sam" : "kim" }, draft: draft && !is("no-draft"), was_draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
+    const others = is("counts") ? all() : [], number = 7 + others.length;
+    const one = { number, title, body: text, user: { login: is("theirs") ? "sam" : "kim" }, draft: draft && !is("no-draft"), was_draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
     if (is("more")) writeFileSync(here("commits"), JSON.stringify([{ sha: id }, { sha: one.head.sha }]));
-    if (!is("claims")) { writeFileSync(here(is("late") ? "late" : "all"), JSON.stringify([one])); appendFileSync(here("opened"), "7\n"); }
+    if (!is("claims")) { writeFileSync(here(is("late") ? "late" : "all"), JSON.stringify([...others, one])); appendFileSync(here("opened"), `${number}\n`); }
     if (is("dies")) process.kill(process.pid, "SIGKILL");
-    say({ did: { says: "It is open.", made: { id: "node-7", title, link: link(one), place: at } } });
+    say({ did: { says: "It is open.", made: { id: `node-${number}`, title, link: link(one), place: at } } });
   }
 }
 say({ done: true });

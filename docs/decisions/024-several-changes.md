@@ -1,6 +1,6 @@
 # 024 · One task, several changes
 
-**Decided by the owner** ([many changes](../proposals/many-changes.md)): one task can hold several changes, each with a pull request of its own. The approval of the design approves their list. How it is built stands below. So far a change that stands on another one begins once that one is merged.
+**Decided by the owner** ([many changes](../proposals/many-changes.md)): one task can hold several changes, each with a pull request of its own. The approval of the design approves their list. How it is built stands below.
 
 ## A change is a line
 
@@ -34,8 +34,20 @@ The steps of a change are the steps of the workflow once more, and the same agen
 - **The lowest change that can go on does,** so what is sent back comes before what is new.
 - **A yes to start holds for the steps of every change that the design names,** also for those that come with that tap, and the page says so there. Each change has the tries that the owner chose, because one that failed often says nothing about the next.
 - **Merged means that all changes are,** for whoever waits for the task. A flag waits for all of them too, and Orchard asks the place that shows it about the merge of each one. The owner can say of one change that it is merged, whatever became of the others, and a yes to the flag says that of none.
-- **A change that stands on another begins only on a merge that can be seen now.** An earlier look does not do, nor a word of the owner alone, because the code has to be in the branch that the agent starts from. The later no of the owner wins over what GitHub said. Work that had begun waits as well, if another version of the design puts it on a change that is still open.
 - **News of a pull request** go to the steps of its change. Once they are done, the owner hears them. The agent of another change hears neither these nor what was written for the steps of the last one.
+
+## On top of each other
+
+A change can need the work of another one. Then it stands on that one.
+
+- **It begins on accepted work.** Nobody waits for a merge to build on, and nobody builds on what no person or right accepted. Work that began goes on if the change below is sent back.
+- **It begins in the project's branch only on a merge that can be seen there now.** An earlier look does not do, nor a word of the owner alone, because the code has to be where the agent starts. The later no of the owner wins over what GitHub said.
+- **Work that began before it stood there waits for the merge,** because nothing of the change below is in it. That happens if another version of the design says it later.
+- **Its commit is on top of the one that was sent of the change below,** so nothing goes along that is not in a pull request already. As long as that one is not there, nothing of this one is sent.
+- **Its pull request is for the branch of the project,** never for the branch of the change below. What somebody merges by hand into that branch would else never reach the project. Until the lower one is merged it shows both, and says so in its first line.
+- **They merge from the bottom.** Orchard merges none whose lower one is open, also not on the owner's tap, because the lower one would go along without its own checks and yes.
+- **A yes counts for both together.** With each commit that it sends, Orchard keeps which commit it stands on. If the lower one is merged as that one, also squashed, the upper one stands as it was seen. If it is merged as anything else, no right merges the upper one any more, because nobody saw both together. The owner can, or the newest base branch comes in, which makes a new commit for new checks and a new yes.
+- **A squash makes another commit of the lower one,** so git finds lines of both sides where nobody disagrees. Orchard knows where the upper one began, and compares from there.
 
 ## A task from before
 
@@ -51,4 +63,6 @@ The columns came with `ALTER TABLE`, which can add no reference to two columns. 
 | Steps that repeat, with the number of the round in each result | Every question about a result would need that number too, and one that forgets it mixes two changes without a word |
 | The names as a field beside the design | The owner would approve a list that the text does not say, and agents that read only the text would miss it |
 | A step for each change in the workflow | A workflow would have to know how many changes a task has before anybody designed it |
+| The branch of the lower change as the base of the upper pull request | GitHub moves it to the project's branch only if the lower branch is deleted, and a merge in the wrong order ends in a branch that nobody looks at |
+| The upper change waits until the lower one is merged | The agent would stand still for as long as the owner reads |
 | Only a list of pull requests at the task | Checks, reviews and a yes are for a result, and a task would still have only one |

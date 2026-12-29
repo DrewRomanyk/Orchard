@@ -85,6 +85,8 @@ pub enum Refusal {
     Held,
     /// Nobody can tell whether somebody holds it.
     HoldUnknown,
+    /// The change that this one stands on is not merged. This is its title.
+    BelowNotMerged(String),
     /// The initiative is complete or being completed. It has to be opened again first.
     /// This is its name.
     InitiativeComplete(String),

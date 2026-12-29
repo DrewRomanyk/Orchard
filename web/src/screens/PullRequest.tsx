@@ -85,7 +85,7 @@ function Branches({ all, now }: { all: LeftBranch[]; now: boolean }) {
 const NAMES: Record<keyof Sends, string> = {
   resultId: "the accepted result", host: "the host", repository: "the repository", public: "who can read the repository", internal: "who can read the repository",
   base: "the branch it is for", branch: "the name of its branch", parent: "the commit it starts from", author: "the author", credit: "the last line of the commit",
-  programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto", joined: "what came in from the base branch",
+  programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto", joined: "what came in from the base branch", standsOn: "the change that it stands on",
   becomes: "how it is opened and followed, and what happens by itself",
 };
 /** One action less that can happen by itself is no change to whoever agrees to it. */
@@ -281,7 +281,7 @@ export function WhatGoes({ task, project, one, busy, folded = false }: { task: T
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
       <Facts rows={[
         [onto ? "Branch" : "New branch", <><Name of={sends.branch} /> → <Name of={sends.base} /></>],
-        [onto ? "On top of" : "Starts from", <code>{short(sends.parent)}</code>],
+        [onto || sends.standsOn ? "On top of" : "Starts from", <code>{short(sends.parent)}</code>],
         ...(sends.joined ? [["Merged base", <><Name of={sends.base} /> at <code>{short(sends.joined)}</code></>] as [string, ReactNode]] : []),
         ["Credit", <Inert text={sends.credit} />],
         ["Opened by", becomes?.opens ? <Inert text={becomes.title} /> : "GitHub’s program gh"],

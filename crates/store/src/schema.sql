@@ -1845,6 +1845,22 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.line, p.position,
         AND n.phase = p.id AND n.generation = (SELECT max(w.generation) FROM workers w
             WHERE w.space = p.space AND w.phase = p.id)) AS news_wait,
     (SELECT l.stands_on FROM lines l WHERE l.space = p.space AND l.id = p.line) AS stands_on,
+    -- The accepted work of the change that this one stands on. The commit that was sent has the same files,
+    -- and everybody can have that one.
+    (SELECT coalesce((SELECT s.commit_id FROM sendings s WHERE s.space = t.space AND s.line = t.line
+            AND s.files = t.files AND s.state = 'opened' ORDER BY s.rowid DESC LIMIT 1), t.files)
+        FROM lines l JOIN task_results t ON t.space = l.space AND t.line = l.stands_on
+        WHERE l.space = p.space AND l.id = p.line) AS below,
+    -- Its first work began on what was accepted of that one at the time, or on the commit that was sent of it.
+    EXISTS (SELECT 1 FROM lines l JOIN (SELECT n.base FROM phases q JOIN runs n ON n.space = q.space
+                AND n.phase = q.id
+            WHERE q.space = p.space AND q.task = p.task AND q.position <= p.position
+            AND q.line IS p.line ORDER BY q.position, n.generation LIMIT 1) b
+        WHERE l.space = p.space AND l.id = p.line AND (EXISTS (SELECT 1 FROM phases q JOIN results r
+                ON r.space = q.space AND r.phase = q.id WHERE q.space = l.space AND q.line = l.stands_on
+                AND r.files = b.base)
+            OR EXISTS (SELECT 1 FROM sendings s WHERE s.space = l.space AND s.line = l.stands_on
+                AND s.commit_id = b.base))) AS began_on_it,
     EXISTS (SELECT 1 FROM phases o JOIN workers w ON w.space = o.space AND w.phase = o.id
         AND w.state = 'active' WHERE o.space = p.space AND o.task = p.task AND o.line <> p.line)
         AS elsewhere
@@ -2667,6 +2683,7 @@ CREATE TABLE IF NOT EXISTS sendings (
     stopped INTEGER NOT NULL DEFAULT 0,
     by_design INTEGER,
     merge INTEGER,
+    stands_on TEXT,
     line TEXT,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),

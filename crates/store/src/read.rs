@@ -488,7 +488,7 @@ pub struct LineView {
     /// As the design calls it. `None` if no design names changes.
     pub name: Option<String>,
     pub title: Option<String>,
-    /// The change that has to be merged before it, by its ID.
+    /// The change whose accepted work it begins on, and that has to be merged before it, by its ID.
     pub stands_on: Option<String>,
     /// The design left it out, so nobody works on it.
     pub is_out: bool,
@@ -506,6 +506,8 @@ pub struct LineView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OneChange {
     pub line: LineView,
+    /// The one that it stands on.
+    pub below: Option<LineView>,
     /// How many changes the design has.
     pub of: usize,
     view: TaskView,
@@ -1771,6 +1773,9 @@ impl TaskView {
         };
         Some(OneChange {
             line: line.clone(),
+            below: (line.stands_on.as_deref())
+                .and_then(|on| self.line(on))
+                .cloned(),
             of: self.named().count(),
             view: self.clone().only(&line.id),
         })
@@ -2533,7 +2538,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
-    let board = Board::if_waiting(tx, space, Some(task)).await?;
+    let board = Board::if_asked(tx, space, task).await?;
     let words = board.as_ref().map(Board::words).unwrap_or_default();
     let look = board.as_ref().map(|board| board.look(&words));
     let mut can_follow = vec![];

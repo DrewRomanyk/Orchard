@@ -4,7 +4,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use orchard_core::line::{self, Change, Had};
+use orchard_core::{
+    line::{self, Change, Had},
+    merging::Place,
+};
 use sqlx::{Result, SqliteConnection};
 
 use crate::{
@@ -62,6 +65,58 @@ pub(crate) async fn of_sending(
         .bind(id)
         .fetch_optional(tx)
         .await
+}
+
+/// Where the change of this pull request is among those of its task, and the title of the one that it
+/// waits for. `version` is the commit that is there now. See [`Place`].
+pub(crate) async fn place(
+    tx: &mut SqliteConnection,
+    (space, artifact): (&str, &str),
+    version: &str,
+) -> Result<(Place, String)> {
+    let rows: Vec<(String, Option<String>, Option<String>, bool, bool)> = sqlx::query_as(
+        "WITH own AS (SELECT c.line FROM changes_of_artifacts c WHERE c.space=?1 AND c.artifact=?2
+            -- Nobody linked it yet.
+            UNION SELECT s.line FROM sendings s WHERE s.space=?1 AND s.commit_id=?3 AND ?3<>''
+                AND s.artifact IS NULL),
+        -- If somebody else put another commit there, what was sent last says it.
+        it AS (SELECT l.*, (SELECT s.stands_on FROM sendings s WHERE s.space=l.space AND s.line=l.id
+                ORDER BY s.commit_id=?3 DESC, s.rowid DESC LIMIT 1) AS built_on
+            FROM own JOIN lines l ON l.space=?1 AND l.id=own.line)
+        SELECT it.task, b.id, b.title, it.built_on IS NOT NULL,
+            EXISTS (SELECT 1 FROM sendings s JOIN task_results t ON t.space=s.space AND t.line=s.line
+                AND t.files=s.files WHERE s.space=it.space AND s.line=b.id AND s.commit_id=it.built_on)
+        FROM it LEFT JOIN lines b ON b.space=it.space AND b.id=it.stands_on",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(version)
+    .fetch_all(&mut *tx)
+    .await?;
+    let board = match rows.iter().any(|(_, below, ..)| below.is_some()) {
+        true => Some(Board::read(tx, space).await?),
+        false => None,
+    };
+    let places = rows.into_iter().map(|(task, below, title, brings, same)| {
+        let merged = |below| {
+            let board = board.as_ref();
+            board.is_some_and(|board| board.merged_lines(&task).contains(below))
+        };
+        let place = match &below {
+            Some(below) if !merged(below) => Place::OnOpen,
+            Some(_) if brings && !same => Place::OnAnother,
+            _ => Place::Free,
+        };
+        (place, title.unwrap_or_default())
+    });
+    // Two changes can have one pull request, and then what stops one of them stops it.
+    let order = |place| match place {
+        Place::OnOpen => 0,
+        Place::OnAnother => 1,
+        Place::Free => 2,
+    };
+    let first = places.min_by_key(|(place, _)| order(*place));
+    Ok(first.unwrap_or_default())
 }
 
 /// The change that this wish is for, if that is one of this task.

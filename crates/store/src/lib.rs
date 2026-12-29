@@ -231,7 +231,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 91; // the names of changes, a provisional number
+pub const VERSION: i64 = 92; // what a sent change stands on, a provisional number
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -788,6 +788,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("lines", "title", "TEXT"),
         ("lines", "stands_on", "TEXT"),
         ("lines", "out_by", "INTEGER"),
+        ("sendings", "stands_on", "TEXT"),
     ];
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.

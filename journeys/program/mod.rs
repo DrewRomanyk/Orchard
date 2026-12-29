@@ -52,6 +52,7 @@ pub const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance\n\n- Between 22 \
     and 7 nothing rings.\n- An alarm still does.\n\n## Scope\n\nNew cases live beside the code.\n";
 
+/// A design with two changes, the second on top of the first.
 pub const TWO_CHANGES: &str = "## Outcome\n\nAt night nothing rings.\n\n## Changes\n\n\
 ```change\nname: data\ntitle: Quiet hours in the data\nstands on: nothing\n```\n\n\
 ```change\nname: page\ntitle: Quiet hours on the page\nstands on: data\n```\n";

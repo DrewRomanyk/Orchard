@@ -786,10 +786,13 @@ fn how_it_stands(
     let mut steps = task.steps_of(&line.id);
     let next = steps.find(|phase| !matches!(phase.status, Status::Done | Status::LeftOut));
     let Some(next) = next else {
-        let says = match open {
+        let mut says = match open {
             Some(number) => format!("Accepted. Pull request #{number} is open."),
             None => "Accepted, and not merged.".into(),
         };
+        if let Some((_, title)) = below.filter(|(below, _)| !below.is_merged) {
+            says += &format!(" “{title}” has to be merged before it.");
+        }
         return (ChangeState::Accepted, says);
     };
     let name = &next.name;
@@ -802,8 +805,8 @@ fn how_it_stands(
         }
         Status::Blocked(why) => {
             let says = match (why, below) {
-                (Blocker::ChangeBelow, Some((_, title))) => {
-                    format!("Waits until “{title}” is merged.")
+                (Blocker::ChangeBelow, Some((below, title))) => {
+                    format!("Waits until “{title}” is {}.", still_to_be(below))
                 }
                 (Blocker::OtherChange, _) => {
                     "Next, once its agent is done with the other one.".into()
@@ -819,6 +822,14 @@ fn how_it_stands(
             (ChangeState::Yours, format!("{name} is not finished."))
         }
         Status::Done | Status::LeftOut => unreachable!("those are passed over above"),
+    }
+}
+
+/// What holds back a change that stands on this one. One that began before it stood there needs the merge.
+fn still_to_be(below: &store::LineView) -> &'static str {
+    match below.result {
+        Some(_) => "merged",
+        None => "accepted",
     }
 }
 
@@ -1077,6 +1088,8 @@ fn phase(
         ..run(one)
     });
     let base_commit = base(view, position, around);
+    // As long as the change below is open, this one is on top of that and not of the base branch.
+    let is_on_open = newer::below(view, position).is_some_and(|below| !below.is_merged);
     let commit = full.save.as_ref().map(|save| &save.commit);
     let chosen: Vec<_> = (around.chosen.iter())
         .filter(|before| before.phase == line.name)
@@ -1120,9 +1133,10 @@ fn phase(
                 Blocker::ChangeBelow => {
                     let below = line.line.as_deref().and_then(|own| view.line(own));
                     let below = below.and_then(|own| view.line(own.stands_on.as_deref()?));
+                    let is = below.map_or("accepted", still_to_be);
                     match below.and_then(|below| below.title.as_ref()) {
-                        Some(title) => format!("“{title}” has to be merged first."),
-                        None => "The change that it stands on has to be merged first.".into(),
+                        Some(title) => format!("“{title}” has to be {is} first."),
+                        None => format!("The change that it stands on has to be {is} first."),
                     }
                 }
                 Blocker::OtherChange => {
@@ -1145,7 +1159,7 @@ fn phase(
         // A review is about its own commit, wherever the project is by now.
         base_moved: first
             .zip(around.starts_at())
-            .filter(|_| view.review.is_none())
+            .filter(|_| view.review.is_none() && !is_on_open)
             .is_some_and(|(first, head)| base_commit.is_some() && first != head),
         base_problem: (around.head.as_ref())
             .filter(|_| view.begins(position) && base_commit.is_none())

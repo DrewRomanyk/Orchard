@@ -1056,6 +1056,78 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     Ok(())
 }
 
+/// Its work would bring that of the other one along. And once that is merged as something else than this one
+/// was built on, nobody checked or reviewed both together.
+#[tokio::test]
+async fn what_stands_on_another_change_merges_after_it_and_as_it_was_built() -> Result<()> {
+    let change = Change::open().await?;
+    change.sent("one").await?;
+    change.desk.another_change(&change.task).await?;
+    for position in 3..6 {
+        change.desk.accept(&change.task, position).await?;
+    }
+    let below = "UPDATE lines SET title='The data' WHERE number=2;
+        CREATE TEMP TABLE second AS SELECT * FROM sendings;
+        UPDATE second SET id='s-2', number=8, branch='orchard/y', commit_id='below', line=task||'-2',
+            result=(SELECT t.result FROM task_results t WHERE t.line=task||'-2');
+        INSERT INTO sendings SELECT * FROM second; DROP TABLE second;";
+    change.sql(below).await?;
+    assert!(change.plan().await?.is_some(), "it stands on none");
+    let on_it = "UPDATE lines SET stands_on=task||'-2' WHERE number=1;
+        UPDATE sendings SET stands_on='below' WHERE id='s-1'";
+    change.sql(on_it).await?;
+
+    // Neither a rule nor the owner's own tap, as long as the one below is open.
+    let open = || Refusal::BelowNotMerged("The data".into());
+    change.rests_as(Merging::OnOpen, "open").await?;
+    refused(change.taps(MERGE).await?, open());
+    let linked = format!(
+        "UPDATE sendings SET artifact='{}' WHERE id='s-1'",
+        change.id
+    );
+    change.sql(&linked).await?;
+    change.rests_as(Merging::OnOpen, "linked").await?;
+    refused(change.taps(MERGE).await?, open());
+    // Also not with a commit that somebody else put on top.
+    change.reads(&good("two")).await?;
+    change.rests_as(Merging::OnOpen, "another commit").await?;
+    refused(change.taps(MERGE).await?, open());
+    change.reads(&good("one")).await?;
+
+    let merged = "UPDATE sendings SET stood='merged' WHERE id='s-2'";
+    change.sql(merged).await?;
+    assert!(change.plan().await?.is_some(), "merged as it was built on");
+    // What went in is not what this one was built on, or was sent once more since.
+    let files = async |files: &str| {
+        let sql = format!(
+            "UPDATE results SET files={files} WHERE id=(SELECT result FROM sendings WHERE id='s-2')"
+        );
+        change.sql(&sql).await
+    };
+    files("'other'").await?;
+    change.rests_as(Merging::OnAnother, "other files").await?;
+    files("(SELECT files FROM sendings WHERE id='s-2')").await?;
+    let on = async |commit: &str| {
+        let sql = format!("UPDATE sendings SET stands_on={commit} WHERE id='s-1'");
+        change.sql(&sql).await
+    };
+    on("'an earlier one'").await?;
+    change
+        .rests_as(Merging::OnAnother, "another commit")
+        .await?;
+    // It brings no work of the one below, so it was sent after that was merged.
+    on("NULL").await?;
+    assert!(change.plan().await?.is_some(), "built on the project");
+
+    // Only the owner can merge something of a change that the design does not name any more.
+    change
+        .sql("UPDATE lines SET out_by=1 WHERE number=1")
+        .await?;
+    assert!(change.plan().await?.is_none(), "taken out");
+    done(change.taps(MERGE).await?);
+    Ok(())
+}
+
 /// Its source has no checks, so those of Orchard count. If it has some, they do not replace them.
 #[tokio::test]
 async fn checks_of_orchard_replace_none_that_failed_elsewhere() -> Result<()> {

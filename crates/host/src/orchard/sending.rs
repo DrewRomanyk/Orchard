@@ -190,6 +190,33 @@ struct Span {
     /// Where it began.
     parent: Commit,
     files: Commit,
+    /// It began on the work of another change of its task.
+    on: On,
+}
+
+/// What `Span::parent` is, if a change stands on another one of its task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum On {
+    /// A commit of the base branch.
+    Base,
+    /// The commit that a pull request of the other change got, by its number, and whether that is merged.
+    /// What goes along is there already.
+    Sent { number: i64, is_merged: bool },
+}
+
+impl On {
+    /// What the pull request says about it. Orchard's own words.
+    fn says(self) -> Option<String> {
+        match self {
+            Self::Sent {
+                number,
+                is_merged: false,
+            } => Some(format!(
+                "It stands on #{number}. Merge that one first. Until then this one shows its changes too."
+            )),
+            _ => None,
+        }
+    }
 }
 
 impl Span {
@@ -206,6 +233,7 @@ impl Span {
         Ok(Self {
             parent: Commit::parse(parent)?,
             files: Commit::parse(&what.files)?,
+            on: On::Base,
         })
     }
 }
@@ -272,6 +300,7 @@ impl<'a> Finished<'a> {
             span: Span {
                 parent: Commit::parse(parent)?,
                 files: Commit::parse(&last.commit)?,
+                on: On::Base,
             },
             last,
             worked: worked
@@ -521,6 +550,7 @@ pub(super) fn new_sending(
         commit: String::new(),
         onto: sends.onto,
         joined: sends.joined.clone(),
+        stands_on: sends.stands_on.clone(),
         draft,
         chose: None,
         opens: (becomes.as_ref().filter(|one| one.opens)).map(|one| one.kind_id.clone()),
@@ -606,6 +636,14 @@ pub(super) struct Ready {
     pub plain: String,
     /// The changed files that GitHub can run, also those that are gone.
     pub programs: Vec<String>,
+}
+
+/// It cannot go out before the change below did. Nobody has to do anything about that here.
+pub(super) fn waits_for_below(view: &OneChange) -> bool {
+    view.below.as_ref().is_some_and(|below| {
+        let state = below.sending.as_ref().map(|one| &one.state);
+        !below.is_merged && !matches!(state, Some(SendingState::Opened { .. }))
+    })
 }
 
 /// Of several changes of a task, one that is not there.
@@ -894,7 +932,9 @@ impl Orchard {
             }
         }
         let to = named(&project)?;
-        let finished = Finished::of(&view)?;
+        let mut finished = Finished::of(&view)?;
+        self.goes_on_top(&view, &project, &mut finished.span)
+            .await?;
         let earlier = match &view.line.sending {
             Some(one) => self.opened_before(one).await?,
             None => None,
@@ -1031,7 +1071,11 @@ impl Orchard {
         let plain = match onto {
             // What is open keeps its text.
             Some(_) => String::new(),
-            None => finished.plain(&outcome, &credit, is_draft),
+            None => {
+                let plain = finished.plain(&outcome, &credit, is_draft);
+                let first = finished.span.on.says();
+                first.map_or(plain.clone(), |says| format!("{says}\n\n{plain}"))
+            }
         };
         let title = one_line(&seen(show::change_title(&view.summary, &view.line.id)));
         let (title, mut text) = match (before, &onto) {
@@ -1056,19 +1100,15 @@ impl Orchard {
         };
         let over = over.filter(|_| !is_fixed);
         let over = over.filter(|one| one.what.repository == upstream.repository);
-        let after = |text: String| match &over {
-            Some(one) => {
-                let says = format!(
-                    "It comes after #{}, which was {}.",
-                    one.number,
-                    one.became()
-                );
-                match text.contains(&says) {
-                    true => text,
-                    false => format!("{says}\n\n{text}"),
-                }
-            }
-            None => text,
+        let mut first = Vec::new();
+        if let Some(one) = &over {
+            let (number, became) = (one.number, one.became());
+            first.push(format!("It comes after #{number}, which was {became}."));
+        }
+        first.extend(finished.span.on.says().filter(|_| !is_fixed));
+        let after = |text: String| {
+            let new = first.iter().rev().filter(|says| !text.contains(*says));
+            new.fold(text.clone(), |text, says| format!("{says}\n\n{text}"))
         };
         let own = Words {
             title: title.clone(),
@@ -1134,6 +1174,8 @@ impl Orchard {
                 credit: credit.clone(),
                 onto: onto.as_ref().map(|one| one.number),
                 joined: joined.as_ref().map(|one| one.as_str().into()),
+                stands_on: (finished.span.on != On::Base)
+                    .then(|| finished.span.parent.as_str().into()),
                 becomes,
             },
             base_commit: there.base.as_str().into(),
@@ -1528,10 +1570,11 @@ impl Orchard {
             return Err(blocked(why));
         }
         let parent = Commit::parse(&one.what.parent)?;
-        let span = match one.of_design {
+        let mut span = match one.of_design {
             true => Span::of_draft(view, &one.what)?,
             false => Finished::of(view)?.span,
         };
+        self.goes_on_top(view, &project, &mut span).await?;
         let opened = self.store.opened_so_far(SPACE, &view.line.id).await?;
         let onto = one.what.onto.map(|_| &parent);
         let there = self.there(&project, &span, &opened, onto).await?;
@@ -1925,10 +1968,9 @@ impl Orchard {
             if let SendingState::Opened { .. } = state {
                 fault::point("sending kept");
                 orchard.link_sent().await;
-                // The agent can have handed in the next commit for the draft meanwhile.
-                if one.of_design {
-                    orchard.create_soon();
-                }
+                // The agent can have handed in the next commit for the draft meanwhile, and what stands on
+                // this one can go out now.
+                orchard.create_soon();
             }
         });
     }
@@ -2215,6 +2257,74 @@ impl Orchard {
         known.ok_or_else(|| blocked("The branch at GitHub was not read yet. Try again."))
     }
 
+    /// A change that began on the accepted work of another one goes on top of the commit that was sent of
+    /// that one. It has the same files, and nothing else of the task goes along then.
+    async fn goes_on_top(
+        &self,
+        view: &OneChange,
+        project: &ProjectView,
+        span: &mut Span,
+    ) -> Reply<()> {
+        let to = named(project)?;
+        let Some(below) = &view.below else {
+            return Ok(());
+        };
+        let sent = self.store.opened_so_far(SPACE, &below.id).await?;
+        let its = |what: &NewSending| {
+            let start = span.parent.as_str();
+            (&what.host, &what.repository, &what.base) == (&to.host, &to.repository, &to.branch)
+                && (what.commit == start || what.files == start)
+        };
+        let title = below.title.as_deref().unwrap_or("the change below");
+        if let Some(Arrived { what, .. }) = sent.iter().find(|one| its(&one.what)) {
+            // Its newest one can be another pull request, and that one says how the change stands.
+            let newest = below.sending.as_ref().map(|one| &one.state);
+            let Some(SendingState::Opened { number, stood, .. }) = newest else {
+                return Err(blocked(format!(
+                    "This stands on “{title}”, and Orchard does not know yet how that one was sent."
+                )));
+            };
+            if *stood == Stood::Closed && !below.is_merged {
+                return Err(blocked(format!(
+                    "This stands on “{title}”, and pull request #{number} of that one was closed. Its work \
+                     would go along with this. Open it again at GitHub, or change the design."
+                )));
+            }
+            span.parent = Commit::parse(&what.commit)?;
+            span.on = On::Sent {
+                number: *number,
+                is_merged: below.is_merged,
+            };
+            return Ok(());
+        }
+        // It can have begun on the base branch too, once the other one was merged.
+        let copy = self.copy_of(&project.id).await?;
+        let base = self.known_upstream(project, to).await?;
+        let start = span.parent.clone();
+        let is_there = match base {
+            Some(base) => runner(move || copy.is_ancestor(&start, &base)).await?,
+            None => false,
+        };
+        if is_there {
+            return Ok(());
+        }
+        let first = view.summary.steps_of(&view.line.id).next();
+        let first = first.map_or("the first phase", |phase| &phase.name);
+        Err(blocked(if waits_for_below(view) {
+            format!("This stands on “{title}”. Open the pull request of that one first.")
+        } else if below.is_merged {
+            format!(
+                "This stands on “{title}”, which was merged as something else than this was built on. \
+                 Reopen {first}, and bring in the newest base branch when you continue it."
+            )
+        } else {
+            format!(
+                "This was built on earlier work of “{title}” than its pull request has. Once that one is \
+                 merged, reopen {first} here and bring in the newest base branch when you continue it."
+            )
+        }))
+    }
+
     /// The newest commit of all that were sent that the base branch has, or else where the task
     /// starts. That start can have it too, because it moves when a newer base branch comes in.
     /// Everything that comes later is not there yet. And whether nobody can
@@ -2277,11 +2387,13 @@ impl Orchard {
     ) -> Reply<Option<Vec<String>>> {
         let copy = self.copy_of(&project.id).await?;
         let sides = Sides {
-            parent: from.clone(),
+            // As GitHub brings them together. If the base branch has not got the commit of the change
+            // below, all of its work would look as if somebody took that out.
+            parent: (span.on == On::Base).then(|| from.clone()),
             files: span.files.clone(),
             there: base.clone(),
         };
-        let (of, below) = (sides.clone(), parent.clone());
+        let (of, below, ends) = (sides.clone(), parent.clone(), from.clone());
         let (start, came) = (span.parent.clone(), came.cloned());
         let limit = fault::patience().unwrap_or(COMPARING);
         let (more, same, undone, in_history) = runner(move || {
@@ -2289,7 +2401,7 @@ impl Orchard {
             let more = copy.more_than(&of.there, &start)?;
             let same = copy.same_files(&below, &of.files)?
                 && !came.map_or(Ok(false), |came| copy.needs_to_say(limit, &below, &came))?;
-            let undone = copy.same_files(&of.parent, &of.files)?;
+            let undone = copy.same_files(&ends, &of.files)?;
             // Also if somebody took the work back since. Only the history tells.
             let in_history = copy.is_ancestor(&of.files, &of.there)?;
             Ok((more, same, undone, in_history))
@@ -2321,6 +2433,7 @@ impl Orchard {
             )));
         }
         let commits = match more {
+            _ if span.on != On::Base => return Ok(fits.map(|fits| fits.conflicts)),
             Some(0) => return Ok(fits.map(|fits| fits.conflicts)),
             None => {
                 return Err(blocked(format!(
