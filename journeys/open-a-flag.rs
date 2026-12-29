@@ -784,7 +784,12 @@ fn is_out_of_the_code(shop: &Shop, host: &Orchard, task: &str) -> String {
     assert_ne!(host.task(task)["stage"], "done", "its flag is still there");
     assert_eq!(waits_for_owner(host), [""; 0]);
     shop.waits(EVERY_DAY);
-    let asks = until_end(host, task, "Shall an agent take the flag out of the code?");
+    // The files that name the flag belong to the question, and the Host searches them a moment later.
+    let asks = until_seen(host, task, |one| {
+        let says = text(&one["end"]["now"]);
+        says.contains("Shall an agent take the flag out of the code?")
+            && one["end"]["names"].is_array()
+    });
     assert_eq!(waits_for_owner(host).len(), 1);
     let (path, body) = end_tap(&asks, "take_out");
     let after = host.tap(&path, &body);
@@ -947,6 +952,9 @@ fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() 
     dies("a kind did it");
     assert!(!has_flag(&shop));
     let host = Orchard::start_as(&shop.place, Some(REPOSITORY_TOO));
+    // By itself it looks within a minute.
+    let flag = text(&rollout(&host, &task)["artifactId"]).to_owned();
+    host.tap(&format!("/api/artifacts/{flag}/look"), &json!({}));
     until_done(&host, &task);
     let ends = ends(&shop);
     assert_eq!((ends.len(), &*ends[2]), (3, "end did owner"), "{ends:?}");
