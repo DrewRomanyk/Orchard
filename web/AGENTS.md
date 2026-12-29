@@ -42,7 +42,7 @@ One worker plays the tests of `tests/browser` in one page after the other, becau
 - The pages call each of them a "thread", and never a conversation.
 - It knows no tool. What a tool's lines mean is decided in the [runner](../crates/runner/src/step.rs), once and before they are stored.
 - Its rows keep their keys while more comes in at both ends. A row with another key closes what the owner opened in it.
-- How words go to an agent at work is decided in [`Ways.tsx`](src/talk/Ways.tsx), for all three fields and only at the tap that sends. Nothing of it is kept, and no way is ever swapped for Interrupt. What waits stands in the [`Tray`](src/talk/Tray.tsx) and so not in the list of the conversation.
+- How words go to an agent at work is decided in [`Ways.tsx`](src/talk/Ways.tsx), for all three fields and only at the tap that sends. No choice is kept, and no way is ever swapped for Interrupt. Which run the owner saw is kept beside their words, because a field can go away and come back while another run begins, and only a message that names the run changes it. What waits stands in the [`Tray`](src/talk/Tray.tsx) and so not in the list of the conversation.
 - What a message to the Lead is about stands in the panel's address. [`about.ts`](src/screens/about.ts) and the Host's `says_about` make the same words, so change both.
 - Only rows near the screen are drawn, and `overflow-anchor` is off there, because the page itself holds what one looks at in its place.
 

@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "cn";
 import type { Account } from "../api/types.ts";
 import { buttonVariants } from "../components/button.tsx";
@@ -41,20 +41,24 @@ export interface Ways {
   sendOther: () => void;
   /** Around the button, so that a click with that key held does the same. */
   clicks: { onClickCapture: (event: MouseEvent) => void; onClick: () => void };
-  /** The owner looks at what can be done with the run on screen. */
-  looks: () => void;
   says: ReactNode;
   run: string | undefined;
   empty: boolean;
 }
 
-/** `run` names the one that is at work, if any is. `text` is what the owner wrote, and `empty` says that there is nothing to send. */
-export function useWays(tap: RefObject<HTMLButtonElement | null>, account: Account | undefined, run: string | undefined, text: string, empty = text.trim() === ""): Ways {
+/**
+ * The run that the owner saw as they began to write the words of a field, or that the page named to them since. A field can go
+ * away and come back with its words, and another run can have begun meanwhile. Nobody knows it for words from elsewhere.
+ */
+const seen = new Map<string, string | undefined>();
+
+/** `key` is that of the words, `run` names the one that is at work, if any is. `text` is what the owner wrote, and `empty` says that there is nothing to send. */
+export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, account: Account | undefined, run: string | undefined, text: string, empty = text.trim() === ""): Ways {
   const { sends = "steer" } = useSettings();
   const [said, say] = useState<{ text: string; says: ReactNode }>();
-  // Whoever began to write saw this run. Another one that began since is not stopped before they know of it.
-  const seen = useRef(run);
-  if (empty) seen.current = run;
+  // A draft can go out without a word of the owner's.
+  const wordless = text.trim() === "";
+  useEffect(() => { if (empty || wordless && !seen.has(key)) seen.set(key, run); }, [empty, wordless, key, run]);
   const once = useRef<Way>(undefined);
   // Whoever does the same twice in a hurry has not read yet why nothing happened.
   const refused = useRef<{ chosen: Way | undefined; at: number }>(undefined);
@@ -66,15 +70,16 @@ export function useWays(tap: RefObject<HTMLButtonElement | null>, account: Accou
     const last = refused.current;
     if (last !== undefined && last.chosen === chosen && performance.now() - last.at < 500) return undefined;
     const way = chosen ?? usual;
-    const had = seen.current;
-    seen.current = run;
-    if (run === undefined) return chosen === undefined || chosen === "queue" || had === undefined ? "queue" : refuse(<>No agent is at work here any more, so nothing was sent. Send it as a new message if you want to.</>);
+    // Only what tells the owner of the run makes it one that they know.
+    const tell = (says: ReactNode) => { seen.set(key, run); return refuse(says); };
+    if (run === undefined && way !== "queue" && seen.get(key) !== undefined) return tell(<>No agent is at work here now, so nothing was sent. Send it as a new message if you want to.</>);
+    const goes = (way: Way) => { say(undefined); refused.current = undefined; return way; };
+    if (run === undefined) return goes("queue");
     const why = off(way);
     if (why !== undefined) return refuse(<><b>{NAMES[way]} is not possible now,</b> so nothing was sent. <Inert text={why} /></>);
-    if (way === "interrupt" && had !== run) return refuse(<>This is another run than the one that was at work when you wrote this, so nothing was stopped. Interrupt once more if you mean it.</>);
-    say(undefined);
-    refused.current = undefined;
-    return way;
+    if (way === "interrupt" && !seen.has(key)) return tell(<>Orchard does not know which run you wrote this for, so nothing was stopped. Interrupt once more if you mean the one at work now.</>);
+    if (way === "interrupt" && seen.get(key) !== run) return tell(<>This is another run than the one that was at work when you wrote this, so nothing was stopped. Interrupt once more if you mean it.</>);
+    return goes(way);
   };
   // A tap that the button does not take leaves nothing behind for the next one.
   const send = (way: Way) => {
@@ -88,7 +93,6 @@ export function useWays(tap: RefObject<HTMLButtonElement | null>, account: Accou
       onClickCapture: (event) => { if (event.detail > 0 && isHeld(event) && event.target instanceof Node && tap.current?.contains(event.target)) once.current = otherWay(sends); },
       onClick: () => { once.current = undefined; },
     },
-    looks: () => { seen.current = run; },
     says: said?.text === text ? said.says : undefined,
   };
 }
@@ -103,9 +107,9 @@ export const againOf = ({ interrupt, working }: { interrupt?: boolean; working: 
 
 /** The right half. It goes with its run, so nobody chooses for one what they read about another. */
 function Others({ ways }: { ways: Ways }) {
-  const { usual, chosen, other, off, send, looks, empty } = ways;
+  const { usual, chosen, other, off, send, empty } = ways;
   return (
-    <DropdownMenu onOpenChange={(open) => { if (open) looks(); }}>
+    <DropdownMenu>
       <DropdownMenuTrigger aria-label="Other ways to send" title="Other ways to send"
         className={cn(buttonVariants({ variant: usual === "interrupt" ? "destructive" : "default", size: "icon" }), "h-auto w-8 shrink-0 self-stretch rounded-l-none", usual !== "interrupt" && empty && "bg-muted text-foreground hover:bg-hover")}><ChevronDown /></DropdownMenuTrigger>
       <DropdownMenuContent align="end" side="top" className="w-80 max-w-[calc(100vw-1rem)]">

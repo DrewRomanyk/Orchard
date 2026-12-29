@@ -182,6 +182,32 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
     expect(taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Look at the flag first", interrupt: true })]);
   });
 
+  test(`${who}: whoever comes back to their words is asked before they stop a run that began meanwhile`, async ({ page, orchard }) => {
+    if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+    begun(orchard);
+    await orchard.open(at);
+    const box = page.getByRole("textbox", { name: field });
+    await box.fill("Look at the flag first");
+    if (who === "the agent of a task") {
+      // Between two runs the field of a task goes away by itself.
+      const [phase, task] = orchard.mock.phase(IDS[who]);
+      phase.status = "stopped";
+      orchard.mock.changed([task.id]);
+    } else await page.goto(`${orchard.url}#/`);
+    await expect(box).toHaveCount(0);
+    orchard.mock.nextIn(IDS[who as keyof typeof IDS]);
+    if (who !== "the agent of a task") await page.goto(`${orchard.url}#/${at}`);
+    await expect(box).toHaveValue("Look at the flag first");
+    // The menu does not say that it is another run. So whoever opens it knows no more than before.
+    await sendAs(page, "Interrupt");
+    await expect(page.getByText(/^This is another run than the one that was at work when you wrote this, so nothing was stopped\./)).toBeVisible();
+    expect(taps(orchard)).toEqual([]);
+    await page.waitForTimeout(500);
+    await sendAs(page, "Interrupt");
+    await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
+    expect(taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Look at the flag first", interrupt: true })]);
+  });
+
   test(`${who}: Interrupt now is for the words and the run that were on screen`, async ({ page, orchard }) => {
     if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
     begun(orchard);
@@ -235,6 +261,55 @@ test("a key that is held or pressed twice confirms nothing that the owner has no
     expect(orchard.mock.thread("h3").run.generation).toBe(run.generation + 1);
     expect(taps(orchard)).toEqual([]);
   }
+});
+
+test("a key that is refused for another reason does not tell of another run", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "There are no such keys.");
+  begun(orchard);
+  await usually(page, "interrupt");
+  await orchard.open("threads/h3");
+  const box = page.getByRole("textbox", { name: "Write back" });
+  await box.fill("Look at the flag first");
+  orchard.mock.thread("h3").run.startedAt = new Date(Date.now() - 600_000).toISOString();
+  orchard.mock.changed([], [], ["h3"]);
+  await expect(page.getByText(/^Working for 10 min/)).toBeVisible();
+  orchard.mock.nextIn("h3");
+  await expect(page.getByText(/^Working for \d+ sec/)).toBeVisible();
+  await box.press(`${mod}+Enter`);
+  await expect(page.getByText("Steer is not possible now, so nothing was sent.")).toBeVisible();
+  await box.press("Enter");
+  await expect(page.getByText(/^This is another run than the one that was at work when you wrote this/)).toBeVisible();
+  expect(taps(orchard)).toEqual([]);
+});
+
+test("whoever usually interrupts is asked before their words start an agent, once the one at work has ended", async ({ page, orchard }) => {
+  const one = begun(orchard);
+  await usually(page, "interrupt");
+  await orchard.open("threads/h3");
+  const box = page.getByRole("textbox", { name: "Write back" });
+  await box.fill("Leave that and look at the test");
+  await expect(send(page)).toHaveText("Interrupt");
+  orchard.mock.threads.ends(one, "finished");
+  orchard.mock.changed([], [], [one.id]);
+  await expect(send(page)).toHaveText("Send");
+  await send(page).click();
+  await expect(page.getByText("No agent is at work here now, so nothing was sent.")).toBeVisible();
+  expect(taps(orchard)).toEqual([]);
+  await page.waitForTimeout(500);
+  await send(page).click();
+  await expect(box).toHaveValue("");
+  expect(taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Leave that and look at the test", working: false })]);
+});
+
+test("nobody knows for which run words were written in the window beside the conversation, so Interrupt asks first", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-pays");
+  const window = await more(page, "Leave a note for the worker…");
+  await window.getByLabel("Note", { exact: true }).fill("Look at the test first");
+  await page.goto(`${orchard.url}#/${PLACES["the agent of a task"].at}`);
+  await expect(page.getByRole("textbox", { name: PLACES["the agent of a task"].field })).toHaveValue("Look at the test first");
+  await sendAs(page, "Interrupt");
+  await expect(page.getByText(/^Orchard does not know which run you wrote this for, so nothing was stopped\./)).toBeVisible();
+  expect(taps(orchard)).toEqual([]);
 });
 
 test("words that nobody read say so in the tray and stay, and nothing sends them", async ({ page, orchard }) => {
@@ -370,7 +445,7 @@ test("the key for Interrupt becomes a start only if the owner says so, once the 
   // However quick the owner is, what they send after a message that went out is no second try of the tap before it.
   await page.evaluate(() => { const from = performance.now(); performance.now = () => from; });
   await box.press(`${mod}+Enter`);
-  await expect(page.getByText("No agent is at work here any more, so nothing was sent. Send it as a new message if you want to.")).toBeVisible();
+  await expect(page.getByText("No agent is at work here now, so nothing was sent. Send it as a new message if you want to.")).toBeVisible();
   await audit(page);
   const messages = () => orchard.sent().filter(({ path }) => path.endsWith("/messages"));
   expect(messages()).toEqual([]);
