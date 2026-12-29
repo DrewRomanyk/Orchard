@@ -33,8 +33,7 @@ use orchard_store::{
 };
 use sqlx::Result;
 use tracing_core::{
-    Callsite, Dispatch, Event, Kind, Level, Metadata, Subscriber, dispatcher, span,
-    subscriber::Interest,
+    Callsite, Dispatch, Event, Level, Metadata, Subscriber, dispatcher, span, subscriber::Interest,
 };
 
 const DESIGN: &str = "# Goal\nQuiet hours\n\n# Acceptance\nNo alerts at night\n";
@@ -654,7 +653,7 @@ static STEP: Metadata<'static> = tracing_core::metadata! {
     level: Level::INFO,
     fields: &[],
     callsite: &Step,
-    kind: Kind::SPAN,
+    kind: tracing_core::Kind::SPAN,
 };
 
 impl Callsite for Step {
