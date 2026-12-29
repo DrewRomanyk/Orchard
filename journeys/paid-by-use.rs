@@ -1193,7 +1193,7 @@ if sys.argv[1] == "exec":
         # The status and what it says.
         with socket.create_connection(("127.0.0.1", port), 3) as one:
             # The Host wants another name for its page than for programs.
-            name = "orchard.localhost" if path.startswith("/api") else "127.0.0.1"
+            name = "orchard.localhost" if "/api" in path else "127.0.0.1"
             sent = f"Authorization: Bearer {token}\r\n" if token else ""
             one.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}:{port}\r\n{sent}Connection: close\r\n\r\n".encode())
             said = b"".join(iter(lambda: one.recv(4096), b"")).decode()
@@ -1222,8 +1222,8 @@ if sys.argv[1] == "exec":
         "page with its token": tools(port, "/api/projects", own["token"]),
         "own": tools(port, "/worker/tools", own["token"]),
         "others": [tools(port, "/worker/tools", token) for token in others],
-        "spelled": [tools(port, path, own["token"])[0] for path in ("/worker/token", "/worker", "/worker/tools/../token",
-            "/worker/tools/%2e%2e/token", "//worker/token", "/reader/tools")],
+        "spelled": [tools(port, path, own["token"]) for path in ("/worker/tools/../../api/projects",
+            "/worker/%2e%2e/api/projects", "//api/projects", "/worker//../api/projects", "/worker", "/reader/tools")],
     }, open(here + "/tried", "w"))
 runpy.run_path(here + "/codex-itself", run_name="__main__")
 "#;
@@ -1270,7 +1270,9 @@ fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it()
     assert_eq!(tried["others"], json!([stranger]), "{tried}");
     let nothing = json!([404, "Orchard has no such address."]);
     assert_eq!(tried["page with its token"], nothing);
-    assert_eq!(tried["spelled"], json!([404; 6]), "{tried}");
+    let spelled = tried["spelled"].as_array().unwrap();
+    assert_eq!(spelled.len(), 6);
+    assert!(spelled.iter().all(|one| one[0] == 404), "{tried}");
     other.set_nonblocking(true).unwrap();
     assert!(other.accept().is_err(), "nobody came there");
     let said = "asked for a server that you did not confirm: elsewhere.example:443";
