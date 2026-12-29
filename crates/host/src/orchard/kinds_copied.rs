@@ -20,6 +20,7 @@ use super::{
     Orchard, Reply, SPACE, blocking,
     kinds::{AllKinds, Known},
     owner::{did, outdated, tap},
+    places,
 };
 use crate::{data, secret, types::*};
 
@@ -109,21 +110,36 @@ impl Copies {
         )
     }
 
-    /// Deletes whatever is not in the list any more, such as what a crash left behind.
+    /// Deletes every copy that is not in the list any more, such as what a crash left behind. What else
+    /// lies there is the owner's.
     fn sweep(&self) -> io::Result<()> {
-        if self.all.is_empty() {
-            return fs::remove_dir_all(&self.folder);
-        }
         for entry in fs::read_dir(&self.folder)? {
             let entry = entry?;
             let name = entry.file_name();
-            let is_known = self.all.iter().any(|copy| *copy.digest == *name);
-            if !is_known && entry.file_type()?.is_dir() {
-                fs::remove_dir_all(entry.path())?;
+            if self.all.iter().any(|copy| *copy.digest == *name) || name == LIST {
+                continue;
+            }
+            match name.to_str().is_some_and(is_digest) && entry.file_type()?.is_dir() {
+                true => fs::remove_dir_all(entry.path())?,
+                false => places::say_that_it_stays(&entry.path()),
             }
         }
-        Ok(())
+        if !self.all.is_empty() {
+            return Ok(());
+        }
+        match fs::remove_file(self.folder.join(LIST)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        match fs::remove_dir(&self.folder) {
+            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
+            removed => removed,
+        }
     }
+}
+
+fn is_digest(name: &str) -> bool {
+    secret::from_hex(name).is_some_and(|bytes| bytes.len() == 32)
 }
 
 fn is_unfinished(entry: &fs::DirEntry) -> bool {

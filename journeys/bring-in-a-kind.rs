@@ -255,6 +255,44 @@ fn what_is_no_kind_or_not_orchards_to_replace_is_refused() {
     host.stop();
 }
 
+/// Orchard deletes its old copies there, and nothing else.
+#[test]
+fn what_the_owner_puts_beside_the_copies_of_a_kind_stays() {
+    let mine = Mine::new();
+    let host = Orchard::start(&mine.outside.place);
+    host.tap(KINDS, &mine.named());
+    let place = mine.copies()[0].parent().unwrap().to_owned();
+    let owners = [place.join("photos-2026"), place.join("0".repeat(63))];
+    for one in &owners {
+        fs::create_dir(one).unwrap();
+        fs::write(one.join("only-here.txt"), "Valuable").unwrap();
+    }
+    let all_stay = || owners.iter().all(|one| one.join("only-here.txt").exists());
+
+    let first = mine.copies();
+    mine.version("1.0.0", "1.1.0");
+    host.tap(KINDS, &mine.named());
+    until("the old copy is deleted", || {
+        first.iter().any(|one| !one.exists()).then_some(())
+    });
+    assert!(all_stay());
+    host.tap(&format!("{KIND}/take-out"), &out(&shown(&host)));
+    until("the last copy is deleted", || {
+        (mine.copies().len() == owners.len()).then_some(())
+    });
+    assert!(all_stay());
+
+    // It can come back, and goes with its folder once nothing of the owner's is left there.
+    host.tap(KINDS, &mine.named());
+    assert_eq!(mine.copies().len(), owners.len() + 1);
+    owners
+        .iter()
+        .for_each(|one| fs::remove_dir_all(one).unwrap());
+    host.tap(&format!("{KIND}/take-out"), &out(&shown(&host)));
+    until("its folder is deleted", || (!place.exists()).then_some(()));
+    host.stop();
+}
+
 /// Until all of it is there, the files are somebody else's, and a list among them is not Orchard's.
 #[test]
 fn a_copy_that_was_not_finished_is_no_kind_and_goes_away() {

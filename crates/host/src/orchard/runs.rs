@@ -1811,8 +1811,10 @@ impl Orchard {
         self.note_kept(worker).await
     }
 
-    /// Removes what a finished run used. Its edits are recorded, so nothing here is needed.
+    /// Removes what a finished run used. Its edits are recorded, so nothing here is needed. Refuses
+    /// one that never was, because then the owner made these folders.
     pub(super) async fn tidy(&self, worker: &Worker) -> Reply<()> {
+        self.standing(worker).await?;
         self.put_away(worker).await?;
         self.keep_tool_log(worker).await?;
         let used: [PathBuf; 4] = [

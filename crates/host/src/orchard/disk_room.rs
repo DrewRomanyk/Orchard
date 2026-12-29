@@ -397,15 +397,14 @@ impl Orchard {
                 self.untidy(&worker);
                 continue;
             }
-            // A project can be deleted meanwhile. That looks after its folders itself.
-            if let Err(why) = self.standing(&worker).await
-                && why.error == Problem::NotFound
-            {
-                continue;
-            }
-            if let Err(why) = self.tidy(&worker).await {
-                self.untidy(&worker);
-                self.not_finished(&worker, &why).await;
+            match self.tidy(&worker).await {
+                Ok(()) => {}
+                // A project can be deleted meanwhile. That looks after its folders itself.
+                Err(why) if why.error == Problem::NotFound => {}
+                Err(why) => {
+                    self.untidy(&worker);
+                    self.not_finished(&worker, &why).await;
+                }
             }
         }
     }
