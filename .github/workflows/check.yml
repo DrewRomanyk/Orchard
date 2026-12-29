@@ -58,6 +58,7 @@ jobs:
           esac
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=pending -f description="$says"
       - name: Fetch exactly this commit
+        id: fetch
         if: env.KIND == 'check'
         timeout-minutes: 10
         env:
@@ -83,3 +84,10 @@ jobs:
           if [ "$(git rev-parse HEAD)" = "$SHA" ] && [ -f scripts/github/checks.mjs ]; then exec mise exec -- node scripts/github/checks.mjs say; fi
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=error -f description='No result: this commit was not there to check. The log says why.'
           exit 1
+      # Behind the result, so that nothing here can delay, lose or change it. Without this commit an earlier one can still stand here, and
+      # nothing of that may run.
+      - name: Pictures and traces of failed page tests
+        if: ${{ !cancelled() && steps.fetch.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: exec mise exec -- node scripts/github/checks.mjs kept
