@@ -3,7 +3,7 @@
 // What merge.mjs does with a repository of its own, and stand-ins for GitHub, the lock and the checks.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -94,7 +94,6 @@ function pull(files = { "a.txt": "a\n" }, { onto = "origin/trunk", check = GREEN
 }
 const trunk = (files, onto = "origin/trunk") => commit(files, { onto, branch: "trunk" });
 
-const SCRIPTS = ["merge.mjs", "from-here.mjs", "strict.mjs", "guards.mjs", "on-trunk.mjs", "quick.mjs", "what-ran.mjs", "first-wrong.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs"];
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "merge-")));
   [repo, home] = [join(root, "repo"), join(root, "home")];
@@ -105,7 +104,8 @@ beforeEach(() => {
   git("config", "user.email", "somebody@example.test");
   git("remote", "add", "origin", join(root, "origin"));
   write(join(repo, "shared.txt"), "first\n");
-  for (const name of SCRIPTS) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), (mkdirSync(join(repo, "scripts"), { recursive: true }), join(repo, "scripts", name)));
+  // All of them, because a list lacks what one of them imports later.
+  cpSync(fileURLToPath(new URL(".", import.meta.url)), join(repo, "scripts"), { recursive: true, filter: from => statSync(from).isDirectory() || from.endsWith(".mjs") });
   // So that these tests hold whatever the real one is called, and see a name that a script has for itself.
   write(join(repo, "scripts/trunk.mjs"), readFileSync(join(repo, "scripts/trunk.mjs"), "utf8").replace(/TRUNK = "\w+"/, 'TRUNK = "trunk"'));
   git("add", ".");

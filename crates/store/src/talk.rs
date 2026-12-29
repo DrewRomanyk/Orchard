@@ -13,7 +13,7 @@ use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     drafts::{self, DraftForLead, WithDraft},
-    initiatives::takes_no_more,
+    initiatives::{self, Aim, takes_no_more},
     lead_marks::{self, Mark},
     leads::{Lead, allow_time, end_overdue, may_act},
     own_words::Fate,
@@ -42,6 +42,8 @@ pub struct Word<'a> {
     pub about: Option<&'a MessageAbout>,
     /// They want it in this initiative of the project.
     pub initiative: Option<&'a str>,
+    /// Or in one that is made together with the message. Then `initiative` is empty.
+    pub aim: Option<Aim<'a>>,
     /// They give the Lead this draft of a connected tool, by its number. It is only to read, and it
     /// waits for the owner no more.
     pub draft: Option<i64>,
@@ -74,6 +76,7 @@ impl<'a> From<&'a str> for Word<'a> {
             thread: None,
             about: None,
             initiative: None,
+            aim: None,
             draft: None,
         }
     }
@@ -400,6 +403,7 @@ impl Store {
         let thread = word.and_then(|word| word.thread);
         let about = word.and_then(|word| word.about);
         let initiative = word.and_then(|word| word.initiative);
+        let aim = word.and_then(|word| word.aim);
         let draft = word.and_then(|word| word.draft);
         let what = json(&(
             ("write-to-lead", project, says, order.account),
@@ -416,6 +420,10 @@ impl Store {
         let what = match initiative {
             None => what,
             Some(initiative) => json(&(what, "in", initiative)),
+        };
+        let what = match aim {
+            None => what,
+            Some(aim) => json(&(what, "for", aim.fields())),
         };
         let what = match draft {
             None => what,
@@ -471,6 +479,7 @@ impl Store {
                 || thread.is_some()
                 || about.is_some()
                 || initiative.is_some()
+                || aim.is_some()
                 || draft.is_some())
         {
             return Ok(Refusal::NoteNeeded.into());
@@ -779,14 +788,14 @@ impl Store {
 }
 
 /// Keep what the owner writes to the Lead of this project, with all that comes with it. The words are
-/// not empty.
+/// not empty. Gives the initiative that it made for them.
 pub(crate) async fn say(
     tx: &mut SqliteConnection,
     tap: Tap<'_>,
     project: &str,
     phase: &str,
     word: Word<'_>,
-) -> Result<std::result::Result<(), Refusal>> {
+) -> Result<std::result::Result<Option<String>, Refusal>> {
     let space = tap.space;
     let message: i64 = sqlx::query_scalar(
         "INSERT INTO lead_messages(space,project,speaker,written_by,says,phase)
@@ -809,7 +818,11 @@ pub(crate) async fn say(
     {
         return Ok(Err(Refusal::Missing));
     }
-    if let Some(initiative) = word.initiative {
+    let made = match word.aim {
+        Some(aim) => Some(initiatives::create(tx, space, project, aim).await?),
+        None => None,
+    };
+    if let Some(initiative) = made.as_deref().or(word.initiative) {
         if let Some(not) = takes_no_more(tx, space, project, initiative).await? {
             return Ok(Err(not));
         }
@@ -826,7 +839,7 @@ pub(crate) async fn say(
     {
         return Ok(Err(Refusal::Outdated));
     }
-    Ok(Ok(()))
+    Ok(Ok(made))
 }
 
 /// Keep what the owner had before them with this message. `false` if the project has no such task.

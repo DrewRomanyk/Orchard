@@ -412,7 +412,8 @@ test("the tests that failed are named once, and whatever has no name of a test i
   // A part that names all that failed still says which tests it ran.
   const lost = (at, told) => told.filter(its => its.steps.some(step => step.name === RUST)).at(-1).steps.find(step => step.name === RUST).share.ran.pop();
   assert.match(of((at, told) => (fails(at(RUST), one), lost(at, told))).unnamed.join(), /^no part ran 1 of 10 tests of "[^"]+", such as journeys\/a\.rs test_\d$/);
-  assert.deepEqual(of((at, told) => (fails(at(RUST), one).isNamed = false, lost(at, told))).unnamed, [RUST], "it can have ended before it named its tests");
+  assert.deepEqual(of((at, told) => (fails(at(RUST), one).isNamed = false, lost(at, told))).unnamed.map(said => said.split(" of ")[0]), [RUST, "no part ran 1"], "it names all that it has, and one that nobody ran");
+  assert.deepEqual(of((at, told) => (lost(at, told), delete Object.assign(fails(at(RUST), one), { isNamed: false }).share)).unnamed, [RUST], "it can have ended before it named its tests");
   assert.deepEqual(of(at => (fails(at(RUST), one), at("Browser: test:host").is = "not run")).unnamed, ["Browser: test:host"]);
   assert.deepEqual(of(at => fails(at(RUST), one).isNamed = false).unnamed, [RUST]);
   assert.deepEqual(of((at, told) => (fails(at(RUST), one), told.splice(told.findIndex(its => its.part === "small"), 1))).unnamed, ["small is missing"]);
