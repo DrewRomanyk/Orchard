@@ -8,7 +8,7 @@ use orchard_core::{
     review::{Misfit, Word},
 };
 use orchard_store::*;
-use sqlx::{Result, sqlite::SqlitePoolOptions};
+use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
 const OPEN: RoutePolicy = RoutePolicy {
     route: ExecutionRoute::Managed {
@@ -60,10 +60,7 @@ impl Desk {
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("orchard.db");
         let one = Store::open(&db).await?;
-        // A second connection could still know the tables from before the store changed them, and
-        // SQLite does not look again for `DROP COLUMN`.
-        let raw = SqlitePoolOptions::new().max_connections(1);
-        let raw = raw.connect(&format!("sqlite://{}", db.display())).await?;
+        let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", db.display())).await?;
         one.save_account("home", "codex", "Codex", AccountKind::Codex)
             .await?;
         let (new, was) = (Budget::NoLimit, Budget::NotSet);
@@ -83,6 +80,15 @@ impl Desk {
             project,
             dir,
         })
+    }
+
+    /// Take the data back to an earlier version, with a connection of its own. One of `raw` can still know the
+    /// tables from before an upgrade, and then SQLite says "no such column" to `DROP COLUMN` without looking again.
+    async fn make_older(&self, sql: &str) -> Result<()> {
+        let file = self.dir.path().join("orchard.db");
+        let mut own = SqliteConnectOptions::new().filename(file).connect().await?;
+        sqlx::raw_sql(sql).execute(&mut own).await?;
+        own.close().await
     }
 
     async fn draft(&self, title: &str) -> Result<String> {
@@ -684,7 +690,7 @@ async fn data_number_14_gets_a_place_for_how_to_try_a_result() -> Result<()> {
     let before = "DROP TABLE how_to_try; DROP VIEW task_results; DROP VIEW left_out_now;
         DROP TABLE left_out; DROP VIEW phase_facts; CREATE VIEW phase_facts AS SELECT 'old' AS space;
         PRAGMA user_version = 14;";
-    sqlx::raw_sql(before).execute(&desk.raw).await?;
+    desk.make_older(before).await?;
     let desk = Desk {
         one: Store::open(&desk.dir.path().join("orchard.db")).await?,
         ..desk
@@ -735,7 +741,8 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
             .await?;
     let always = format!(r#"[["start","{phase}","base"],["codex",1,0],[[],[]]]"#);
     assert_eq!(stored, always, "as it was always stored");
-    let before = "ALTER TABLE runs DROP COLUMN asked_model; ALTER TABLE runs DROP COLUMN asked_effort;
+    let before = "DROP TRIGGER limit_choices_end;
+        ALTER TABLE runs DROP COLUMN asked_model; ALTER TABLE runs DROP COLUMN asked_effort;
         ALTER TABLE beforehand DROP COLUMN asked_model; ALTER TABLE beforehand DROP COLUMN asked_effort;
         ALTER TABLE projects DROP COLUMN lead_model; ALTER TABLE projects DROP COLUMN lead_effort;
         ALTER TABLE accounts DROP COLUMN by_use; ALTER TABLE accounts DROP COLUMN choice;
@@ -762,9 +769,8 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
     let choices = desk.one.accounts("home").await?;
     // One of number 0 is from before there were numbers.
     for number in [21, 19, 17, 0] {
-        sqlx::raw_sql(before).execute(&desk.raw).await?;
-        let back = format!("PRAGMA user_version = {number}");
-        sqlx::raw_sql(&back).execute(&desk.raw).await?;
+        let back = format!("{before} PRAGMA user_version = {number};");
+        desk.make_older(&back).await?;
         let store = Store::open(&desk.dir.path().join("orchard.db")).await?;
         let asks = store.standing(&worker).await?.unwrap().asks;
         assert_eq!(asks, orchard_store::Asks::NOTHING);
@@ -819,7 +825,7 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
     done((store.set_starts(tap(), "work", true, &shown)).await?);
     store.close().await;
     let before = "ALTER TABLE accounts DROP COLUMN choice; PRAGMA user_version = 21;";
-    sqlx::raw_sql(before).execute(&desk.raw).await?;
+    desk.make_older(before).await?;
     let store = Store::open(&desk.dir.path().join("orchard.db")).await?;
     let work = known(&store).await?;
     assert_eq!((work.balanced, work.budget), (true, no_limit));
@@ -955,7 +961,7 @@ async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()
     let before = "DROP VIEW one_agent; ALTER TABLE phases DROP COLUMN shares_agent;
         ALTER TABLE phases DROP COLUMN review; ALTER TABLE results DROP COLUMN review;
         PRAGMA user_version = 22;";
-    sqlx::raw_sql(before).execute(&desk.raw).await?;
+    desk.make_older(before).await?;
     let desk = Desk {
         one: Store::open(&desk.dir.path().join("orchard.db")).await?,
         ..desk

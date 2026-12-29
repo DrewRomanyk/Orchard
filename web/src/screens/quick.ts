@@ -1,4 +1,4 @@
-import type { Account, ArtifactSummary, Check, Finding, HelpOption, HelpRequest, Phase, PhaseResult, Project, Proposal, ProposalLine, Task } from "../api/types.ts";
+import type { Account, Check, Finding, HelpOption, HelpRequest, Phase, PhaseResult, Project, Proposal, ProposalLine, Task } from "../api/types.ts";
 import { count, steeredSays } from "../ui/words.ts";
 import { nameOf, textAt } from "../ui/design.ts";
 import { askedWith } from "./answer.ts";
@@ -97,10 +97,3 @@ export const plainList = ({ tasks }: Pick<Proposal, "tasks">): boolean => tasks.
 /** The priority that a new task gets with the list, unless it is the normal one that it would have anyway. */
 export const ownPriority = ({ priority, initiativeId }: Pick<ProposalLine, "priority" | "initiativeId">, project: Pick<Project, "priority"> | undefined) =>
   (priority === "normal" && initiativeId === undefined && project?.priority.level === "normal" ? undefined : priority);
-
-/** What a team calls the ticket that a task follows, such as "WEB-142". Only a link that the owner knows of counts. */
-export function ticketOf(taskId: string | undefined, artifacts: ArtifactSummary[] | undefined): string | undefined {
-  const ticket = taskId === undefined ? undefined : artifacts?.find(({ icon, links }) => icon === "ticket" && links.some((link) => link.taskId === taskId && link.confirmed));
-  const key = ticket?.fields.find(({ name }) => name === "key")?.value;
-  return typeof key === "string" && key !== "" ? key : undefined;
-}

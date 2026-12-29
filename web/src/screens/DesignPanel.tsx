@@ -4,6 +4,7 @@ import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
 import { Doc } from "../text/Text.tsx";
 import { nameOf, textAt, type TextAt } from "../ui/design.ts";
 import { Wait, When } from "../ui/parts.tsx";
+import { WithChips } from "./Chip.tsx";
 import { designPanel } from "../ui/tabs.ts";
 import { useRead } from "../ui/use.ts";
 
@@ -42,7 +43,7 @@ function Reads({ task, at, wanted }: { task: Task; at: TextAt; wanted: number | 
         {yes?.revision === shown ? <><b className="font-semibold text-done">{at === "brief" ? "Accepted" : "Approved"} {named(shown)}</b> by you, <When at={yes.at} /></> : <b className="font-semibold">{named(shown)}, {shown === newest.number ? `not ${done} yet` : "an older revision"}</b>}
         {other !== undefined && <>. <PanelLink panel={designPanel(task, at, other === newest.number ? undefined : other)} className="text-primary">Read {named(other)}, {other === newest.number ? "the newest" : `which you ${done}`}</PanelLink></>}
       </p>
-      {text === undefined ? <Wait of={older} what={named(shown)}>{() => null}</Wait> : <div className="text-[.9375rem]/[1.6] [&_*]:max-w-none"><Doc text={text} top={2} /></div>}
+      {text === undefined ? <Wait of={older} what={named(shown)}>{() => null}</Wait> : <div className="text-[.9375rem]/[1.6] [&_*]:max-w-none"><WithChips><Doc text={text} top={2} /></WithChips></div>}
     </>
   );
 }
