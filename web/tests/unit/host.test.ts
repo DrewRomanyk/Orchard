@@ -184,6 +184,24 @@ test("a tap without an answer keeps its ID when it is repeated, and only then", 
   assert.equal(wire.posts().at(-1)!.body!.requestId, "tap-4", "another change is another tap");
 });
 
+test("being signed out by mistake says nothing about a tap whose answer was lost before", async () => {
+  const { wire, host } = await open();
+  wire.held.add("POST /api/act");
+  const send = async (end: (one: ReturnType<typeof wire.posts>[number]) => void) => {
+    const outcome = host.change("/api/act", { a: 1 });
+    end(wire.posts().at(-1)!);
+    const { kind } = await outcome;
+    await settle();
+    return [kind, host.isUnsure("/api/act")];
+  };
+  const mistaken = (one: ReturnType<typeof wire.posts>[number]) => one.answer(401, { error: "signed_out", message: "Bye" });
+  assert.deepEqual(await send(mistaken), ["refused", false], "a first one did not happen");
+  assert.deepEqual(await send((one) => one.drop()), ["unknown", true]);
+  assert.deepEqual(await send(mistaken), ["refused", true]);
+  assert.deepEqual(await send((one) => one.answer(200, {})), ["done", false]);
+  assert.deepEqual(wire.posts().map((c) => c.body!.requestId), ["tap-1", "tap-2", "tap-2", "tap-2"]);
+});
+
 test("what was sent stays as it was until it is known what became of it", async () => {
   const { wire, host } = await open();
   const body = { a: 1, b: "as it was" };
@@ -191,16 +209,19 @@ test("what was sent stays as it was until it is known what became of it", async 
   wire.held.add("POST /api/act");
   const lost = host.change("/api/act", body);
   assert.equal(host.sentTo("/api/act"), undefined, "nothing is lost yet");
+  assert.equal(host.tappedAt("/api/act"), body, "but it is known what goes out");
   wire.posts()[0]!.drop();
   await lost;
   await settle();
   assert.equal(host.sentTo("/api/act"), body);
   const again = host.change("/api/act", host.sentTo("/api/act")!);
   assert.equal(host.sentTo("/api/act"), body, "also while it goes out again");
+  assert.equal(host.tappedAt("/api/act"), body);
   assert.deepEqual(wire.posts()[1]!.body, wire.posts()[0]!.body);
   wire.posts()[1]!.answer(409, { error: "outdated", message: "Something changed." });
   await again;
   assert.equal(host.sentTo("/api/act"), undefined, "a refusal says that it did not happen");
+  assert.equal(host.tappedAt("/api/act"), undefined);
 });
 
 test("a refusal gives the Host's words and loads everything again", async () => {

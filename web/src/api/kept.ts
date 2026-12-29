@@ -109,8 +109,8 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
   };
   // Pages from before 2026-12-29 kept each part by itself. All that is `older` can go once nobody has a browser that was last open before then.
   const older = (whose: Whose, words: string) => written(whose, words, new Map(partsOf(words).flatMap((key) => {
-    const { owner, value } = parsed(there(place(whose, 1) + key));
-    return owner !== whose.owner || value === undefined ? [] : [[key, { value }]];
+    const { value } = parsed(there(place(whose, 1) + key));
+    return value === undefined ? [] : [[key, { value }]];
   })));
   const removeOlder = (whose: Whose, words: string) => { for (const key of partsOf(words)) remove(place(whose, 1) + key); };
   /** If newer words stand in that place, the older ones wait until those are gone. Without room they stay as they are, and are read there. */

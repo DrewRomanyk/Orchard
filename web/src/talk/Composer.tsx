@@ -16,7 +16,7 @@ import { Act, When } from "../ui/parts.tsx";
 import { usePlace } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useGoesOnTyping } from "../ui/focus.ts";
-import { focusOn, useChange, useDraft, useHost, useSending, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useHost, useSending, useStatus, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
 import { GOES_ON_SOON, isGoingOn, tooLong } from "../ui/words.ts";
 import { sentAway, toldOf } from "./sent.ts";
 import { isWaiting } from "./steps.ts";
@@ -130,9 +130,9 @@ export const notesOf = (id: string, account: Account | undefined, paused?: Pause
 export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, above, undo, ways, waits = false, draft = false, children }: {
   above?: ReactNode; ways?: ReactNode; undo?: () => void; waits?: boolean; draft?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text"> & { told: unknown; set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
 }) {
-  const { hash } = usePlace();
+  const place = usePlace();
   const field = useRef<HTMLTextAreaElement>(null);
-  useGoesOnTyping(field, hash);
+  useGoesOnTyping(field, place);
   // The key does not send later by itself: who answers and what that costs may not have been on the page yet. So the page says that it did nothing.
   const [lost, lose] = useState<string>();
   const isLost = lost === text;
@@ -177,6 +177,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const at = sentAt(to, key, send.begins);
   const unsure = useUnsure(at);
   const sending = useSending(at);
+  const { online } = useStatus();
   const tap = useRef<HTMLButtonElement>(null);
   const { off, ways, interrupts, clear } = useWays(written.key, send.payer.account, to.atWork, `${to.stop.path} ${to.run?.generation}`, written.text.trim() !== "", send.draft !== undefined);
   const sent = useEffectEvent((about: IsAbout["of"] | undefined) => { clear(); done?.(about); });
@@ -200,7 +201,8 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
     if (requestId !== undefined && !host.isUnsure(at) && !host.isBusy(at)) host.recall(at, sent, requestId);
   }, [host, at]);
   // Without its ID another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
-  const over = told !== undefined && !change.busy && !arrived && talk !== undefined && !unsure && !sending;
+  // While the page finds out whether the session is over it decides nothing: the choice to interrupt would be left without its tap.
+  const over = online && told !== undefined && !change.busy && !arrived && talk !== undefined && !unsure && !sending;
   const anew = useEffectEvent(() => { if (isOld && told?.interrupt) clear(); tell(undefined); });
   useEffect(() => { if (over && !host.isUnsure(at)) anew(); }, [host, at, over]);
   const before = useRef(told);
@@ -363,7 +365,10 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       if (text || draft) written.tell(tapped);
       void change.send<unknown, Body>(to.talk, told, {
         at,
-        say: told.interrupt ? `${begins ? "The initiative is there. " : ""}Interrupted. ${GOES_ON_SOON}` : begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { sentAway(host, written.key, toldOf(written.key)); done?.(told.about); }, refused: (why) => { if (why.error !== "signed_out") over(); }, copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }),
+        say: told.interrupt ? `${begins ? "The initiative is there. " : ""}Interrupted. ${GOES_ON_SOON}` : begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { sentAway(host, written.key, toldOf(written.key)); done?.(told.about); },
+        // Without an ID the page lets go of it after signing in, see `anew`. One with an ID would stay unknown, though a first one that nobody looked at did not happen.
+        refused: (why) => { if (why.error !== "signed_out" || requestId !== undefined) over(); }, again: written.told !== undefined,
+        copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }),
       });
     }}>{says ?? SEND}</Act>
   );

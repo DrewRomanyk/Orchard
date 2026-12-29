@@ -278,6 +278,30 @@ test("another window lets go of a tap that arrives after all, and what was sent 
   }
 });
 
+test("the same tap once more is kept again, also if another window took all of it away", () => {
+  const box = storage();
+  const [one, two] = windows(box);
+  const tapped = task("Paint", { "new task sent": { text: "Paint" } });
+  one.write(drew, "new task", tapped);
+  two.read(drew);
+  one.write(drew, "new task", none);
+  two.write(drew, "new task", tapped);
+  assert.deepEqual([found(keptIn(() => box)), two.holds(drew, "new task", tapped)], [{ "new task": "Paint", "new task sent": { text: "Paint" } }, true]);
+});
+
+test("only the very same in the same place and session is what a window knows, and goes for what it writes", () => {
+  for (const other of [new Map([["new task", { value: "Paint", mark: "1", began: 2 }]]), new Map([["new task start", { value: "Paint", mark: "1", began: 1 }]])]) {
+    const box = storage();
+    const [one, two] = windows(box);
+    one.write(drew, "new task", new Map([["new task", { value: "Paint", mark: "1", began: 1 }]]));
+    two.read(drew);
+    two.write(drew, "new task", other);
+    const stands = [...box.all];
+    one.write(drew, "new task", task("Ring"));
+    assert.deepEqual([[...box.all], one.holds(drew, "new task", task("Ring"))], [stands, false]);
+  }
+});
+
 test("a part that cannot be taken away is told", () => {
   let room = true;
   const [writer, reader] = windows(storage(() => room));

@@ -78,7 +78,7 @@ export function useNote(phase: Phase, task: Task) {
     };
     if ("again" in was && told) tell({ ...told, past: false });
     else tell({ text, publication: body.publication, interrupts: body.interrupt === true, had: [...phase.waiting, ...phase.takenUp].map(({ id, first = id }) => first) });
-    void change.send<Task, NoteBody>(at, body, { say: body.interrupt ? `Interrupted. ${GOES_ON_SOON}` : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: isSent, refused: (why) => { if (why.error !== "signed_out") over(); }, ...(focus !== undefined && { focus }) });
+    void change.send<Task, NoteBody>(at, body, { say: body.interrupt ? `Interrupted. ${GOES_ON_SOON}` : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: isSent, refused: (why) => { if (why.error !== "signed_out") over(); }, again: "again" in was, ...(focus !== undefined && { focus }) });
   };
   return { words, set, receiver, outdates, change, shown, send, again: again !== undefined, reaches: design !== undefined };
 }

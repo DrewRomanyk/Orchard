@@ -890,21 +890,40 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
   await expect.poll(mayClose).toBe(true);
 });
 
-for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: a second try that only learns of the end of the session leaves no interrupt behind`, async ({ page, orchard }) => {
-  const box = await interrupts(page, orchard, who);
-  await goesNowhere(page);
+/** The next tap learns that the owner is signed out. `ends` says whether that is so. */
+const learns = async (page: Page, { mock }: Orchard, ends: boolean) => {
   const at = /\/(messages|notes)$/;
   await page.route(at, (route) => {
     if (route.request().method() !== "POST") return route.fallback();
-    orchard.mock.endSessions();
+    if (ends) mock.endSessions();
     return route.fulfill({ status: 401, json: { error: "signed_out", message: "Sign in again." } });
   });
+  const streams = mock.cursors.length;
   await send(page).click();
-  await expect(page.getByLabel("One-time code")).toBeVisible();
+  await (ends ? expect(page.getByLabel("One-time code")).toBeVisible() : expect.poll(() => mock.cursors.length).toBeGreaterThan(streams));
   await page.unroute(at);
+};
+
+for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) for (const first of [true, false]) test(`${who}: a ${first ? "first" : "second"} try that only learns of the end of the session leaves no interrupt behind`, async ({ page, orchard }) => {
+  const box = await interrupts(page, orchard, who);
+  if (!first) await goesNowhere(page);
+  await learns(page, orchard, true);
   await page.getByLabel("One-time code").fill(orchard.mock.code);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(box).toHaveValue("Look at the flag first");
   await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
   expect(taps(orchard)).toEqual([]);
+});
+
+for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: a second try that is told by mistake that the owner is signed out goes out as the same tap`, async ({ page, orchard }) => {
+  await interrupts(page, orchard, who);
+  const ids = new Set<string>();
+  page.on("request", (one) => { if (one.method() === "POST" && /\/(messages|notes)$/.test(one.url())) ids.add((one.postDataJSON() as { requestId: string }).requestId); });
+  await goesNowhere(page);
+  await learns(page, orchard, false);
+  await expect(send(page)).toHaveAttribute("aria-disabled", "false");
+  await send(page).click();
+  await expect.poll(() => taps(orchard).length).toBe(1);
+  expect(taps(orchard)[0]!.body).toMatchObject({ text: "Look at the flag first", interrupt: true });
+  expect(ids.size).toBe(1);
 });
