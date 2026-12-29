@@ -1290,7 +1290,7 @@ async fn is_accepted(tx: &mut SqliteConnection, space: &str, task: &str) -> Resu
 async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<Option<Now>> {
     let row = sqlx::query(&format!(
         "SELECT kind, kept, version, fields, (gone=0 AND why IS NULL AND read_at IS NOT NULL) AS readable,
-            link, was_draft, drafted_again, {HAS_YES} AS draft_yes
+            link, was_draft, drafted_again, {HAS_YES}
         FROM artifacts a WHERE space=? AND id=?"
     ))
     .bind(space)

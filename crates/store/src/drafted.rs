@@ -14,32 +14,45 @@ use crate::{
 };
 
 /// With this in a query, `a` is an artifact, and this says whether Orchard itself put a later commit
-/// there than the one that was read last, or is at it.
+/// there than the one that was read last, or is at it. If a look had found the later one before, somebody took
+/// it out again.
 macro_rules! overtaken {
     () => {
         "EXISTS (SELECT 1 FROM sendings s JOIN sendings n ON n.space=s.space AND n.rowid>s.rowid
             AND (n.host, n.repository, n.onto)=(s.host, s.repository, coalesce(s.number, s.onto))
             AND n.commit_id<>s.commit_id AND (n.state='sending' OR n.branch_there<>'no')
-            WHERE s.space=a.space AND s.commit_id=a.version)"
+            WHERE s.space=a.space AND s.commit_id=a.version AND n.rowid>coalesce((SELECT k.rowid
+                FROM sendings k WHERE k.space=a.space AND k.id=a.newest_sent), 0))"
     };
 }
 
-/// The same for whether a yes counts for what is there. One day something else than a tap may give it,
-/// and that counts only once somebody lets it.
+/// The same for [`DraftKept::given`]. One day something else than a tap may give it, and that counts only
+/// once somebody lets it.
+macro_rules! given {
+    () => {
+        "EXISTS (SELECT 1 FROM draft_yeses y WHERE y.space=a.space AND y.artifact=a.id
+            AND y.version=a.version AND y.again=a.drafted_again AND y.by='owner' AND y.ended IS NULL)"
+    };
+}
+pub(crate) const GIVEN: &str = given!();
+
+/// The columns `draft_given`, and `draft_yes` for whether it counts for what is there.
 pub(crate) const HAS_YES: &str = concat!(
-    "(EXISTS (SELECT 1 FROM draft_yeses y WHERE y.space=a.space AND y.artifact=a.id
-        AND y.version=a.version AND y.again=a.drafted_again AND y.by='owner' AND y.ended IS NULL) AND NOT ",
+    given!(),
+    " AS draft_given, (",
+    given!(),
+    " AND NOT ",
     overtaken!(),
-    ")"
+    ") AS draft_yes"
 );
 
-/// What Orchard keeps about one, from a row with these columns of `artifacts` and [`HAS_YES`] as
-/// `draft_yes`.
+/// What Orchard keeps about one, from a row with these columns of `artifacts` and with [`HAS_YES`].
 pub(crate) fn kept_of(row: &SqliteRow) -> Result<DraftKept> {
     let link: Option<String> = row.try_get("link")?;
     Ok(DraftKept {
         was: row.try_get("was_draft")?,
         yes: row.try_get("draft_yes")?,
+        given: row.try_get("draft_given")?,
         again: row.try_get("drafted_again")?,
         pull_request: link.is_some_and(|link| is_pull_request(&link)),
     })
@@ -76,7 +89,7 @@ impl Store {
         }
         let found = sqlx::query(&format!(
             "SELECT version, fields, gone=0 AND why IS NULL AND read_at IS NOT NULL AS readable,
-                link, was_draft, drafted_again, {HAS_YES} AS draft_yes
+                link, was_draft, drafted_again, {HAS_YES}
             FROM artifacts a WHERE space=? AND id=?"
         ))
         .bind(tap.space)
@@ -146,7 +159,7 @@ pub(crate) async fn drafted(
 ) -> Result<Drafted> {
     let row = sqlx::query(&format!(
         "SELECT iif(gone=0 AND why IS NULL, fields, '{{}}') AS fields, link, was_draft,
-            drafted_again, {HAS_YES} AS draft_yes
+            drafted_again, {HAS_YES}
         FROM artifacts a WHERE space=? AND id=?"
     ))
     .bind(space)
@@ -193,27 +206,29 @@ pub(crate) async fn names_all(
 }
 
 /// Whether the owner's tap that ends this draft is at work. It is for the commit on screen, so Orchard adds
-/// none by itself meanwhile. `artifact` is what Orchard linked, because the address can be another one since.
+/// none by itself meanwhile. `artifact` is what Orchard linked and `parent` the commit below the new one,
+/// because the address can be another one since, or another kind writes it in its own way.
 pub(crate) async fn is_ending(
     tx: &mut SqliteConnection,
     space: &str,
     (host, repository, number): (&str, &str, i64),
-    artifact: Option<&str>,
+    (artifact, parent): (Option<&str>, &str),
 ) -> Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM draft_yeses y
             JOIN artifact_actions x ON x.space=y.space AND x.id=y.action
             JOIN artifacts a ON a.space=y.space AND a.id=y.artifact
             WHERE y.space=?1 AND (x.state='running' OR EXISTS (SELECT 1 FROM action_requests r
-                WHERE r.space=x.space AND r.action=x.id
+                WHERE r.space=x.space AND r.action=x.id AND r.replaced=0
                     AND r.state IN ('sending','asked','running','no_answer')))
-            AND (a.id=?5 OR lower(a.link)=lower('https://'||?2||'/'||?3||'/pull/'||?4)))",
+            AND (a.id=?5 OR y.version=?6 OR lower(a.link)=lower('https://'||?2||'/'||?3||'/pull/'||?4)))",
     )
     .bind(space)
     .bind(host)
     .bind(repository)
     .bind(number)
     .bind(artifact)
+    .bind(parent)
     .fetch_one(tx)
     .await
 }

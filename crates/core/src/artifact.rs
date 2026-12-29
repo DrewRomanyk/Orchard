@@ -699,6 +699,9 @@ pub struct DraftKept {
     pub was: bool,
     /// The owner said yes to this version, and it was made a draft no more often since.
     pub yes: bool,
+    /// That yes is there, but it may not count yet or not for now: the action that it came with is at work,
+    /// or another commit is on its way. It already named what acts, so nothing else will.
+    pub given: bool,
     /// The highest number that was ever read for [`DraftOf::again`].
     pub again: i64,
     /// Its link is the address of a pull request, see [`is_pull_request`].

@@ -10,7 +10,7 @@ use crate::{
     artifact_links::{About, Linked, LinkedBy, NewLink, link, stands_at},
     board::{Board, tick},
     commands::{Refusal, Tap, Tapped, Touches},
-    drafted::{HAS_YES, is_ending},
+    drafted::{GIVEN, is_ending},
     read::upstream,
     requests_outside::holds,
     tasks::project_of,
@@ -885,7 +885,7 @@ impl Store {
             let place = (&*new.host, &*new.repository, onto);
             let artifact = earlier.as_ref().and_then(|old| old.artifact.as_deref());
             if holds(&mut tx, space, place).await?
-                || is_ending(&mut tx, space, place, artifact).await?
+                || is_ending(&mut tx, space, place, (artifact, &new.parent)).await?
             {
                 return Ok(None);
             }
@@ -949,7 +949,8 @@ impl Store {
         }
         if let Some(onto) = old.what.onto {
             let place = (&*old.what.host, &*old.what.repository, onto);
-            if is_ending(&mut tx, space, place, old.artifact.as_deref()).await? {
+            let there = (old.artifact.as_deref(), &*old.what.parent);
+            if is_ending(&mut tx, space, place, there).await? {
                 return Ok(None);
             }
         }
@@ -1470,9 +1471,9 @@ impl Store {
                 };
                 let is_there = stands_at(&mut tx, space, &new).await?;
                 // Nobody named a rule for a draft, because the yes after it does that. So it must still come.
-                let has_yes: bool = sqlx::query_scalar(&format!(
+                let given: bool = sqlx::query_scalar(&format!(
                     "SELECT EXISTS (SELECT 1 FROM artifacts a
-                        WHERE a.space=? AND a.kind=? AND a.theirs=? AND {HAS_YES})"
+                        WHERE a.space=? AND a.kind=? AND a.theirs=? AND {GIVEN})"
                 ))
                 .bind(space)
                 .bind(kind)
@@ -1480,7 +1481,7 @@ impl Store {
                 .fetch_one(&mut *tx)
                 .await?;
                 let agreed = of_design || confirms.as_deref() == Some(kind);
-                let named = is_there && agreed && !(draft && has_yes);
+                let named = is_there && agreed && !(draft && given);
                 let by = (LinkedBy::Owner, &*who, named);
                 let (Linked::New(ids) | Linked::Already(ids)) =
                     link(&mut tx, space, new, by, now).await?

@@ -245,11 +245,14 @@ impl Known {
     }
 
     /// The owner's yes to what is there is still to come, and that one names what acts. So no yes before
-    /// it has to, such as one to a link. Where its kind is silent about drafts, nothing acts at all.
+    /// it has to, such as one to a link. Once it is given, whatever comes after it names that itself. Where its kind is silent about drafts, nothing acts at all.
     pub fn names_later(&self, there: &ArtifactView) -> bool {
+        if there.draft.given {
+            return false;
+        }
         match self.drafted(there) {
             Drafted::Still | Drafted::Unapproved | Drafted::Untold => true,
-            Drafted::No | Drafted::Unknown => there.draft.was && !there.draft.yes,
+            Drafted::No | Drafted::Unknown => there.draft.was,
         }
     }
 

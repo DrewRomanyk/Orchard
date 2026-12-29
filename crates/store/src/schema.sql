@@ -410,7 +410,7 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- whether it has the change of a task in it, with an answer for each that was asked. `was_draft` is 1 as
 -- soon as Orchard knows that it is or was a draft, and never 0 again: `draft_yeses` says when rules act
 -- there. `drafted_again` is the highest number that its kind ever said for how often it was made a draft
--- again. All times are Unix milliseconds.
+-- again. `newest_sent` is the last one of `sendings` whose commit a look found here. All times are Unix milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -445,6 +445,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     contains TEXT CHECK (json_valid(contains)),
     was_draft INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1)),
     drafted_again INTEGER NOT NULL DEFAULT 0,
+    newest_sent TEXT,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
@@ -733,6 +734,15 @@ CREATE TRIGGER IF NOT EXISTS draft_yes_of_other_version AFTER UPDATE OF version 
 WHEN new.version <> old.version BEGIN
     UPDATE draft_yeses SET ended = 'changed'
     WHERE space = new.space AND artifact = new.id AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS artifacts_newest_sent AFTER UPDATE OF version ON artifacts
+WHEN new.version <> old.version BEGIN
+    UPDATE artifacts SET newest_sent = s.id
+    FROM (SELECT max(rowid) AS number, id FROM sendings
+        WHERE space = new.space AND commit_id = new.version) s
+    WHERE space = new.space AND artifacts.id = new.id AND s.number > coalesce(
+        (SELECT k.rowid FROM sendings k WHERE k.space = new.space AND k.id = new.newest_sent), 0);
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_yes_not_done AFTER UPDATE OF state ON artifact_actions
@@ -2945,12 +2955,14 @@ UNION SELECT a.space, s.task, a.id FROM artifacts a JOIN sendings s ON s.space =
     AND s.commit_id = a.version AND a.version <> '';
 
 -- What a task has outside. An artifact that is no longer linked counts too, because another task can have it,
--- and so does the same pull request under another kind.
+-- and so does the same pull request under another kind. That one can write the address in its own way, so the
+-- same commit is enough.
 CREATE VIEW IF NOT EXISTS artifacts_of_tasks AS
 SELECT space, task, artifact FROM linked_or_sent
 UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
-    JOIN artifacts a ON a.space = t.space AND a.id = t.artifact AND a.link IS NOT NULL
-    JOIN artifacts b ON b.space = a.space AND lower(b.link) = lower(a.link);
+    JOIN artifacts a ON a.space = t.space AND a.id = t.artifact
+    JOIN artifacts b ON b.space = a.space
+        AND (lower(b.link) = lower(a.link) OR a.version <> '' AND b.version = a.version);
 
 -- The owner opened the work again, so their yes was to something else than what comes now.
 CREATE TRIGGER IF NOT EXISTS draft_yes_sent_back AFTER UPDATE OF decision, superseded ON results

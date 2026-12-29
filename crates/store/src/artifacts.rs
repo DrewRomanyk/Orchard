@@ -857,7 +857,7 @@ async fn views(
         "SELECT a.*, (SELECT count(*) FROM artifact_news n WHERE n.space=a.space
             AND n.artifact=a.id AND n.seq>a.seen AND n.action IS NULL) AS unseen,
             (SELECT count(*) FROM actions_for_owner x WHERE x.space=a.space AND x.artifact=a.id)
-            AS asks, {HAS_YES} AS draft_yes
+            AS asks, {HAS_YES}
         FROM artifacts a WHERE a.space=?1 AND (?2 IS NULL OR a.id=?2)
         ORDER BY a.changed_at DESC, a.id"
     ))

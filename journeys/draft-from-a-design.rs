@@ -731,3 +731,53 @@ fn no_repair_goes_onto_one_that_became_ready_before_the_push() {
     });
     assert_eq!(desk.head(text(&first["branch"])), first["commit"]);
 }
+
+/// The owner's yes is given and still at work when they add the pull request to another task too. Nothing names
+/// later what the rule of that task does, so this link does.
+#[test]
+fn a_link_while_the_draft_ends_names_what_acts() {
+    let (desk, orchard, project, hold) = held("a kind did it");
+    let task = drafts(&orchard, &project, "Alarms");
+    let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    let other = orchard.add_task(&project, "Beside it");
+    let mut rule = rule_by_itself(&orchard, "merge");
+    rule["taskId"] = other.clone().into();
+    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    let would = || {
+        let would = format!("/api/artifacts/would?task={other}&kind={KIND}&theirs=node-7");
+        orchard.get(&would)["byItself"].clone()
+    };
+    assert_eq!(would(), json!([]), "the yes is still to come");
+
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    let now = orchard.tap(&format!("{at}/look"), &json!({}));
+    let mut can = now["can"].as_array().unwrap().iter();
+    let ready = can.find(|one| one["name"] == "ready").unwrap();
+    let yes = json!({ "action": "ready", "input": [], "version": now["version"],
+        "reading": now["reading"], "shown": ready["shown"], "byItself": [] });
+    let link = |names: &Value| {
+        let new = json!({ "kindId": KIND, "theirs": "node-7", "taskId": other, "role": "Mine too",
+            "wants": [], "byItself": names });
+        orchard.try_tap("/api/artifacts", &with_id(&new)).unwrap()
+    };
+    hold.on();
+    std::thread::scope(|scope| {
+        let ends = scope.spawn(|| orchard.tap(&format!("{at}/act"), &yes));
+        hold.until_there();
+        let names = would();
+        assert_eq!(names[0]["action"], "merge", "{names}");
+        assert_eq!(link(&json!([])).0, 409, "the owner did not read that");
+        // It is saved at once, and answered when nobody is at the artifact any more.
+        let links = scope.spawn(move || link(&names));
+        until("it is linked", || {
+            let all = orchard.get(&at)["links"].clone();
+            let mut all = all.as_array().unwrap().iter();
+            all.any(|one| one["taskId"] == *other && one["confirmed"] == true)
+        });
+        assert_eq!(desk.merges(), 0);
+        hold.go_on();
+        assert_eq!(links.join().unwrap().0, 200);
+        assert_eq!(ends.join().unwrap()["state"], "did");
+    });
+    until("the rule that they read acts", || desk.merges() == 1);
+}

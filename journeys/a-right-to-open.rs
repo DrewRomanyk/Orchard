@@ -834,7 +834,8 @@ impl Office {
     }
 
     async fn finishes_as(&self, id: &str, kind: &OfKind) -> Result<Tapped<String>> {
-        self.finishes_for(id, kind, &self.tasks_at(id).await?).await
+        let tasks = self.tasks_at(id).await?;
+        self.finishes_for(id, kind, &tasks, None).await
     }
 
     /// They read only what the rules of these tasks do.
@@ -843,6 +844,7 @@ impl Office {
         id: &str,
         kind: &OfKind,
         tasks: &[String],
+        again_of: Option<&str>,
     ) -> Result<Tapped<String>> {
         let there = self.desk.store.artifact("home", id).await?.unwrap();
         let none = Values::new();
@@ -859,7 +861,7 @@ impl Office {
             words: &words(),
             operation: &outside::request(),
             proposal: None,
-            again_of: None,
+            again_of,
             names: &["Print it".into()],
             tasks,
             retry_of: None,
@@ -1269,10 +1271,11 @@ const WITHOUT_DRAFTS: &str = "DROP TRIGGER drafts_marked_insert; DROP TRIGGER dr
     DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_new_design;
     DROP TRIGGER draft_yes_brought_back; DROP TRIGGER draft_yes_dropped;
     DROP TRIGGER draft_yes_of_other_version; DROP TRIGGER draft_yes_not_done;
-    DROP TRIGGER draft_yes_not_happened; DROP VIEW artifacts_of_tasks; DROP VIEW linked_or_sent;
+    DROP TRIGGER draft_yes_not_happened; DROP TRIGGER artifacts_newest_sent;
+    DROP VIEW artifacts_of_tasks; DROP VIEW linked_or_sent;
     DROP VIEW artifacts_sent_as_drafts; DROP VIEW drafts_sent;
     DROP TABLE draft_yeses; DROP TABLE drafts_known; ALTER TABLE artifacts DROP COLUMN was_draft;
-    ALTER TABLE artifacts DROP COLUMN drafted_again;
+    ALTER TABLE artifacts DROP COLUMN drafted_again; ALTER TABLE artifacts DROP COLUMN newest_sent;
     PRAGMA user_version = 65;";
 
 /// Number 64 knew only the right of a project. What that began goes on, and an approval from then opens
@@ -2508,7 +2511,7 @@ async fn a_yes_names_the_rules_of_every_task_that_has_it_by_then() -> Result<()>
         let read = [other.clone()];
         if draft {
             office.is_linked(&sent).await?;
-            let ends = office.finishes_for(&id, &kind(), &read).await?;
+            let ends = office.finishes_for(&id, &kind(), &read, None).await?;
             assert_eq!(ends, Tapped::Refused(Refusal::Outdated));
         } else {
             let yes = office.says_yes_for(&id, "sent", 0, &read).await?;
@@ -2516,6 +2519,152 @@ async fn a_yes_names_the_rules_of_every_task_that_has_it_by_then() -> Result<()>
             done(office.says_yes(&id, "sent").await?);
             assert_eq!(office.acts().await?.len(), 2);
         }
+    }
+    Ok(())
+}
+
+/// The owner tried it again, or said that it did not happen. So nobody waits for that request any more.
+#[tokio::test]
+async fn only_the_newest_request_to_end_the_draft_holds_a_repair() -> Result<()> {
+    for (how, again) in [
+        ("no answer", true),
+        ("it ended", true),
+        ("no answer", false),
+        ("it ended", false),
+    ] {
+        let (office, task, _) = with_a_rule().await?;
+        let store = &office.desk.store;
+        let (first, id) = office.has_a_draft(&task).await?;
+        let kind = asks_to_finish();
+        office.sees(&id, &kind, ADDRESS, 6000, true).await?;
+        let before = done(office.finishes_as(&id, &kind).await?);
+        if how == "no answer" {
+            office.ends(&before, ActionState::Asked).await?;
+            office.sees(&id, &kind, ADDRESS, 7000, true).await?;
+            office.sees(&id, &kind, ADDRESS, 3_700_000, true).await?;
+        } else {
+            assert_eq!(store.cut_off_actions("home", "It ended.", 9).await?, 1);
+        }
+        office.send_back(&first, "one").await?;
+        let second = office.hands_in(&task, "two").await?;
+        let of = office.due(&task).await?.expect("the repair is due");
+        let new = a_draft(&second, "two", Some(7));
+        let sends = async || store.send_by_rule("home", &of, &new, (None, HOW), 5).await;
+        assert_eq!(sends().await?, None, "{how}: nobody knows");
+        if again {
+            let tasks = office.tasks_at(&id).await?;
+            let next = office.finishes_for(&id, &kind, &tasks, Some(&before));
+            let next = done(next.await?);
+            assert_eq!(sends().await?, None, "{how}: the next one is at work");
+            office.ends(&next, ActionState::Refused).await?;
+        } else {
+            done(store.settle_action(tap(), &before, false, 9).await?);
+        }
+        assert!(sends().await?.is_some(), "{how}, {again}");
+    }
+    Ok(())
+}
+
+/// Somebody took the repair out again at GitHub, and a look read that. Nothing is on its way.
+#[tokio::test]
+async fn the_owner_can_say_yes_to_what_somebody_put_back() -> Result<()> {
+    for draft in [true, false] {
+        let (office, task, _) = with_a_rule().await?;
+        let (first, id) = office.has_a_draft(&task).await?;
+        office.reads(&id, ADDRESS, "sent", Some(true)).await?;
+        office.repairs(&task, &first).await?;
+        office.reads(&id, ADDRESS, "sent", Some(draft)).await?;
+        let outdated = match draft {
+            true => office.finishes(&id).await? == Tapped::Refused(Refusal::Outdated),
+            false => office.says_yes(&id, "sent").await? == Tapped::Refused(Refusal::Outdated),
+        };
+        assert!(outdated, "nobody read the repair yet");
+        office.reads(&id, ADDRESS, "sent-2", Some(true)).await?;
+        office.reads(&id, ADDRESS, "sent", Some(draft)).await?;
+        match draft {
+            true => drop(done(office.finishes(&id).await?)),
+            false => done(office.says_yes(&id, "sent").await?),
+        }
+    }
+    Ok(())
+}
+
+/// The yes named what acts, and it is given although it does not count at this moment. So whatever is linked
+/// now has to name that itself.
+#[tokio::test]
+async fn a_yes_is_given_also_while_it_does_not_count() -> Result<()> {
+    let kept = async |office: &Office, id: &str| -> Result<(bool, bool)> {
+        let there = office.desk.store.artifact("home", id).await?.unwrap();
+        let draft = there.artifact.draft;
+        Ok((draft.given, draft.yes))
+    };
+    for state in [ActionState::Did, ActionState::Unsure, ActionState::Refused] {
+        let (office, task, _) = with_a_rule().await?;
+        let (_, id) = office.has_a_draft(&task).await?;
+        office.reads(&id, ADDRESS, "sent", Some(true)).await?;
+        assert_eq!(kept(&office, &id).await?, (false, false));
+        let ends = done(office.finishes(&id).await?);
+        assert!(kept(&office, &id).await?.0, "at work");
+        office.ends(&ends, state).await?;
+        let given = state != ActionState::Refused;
+        assert_eq!(kept(&office, &id).await?.0, given, "{state:?}");
+    }
+
+    let (office, task, _) = with_a_rule().await?;
+    let (first, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(kept(&office, &id).await?, (true, true));
+    // The repair of accepted work is on its way.
+    office.send_back(&first, "one").await?;
+    let second = office.hands_in(&task, "two").await?;
+    done(office.says_yes(&id, "sent").await?);
+    let of = office.due(&task).await?.expect("the repair is due");
+    let new = NewSending {
+        commit: "sent-2".into(),
+        ..a_draft(&second, "two", Some(7))
+    };
+    let store = &office.desk.store;
+    let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+    assert!(sent.await?.is_some());
+    assert_eq!(kept(&office, &id).await?, (true, false));
+    office.reads(&id, ADDRESS, "sent-2", Some(false)).await?;
+    assert_eq!(kept(&office, &id).await?, (false, false));
+    Ok(())
+}
+
+/// Two kinds know the same pull request, and each writes its address in its own way, or one read it before its
+/// repository got another name.
+#[tokio::test]
+async fn the_same_commit_is_the_same_one_under_another_address() -> Result<()> {
+    for spelling in [
+        "https://github.com/tide/timer/pull/7/files",
+        "https://github.com/tide/clock/pull/7",
+    ] {
+        let (office, task, other) = with_a_rule().await?;
+        let (first, mine) = office.has_a_draft(&task).await?;
+        let twin = office.adds(&other, OTHER_KIND, "seven", spelling).await?;
+        for (id, link) in [(&mine, ADDRESS), (&twin, spelling)] {
+            // Not one that Orchard sent, because it knows those by themselves.
+            office.reads_all(id, link, "theirs", WAS_ONE).await?;
+            done(office.says_yes(id, "theirs").await?);
+        }
+        assert_eq!(office.acts().await?.len(), 2);
+        office.send_back(&first, "one").await?;
+        office.nothing_acts(spelling).await?;
+
+        // The tap that ends the draft is at work there, and the repair waits for it.
+        office.reads(&twin, spelling, "sent", Some(true)).await?;
+        let ends = done(office.finishes(&twin).await?);
+        let second = office.hands_in(&task, "two").await?;
+        let of = office.due(&task).await?.expect("the repair is due");
+        let new = a_draft(&second, "two", Some(7));
+        let store = &office.desk.store;
+        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+        assert_eq!(sent.await?, None, "{spelling}");
+        office.ends(&ends, ActionState::Refused).await?;
+        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+        assert!(sent.await?.is_some(), "{spelling}");
     }
     Ok(())
 }
