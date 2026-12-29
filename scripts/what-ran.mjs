@@ -32,6 +32,9 @@ export const lastLinux = (statuses, context = "Linux") => statuses.find(one => o
 /** How the status of `main` begins if each test that failed passed in all tries. Any other failure is real. */
 export const ONLY_BY_CHANCE = "Red by chance only";
 
+/** How check.mjs begins the lines of its tries after a failure. They say nothing that the failure did not. */
+export const AGAIN = "Again, ", WHOLE_FILE = "Its whole file in one process: ";
+
 /** The end of an output. */
 export const last = (text, lines = 20) => text.trimEnd().split("\n").slice(-lines).join("\n");
 
@@ -53,6 +56,16 @@ export function read(log) {
   const sum = (what, some = steps) => some.reduce((all, one) => all + one[what], 0);
   const [, ran, took] = /^\nWhat ran: (.+), ([\d.]+) s:$/m.exec(table) ?? [];
   return { steps, ran, minutes: Math.max(1, Math.round((took ?? 0) / 60)), passed: sum("passed"), failed: sum("failed", steps.filter(one => one.is !== "once")), once: sum("failed", steps.filter(one => one.is === "once")), verdict: judged < 0 ? "" : log.slice(judged + 1, at).trimEnd(), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
+}
+
+/** The steps that had failed when an output ended, also if the check was cut before its table, and the first test that it named, with its step. */
+export function failedSoFar(log) {
+  const steps = [...log.matchAll(/^(FAIL|once) (.{8,9}) {2}(\S.*)$/gm)].filter(([, , , name]) => ![AGAIN, WHOLE_FILE].some(one => name.startsWith(one))).map(([line, , , name]) => {
+    const from = log.indexOf(`\n== ${name}: `), to = log.indexOf(`\n${line}\n`, from);
+    return { name, said: from < 0 || to < 0 ? "" : log.slice(from + 1, to) };
+  }).filter((one, at, all) => all.findIndex(other => other.name === one.name) === at);
+  const [, step, test] = /^So far: (.+) failed, first with (.+)\. The rest still runs\.$/m.exec(log) ?? [];
+  return { steps, first: test && { step, test } };
 }
 
 /** How each kind of output names its tests: rust-tests.mjs, Playwright, node, and what ORCHARD_NAME_TESTS asks of the others. */
@@ -109,10 +122,17 @@ const QUIET_IN_NODE = /^ *(---|\.\.\.|(duration_ms|type|failureType|code|name|op
 
 /** The names of the tests that failed, in the words of rust-tests.mjs, cargo, node, playwright and unittest. */
 export function failedTests(said) {
-  const rust = failedInRust(said);
-  return rust.length > 0 ? rust : [...failedInNode(said).map(one => one.name), ...new Set([
+  const rust = failedInRust(said), early = [...said.matchAll(/^Failed just now: (.+)$/gm)].map(([, name]) => name);
+  // Whoever killed rust-tests.mjs has no list at its end.
+  return rust.length > 0 ? rust : early.length > 0 ? early : [...failedInNode(said).map(one => one.name), ...new Set([
     /^test (.+) \.\.\. FAILED$/gm, /^\s*✖ (?!failing tests)(.+?) \([\d.]+ms\)$/gm, /^ +\d+\) (\[.+?\] › .+?)[ ─]*$/gm, /^(?:FAIL|ERROR): (.+)$/gm,
   ].flatMap(pattern => [...said.replaceAll(/\x1b\[[\d;]*m/g, "").matchAll(pattern)].map(([, name]) => name)))];
+}
+
+/** The same without those that only still ran when a signal stopped rust-tests.mjs. */
+export function failedByThemselves(said) {
+  const cut = /^SIG\w+ stopped this\. .*\n((?: {4}\S.*\n)+)/m.exec(`${said}\n`)?.[1].trim().split(/\n +/) ?? [];
+  return failedTests(said).filter(name => !cut.some(one => one === name || one.endsWith(` ${name}`)));
 }
 
 /** What one test of Rust said, by the name of its program and its own. */

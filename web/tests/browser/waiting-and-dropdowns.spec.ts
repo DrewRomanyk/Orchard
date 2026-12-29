@@ -109,7 +109,7 @@ test("every replaced dropdown uses Orchard's shared menu with the same choices, 
   await page.keyboard.press("Enter");
   await expect(page.getByRole("menuitemradio", { name: "r4 (newest)" })).toBeVisible();
   await tapRow(page.getByRole("menuitemradio", { name: "r3 (approved)" }));
-  await expect(part(page, "Design")).toContainText("Approved r3");
+  await expect(part(page, "Brief")).toContainText("Approved r3");
   await expect(page.getByRole("button", { name: "Revision: r3 (approved)" })).toBeVisible();
   await audit(page);
 

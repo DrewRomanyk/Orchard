@@ -1,4 +1,4 @@
-import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, Message, Pack, Phase, PhaseStatus, Priority, Run, Steered, SuggestedAccept, Thread, Try, Untouched, WaitsThere } from "../api/types.ts";
+import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, Message, Pack, Phase, PhaseStatus, Priority, Run, Steered, SuggestedAccept, Task, Thread, Try, Untouched, WaitsThere } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -43,7 +43,7 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   stopped: "Stopped",
   unseen: "Worker not seen",
   continue: "Ready to continue",
-  approve_design: "Design to approve",
+  approve_design: "Brief to approve",
   start: "Ready to start",
   working: "Working",
   waiting: "Waiting",
@@ -120,7 +120,7 @@ export const messageWord: Record<Message["kind"], string> = {
   interpretation: "The Lead’s reading, not your decision",
   note: "Your note",
   check: "Check result",
-  design: "Design change",
+  design: "Brief change",
   question: "A worker’s question",
   artifact: "Artifact update",
 };
@@ -241,7 +241,7 @@ export function steeredSays({ word, products }: Steered): string {
 }
 
 /** What nobody has written yet in a design. Only a remark: whoever approves it may want it like that. */
-export const stillTemplate = ({ sections, all }: Untouched) => (all ? "This design is still the template. The agent gets it as it is."
+export const stillTemplate = ({ sections, all }: Untouched) => (all ? "This brief is still the template. The agent gets it as it is."
   : sections.length === 1 ? `${sections[0]} still has the words of the template. The agent gets it as it is.`
   : `${list(sections)} still have the words of the template. The agent gets them as they are.`);
 
@@ -262,6 +262,13 @@ export function triesSay({ tries, runs, change, each = false }: { tries: number;
 
 /** The phase whose checks count for this. An earlier one can leave a failing test on purpose. */
 export const lastToChange = <T extends { readOnly: boolean }>(phases: T[]): T | undefined => phases.findLast(({ readOnly }) => !readOnly);
+
+/** What a phase of a flat list is called. */
+export const UNNAMED = "Build";
+
+/** What the agent of these steps does with the task, beside its name. A phase with another name can change files only to save a document. */
+export const whatItDoes = (task: Pick<Task, "review">, steps: (Pick<Phase, "readOnly" | "partOf"> & { review?: boolean })[]): string =>
+  steps.some(({ readOnly, partOf = UNNAMED }) => !readOnly && partOf === UNNAMED) ? "Builds it" : task.review || (steps.length > 0 && steps.every(({ review }) => review)) ? "Reviews it" : "Works on it";
 
 /** Every one of several. Nobody says "all 2". */
 export const every = (n: number) => (n === 2 ? "both" : `all ${n}`);

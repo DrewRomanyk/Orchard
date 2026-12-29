@@ -1,6 +1,6 @@
 import { useLayoutEffect, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, CheckState, InboxItem, Phase, Task } from "../api/types.ts";
+import type { Account, InboxItem, Phase, Task } from "../api/types.ts";
 import { Bolt, Changed, Check, List, Page, SidePanel, Thing, ToTask } from "../components/icons.tsx";
 import { Glyph, ThreadGlyph } from "../frame/Glyph.tsx";
 import { leadIs, threadGroup } from "../frame/state.ts";
@@ -13,10 +13,10 @@ import { closeInto, closePanel, hasLeft, leavesWithStep, passBy, toTab, type Pla
 import { tabsAt, useTabs } from "../ui/settings.ts";
 import { neighbour, numberOf, readOf, scopeOf, tabOf, withTab } from "../ui/tabs.ts";
 import { useRead, useReads } from "../ui/use.ts";
-import { checkWord, isRunning } from "../ui/words.ts";
+import { isRunning } from "../ui/words.ts";
 import { KindIcon } from "./Artifact.tsx";
 import { DOES } from "./OnTask.tsx";
-import { checksFor, CheckSign } from "./Shown.tsx";
+import { checksOn, CheckSign, saidOf, signOf } from "./Shown.tsx";
 
 // What is open at the right, as tabs with a short name, a sign of what it is and how it stands. To open or to close one decides
 // nothing and starts nothing.
@@ -101,12 +101,12 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
     }
     case "changes": return { name: "Changes", more: phase?.name, whole: `Changes${phase ? ` of ${phase.name}` : ""}${whose}`, icon: plainIcon(Changed) };
     case "checks": {
-      const state = phase && checksAt(phase);
-      return { name: "Checks", more: phase?.name, whole: `Checks${phase ? ` of ${phase.name}` : ""}${whose}`, icon: plainIcon(List), ...(state && { sign: <CheckSign state={state} />, says: checkWord[state].toLowerCase() }) };
+      const on = phase && checksAt(phase, of[2]);
+      return { name: "Checks", more: phase?.name, whole: `Checks${phase ? ` of ${phase.name}` : ""}${whose}`, icon: plainIcon(List), ...on };
     }
     case "design": {
       const { publication, edit } = task?.design ?? {};
-      return { name: "Design", more: task?.title, whole: `Design${whose}`, icon: plainIcon(Page), ...(task && SIGNS[needs((item) => item.kind === "approve_design" && item.taskId === task.id) ? "needs" : publication && !edit ? "done" : "waiting"]) };
+      return { name: "Brief", more: task?.title, whole: `Brief${whose}`, icon: plainIcon(Page), ...(task && SIGNS[needs((item) => item.kind === "approve_design" && item.taskId === task.id) ? "needs" : publication && !edit ? "done" : "waiting"]) };
     }
     case "artifact": {
       const [, id] = readOf(of.join("."));
@@ -154,10 +154,10 @@ function standingOf(steps: Phase[], needs: (fits: (item: InboxItem) => boolean) 
   return steps.every(({ status }) => status === "done" || status === "left_out") ? SIGNS.done : SIGNS.waiting;
 }
 
-/** The checks of the newest work in one sign: the worst that somebody has to know. */
-function checksAt(phase: Phase): CheckState | undefined {
-  const commit = phase.save?.commit ?? phase.result?.commit;
-  if (commit === undefined) return undefined;
-  const states = checksFor(commit, phase).map(({ state }) => state);
-  return (["fail", "running", "unknown", "cancelled", "waiting", "skipped", "pass"] as const).find((one) => states.includes(one));
+/** The checks of this commit, or of the newest work, in one sign: the worst that somebody has to know. */
+function checksAt(phase: Phase, of: string | undefined): Pick<OpenTab, "sign" | "says"> | undefined {
+  const commit = of || (phase.save ?? phase.result)?.commit;
+  const on = commit === undefined ? undefined : checksOn(commit, phase);
+  const state = (["fail", "running", "unknown", "cancelled", "waiting", "skipped", "pass"] as const).find((one) => on?.all.some((check) => check.state === one));
+  return state && { sign: <CheckSign state={signOf(state, on?.then)} />, says: saidOf(state, on?.then).toLowerCase() };
 }
