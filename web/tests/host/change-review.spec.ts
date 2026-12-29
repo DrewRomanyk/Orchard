@@ -82,6 +82,8 @@ test("what a review of the change found goes to whoever built it with one tap, a
   await page.goto(`${orchard.url}#/needs-you`);
   await needsYou(page, 1);
   await page.getByRole("table", { name: "Needs you" }).getByRole("link", { name: /Quiet hours/ }).first().click();
+  // The decision opens beside the list, with a bar of its own.
+  await page.getByRole("link", { name: "Open task" }).click();
   await hasResult(page, "Review");
   await expect(review).toContainText("Nothing to repair.");
   await button(page, "Accept").click();
