@@ -215,6 +215,8 @@ test("a tap that arrived is found from another project too, also once its own ha
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
   delete mock.project("prj-pack").lead;
   mock.loseAnswers = mock.loseNews = false;
+  // Loaded anew, because the page before still knew the Lead.
+  await page.goto("about:blank");
   await orchard.open("projects/prj-orchard/new");
   await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
   await expect(talk(page).getByText("Ring only by day")).toHaveCount(1);

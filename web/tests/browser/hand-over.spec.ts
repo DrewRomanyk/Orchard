@@ -193,7 +193,9 @@ test("a thread that arrived without an answer is found also if its project has n
   await expect(unknown(page)).toBeVisible();
   delete mock.project("prj-pack").lead;
   mock.loseAnswers = mock.loseNews = false;
-  await page.reload();
+  // It stays with its project, also if the owner comes back to hand it to another one.
+  await page.goto("about:blank");
+  await orchard.open("threads/h1/task?project=prj-orchard");
   await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
   await orchard.open("threads/h1/task?project=prj-pack");
   await expect(wish(page)).toHaveValue("");

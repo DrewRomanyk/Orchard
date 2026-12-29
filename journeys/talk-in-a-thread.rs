@@ -1104,7 +1104,17 @@ async fn a_wish_makes_its_initiative_with_the_same_tap_or_nothing() -> Result<()
     assert_eq!(without, Refusal::NoteNeeded.into());
     assert_eq!(store.initiatives("home").await?.len(), 2);
     let started = store.write_to_lead(tap(), project, None, waits, "base", order());
-    assert!(done(started.await?).is_some());
+    let next = done(started.await?).unwrap().worker;
+
+    // The page sends a tap whose answer was lost once more, also after the Lead is gone.
+    store.end_run(&next, Ending::Lost, "", None).await?;
+    desk.is_gone(&next).await?;
+    done((store.set_lead(tap(), project, None, false, Some(("codex", false)), None)).await?);
+    let again = write(named("wish"), wish("Do it", calm), nothing).await?;
+    assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+    let new = write(tap(), wish("Do it", calm), nothing).await?;
+    assert_eq!(new, Refusal::NoLead.into());
+    assert_eq!(store.initiatives("home").await?.len(), 2);
     Ok(())
 }
 

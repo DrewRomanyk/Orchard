@@ -267,6 +267,7 @@ test("a lost tap that did not arrive gives the words back once a project without
   await losesItsLead(page, orchard);
   await page.unroute("**/lead/messages");
   // It belongs to its project until then, also if the owner looks at another one first.
+  await page.goto("about:blank");
   await orchard.open("projects/prj-orchard/new-initiative");
   await expect(page).toHaveURL(/#\/projects\/prj-pack\/new-initiative$/);
   await expect(wish(page)).toBeDisabled();
