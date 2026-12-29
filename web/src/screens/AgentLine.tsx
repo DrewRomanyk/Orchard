@@ -24,14 +24,23 @@ export const PaidBy = ({ account }: { account: Account }) => (
     : account.pays && <>Who pays: <Inert text={account.pays} /></>
 );
 
-/** Who works, how, and who pays, inside a sentence. `of` is what it is asked for. Whatever is no plan of the owner's comes in the Host's words. */
-export function AgentWords({ account, of = {}, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean }) {
+/** Whether the owner's own plan pays, or nobody. Everybody else comes in the Host's words, see `PaidBy`. */
+export const isOnPlan = ({ kind, plugin, byUse }: Account) => kind === "stand_in" || (plugin === undefined && byUse === undefined);
+
+/** The end of a sentence about an agent: who pays. `brief` is for a heading, and then `PaidBy` stands below it. */
+export const Paid = ({ account, brief = false }: { account: Account; brief?: boolean }) => (
+  account.kind === "stand_in" ? ", which costs nothing"
+    : isOnPlan(account) ? `, on your ${PLANS[account.kind]} plan`
+    : brief ? ", paid by use"
+    : account.pays && <>. Who pays: <Inert text={account.pays.replace(/\.$/, "")} /></>
+);
+
+/** Who works, how, and who pays, inside a sentence. `of` is what it is asked for. */
+export function AgentWords({ account, of = {}, brief, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean; brief?: boolean | undefined }) {
   return (
     <>
       <Is account={account} of={{ ...of, next: true }} {...rest} inSentence />
-      {account.kind === "stand_in" ? ", which costs nothing"
-        : account.plugin === undefined && account.byUse === undefined ? `, on your ${PLANS[account.kind]} plan`
-        : account.pays && <>. Who pays: <Inert text={account.pays.replace(/\.$/, "")} /></>}
+      <Paid account={account} {...(brief !== undefined && { brief })} />
     </>
   );
 }
@@ -40,8 +49,8 @@ export function AgentWords({ account, of = {}, ...rest }: { account: Account; of
  * Who does the next run, in the same words as `AgentWords`. `goesOn` is the last run of the agent that would go on, see
  * `lastOfAgent`.
  */
-export function NextAgent({ account, asks, goesOn }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined }) {
-  return <AgentWords account={account} of={goesOn && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : nextAs(asks)} />;
+export function NextAgent({ account, asks, goesOn, brief }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined; brief?: boolean }) {
+  return <AgentWords account={account} brief={brief} of={goesOn && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : nextAs(asks)} />;
 }
 
 /**
