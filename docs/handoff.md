@@ -36,7 +36,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 - What happens when a plan reaches its limit, chosen for each account: ask, go on at the reset, or go on at once with a lighter model or a backup account. A Claude plan always asks.
 - One small chip for a ticket, a pull request, a task or a thread that Orchard knows, with the same menu everywhere
 - A deployment as an artifact that says which changes it contains
-- [A flag that opens step by step](decisions/020-rollout.md) by the schedule in the design. So far only with files as the flag and its numbers.
+- [A flag that opens step by step](decisions/020-rollout.md) by the schedule in the design. Then it goes out of the code, and the owner deletes it. So far only with files as the flag and its numbers.
 - [Optional phases and steps](decisions/003-dispatch.md#optional-phases-and-steps): a workflow can mark a part that only some tasks need. The design recommends yes or no, and the owner switches each one on or off at the approval. No workflow that comes with Orchard marks one yet.
 
 ## Not proven

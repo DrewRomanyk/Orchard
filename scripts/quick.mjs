@@ -13,7 +13,7 @@ export const GUARDS = {
   accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
   start: ["after-a-limit", "at-a-limit", "every-claude-start-asks", "first-things-first", "interrupt-an-agent", "interrupt-and-go-on", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "taken-up-again", "tries-again"],
   data: ["as-a-service", "go-back", "killed-host", "room-on-the-disk"],
-  outside: ["act-on-an-artifact", "act-only-once", "act-without-asking", "ask-to-open", "git", "merged-is-live", "right-repository"],
+  outside: ["act-on-an-artifact", "act-only-once", "act-without-asking", "ask-to-open", "end-of-a-flag", "git", "merged-is-live", "right-repository"],
   kinds: ["act-on-an-artifact", "bring-in-a-kind", "extensions", "kinds", "make-a-kind-yours", "merged-is-live", "overrides", "packs"],
   plugins: ["plugin-runs", "run-in-a-room", "run-through-a-plugin", "runner_contract"],
 };

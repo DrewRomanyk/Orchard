@@ -99,6 +99,11 @@ impl Shop {
             at += APART;
         }
         fs::write(self.path("errors.jsonl"), lines).unwrap();
+        self.waits(by);
+    }
+
+    /// Time passes, and nothing is measured any more.
+    pub fn waits(&self, by: i64) {
         let turned = self.turned() + by;
         fs::write(self.place.scripts().join("clock"), turned.to_string()).unwrap();
     }

@@ -19,6 +19,7 @@ import { delivered } from "./Drop.tsx";
 import { prState, type PrState } from "./pullRequestView.ts";
 import { PrBadge } from "./PullState.tsx";
 import { Files } from "./Files.tsx";
+import { TakesOut } from "./FlagEnd.tsx";
 import { Asked, Decline, Theirs } from "./Wish.tsx";
 import { Wrong } from "./Wrong.tsx";
 
@@ -175,7 +176,7 @@ function Proposal({ task, project, next, helps, leave }: { task: Task; project: 
   const one = useProposal(task, project);
   const change = useChange();
   // Up here, so that what the owner read is still known after a refusal in between.
-  const shown = useShown<Read>(one.of && factsOf(one.of), SENDS);
+  const shown = useShown<Read & { takesOut: string[] }>(one.of && { ...factsOf(one.of), takesOut: task.takesOut }, { ...SENDS, takesOut: "which flag it takes out of the code" });
   const cancel = leave && <Button variant="outline" onClick={leave}>Cancel</Button>;
   // The form has the wish otherwise. Whatever GitHub says, the owner can read it and say no.
   if (!isReady(one)) return <>{task.wish?.state === "asks" && <Asked task={task} wish={task.wish} />}<NotNow of={one} />{cancel && <div>{cancel}</div>}</>;
@@ -183,6 +184,7 @@ function Proposal({ task, project, next, helps, leave }: { task: Task; project: 
   return (
     <>
       <WhatGoes task={task} project={project} one={one} busy={change.busy} />
+      <TakesOut task={task} />
       <Decide next={next}>
         {cancel}
         <Act look={helps ? "go" : "plain"} change={change} shown={shown} off={one.off} late="Still contacting GitHub…" onAct={(was) =>

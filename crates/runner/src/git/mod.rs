@@ -361,6 +361,39 @@ impl Project {
         Ok(each.collect())
     }
 
+    /// The files of this commit that have exactly this word, the first ones by name. Git ends after
+    /// `limit`, and that is an error.
+    pub fn files_with(&self, word: &str, commit: &Commit, limit: Duration) -> Result<Vec<String>> {
+        let output = self
+            .git()
+            .args([
+                "grep",
+                "-l",
+                "-z",
+                "-I",
+                "--full-name",
+                "--no-recurse-submodules",
+            ])
+            .args([
+                "--fixed-strings",
+                "--word-regexp",
+                "-e",
+                word,
+                commit.as_str(),
+            ])
+            .output_within(limit, b"")?;
+        // It ends with 1 if there is none.
+        if !matches!(output.status.code(), Some(0 | 1)) || !output.stderr.is_empty() {
+            return failed("Git could not search the files of the project");
+        }
+        let begins = format!("{commit}:");
+        let found = String::from_utf8_lossy(&output.stdout).into_owned();
+        let found = found
+            .split('\0')
+            .filter_map(|one| one.strip_prefix(&begins));
+        Ok(found.take(MOST_FOUND).map(str::to_owned).collect())
+    }
+
     /// Some history is left out here, as in the repository that it was read from.
     fn is_cut_off(&self) -> bool {
         self.dir.join("shallow").exists()
@@ -371,6 +404,9 @@ impl Project {
         self.dir.join(format!("orchard-{kind}-{}", unique()))
     }
 }
+
+/// More files than this say nothing more to whoever reads them.
+const MOST_FOUND: usize = 50;
 
 const SCRATCH: [&str; 5] = ["index", "stage", "window", "merge", "incoming"];
 

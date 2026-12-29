@@ -1989,6 +1989,31 @@ fn an_accepted_commit_is_complete_and_brings_only_what_is_missing() {
     assert!(counts.contains(&1), "Only b.txt was missing: {counts:?}");
 }
 
+/// A name that is part of another one is another one, and none is ever taken for a pattern or a setting.
+#[test]
+fn the_files_that_have_a_word_are_named() {
+    let desk = Desk::with(|owner| {
+        fs::create_dir(owner.join("src")).unwrap();
+        fs::write(owner.join("src/menu.rs"), "if on(\"new-menu\") {}\n").unwrap();
+        fs::write(owner.join("src/odd\nname.rs"), "new-menu\n").unwrap();
+        fs::write(owner.join("src/other.rs"), "on(\"new-menus\"); newXmenu\n").unwrap();
+        fs::write(owner.join("dots.txt"), "a.c and --all\n").unwrap();
+        fs::write(owner.join("no-dots.txt"), "abc\n").unwrap();
+        fs::write(owner.join("picture"), b"new-menu\0\x01").unwrap();
+    });
+    let limit = Duration::from_secs(20);
+    let of = |word: &str| desk.project.files_with(word, &desk.base, limit).unwrap();
+    assert_eq!(of("new-menu"), ["src/menu.rs", "src/odd\nname.rs"]);
+    assert_eq!(of("a.c"), ["dots.txt"]);
+    assert_eq!(of("--all"), ["dots.txt"]);
+    assert!(of("nowhere").is_empty());
+
+    // It says nothing about a commit that is not here.
+    let missing = Commit::parse(&"1".repeat(40)).unwrap();
+    let found = desk.project.files_with("new-menu", &missing, limit);
+    assert!(found.is_err(), "{found:?}");
+}
+
 /// T3 Code writes checkpoints like these into the folder that it works in.
 #[test]
 fn commits_that_a_tool_keeps_for_itself_never_leave_the_folder() {

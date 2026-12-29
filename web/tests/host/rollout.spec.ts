@@ -1,8 +1,9 @@
 // Guards rights: a flag goes up with its schedule, and off when it has to
 import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Page } from "@playwright/test";
 import { part } from "../browser/orchard.ts";
-import { expect, test } from "./orchard.ts";
+import { expect, type Real, test } from "./orchard.ts";
 
 // The link comes once the whole story was played, and a busy computer takes its time for that.
 test.describe.configure({ timeout: 180_000 });
@@ -12,7 +13,7 @@ test.skip(() => test.info().project.name === "phone", "once is enough");
 const DAY = 24 * 60 * 60 * 1000;
 
 /** The gyms have a flag that opens by its schedule. Whoever turns the demo's clock sees the days go by. */
-test("a flag of the demo goes up with the clock, and off when bookings fail", async ({ page, start }) => {
+async function gyms(page: Page, start: () => Promise<Real>) {
   const { url, dir, link } = await start();
   const demo = join(dir, readdirSync(dir).find((name) => name.startsWith("orchard-demo-"))!);
   const flags = () => {
@@ -20,7 +21,7 @@ test("a flag of the demo goes up with the clock, and off when bookings fail", as
     return state === "ENABLED" ? targeting.fractional[1][1] : 0;
   };
   let turned = 0;
-  const passes = (time: number) => writeFileSync(join(demo, "scripts/clock"), String(turned += time));
+  const passes = (time: number) => { writeFileSync(join(demo, "scripts/clock"), String(turned += time)); return turned; };
 
   await page.goto(await link());
   await expect(page.locator("#main")).toBeVisible();
@@ -30,14 +31,17 @@ test("a flag of the demo goes up with the clock, and off when bookings fail", as
   const flag = part(page, "Rollout").getByRole("region", { name: "held-places" });
   await expect(flag).toContainText("10% have it", { timeout: 60_000 });
   await expect.poll(flags).toBe(10);
+  return { demo, flag, flags, passes };
+}
 
+test("a flag of the demo goes up with the clock, and off when bookings fail", async ({ page, start }) => {
+  const { demo, flag, flags, passes } = await gyms(page, start);
   // The gyms measure every five minutes, so the last of a day comes a little later.
   passes(DAY + 10 * 60_000);
   await expect(flag).toContainText("50% have it", { timeout: 60_000 });
   expect(flags()).toBe(50);
 
-  passes(60 * 60 * 1000);
-  const last = new Date(Date.now() + turned).toISOString();
+  const last = new Date(Date.now() + passes(60 * 60 * 1000)).toISOString();
   appendFileSync(join(demo, "flags/failed-bookings.jsonl"), `${JSON.stringify({ time: last, value: 0.4, count: 40 })}\n`);
   const again = page.getByRole("button", { name: "Begin again with 10%" });
   await expect(again).toBeVisible({ timeout: 60_000 });
@@ -48,4 +52,29 @@ test("a flag of the demo goes up with the clock, and off when bookings fail", as
   await flag.getByRole("button", { name: "Turn off for everyone" }).click();
   await expect(again).toBeVisible();
   expect(flags()).toBe(0);
+});
+
+test("a flag that everyone in the demo has waits its days, and the owner keeps it with a reason", async ({ page, start }) => {
+  const { flag, flags, passes } = await gyms(page, start);
+  passes(DAY + 10 * 60_000);
+  await expect(flag).toContainText("50% have it", { timeout: 60_000 });
+  passes(2 * DAY + 10 * 60_000);
+  await expect(flag).toContainText("100% have it", { timeout: 60_000 });
+  passes(DAY + 10 * 60_000);
+  await expect(flag).toContainText("The schedule leaves it there for 14 days.", { timeout: 60_000 });
+  const out = flag.getByRole("button", { name: "Take it out of the code" });
+  await expect(out).toHaveCount(0);
+
+  passes(14 * DAY);
+  await expect(out).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("group", { name: "Flag held-places" })).toContainText("waits for you");
+  // The page was open while the last day went by, so what stood there has changed.
+  await flag.getByRole("button", { name: "I read what changed" }).click();
+  await flag.getByRole("button", { name: "Keep the flag…" }).click();
+  await flag.getByRole("textbox", { name: "Why does the flag stay?" }).fill("The desk turns it off when a class is moved.");
+  await flag.getByRole("button", { name: "Keep the flag" }).click();
+  await expect(flag).toContainText("The desk turns it off when a class is moved.");
+  await expect(out).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Flag held-places" })).toHaveCount(0);
+  expect(flags()).toBe(100);
 });

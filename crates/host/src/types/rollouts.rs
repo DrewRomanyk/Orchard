@@ -23,6 +23,13 @@ words! {
     /// - `yes`: to `Rollout.asks`.
     /// - `leave`: Orchard does nothing with this flag any more, and it stays as it is.
     enum RolloutDoes { Pause, GoOn, Yes, Off, Leave, }
+    /// What the owner wants with a flag that everyone has.
+    /// - `take_out`: an agent takes it out of the code.
+    /// - `is_live`: the change without the flag runs everywhere where people use it.
+    /// - `delete`: at its source, for good.
+    enum EndDoes { TakeOut, Keep, IsLive, Delete, }
+    /// Whether the change without the flag runs at a place. `taken_back` ran there once.
+    enum PlaceIs { Runs, NotYet, TakenBack, Unknown, }
 }
 
 sent! {
@@ -96,6 +103,62 @@ sent! {
         since: String,
         asks: RolloutAsks,
         not_enough: String,
+        /// How the flag goes away again. Without it the design keeps it, or its task was done before
+        /// Orchard looked after that.
+        end: FlagEnd,
+    }
+
+    /// The way of a flag from everyone having it to nobody asking for it.
+    struct FlagEnd {
+        /// The two last points of its bar.
+        out_of_code: StepIs,
+        deleted: StepIs,
+        /// Why it is where it is, in Orchard's words.
+        now: String,
+        /// It waits for the owner.
+        asks: bool,
+        /// Something is wrong that does not pass by itself.
+        wrong: bool,
+        /// The owner keeps the flag.
+        kept: bool,
+        /// Nothing is left to do.
+        over: bool,
+        /// What the owner can do with it now.
+        can: Vec<EndDoes>,
+        /// Stands for everything here that a tap rests on. `EndFlag.shown` sends it back.
+        shown: String,
+        /// Where the change without the flag has to run, once it is merged.
+        places: Vec<EndPlace>,
+        ;
+        /// Until when the design leaves it there.
+        until: String,
+        /// When it was over.
+        at: String,
+        /// What an agent is told that takes it out. It is there if the owner can do that now.
+        tells: String,
+        /// Whether somebody still reads it. It is there once the change is merged.
+        reads: String,
+        /// The first files of the newest base branch that have its name. Without it nobody could look.
+        names: Vec<String>,
+        /// It is there if the owner can delete the flag now.
+        delete: DeleteFlag,
+    }
+
+    struct EndPlace {
+        artifact_id: Id,
+        title: String,
+        is: PlaceIs,
+        /// What its source says, or why nobody knows it.
+        says: String,
+    }
+
+    /// What deleting does, in the words of its kind.
+    struct DeleteFlag {
+        title: String,
+        changes: String,
+        protects: String,
+        ;
+        risk: String,
     }
 
     struct RolloutAsks {
@@ -148,6 +211,16 @@ received! {
         revision: i64,
         /// Each flag of the design, in that order.
         rollouts: Vec<ReadPlan>,
+    }
+
+    /// One tap for exactly this flag as it was on screen.
+    struct EndFlag {
+        request_id: RequestId,
+        does: EndDoes,
+        /// `FlagEnd.shown`.
+        shown: String,
+        /// Why the flag stays, for `keep` only.
+        why: Option<String>,
     }
 
     struct MoveRollout {

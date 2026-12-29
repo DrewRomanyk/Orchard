@@ -55,7 +55,7 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   wish: "Pull request asked for",
   to_open: "Pull request to open",
   to_settle: "Merged or not",
-  rollout: "Flag stands still",
+  rollout: "Flag waits for you",
   action: "Something to send",
   news: "Updates",
   dropped: "Dropped",

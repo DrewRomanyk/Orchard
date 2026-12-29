@@ -101,6 +101,9 @@ desk! {
         let_move(owner: &str, task: &str, new: LetMove) -> Task;
         /// What the owner wants with a flag that Orchard moves. Off answers once that was tried.
         move_rollout(owner: &str, rollout: &str, new: MoveRollout) -> Task;
+        /// What the owner wants with a flag that everyone has. Deleting it answers once its program has
+        /// ended.
+        end_flag(owner: &str, rollout: &str, new: EndFlag) -> Task;
         /// What the task wants to hear of it. It also confirms a link of an agent.
         change_link(owner: &str, link: &str, new: ChangeLink) -> Artifact;
         unlink(owner: &str, link: &str, un: Unlink) -> Artifact;

@@ -46,14 +46,14 @@ const IN_ONE_GO: usize = 6;
 
 /// How long a tap waits for the look at a flag. The page gives up after 40 seconds and then says nothing
 /// of the flag, and a kind may take minutes.
-const LOOK_BEFORE_A_TAP: Duration = Duration::from_secs(20);
+pub(super) const LOOK_BEFORE_A_TAP: Duration = Duration::from_secs(20);
 
 /// How much of a text from outside stands in a sentence of Orchard.
 const MOST_QUOTED: usize = 200;
 
 /// Text of somebody else in a sentence that the owner takes for one of Orchard. It cannot end its own
 /// quotes or begin a new line, so whatever it says stays theirs.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     let words: Vec<_> = text.split_whitespace().collect();
     let text = words.join(" ").replace(['“', '”', '„', '‟', '"'], "'");
     match text.char_indices().nth(MOST_QUOTED) {
@@ -63,7 +63,7 @@ fn quoted(text: &str) -> String {
 }
 
 /// How the kind of a flag does what a schedule says.
-struct Way {
+pub(super) struct Way {
     share: orchard_core::artifact::ByShare,
     with: Values,
     shows: BTreeMap<String, String>,
@@ -72,7 +72,7 @@ struct Way {
 }
 
 impl Way {
-    fn for_store(&self) -> store::Way<'_> {
+    pub fn for_store(&self) -> store::Way<'_> {
         store::Way {
             share: &self.share,
             with: &self.with,
@@ -81,7 +81,7 @@ impl Way {
     }
 }
 
-fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> Result<Way, String> {
+pub(super) fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> Result<Way, String> {
     let title = &known.kind.title;
     if let Some(why) = known.why_not() {
         return Err(why);
@@ -756,6 +756,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
             })
         }),
         not_enough: one.schedule.not_enough.clone(),
+        end: None,
     }
 }
 
@@ -796,7 +797,7 @@ pub(super) fn asks_although_put_away(
 impl Orchard {
     /// The time that counts for a rollout. A demo and a test can turn it forward by the milliseconds in
     /// this file, because nobody waits for days there. Without stand-ins there is no such file.
-    fn clock(&self) -> i64 {
+    pub(super) fn clock(&self) -> i64 {
         let turned = self.options.stand_in.as_ref();
         let turned = turned.and_then(|place| fs::read_to_string(place.join("clock")).ok());
         now()
@@ -899,7 +900,7 @@ impl Orchard {
     }
 
     /// Which look it was. `None` if nobody could look.
-    async fn look_at_flag(
+    pub(super) async fn look_at_flag(
         &self,
         turn: &OwnedMutexGuard<()>,
         all: &AllKinds,
@@ -1090,6 +1091,7 @@ impl Orchard {
         if !all.is_empty() {
             let titles = self.titles_of_artifacts().await?;
             task.rollouts = all.iter().map(|one| shown(one, &titles)).collect();
+            self.with_flag_ends(&mut task, &all).await?;
         }
         Ok(task)
     }
