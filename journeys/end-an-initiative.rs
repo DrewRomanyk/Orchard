@@ -23,11 +23,11 @@ use orchard_core::{
 };
 use orchard_store::{
     About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing, Decide,
-    Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked,
-    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow,
-    OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown,
-    Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict,
-    Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
+    Dropping, Ending, FoundSending, GoesOn, InitiativeView, Interrupting, LeadShown, LeadStarted,
+    Linked, LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView,
+    NotNow, OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving,
+    Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView,
+    Verdict, Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -386,7 +386,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
     desk.take_up(&task).await?;
     assert_eq!(
         desk.news(&mut seen).await?,
-        ["The design of “A” is approved."]
+        ["The brief of “A” is approved."]
     );
     let phases = desk.phases(&task).await?;
     assert_eq!((phases[0].1, phases[1].1), (Status::Done, Status::Stopped));
@@ -1110,6 +1110,17 @@ const STILL: &[(&str, &str)] = &[
     ("talk_for_lead", "about the Lead's own run"),
     ("reply_to_owner", "a word to the owner"),
     ("write_to_lead", "a word to the project's Lead"),
+    ("interrupt_lead", "a word to the project's Lead"),
+    ("interrupt_thread", "about a thread, which has no task"),
+    ("end_interrupt", "only ends a right to go on"),
+    (
+        "interrupt_is_over",
+        "gives what an ended Lead had to the owner",
+    ),
+    (
+        "start_interrupted",
+        "the drop ends that right, see `interrupt-an-agent`",
+    ),
     (
         "begin_with_lead",
         "the first word to a Lead that it chooses",
@@ -1229,6 +1240,10 @@ const STILL: &[(&str, &str)] = &[
     ("move_on", "the drop ended what it would move"),
     ("may_still_move", "the drop ended what it would move"),
     ("tap_rollout", "the drop ended what it is about"),
+    (
+        "saw_flag",
+        "the drop ended what it is about, see `open-step-by-step`",
+    ),
 ];
 
 /// The names of the methods that write, read from the store itself.
@@ -1377,6 +1392,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.note(tap(), &of_undecided, "Softer", 1, none).await?;
     check("note", said == Tapped::Refused(NO)).await?;
+    let now = Interrupting {
+        policy: order.policy,
+        signed_in: None,
+    };
+    let said = store.interrupt_with_note(tap(), &of_undecided, "Softer", 1, none, now);
+    check("interrupt_with_note", said.await? == Tapped::Refused(NO)).await?;
     let change = NewWords {
         of: OwnWords::Note {
             phase: &of_undecided,

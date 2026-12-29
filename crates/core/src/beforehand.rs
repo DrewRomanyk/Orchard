@@ -44,7 +44,7 @@ impl Ended {
             Self::TakenBack => "you took that back",
             Self::Dropped => "it was dropped",
             Self::LeftOut => "you went on without it",
-            Self::Design => "its design changed",
+            Self::Design => "its brief changed",
             Self::Waits => "its flag or what it waits for changed",
             Self::Account => "its account was taken away, or a phase started on another one",
             Self::SignedIn => "its tool does not say that the same person is signed in",

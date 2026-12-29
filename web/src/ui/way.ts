@@ -47,7 +47,7 @@ export function nowAt(task: Task, project: Project | undefined): At {
 export function wayOf(task: Task, project: Project | undefined): WayStep[] {
   const byPull = task.pullRequest !== undefined || project?.upstream !== undefined;
   const steps: { at: At; word: string }[] = [
-    { at: "design", word: "Design" },
+    { at: "design", word: "Brief" },
     ...task.phaseDetails.map((phase) => ({ at: { phase: phase.id }, word: phase.name })),
     { at: "ok", word: "Your OK" },
     ...(isSent(task) ? [

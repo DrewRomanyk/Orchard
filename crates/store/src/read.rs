@@ -24,6 +24,7 @@ use crate::{
     home::{self, Priorities, Step},
     identities::{self, Identity},
     initiatives::{asking, members},
+    interrupts::{EditsTo, InterruptView, interrupt},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
     limits::{AfterLimitView, LimitChoiceView, choices, view, views},
@@ -252,6 +253,10 @@ pub struct RunView {
     pub models: Option<Vec<Named>>,
     /// Whether the same agent goes on. `None` if nobody decided that, as for a Lead.
     pub agent: Option<NextAgent>,
+    /// The owner interrupted it, and no other run began with that.
+    pub interrupt: Option<InterruptView>,
+    /// Who gets what it had set aside. `None` if nobody does.
+    pub edits_to: Option<EditsTo>,
 }
 
 /// The name of a phase, and what was chosen for it on an account.
@@ -399,6 +404,8 @@ pub struct TaskSummary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InboxView {
     pub tasks: Vec<TaskSummary>,
+    /// Those of archived projects. Nothing in them waits, but somebody can still get a flag there.
+    pub put_away: Vec<TaskSummary>,
     /// The initiatives that ask whether they are complete.
     pub asking: Vec<AskingInitiative>,
     /// The projects that are paused now.
@@ -1022,9 +1029,10 @@ impl Store {
     /// What can wait for the owner, all of it from one moment. Nothing in an archived project does.
     pub async fn inbox(&self, space: &str) -> Result<InboxView> {
         let mut tx = self.0.begin().await?;
-        let mut tasks = summaries(&mut tx, space, None).await?;
+        let all = summaries(&mut tx, space, None).await?.into_iter();
         let archived = archives::ids(&mut tx, space).await?;
-        tasks.retain(|task| !archived.contains(&task.project));
+        let (put_away, tasks): (Vec<_>, Vec<_>) =
+            all.partition(|task| archived.contains(&task.project));
         let asking = asking(&mut tx, space, &tasks).await?;
         let mut paused = pauses::paused(&mut tx, space).await?;
         paused.retain(|project| !archived.contains(project));
@@ -1039,6 +1047,7 @@ impl Store {
         });
         Ok(InboxView {
             tasks,
+            put_away,
             asking,
             paused,
             projects: ranked.collect(),
@@ -1536,6 +1545,8 @@ async fn lead(
         settled!(),
         " AS settled, ",
         models!(),
+        ", ",
+        interrupt!(),
         "
         FROM runs r JOIN workers w USING(space,phase,generation)
         WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1"
@@ -1649,6 +1660,7 @@ impl RunView {
         let ending: Option<&str> = row.try_get("ending")?;
         let reference: Option<String> = row.try_get("aside_ref")?;
         let files: Option<i64> = row.try_get("aside_files")?;
+        let (interrupt, edits_to) = InterruptView::from(row)?;
         Ok(Self {
             generation: row.try_get("generation")?,
             account: row.try_get("account")?,
@@ -1670,6 +1682,8 @@ impl RunView {
             asks: Asks::from(row)?,
             models: named(row.try_get("models")?)?,
             agent: conversations::agent(row)?,
+            interrupt,
+            edits_to,
         })
     }
 }
@@ -1831,6 +1845,8 @@ async fn phase_summaries(
         settled!(),
         " AS settled, ",
         models!(),
+        ", ",
+        interrupt!(),
         "
         FROM runs r JOIN workers w USING(space,phase,generation)
         JOIN phases p ON p.space=r.space AND p.id=r.phase
@@ -2066,6 +2082,8 @@ const RUNS: &str = concat!(
     settled!(),
     " AS settled, ",
     models!(),
+    ", ",
+    interrupt!(),
     "
     FROM runs r JOIN workers w USING(space,phase,generation)
     JOIN phases p ON p.space=r.space AND p.id=r.phase

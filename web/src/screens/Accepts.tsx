@@ -323,7 +323,7 @@ function Always() {
       <h2 id={ALWAYS} tabIndex={-1} className={HEAD}>What still always comes to you</h2>
       <h3 className="font-semibold">Never the Lead’s</h3>
       <ul className="grid list-disc gap-1 pl-5">
-        <li>Every design. No task begins without your yes to it.</li>
+        <li>Every brief. No task begins without your yes to it.</li>
         <li>Going on without a phase, and reopening a result.</li>
         <li>Sending a pull request, merging and releasing. An accepted result is a branch here and nothing more.</li>
         <li>This page. No agent can change what it may accept.</li>
@@ -335,8 +335,8 @@ function Always() {
         <li>A review of it found something, or the worker names a gap.</li>
         <li>You made the independent review a condition, and it gave no clear word.</li>
         <li>The Lead answered a question of this phase itself. It would accept its own reading.</li>
-        <li>The design says something under Money, Permissions, Personal data or Release.</li>
-        <li>A heading of the design cannot be read for certain: it holds a hidden character, a letter that is not a plain one, such as an umlaut, or marks that hide one of these words.</li>
+        <li>The brief says something under Money, Permissions, Personal data or Release.</li>
+        <li>A heading of the brief cannot be read for certain: it holds a hidden character, a letter that is not a plain one, such as an umlaut, or marks that hide one of these words.</li>
         <li>The change touches a file that a check names in its command, or one that agents follow, such as AGENTS.md.</li>
         <li>The Lead cannot read all of the change, because it is too long or not a text. Or Orchard cannot tell what changed.</li>
         <li>You let its phase start by itself. So a phase has either a start by itself or a yes of the Lead, not both.</li>

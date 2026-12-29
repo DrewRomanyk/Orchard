@@ -1,3 +1,4 @@
+// Guards tap: how much of a limit the owner keeps, and that a tap from an old page changes nothing
 import type { Page } from "@playwright/test";
 import { audit, expect, test } from "./orchard.ts";
 

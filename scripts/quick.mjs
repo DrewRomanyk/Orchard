@@ -11,7 +11,7 @@ export const GUARDS = {
     "recover-approval", "review-a-pull-request", "show-proof", "sign-in", "survive-handoff", "talk-in-a-thread", "told-once", "who-accepts", "worker-tools"],
   room: ["agent_room", "checks", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "run-in-a-room", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
   accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
-  start: ["after-a-limit", "at-a-limit", "first-things-first", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "taken-up-again", "tries-again"],
+  start: ["after-a-limit", "at-a-limit", "first-things-first", "interrupt-an-agent", "interrupt-and-go-on", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "taken-up-again", "tries-again"],
   data: ["as-a-service", "go-back", "killed-host", "room-on-the-disk"],
   outside: ["act-on-an-artifact", "act-only-once", "act-without-asking", "ask-to-open", "git", "merged-is-live", "right-repository"],
   kinds: ["act-on-an-artifact", "bring-in-a-kind", "extensions", "kinds", "make-a-kind-yours", "merged-is-live", "overrides", "packs"],
@@ -40,7 +40,7 @@ const ROWS = [
   [/^crates\/core\//, ["rights", "start", "outside"]],
   [/^crates\/store\/src\/artifact_links\.rs$/, ["rights", "outside", "start"]],
   [/^crates\/store\/src\/(action_rules|artifact\w*|requests_outside|reviews|sendings|wishes)\.rs$/, ["rights", "outside"]],
-  [/^crates\/store\/src\/(beforehand|begin|conversations|leads|limits|pauses|read|threads|tries|waits)\.rs$/, ["rights", "start"]],
+  [/^crates\/store\/src\/(beforehand|begin|conversations|interrupts|leads|limits|pauses|read|threads|tries|waits)\.rs$/, ["rights", "start"]],
   [/^crates\/store\/src\/(board|comments|drafts|events|favorites|home|identities|lead_marks|values|words)\.rs$/, ["rights"]],
   [HOST(["demo", "feed", "moments", "reading"]), ["rights"]],
   [HOST(["bridge", "crowd", "door", "guard", "link", "owner", "proof", "reader", "readers", "room_tools", "run_file", "schema", "secret", "server", "tools", "turns", "types"]), ["rights", "room"]],
@@ -50,7 +50,7 @@ const ROWS = [
   [HOST(["fits", "follow", "found", "incoming", "may_create", "merges", "newer", "review_text", "reviews", "sending", "upstream"]), ["rights", "outside"]],
   [HOST(["acting", "agents_outside", "artifacts", "kinds", "kinds_copied", "kinds_different", "named_entries", "panel", "show", "who_may"]), ["rights", "outside", "kinds"]],
   [HOST(["runs"]), ALL],
-  [HOST(["asks", "beforehand", "begin", "brief", "conversations", "first", "lead", "limits", "threads"]), ["rights", "accounts", "start", "data"]],
+  [HOST(["asks", "beforehand", "begin", "brief", "conversations", "first", "interrupts", "lead", "limits", "threads"]), ["rights", "accounts", "start", "data"]],
   [HOST(["worker"]), ["rights", "room", "start", "data"]],
   [HOST(["attached", "plugins", "through"]), ["rights", "room", "accounts", "plugins"]],
   [/^(crates|contracts)\//, ALL],
@@ -59,6 +59,14 @@ const ROWS = [
 
 /** The programs that read a page of `docs`, by themselves or by how the Host has to come back. No other guard is about a page. */
 const READERS = { "docs/decisions/005-join.md": ["sign-in"], "docs/orchard.service": GUARDS.data };
+
+/**
+ * The process beside a worker or a check that ends all that this one left, how it finds that, and what may use how much. Its own tests are quick, and only systemd ends it as
+ * an owner's computer does. ready.sh makes the systemd for these tests.
+ */
+const OF_THE_GUARD = /^(crates\/runner\/src\/(guard|leash|below|group|limits)(\.rs$|\/)|scripts\/github\/ready\.sh$)/;
+/** Whether these files need the tests of Orchard as a service. `guards` are the programs that run for them, and `testsWith` those that a file is part of. */
+export const needsTheService = (files, guards, testsWith) => guards.includes("as-a-service") || files.some(file => OF_THE_GUARD.test(file) || testsWith(file).some(one => one.target === "as-a-service"));
 
 /** The names of those among these programs of Rust tests that guard what the files touch. */
 export function guardsOf(files, isUnknown, programs) {

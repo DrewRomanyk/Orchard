@@ -917,6 +917,36 @@ fn what_follows_a_run_waits_for_the_rest_but_an_answer_does_not() {
     orchard.stop();
 }
 
+/// The same agent goes on because the owner tapped, however little is left.
+#[test]
+fn an_interrupt_never_waits_for_the_rest() {
+    let place = Place::lasting();
+    signs_in(&place, "kim");
+    let orchard = Orchard::start(&place);
+    let project = settle_in(&place, &orchard);
+    let quick = "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n";
+    let works = "call get_brief {}\nsay I am in the middle of it.\nhang\n== run 2\n";
+    place.script("implement", &format!("{works}{quick}"));
+    let task = new_task(&orchard, &project, "Alarms");
+    orchard.start_phase(&task, "Implement");
+    orchard.until(&task, "Implement", |phase| {
+        phase["status"] == "working" && orchard.log_text(phase).contains("in the middle of it")
+    });
+    has_left(&place, 5);
+    orchard.tap(KEEPS, &json!({ "percent": 10 }));
+    let (path, mut body) = note(&orchard.task(&task), "Implement", "Leave the bell alone.");
+    body["interrupt"] = true.into();
+    orchard.tap(&path, &body);
+    until("the same agent goes on", || ran(&orchard, &task) == 2);
+    // What nobody taps does wait.
+    let next = new_task(&orchard, &project, "Bells");
+    let (path, body) = by_itself(&orchard, &orchard.task(&next), STAND_IN, &["Implement"]);
+    orchard.tap(&path, &body);
+    assert!(stuck(&orchard, &next).starts_with("Stand-in has 5% of its limit"));
+    assert_eq!(ran(&orchard, &next), 0);
+    orchard.stop();
+}
+
 /// The owner sets it while a start is between its look at the rest and its worker.
 #[test]
 fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
