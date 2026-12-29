@@ -1196,8 +1196,10 @@ export class Mock {
       if (part === "design") return { number: Number(more), text: found(w.texts.get(id)?.get(Number(more))) };
     }
     if (kind === "phases") {
-      const [phase] = this.phase(id);
+      const [phase, task] = this.phase(id);
       if (part === "log") return lines(id, more);
+      // Whoever reviews a change makes none. Only of somebody else's pull request it shows what is reviewed.
+      if (part === "changes" && isReview(phase) && !task.review) return { of: query.get("of") ?? "", from: phase.baseCommit ?? "nothing", to: query.get("of") ?? "", files: [], more: [] };
       if (part === "changes") return this.#changes(phase, query.get("of"), query.get("since"));
       if (part === "newer-base") {
         if (query.get("of") !== phase.newerBase || Number(query.get("save")) !== (phase.save?.number ?? 0)) throw outdated("The base branch or the work has something newer now. Look again.");

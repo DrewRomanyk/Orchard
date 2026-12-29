@@ -6,11 +6,12 @@ import { expect, plays, test, toApprove, type Orchard } from "./orchard.ts";
 test.describe.configure({ timeout: 240_000 });
 const PLAYED = { timeout: 90_000 };
 
-const hands = (more: object) => `call finish_phase ${JSON.stringify({ gaps: [], handled: "$ids", ...more })}\nfinish\n`;
-const BUILDS = `call get_brief {}\nwrite notes.md right\nwrite bells.txt one\nappend bells.txt two\n${hands({ summary: "It rings twice", handled: undefined })}`;
-const READS = (...findings: object[]) => `call get_brief {}\n${hands({ summary: "I read all of it.", handled: undefined, review: findings.length > 0 ? "findings" : "clear", findings })}`;
+const hands = (more: object) => `call finish_phase ${JSON.stringify({ gaps: [], ...more })}\nfinish\n`;
+const BUILDS = `call get_brief {}\nwrite notes.md right\nwrite bells.txt one\nappend bells.txt two\n${hands({ summary: "It rings twice" })}`;
+const READS = (...findings: object[]) => `call get_brief {}\n${hands({ summary: "I read all of it.", review: findings.length > 0 ? "findings" : "clear", findings })}`;
 const about = (finding: number, became: string, why: string) => ({ review: "$last:id@I read all of it.", finding, became, why });
-const REPAIRS = `call get_brief {}\ncall take_messages {}\nwrite bells.txt zero\nappend bells.txt one\n${hands({ summary: "It rings once", answered: [about(1, "repaired", "It rings once now."), about(2, "answered", "It follows the phone.")] })}`;
+// Its messages come first, because it copies from the brief what it answers.
+const REPAIRS = `call take_messages {}\ncall save_progress {"note": "Read the note", "handled": "$ids"}\nwrite bells.txt zero\nappend bells.txt one\ncall get_brief {}\n${hands({ summary: "It rings once", answered: [about(1, "repaired", "It rings once now."), about(2, "answered", "It follows the phone.")] })}`;
 
 const FOUND = [
   { weight: "small", text: "Ring softer.", evidence: "Read it.", place: { file: "bells.txt" } },
@@ -43,7 +44,12 @@ test("what a review of the change found goes to whoever built it with one tap, a
   const finding = (n: number) => review.getByRole("listitem", { name: `Finding ${n}`, exact: true });
   await expect(finding(1), "the heaviest comes first").toContainText("It rings a second time.");
   await expect(finding(3).getByRole("radio", { name: "Set aside" })).toBeChecked();
-  await expect(review.getByRole("button", { name: "Finding 1", exact: true })).toBeVisible();
+  // The step that reviews changed nothing itself, so the code comes from the one that built it.
+  const pin = review.getByRole("button", { name: "Finding 1", exact: true });
+  if (test.info().project.name === "phone") await review.getByRole("radio", { name: "Diff (2 files)" }).check();
+  await expect(review.getByRole("region", { name: "The code" })).toContainText("+two");
+  await pin.click();
+  await expect(finding(1)).toBeFocused();
   await finding(2).getByRole("radio", { name: "Ask" }).check();
   await finding(2).getByLabel("Your question").fill("Whose do you mean?");
   await audit(page);

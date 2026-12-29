@@ -152,10 +152,13 @@ interface Arrangement {
 }
 
 function Arranged(of: Arrangement) {
-  const { review, since } = of;
-  const reviewed = useRead(paths.read.changes(review.phaseId, review.commit));
-  const newest = useRead(since && paths.read.changes(since.id, since.save.commit));
-  const between = useRead(since && paths.read.changes(since.id, since.save.commit, review.commit));
+  const { review, since, view: { task } } = of;
+  // Under its own step there is nothing to see, because whoever reviews changes nothing.
+  const by = review.madeBy ?? review.phaseId;
+  const latest = since && (task.phaseDetails.find(({ id }) => id === by)?.save ?? since.save).commit;
+  const reviewed = useRead(paths.read.changes(by, review.commit));
+  const newest = useRead(latest && paths.read.changes(by, latest));
+  const between = useRead(latest && paths.read.changes(by, latest, review.commit));
   const now = since ? newest : reviewed;
   // Without the code there is still everything to decide about.
   const known = now.value !== undefined && (!since || between.value !== undefined || between.refusal !== undefined);
