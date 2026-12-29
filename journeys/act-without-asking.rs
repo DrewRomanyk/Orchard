@@ -963,6 +963,12 @@ fn rules_that_rest_wait_for_the_end_of_a_pause() {
 /// Each project has a rule of its own, so each asks for itself.
 #[test]
 fn a_paused_project_keeps_no_question_of_another_one_back() {
+    for says_no in [false, true] {
+        two_projects_ask(says_no);
+    }
+}
+
+fn two_projects_ask(says_no: bool) {
     let desk = Desk::open(Outside::new(), Orchard::start);
     let (host, task) = (&desk.host, &desk.task);
     let artifact = link(host, &desk.outside, "new-menu", task);
@@ -986,8 +992,7 @@ fn a_paused_project_keeps_no_question_of_another_one_back() {
     });
     assert_eq!(host.task(task).get("rulesRest"), None);
 
-    // The owner answers for one project only, so both questions stand there.
-    desk.goes_on();
+    // The owner answers for one project only: the other one asks after a no too, and both questions stand at once.
     let asks = || {
         let page = host.get(&at(&artifact, ""));
         let all = page["actions"].as_array().unwrap().iter();
@@ -995,10 +1000,14 @@ fn a_paused_project_keeps_no_question_of_another_one_back() {
         asks.map(|one| text(&one["id"]).to_owned())
             .collect::<Vec<_>>()
     };
-    until("asked at both", || (asks().len() == 2).then_some(()));
-    let no = format!("/api/actions/{}/decline", asks()[0]);
-    host.tap(&no, &json!({}));
-    assert_eq!(asks().len(), 1);
+    if says_no {
+        let no = format!("/api/actions/{}/decline", asks()[0]);
+        host.tap(&no, &json!({}));
+    }
+    desk.goes_on();
+    let many = if says_no { 1 } else { 2 };
+    until("asked here", || host.task(task).get("rulesRest").cloned());
+    assert_eq!(asks().len(), many);
     desk.host.stop();
 }
 
