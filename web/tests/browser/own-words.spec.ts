@@ -367,6 +367,8 @@ test("the key for Interrupt becomes a start only if the owner says so, once the 
   orchard.mock.changed([], [], [one.id]);
   await expect(send(page)).toHaveText("Send");
   await expect(others(page)).toHaveCount(0);
+  // However quick the owner is, what they send after a message that went out is no second try of the tap before it.
+  await page.evaluate(() => { const from = performance.now(); performance.now = () => from; });
   await box.press(`${mod}+Enter`);
   await expect(page.getByText("No agent is at work here any more, so nothing was sent. Send it as a new message if you want to.")).toBeVisible();
   await audit(page);

@@ -73,6 +73,7 @@ export function useWays(tap: RefObject<HTMLButtonElement | null>, account: Accou
     if (why !== undefined) return refuse(<><b>{NAMES[way]} is not possible now,</b> so nothing was sent. <Inert text={why} /></>);
     if (way === "interrupt" && had !== run) return refuse(<>This is another run than the one that was at work when you wrote this, so nothing was stopped. Interrupt once more if you mean it.</>);
     say(undefined);
+    refused.current = undefined;
     return way;
   };
   // A tap that the button does not take leaves nothing behind for the next one.
