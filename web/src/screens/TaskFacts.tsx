@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Project, Run, Task } from "../api/types.ts";
+import { Outside } from "../components/icons.tsx";
 import { PanelTitle } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Facts, More, Quote, WaitPage, When } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
-import { href } from "../ui/route.ts";
+import { href, usePlace } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { placeIn } from "../ui/way.ts";
 import { accountName, count, list, modelWord, runWord, short, steeredSays } from "../ui/words.ts";
@@ -25,9 +26,13 @@ export function TaskPanel({ id }: { id: string }) {
   const loaded = useRead(paths.read.task(id));
   const projects = useRead(paths.read.projects).value;
   const accounts = useAccounts().value;
+  // From a chip it opens beside any page, and then it says which one it is.
+  const { path } = usePlace();
+  const here = path[0] === "tasks" ? path[1] : undefined, title = loaded.value?.title;
   return (
     <>
-      <PanelTitle name="This task">This task</PanelTitle>
+      {here === id ? <PanelTitle name="This task">This task</PanelTitle>
+        : <PanelTitle name={title ?? "Task"} end={<a href={href(["tasks", id])} aria-label="Open the task" title="Open the task" className="-my-2 grid size-8 shrink-0 place-items-center rounded-md text-foreground hover:bg-hover touch:size-touch"><Outside className="size-4" /></a>}>{title === undefined ? "Task" : <Inert text={title} />}</PanelTitle>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-5 pt-5 pb-10">
         <WaitPage of={loaded} name="task">{(task) => <About task={task} project={projects?.find((one) => one.id === task.projectId)} accounts={accounts} />}</WaitPage>
       </div>

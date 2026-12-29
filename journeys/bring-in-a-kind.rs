@@ -255,6 +255,55 @@ fn what_is_no_kind_or_not_orchards_to_replace_is_refused() {
     host.stop();
 }
 
+/// Orchard deletes its old copies there, and nothing else.
+#[test]
+fn what_the_owner_puts_beside_the_copies_of_a_kind_stays() {
+    let mine = Mine::new();
+    let (program, says) = mine.outside.place.program_that_writes_down_what_it_says();
+    let host = Orchard::start_with(&program, &mine.outside.place, &[]);
+    host.tap(KINDS, &mine.named());
+    let place = mine.copies()[0].parent().unwrap().to_owned();
+    let owners = [place.join("photos-2026"), place.join("0".repeat(63))];
+    for one in &owners {
+        fs::create_dir(one).unwrap();
+        fs::write(one.join("only-here.txt"), "Valuable").unwrap();
+    }
+    let all_stay = || owners.iter().all(|one| one.join("only-here.txt").exists());
+
+    // As a crash leaves it while the list is written. It is no reason to keep the folder.
+    fs::write(place.join("copies.new"), "[").unwrap();
+
+    let first = mine.copies();
+    mine.version("1.0.0", "1.1.0");
+    host.tap(KINDS, &mine.named());
+    until("the old copy is deleted", || {
+        first.iter().any(|one| !one.exists()).then_some(())
+    });
+    assert!(all_stay());
+    host.tap(&format!("{KIND}/take-out"), &out(&shown(&host)));
+    until("the last copy is deleted", || {
+        (mine.copies().len() == owners.len()).then_some(())
+    });
+    assert!(all_stay());
+
+    // It can come back, and goes with its folder once nothing of the owner's is left there.
+    host.tap(KINDS, &mine.named());
+    assert_eq!(mine.copies().len(), owners.len() + 1);
+    owners
+        .iter()
+        .for_each(|one| fs::remove_dir_all(one).unwrap());
+    fs::write(place.join("copies.new"), "[").unwrap();
+    host.tap(&format!("{KIND}/take-out"), &out(&shown(&host)));
+    until("its folder is deleted", || (!place.exists()).then_some(()));
+    host.stop();
+    let says = fs::read_to_string(&says).unwrap();
+    for one in &owners {
+        let named = format!("Orchard does not know {}, so it stays.", one.display());
+        assert!(says.contains(&named), "{says}");
+    }
+    assert!(!says.contains("copies.new"), "{says}");
+}
+
 /// Until all of it is there, the files are somebody else's, and a list among them is not Orchard's.
 #[test]
 fn a_copy_that_was_not_finished_is_no_kind_and_goes_away() {
@@ -263,7 +312,11 @@ fn a_copy_that_was_not_finished_is_no_kind_and_goes_away() {
     host.tap(KINDS, &mine.named());
     agree(&host);
     let before = shown(&host);
-    let left = mine.outside.place.data().join("kinds-copied/.new-0011");
+    let left = mine
+        .outside
+        .place
+        .data()
+        .join("kinds-copied/.new-00112233445566ff");
     let private = |mode| fs::Permissions::from_mode(mode);
     fs::create_dir_all(left.join("sub")).unwrap();
     for file in ["kind.json", "main.mjs"] {
