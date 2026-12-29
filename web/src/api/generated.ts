@@ -1167,15 +1167,23 @@ export type Clearable = {
   id: string,
   /** The project, or the path of the folder that threads read. Not Orchard's words, so inert text. */
   of: string,
+  /** What the disk has again without it, at most: a copy can share its blocks with another file. */
   bytes: number,
   /** Another one once something in it changed. */
   version: number,
 };
 
 export type Cleared = {
+  /** The time of the tap. */
   at: string,
+  /** At most, as `Clearable.bytes`. */
   bytes: number,
-  /** How many stayed, because somebody uses them or they may be the only copy. */
+  /**
+   * How many are cleared and still take room, because the system did not remove them. Orchard
+   * tries that again by itself.
+   */
+  later: number,
+  /** How many stayed, because somebody uses them, they changed or they may be the only copy. */
   stayed: number,
 };
 
@@ -4905,9 +4913,11 @@ export type Storage = {
   /** The next answer says something newer. */
   isMeasuring: boolean,
   isClearing: boolean,
+  /** It could not be read the last time. Orchard tries again when somebody looks some minutes later. */
+  couldNotMeasure: boolean,
   /** Absent if the system does not say. */
   disk?: DiskNow,
-  /** Absent until all of it was read once. */
+  /** Absent until all of it was read, and once that failed or a tap found that it is not true any more. */
   measured?: Measured,
   /** What the last tap cleared since Orchard started. */
   cleared?: Cleared,
@@ -4917,8 +4927,9 @@ export type Storage = {
  * What something on the disk is for. They come in this order.
  * - `projects`: Orchard's own copies of the projects with every save, the Lead's notes and the edits
  * of threads. It can be the only copy.
- * - `working`: the folders of agents and checks. They go once those end.
- * - `record`: tasks, conversations, evidence and what tools wrote about bad ends.
+ * - `working`: the folders of agents and checks, what a tool keeps so that the same agent can go on,
+ * and what tools wrote about bad ends. All of it goes by itself.
+ * - `record`: tasks, conversations, logs and evidence.
  * - `kept`: folders with something that no save can hold. The owner decides about them.
  * - `downloads`: what the owner prepared for checks.
  * - `copies`: Orchard's copies of folders that threads read.

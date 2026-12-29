@@ -275,14 +275,16 @@ fn id_of(copy: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
-/// Another one whenever something in there changed. A page reads it as a number of JavaScript, which
-/// is exact for 53 bits.
+/// Another one whenever something in there changed, in as many bits as the page holds exactly.
 fn version(size: Size) -> i64 {
     number(size.state >> 11)
 }
 
+/// The page holds whole numbers exactly up to this one.
+const EXACT: u64 = (1 << 53) - 1;
+
 fn number(bytes: u64) -> i64 {
-    i64::try_from(bytes).unwrap_or(i64::MAX)
+    bytes.min(EXACT).cast_signed()
 }
 
 /// By its name in the data folder, or in `private` there. The projects come first, because a copy from
@@ -338,6 +340,23 @@ fn sizes(places: &Places, goes_on: impl Fn() -> bool) -> Option<(Vec<StorageUse>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_size_and_no_version_is_larger_than_the_page_can_hold() {
+        let most = Size {
+            bytes: u64::MAX,
+            freed: u64::MAX,
+            touched: std::time::SystemTime::now(),
+            state: u64::MAX,
+        };
+        assert_eq!(number(most.bytes), (1 << 53) - 1);
+        assert_eq!(version(most), (1 << 53) - 1);
+        let other = Size {
+            state: u64::MAX - (1 << 11),
+            ..most
+        };
+        assert_ne!(version(other), version(most));
+    }
 
     #[test]
     fn everything_in_the_data_folder_counts_once_and_under_its_name() {

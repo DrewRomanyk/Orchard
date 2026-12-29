@@ -1,15 +1,24 @@
 [
   {
+    "couldNotMeasure": false,
     "folder": "/home/owner/.local/share/orchard",
     "isClearing": false,
     "isMeasuring": true
   },
   {
+    "couldNotMeasure": true,
+    "folder": "/home/owner/.local/share/orchard",
+    "isClearing": false,
+    "isMeasuring": false
+  },
+  {
     "cleared": {
       "at": "2026-12-21T22:20:00Z",
       "bytes": 1200000000,
+      "later": 1,
       "stayed": 1
     },
+    "couldNotMeasure": false,
     "disk": {
       "free": 210000000000,
       "reserve": 10000000000,

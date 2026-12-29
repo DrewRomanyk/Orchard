@@ -1226,6 +1226,8 @@ fn a_tap_clears_what_can_be_made_again_and_nothing_else() {
     let repo = format!("copy {}", world.place.repo().display());
     assert_eq!(clearable(&shown), [&*downloads, &*repo]);
     assert_eq!(shown["disk"]["free"], 200_000_000_000_i64);
+    let said = shown["measured"]["clearable"][0]["bytes"].as_i64().unwrap();
+    assert!((3_000_000..5_000_000).contains(&said), "{shown}");
     for (is, least) in [
         ("downloads", 6_000_000),
         ("kept", 3_000_000),

@@ -373,7 +373,9 @@ mod tests {
         let set = |name: &str| fs::File::open(own.join(name)).unwrap().set_modified(far);
         set("shared").unwrap();
         let before = Size::of(&own).unwrap();
-        fs::write(own.join("inside"), vec![2; 1024 * 1024 + 1]).unwrap();
+        // As large as before. A kernel can move its clock in steps of some milliseconds.
+        std::thread::sleep(Duration::from_millis(50));
+        fs::write(own.join("inside"), vec![2; 1024 * 1024]).unwrap();
         let after = Size::of(&own).unwrap();
         assert_eq!(after.touched, before.touched);
         assert_ne!(after.state, before.state);

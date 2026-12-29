@@ -21,7 +21,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await audit(page);
     // What it would take is read before the yes, on the button and not in the middle.
     await clear(page).getByRole("button", { name: "Clear up to 3.1 GB…" }).click();
-    await expect(question(page).getByRole("listitem")).toHaveText(["Orchard2.4 GB", "/Users/drew/code/website640 MB", "/Users/drew/code/guide38 MB"]);
+    await expect(question(page).getByRole("listitem")).toHaveText(["Orchard2.4 GB", "/home/owner/code/website640 MB", "/home/owner/code/guide38 MB"]);
     await audit(page);
     await question(page).getByRole("button", { name: "Keep it" }).click();
     await expect(question(page)).toHaveCount(0);
@@ -127,7 +127,7 @@ test("a page that cannot be added up says so instead of going on for ever", asyn
 test("the name of a project and the path of a folder are only text", async ({ page, orchard }) => {
   const [downloads, copy] = orchard.mock.storage.clearable;
   downloads!.of = '<img src=x onerror="alert(1)"> [Clear](https://evil.example)';
-  copy!.of = "/Users/drew/\u202Eevorppa";
+  copy!.of = "/home/owner/\u202Eevorppa";
   await open(orchard);
   await clear(page).getByRole("button").click();
   await expect(question(page).getByRole("listitem").first()).toContainText('<img src=x onerror="alert(1)"> [Clear](https://evil.example)');

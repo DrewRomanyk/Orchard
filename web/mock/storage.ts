@@ -19,8 +19,8 @@ export class Stored {
   readonly goesLater = new Set<string>();
   clearable: Clearable[] = [
     { is: "downloads", id: "prj-orchard", of: "Orchard", bytes: 2.4 * GB, version: 1 },
-    { is: "copy", id: "0f3a", of: "/Users/drew/code/website", bytes: 640 * MB, version: 1 },
-    { is: "copy", id: "77c1", of: "/Users/drew/code/guide", bytes: 38 * MB, version: 1 },
+    { is: "copy", id: "0f3a", of: "/home/owner/code/website", bytes: 640 * MB, version: 1 },
+    { is: "copy", id: "77c1", of: "/home/owner/code/guide", bytes: 38 * MB, version: 1 },
   ];
   /** Without what can be cleared, which is counted from the list. */
   others: StorageUse[] = [
@@ -38,7 +38,7 @@ export class Stored {
     const of = (is: Clearable["is"]) => this.clearable.reduce((all, one) => all + (one.is === is ? one.bytes : 0), 0);
     const uses = this.others.map(({ is, bytes }) => ({ is, bytes: bytes + (is === "downloads" ? of("downloads") : is === "copies" ? of("copy") : 0) }));
     return {
-      folder: "/Users/drew/.local/share/orchard", isMeasuring: this.isMeasuring, isClearing: this.isClearing, couldNotMeasure: this.couldNotMeasure,
+      folder: "/home/owner/.local/share/orchard", isMeasuring: this.isMeasuring, isClearing: this.isClearing, couldNotMeasure: this.couldNotMeasure,
       ...(this.disk && { disk: this.disk }),
       ...(this.measured && { measured: { at, uses, isShort: this.isShort, clearable: this.clearable } }),
       ...(this.cleared && { cleared: this.cleared }),
