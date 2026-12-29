@@ -494,6 +494,121 @@ fn a_phase_says_which_steps_its_agent_does() {
     assert_eq!(serde_json::from_value::<Snapshot>(saved).unwrap(), snapshot);
 }
 
+#[test]
+fn a_workflow_says_what_is_optional_and_when_it_is_worth_having() {
+    let step = |name: &str, more: Value| {
+        let mut step = json!({"name": name, "purpose": "Do it.", "readOnly": true, "skills": [],
+            "proof": "It is done."});
+        let more = more.as_object().unwrap().clone();
+        step.as_object_mut().unwrap().extend(more);
+        step
+    };
+    let when = "When it is live.";
+    let write = || step("Write", json!({"readOnly": false}));
+    let fix = || step("Fix", json!({"readOnly": false, "optional": when}));
+    let plain = |name: &str| step(name, json!({}));
+    let optional = |name: &str| step(name, json!({"optional": when}));
+    let asks = json!({"decides": "lead", "needs": ["independent_review"]});
+    let phase = |name: &str, steps: Vec<Value>| json!({"name": name, "steps": steps});
+    let perhaps =
+        |name: &str, steps: Vec<Value>| json!({"name": name, "optional": when, "steps": steps});
+    let long = "a".repeat(201);
+
+    for (phases, expected) in [
+        (
+            json!([write(), step("B", json!({"optional": long}))]),
+            "optional of phase 2",
+        ),
+        (
+            json!([
+                phase("A", vec![write()]),
+                json!({"name": "B", "optional": " ", "steps": [plain("B")]})
+            ]),
+            "optional of phase 2",
+        ),
+        (
+            json!([phase(
+                "A",
+                vec![write(), step("B", json!({"optional": "a\nb"}))]
+            )]),
+            "optional of step 2 of phase 1",
+        ),
+        (
+            json!([optional("A"), step("Fix", json!({"optional": when}))]),
+            "nothing to do",
+        ),
+        (
+            json!([perhaps("A", vec![write()]), perhaps("B", vec![plain("B")])]),
+            "nothing to do",
+        ),
+        (
+            json!([phase("A", vec![write()]), phase("B", vec![optional("B")])]),
+            "phase 2 has only optional steps",
+        ),
+        // The owner could switch off what these need.
+        (
+            json!([plain("A"), fix(), step("B", json!({"review": true}))]),
+            "nothing to review",
+        ),
+        (
+            json!([
+                phase("A", vec![plain("A")]),
+                perhaps("B", vec![write()]),
+                phase("C", vec![step("C", json!({"review": true}))])
+            ]),
+            "nothing to review",
+        ),
+        (
+            json!([
+                write(),
+                step("B", json!({"review": true, "optional": when})),
+                step("C", json!({"accept": asks}))
+            ]),
+            "accept of phase 3 needs independent_review, but the review is optional",
+        ),
+    ] {
+        let why = refusal(expected, |pack| {
+            change(pack, RECIPE, &json!({"phases": phases}));
+        });
+        assert!(why.contains(expected), "{expected}: {why}");
+    }
+
+    let folder = example();
+    let pack = folder.path().join("pack");
+    let phases = json!([
+        phase("Build", vec![optional("Look first"), write(), fix()]),
+        perhaps(
+            "Watch",
+            vec![
+                step("Undo", json!({"readOnly": false})),
+                step("Review", json!({"review": true, "accept": asks})),
+                step("Read the logs", json!({"accept": asks, "optional": when})),
+            ]
+        ),
+    ]);
+    change(&pack, RECIPE, &json!({"phases": phases}));
+    let loaded = Pack::load(&pack).unwrap();
+    let snapshot = loaded.snapshot("example/describe-a-release").unwrap();
+    let said: Vec<_> = (snapshot.workflow.steps.iter())
+        .map(|step| (step.optional.is_some(), step.phase_optional.is_some()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (true, false),
+            (false, false),
+            (true, false),
+            (false, true),
+            (false, true),
+            (true, true)
+        ]
+    );
+    let saved = serde_json::to_value(&snapshot).unwrap();
+    assert_eq!(saved["workflow"]["phases"][3]["phaseOptional"], when);
+    assert_eq!(saved["workflow"]["phases"][1].get("optional"), None);
+    assert_eq!(serde_json::from_value::<Snapshot>(saved).unwrap(), snapshot);
+}
+
 /// What an owner confirmed counts for exactly this text, and tasks from before keep it.
 #[test]
 fn a_flat_list_is_kept_as_it_always_was() {
@@ -664,7 +779,8 @@ fn a_pack_that_cannot_be_read_is_not_passed_over() {
     let mode = |mode| fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
     mode(0o000);
     if fs::read_dir(&locked).is_ok() {
-        return; // Nothing is locked for the administrator.
+        println!("Not tried: nothing is locked for the administrator.");
+        return;
     }
     for places in [vec![place.path().into()], vec![locked.clone()]] {
         let loaded = load_places(&places);

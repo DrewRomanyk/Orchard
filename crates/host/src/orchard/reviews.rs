@@ -199,6 +199,8 @@ impl Orchard {
                 snapshot: &kept.text,
                 phases: &phases,
                 initiative: None,
+                optional: &[],
+                advice: &[],
             };
             (task, one.review(!new.checks.is_empty()))
         });

@@ -3,7 +3,7 @@
 // What may be tried on GitHub's computers, when a try has to wait or go, and what is said of it. GitHub is played here.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -179,7 +179,7 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "orchard-try-")));
   repo = join(root, "repo");
   for (const folder of ["bin", "home", "repo/scripts", "repo/journeys"]) mkdirSync(join(root, folder), { recursive: true });
-  for (const name of readdirSync(join(ROOT, "scripts")).filter(name => /(?<!\.test)\.mjs$/.test(name))) writeFileSync(join(repo, "scripts", name), readFileSync(join(ROOT, "scripts", name)));
+  cpSync(join(ROOT, "scripts"), join(repo, "scripts"), { recursive: true, filter: from => statSync(from).isDirectory() || from.endsWith(".mjs") });
   writeFileSync(join(repo, "journeys/a.rs"), "");
   git("init", "--quiet");
   git("add", ".");
@@ -208,7 +208,12 @@ function gitHub(file) {
     for (const [at, how] of Object.entries(hub.then.shift() ?? {})) if (run(at)) Object.assign(run(at), how);
   } else if (what === "cancel") Object.assign(run(id), { status: "completed", conclusion: "cancelled" });
   else if (what === "jobs") said.push({ jobs: run(id).jobs ?? [{ id: 9, conclusion: "success", started_at: "2026-12-29T00:00:05Z", steps: [{ name: "Tools", conclusion: "success", started_at: "2026-12-29T00:00:05Z", completed_at: "2026-12-29T00:00:35Z" }] }] });
-  else if (/\/logs$/.test(path)) process.stdout.write(hub.log);
+  else if (/\/logs$/.test(path)) {
+    // In the words of 2.86.0 and of 2.108.0.
+    const more = "--allow-escape-sequences", isAsked = args.includes(more);
+    const no = hub.isOld ? isAsked && `unknown flag: ${more}` : hub.log.includes("\x1b") && !isAsked && `the response contains terminal escape sequences; pass ${more} to output it anyway`;
+    if (no) { console.error(no); process.exitCode = 1; } else process.stdout.write(hub.log);
+  }
   else said.push(run(id));
   if (said.length > 0) console.log(JSON.stringify(said[0]));
   put();
@@ -315,6 +320,20 @@ test("a few bad answers of GitHub lose no try, and if it stays silent there is n
   assert.equal(silent.code, 3, silent.said);
   assert.match(silent.said, /\nNO RESULT, because this script could not go on: gh: Not Found/);
   assert(silent.asked.some(one => one.includes("runs/100/cancel")), "nobody would read it any more");
+  assert(!silent.asked.some(one => one.includes("--allow-escape-sequences")), "a missing log is no refusal");
+});
+
+test("a log with colours is read with every gh, one that refuses them and one that knows no switch for them", async () => {
+  const green = "2026-12-29T00:00:00Z \x1b[32mgreen\x1b[0m \x9b31mred \x1b]0;title\x07 \x08end\r\n", good = { then: [{}, {}, { 100: DONE }], log: green + logOf(END) };
+  for (const isOld of [false, true]) {
+    const { code, said, asked } = await tries({ ...good, isOld }, "journeys/a.rs");
+    assert.equal(code, 0, said);
+    assert.equal(asked.filter(one => one.includes("/logs")).length, isOld ? 1 : 2, "it asks at once, and waits for nothing");
+    assert(readFileSync(join(root, "home/.cache/orchard/tries/100.log"), "utf8").startsWith("2026-12-29T00:00:00Z green red  end\r\n"), "nothing in it steers a terminal");
+  }
+  const { code, said } = await tries({ ...good, log: logOf({ ...END, passed: 0, failed: 1, code: 1, tests: ["a it_\x1b[2Jbreaks"], why: "left\x9b31m\nright\x07" }) }, "journeys/a.rs");
+  assert.equal(code, 1, said);
+  assert.match(said, /\n {2}a it_breaks\n\nleft\nright\n/);
 });
 
 test("whoever stops the script stops its try too, and leaves the door", async () => {

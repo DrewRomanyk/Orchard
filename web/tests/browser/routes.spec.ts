@@ -9,6 +9,9 @@ const THREAD = "Why do people leave the first run?";
 /** In the sidebar it is a sign without a word. */
 const NEW_THREAD = "$";
 const ADDRESSES: Record<string, Address[]> = {
+  "from when a new initiative became a prompt": [
+    ["#/new-initiative", "New initiative", undefined],
+  ],
   "from when a new task could begin a new project": [
     ["#/new", "New task", undefined],
     ["#/drafts/1", "This draft is not here any more", undefined],

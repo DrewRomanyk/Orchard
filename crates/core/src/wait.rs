@@ -19,16 +19,15 @@ pub enum Step {
 pub const FIRST: Step = Step::Phase(1);
 
 impl Step {
-    /// The first step that is not finished. A task that is merged or dropped is at none. `accepted`
-    /// is how many phases in a row have a result that was accepted. One that was left out never
-    /// counts, because then the task has a result.
-    pub fn of(task: &point::Task<'_>, accepted: u32) -> Option<Self> {
+    /// The first step that is not finished. A task that is merged or dropped is at none. `next` is the
+    /// first phase without an accepted result, and counts only while the task has none either.
+    pub fn of(task: &point::Task<'_>, next: u32) -> Option<Self> {
         if task.dropped || task.stands(Point::Merged) {
             None
         } else if !task.approved {
             Some(Self::Designing)
         } else if task.result.is_none() {
-            Some(Self::Phase(accepted + 1))
+            Some(Self::Phase(next))
         } else {
             Some(Self::Merging)
         }
@@ -953,13 +952,13 @@ mod tests {
             }]
         };
         let new = Task::default();
-        assert_eq!(Step::of(&new, 0), Some(Step::Designing));
+        assert_eq!(Step::of(&new, 1), Some(Step::Designing));
         let approved = Task {
             approved: true,
             ..new
         };
-        assert_eq!(Step::of(&approved, 0), Some(FIRST));
-        assert_eq!(Step::of(&approved, 1), Some(Step::Phase(2)));
+        assert_eq!(Step::of(&approved, 1), Some(FIRST));
+        assert_eq!(Step::of(&approved, 2), Some(Step::Phase(2)));
         let accepted = Task {
             result: Some("r1"),
             flag: Some("new"),
@@ -979,7 +978,7 @@ mod tests {
                 dropped: true,
                 ..task
             };
-            assert_eq!(Step::of(&dropped, 0), None);
+            assert_eq!(Step::of(&dropped, 1), None);
         }
     }
 

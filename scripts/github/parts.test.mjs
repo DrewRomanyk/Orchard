@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
 import { TRUNK } from "../trunk.mjs";
-import { coveredBy, hasRepeated } from "../what-ran.mjs";
+import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
 import { gaps, PAGE, partsOf, result } from "./parts.mjs";
 
 const SHA = "a".repeat(40), OLD = "b".repeat(40);
@@ -137,6 +137,51 @@ test("one failure anywhere is a failure, also beside a part that is missing", ()
   }
 });
 
+/** One failure as a part tells it, after it was tried again there. */
+const failed = (name, more = {}) => ({ file: "journeys/a.rs", name, step: RUST, commit: SHA, is: "held", why: "no check passes with a test that failed", tries: { of: 6, passed: 6 }, load: { then: 9, again: 3 }, first: "it broke", said: "it broke", ...more });
+/** All of `main`, of which `failures` failed, each in another part of Rust. */
+const wholeWith = (failures, spoil = told => told) => {
+  const its = { ...plan, since: SHA, guarded: [] }, told = good(its).map(one => ({ ...one, since: SHA, what: "the whole", failures: [], unnamed: [] }));
+  const rust = told.filter(one => one.part.startsWith("rust"));
+  failures.forEach((one, at) => {
+    const part = rust[at % rust.length];
+    part.steps.find(step => step.name === RUST).is = "FAIL";
+    part.failures.push(one);
+  });
+  return result({ plan: its, told: spoil(told), commit: SHA, seconds: 1000, what: "the whole" });
+};
+
+test("all of trunk passes only with each of its parts, and none that was cut counts", () => {
+  assert.match(wholeWith([]).title, /^Passed the whole: \d+ tests, \d+ skipped, in 17 min\./);
+  for (let at = 0; at < good().length; at++) {
+    for (const spoil of [told => told.toSpliced(at, 1), told => told.with(at, { ...told[at], isStopped: true })]) assert.equal(wholeWith([], spoil).state, "error", `${spoil} at ${good()[at].part}`);
+  }
+});
+
+test("a failure of all of trunk is by chance only if the tries of all parts together say so, and no part is missing", () => {
+  const { state, title, text } = wholeWith([failed("test_1"), failed("test_2")]);
+  assert.deepEqual([state, title], ["failure", "Red by chance only: 2 tests passed in all tries"]);
+  assert.match(text, /^The verdict: FAILED: 2 tests passed in all tries, and still counts$/m);
+  // Each part has only one of them, and all together are too many.
+  assert.match(wholeWith([1, 2, 3, 4].map(one => failed(`test_${one}`))).title, /^Red, and real: /);
+  assert.match(wholeWith([failed("test_1"), failed("test_2", { is: "real", tries: { of: 6, passed: 3 } })]).title, /^Red, and real: /);
+  // A step that failed without a test that can run again, beside one by chance.
+  assert.match(wholeWith([failed("test_1")], told => told.with(0, { ...told[0], unnamed: [{ name: "Contracts", tests: [] }] })).title, /^Red, and real: /);
+  // The part that failed named its tests, and one is in no part.
+  const lost = wholeWith([failed("test_1")], told => {
+    stepOf(told, "rust:2/3", RUST).share.ran.pop();
+    return told;
+  });
+  assert.deepEqual([lost.state, /^Failed, and no part ran 1 of 10 tests of /.test(lost.title)], ["failure", true], lost.title);
+  // It ended before it named them.
+  assert.match(wholeWith([failed("test_1")], told => {
+    delete stepOf(told, "rust:1/3", RUST).share;
+    return told;
+  }).title, /^Red by chance only: /);
+  const without = wholeWith([failed("test_1")], told => told.filter(one => one.part !== "host"));
+  assert.deepEqual([without.state, without.title], ["failure", "Failed, and host is missing"]);
+});
+
 test("what a test prints cannot make the whole look good", () => {
   const told = good();
   stepOf(told, "rust:1/3", RUST).said += "\nWhat ran: the quick check, 1.0 s:\npass      1.0 s  Repository\nAll that guards data, start ran.\n";
@@ -145,7 +190,7 @@ test("what a test prints cannot make the whole look good", () => {
 
 test("a page that only others need is no reason for a build", () => {
   const { build, behind, alone } = partsOf({ steps: ["Web: build the page", "Repository", "Browser: test:browser"].map(name => ({ name, kind: kindOf(name), seconds: 0 })) });
-  assert.deepEqual([build, behind, alone], [[], [], ["small", "pages"]]);
+  assert.deepEqual([build, behind, alone], [[], [], ["pages", "small"]], "the longest first, because all of trunk does not begin at once");
 });
 
 test("the divided parts of two checks fit into the 20 jobs that GitHub gives at once, and the tests with a real Host are divided only for their repeats", () => {
@@ -223,11 +268,12 @@ test("one place switches all of it off while the repository is private", () => {
 });
 
 test("the result waits for every job in which something runs", () => {
-  const parts = Object.keys(jobs).filter(name => name !== "result");
+  // This one only hands on what the result found.
+  const parts = Object.keys(jobs).filter(name => !["result", "chance"].includes(name));
   assert.deepEqual(/^ {4}needs: \[(.+)\]$/m.exec(jobs.result)[1].split(", ").sort(), parts.sort());
 });
 
-test("exactly one of the two workflows checks a pull request, and a push only reaches the owner's computers", () => {
+test("exactly one of the two workflows checks a pull request, and a push gets both once the repository is public", () => {
   const own = readFileSync(new URL("../../.github/workflows/check.yml", import.meta.url), "utf8");
   const holds = (text, github) => new Function("github", "needs", "always", `return ${text.replace(/^\$\{\{ (.+) \}\}$/, "$1")}`)(github, { plan: { outputs: planned(github) } }, () => true);
   const kindOfEvent = /^ {2}KIND: \$\{\{ (.+) \}\}$/m.exec(flow)[1].replaceAll("github.event.pull_request.labels.*.name", "[]").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.").replace("contains(", "((all, one) => all.includes(one))(");
@@ -238,19 +284,24 @@ test("exactly one of the two workflows checks a pull request, and a push only re
     for (const event_name of ["push", "pull_request"]) {
       const github = { event_name, event: { repository: { private: isPrivate }, ...(event_name === "pull_request" && { action: "opened", pull_request: { draft: false } }) } };
       const here = new RegExp(`^ {2}${event_name}:$`, "m").test(flow) && holds(ifOf("result"), github), there = Boolean(holds(/^ {4}if: (.+)$/m.exec(own)[1], github));
-      assert.deepEqual([here, there], event_name === "push" || isPrivate ? [false, true] : [true, false], `${event_name}, private: ${isPrivate}`);
+      assert.deepEqual([here, there], isPrivate ? [false, true] : [true, event_name === "push"], `${event_name}, private: ${isPrivate}`);
     }
   }
   // Groups count for the whole repository, and check.yml takes its own before GitHub skips its job.
   assert.match(flow, /^ {2}group: github-\$\{\{ /m);
+  // Of trunk one goes on to its end, and only the newest waits. A pull request has a group of its own.
+  const [, group] = /^ {2}group: github-\$\{\{ (.+) \}\}$/m.exec(flow), [, cancels] = /^ {2}cancel-in-progress: \$\{\{ (.+) \}\}$/m.exec(flow);
+  const of = (text, github) => new Function("github", `return ${text}`)(github);
+  for (const [github, name, isCut] of [[{ event_name: "push", ref_name: TRUNK, event: {} }, TRUNK, false], [{ event_name: "pull_request", ref_name: "7/merge", run_id: 1, event: { action: "synchronize", number: 7 } }, 7, true]]) assert.deepEqual([of(group, github), of(cancels, github)], [name, isCut]);
   assert.doesNotMatch(own, /^ {2}group: github-/m);
 });
 
 test("a job in which tests run can write nothing and has no token beside them", () => {
   assert.match(flow, /^permissions:\n {2}contents: read\n(?=\S)/m);
   const writes = Object.keys(jobs).filter(name => /: write/.test(jobs[name]) || /permissions: \*/.test(jobs[name]));
-  assert.deepEqual(writes, ["plan", "result"]);
-  assert.deepEqual([...new Set(flow.match(/\w+: write/g))], ["statuses: write"]);
+  assert.deepEqual(writes, ["plan", "result", "chance"]);
+  assert.deepEqual([jobs.plan, jobs.result, jobs.chance].map(one => one.match(/\w+: write/g)), [["statuses: write"], ["statuses: write"], ["checks: write"]]);
+  assert.match(ifOf("chance"), / && needs\.result\.outputs\.chance == 'yes'$/, "which join says of trunk alone");
   for (const name of Object.keys(jobs)) {
     for (const step of stepsOf(name)) {
       const run = /^ {8}run: (.*)$/m.exec(step)?.[1] ?? "", hasToken = /github\.token/.test(step);
@@ -264,7 +315,7 @@ test("a stranger reaches none of the owner's computers, no secret and no command
   assert.equal(flow.match(/runs-on:/g).length, Object.keys(jobs).length);
   assert.equal(flow.match(/timeout-minutes:/g).length, Object.keys(jobs).length);
   assert.doesNotMatch(flow, /pull_request_target|workflow_run|issue_comment|workflow_dispatch|secrets|self-hosted|orchard-/);
-  assert.deepEqual([...flow.slice(0, flow.indexOf("\njobs:")).matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name).filter(name => name !== "run"), ["pull_request"]);
+  assert.deepEqual([...flow.slice(0, flow.indexOf("\njobs:")).matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name).filter(name => name !== "run"), ["pull_request", "push"]);
   for (const [, on] of flow.matchAll(/^ {4}branches: \[(.+)\]$/gm)) assert.equal(on, TRUNK);
   // Every `run`, in one line or in a block.
   const commands = [...flow.matchAll(/^( *)(?:- )?run: (?:\|\n((?:\1 {2,}.*\n|\n)+)|(.+)\n)/gm)].map(([, , block, line]) => block ?? line);
@@ -297,6 +348,7 @@ function asJob(command, { event, told = [], its = plan, here = new URL(".", impo
     rmSync(folder, { recursive: true });
   }
 }
+const PUSH = { ref: `refs/heads/${TRUNK}`, after: SHA };
 const pullOf = repo => ({ pull_request: { head: { ref: "one", repo }, base: { ref: TRUNK }, body: "" } }), OWN = { full_name: "a/b" };
 
 test("a run that is started again counts nothing that an earlier attempt of it said or built", () => {
@@ -312,7 +364,8 @@ test("a run that is started again counts nothing that an earlier attempt of it s
     assert.equal(kept(attempt).filter(isRead).length, 4, "all that its own parts say");
     assert.deepEqual(others.flatMap(kept).filter(one => isRead(one) || one === said(built, attempt)), []);
   }
-  assert.equal(all.length, 7);
+  assert.equal(all.length, 8);
+  assert.equal(stepsOf("chance").filter(step => names(step).includes(wanted)).length, 1);
   // Then the plan of the first attempt is not there either, and the check has no result.
   assert.match(asJob("join", { event: pullOf(OWN), told: good(), its: null }).said, /^No result: nobody planned this check\. If only some jobs were started again, start all of them\.$/m);
 });
@@ -327,6 +380,44 @@ test("the last job writes one status to the commit it checked, and it is what th
   red[1].steps[0].is = "FAIL";
   const failed = asJob("join", { event: pullOf(OWN), told: red });
   assert.deepEqual([failed.status, failed.asked.includes("state=failure")], [1, true]);
+});
+
+test("all of trunk gets a status of its own name, so that it never replaces what the owner's computer said", () => {
+  const its = { ...plan, since: SHA, guarded: [] }, told = good(its).map(one => ({ ...one, since: SHA, what: "the whole", failures: [], unnamed: [] }));
+  const passed = asJob("join", { event: PUSH, told, its });
+  assert.deepEqual([passed.status, passed.asked.filter(one => /^(state|context)=/.test(one)), passed.output], [0, [`context=${AT_GITHUB}`, "state=success"], "said=yes\nchance=no\n"], passed.said);
+  // For names.mjs. The check of a pull request compares nothing.
+  assert.match(passed.said, /^Test: \w+ {2}Web/m);
+  assert.doesNotMatch(asJob("join", { event: pullOf(OWN), told: good() }).said, /^Test: /m);
+  assert.deepEqual([WHOLES, new Set(WHOLES).size], [["Linux", AT_GITHUB], 2]);
+  const [, name] = /^ {2}CONTEXT: \$\{\{ (.+) \}\}$/m.exec(flow);
+  assert.deepEqual(["push", "pull_request"].map(event_name => new Function("github", `return ${name}`)({ event_name })), [AT_GITHUB, "Linux"]);
+  assert.equal(flow.match(/context=/g).length, flow.match(/-f context="\$CONTEXT" /g).length);
+
+  const one = failed("test_1");
+  told[1] = { ...told[1], failures: [one, failed("test_2", { is: "real" })] };
+  told[1].steps[0].is = "FAIL";
+  assert.match(asJob("join", { event: PUSH, told, its }).output, /^chance=yes$/m);
+  const left = asJob("chance", { event: PUSH, told });
+  for (const line of [`repos/a/b/check-runs`, "name=Failed by chance", `head_sha=${SHA}`, "conclusion=neutral"]) assert(left.asked.includes(line), left.said);
+  assert.deepEqual(JSON.parse(/<!-- again (.+) -->/.exec(left.asked.join("\n"))[1]), [one], "what is real gets no such issue");
+  assert.deepEqual(asJob("chance", { event: PUSH, told: good() }).asked, [""]);
+  assert.match(ifOf("chance"), / && github\.event_name == 'push' && /, "not only a script of the checked branch keeps it from a pull request");
+});
+
+test("all of trunk waits only while a check of a pull request finds no computer, and takes no more than its share", () => {
+  const begins = (gh, pattern) => {
+    const its = asJob("wait", { event: PUSH, programs: { gh } });
+    assert.deepEqual([its.status, pattern.test(its.said)], [0, true], its.said);
+  };
+  begins(`case "$*" in *workflows*) echo 1; echo 2 ;; esac`, /^No pull request waits/m);
+  begins("exit 1", /^GitHub does not say who waits/m);
+  // It would wait here, so somebody ends it.
+  const { said } = asJob("wait", { event: PUSH, programs: { gh: `case "$*" in *workflows*) echo 1; echo 2 ;; *runs/2/*) kill $PPID; echo 9 ;; esac` } });
+  assert.doesNotMatch(said, /begins/);
+  assert.match(flow, /^ {8}if: github\.event_name == 'push'\n(?: {8}.*\n| {10}.*\n)*? {8}run: exec mise exec -- node scripts\/github\/parts\.mjs wait$/m);
+  const at = event_name => ["behind", "alone"].map(job => new Function("github", `return ${/^ {6}max-parallel: \$\{\{ (.+) \}\}$/m.exec(jobs[job])[1]}`)({ event_name })).reduce((all, one) => all + one);
+  assert.deepEqual([at("push"), at("pull_request")], [8, 40]);
 });
 
 test("a fork gets no status and no green mark, and is told why", () => {
@@ -390,13 +481,13 @@ test("a part with a real Host gets all that the build of the page makes", () => 
 });
 
 test("a last job that cannot begin or breaks leaves no status behind that says the check runs", () => {
-  for (const told of [good(), good().slice(1)]) assert.equal(asJob("join", { event: pullOf(OWN), told }).output, "said=yes\n", "it wrote one itself");
+  for (const told of [good(), good().slice(1)]) assert.equal(asJob("join", { event: pullOf(OWN), told }).output, "said=yes\nchance=no\n", "it wrote one itself");
   assert.equal(asJob("join", { event: pullOf(OWN), told: [null] }).output, "", "it broke before that");
   assert.equal(asJob("join", { event: pullOf(OWN), told: good(), programs: { gh: "exit 1" } }).output, "", "GitHub did not take it");
   const steps = stepsOf("result"), last = steps.at(-1);
   assert.match(steps.at(-2), /parts\.mjs join/);
   assert.match(last, /if: failure\(\) && steps\.join\.outputs\.said != 'yes' && env\.IS_FORK == 'false'\n/);
-  assert.match(last, /-f context=Linux -f state=error /);
+  assert.match(last, /-f context="\$CONTEXT" -f state=error /);
   assert(/-f description='(.+)'/.exec(last)[1].length <= 139);
 });
 
