@@ -207,7 +207,10 @@ impl OwnerDesk for Desk {
             new.request_id.as_str()
         ));
         let project_id = "p-1".into();
-        Ok(Begun { project_id })
+        Ok(Begun {
+            project_id,
+            initiative_id: None,
+        })
     }
 
     async fn link_artifact(&self, owner: &str, new: LinkArtifact) -> Reply<Artifact> {
@@ -260,6 +263,7 @@ impl OwnerDesk for Desk {
         show favorites() -> Vec<Favorite> = vec![samples::favorite()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
+        show workflow_uses() -> Vec<WorkflowUse> = vec![samples::workflow_use()];
         show plugins() -> Plugins = samples::plugins();
         show threads() -> Vec<Thread> = vec![samples::thread(LeadStatus::Idle)];
         show readers() -> Vec<Reader> = vec![samples::reader()];
@@ -300,6 +304,7 @@ impl OwnerDesk for Desk {
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
         read pausing(project: &str) -> Pausing = samples::pausing();
+        read allowing(account: &str) -> Allowing = samples::allowing();
         read archiving(project: &str) -> Archiving = samples::archiving();
         read at_work_on_account(account: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
         read at_work_on_plugin(plugin: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
@@ -322,6 +327,7 @@ impl OwnerDesk for Desk {
         tap handle_news(HandleNews) -> Artifact = samples::artifact();
         tap set_starts(SetStarts) -> Account = samples::an_account();
         tap set_at_limit(SetAtLimit) -> Account = samples::an_account();
+        tap set_keeps(SetKeeps) -> Account = samples::an_account();
         tap set_favorite(SetFavorite) -> Vec<Favorite> = vec![samples::favorite()];
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap accept_lost(AcceptLost) -> Account = samples::an_account();

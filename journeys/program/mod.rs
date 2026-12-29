@@ -777,7 +777,26 @@ impl Orchard {
         self.send("GET", path, None).expect("Orchard answers")
     }
 
+    /// What pages are told from now on, until nothing came for too long. The first says to load everything.
+    pub fn news(&self) -> impl Iterator<Item = Value> {
+        let stream = self.request("GET", "/api/events", None);
+        let lines = BufReader::new(stream.expect("Orchard answers")).lines();
+        let began = Instant::now();
+        // It also says now and then that it is still there.
+        let lines = lines.map_while(move |line| line.ok().filter(|_| began.elapsed() < PATIENCE));
+        lines.filter_map(|line| serde_json::from_str(line.strip_prefix("data: ")?).ok())
+    }
+
     fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Option<(String, Vec<u8>)> {
+        let mut stream = self.request(method, path, body)?;
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).ok()?;
+        let end = answer.windows(4).position(|four| four == b"\r\n\r\n")? + 4;
+        let body = answer.split_off(end);
+        Some((String::from_utf8(answer).unwrap(), body))
+    }
+
+    fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Option<TcpStream> {
         let body = body.map(Value::to_string).unwrap_or_default();
         let mut stream = TcpStream::connect(("127.0.0.1", self.port())).ok()?;
         // A Mac refuses this if the Host has died since the line above.
@@ -793,11 +812,7 @@ impl Orchard {
             body.len()
         );
         stream.write_all(request.as_bytes()).ok()?;
-        let mut answer = Vec::new();
-        stream.read_to_end(&mut answer).ok()?;
-        let end = answer.windows(4).position(|four| four == b"\r\n\r\n")? + 4;
-        let body = answer.split_off(end);
-        Some((String::from_utf8(answer).unwrap(), body))
+        Some(stream)
     }
 
     pub fn try_get(&self, path: &str) -> Option<(u16, Value)> {
@@ -1364,4 +1379,48 @@ pub fn log_is_full_and_has_the_end(place: &Place) {
     let size = "SELECT CAST(sum(length(CAST(text AS BLOB))) AS TEXT) FROM log_lines";
     let size: usize = place.rows(size)[0].parse().unwrap();
     assert!((3_800_000..4_010_000).contains(&size), "{size}");
+}
+
+/// A pack of the owner's own whose workflow leaves the rollout to them.
+pub fn with_a_rollout(place: &Place) {
+    let own = place.path("packs/own");
+    let workflow = own.join("workflows/ship");
+    fs::create_dir_all(&workflow).unwrap();
+    let pack = json!({ "format": 1, "name": "own", "version": "1.0.0", "description": "Mine.",
+        "skills": [], "workflows": ["ship"] });
+    fs::write(own.join("pack.json"), pack.to_string()).unwrap();
+    let step = |name: &str, reads: bool| {
+        json!({ "name": name, "purpose": format!("Do {name}."), "readOnly": reads,
+            "skills": [], "proof": "It names what it rests on." })
+    };
+    let mut logs = step("Check the logs", true);
+    logs["optional"] = "When a mistake would only show in the logs.".into();
+    // Only this one leaves something out, so it has to be found by its place among all steps.
+    let mut report = step("Write it down", false);
+    report["earlierResults"] = json!(["Implement"]);
+    let phases = json!([
+        { "name": "Build", "steps": [step("Implement", false)] },
+        { "name": "Rollout", "optional": "When members get the change behind a feature flag.",
+          "steps": [step("Switch it on", false), logs] },
+        { "name": "Report", "steps": [report] },
+    ]);
+    let ship = json!({ "version": "1.0.0", "name": "Ship", "description": "Build it and hand it out.",
+        "phases": phases });
+    fs::write(workflow.join("workflow.json"), ship.to_string()).unwrap();
+    let design = "# Change\n\n## Outcome\n\n## Scope\n\n## Acceptance\n";
+    fs::write(workflow.join("design.md"), design).unwrap();
+}
+
+/// A new task with that workflow.
+pub fn may_leave_out(orchard: &Orchard, design: &str) -> Value {
+    json!({ "title": "Quiet hours", "outcome": "At night nothing rings.", "workflow": "own/ship",
+        "fingerprint": orchard.fingerprint("own/ship"), "design": design })
+}
+
+/// One choice for each part that it leaves to the owner.
+pub fn switched(rollout: bool, logs: bool) -> Value {
+    json!([
+        { "part": "phase", "name": "Rollout", "on": rollout },
+        { "part": "step", "name": "Check the logs", "on": logs },
+    ])
 }

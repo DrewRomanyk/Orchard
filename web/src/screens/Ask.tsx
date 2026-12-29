@@ -8,6 +8,7 @@ import { LeadSign, leadTitle } from "../frame/Glyph.tsx";
 import { PanelLink, useLeadOpen } from "../frame/SidePanel.tsx";
 import type { LeadIs } from "../frame/state.ts";
 import { useWish, useWritten } from "../talk/Composer.tsx";
+import { useChosen } from "../talk/Ways.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
 import { arriveToWrite } from "../ui/focus.ts";
@@ -32,15 +33,16 @@ export function NewTaskPage({ projectId, draft }: { projectId?: string; draft: s
         const project = projects.find((one) => one.id === projectId);
         if (projectId !== undefined && !project && draft === null) return <Missing title="This project does not exist" />;
         const where = projectId === undefined ? NEW : project && { project };
-        return draft === null ? <Page><Ask where={where} projects={projects} /></Page> : <WithDraft key={draft} number={Number(draft)} where={where} projects={projects} />;
+        return draft === null ? <PromptPage><Ask where={where} projects={projects} /></PromptPage> : <WithDraft key={draft} number={Number(draft)} where={where} projects={projects} />;
       }}
     </WaitPage>
   );
 }
 
-const Page = ({ children }: { children: ReactNode }) => (
+/** Of everything that begins with the owner's words. */
+export const PromptPage = ({ name = "New task", children }: { name?: string; children: ReactNode }) => (
   <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
-    <Title name="New task" focus={false} className="sr-only">New task</Title>
+    <Title name={name} focus={false} className="sr-only">{name}</Title>
     {children}
   </div>
 );
@@ -63,7 +65,10 @@ function WithDraft({ number, where, projects }: { number: number; where: Where; 
   const sent = useBegunIn(key) !== undefined || open !== undefined;
   // It was here when the owner came, and its page stays with what they write.
   const stays = draft !== undefined && (!gone || words !== undefined || sent);
-  if (stays) return <Page><Ask where={where} projects={projects} draft={{ draft, gone }} /></Page>;
+  const [, choose] = useChosen(key);
+  const nothingLeft = !stays && words === undefined && (draft !== undefined || said.refusal !== undefined);
+  useEffect(() => { if (nothingLeft) choose(undefined); }, [nothingLeft, choose]);
+  if (stays) return <PromptPage><Ask where={where} projects={projects} draft={{ draft, gone }} /></PromptPage>;
   if (draft?.givenTo !== undefined) return <GivenDraft draft={draft} />;
   if (said.refusal) return (
     <DraftGone>
@@ -90,8 +95,8 @@ function Ask({ where, projects, draft: has }: { where: Where; projects: Project[
   const project = where === NEW ? undefined : where?.project;
   const here = where === NEW ? NEW : project?.id;
   const wish = useWish(key);
-  // What was sent went to one project. Until its end is known there is no other one. Without a Lead it cannot be sent again.
-  const under = useBegunIn(key) ?? projects.find((one) => one.id === wish.open?.project && one.lead)?.id;
+  // What was sent went to one project. Until its end is known there is no other one.
+  const under = useBegunIn(key) ?? projects.find((one) => one.id === wish.open?.project)?.id;
   const goTo = (to: string) => go(promptAt(to, number), { replace: true });
   const elsewhere = under !== undefined && under !== here && (under === NEW || projects.some(({ id }) => id === under));
   useEffect(() => { if (elsewhere) goTo(under!); }, [elsewhere, under]);

@@ -254,10 +254,8 @@ fn a_failed_check_goes_back_until_it_passes() {
 #[test]
 fn the_next_agent_reads_what_failed_and_that_no_person_said_it() {
     let (world, orchard) = world();
-    runs(
-        &world.place,
-        &[hands_in("one"), "call get_brief {}\nhang\n".into()],
-    );
+    // The test asks for the brief itself, and only who asks first gets what is new.
+    runs(&world.place, &[hands_in("one"), "hang\n".into()]);
     let task = begun(&orchard, &world, 2);
     let task = orchard.until(&task, "Implement", |phase| {
         phase["run"]["generation"] == 2 && phase["status"] == "working"

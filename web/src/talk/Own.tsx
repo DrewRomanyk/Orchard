@@ -7,7 +7,7 @@ import { type Approved, designChanged } from "../screens/facts.ts";
 import { Act } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft } from "../ui/use.ts";
-import { howItEnded, tooLong } from "../ui/words.ts";
+import { howItEnded, isGoingOn, tooLong } from "../ui/words.ts";
 import { Time } from "./Time.tsx";
 
 // What became of the owner's words to an agent, and what the owner can still do with them. The Host says both.
@@ -16,7 +16,7 @@ import { Time } from "./Time.tsx";
 export function Became({ fate, written, run, atWork, over = false }: { fate: Fate; written: string; run: Run | undefined; atWork: boolean; over?: boolean | undefined }) {
   const { state, at } = fate;
   switch (state) {
-    case "waits": return atWork ? "Waits in line" : run?.endedAt && run.endedAt > written ? `Not read. The agent ${howItEnded(run)}` : "Not read yet";
+    case "waits": return atWork || isGoingOn(run) ? "Waits in line" : run?.endedAt && run.endedAt > written ? `Not read. The agent ${howItEnded(run)}` : "Not read yet";
     case "got": return <>The agent got it{at && <> at <Time at={at} /></>}</>;
     case "read": return <>Read{at && <> <Time at={at} /></>}</>;
     case "unsure": case "may_work": return <>An agent got it{at && <> at <Time at={at} /></>}. Nobody knows whether it read it{state === "may_work" && ", and it is not certain yet that it has ended"}{over ? ". This step is done" : ". Your words wait for whoever works next"}</>;
@@ -25,8 +25,8 @@ export function Became({ fate, written, run, atWork, over = false }: { fate: Fat
   }
 }
 
-/** Beside a note from before the current design. Agents read the same. */
-export const OUTDATED = "Said before the current approval, or before earlier work was reopened. Where it differs, the approved design counts.";
+/** Beside a note from before the current brief. To agents the Host says the same, and calls it the design. */
+export const OUTDATED = "Said before the current approval, or before earlier work was reopened. Where it differs, the approved brief counts.";
 
 /** Where a change of the owner's words goes, and what the Host answers with. */
 export interface Rewords { path: string; shows?: Read<unknown> | undefined; over?: boolean; /** The words count under the one that the owner saw. */ design?: Approved | undefined; /** The Host takes no longer words there. */ longest?: number }

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test as base, expect, type Locator, type Page, type Route } from "@playwright/test";
+import { test as base, expect, type Locator, type Page, type Request, type Route } from "@playwright/test";
 import { Mock } from "../../mock/server.ts";
 import { serve } from "../../mock/serve.ts";
 
@@ -63,6 +63,18 @@ export const rested = (button: Locator): Promise<void> => button.evaluate((el, m
   look();
 }), 4000);
 
+/** Puts a finger down there, on a desktop the mouse, and returns what lifts it again. A tap of Playwright leaves no time between the two. */
+export async function presses(page: Page, { x, y }: { x: number; y: number }): Promise<() => Promise<void>> {
+  if (test.info().project.name !== "phone") {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    return () => page.mouse.up();
+  }
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  return async () => void await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
 /**
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
  * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
@@ -91,6 +103,10 @@ export function tapsLikeAPerson(page: Page): void {
  * session of the developer tools set, keys that are still down, the place where its mouse presses or turns the wheel next, and
  * the history, which ends at 50 steps, so that a test which counts them would see none. The returned function takes back the
  * last two, and throws the page away after any of the others, or if the history does not go.
+ *
+ * It also throws it away after a second tab, open or closed. To clear the storage, Playwright goes to the address of the test
+ * before, where public/sw.js answers that Orchard is gone, with a page that loads again after 5 s. After one tab Chrome clears
+ * in 30 ms, but after two it can take seconds. Then that page breaks it off, and the next test fails before it begins.
  */
 function staysAsItWas(page: Page): () => Promise<void> {
   const context = page.context(), { keyboard, mouse } = page, down = new Set<string>();
@@ -101,6 +117,7 @@ function staysAsItWas(page: Page): () => Promise<void> {
   };
   const reset = context.newCDPSession.bind(context);
   for (const name of ["grantPermissions", "newCDPSession"] as const) marks(context, name, () => { isMarked = true; });
+  context.on("page", () => { isMarked = true; });
   marks(keyboard, "down", (key) => down.add(key));
   marks(keyboard, "up", (key) => down.delete(key));
   marks(mouse, "down", () => down.add("mouse"));
@@ -220,6 +237,35 @@ export async function reads(page: Page, path: string, change: () => void): Promi
 }
 
 /**
+ * Opens this address, where `there` shows, and from then on the accounts wait for `late`. Home asks for them too, and a page is connected only once
+ * all that it asked for is here. So this lets them through until then, and makes the page forget them somewhere else.
+ *
+ * The route is there before the page is. While Chrome begins to hold requests back, it seems that one can still go past, and
+ * Playwright then never tells of its answer: `reads` would wait for ever.
+ */
+export async function withoutAccounts(page: Page, orchard: Orchard, address: string, there: Locator, late: Promise<void>): Promise<void> {
+  let holds = false;
+  const onTheWay = new Set<Request>();
+  page.on("request", (one) => { if (one.url().endsWith("/api/accounts")) onTheWay.add(one); });
+  for (const end of ["requestfinished", "requestfailed"] as const) page.on(end as "requestfinished", (one) => { onTheWay.delete(one); });
+  await page.route("**/api/accounts", async (route) => { if (holds) await late; await route.continue(); });
+  await orchard.open(address);
+  await expect(there).toBeVisible();
+  await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
+  await page.goto(`${orchard.url}#/settings/appearance`);
+  await expect(page.getByRole("radio", { name: "Dark" })).toBeVisible();
+  // After this that has really left the page, so nothing asks for the accounts any more.
+  await reads(page, "/api/tasks", () => orchard.mock.changed());
+  // Those that it asked for before still arrive. With the next news the page forgets them, but not while they are on their way.
+  await expect.poll(() => onTheWay.size).toBe(0);
+  holds = true;
+  await reads(page, "/api/tasks", () => orchard.mock.changed());
+  const asked = page.waitForRequest("**/api/accounts");
+  await page.goto(`${orchard.url}#/${address}`);
+  await asked;
+}
+
+/**
  * Taps a row of an open menu. `click()` of Playwright can scroll the page before it taps, and then the menu moves away
  * between the press and the release, so that the tap is lost. The mouse alone scrolls nothing.
  */
@@ -318,7 +364,7 @@ export const dock = (page: Page): Locator => page.locator("#dock");
 export const step = (page: Page, name: string): Locator => page.getByRole("list", { name: "The way of this task" }).getByRole("list", { name: /^Steps of / }).getByRole("listitem").filter({ hasText: new RegExp(`^${name}`) });
 
 /** A part of a task on its page. */
-export const part = (page: Page, name: "Design" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
+export const part = (page: Page, name: "Brief" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
 
 /** Opens what a step made, if it is folded, and gives it. */
 export async function made(page: Page, name: string): Promise<Locator> {
@@ -337,7 +383,7 @@ export async function madeAfter(tap: Locator, name: string): Promise<Locator> {
 }
 
 /** What stands beside the task, and on a phone in its place. */
-export const beside = (page: Page, name: "Thread" | "Changes" | "Checks" | "This task" | "Artifact" | "Design"): Locator =>
+export const beside = (page: Page, name: "Thread" | "Changes" | "Checks" | "This task" | "Artifact" | "Brief"): Locator =>
   page.getByRole("complementary", { name }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) }) }));
 
 /** What a task is at. */
@@ -525,3 +571,16 @@ export async function audit(page: Page): Promise<void> {
   });
   expect(found).toEqual([]);
 }
+
+/** Presses Escape in the page itself, because over the wire nobody can hit one frame. */
+export const ESCAPE = `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`;
+
+/** Closes the open menu, and does this as soon as it begins to fade out. */
+export const asItFades = (page: Page, act: string) => page.evaluate(`new Promise((done) => {
+  const fades = () => document.querySelector("[role=menu][data-closed]");
+  const now = () => { look.disconnect(); ${act}; done(); };
+  const look = new MutationObserver(() => { if (fades()) now(); });
+  look.observe(document, { subtree: true, childList: true, attributes: true });
+  ${ESCAPE};
+  if (fades()) now();
+})`);

@@ -133,24 +133,32 @@ fn said(output: &Output) -> String {
     out.into_owned() + &String::from_utf8_lossy(&output.stderr)
 }
 
-/// Starts a check with one process that got away and waits until the outer half has seen it. Its
-/// parent stays for a second, because the outer half only looks five times a second.
+/// Starts a check with one process that got away, whose parent has gone since. The outer half finds
+/// it by that parent and has to remember it from then on. So the parent stays until that is written
+/// down, however late the look comes.
 fn with_one_away(bench: &Bench, attempt: &Attempt, seconds: u32) -> (Child, String) {
     let (script, away) = escape(seconds, "sleep 60");
-    let script = script.replace(".unref()", ".unref();setTimeout(()=>{},1000)");
+    let script = script.replace(".unref()", ".unref();setTimeout(()=>{},60000)");
     let child = bench.check(attempt, &script).spawn().unwrap();
     wait_for("it gets away", || alive(&away));
-    let id = Command::new("/usr/bin/pgrep")
-        .args(["-f", &format!("^{away}$")])
-        .output();
-    let id = String::from_utf8(id.unwrap().stdout)
-        .unwrap()
-        .trim()
-        .to_owned();
+    let number = |program: &str, args: &[&str]| {
+        let output = Command::new(program).args(args).output().unwrap();
+        let number = String::from_utf8(output.stdout).unwrap();
+        number.trim().parse::<u32>().unwrap()
+    };
+    let id = number("/usr/bin/pgrep", &["-f", &format!("^{away}$")]);
+    let parent = number("/bin/ps", &["-o", "ppid=", "-p", &id.to_string()]);
     let record = attempt.copy().with_file_name("processes");
-    wait_for("the leash writes it down", || {
-        fs::read_to_string(&record).is_ok_and(|text| text.contains(&format!("\"id\":{id},")))
-    });
+    let noted = || {
+        let text = fs::read_to_string(&record).unwrap_or_default();
+        [parent, id].map(|id| text.contains(&format!("\"id\":{id},")))
+    };
+    wait_for("the leash writes both down", || noted() == [true, true]);
+    let ended = Command::new("/bin/kill")
+        .args(["-KILL", &parent.to_string()])
+        .status();
+    assert!(ended.unwrap().success());
+    wait_for("the leash remembers it", || noted() == [false, true]);
     (child, away)
 }
 
@@ -419,6 +427,23 @@ fn a_check_and_everything_below_it_has_limits() {
         "{processes} with {all} running"
     );
     assert!(!said.contains("raised"));
+}
+
+/// Otherwise Linux can end Orchard for the memory that a check took.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_check_and_everything_below_it_end_before_orchard() {
+    let bench = Bench::new();
+    let attempt = Attempt::make(&bench.root).unwrap();
+    // On one line, because the report has it as JSON.
+    let script = "echo scores $(cat /proc/self/oom_score_adj) \
+        $(sh -c 'cat /proc/self/oom_score_adj') end";
+    let output = bench.check(&attempt, script).output().unwrap();
+    let own = fs::read_to_string("/proc/self/oom_score_adj").unwrap();
+    let sooner = (own.trim().parse::<i32>().unwrap() + 500).min(1000);
+    let said = said(&output);
+    let scores = format!("scores {sooner} {sooner} end");
+    assert!(said.contains(&scores), "not {scores}: {said}");
 }
 
 /// A check may signal the inner half, because it is in the same sandbox. Its result then counts
