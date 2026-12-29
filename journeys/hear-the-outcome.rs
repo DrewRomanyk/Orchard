@@ -1,3 +1,4 @@
+// Guards rights, tap, data: an action is asked for again only as the owner allowed
 //! An action that only asks a bot for something, through the real Host with the kind of a stranger.
 //! It never reads as done before it happened, and it goes on without an agent and after a stop. The
 //! bot is a stand-in that writes into the file, and hours pass by moving what the data says.

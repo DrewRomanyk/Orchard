@@ -1,3 +1,4 @@
+// Guards tap: the page shows what the Host really sent, and the Host reads what a tap says
 //! The types written for the page describe the JSON that the Host really sends and reads.
 //!
 //! `web/src/api/fixtures/host` has one file of samples for each type the Host sends, and the
@@ -211,6 +212,22 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         summary: None,
         ..tried.all[0].clone()
     };
+    let bare = AfterLimit {
+        asks: None,
+        ..samples::after_limit(NextAtLimit::Taps)
+    };
+    let mut after = all(NextAtLimit::ALL, |next| json(&samples::after_limit(next)));
+    after.push(json(&bare));
+    add("AfterLimit", after);
+    let mut choices = all(LimitStep::ALL, |step| {
+        json(&samples::limit_choice(Some(step), true))
+    });
+    let over = LimitChoice {
+        asks: None,
+        ..samples::limit_choice(Some(LimitStep::Reset), false)
+    };
+    choices.extend([json(&over), json(&samples::limit_choice(None, false))]);
+    add("LimitChoice", choices);
     add("Tries", vec![json(&tried), json(&first)]);
     add("Try", vec![json(&tried.all[0]), json(&at_work)]);
     add("FailedCheck", vec![json(&tried.all[0].failed[0])]);
@@ -908,6 +925,9 @@ const PARTS: &[&str] = &[
     "UpTo",
     "UpstreamAt",
     "UsageLimit",
+    "LimitBackup",
+    "AskAtLimit",
+    "ThenAtLimit",
     "WaitLine",
     "WarnedTask",
     "Wish",
@@ -1037,6 +1057,7 @@ fn the_host_reads_what_the_client_sends() {
             "TakeBackYes" => reads::<TakeBackYes>(name, &body, required),
             "AcceptLost" => reads::<AcceptLost>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
+            "SetAtLimit" => reads::<SetAtLimit>(name, &body, required),
             "SetStarts" => reads::<SetStarts>(name, &body, required),
             "SetFavorite" => reads::<SetFavorite>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),

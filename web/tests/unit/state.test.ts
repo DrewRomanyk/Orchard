@@ -1,3 +1,4 @@
+// Guards tap: nothing reads as done, or as in need of the owner, before the Host says so
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, InitiativeSummary, PhaseStatus, TaskSummary, Thread } from "../../src/api/types.ts";

@@ -1,3 +1,4 @@
+// Guards tap, leaves: words of others never pass for what Orchard says, and a menu archives nothing that was not asked for
 import type { Locator, Page } from "@playwright/test";
 import { audit, expect, reads, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
 

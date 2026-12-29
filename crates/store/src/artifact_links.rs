@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     Disposition, Pace, RoutePolicy, RunFor, Trigger,
-    artifact::{How, IN_A_ROW, ends_at, has_ended},
+    artifact::{ARRIVED, How, IN_A_ROW, LEFT, ends_at, has_ended},
     handoff::{Asker, Blocked},
     phase::Status,
 };
@@ -18,6 +18,7 @@ use crate::{
     artifacts::{ArtifactNewsView, NEWS_ROWS, news, place_of},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
+    left_out::WENT_ON,
     pauses::{For, pace},
     projects::{dispatch, stored_policy},
     read::limits,
@@ -485,21 +486,7 @@ impl Store {
             .bind(one.reading)
             .execute(&mut *tx)
             .await?;
-            sqlx::query(
-                "INSERT INTO link_news(space,link,seq,state,wakes)
-                SELECT n.space, ?2, n.seq, iif(n.closed=1 OR n.action IS NOT NULL,'waiting','held'), 1
-                FROM artifact_news n WHERE n.space=?1 AND n.artifact=?3 AND n.reading>?4
-                AND n.older=0 AND n.event IN (SELECT value FROM json_each(?5))
-                ON CONFLICT(space,link,seq) DO UPDATE SET wakes=1
-                WHERE state IN ('held','waiting','given')",
-            )
-            .bind(space)
-            .bind(link)
-            .bind(&one.artifact)
-            .bind(one.reading)
-            .bind(json(&one.events))
-            .execute(&mut *tx)
-            .await?;
+            came_since(&mut tx, space, &link, one, true).await?;
         }
         sqlx::query(
             "INSERT INTO news_waits(space,phase,generation,for_events,since,until)
@@ -513,7 +500,7 @@ impl Store {
         .bind(now + days * DAY)
         .execute(&mut *tx)
         .await?;
-        close_run(&mut tx, worker, Ending::Finished, "", None).await?;
+        close_run(&mut tx, worker, Ending::Finished).await?;
         tx.commit().await?;
         Ok(Waiting::Began)
     }
@@ -745,7 +732,7 @@ async fn holds_back(
     account: &str,
 ) -> Result<Option<Blocked>> {
     // Another run can have found the limit a moment ago.
-    if limits(&mut *tx, space).await?.contains_key(account) {
+    if limits(&mut *tx, space, 0).await?.contains_key(account) {
         return Ok(Some(Blocked::Denied));
     }
     // Words of others that nobody let through start nobody. And two programs that answer each other
@@ -772,15 +759,21 @@ pub(crate) struct Link {
     wants: BTreeMap<String, How>,
     /// The events that an agent of the task waits for.
     awaited: BTreeSet<String>,
+    /// Those that one waited for until its wait ended without them. They wake nobody, and the next agent of its
+    /// phase still gets them.
+    missed: BTreeSet<String>,
 }
 
 impl Link {
-    pub fn how(&self, event: &str) -> Option<How> {
-        self.wants.get(event).copied()
-    }
-
-    pub fn awaits(&self, event: &str) -> bool {
-        self.awaited.contains(event)
+    /// What this task does with an event for which its kind, or Orchard, suggests that.
+    pub fn how(&self, event: &str, suggests: How) -> How {
+        if self.awaited.contains(event) {
+            return How::Wake;
+        }
+        match self.wants.get(event).copied().unwrap_or(suggests) {
+            How::Observe if self.missed.contains(event) => How::Batch,
+            how => how,
+        }
     }
 }
 
@@ -791,25 +784,28 @@ pub(crate) async fn open_links(
 ) -> Result<Vec<Link>> {
     let mut all = Vec::new();
     for (link, _) in read_links(tx, space, "l.artifact=?2", Some(artifact)).await? {
-        let waits: Vec<String> = sqlx::query_scalar(
-            "SELECT w.for_events FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
-            WHERE w.space=? AND p.task=? AND w.ended IS NULL",
+        let waits: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT w.for_events, w.ended IS NOT NULL FROM phase_facts f JOIN news_waits w ON w.space=f.space AND w.phase=f.phase
+                AND w.generation=f.generation
+            WHERE f.space=? AND f.task=? AND w.by_news=0 AND f.accepted=0 AND f.left_out=0",
         )
         .bind(space)
         .bind(&link.task)
         .fetch_all(&mut *tx)
         .await?;
-        let mut awaited = BTreeSet::new();
-        for text in waits {
+        let (mut awaited, mut missed) = (BTreeSet::new(), BTreeSet::new());
+        for (text, over) in waits {
             let on: Vec<WaitsFor> = from_json(&text)?;
             let on = on.into_iter().filter(|one| one.artifact == artifact);
-            awaited.extend(on.flat_map(|one| one.events));
+            let events = if over { &mut missed } else { &mut awaited };
+            events.extend(on.flat_map(|one| one.events));
         }
         all.push(Link {
             id: link.id,
             task: link.task,
             wants: link.wants.into_iter().collect(),
             awaited,
+            missed,
         });
     }
     Ok(all)
@@ -958,6 +954,92 @@ pub(crate) async fn goes_on(
         let task = "task=(SELECT task FROM phases WHERE space=?1 AND id=?2)";
         count_anew(tx, space, task, phase).await?;
     }
+    Ok(())
+}
+
+/// Hand on what an agent waits for and what came since the reading that it saw. As in [`crate::artifacts`], a task
+/// hears neither its own words nor the change of another one, and nothing that it dealt with comes again.
+async fn came_since(
+    tx: &mut SqliteConnection,
+    space: &str,
+    link: &str,
+    one: &WaitsFor,
+    wakes: bool,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO link_news(space,link,seq,state,wakes)
+        SELECT n.space, l.id, n.seq, iif(n.closed=1 OR n.action IS NOT NULL,'waiting','held'), ?6
+        FROM artifact_links l JOIN artifact_news n ON n.space=l.space AND n.artifact=?3
+        WHERE l.space=?1 AND l.id=?2 AND n.reading>?4
+        AND n.older=0 AND n.event IN (SELECT value FROM json_each(?5))
+        AND (n.edited=1 OR NOT EXISTS (SELECT 1 FROM artifact_actions x WHERE x.space=n.space
+            AND x.artifact=n.artifact AND x.entry=n.entry AND x.task=l.task))
+        AND (n.event NOT IN (?7,?8) OR EXISTS (SELECT 1 FROM sendings s WHERE s.space=l.space
+            AND s.task=l.task AND s.merged_as=json_extract(n.is_now,'$')))
+        AND NOT EXISTS (SELECT 1 FROM link_news o JOIN artifact_links t ON t.space=o.space AND t.id=o.link
+            WHERE o.space=n.space AND o.seq=n.seq AND t.task=l.task AND o.state IN ('settled','dismissed'))
+        ON CONFLICT(space,link,seq) DO UPDATE SET wakes=max(wakes,excluded.wakes)
+        WHERE state IN ('held','waiting','given')",
+    )
+    .bind(space)
+    .bind(link)
+    .bind(&one.artifact)
+    .bind(one.reading)
+    .bind(json(&one.events))
+    .bind(wakes)
+    .bind(ARRIVED)
+    .bind(LEFT)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// The owner put this work aside and takes it up again, which starts nothing. So no agent of the task goes on by
+/// itself for what it waited for, whether that came or not. The news stays for whoever comes next, also what
+/// nobody got while the phase was left out.
+pub(crate) async fn ends_waits(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    why: &str,
+) -> Result<()> {
+    let waited: Vec<String> = sqlx::query_scalar(
+        "SELECT w.for_events FROM phase_facts f JOIN news_waits w ON w.space=f.space AND w.phase=f.phase
+            AND w.generation=f.generation
+        WHERE f.space=? AND f.task=? AND f.accepted=0",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    for text in waited {
+        for one in from_json::<Vec<WaitsFor>>(&text)? {
+            let link: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM artifact_links WHERE space=? AND task=? AND artifact=? AND ended IS NULL",
+            )
+            .bind(space)
+            .bind(task)
+            .bind(&one.artifact)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some(link) = link {
+                came_since(tx, space, &link, &one, false).await?;
+            }
+        }
+    }
+    sqlx::query(
+        "UPDATE news_waits SET by_news=0, why=?3,
+            ended=coalesce(ended, CAST(round(unixepoch('subsec')*1000) AS INTEGER))
+        WHERE space=?1 AND (ended IS NULL OR by_news=1)
+        AND phase IN (SELECT id FROM phases WHERE space=?1 AND task=?2)
+        AND generation=(SELECT max(w.generation) FROM workers w
+            WHERE w.space=?1 AND w.phase=news_waits.phase)",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(why)
+    .execute(tx)
+    .await?;
     Ok(())
 }
 
@@ -1263,9 +1345,10 @@ async fn why_over(
     now: i64,
 ) -> Result<Option<String>> {
     let facts = PhaseFacts::read(tx, space, &wait.phase).await?;
-    let over = facts.is_none_or(|facts| matches!(facts.status, Status::Done | Status::LeftOut));
-    if over {
-        return Ok(Some("The phase is over.".into()));
+    match facts.map(|facts| facts.status) {
+        None | Some(Status::Done) => return Ok(Some("The phase is over.".into())),
+        Some(Status::LeftOut) => return Ok(Some(WENT_ON.into())),
+        Some(_) => {}
     }
     if wait.until <= now {
         return Ok(Some("The news did not come in time.".into()));

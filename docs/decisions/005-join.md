@@ -71,6 +71,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/start` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `pause` `pace` | `accountId` `asks` `keep` |
 | `POST /api/phases/:id/continue` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |
 | `POST /api/phases/:id/stop` | `generation` | |
+| `POST /api/phases/:id/ask-at-limit` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
 | `POST /api/phases/:id/notes/change` | `message` `was` `publication` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `continues` `sends` | `decision` `despiteChecks` `note` |
@@ -86,6 +87,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `pause`, which is compared only if the Lead was not at work |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
 | `POST /api/accounts/:id/starts` | `byUse` | `starts` |
+| `POST /api/accounts/:id/at-limit` | `number` `holds`, and in `then` who is signed in to the account and to the one that goes on | the rest of `then` |
 | `POST /api/accounts/:id/favorite` | | `model` `isFavorite` |
 | `POST /api/accounts/:id/risk` | `number` | `accept` |
 | `POST /api/accounts/:id/lost` | `run` | |
@@ -165,11 +167,11 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 - **The guard ends last,** because after it nobody can tell the run's programs from strangers. On Linux only the guard ends a run. If something killed it, the Host names what may be left, ends none of it, and starts no other worker for that phase until it is gone or the computer started again. Ending all could close the owner's own programs, and going on could put two workers in one folder.
 - **A worker cannot finish past a message it never got.** Saving is never refused for this.
-- **Orchard starts no worker by itself, unless the owner [approved exactly that](003-dispatch.md#what-the-owner-approved-beforehand).**
+- **Orchard starts no worker by itself, unless the owner [approved exactly that](003-dispatch.md#what-the-owner-approved-beforehand)** or [chose it for a limit](003-dispatch.md#when-the-limit-of-a-plan-is-reached).
 - **A brief holds only what the workflow lets its phase know,** as `earlierResults` says. If the task's copy of it cannot be read, nothing starts, because half of one could show the second reviewer the first review.
 - **Evidence counts for one attempt.** An attempt ends when its result no longer stands. What was attached before says nothing about the next result, even at the same commit. `attempt_saves` in the [store](../../crates/store/src/schema.sql) is the only place with this rule.
 - **A run that never read its brief ends as failed,** with "The agent never reached Orchard."
-- **At a usage limit only the owner starts something anyway.** An account counts as at its limit until the time that the tool named, or for an hour, which is a guess, or until a later run on it finishes. A Lead does not start by itself then, and its questions go to the owner.
+- **At a usage limit only the owner starts something anyway,** or [what they chose for it](003-dispatch.md#when-the-limit-of-a-plan-is-reached). An account counts as at its limit until the time that the tool named, or for an hour, which is a guess, or until a later run on it finishes, unless that one had the lighter model. A Lead does not start by itself then, and its questions go to the owner.
 
 **Whoever changes something waits in one line.** SQLite has no line to wait in, so on a busy computer a run could lose its result (old-149). The [store](../../crates/store/src/lib.rs) has one connection for writing. A request waits up to 45 seconds, then hears that Orchard is too busy, and `orchard mcp` makes the same call again, with the same ID.
 
@@ -186,6 +188,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 - **Of `main` both count,** the whole on Linux and the Mac's part. The owner's own Orchard and each demo come only from a commit that passed both. Before a merge only [a strict change](#one-change-at-a-time) of what starts an agent needs the Mac's part. Each result carries the name of what ran, so a part never counts as the whole.
 - **The mark stands at the test,** because a list elsewhere is forgotten. [`on-a-mac.mjs`](../../scripts/on-a-mac.mjs) reads it. A test that would run nowhere without it fails the repository check.
+- **Two files of the scripts' tests are split: `check.test.mjs` and `merge.test.mjs`.** They start hundreds of programs of Node and Git to see what a script decides, and that is the same on both systems. They were the longest of a Mac's part: the step with the first took more than nine minutes on a busy one, and all tests of Rust less. A Mac plays those of them that reach what differs there: how a process and all it began are ended, what a program says while it still runs, the ports of the page's tests, a push, a merge and the way to GitHub with the Mac's own Git and disk, and all of `merge.mjs mac`, which only a Mac runs. They stay whole on Linux at every change of these scripts, or of one that they are made of. Each other file of the scripts' tests runs whole or not at all. Those that a Mac plays need seconds, or reach the disk, the lock or the processes in most of their tests.
 - **The price:** a fault that only a Mac shows in a test without the mark is seen by the whole run on a Mac, once a night, and not before the merge. One in a test with the mark is seen when a Mac next runs its part of `main`.
 
 ## One change at a time
@@ -203,7 +206,9 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **The branch is `main`.** In the repository before this one every change went into `next`, and `main` waited for the owner's review of everything so far. Nothing is deployed from either, and only green checks count, so the owner decided for one branch. This repository begins with the last state of `next` there and with every single commit until then. The first whole run is the one on `main` here. Each merge keeps the commits of its change too, and none is a squash. [`trunk.mjs`](../../scripts/trunk.mjs) has the name.
 - **Nobody can prove who read it.** All agents write to GitHub with one account, so a script cannot see that the reader is not the author.
 - **Whoever takes a test of these areas away, or lets it ask for less, is strict too.** The scripts see that a test is gone or no longer runs. Whether one that is still there asks for less only a reviewer sees, who then writes the area into the review.
+- **Each file of tests says in its first lines what it guards,** in one of the five words of [`guards.mjs`](../../scripts/guards.mjs) or with "Guards nothing". To take a word away is strict. The repository check refuses a file without such a line and a word it does not know. The marks only add to the table: a test that the table names counts, whatever its own line says. They do not choose what a strict check runs either. That would have made the check of a change of the data more than twice as long, and tests that GitHub's computers cannot try would have stopped such changes.
 - **The number of the data has the name of its change behind it,** on the same line. So two changes that took the same number conflict in Git, and nobody has to remember it. The repository check refuses a changed schema with an old number.
+- **Two run the whole of `main`: one computer of the owner and those of GitHub.** Each writes a status of its own at the commit, `Linux` and `Linux at GitHub`. `main` is red if either of them is, and only a later pass by the same one ends that. Each finds what the other cannot: a loaded computer brings out faults that quiet ones hide, and GitHub's are done sooner. So a pass of one beside a red of the other says nothing against that red. A run that was cut, or that lost a part, neither passes nor ends a red (2026-12-28).
 - **The price:** two changes that are good alone can break `main` together, and it is red until somebody repairs that. A failure far from a change shows after its merge. Nobody uses a commit of `main` that did not pass everything.
 
 ## A test that failed once
@@ -272,10 +277,28 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **A check that is started again starts whole.** GitHub keeps what an earlier attempt of the same run left, so a part that was good the first time and one that was good the second time could make a green of two reds. `Result` therefore reads only its own attempt. Whoever starts single jobs again gets no result.
 - **A test that such a computer cannot do never counts as run.** It passes and only says "Not tried", and then the status does not say "all of start", for example, so `merge.mjs` refuses a strict change of that. Whatever a script or a plugin skipped is named with its reason among what was left out. One test of [`light`](../../scripts/light) is always there, because it needs 16 processors. So only the whole suite of `main` finds a fault in that.
 - **[`ready.sh`](../../scripts/github/ready.sh) switches off Ubuntu's limit for namespaces,** which the tests of the closed room need. It refuses any computer that stays. The narrower way of [the guide](../start-on-linux.md#one-sandbox-inside-another) was not enough for the tests that play a network (2026-12-28).
+- **The newest `main` gets its whole run there too,** beside the one on the owner's computer, which goes on. It runs through the same parts and the same last job. Many passes at once found three faults of tests in an hour, and one after the other would have shown one in half an hour (2026-12-28).
+  - **Pull requests go first,** because GitHub gives its 20 places in the order of asking and knows no order of its own. So a whole run waits up to ten minutes while a check of a pull request finds no computer, and then takes at most 8 places. One runs at a time, and of those that wait only the newest stays.
+  - **The price:** if two pull requests are checked while it runs, some of their jobs wait for it.
+  - **What failed is tried again in the part where it failed,** as on the owner's computer. The last job counts those of all parts together, because more than three by chance are real. If a part is missing, nothing is red by chance only.
+  - **It says less than its name in two places,** and names both among what it left out: Safari's engine does not start there, and one test of `light` needs 16 processors.
 - **Two actions of GitHub's own, each by its full commit,** hand files from one job to the next, because nothing else can. All else are commands. Nothing is kept for another check, so no pull request can put something into one. The price is that Cargo builds everything each time. The owner's computers still use no action.
 - **What a stranger can reach:** a computer that is thrown away, and the right to read what is public. A fork's jobs get no secret and no right to write, whatever its workflow asks for, and no comment starts anything. So a fork's check writes no status and ends badly, with its result in the log. `merge.mjs` cannot merge it. Somebody who may write here reads the change and pushes it to a branch of this repository.
 - **Whoever may write here can still write any status,** with a changed workflow or without one. That was so before, and a strict review reads each change of a workflow.
-- **The price:** the same tests on smaller computers, and 20 jobs at once for all pull requests together.
+- **The price:** the same tests on smaller computers, and 20 jobs at once for all pull requests together. The first three public checks had up to 11 at once and waited for each other, the last job up to 158 s (2026-12-28). So the parts of Rust, of the pages and of the tests with a real Host are at most 10 for one check. The short jobs beside them, such as the lint, can still make two checks wait a little, and more than two wait again.
+
+## A try at GitHub is no check
+
+**A builder can play single tests on a computer of GitHub, and nothing that decides a merge knows of it.** The lead asked for this on 2026-12-28, when about 25 jobs of builders waited for six places while GitHub had free ones between two checks. [`try.mjs`](../../scripts/try.mjs) starts it and [`try.yml`](../../.github/workflows/try.yml) runs it.
+
+- **No word of it sounds like a pass.** It writes no status and no comment. GitHub gives its job a mark at the commit of `main` that the workflow came from, and nobody can prevent that. So the job is called "Try, which is no check", and its mark is green whenever the try came to an end, also if a test failed. Otherwise a builder's red test would stand at `main`.
+- **Only the scripts of `main` read what somebody asks for.** All else comes from the branch, as in a check: the tests, the build, and the `mise.toml` that chooses the tools. The order may name files of tests, plain names, how often and which project. The script looks at it before it sends it, and once more where it runs, because whoever may write here can send something else. It stands in no line for a shell, but `pnpm` hands the names of a page's tests to one, in quotes. So the list of letters that a name may have stays short.
+- **It has the least rights:** it may read what is public, and GitHub lets only somebody start it who may write. No test gets its token. The step that gets the tools has it, and reads the branch's `mise.toml`, but it opens nothing that is not public. The job may use no store of GitHub (`cache-mode: none`), because it runs for `main` and could else write there what a later run of `main` reads.
+- **A check goes first.** All jobs share GitHub's 20 computers. A check took up to 11 at once, and two together 22, so they already made each other wait (measured on 2026-12-28). A try begins only if every running check can still have all that it may want. If a second check comes later and one of its jobs waits, the youngest try ends and starts again afterwards. Whichever script sees that first stops it, because the script of the youngest can be gone. The four places are groups of GitHub, so there are never more, whatever a script believes.
+- **How often there was no room is counted,** because the owner can only decide about more computers with a number. Each try writes down on its own computer whether it waited because running checks may have wanted all of GitHub's, whether there was really none left, and how long it waited. `try.mjs --waits` sums it up. A computer knows only its own tries.
+- **One script of each computer asks for a place, and the others wait behind it,** because all agents share one number of questions to GitHub in an hour.
+- **Nothing is kept from one try for the next.** With the crates of others at hand a build took 80 seconds and not 129 (2026-12-28), so of a try of four minutes that saves less than one. A try runs beside `main` at GitHub, and whatever it keeps there `main` can read. So a branch's code could put something there for `main`.
+- **The price:** each try gets its tools and builds from nothing, and it says nothing about a Mac or a computer with many processors.
 
 ## Left open
 
