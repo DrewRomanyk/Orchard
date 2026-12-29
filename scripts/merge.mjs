@@ -63,7 +63,7 @@ function again(what, more = 2) {
 
 /** What a branch is at GitHub now, which its pull request sometimes learns later. */
 const headOf = branch => again(() => remote("ls-remote", "origin", `refs/heads/${branch}`)).split("\t")[0];
-const fetch = (...shas) => again(() => remote("fetch", "--quiet", "origin", `+refs/heads/${TRUNK}:refs/remotes/${ORIGINS}`, ...shas));
+const fetch = (...shas) => again(() => remote("fetch", "--quiet", "origin", `+refs/heads/${TRUNK}:${ORIGINS}`, ...shas));
 /** All that was ever said of a commit, the newest first. GitHub gives a hundred at once, and a no may stand behind them. */
 function statusesOf(commit) {
   for (let all = [], page = 1; ; page++) {
@@ -251,7 +251,7 @@ function merge(number, flag, how) {
   if (baseRefName !== TRUNK) refuse(`#${number} goes into ${baseRefName}, and this only merges into ${TRUNK}.`);
   if (from !== head || headOf(headRefName) !== head) refuse(`${headRefName} has moved on from ${short(head)}. If somebody just pushed, try again in a minute.`);
   fetch(head);
-  if (git("diff", "--name-only", ORIGINS, "--", "scripts")) refuse(`The scripts of this copy are not those of ${TRUNK}. Run this in a copy that stands at ${ORIGINS}.`);
+  if (git("diff", "--name-only", ORIGINS, "--", "scripts")) refuse(`The scripts of this copy are not those of ${TRUNK}. Run this in a copy that stands at origin/${TRUNK}.`);
   // One from another repository never merges here, so it must not hold up the branch on which somebody brought its work, or any other.
   const others = JSON.parse(gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefOid,isCrossRepository")).filter(one => one.isCrossRepository !== true && one.number !== Number(number) && isBefore(one.headRefOid, head) && !isBefore(one.headRefOid, ORIGINS));
   if (others.length > 0) refuse(`#${number} has all of ${and(others.map(one => `#${one.number}`))} in it, which would merge with it unasked. That has to merge first, or be closed.`);

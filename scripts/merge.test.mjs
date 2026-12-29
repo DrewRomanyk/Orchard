@@ -949,6 +949,25 @@ test("a Mac also runs an older state of main and says so exactly there, and no c
   assert.match(run("mac", old).error, /^The Mac's part of \w{7} is red\. Failed: process a_guard$/m);
 });
 
+test("no tag and no branch can stand in for what GitHub has as trunk, also on a Mac", () => {
+  const begin = git("rev-parse", "origin/trunk"), head = pull(DATA), last = trunk({ "b.txt": "b\n" });
+  macSays(MACS());
+  // Git takes both before the short name of what GitHub has, and brings such a tag along once it has its commit.
+  for (const [make, take] of [[["push", "--quiet", "origin", `${head}:refs/tags/origin/trunk`], ["push", "--quiet", "origin", ":refs/tags/origin/trunk"]], [["update-ref", "refs/heads/origin/trunk", head], ["update-ref", "-d", "refs/heads/origin/trunk"]]]) {
+    git(...make);
+    git("update-ref", "refs/remotes/origin/trunk", begin);
+    // With the change itself as trunk nothing of it would be new, so nothing would be strict.
+    refuses(/^#1 is strict, and its check did not run all that guards data\./);
+    assert.match(run("mac", head).error, /^trunk was never at /m);
+    assert.match(works("status"), /^ {2}strict: data$/m);
+    assert.equal(git("rev-parse", "refs/remotes/origin/trunk"), last);
+    if (make[0] === "push") assert.equal(git("rev-parse", "refs/tags/origin/trunk"), head, "the tag came along");
+    git(...take);
+    spawnSync("git", ["tag", "-d", "origin/trunk"], { cwd: repo });
+  }
+  assert.equal(existsSync(join(root, "asked")), false, "nothing ran");
+});
+
 test("the commit that runs or merges is the one that GitHub named with its origin, also on a Mac", () => {
   const head = pull(), other = git("rev-parse", "origin/trunk");
   macSays(MACS());
