@@ -1,3 +1,4 @@
+// Guards rights: the key of a session
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { inBrowser } from "../../src/api/key.ts";

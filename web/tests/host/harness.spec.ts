@@ -1,3 +1,4 @@
+// Guards rights, data: an ended session, and a lost answer that happened once
 import type { Page } from "@playwright/test";
 import type { Thread } from "../../src/api/types.ts";
 import { sidebar, takes } from "../browser/orchard.ts";

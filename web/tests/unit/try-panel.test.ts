@@ -1,3 +1,4 @@
+// Guards leaves: no engine is left out of the trial of the closed frame without a word
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { here } from "../../scripts/try-panel.ts";
