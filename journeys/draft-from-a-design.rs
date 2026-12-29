@@ -362,6 +362,9 @@ fn the_yes_after_a_draft_promises_nothing_that_needs_a_person() {
     let task = drafts(&orchard, &project, "Alarms");
     merges_by_itself(&orchard, &project);
     let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    // Its workflow asks for a review, and nothing merges by itself before that ended.
+    orchard.accept(&task, "Implement", true);
+    orchard.accept_all(&task);
     let id = text(&sent["artifactId"]).to_owned();
     let names = || orchard.get(&format!("/api/artifacts/{id}"))["afterDraft"]["byItself"].clone();
     assert_eq!(names()[0]["asks"], Value::Null, "{:#}", names());
@@ -411,6 +414,9 @@ fn only_the_owner_ends_the_draft_and_they_read_what_acts_then() {
 
     let task = drafts(&orchard, &project, "Alarms");
     let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    // Its workflow asks for a review, and nothing merges by itself before that ended.
+    orchard.accept(&task, "Implement", true);
+    orchard.accept_all(&task);
     let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
     orchard.tap(&format!("{at}/look"), &json!({}));
     sleep(Duration::from_millis(1500));

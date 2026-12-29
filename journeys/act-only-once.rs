@@ -462,6 +462,7 @@ async fn what_merges_by_another_way_needs_a_person_too() -> Result<()> {
         });
         post.kind.merge = Some(MergeOf {
             hold: "on_hold".into(),
+            unopposed: vec![good("pages", Test::AtLeast(0.0))],
             checked: vec![good("pages", Test::AtLeast(0.0))],
             reviewed: vec![good("signed", Test::Is(Value::YesNo(true)))],
             ..MergeOf::default()
