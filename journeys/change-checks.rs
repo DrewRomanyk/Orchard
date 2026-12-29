@@ -994,7 +994,7 @@ async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()
             false => (Misfit::NoReview, Some(Word::Clear), None),
         };
         assert_eq!(finish(wrong).await?, Finished::Misfit(misfit));
-        // Only the review of a pull request has a list of findings.
+        // Only a review has a list of findings.
         let saving = Saving {
             after: 0,
             files: "c1",
@@ -1007,9 +1007,19 @@ async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()
             text: "A word".into(),
             evidence: "Read it".into(),
         }];
-        let review =
-            (desk.one).finish_review(&worker, saving, "Read it", &[], right, &listed, None);
-        assert_eq!(review.await?, Finished::NoList);
+        if !is_review {
+            let review = (desk.one).finish_review(
+                &worker,
+                saving,
+                "Read it",
+                &[],
+                right,
+                &listed,
+                None,
+                &[],
+            );
+            assert_eq!(review.await?, Finished::NoList);
+        }
         assert_eq!(desk.phase(task, 1).await?.save, None, "nothing was saved");
         let Finished::Proposed(result) = finish(right).await? else {
             panic!("not proposed")

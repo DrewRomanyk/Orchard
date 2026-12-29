@@ -25,6 +25,7 @@ import { Size } from "./Files.tsx";
 import { KindsSection } from "./Kinds.tsx";
 import { PacksSection } from "./Packs.tsx";
 import { Wrong } from "./Wrong.tsx";
+import { REVIEW_VIEWS, showReviews } from "./ReviewView.ts";
 
 export type Section = "appearance" | "notifications" | "accounts" | "connected-tools" | "packs" | "kinds" | "projects";
 
@@ -132,7 +133,7 @@ function Setting({ name, about, children }: { name: string; about?: string; chil
 }
 
 function Appearance() {
-  const { scheme, theme = "orchard", states, text, motion, hours } = useSettings();
+  const { scheme, theme = "orchard", states, text, motion, hours, review } = useSettings();
   const group = useId();
   return (
     <div className="grid divide-y divide-border">
@@ -170,6 +171,9 @@ function Appearance() {
       </Setting>
       <Setting name="Time">
         {(names) => <Segmented {...names} options={hourChoices()} value={`${hours ?? usualHours()}`} onValueChange={(next) => choose({ hours: next === "12" ? 12 : 24 })} />}
+      </Setting>
+      <Setting name="Findings of a review" about="You can also switch at each review.">
+        {(names) => <Segmented {...names} options={REVIEW_VIEWS} value={review ?? "beside"} onValueChange={showReviews} />}
       </Setting>
     </div>
   );

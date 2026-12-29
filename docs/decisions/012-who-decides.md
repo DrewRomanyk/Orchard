@@ -51,12 +51,23 @@ They are always about exactly the commit of the result and the approval in force
 
 ### The word of a review
 
-A phase marked with `review` ends with `clear`, which means that nothing has to be repaired before going on, or with `findings`, where each gap is one. The review of a design sends them as a list instead, see [021](021-design-phase.md).
+A phase marked with `review` ends with `clear`, which means that nothing has to be repaired before going on, or with `findings`. What it found stands in a list of findings, and its gaps name only what it could not check. For a design see [021](021-design-phase.md) too.
 
 - **It is the reviewer's word.** Orchard knows who said it and about which commit, not if it is true. The page never shows it as a check that passed, and the owner still decides about the result.
 - **Orchard refuses a result without it,** and one whose gaps do not fit. A phase without the mark cannot have the word.
 - **What Orchard checks itself is no gap.** That a command of the project cannot run inside a run stands in the summary. Otherwise `clear` would hardly ever come. So `clear` never says that such a command passed.
-- The gaps of an accepted review stand in the [text proposed for a pull request](014-publishing.md). That is wanted.
+- What an accepted review found and its gaps stand in the [text proposed for a pull request](014-publishing.md). That is wanted.
+
+### What becomes of a finding in a change
+
+The owner reads the findings beside the code and chooses for each: follow, set aside or ask, with their own words. One tap sends them to the agent that made the change, and it goes on.
+
+- **A review counts for exactly the commit that it looked at.** A repair takes the review away as a result, so the step has to run again before the task is done. Until then its findings stay on the page, which says that nobody reviewed the newer commit. An agent can say that a finding is repaired, and that says nothing about a review.
+- **The repair is not reviewed by itself.** The owner starts the review as they start any step that ran before. One that ran after each repair could go round for ever at the owner's cost.
+- **The words of a finding are data.** The reviewer read what strangers wrote. So the owner's note has only the numbers and the owner's own words, and the findings stand in the brief beside it, each with what the owner chose.
+- **The agent gets only what was sent,** without what was set aside, and can answer only that: repaired, not followed and why, or an answer. It says so together with its result or not at all. After an answer to a question the finding is as open as before, and the owner chooses again.
+- **Only the newest review can be sent,** and only to the last step before it that changes files.
+- **Both ways to look at it are one:** beside the code or in the code, the same findings, choices and words. This browser remembers which one the owner took.
 
 ### What makes a review independent
 

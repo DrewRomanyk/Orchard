@@ -283,8 +283,9 @@ impl Tool {
                 roles: TASK,
                 description: "Propose the phase result for acceptance. THIS ENDS YOUR RUN and saves files. \
                     Check take_messages and attach proof first. Include remaining handled IDs \
-                    here. Name missing or failed proof in `gaps`. For implementation omit both \
-                    `review` and `findings`. Stop after success.",
+                    here. Name missing or failed proof in `gaps`. Without `review` in your brief omit \
+                    `review` and `findings`. If your brief has `findings`, answer each in `answered`. \
+                    Stop after success.",
                 schema: contract!("worker-tools/finish_phase.schema.json"),
             },
             Self::ReadArtifact => About {

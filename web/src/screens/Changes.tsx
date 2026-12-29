@@ -12,7 +12,9 @@ import { count, isRunning, short } from "../ui/words.ts";
 import { FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
 import { Notes, Others } from "./Asked.tsx";
+import { reviewBy, ReviewOfChange } from "./ChangeReview.tsx";
 import { delivered } from "./Drop.tsx";
+import { groupsOf, wentOnSince } from "./findings.ts";
 import { Merged } from "./Merged.tsx";
 import { OutsideCard } from "./OutsideCard.tsx";
 import { Part } from "./Part.tsx";
@@ -36,7 +38,7 @@ export function Changes({ view, artifacts, bar, merges, named, asked }: { view: 
   const { task } = view;
   const { pullRequest } = task;
   const sent = pullRequest?.state === "opened" ? pullRequest : undefined;
-  const made = task.phaseDetails.filter((phase) => !phase.designs).filter((phase) => phase.result || phase.save || phase !== asked && (phase.waiting.length > 0 || task.requests.some(({ phaseId }) => phaseId === phase.id)));
+  const made = task.phaseDetails.filter((phase) => !phase.designs).filter((phase) => phase.result || phase.save || reviewBy(task, phase.id) || phase !== asked && (phase.waiting.length > 0 || task.requests.some(({ phaseId }) => phaseId === phase.id)));
   const about = (named?.designs ? undefined : named) ?? made.at(-1) ?? task.phaseDetails.find((phase) => !phase.designs && phase.status !== "left_out");
   return (
     <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={made.length === 0 && "Nothing yet"}>
@@ -51,8 +53,10 @@ export function Changes({ view, artifacts, bar, merges, named, asked }: { view: 
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border *:py-2 *:first:pt-0 *:last:pb-0">
           {made.map((phase) => {
             // What waits for the owner is never folded, and neither is what they came for.
-            const open = phase === named || phase.result && !phase.result.decision || isLast(task, phase) || phase.review === true && !isOlder(task, phase) && phase.result?.review?.word === "findings";
-            return <li key={phase.id}><Step phase={phase} view={view} open={open} bar={phase === bar} above={phase === asked} /></li>;
+            const review = reviewBy(task, phase.id);
+            const waits = review && (groupsOf(review).open.length > 0 || groupsOf(review).notFollowed.length > 0 || wentOnSince(task, phase.id, review.commit) !== undefined);
+            const open = phase === named || waits || phase.result && !phase.result.decision || isLast(task, phase) || phase.review === true && !isOlder(task, phase) && phase.result?.review?.word === "findings";
+            return <li key={phase.id}><Step phase={phase} view={view} open={open === true} bar={phase === bar} above={phase === asked} /></li>;
           })}
         </ul>
       )}
@@ -69,6 +73,7 @@ function MergedYet({ task }: { task: Task }) {
 
 function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView; open: boolean; bar: boolean; above: boolean }) {
   const { result, save } = phase;
+  const review = reviewBy(view.task, phase.id);
   // The work can have gone on after the result was sent back.
   const newer = save && save.commit !== result?.commit ? save : undefined;
   const title = <span className="flex flex-wrap items-baseline justify-between gap-x-4"><span id={`made-${phase.id}`} tabIndex={-1}><Inert text={phase.name} /></span><span className="text-sm font-normal text-muted-foreground"><Says phase={phase} view={view} /></span></span>;
@@ -78,6 +83,7 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
       {newer && <MadeRows phase={phase} commit={newer.commit} view={view} />}
       {/* What it does now stands above, and with it what it tried before. */}
       {(view.task.stage === "dropped" || ["result", "done", "left_out"].includes(phase.status)) && <Tried phase={phase} view={view} said={bar} />}
+      {!result && review && <ReviewOfChange review={review} view={view} bar={false} />}
       {result && <Result result={result} phase={phase} view={view} bar={bar} />}
       {!above && view.task.stage !== "dropped" && <Notes phase={phase} view={view} />}
       {!above && <Others of={view.task.requests.filter(({ phaseId }) => phaseId === phase.id)} task={view.task} />}
@@ -98,6 +104,8 @@ function Made({ phase, children }: { phase: Phase; children: ReactNode }) {
 /** How a step stands, in the line that opens it. */
 function Says({ phase, view: { task } }: { phase: Phase; view: TaskView }): ReactNode {
   const { result, save } = phase;
+  const review = reviewBy(task, phase.id);
+  if (!result && review) return <>An earlier version, <code>{short(review.commit)}</code></>;
   if (!result) return save ? `Save ${save.number}` : phase.status === "left_out" && "Left out";
   const found = result.findings?.length ?? 0;
   if (result.review) return <>{isReviewer(task, phase) && isOlder(task, phase) ? "An earlier version" : result.review.word === "clear" ? "Clear" : found ? count(found, "open finding") : "Findings"}, <code>{short(result.commit)}</code></>;

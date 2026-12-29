@@ -20,7 +20,7 @@ const HEAD = "review-text";
 /** GitHub takes no longer one. */
 const LONGEST = 65_536;
 
-const WEIGHT_BADGE: Record<Weight, { label: string; className: string }> = {
+export const WEIGHT_BADGE: Record<Weight, { label: string; className: string }> = {
   blocks: { label: "Blocks", className: "bg-destructive-soft text-destructive" },
   matters: { label: "Matters", className: "bg-muted text-foreground" },
   small: { label: "Small", className: "bg-muted text-muted-foreground" },
@@ -44,36 +44,45 @@ export function FoundAt({ finding: { place, weight } }: { finding: Pick<Finding,
 }
 
 /** A single GitHub-style review comment: file, line, surrounding code lines, and comment words. */
-export function FindingCard({ finding, changes, action, body }: {
+export function FindingCard({ finding, changes, code, lead, action, body, chosen = false, children }: {
   finding: Finding;
   changes?: Changes | undefined;
+  /** In place of the lines that `changes` has. */
+  code?: ReactNode;
+  /** Before the place, such as its number. */
+  lead?: ReactNode;
   action?: ReactNode;
   body?: ReactNode;
+  chosen?: boolean;
+  /** Below its words, such as what one decides about it. */
+  children?: ReactNode;
 }) {
   const { place, text, evidence } = finding;
   const snippet = place?.line !== undefined ? diffSnippet(changes, place.file, place.line) : undefined;
   return (
-    <div className="overflow-clip rounded-lg border border-border bg-background">
+    <div className={cn("overflow-clip rounded-lg border border-border bg-background", chosen && "border-primary")}>
       <div className="flex items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-sm">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {lead}
           <FoundAt finding={finding} />
         </div>
         {action && <div className="shrink-0">{action}</div>}
       </div>
-      {snippet && <CodeSnippet lines={snippet} />}
-      <div className="grid gap-1.5 px-3 py-2.5 text-base">
+      {code ?? (snippet && <CodeSnippet lines={snippet} />)}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 px-3 py-2.5 text-base">
         {body ?? (
           <>
             <p><Prose text={text} /></p>
             <p className="text-sm text-muted-foreground">Evidence: <Prose text={evidence} /></p>
           </>
         )}
+        {children}
       </div>
     </div>
   );
 }
 
-function CodeSnippet({ lines }: { lines: SnippetLine[] }) {
+export function CodeSnippet({ lines }: { lines: SnippetLine[] }) {
   return (
     <div className="overflow-x-auto border-b border-border py-1 font-mono text-xs leading-5" aria-label="Code context">
       {lines.map((line, i) => (

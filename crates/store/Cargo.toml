@@ -86,6 +86,10 @@ name = "approve-a-design"
 path = "../../journeys/approve-a-design.rs"
 
 [[test]]
+name = "answer-a-review"
+path = "../../journeys/answer-a-review.rs"
+
+[[test]]
 name = "optional-phases"
 path = "../../journeys/optional-phases.rs"
 

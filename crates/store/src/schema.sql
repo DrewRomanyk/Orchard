@@ -1074,20 +1074,46 @@ BEGIN
     WHERE p.space = new.space AND p.id = new.phase GROUP BY p.task;
 END;
 
--- What the agent that designs says became of a finding of such a review, with the version that it wrote
--- then. It is only its word. `finding` counts from 1, the heaviest first. What it says with a later
--- version counts instead, and what has no row is open.
+-- What the agent whose work was reviewed says became of a finding: with the version of the design that it
+-- wrote then, or with the result of its change. It is only its word, and no review. `finding` counts from
+-- 1, the heaviest first. What it says later counts instead, and what has no row is open.
 CREATE TABLE IF NOT EXISTS finding_answers (
     space TEXT NOT NULL,
     review TEXT NOT NULL,
     finding INTEGER NOT NULL CHECK (finding > 0),
     task TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    repaired INTEGER NOT NULL CHECK (repaired IN (0, 1)),
+    revision INTEGER,
+    result TEXT,
+    -- NULL if it only answered what the owner asked about it.
+    repaired INTEGER CHECK (repaired IN (0, 1)),
     why TEXT NOT NULL CHECK (why <> ''),
-    PRIMARY KEY (space, review, finding, revision),
+    UNIQUE (space, review, finding, revision),
+    UNIQUE (space, review, finding, result),
     FOREIGN KEY (space, review) REFERENCES results (space, id),
-    FOREIGN KEY (space, task, revision) REFERENCES design_versions (space, task, revision)
+    FOREIGN KEY (space, task, revision) REFERENCES design_versions (space, task, revision),
+    FOREIGN KEY (space, result) REFERENCES results (space, id),
+    CHECK ((revision IS NULL) <> (result IS NULL)),
+    CHECK (repaired IS NOT NULL OR result IS NOT NULL)
+) STRICT;
+
+-- What the owner chose for a finding of the review of a change, each time they sent some of them. The
+-- newest counts. `after` is the result of the change that they sent back or opened again with it, so an
+-- answer that came with that one or an earlier one is none to this. `words` are theirs. What Orchard
+-- sends back by itself has a row too, because an agent answers only what was sent to it, and is never
+-- shown as what the owner chose.
+CREATE TABLE IF NOT EXISTS finding_choices (
+    space TEXT NOT NULL,
+    review TEXT NOT NULL,
+    finding INTEGER NOT NULL CHECK (finding > 0),
+    after TEXT NOT NULL,
+    by TEXT NOT NULL CHECK (by IN ('owner', 'orchard')),
+    choice TEXT NOT NULL CHECK (choice IN ('follow', 'set_aside', 'ask')),
+    words TEXT NOT NULL,
+    PRIMARY KEY (space, review, finding, after),
+    FOREIGN KEY (space, review) REFERENCES results (space, id),
+    FOREIGN KEY (space, after) REFERENCES results (space, id),
+    CHECK (choice <> 'ask' OR words <> ''),
+    CHECK (by = 'owner' OR words = '')
 ) STRICT;
 
 -- What an agent and its model said to each other, as far as it is kept. That is at the tool, or in

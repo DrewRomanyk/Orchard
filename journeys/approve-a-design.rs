@@ -14,8 +14,9 @@ use orchard_core::{
 };
 use orchard_store::{
     AcceptBrief, Approve, Asked, Asking, Asks, ByItself, Designed, Ending, Finding, FindingAnswer,
-    Finished, Handed, NewPhase, NewTask, Order, PauseShown, Published, Refusal, Saving, Shown,
-    StartsByItself, StartsShown, Store, Tap, Tapped, TaskView, Undoes, Weight, Wording, Worker,
+    FindingBecame, Finished, Handed, NewPhase, NewTask, Order, PauseShown, Published, Refusal,
+    Saving, Shown, StartsByItself, StartsShown, Store, Tap, Tapped, TaskView, Undoes, Weight,
+    Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -214,6 +215,7 @@ impl Work {
                 Some(word),
                 found,
                 None,
+                &[],
             )
             .await?;
         self.desk.store.confirm_stopped(&by.worker).await?;
@@ -632,7 +634,16 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
     done(work.accepts(tap(), &[]).await?);
     let designer = done(work.desk.start(&work.task, DESIGN).await?);
     let light = [found(Weight::Small, "A word")];
-    let wrong = store.finish_review(&designer.worker, saving(0), "", &[], None, &light, None);
+    let wrong = store.finish_review(
+        &designer.worker,
+        saving(0),
+        "",
+        &[],
+        None,
+        &light,
+        None,
+        &[],
+    );
     assert_eq!(wrong.await?, Finished::NoList, "it reviews nothing");
     work.designs(&designer, 1, "v1").await?;
     work.hands_in(&designer).await?;
@@ -668,7 +679,10 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
     let says = |finding, repaired, why: &str| FindingAnswer {
         review: review.clone(),
         finding,
-        repaired,
+        became: match repaired {
+            true => FindingBecame::Repaired,
+            false => FindingBecame::NotFollowed,
+        },
         why: why.into(),
     };
     let elsewhere = FindingAnswer {
@@ -711,12 +725,12 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
         .map(|(_, became)| {
             became
                 .as_ref()
-                .map(|(one, with)| (&*one.why, one.repaired, *with))
+                .map(|(one, with)| (&*one.why, one.became, *with))
         })
         .collect();
     let last = [
-        Some(("In Scope", true, 4)),
-        Some(("Acceptance", true, 5)),
+        Some(("In Scope", FindingBecame::Repaired, 4)),
+        Some(("Acceptance", FindingBecame::Repaired, 5)),
         None,
     ];
     assert_eq!(

@@ -6,8 +6,8 @@ import { clock } from "../../src/ui/words.ts";
 
 test("only a choice that is known is taken from what the browser kept", () => {
   assert.deepEqual(
-    known('{"scheme":"dark","theme":"lake","states":"blue-orange","text":"large","motion":"reduce","hours":12,"notify":"bare","sidebar":"folded","panel":480,"folded":["pr-1"],"views":{"work":"board","p1":"list"},"tabs":{"tasks/t1":["lead.p1","changes.t1.p2"],"home":[],"work":[1]},"more":1}'),
-    { scheme: "dark", theme: "lake", states: "blue-orange", text: "large", motion: "reduce", hours: 12, notify: "bare", sidebar: "folded", panel: 480, folded: ["pr-1"], views: { work: "board" }, tabs: { "tasks/t1": ["lead.p1", "changes.t1.p2"] } },
+    known('{"scheme":"dark","theme":"lake","states":"blue-orange","text":"large","motion":"reduce","hours":12,"notify":"bare","sidebar":"folded","panel":480,"folded":["pr-1"],"review":"inside","views":{"work":"board","p1":"list"},"tabs":{"tasks/t1":["lead.p1","changes.t1.p2"],"home":[],"work":[1]},"more":1}'),
+    { scheme: "dark", theme: "lake", states: "blue-orange", text: "large", motion: "reduce", hours: 12, notify: "bare", sidebar: "folded", panel: 480, folded: ["pr-1"], review: "inside", views: { work: "board" }, tabs: { "tasks/t1": ["lead.p1", "changes.t1.p2"] } },
   );
   assert.deepEqual(known('{"text":"small"}'), { text: "small" });
   const many = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`tasks/t${i}`, ["lead.p1"]]));
@@ -17,7 +17,7 @@ test("only a choice that is known is taken from what the browser kept", () => {
   }
   for (const odd of [
     null, "", "null", "[]", '"dark"', '{"panel":-1}', "{",
-    '{"scheme":"system","theme":"sea","states":"standard","text":"huge","motion":"full","hours":"24","notify":true,"sidebar":true,"panel":"480px","folded":[1],"views":"graph","tabs":"lead.p1"}',
+    '{"scheme":"system","theme":"sea","states":"standard","text":"huge","motion":"full","hours":"24","notify":true,"sidebar":true,"panel":"480px","folded":[1],"review":"beside","views":"graph","tabs":"lead.p1"}',
   ]) assert.deepEqual(known(odd), {}, String(odd));
 });
 

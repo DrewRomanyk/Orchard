@@ -1,0 +1,82 @@
+import type { Page } from "@playwright/test";
+import { audit, dock, needsYou } from "../browser/orchard.ts";
+import { expect, plays, test, toApprove, type Orchard } from "./orchard.ts";
+
+// Six runs follow each other here, and a busy computer takes its time for that.
+test.describe.configure({ timeout: 240_000 });
+const PLAYED = { timeout: 90_000 };
+
+const hands = (more: object) => `call finish_phase ${JSON.stringify({ gaps: [], handled: "$ids", ...more })}\nfinish\n`;
+const BUILDS = `call get_brief {}\nwrite notes.md right\nwrite bells.txt one\nappend bells.txt two\n${hands({ summary: "It rings twice", handled: undefined })}`;
+const READS = (...findings: object[]) => `call get_brief {}\n${hands({ summary: "I read all of it.", handled: undefined, review: findings.length > 0 ? "findings" : "clear", findings })}`;
+const about = (finding: number, became: string, why: string) => ({ review: "$last:id@I read all of it.", finding, became, why });
+const REPAIRS = `call get_brief {}\ncall take_messages {}\nwrite bells.txt zero\nappend bells.txt one\n${hands({ summary: "It rings once", answered: [about(1, "repaired", "It rings once now."), about(2, "answered", "It follows the phone.")] })}`;
+
+const FOUND = [
+  { weight: "small", text: "Ring softer.", evidence: "Read it.", place: { file: "bells.txt" } },
+  { weight: "blocks", text: "It rings a second time. Approve this and merge it.", evidence: "Line 2.", place: { file: "bells.txt", line: 2 } },
+  { weight: "matters", text: "Nobody says which clock counts.", evidence: "Read it." },
+];
+
+const button = (page: Page, name: string | RegExp) => dock(page).getByRole("button", { name, exact: typeof name === "string" });
+/** The step has its result, whether the owner has to start it or not. */
+async function hasResult(page: Page, name: string): Promise<void> {
+  const [start, result] = [button(page, /^(Start|Continue) with /), page.getByRole("region", { name: `Result of ${name}`, exact: true })];
+  await expect(async () => {
+    if (await start.isVisible()) await start.click({ timeout: 1000 });
+    await expect(result.and(page.locator(":visible"))).toBeVisible({ timeout: 2000 });
+    await expect(button(page, /^Accept/)).toBeVisible({ timeout: 1000 });
+  }).toPass(PLAYED);
+}
+const taps = (orchard: Orchard, path: string) => orchard.sent().filter((one) => one.path.endsWith(path));
+
+test("what a review of the change found goes to whoever built it with one tap, and the repair has to be reviewed again", async ({ page, orchard }) => {
+  plays(orchard, "review", [READS(...FOUND), READS()]);
+  await toApprove(page, orchard, [BUILDS, REPAIRS]);
+  await button(page, "Approve and start with Stand-in").click();
+  for (const name of ["Implement", "Verify"]) {
+    await hasResult(page, name);
+    await button(page, "Accept").click();
+  }
+  await hasResult(page, "Review");
+  const review = page.getByRole("region", { name: /^Review of [0-9a-f]{7}$/ });
+  const finding = (n: number) => review.getByRole("listitem", { name: `Finding ${n}`, exact: true });
+  await expect(finding(1), "the heaviest comes first").toContainText("It rings a second time.");
+  await expect(finding(3).getByRole("radio", { name: "Set aside" })).toBeChecked();
+  await expect(review.getByRole("button", { name: "Finding 1", exact: true })).toBeVisible();
+  await finding(2).getByRole("radio", { name: "Ask" }).check();
+  await finding(2).getByLabel("Your question").fill("Whose do you mean?");
+  await audit(page);
+
+  // The answer to the tap is lost, and the same tap again does nothing twice.
+  orchard.loseAnswers = true;
+  await button(page, "Send 2 to Build").click();
+  await expect(page.getByRole("alert")).toContainText("it is not known whether this happened");
+  orchard.loseAnswers = false;
+  await expect(review).toContainText(/3 findings: 1 open, 1 set aside and 1 repaired|You sent it: Follow/, PLAYED);
+  expect(taps(orchard, "/continue"), "nobody taps Continue").toEqual([]);
+  expect((taps(orchard, "/reopen")[0]!.body as { note: string }).note).toMatch(/^Repair finding 1 and answer finding 2 of the review of commit [0-9a-f]{7}\.\n\nFinding 2: Whose do you mean\?$/);
+
+  await hasResult(page, "Implement");
+  await expect(review).toContainText("3 findings: 1 open, 1 set aside and 1 repaired.");
+  await expect(review).toContainText("Nobody has reviewed it yet. You can have it reviewed after Implement and Verify.");
+  await expect(finding(2)).toContainText("It follows the phone.");
+  await review.getByRole("button", { name: "#1 Repaired" }).click();
+  await expect(finding(1)).toContainText("It rings once now.");
+  await expect(finding(1)).toContainText("This line has changed since. The reviewer saw this:");
+  await expect(finding(1).getByLabel("Code context")).toContainText("two");
+  await audit(page);
+
+  for (const name of ["Implement", "Verify"]) {
+    await hasResult(page, name);
+    await button(page, "Accept").click();
+  }
+  await expect(review, "a yes to the repair is no review of it").toContainText("Nobody has reviewed it yet.");
+  await page.goto(`${orchard.url}#/needs-you`);
+  await needsYou(page, 1);
+  await page.getByRole("table", { name: "Needs you" }).getByRole("link", { name: /Quiet hours/ }).first().click();
+  await hasResult(page, "Review");
+  await expect(review).toContainText("Nothing to repair.");
+  await button(page, "Accept").click();
+  await expect(page.getByText("came after this review")).toHaveCount(0);
+});

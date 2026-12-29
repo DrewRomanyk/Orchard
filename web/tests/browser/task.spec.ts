@@ -391,7 +391,7 @@ test("neither older nor set-aside changes have the button that accepts the newes
   await expect(accepts(page)).toBeVisible();
 });
 
-test("a review belongs to the version that it looked at, and its findings fold once the work went on", async ({ page, orchard }) => {
+test("a review belongs to the version that it looked at, and says so once the work went on", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [build] = mock.phase("t-index-build");
   const [review, task] = mock.phase("t-index-review");
@@ -401,7 +401,7 @@ test("a review belongs to the version that it looked at, and its findings fold o
   await orchard.open("tasks/t-index");
   const says = page.getByRole("region", { name: "Result of Review" });
   await expect(says).toContainText(`It looked at commit ${review.result!.commit.slice(0, 7)}.`);
-  await expect(says.getByRole("heading", { name: "What the reviewer found (1)" })).toBeVisible();
+  await expect(says).toContainText("1 finding: 1 open.");
   await expect(says.getByText("The index misses one journey.")).toBeVisible();
   await audit(page);
   // One that saved something itself has another commit than the work, and still looked at the newest.
@@ -410,6 +410,8 @@ test("a review belongs to the version that it looked at, and its findings fold o
   build.save.commit = "0c0c0c0c0c0c";
   mock.changed([task.id]);
   await expect(line, "it saved nothing").toContainText("An earlier version");
+  await expect(line).toContainText("0c0c0c0 came after this review. Nobody has reviewed it yet.");
+  await expect(line.getByText("The index misses one journey."), "it is still there to read").toBeVisible();
   review.save = { ...build.save, commit: review.result!.commit };
   mock.changed([task.id]);
   await expect(line).toContainText("1 open finding");

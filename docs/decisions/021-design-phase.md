@@ -32,7 +32,7 @@ The first phase of a workflow can say [`designs`](../../contracts/pack/README.md
 
 ## What a review found
 
-A review is a step inside this phase. It has no conversation to offer and approves nothing. What it found stands on the page with the version that it is about.
+A review is a step inside this phase. For the review of a change see [012](012-who-decides.md#what-becomes-of-a-finding-in-a-change). It has no conversation to offer and approves nothing. What it found stands on the page with the version that it is about.
 
 - **Each finding has a weight and a number,** the heaviest first. The number is the same for the agents and for the owner.
 - **The owner ticks what goes back.** Whatever is open and more than small is ticked at first. The tap sends one sentence with the numbers, which they read before, and their own words after it. A finding by itself starts nobody and is no order, because a model wrote it.

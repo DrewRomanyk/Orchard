@@ -1340,7 +1340,7 @@ async fn evidence_stays_from(number: &'static str) -> Result<()> {
         note: String::new(),
     };
     let save = saving(1, "c1");
-    let finished = store.finish_review(&worker, save, "Built", &[], None, &[], Some(&how));
+    let finished = store.finish_review(&worker, save, "Built", &[], None, &[], Some(&how), &[]);
     assert!(matches!(finished.await?, Finished::Proposed(_)));
     let project = store.projects("home").await?.remove(0);
     assert_eq!(project.proposed_to_try.map(|one| one.how), Some(how));
