@@ -2,8 +2,8 @@
 // node --test scripts/github/parts.test.mjs
 // Whether a check that was divided over several computers says what really ran.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
@@ -648,7 +648,110 @@ test("a computer that reaches nothing for a while tries each download again for 
   assert.deepEqual([plays(0), plays(2), plays(4)], [{ status: 0, asked: 1, pauses: [] }, { status: 0, asked: 3, pauses: [5, 15] }, { status: 0, asked: 5, pauses: [5, 15, 40, 60] }]);
   assert.deepEqual(plays(5), { status: 7, asked: 5, pauses: [5, 15, 40, 60] });
   assert.match(patiently, /echo "That failed.*" >&2$/m, "what a program says itself stays as it is");
-  // Codex counts only once it answers, and each try begins anew.
+});
+
+/**
+ * The whole ready.sh, in which every program is a stand-in that writes down how it was asked. PATH has nothing else, so nothing here can
+ * change this computer. `fails` is what never works, `waits` what ends only after something else began.
+ */
+function makesReady(words, { fails, waits = [], free = 85e6 } = {}) {
+  const home = mkdtempSync(path(tmpdir(), "ready-")), bin = path(home, "stand-ins"), asked = path(home, "asked");
+  try {
+    mkdirSync(bin);
+    for (const real of ["bash", "mkdir", "chmod", "ln", "rm", "cat", "awk", "grep"]) symlinkSync(execFileSync("/bin/sh", ["-c", `command -v ${real}`], { encoding: "utf8" }).trim(), path(bin, real));
+    const stands = `#!/bin/bash
+name=\${0##*/}
+says="$name $*"
+echo "\${GITHUB_TOKEN:+token }$says" >> "$ASKED"
+[ "$name $1" != "mise exec" ] || [ "$MISE_EXEC_AUTO_INSTALL" = false ] || echo "loads the rest itself" >> "$ASKED"
+if [ -n "$AFTER" ] && [[ $says =~ $ONE ]]; then
+  for ((n = 0; n < 200; n++)); do grep -Eq -- "$AFTER" "$ASKED" && break; /bin/sleep 0.05; done
+  [ "$n" -lt 200 ] || { echo "ALONE: $says" >> "$ASKED"; exit 1; }
+fi
+[ -z "$FAILS" ] || ! [[ $says =~ $FAILS ]] || exit 1
+case $name in
+  uname) [ "$1" = -s ] && echo Linux || echo x86_64 ;;
+  df) echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/root 150000000 1 $FREE 42% /" ;;
+  shasum) cat > /dev/null ;;
+  curl) while [ "$1" != -o ]; do shift; done; cat "$0" > "$2" ;;
+esac
+`;
+    for (const name of ["uname", "df", "shasum", "curl", "sudo", "sleep", "loginctl", "id", "timeout"]) writeFileSync(path(bin, name), stands, { mode: 0o755 });
+    const env = { PATH: bin, HOME: home, USER: "somebody", RUNNER_ENVIRONMENT: "github-hosted", GITHUB_TOKEN: "secret", GITHUB_PATH: path(home, "path"), GITHUB_ENV: path(home, "env"),
+      ASKED: asked, FAILS: fails ?? "", ONE: waits[0] ?? "", AFTER: waits[1] ?? "", FREE: String(free) };
+    const { status, stderr } = spawnSync("/bin/bash", [fileURLToPath(new URL("ready.sh", import.meta.url)), ...words], { cwd: home, env, encoding: "utf8", timeout: 60_000 });
+    return { status, stderr, asked: readFileSync(asked, "utf8").trimEnd().split("\n"), env: existsSync(env.GITHUB_ENV) ? readFileSync(env.GITHUB_ENV, "utf8") : "" };
+  } finally {
+    rmSync(home, { recursive: true });
+  }
+}
+const PACKAGES = "sudo apt-get install -y -qq bubblewrap socat tmux", CODEX = "mise exec -- npm install", CRATES = "mise exec -- cargo fetch --quiet --locked", TOOLCHAIN = "mise install rust", NODE = "mise install node pnpm";
+const has = (asked, start) => asked.some(line => line.replace(/^token /, "").startsWith(start));
+
+test("each job gets the tools that it needs, and only mise has the token", () => {
+  for (const [words, needs, not] of [
+    [["room"], [PACKAGES, "sudo sysctl", TOOLCHAIN, `${NODE} uv`, CODEX, CRATES], ["sudo loginctl"]],
+    [["room", "service"], [PACKAGES, "sudo sysctl", TOOLCHAIN, `${NODE} uv`, CODEX, CRATES, "sudo loginctl enable-linger somebody", "timeout 30 sh -c until systemctl --user"], []],
+    [["room", ""], [PACKAGES, "sudo sysctl", TOOLCHAIN, `${NODE} uv`, CODEX, CRATES], ["sudo loginctl"]],
+    [[], [TOOLCHAIN, `${NODE} uv`], ["sudo", CODEX, CRATES]],
+    [["web"], [NODE], ["sudo", CODEX, CRATES, TOOLCHAIN, `${NODE} uv`]],
+  ]) {
+    const { status, asked, env, stderr } = makesReady(words);
+    assert.equal(status, 0, stderr);
+    for (const one of needs) assert(has(asked, one), `${words} without ${one}`);
+    for (const one of not) assert(!has(asked, one), `${words} with ${one}`);
+    // Else what is played before all tools are there loads them a second time.
+    assert(!has(asked, "loads the rest itself"));
+    // Else the Cargo or the npm that came with the computer would answer.
+    const at = one => asked.findIndex(line => line.replace(/^token /, "").startsWith(one));
+    if (words[0] === "room") assert(at(TOOLCHAIN) < at(CRATES) && at(NODE) < at(CODEX), asked.join("\n"));
+    // Whatever else mise.toml names comes too, and only `web` leaves the rest out, also in the steps after it.
+    assert.equal(asked.includes("token mise install"), words[0] !== "web");
+    assert.match(env, words[0] === "web" ? /^MISE_EXEC_AUTO_INSTALL=false\n$/ : words[1] === "service" ? /^XDG_RUNTIME_DIR=\/run\/user\/\d*\n$/ : /^$/);
+    assert.deepEqual(asked.filter(line => line.startsWith("token ") !== /^(token )?mise install\b/.test(line)), []);
+  }
+});
+
+test("only a job that builds no Rust begins without it", () => {
+  // Cargo answers check.mjs in the plan. Without the version of mise.toml, the one that came with the computer would answer.
+  const words = Object.keys(jobs).map(name => [name, stepsOf(name).map(step => /run: exec scripts\/github\/ready\.sh(.*)$/m.exec(step)?.[1].trim()).filter(its => its !== undefined).join()]);
+  assert.deepEqual(Object.fromEntries(words), { plan: "", build: 'room "${PART:-}"', behind: 'room "${PART:-}"', alone: 'room "${PART:-}"', result: "web", chance: "web" });
+});
+
+test("a job whose tools are not all there does not begin, whichever of them is missing", () => {
+  assert.match(makesReady(["room"], { fails: "^curl" }).stderr, /That failed, so it runs once more in 60 seconds: curl/);
+  // How often each is asked for: every download five times, and new lists of packages stand between two of them.
+  for (const [fails, times] of [["^curl", 5], ["^shasum", 1], ["^sudo sysctl", 1], ["^sudo apt-get install", 10], ["^sudo apt-get", 10], ["^mise install rust", 5], ["^mise install node", 5], ["^mise exec -- npm", 5],
+    ["^mise exec -- .*codex --version$", 5], ["^mise exec -- cargo fetch", 5], ["^mise install$", 5]]) {
+    const { status, asked } = makesReady(["room"], { fails });
+    assert.notEqual(status, 0, `${fails} failed, and nobody noticed`);
+    assert.equal(asked.filter(line => new RegExp(fails).test(line.replace(/^token /, ""))).length, times, fails);
+  }
+  for (const fails of ["^curl", "^shasum", "^mise install node"]) assert.notEqual(makesReady(["web"], { fails }).status, 0, fails);
+  // Nobody runs a file before its sum is compared.
+  assert(!has(makesReady(["room"], { fails: "^shasum" }).asked, "mise"));
+  // One that stands still ends within the limit of the shortest job, and one that is only slow goes on.
+  assert(has(makesReady(["web"]).asked, "curl -fsSL --connect-timeout 10 --speed-limit 100000 --speed-time 15 -o "));
+});
+
+test("what does not need each other is made ready at once", () => {
+  for (const [one, after] of [["^sudo apt-get install", TOOLCHAIN], ["^sudo apt-get install", CODEX], [`^${TOOLCHAIN}`, CODEX], [`^${NODE}`, TOOLCHAIN]]) {
+    const { status, asked } = makesReady(["room"], { waits: [one, after] });
+    assert.deepEqual([status, asked.filter(line => line.startsWith("ALONE"))], [0, []], `${one} waits for no ${after}`);
+  }
+});
+
+test("new lists of packages and the deletion of 8 GB take time only where they are needed", () => {
+  const usual = makesReady(["room"]).asked;
+  assert(!has(usual, "sudo apt-get -o") && !has(usual, "sudo rm"));
+  // Without this option it ends well when it reached nothing.
+  const old = makesReady(["room"], { fails: "^sudo apt-get install" }).asked;
+  assert.deepEqual(old.filter(line => line.includes("apt-get")).slice(0, 3), [PACKAGES, "sudo apt-get -o APT::Update::Error-Mode=any update -qq", PACKAGES]);
+  assert(has(makesReady(["room"], { free: 30e6 }).asked, "sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache/CodeQL"));
+});
+
+test("Codex counts only once it answers, and each try begins anew", () => {
+  const ready = readFileSync(new URL("ready.sh", import.meta.url), "utf8"), [patiently] = /^patiently\(\) \{\n[^]*?^\}\n/m.exec(ready);
   const [codex] = /^ {2}codex\(\) \{\n[^]*?^ {2}\}\n(?= {2}patiently codex\n)/m.exec(ready), home = mkdtempSync(path(tmpdir(), "codex-"));
   try {
     writeFileSync(path(home, "mise"), `#!/bin/bash\nif [ "$3" = npm ]; then echo npm; [ ! -e "$HOME/.local/share/codex" ] || exit 9; mkdir -p "$HOME/.local/share/codex"; else echo asks >> "$HOME/asked"; [ "$(wc -l < "$HOME/asked")" -gt 2 ]; fi\n`, { mode: 0o755 });
@@ -658,14 +761,11 @@ test("a computer that reaches nothing for a while tries each download again for 
     rmSync(home, { recursive: true });
   }
   // Whoever adds a download has to give it the time too, and none may fail without a word.
-  const loads = ready.replace(codex, "").split("\n").filter(line => !line.trim().startsWith("#") && /\b(curl|apt-get|mise" install|npm install|codex|cargo fetch|wget|gh api)\b/.test(line) && !line.trim().startsWith("ln -s"));
-  assert.equal(loads.length, 6);
-  assert.deepEqual(loads.filter(line => !line.trim().startsWith("patiently ") || line.includes("||")), []);
-  // Without this option it ends well when it reached nothing.
-  assert.match(ready, /^ *patiently sudo apt-get -o APT::Update::Error-Mode=any update -qq$/m);
+  const [packages] = /^ {2}packages\(\) \{\n[^]*?^ {2}\}\n(?= {2}beside patiently packages\n)/m.exec(ready);
+  const loads = ready.replace(codex, "").replace(packages, "").split("\n").filter(line => !line.trim().startsWith("#") && /\b(curl|apt-get|mise" install|npm install|codex|packages|cargo fetch|wget|gh api)\b/.test(line) && !line.trim().startsWith("ln -s"));
+  assert.equal(loads.length, 8);
+  assert.deepEqual(loads.filter(line => !/^ *(beside |GITHUB_TOKEN=\$asks |\[ "\$1" != room \] \|\| )?patiently /.test(line) || /patiently .*\|\|/.test(line)), []);
   assert.match(ready, /^#![^\n]*\n(#[^\n]*\n)*set -euo pipefail\n/, "the first that fails ends it");
-  const order = ['patiently curl', ' | shasum -a 256 -c - > /dev/null\n', 'chmod +x "$bin/mise"', 'patiently "$bin/mise" install\n', "unset GITHUB_TOKEN\n", "npm install", "cargo fetch"].map(part => ready.indexOf(part));
-  assert(order.every((at, one) => at > (order[one - 1] ?? 0)), "nobody runs a file before its sum is compared, and only mise has the token");
 });
 
 test("ready.sh changes no computer that stays", () => {
