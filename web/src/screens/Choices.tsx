@@ -61,7 +61,7 @@ export function OneOf<T extends string>({ id, describedBy, label, options, value
   const name = options.find((one) => one.value === value)?.name ?? value;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger id={id} aria-describedby={describedBy} aria-label={`${label}: ${plain(name)}`} render={<Button variant="outline" className={cn("w-full min-w-0 justify-between font-normal text-foreground touch:min-h-touch", className)} />}><OneLine text={name} /><ChevronDown /></DropdownMenuTrigger>
+      <DropdownMenuTrigger id={id} aria-describedby={describedBy} aria-label={`${label}: ${plain(name)}`} render={<Button variant="outline" className={cn("w-full min-w-0 shrink justify-between font-normal text-foreground touch:min-h-touch", className)} />}><OneLine text={name} /><ChevronDown /></DropdownMenuTrigger>
       <DropdownMenuContent align={align} className="max-w-[min(24rem,calc(100vw-1rem))]">
         <DropdownMenuRadioGroup value={value} onValueChange={(next: T) => onChange(next)}>
           {options.map((one) => <DropdownMenuRadioItem key={one.value} value={one.value}><Shown name={one.name} /></DropdownMenuRadioItem>)}

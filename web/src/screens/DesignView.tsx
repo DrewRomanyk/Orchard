@@ -105,7 +105,7 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
             )}
           </p>
           {design.revisions.length > 1 && (
-            <div className="flex max-w-full items-center gap-2 font-normal">
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 font-normal">
               <label htmlFor={revisionId}>Revision</label>
               <OneOf id={revisionId} label="Revision" align="end" className="w-auto font-semibold" value={String(shown)} onChange={(next) => read(Number(next))}
                 options={[...design.revisions].reverse().map((r) => ({ value: String(r.number), name: nameOf(r.number, publication?.revision, latest.number) }))} />

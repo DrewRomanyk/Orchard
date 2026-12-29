@@ -20,8 +20,10 @@ export function OutsideCard({ of: { artifact, held }, chosen, open, to }: { of: 
   return (
     <section aria-labelledby={heading} className="grid grid-cols-[minmax(0,1fr)] gap-2.5 rounded-lg border border-border px-4 py-2.5">
       <div className="flex min-h-8 flex-wrap items-center gap-x-2.5 gap-y-1">
-        <KindIcon icon={artifact.icon} />
-        <h3 id={heading} className="min-w-28 flex-1 truncate font-semibold"><a href={to(id)} onClick={(event) => tapped(event, id, open)} aria-current={id === chosen || undefined} className="text-foreground no-underline hover:underline touch:-my-3.5 touch:py-3.5"><Called of={artifact} /></a></h3>
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <KindIcon icon={artifact.icon} />
+          <h3 id={heading} className="min-w-0 flex-1 truncate font-semibold"><a href={to(id)} onClick={(event) => tapped(event, id, open)} aria-current={id === chosen || undefined} className="text-foreground no-underline hover:underline touch:-my-3.5 touch:py-3.5"><Called of={artifact} /></a></h3>
+        </div>
         {asks + held.length > 0 && <span className="shrink-0 text-sm"><Sign state="action">Needs you</Sign></span>}
         {address !== undefined && <OpenOutside address={address} about={artifact.title} onOpen={openOutside} />}
         <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
