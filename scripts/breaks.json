@@ -1,32 +1,56 @@
 [
-{
-"file": "crates/store/src/schema.sql",
-"line": 3367,
-"old": "AND c.task = p.task AND c.line <> p.line",
-"new": "AND c.line <> p.line"
-},
-{
-"file": "crates/store/src/schema.sql",
-"line": 3385,
-"old": "AND c.task = p.task AND c.line <> p.line",
-"new": "AND c.line <> p.line"
-},
-{
-"file": "crates/store/src/schema.sql",
-"line": 249,
-"old": "old.line IS NOT NULL AND new.line IS NOT old.line",
-"new": "old.line <> new.line"
-},
-{
-"file": "crates/store/src/schema.sql",
-"line": 1426,
-"old": "WHEN new.phase IS NOT old.phase BEGIN",
-"new": "WHEN 0 BEGIN"
-},
-{
-"file": "crates/store/src/wishes.rs",
-"line": 1163,
-"old": "if kept.rows_affected() == 0 {",
-"new": "if false && kept.rows_affected() == 0 {"
-}
+ {
+  "file": "crates/store/src/schema.sql",
+  "line": 3367,
+  "old": "AND c.task = p.task AND c.line <> p.line",
+  "new": "AND c.line <> p.line"
+ },
+ {
+  "file": "crates/store/src/schema.sql",
+  "line": 3385,
+  "old": "AND c.task = p.task AND c.line <> p.line",
+  "new": "AND c.line <> p.line"
+ },
+ {
+  "file": "crates/store/src/schema.sql",
+  "line": 249,
+  "old": "old.line IS NOT NULL AND new.line IS NOT old.line",
+  "new": "old.line <> new.line"
+ },
+ {
+  "file": "crates/store/src/schema.sql",
+  "line": 1426,
+  "old": "WHEN new.phase IS NOT old.phase BEGIN",
+  "new": "WHEN 0 BEGIN"
+ },
+ {
+  "file": "crates/store/src/wishes.rs",
+  "line": 1163,
+  "old": "if kept.rows_affected() == 0 {",
+  "new": "if false && kept.rows_affected() == 0 {"
+ },
+ {
+  "file": "crates/store/src/results.rs",
+  "line": 573,
+  "old": " AND p.line IS l.line",
+  "new": ""
+ },
+ {
+  "file": "crates/store/src/results.rs",
+  "line": 591,
+  "old": " AND l.line IS p.line",
+  "new": ""
+ },
+ {
+  "file": "crates/store/src/wishes.rs",
+  "line": 515,
+  "old": "n.line=t.line",
+  "new": "n.task=t.task"
+ },
+ {
+  "file": "crates/store/src/wishes.rs",
+  "line": 583,
+  "old": "s.line=t.line",
+  "new": "s.task=t.task"
+ }
 ]
