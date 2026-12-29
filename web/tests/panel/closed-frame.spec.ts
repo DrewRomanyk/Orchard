@@ -175,6 +175,14 @@ for (const [name, code] of Object.entries(BACK)) {
   });
 }
 
+test("fails to try what is kept", async ({ page }) => {
+  const site = await serve("<p>here</p>", false);
+  await page.goto(site.address);
+  await page.waitForTimeout(500);
+  site.close();
+  expect(await page.title()).toBe("nowhere");
+});
+
 test("an endless loop", async ({ page, browserName }) => {
   const site = await serve(`<script>setTimeout(()=>{for(;;);},300)</script>`, false);
   await page.goto(site.address, { waitUntil: "commit" });

@@ -43,3 +43,8 @@ test("the owner answers in the row, and the Host keeps the order and the priorit
   // Nothing asks for the start a second time.
   await expect(rows.filter({ hasText: "Continue" }).locator(`a[href*="${asked}"]`)).toHaveCount(0);
 });
+
+test("fails to try what is kept", async ({ page, orchard }) => {
+  await orchard.open("home");
+  await expect(page.locator("#nowhere")).toBeVisible({ timeout: 500 });
+});
