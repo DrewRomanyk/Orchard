@@ -687,3 +687,11 @@ test("A failed safety test comes first in a single check too", () => {
   assert.match(title("journeys/several-questions.rs"), /^Red: a safety test failed once/);
   assert.match(title("web/tests/browser/focus.spec.ts"), /^Red by chance only/);
 });
+
+test("A failed step without retries still stops merges on the owner's computer", () => {
+  const runs = "the whole";
+  for (const name of ["Script: merge", "Kind: pull-request", "Web"]) {
+    const log = report([["FAIL", name, ""]], { runs });
+    assert.match(judge({ code: 1, runs, log, unnamed: [{ name, tests: [], safety: true }] }).title, /^Red: a safety test failed once/);
+  }
+});

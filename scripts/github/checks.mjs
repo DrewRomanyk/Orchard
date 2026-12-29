@@ -35,7 +35,7 @@ const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}
 const NONE = "No result";
 
 /** How a check ended, from its exit code and its output. `state` is what GitHub calls it: success, failure, or error for no result. */
-export function judge({ code, log, runs, failures = [] }) {
+export function judge({ code, log, runs, failures = [], unnamed = [] }) {
   const none = why => ({ state: "error", title: `${NONE}: ${why}`, text: last(log) });
   if (code === REPLACED) return none("a newer check of this branch took its place");
   if (code === FULL) return none("the disk is too full");
@@ -65,7 +65,7 @@ export function judge({ code, log, runs, failures = [] }) {
   // More than three by chance are a sign that something bigger is wrong.
   const [, byChance] = /^The verdict: FAILED: ([1-3] tests?) passed in all tries, and still counts$/m.exec(verdict) ?? [], names = wrong.map(one => one.name).join(", ");
   const held = failures.filter(one => one.is === "held");
-  const safety = failures.some(one => guardsSomething(root, one)) || byChance && new Set(held.map(keyOf)).size !== Number(byChance[0]);
+  const safety = unnamed.some(one => one.safety !== false) || failures.some(one => guardsSomething(root, one)) || byChance && new Set(held.map(keyOf)).size !== Number(byChance[0]);
   const failure = `${verdict ? "Red, and real" : "Failed"}: ${names}`;
   const title = byChance ? `${safety ? SAFETY_FAILED + "." : ONLY_BY_CHANCE + ":"} ${byChance} passed in all tries`
     : safety ? `${SAFETY_FAILED}. ${failure}` : failure;
@@ -113,8 +113,9 @@ async function run() {
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
   clearInterval(tells);
   if (!isStopped) {
-    const failures = leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")).again : [], output = readFileSync(log, "utf8");
-    writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", ORIGINS, "HEAD"), ...judge({ code, log: output, runs, failures }),
+    const { again: failures = [], unnamed } = leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")) : {};
+    const output = readFileSync(log, "utf8");
+    writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", ORIGINS, "HEAD"), ...judge({ code, log: output, runs, failures, unnamed }),
       tests: leaves ? testsIn(output) : [], again: failures.filter(one => one.is === "held") }));
   }
   // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because

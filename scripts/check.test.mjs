@@ -1078,3 +1078,11 @@ test("a part belongs to a check with the pages or to the Mac's part, and says wh
     assert.equal(list("linux", ...args).status, 2, args.join(" "));
   }
 });
+
+test("A whole check records the guards of failed steps that cannot retry", () => {
+  const { unnamed } = run(["scripts/merge.test.mjs", "kinds/pull-request/check.mjs", "web/scripts/check.mjs",
+    "scripts/check-contracts.py", "scripts/callers.test.mjs", "cargo fmt"].map(command => [command, 1]));
+  const guards = new Map(unnamed.map(({ name, safety }) => [name, safety]));
+  for (const name of ["Script: merge", "Kind: pull-request", "Web", "Contracts"]) assert.equal(guards.get(name), true, name);
+  for (const name of ["Script: callers", "Format"]) assert.equal(guards.get(name), false, name);
+});

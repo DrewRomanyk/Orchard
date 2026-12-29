@@ -32,6 +32,7 @@ import { ALWAYS, CHANGED, costsOfRust, fitting, GUARD, keepTimes, keyOfPage, lis
 import { isDivided, kindOf, readPart, secondsOfRust, secondsOfStep, share, WEIGHTS } from "./divide.mjs";
 import { heldBy, judge as judgeFailures, keyOf, LIMITS, MOST_TRIED, touches, TRIES, verdict } from "./chance.mjs";
 import { brief, firstWrong } from "./first-wrong.mjs";
+import { guardsSomething } from "./guards.mjs";
 import { ALSO_ON_A_MAC, buildOf, hasTest, markedPrograms, needsAMac, taggedRuns, unmarked } from "./on-a-mac.mjs";
 import { nearest, touched } from "./nearest.mjs";
 import { EVERY_TIME, GUARDS_OF_PAGE, guardsOf, hostTestsThatSay, needsTheService, SLOW, testsOfHost } from "./quick.mjs";
@@ -989,10 +990,21 @@ function passedAgain(one, test, file) {
   return said.suites.flatMap(suite => look(suite, [])).filter(({ projectName, status }) => projectName === test.project && status === "expected").length;
 }
 
+/** Without a test file for the failure, any guard in the step could have failed. Only known build and housekeeping steps run no tests. */
+function stepGuards({ name, command }) {
+  if (/^(Format|Repository|Skill pack|Web: build the page|Rust: (build|lint)\b.*)$/.test(name)) return false;
+  if (!name.startsWith("Script: ")) return true;
+  const files = command.filter(arg => arg.endsWith(".test.mjs"));
+  return !files.length || files.some(file => guardsSomething(cwd, { file }));
+}
+
 /** The steps in which more failed than tests that could run again. */
 let unnamed = [];
 function end(failures) {
-  unnamed = steps.filter(one => one.is === "FAIL" && !one.isNamed).map(one => one.failures?.length > 0 ? { name: `${one.name}, where more is wrong than its tests say`, tests: [] } : { name: one.name, tests: one.tests ?? [] });
+  unnamed = steps.filter(one => one.is === "FAIL" && !one.isNamed).map(one => ({
+    safety: stepGuards(one),
+    ...(one.failures?.length > 0 ? { name: `${one.name}, where more is wrong than its tests say`, tests: [] } : { name: one.name, tests: one.tests ?? [] }),
+  }));
   const says = !stopped && !isBranch && verdict(failures, keptByChance, unnamed);
   if (says) console.log(`\n${says}`);
   // `merge.mjs` reads this line, so that nobody takes one of them for another.
@@ -1023,7 +1035,7 @@ function write(what, failures) {
     what, commit: head, passed,
     failed: Object.fromEntries(steps.flatMap(one => [...one.failed ?? []])),
     notRun: steps.filter(one => one.is === "not run").flatMap(one => one.parts.map(part => part.name)),
-    again: [...keptByChance, ...failures.map(plainly)],
+    again: [...keptByChance, ...failures.map(plainly)], unnamed,
   }));
 }
 

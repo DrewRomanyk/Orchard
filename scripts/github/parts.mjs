@@ -138,10 +138,10 @@ export function joined({ plan, told, seconds, what }) {
 /** How the whole ended, as `judge` says it. A failure counts even if a part is missing, and a pass only if none is. */
 export function result({ plan, told, commit, seconds, what }) {
   const wrong = gaps({ plan, told, commit });
-  const log = joined({ plan, told: told.filter(one => one.commit === commit), seconds, what });
-  const isRed = told.some(one => one.commit === commit && one.steps.some(step => step.is === "FAIL"));
+  const here = told.filter(one => one.commit === commit), log = joined({ plan, told: here, seconds, what });
+  const isRed = here.some(one => one.steps.some(step => step.is === "FAIL"));
   if (wrong.length > 0 && !isRed) return { state: "error", title: `No result: ${wrong[0]}${wrong.length > 1 ? `, and ${wrong.length - 1} more` : ""}`, text: wrong.join("\n") };
-  const said = judge({ code: isRed ? 1 : 0, log, runs: what, failures: told.filter(one => one.commit === commit).flatMap(one => one.failures ?? []) });
+  const said = judge({ code: isRed ? 1 : 0, log, runs: what, failures: here.flatMap(one => one.failures ?? []), unnamed: here.flatMap(one => one.unnamed ?? []) });
   const missing = unsure(told).filter(one => plan.guarded.includes(one));
   if (said.state === "success" && missing.length > 0) said.title += `. Not all that guards ${missing.join(", ")} can run here`;
   if (wrong.length === 0) return said;

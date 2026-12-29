@@ -166,7 +166,10 @@ test("a failure of all of trunk is by chance only if the tries of all parts toge
   assert.match(wholeWith([1, 2, 3, 4].map(one => failed(`test_${one}`))).title, /^Red, and real: /);
   assert.match(wholeWith([failed("test_1"), failed("test_2", { is: "real", tries: { of: 6, passed: 3 } })]).title, /^Red, and real: /);
   // A step that failed without a test that can run again, beside one by chance.
-  assert.match(wholeWith([failed("test_1")], told => told.with(0, { ...told[0], unnamed: [{ name: "Contracts", tests: [] }] })).title, /^Red, and real: /);
+  const beside = one => wholeWith([failed("test_1")], told => told.with(0, { ...told[0], unnamed: [one] })).title;
+  assert.match(beside({ name: "Format", tests: [], safety: false }), /^Red, and real: /);
+  assert.match(beside({ name: "Contracts", tests: [] }), /^Red: a safety test failed once.*Red, and real: /);
+  assert.match(beside({ name: "Web", tests: ["a tap"], safety: true }), /^Red: a safety test failed once.*Red, and real: /);
   // The part that failed named its tests, and one is in no part.
   const lost = wholeWith([failed("test_1")], told => {
     stepOf(told, "rust:2/3", RUST).share.ran.pop();
