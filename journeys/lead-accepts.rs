@@ -135,6 +135,8 @@ impl Trial {
             snapshot: "{}",
             phases: &[phase("Build", false), phase("Review", true)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let task = done(self.desk.store.create_task(tap(), task, None).await?);
         let shown = Approve {
@@ -147,6 +149,7 @@ impl Trial {
             outdates: &[],
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(self.desk.store.approve(tap(), &task, shown).await?);
@@ -165,6 +168,7 @@ impl Trial {
             outdates: &[waits.into()],
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(self.desk.store.approve(tap(), task, shown).await?);

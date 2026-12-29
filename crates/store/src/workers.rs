@@ -992,7 +992,7 @@ pub(crate) async fn follow(
             ..old.clone()
         },
         after: after.map_or(0, |(number, _)| number),
-        files: facts.files.or(facts.base).unwrap_or(started_from),
+        files: (facts.files.or(facts.base).or(facts.begins_again)).unwrap_or(started_from),
     };
     insert_worker(tx, &handed, order, automatic).await?;
     Ok(handed)
