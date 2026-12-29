@@ -120,7 +120,8 @@ before(async () => {
     cancelAnimationFrame: () => {},
     Node: Box,
     Element: Box,
-    document: { elementFromPoint: topAt, querySelectorAll: () => taking },
+    document: { elementFromPoint: topAt, querySelectorAll: () => taking, documentElement: element.parentElement },
+    innerHeight: 600,
   });
   vite = await pageLoader({
     name: "stand-ins",
@@ -204,6 +205,34 @@ test("a button rests if news made the page so short that the browser had to scro
   Object.assign(button, { y: 180, scrolled: 280 });
   page.drawn();
   assert.equal(isMoved(), false, "the owner scrolled up from the end");
+  Object.assign(button, { y: 60, scrolled: 400, most: 400 });
+  page.news();
+  Object.assign(button, { y: 160, scrolled: 300, most: 300 });
+  page.news();
+  button.most = 500;
+  page.drawn();
+  assert.equal(isMoved(), true, "more news made it longer again before the next frame");
+  t.mock.timers.tick(500);
+  // Without its address bar a phone shows 56 more than the page says, and so the page scrolls less far.
+  Object.assign(globalThis, { innerHeight: 656 });
+  Object.assign(button, { y: 60, scrolled: 344, most: 400 });
+  page.news();
+  Object.assign(button, { y: 100, scrolled: 304, most: 360 });
+  page.drawn();
+  assert.equal(isMoved(), true, "it got shorter by less than the bar");
+  t.mock.timers.tick(500);
+  Object.assign(globalThis, { innerHeight: 600 });
+});
+
+test("two steps before the next frame count as one, if each comes with news of its own", (t) => {
+  still(t);
+  page.news();
+  button.y += 5;
+  page.news();
+  button.y += 5;
+  page.drawn();
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(500);
 });
 
 test("a tap that comes before the next frame counts for what stood there too", (t) => {
