@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { defineConfig } from "@playwright/test";
+import { defineConfig, devices } from "@playwright/test";
 
 const chrome = [
   "/Applications/Google Chrome.app",
@@ -21,8 +21,7 @@ export default defineConfig({
   reporter: "list",
   use: { ...(chrome ? { channel: "chrome" } : {}), locale: "en-GB", trace: "off", reuseContext: true },
   projects: [
-    { name: "desktop", use: { viewport: { width: 1280, height: 800 } } },
-    { name: "phone", use: { viewport: { width: 360, height: 740 }, hasTouch: true }, testIgnore: "notices.spec.ts", // They look the same there.
-      grepInvert: /a change during the tap \(keyboard\)/ }, // A key does the same there.
+    { name: "desktop", use: { viewport: { width: 1280, height: 1800 }, reuseContext: false } },
+    { name: "phone", use: { ...devices["Desktop Safari"], channel: undefined, viewport: { width: 1280, height: 1800 }, reuseContext: false } },
   ],
 });

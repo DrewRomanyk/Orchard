@@ -11,7 +11,7 @@
     "test": "node --test \"tests/unit/*.test.ts\"",
     "build": "vite build",
     "built": "[ -n \"$ORCHARD_PAGE_IS_BUILT\" ] || { vite build && vite build --mode components; }",
-    "test:browser": "pnpm built && playwright test",
+    "test:browser": "[ \"$(uname -s) $(id -un)\" = \"Linux runner\" ] || { echo Only on a computer that GitHub throws away; exit 9; }; playwright install --with-deps webkit > /tmp/webkit.txt 2>&1 || { tail -20 /tmp/webkit.txt; exit 8; }; vite build --minify false > /dev/null 2>&1 && playwright test",
     "test:panel": "node scripts/try-panel.ts",
     "test:host": "{ [ -n \"$ORCHARD_HOST_IS_BUILT\" ] || cargo build --locked -p orchard-host --bins --examples; } && pnpm built && playwright test --config playwright.host.config.ts"
   },
