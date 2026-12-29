@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 
-const all = JSON.parse(readFileSync("scripts/breaks.json", "utf8")), SIZE = 10;
+const all = JSON.parse(readFileSync("scripts/breaks.json", "utf8")), SIZE = 6;
 const first = ["--lib", "--test", "several-changes", "--test", "hold-a-merge"];
 const then = ["--test", "a-right-to-open", "--test", "optional-phases", "--test", "wait-for-others", "--test", "lead-accepts", "--test", "who-accepts", "--test", "act-only-once"];
 const play = (tests) => {
@@ -15,7 +15,7 @@ const play = (tests) => {
 };
 const parts = Math.ceil(all.length / SIZE);
 // Else a test that fails anyway would look like one that noticed. This also builds what all of the others need.
-for (let part = 1; part <= parts; part++) test(`part ${part} of ${parts} nothing is broken`, () => {
+for (let part = 1; part <= 1; part++) test(`part ${part} of ${parts} nothing is broken`, () => {
   for (const found of [play(first), play(then)]) assert.equal(found.status, 0, `${found.failed} ${found.said}`);
 });
 all.forEach(({ file, line, old, new: now }, n) => {
