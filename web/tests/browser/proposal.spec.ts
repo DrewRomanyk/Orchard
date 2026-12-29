@@ -546,3 +546,25 @@ test("a long design is shown as a whole before it can be approved, and names sta
   await expect(button).toHaveAccessibleDescription("");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });
+
+test("the yes to several briefs names each task and lets an agent only design", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  usual(orchard);
+  const [format, kept, button] = mock.proposes().tasks;
+  const phases = [{ ...format!.workflow.phases[0]!, name: "Draft the design", readOnly: true, designs: true as const }, ...format!.workflow.phases];
+  const briefs = [format!, kept!, button!].map((one) => ({ ...one, isBrief: true, workflow: { ...one.workflow, phases }, ...(one.approves && { starts: { phases: ["Draft the design"] } }) }));
+  mock.proposes({ tasks: briefs });
+  await orchard.open(AT);
+  await expect(decide(page)).toContainText("You accept the briefs of “Write a month as CSV” and “Name the kept edits in the export”. Agents then only design. You approve each design before anything is built.");
+  await expect(decide(page)).not.toContainText("You approve the brief");
+  await expect(decide(page).getByRole("group", { name: "Starts with Codex" })).toContainText("2 of 3 start by themselves with Codex, which chooses the model, on your ChatGPT plan");
+  await expect(line(page, "Export button")).toContainText("Nothing of it starts. Its brief stays a draft, and you accept that later.");
+  await expect(line(page, "Write a month as CSV")).not.toContainText("Only Draft the design");
+  await details(decide(page));
+  await expect(decide(page).getByRole("listitem").filter({ hasText: "right after" })).toHaveText(["Write a month as CSV", "Name the kept edits in the export"].map((name) => `“${name}”: Draft the design starts right after your tap. Building starts only after you approve the design.`));
+  await expect(decide(page)).toContainText("Nothing. They read the repository and write only a design.");
+  await audit(page);
+  await accept(page).click();
+  await expect.poll(() => lists(orchard).length).toBe(1);
+  expect(lists(orchard)[0]!.body).toMatchObject({ starts: [{ key: "format", accountId: "acc-codex" }, { key: "kept", accountId: "acc-codex" }] });
+});

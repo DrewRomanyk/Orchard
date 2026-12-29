@@ -1247,7 +1247,13 @@ async fn one_tap_accepts_several_briefs_and_starts_only_their_designs() -> Resul
 
     let list = List {
         tasks: vec![
-            brief("format", "Write a month as CSV"),
+            // Its schedule is only text for whoever designs, so the list can be accepted, and no flag moves.
+            Line {
+                design: "```rollout\nflag: menu\nwith: variant = new\nneeds: this change\nruns in: production\n\
+                    steps: 10% for 24 hours, 100% for 1 day\n```"
+                    .into(),
+                ..brief("format", "Write a month as CSV")
+            },
             brief("button", "Export button"),
             Line {
                 accept: false,
