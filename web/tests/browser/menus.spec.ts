@@ -66,6 +66,18 @@ test("a tap beside a menu only closes it, also where the page has a button right
   expect(orchard.sent()).toEqual([]);
 });
 
+/** Where it stands once it no longer moves. */
+async function still(one: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  let was = "";
+  await expect.poll(async () => {
+    await one.evaluate(() => new Promise<void>((done) => setTimeout(done, 100)));
+    const before = was;
+    was = JSON.stringify(await one.boundingBox());
+    return was === before;
+  }).toBe(true);
+  return JSON.parse(was) as { x: number; y: number; width: number; height: number };
+}
+
 test("a tap right beside a row counts for it, unless it began on another one", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   await menuButton(page).click();
@@ -83,7 +95,7 @@ test("a tap right beside a row counts for it, unless it began on another one", a
     if (phone()) await page.touchscreen.tap(x + width / 2, y + height / 2);
     else await page.mouse.click(x + width / 2, y + height / 2);
   };
-  const [on, off] = [(await opens.boundingBox())!, (await another.boundingBox())!];
+  const [on, off] = [await still(opens), (await another.boundingBox())!];
   await tapsRow({ x: off.x + off.width / 2, y: off.y + off.height / 2 });
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await expect(opens).toBeVisible();
@@ -94,14 +106,15 @@ test("a tap right beside a row counts for it, unless it began on another one", a
   const late = row(menu, new RegExp(LATE));
   await expect(late).toBeVisible();
   await expect(menu.locator("[data-moved]")).toHaveCount(0);
-  const its = (await row(menu, /worth it/).boundingBox())!;
+  // It first looks for the side with more room.
+  const its = await still(row(menu, /worth it/));
   await tapsBeside(page, { x: its.x + its.width / 2, y: its.y + its.height / 2 }, late);
   await expect(menu.getByText(UNCLEAR)).toBeVisible();
   await expect(menu.getByText(NOTHING_SENT)).toHaveCount(0);
   expect(orchard.sent()).toEqual([]);
   // The sentence leaves less room for the list.
   await late.scrollIntoViewIfNeeded();
-  const mine = (await late.boundingBox())!;
+  const mine = await still(late);
   await tapsBeside(page, { x: mine.x - 2, y: mine.y + mine.height / 2 }, late);
   await expect.poll(() => orchard.sent()).toMatchObject([{ path: "/api/tasks/t-logs/waits", body: { waits: [{ on: "t-late" }] } }]);
 });

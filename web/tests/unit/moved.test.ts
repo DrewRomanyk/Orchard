@@ -75,7 +75,7 @@ let vite: ViteDevServer;
 /** For a button that is no answer by itself. */
 let isOn: () => boolean;
 let missOf: typeof import("../../src/ui/moved.ts")["missOf"];
-let refused: typeof import("../../src/ui/moved.ts")["refused"];
+let refuses: typeof import("../../src/ui/moved.ts")["refuses"];
 type Moved = ReturnType<typeof import("../../src/ui/moved.ts")["useMoved"]>;
 let meant: Moved & { isMeant: (...it: Parameters<Moved["misses"]>) => boolean };
 /** Something goes down on the button, or on something else, and what it does then. */
@@ -126,7 +126,7 @@ before(async () => {
   });
   const { useMoved, followPresses, beganOn, ...rest } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
   followPresses(host);
-  ({ missOf, refused } = rest);
+  ({ missOf, refuses } = rest);
   isOn = () => beganOn(element as unknown as HTMLElement);
   const one = useMoved({ current: element as unknown as HTMLElement });
   meant = { ...one, isMeant: (...it) => !one.misses(...it) };
@@ -562,19 +562,13 @@ test("a tap right beside the button counts, if nothing there takes a tap itself 
 test("a button that the reason for a refusal moved rests, and one that stayed does not", (t) => {
   still(t);
   meant.stands(element as unknown as HTMLElement, () => means);
-  refused();
-  button.y = 95;
-  page.drawn();
+  refuses(() => { button.y = 95; });
   assert.equal(isMoved(), false);
-  refused();
-  button.y = 74;
-  page.drawn();
+  refuses(() => { button.y = 74; });
   assert.equal(isMoved(), true);
   t.mock.timers.tick(400);
   // It moves once more, so it begins again.
-  refused();
-  button.y = 100;
-  page.drawn();
+  refuses(() => { button.y = 100; });
   t.mock.timers.tick(499);
   assert.equal(isMoved(), true);
   t.mock.timers.tick(1);

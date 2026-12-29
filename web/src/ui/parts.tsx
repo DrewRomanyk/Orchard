@@ -1,5 +1,5 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import type { Loaded } from "../api/host.ts";
 import type { Check, Command } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
@@ -11,7 +11,7 @@ import { arrive, isUnheard, staysThere } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock, useSettings } from "./settings.ts";
 import { useNothingShown, type Shown } from "./shown.ts";
-import { beganOn, refused, UNCLEAR, useMoved, type Miss } from "./moved.ts";
+import { beganOn, refuses, UNCLEAR, useMoved, type Miss } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
 import { VoiceContext, useHost, useSent, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
@@ -88,9 +88,9 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       onClick={(event) => {
         if (disabled || !facts || event.detail > 1) return;
         const why = misses(event.currentTarget, event.detail === 0 ? "key" : "finger", means());
-        miss(why);
-        if (why) refused();
-        else onAct(facts);
+        if (why) return refuses(() => flushSync(() => miss(why)));
+        miss(undefined);
+        onAct(facts);
       }}
     >
       {name}

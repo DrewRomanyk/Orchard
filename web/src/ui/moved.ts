@@ -162,14 +162,15 @@ const rests = (el: HTMLElement) => {
 
 /**
  * What the page says about a tap that did not count can move the buttons, and then the same tap once more would meet another one.
- * So those rest as if news had moved them. Call it before that is drawn.
+ * So those rest as if news had moved them. `says` draws it at once.
  */
-export function refused(): void {
+export function refuses(says: () => void): void {
   const before = [...document.querySelectorAll<HTMLElement>(TAKES)].filter((el) => guards.has(el)).map((el) => [el, standOf(el)] as const);
-  requestAnimationFrame(() => before.forEach(([el, was]) => {
+  says();
+  for (const [el, was] of before) {
     const now = standOf(el);
     if (was && now && hasMoved(was, now)) rests(el);
-  }));
+  }
 }
 
 /**

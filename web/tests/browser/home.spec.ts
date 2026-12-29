@@ -96,6 +96,11 @@ test("a tap in the gap between two answers sends none of them, and one right bes
   // Everywhere else around them the link of the row takes the tap, so here is some room that takes none.
   await no.evaluate((el) => { el.parentElement!.style.paddingBottom = "12px"; });
   await no.scrollIntoViewIfNeeded();
+  const last = (await no.boundingBox())!;
+  const link = { x: last.x + last.width + 3, y: last.y + last.height / 2 };
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("a") !== null, link)).toBe(true);
+  await tapsBeside(page, link, no);
+  await expect(question.getByText(UNCLEAR)).toBeVisible();
   for (let far = 1; far < 6; far++) for (const one of [yes, no]) {
     await expect(question.locator("[data-moved]")).toHaveCount(0);
     const [first, second] = [(await yes.boundingBox())!, (await no.boundingBox())!];
@@ -104,8 +109,6 @@ test("a tap in the gap between two answers sends none of them, and one right bes
     expect(below ? second.y - first.y - first.height : second.x - first.x - first.width).toBe(6);
     await tapsBeside(page, below ? { x: second.x + second.width / 2, y: first.y + first.height + far } : { x: first.x + first.width + far, y: first.y + first.height / 2 }, one);
     await expect(question.getByText(UNCLEAR)).toBeVisible();
-    // The page marks what the sentence moved one frame later.
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   }
   expect(orchard.sent()).toEqual([]);
   await expect(question.locator("[data-moved]")).toHaveCount(0);
