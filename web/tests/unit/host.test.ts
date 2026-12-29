@@ -1506,6 +1506,12 @@ test("a lost answer to signing out of a newer session is not confirmed by the en
   await settle();
   await settle();
   assert.deepEqual([host.status().phase.kind, wire.keep.read(), host.draft("new task")], ["signed_in", "another", "Ring only by day"]);
+  // It is this page's own session now. When that ends some day, it was not that tap.
+  wire.signedOut = true;
+  wire.streams.at(-1)!.drop();
+  await settle();
+  await settle();
+  assert.deepEqual([host.status().phase, host.draft("new task")], [{ kind: "signed_out", ended: "itself" }, "Ring only by day"]);
 });
 
 test("a lost answer to signing out of a newer session is confirmed by the end of that one", async () => {

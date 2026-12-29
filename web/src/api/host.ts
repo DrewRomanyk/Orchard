@@ -1018,6 +1018,7 @@ export class Host {
     this.#entries.clear();
     this.#busy.clear();
     this.#leaving = undefined;
+    this.#wished = undefined;
     this.#tries.clear();
     this.#unsure.clear();
     this.#renewed = this.#changes;
