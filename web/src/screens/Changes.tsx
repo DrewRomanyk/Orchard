@@ -37,20 +37,21 @@ export function Changes({ view, artifacts, bar, merges, named, asked }: { view: 
   const { task } = view;
   const { pullRequest } = task;
   const sent = pullRequest?.state === "opened" ? pullRequest : undefined;
-  const made = task.phaseDetails.filter((phase) => phase.result || phase.save || asidesOf(phase).length > 0 || phase !== asked && (phase.waiting.length > 0 || task.requests.some(({ phaseId }) => phaseId === phase.id)));
+  const made = task.phaseDetails.filter((phase) => phase.result || phase.save || phase !== asked && (phase.waiting.length > 0 || task.requests.some(({ phaseId }) => phaseId === phase.id)));
   const about = named ?? made.at(-1) ?? task.phaseDetails.find((phase) => phase.status !== "left_out");
+  const listed = task.phaseDetails.filter((phase) => made.includes(phase) || onlyAside(phase));
   return (
-    <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={made.length === 0 && "Nothing yet"}>
+    <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={listed.length === 0 && "Nothing yet"}>
       {task.review && <Reviews of={task.review} projectId={task.projectId} />}
       {sent && <There sent={sent} view={view} artifacts={artifacts} />}
       {/* While it is what the task is at, it stands above with the next tap. Later it only says what became of it. */}
       {pullRequest && (task.stage !== "on_its_way" || delivered(task) !== undefined && task.plan.merged.includes(delivered(task)!)) && <PullRequestPart task={task} project={view.project} quiet looking={undefined} look={() => undefined} next={undefined} asked={undefined} />}
       {pullsOf(task).map((one) => <OutsideCard key={one.linkId} of={one} {...artifacts} />)}
       {merges && <MergedYet key={task.id} task={task} />}
-      {made.length === 0 && <p className="text-muted-foreground">{task.design.publication ? "What an agent makes stands here from its first save on." : "Work begins after you approve the design."}</p>}
-      {made.length > 0 && (
+      {listed.length === 0 && <p className="text-muted-foreground">{task.design.publication ? "What an agent makes stands here from its first save on." : "Work begins after you approve the design."}</p>}
+      {listed.length > 0 && (
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border *:py-2 *:first:pt-0 *:last:pb-0">
-          {made.map((phase) => {
+          {listed.map((phase) => {
             // What waits for the owner is never folded, and neither is what they came for.
             const open = phase === named || onlyAside(phase) || phase.result && !phase.result.decision || isLast(task, phase) || phase.review === true && !isOlder(task, phase) && phase.result?.review?.word === "findings";
             return <li key={phase.id}><Step phase={phase} view={view} open={open} bar={phase === bar} above={phase === asked} /></li>;
@@ -62,7 +63,7 @@ export function Changes({ view, artifacts, bar, merges, named, asked }: { view: 
   );
 }
 
-/** With a save or a result, its changes lead to what was set aside too. */
+/** With a save or a result, its changes lead to what was set aside too. It may still have saved once: that is not here any more after an earlier step was reopened. */
 const onlyAside = (phase: Phase) => !phase.result && !phase.save && asidesOf(phase).length > 0;
 
 /** Once somebody said so, it is in the menu of the task. It stays where the owner just said it. */
@@ -81,7 +82,7 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
       {newer && !result && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet." : "It did not get to a result."} The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
       {onlyAside(phase) && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
-          <p className="text-muted-foreground">Nothing was saved. These edits are set aside as unfinished, and no other worker gets them.</p>
+          <p className="text-muted-foreground">These edits are set aside as unfinished, and no other worker gets them.</p>
           <ul className={ROWS}>
             {asidesOf(phase).map(({ generation, ref, files }) => (
               <li key={generation}><ToMade what="changes" phase={phase} of={ref} beside={view.beside} className={ROW}><Opening icon={<Changed className="text-muted-foreground" />} title={`Set aside from worker ${generation}`} end={count(files, "file")} /></ToMade></li>
@@ -112,7 +113,7 @@ function Made({ phase, children }: { phase: Phase; children: ReactNode }) {
 /** How a step stands, in the line that opens it. */
 function Says({ phase, view: { task } }: { phase: Phase; view: TaskView }): ReactNode {
   const { result, save } = phase;
-  if (!result) return save ? `Save ${save.number}` : onlyAside(phase) ? "Not saved" : phase.status === "left_out" && "Left out";
+  if (!result) return save ? `Save ${save.number}` : phase.status === "left_out" ? "Left out" : onlyAside(phase) && "Set aside";
   const found = result.findings?.length ?? 0;
   if (result.review) return <>{isReviewer(task, phase) && isOlder(task, phase) ? "An earlier version" : result.review.word === "clear" ? "Clear" : found ? count(found, "open finding") : "Findings"}, <code>{short(result.commit)}</code></>;
   const { decision } = result;

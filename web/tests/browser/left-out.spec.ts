@@ -186,3 +186,24 @@ test("nobody accepts or tries what a phase that was left out had proposed", asyn
   await expect(page.getByRole("main").getByRole("button", { name: /^(Accept|Ask for changes|Try it)/ })).toHaveCount(0);
   await expect(card.getByRole("region", { name: "Try it yourself" })).toHaveCount(0);
 });
+
+test("a step with nothing but edits set aside never says that it saved nothing, and the details stay with what was made", async ({ page, orchard }) => {
+  const { task, review } = left(orchard);
+  const build = task.phaseDetails[0]!;
+  const run = build.run ?? build.history[0]!;
+  Object.assign(review, { save: undefined, result: undefined, run: undefined, waiting: [], history: [{ ...structuredClone(run), generation: 1, setAside: { ref: "refs/orchard/aside/t-index-review/1", files: 1 } }] });
+  await orchard.open("tasks/t-index");
+  const changes = page.getByRole("region", { name: "Changes", exact: true });
+  const step = changes.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Set aside from worker 1 1 file" }) }).first();
+  await expect(step).toContainText("ReviewLeft out");
+  await changes.getByText("Details", { exact: true }).last().click();
+  await expect(changes).toContainText(`Commit${build.result!.commit.slice(0, 7)}`);
+
+  // An earlier step was reopened. What this one had saved counts no more, and only its last edits are still here.
+  review.status = "ready";
+  delete task.leftOut;
+  orchard.mock.changed([task.id]);
+  await expect(step).toContainText("ReviewSet aside");
+  await expect(step).toContainText("These edits are set aside as unfinished");
+  await expect(step).not.toContainText(/saved/i);
+});
