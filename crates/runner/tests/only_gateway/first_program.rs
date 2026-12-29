@@ -44,7 +44,7 @@ fn a_guard_that_is_killed_takes_the_program_with_it() {
         return;
     }
     let (stage, nap) = (Stage::new(), format!("nap-guard-{}", std::process::id()));
-    let (run, events) = stage.start("127.1:443", &works(&nap)).unwrap();
+    let (run, events) = stage.start("127.1:4430", &works(&nap)).unwrap();
     let end = Instant::now() + Duration::from_secs(20);
     while !stage.root.join("work/lives").exists() || !runs(&nap) {
         assert!(Instant::now() < end, "it never started");
@@ -63,7 +63,7 @@ fn a_guard_that_is_killed_while_the_program_starts_leaves_none() {
     }
     for moment in 0..30 {
         let (stage, nap) = (Stage::new(), format!("nap-{moment}-{}", std::process::id()));
-        let (run, events) = stage.start("127.1:443", &works(&nap)).unwrap();
+        let (run, events) = stage.start("127.1:4430", &works(&nap)).unwrap();
         thread::sleep(Duration::from_micros(moment * 500));
         kill(&run);
         ended(&events);
@@ -173,7 +173,7 @@ print("words", [name for name in os.environ if name.startswith("ORCHARD")])
 print("signals", [signal.getsignal(one) == signal.SIG_DFL for one in (1, 15)], signal.getsignal(2) == signal.default_int_handler)
 "#;
     let stage = Stage::new();
-    let (_run, events) = stage.start("127.1:443", program).unwrap();
+    let (_run, events) = stage.start("127.1:4430", program).unwrap();
     let (lines, end) = ended(&events);
     assert_eq!(end.ending, Ending::Finished, "{lines:?}");
     for line in ["files []", "words []", "signals [True, True] True"] {

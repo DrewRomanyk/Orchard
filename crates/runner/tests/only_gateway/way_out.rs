@@ -526,7 +526,7 @@ while time.time() - began < 14 and not (ended(silent) and ended(slow)): pass
 print(json.dumps([early >= 9, ended(silent), ended(slow)]), flush=True)
 "#;
     let stage = Stage::new();
-    let (_run, events) = play(&stage, "127.1:443", HERE, program);
+    let (_run, events) = play(&stage, "127.1:4430", HERE, program);
     let (said, lines) = told(&events);
     assert_eq!(said, json!([true, true, true]));
     let cut = |line: &&String| line.contains("was not complete after 10 seconds");
@@ -863,7 +863,7 @@ fn nothing_starts_if_its_ports_went_elsewhere() {
                 }
             }
         });
-        let started = play(&stage, "127.1:443", HERE, starts);
+        let started = play(&stage, "127.1:4430", HERE, starts);
         drop(first.join().unwrap());
         started
     });
@@ -878,6 +878,6 @@ fn nothing_starts_if_its_ports_went_elsewhere() {
     let folder = stage.root.join("private/p1-1/door");
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("out"), "").unwrap();
-    assert!(tries(&stage, "127.1:443", HERE, starts).is_err());
+    assert!(tries(&stage, "127.1:4430", HERE, starts).is_err());
     assert!(!made(&stage, "lives").exists());
 }
