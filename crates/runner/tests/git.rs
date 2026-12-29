@@ -499,7 +499,7 @@ fn as_from_a_server(folder: &Path, local: &Path) {
 /// Another copy of the owner's repository beside the folder, which is gone afterwards. It is in none of
 /// the saves. Says which commit was made there.
 fn work_in_another_copy(folder: &Path, take: impl Fn(&str)) -> String {
-    let copy = folder.with_file_name("copy");
+    let copy = folder.with_file_name("a copy:12");
     let owner = folder.ancestors().nth(2).unwrap().join("owner");
     let place = copy.to_str().unwrap();
     git(&owner, &["clone", "-q", ".", place]);
@@ -994,6 +994,18 @@ fn a_git_with_nothing_that_is_not_saved_goes() {
         make(&desk.folder);
         assert_eq!(at_the_end(&desk), (false, vec![]), "{what}");
     }
+    // In a project with a long history the agent committed, and went on before Orchard saved. The commit
+    // of a save is never in the agent's own git.
+    let mut desk = Desk::new();
+    history(&desk.owner, &[("main", "old", "now"); 20_001]);
+    desk.base = desk.project.fetch_base(&desk.owner, "main").unwrap();
+    desk.folder = desk.root().join("work/long");
+    desk.project.copy(&desk.base, &desk.folder).unwrap();
+    write(&desk.folder, "one");
+    commit(&desk.folder, "One");
+    write(&desk.folder, "two");
+    desk.base = desk.save();
+    assert_eq!(at_the_end(&desk), (false, vec![]));
     // And one that the agent removed.
     let desk = Desk::new();
     fs::remove_dir_all(desk.folder.join(".git")).unwrap();

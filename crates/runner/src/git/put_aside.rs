@@ -158,13 +158,12 @@ impl Project {
         }
 
         // What the files were on the way. A branch that came over as one commit is not in the history.
-        let ours = asks.behind(last.as_str())?;
+        let ours = asks.trees_behind(last.as_str())?;
         let its = match &at {
-            Some((at, _)) => asks.behind(at)?,
-            None => Behind::default(),
+            Some((at, _)) => asks.trees_behind(at)?,
+            None => HashSet::new(),
         };
-        let is_saved =
-            |one: &String| one == tree || ours.trees.contains(one) || its.trees.contains(one);
+        let is_saved = |one: &String| one == tree || ours.contains(one) || its.contains(one);
 
         let lost = |one: &Peeled| {
             let is_outside = one.commit.as_ref().is_none_or(|id| outside.contains(&**id));
@@ -185,10 +184,8 @@ impl Project {
             // Then the files are still those from before the run, although it made commits.
             let is_unchanged = tree == self.tree(last)?;
             let tree = asks.peeled("^{tree}", &[at])?.pop().flatten();
-            let is_new = tree.is_none_or(|(tree, _)| !ours.trees.contains(&tree));
-            // Nobody sees further back than so many.
-            let is_from_there = its.commits.contains(last.as_str()) || its.commits.len() >= MOST;
-            if is_unchanged && is_new && is_from_there {
+            let is_new = tree.is_none_or(|(tree, _)| !ours.contains(&tree));
+            if is_unchanged && is_new && asks.comes_from(at, last)? {
                 names.push((head.name, head.reason));
             }
         }
@@ -207,14 +204,6 @@ struct Asks<'a> {
     project: &'a Project,
     objects: OsString,
     until: Instant,
-}
-
-/// The newest commits behind one.
-#[derive(Default)]
-struct Behind {
-    commits: HashSet<String>,
-    /// All files of each as one ID.
-    trees: HashSet<String>,
 }
 
 impl Asks<'_> {
@@ -269,21 +258,30 @@ impl Asks<'_> {
             .collect())
     }
 
-    fn behind(&self, commit: &str) -> Result<Behind> {
+    /// What the files were at the newest commits behind this one, each time all of them as one ID.
+    fn trees_behind(&self, commit: &str) -> Result<HashSet<String>> {
         let git = self.with_its_objects(LARGEST).args([
             "rev-list",
             "--format=%T",
             &format!("--max-count={MOST}"),
             commit,
         ]);
-        let mut behind = Behind::default();
-        for line in self.answer(git, b"")?.lines() {
-            match line.strip_prefix("commit ") {
-                Some(id) => behind.commits.insert(id.into()),
-                None => behind.trees.insert(line.into()),
-            };
-        }
-        Ok(behind)
+        let said = self.answer(git, b"")?;
+        // Before each it says which commit it is of.
+        let trees = said.lines().filter(|line| is_id(line));
+        Ok(trees.map(str::to_owned).collect())
+    }
+
+    /// Goes through the whole history, because a wrong clock misleads git if it may stop earlier. If that
+    /// is too long, nobody knows, and then it counts as so.
+    fn comes_from(&self, commit: &str, last: &Commit) -> Result<bool> {
+        let most = format!("--max-count={COMMITS}");
+        let git = self
+            .with_its_objects(TABLE)
+            .args(["rev-list", &most, commit]);
+        let said = self.answer(git, b"")?;
+        let is_there = said.lines().any(|one| one == last.as_str());
+        Ok(is_there || said.lines().count() >= COMMITS)
     }
 
     /// The remotes that are on a network, by their names. None if a setting can send git elsewhere.
@@ -393,8 +391,10 @@ fn read(own: &Own, asks: &Asks) -> Result<Marks> {
         let Some((id, of)) = line.split_once('\t').filter(|(id, _)| is_id(id)) else {
             return failed("What the folder's git fetched cannot be read");
         };
-        let of = of.rsplit(['\t', ' ']).next().unwrap_or_default();
-        match is_on_a_network(of) {
+        // Such as `not-for-merge`, and then `branch 'main' of https://…` or only from where.
+        let of = of.rsplit('\t').next().unwrap_or_default();
+        let from = of.split_once("' of ").map_or(of, |(_, from)| from);
+        match is_on_a_network(from) {
             true => marks.elsewhere.push(id.into()),
             false => left.push(id.to_owned()),
         }
