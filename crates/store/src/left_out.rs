@@ -7,11 +7,15 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store,
+    artifact_links::ends_waits,
     board::{Board, New, settle, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     tasks::project_of,
     values::json,
 };
+
+/// Why an agent of such a phase waits for nothing any more.
+pub(crate) const WENT_ON: &str = "You went on without this phase meanwhile.";
 
 /// The last phases of a task, with the accepted result that is then the one of the whole task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +113,7 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        ends_waits(&mut tx, space, task, None, WENT_ON).await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
@@ -208,13 +213,20 @@ pub(crate) fn ends(shown: Option<&str>) -> String {
     shown.map_or_else(String::new, |id| json(&("ends", id)))
 }
 
-/// Whether what the owner saw is what counts now. For a tap that ends it.
-pub(crate) async fn is_left_out(
+/// Whether what the owner saw is what counts now. For a tap that ends it by opening earlier work again. Then its
+/// phases come back, and that starts nothing either.
+pub(crate) async fn comes_back(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
     shown: Option<&str>,
 ) -> Result<bool> {
     let now = left_out(tx, space, task).await?;
-    Ok(now.as_ref().map(|now| &*now.id) == shown)
+    if now.as_ref().map(|now| &*now.id) != shown {
+        return Ok(false);
+    }
+    if shown.is_some() {
+        ends_waits(tx, space, task, None, WENT_ON).await?;
+    }
+    Ok(true)
 }

@@ -13,7 +13,7 @@ import { Inert, InertLinked, LeadFace } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useHost, useRead } from "../ui/use.ts";
-import { accountName, count, howItEnded, took } from "../ui/words.ts";
+import { accountName, afterInterrupt, count, howItEnded, took } from "../ui/words.ts";
 import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, historyOf, prepend, withNewest } from "./history.ts";
@@ -251,9 +251,9 @@ function OneRow({ row, to, accounts, project, opened, newest, before, alone, hel
     case "ended": return run && (
       <div className="grid gap-1 py-1.5 text-sm">
         <p className={run.ending === "stopped" ? "text-muted-foreground" : "text-destructive"}>
-          It {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.{run.detail && <> <Inert text={run.detail} /></>}
+          It {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.{run.detail && <> <Inert text={run.detail} /></>}{run.interrupted && <> <Inert text={afterInterrupt(run)!} /></>}
         </p>
-        {held && run.ending === "failed" && <p><Inert text={to.next ?? "Your message stays, and the next agent gets it with your next tap on Send."} /></p>}
+        {held && run.ending === "failed" && !run.interrupted && <p><Inert text={to.next ?? "Your message stays, and the next agent gets it with your next tap on Send."} /></p>}
       </div>
     );
   }

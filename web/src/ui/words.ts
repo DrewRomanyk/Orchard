@@ -173,6 +173,12 @@ export const isStopping = ({ ending, closing }: Run) => ending === "stopped" && 
 /** Whether something went wrong. A plan that is used up is no failure of the work. */
 export const hasFailed = ({ ending, atLimit }: Run) => ending === "failed" && !atLimit;
 
+/** The owner interrupted it, and its agent goes on by itself in a moment. */
+export const isGoingOn = (run: Run | undefined) => run?.interrupted?.goesOn === true;
+export const GOES_ON_SOON = "It goes on with your words as soon as its end is confirmed.";
+/** What came of the owner's interrupt of this run, if no other run began with that. */
+export const afterInterrupt = ({ interrupted }: Run) => interrupted && (interrupted.goesOn ? GOES_ON_SOON : `It did not go on. ${interrupted.why ?? ""}`.trim());
+
 /** Completes "The last worker …". */
 export const howItEnded = (run: Run) => (isStopping(run) ? "was told to stop" : run.atLimit ? "reached the limit of its account" : run.ending ? endedWord[run.ending] : "ended");
 
@@ -264,7 +270,7 @@ export const lastToChange = <T extends { readOnly: boolean }>(phases: T[]): T | 
 export const UNNAMED = "Build";
 
 /** What the agent of these steps does with the task, beside its name. A phase with another name can change files only to save a document. */
-export const whatItDoes = (task: Pick<Task, "review">, steps: Pick<Phase, "readOnly" | "review" | "designs" | "partOf">[]): string =>
+export const whatItDoes = (task: Pick<Task, "review">, steps: (Pick<Phase, "readOnly" | "designs" | "partOf"> & { review?: boolean })[]): string =>
   steps.some(({ readOnly, partOf = UNNAMED }) => !readOnly && partOf === UNNAMED) ? "Builds it" : steps.some(({ designs, review }) => designs && !review) ? "Designs it" : task.review || (steps.length > 0 && steps.every(({ review }) => review)) ? "Reviews it" : "Works on it";
 
 /** Every one of several. Nobody says "all 2". */

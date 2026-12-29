@@ -21,7 +21,7 @@ import { useClock, useSettings } from "../ui/settings.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { lastDay, laterFrom, MORNING, timeOn, TIMES } from "../ui/snooze.ts";
 import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
-import { accountName, clockOnly, tooLong } from "../ui/words.ts";
+import { accountName, clockOnly, isGoingOn, tooLong } from "../ui/words.ts";
 import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { chosenAccount, notReady } from "./facts.ts";
@@ -217,7 +217,7 @@ function Tools({ thread, newest }: { thread: Thread; newest: number }) {
   const [sign, menu] = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
   const { busy, put } = usePutAway(thread, newest, "thread-tools");
   // Its answer would only bring the thread back.
-  const works = status === "working";
+  const works = status === "working" || isGoingOn(thread.run);
   const settled = place === "settled";
   const settle = settled ? "Take it back" : "Settle";
   const snoozes = place === "snoozed" ? "Snoozed" : "Snooze";
@@ -360,7 +360,8 @@ function Seen({ thread: { id, unread, back }, talk }: { thread: Thread; talk: Th
   return <div ref={mark} className="h-px" />;
 }
 
-const FIELD = "in-thread";
+/** Two threads can stand beside each other. */
+const fieldOf = (thread: string) => `in-thread-${thread}`;
 
 function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage[]; accounts: Account[] | undefined }) {
   const { id, run, status, isEnding, reads, place, until } = thread;
@@ -373,9 +374,9 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
   });
   // An agent at work gets the words without the choice, which stays for the next one.
   const starts = written.told ? !written.told.working : !works;
-  useEffect(() => { if (!staysThere() && !onTab()) arrive(document.getElementById(FIELD)); }, [id]);
+  useEffect(() => { if (!staysThere() && !onTab()) arrive(document.getElementById(fieldOf(id))); }, [id]);
   return (
-    <Composer to={theAgent(thread)} talk={talk} written={written} id={FIELD} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
+    <Composer to={theAgent(thread)} talk={talk} written={written} id={fieldOf(id)} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
       off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} {...(starts && { done: paying.choosing.drop })}
       tools={<>
         <ThreadTool accounts={accounts} of={paying} sent={works || written.told !== undefined} disabled={works || change.busy || written.told !== undefined} />

@@ -366,7 +366,9 @@ impl ReaderDesk for Orchard {
             };
             standing.insert(&project.id, new);
         }
-        let tasks: BTreeMap<_, _> = tasks.iter().map(|task| (&*task.id, task)).collect();
+        let tasks: BTreeMap<_, _> = (tasks.iter().chain(&known.put_away))
+            .map(|task| (&*task.id, task))
+            .collect();
 
         for item in &inbox.items {
             let task = tasks.get(&*item.task_id);
@@ -411,7 +413,17 @@ impl ReaderDesk for Orchard {
                     let said = said.filter(|_| !strange.contains(&task.id));
                     let phase = item.phase_id.as_ref();
                     let phase = phase.and_then(|id| task.phases.iter().find(|one| one.id == *id));
-                    let need = of_project(&task.project, what, said, &place_of(item))?;
+                    let place = place_of(item);
+                    // An archived project stands nowhere, and what it still has to say is told.
+                    let need = of_project(&task.project, what, said, &place).unwrap_or(Need {
+                        what: what.into(),
+                        project: None,
+                        task: None,
+                        phase: None,
+                        since: line.since.clone(),
+                        said: None,
+                        page: self.page(&place),
+                    });
                     Some(Need {
                         task: Some(titles.of(&task.id, &task.title)),
                         phase: phase.map(|phase| words(WrittenBy::Workflow, &phase.name)),

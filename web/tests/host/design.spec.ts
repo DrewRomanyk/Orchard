@@ -1,3 +1,4 @@
+// Guards tap: what the owner accepts, sends back and approves is what they read
 import type { Page } from "@playwright/test";
 import { audit, dock, needsYou, step, tapRow } from "../browser/orchard.ts";
 import { expect, plays, test, toTask, type Orchard } from "./orchard.ts";

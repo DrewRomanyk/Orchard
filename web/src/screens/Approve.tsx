@@ -39,6 +39,8 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const plans = !again && isNewest ? task.rolloutPlans?.plans ?? [] : [];
   const wrong = isNewest ? task.rolloutPlans?.wrong : undefined;
   const moves = isReady(plans) && !alone;
+  // Without a yes for it nobody would watch such a flag any more, so the Host refuses that.
+  const watched = moves || again ? [] : task.rollouts.filter(({ can }) => can.includes("off"));
   const [switched = {}, setSwitched] = useSwitched(task.id);
   // Who designs is not started or stopped by a choice here: from this yes on, nobody designs any more.
   const steps = everyStep(task).filter((step) => !("designs" in step && step.designs));
@@ -94,7 +96,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   }, [own, read, round]);
   // A step that was switched on in a phase that is off again is no news.
   const nothingNew = again && same(optional, chosenOf(task.optional ?? [], {}, true, steps));
-  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : off || nothingNew && "Nothing is switched yet.";
+  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || nothingNew && "Nothing is switched yet.";
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
@@ -139,9 +141,10 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
         <>
           <Plans plans={plans} />
           {isReady(plans) ? <Tick checked={!alone} onTick={(yes) => moveAlone(!yes)}>Let Orchard move {plans.length === 1 ? "this flag" : "these flags"} by {plans.length === 1 ? "this schedule" : "these schedules"}</Tick>
-            : <p className="text-sm text-muted-foreground">You can approve the {word} now and say yes to this later, under Rollout.</p>}
+            : watched.length === 0 && <p className="text-sm text-muted-foreground">You can approve the {word} now and say yes to this later, under Rollout.</p>}
         </>
       )}
+      {watched.length > 0 && <p className="note"><b>Orchard still watches <Inert text={list(watched.map(({ flag }) => flag))} />, and somebody can have {watched.length === 1 ? "it" : "them"}.</b> After this approval nobody would. Turn {watched.length === 1 ? "it" : "them"} off or move {watched.length === 1 ? "it" : "them"} yourself first, under Rollout.</p>}
       {again && task.rollouts.some((one) => !isOver(one) && one.state !== "done") && <p>What you agreed to for {task.rollouts.length === 1 ? "the flag" : "its flags"} stays as it is. You can change that under Rollout.</p>}
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />

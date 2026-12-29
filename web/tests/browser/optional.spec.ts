@@ -1,5 +1,6 @@
+// Guards rights, tap: an approval sends exactly what the boxes show, and nothing that is off starts
 import type { Locator, Page } from "@playwright/test";
-import { optional, PARTS } from "../../mock/optional.ts";
+import { optional, PARTS, step } from "../../mock/optional.ts";
 import { audit, dock, expect, part, test, startLater, type Orchard } from "./orchard.ts";
 
 const approve = (page: Page) => page.getByRole("region", { name: /^Approve r/ });
@@ -16,7 +17,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     optional(orchard.mock);
     await orchard.open("tasks/t-guide?show=design");
     const area = approve(page);
-    // The design only recommends. What each may do is Orchard's own sentence.
+    // The brief only recommends. What each may do is Orchard's own sentence.
     await expect(box(area, "Rollout")).toBeChecked();
     await expect(box(area, "Rollout")).toHaveAccessibleDescription(/An agent may change files, on a branch of its own\. The brief recommends yes: “The time zone changes for every member at once.*Off by default\. “When members get the change behind a feature flag\.”/);
     // A tick means that it is there, and a step says to which phase it belongs, also to somebody who sees no indent.
@@ -43,7 +44,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       startsItself: { phases: ["t-guide-0", "t-guide-1", "t-guide-2"].map((phaseId) => ({ phaseId, generation: 0 })) },
     }]);
 
-    // What was left out and why stands with the design.
+    // What was left out and why stands with the brief.
     await page.goto(page.url().replace(/#.*/, "#/tasks/t-guide?show=design"));
     await expect(left(page)).toContainText("Rollout: you switched it on.");
     await expect(left(page)).toContainText("Log check in Rollout: left out. The brief recommends no: “A wrong time shows on the page itself.”");
@@ -60,6 +61,20 @@ test("a phase that the owner leaves out never starts, and is on no way of the ta
   await expect(way(page)).toContainText("Your OK");
   await expect(way(page)).not.toContainText("Rollout");
   expect(taps(orchard)).toMatchObject([{ optional: [{ on: false }, { on: false }], startsItself: { phases: [{ phaseId: "t-guide-0" }, { phaseId: "t-guide-1" }] } }]);
+});
+
+test("beside the model stands what its agent does, also with a step that this tap switches on", async ({ page, orchard }) => {
+  usual(orchard);
+  const steps = [step("Implement", "Build", false), step("Polish", "Build", false, { optional: true }), step("Review", "Build", true, { review: true })];
+  const task = optional(orchard.mock, steps, [{ part: "step", name: "Polish", on: false, worth: "When people look at it.", may: "An agent may change files, on a branch of its own." }]);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  task.phaseDetails[0]!.status = "done";
+  await orchard.open("tasks/t-guide?show=design");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await expect(approve(page)).toContainText("Reviews it:");
+  await box(approve(page), "Polish").click();
+  await expect(approve(page)).toContainText("Builds it:");
+  await expect(approve(page)).not.toContainText("Reviews it:");
 });
 
 test("a later change needs another approval, and what cannot change says why", async ({ page, orchard }) => {
@@ -93,7 +108,7 @@ test("a step switched on in a phase that is off again is nothing to approve, and
   task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
   await orchard.open("tasks/t-guide?show=design");
   await left(page).getByRole("button", { name: "Change this" }).click();
-  // The switches stand below a design of any length, so the page goes there and not to its top.
+  // The switches stand below a brief of any length, so the page goes there and not to its top.
   await expect(approve(page)).toBeFocused();
   // After an approval the next step is not what comes after this.
   await expect(dock(page)).not.toContainText("Then ");
@@ -116,7 +131,7 @@ test("a step switched on in a phase that is off again is nothing to approve, and
   await expect(left(page)).toContainText("Rollout: left out.");
 });
 
-test("another choice for the same design says which open questions it closes", async ({ page, orchard }) => {
+test("another choice for the same brief says which open questions it closes", async ({ page, orchard }) => {
   const task = optional(orchard.mock);
   task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
   const [like] = structuredClone(orchard.mock.request("req-point"));
@@ -219,7 +234,7 @@ test("in a list of the Lead each task has its own switches, and nothing that is 
   const [format, kept, draft] = [line("Write a month as CSV"), line("Name the kept edits in the export"), line("Export button")];
   await expect(box(kept, "Rollout")).toBeChecked();
   await expect(kept).toContainText(/Starts with.*Codex/);
-  // Accepting the list does not approve this one's design.
+  // Accepting the list does not approve this one's brief.
   await expect(draft.getByRole("checkbox")).toHaveCount(0);
   // The Lead named the phases that start here, and another one that the owner switches on is not among them.
   await expect(format).toContainText(/Only Build and Review start by themselves, with.*Codex/);

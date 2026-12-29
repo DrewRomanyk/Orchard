@@ -1,3 +1,4 @@
+// Guards leaves, tap: what a worker attached is shown closed, and then accepted
 import type { Page } from "@playwright/test";
 import { audit, dock, made, step } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";

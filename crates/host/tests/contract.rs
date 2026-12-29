@@ -1,3 +1,4 @@
+// Guards tap: the page shows what the Host really sent, and the Host reads what a tap says
 //! The types written for the page describe the JSON that the Host really sends and reads.
 //!
 //! `web/src/api/fixtures/host` has one file of samples for each type the Host sends, and the
@@ -53,10 +54,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         path: s("/code/bells"),
     };
     add("NewFolder", vec![json(&free)]);
-    let begun = Begun {
+    let begun = [None, Some(s("i-1"))].map(|initiative_id| Begun {
         project_id: s("project-1"),
-    };
-    add("Begun", vec![json(&begun)]);
+        initiative_id,
+    });
+    add("Begun", begun.iter().map(json).collect());
     add(
         "Repository",
         [None, Some("next")]
@@ -903,6 +905,7 @@ const PARTS: &[&str] = &[
     "CheckNews",
     "Fate",
     "Cannot",
+    "Interrupted",
     "ReviewThen",
     "Preparing",
     "Unseen",

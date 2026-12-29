@@ -1,3 +1,4 @@
+// Guards room, data: a check gets away from nothing and leaves nothing, also after a crash
 //! One check as the Host runs it: in folders of its own, on a leash, in the sandbox, through
 //! run-checks. Real processes that try to get away.
 #![cfg_attr(on_a_mac_too, doc = "Its sandbox and its leash are others")]
@@ -418,6 +419,23 @@ fn a_check_and_everything_below_it_has_limits() {
         "{processes} with {all} running"
     );
     assert!(!said.contains("raised"));
+}
+
+/// Otherwise Linux can end Orchard for the memory that a check took.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_check_and_everything_below_it_end_before_orchard() {
+    let bench = Bench::new();
+    let attempt = Attempt::make(&bench.root).unwrap();
+    // On one line, because the report has it as JSON.
+    let script = "echo scores $(cat /proc/self/oom_score_adj) \
+        $(sh -c 'cat /proc/self/oom_score_adj') end";
+    let output = bench.check(&attempt, script).output().unwrap();
+    let own = fs::read_to_string("/proc/self/oom_score_adj").unwrap();
+    let sooner = (own.trim().parse::<i32>().unwrap() + 500).min(1000);
+    let said = said(&output);
+    let scores = format!("scores {sooner} {sooner} end");
+    assert!(said.contains(&scores), "not {scores}: {said}");
 }
 
 /// A check may signal the inner half, because it is in the same sandbox. Its result then counts

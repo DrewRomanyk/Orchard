@@ -1,3 +1,4 @@
+// Guards leaves, data: what a notification shows on a shared screen, and once
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, InitiativeSummary } from "../../src/api/types.ts";

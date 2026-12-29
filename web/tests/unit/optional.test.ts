@@ -1,3 +1,4 @@
+// Guards tap: what a tap sends is what the boxes show
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChosenOptional, OffStep, Optional, Phase, Task } from "../../src/api/types.ts";

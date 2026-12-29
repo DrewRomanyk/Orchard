@@ -124,7 +124,7 @@ export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(ta
 export function Starting({ task, accounts, held, goesOn = false, all = task.phaseDetails, of: { chosen, agent, setTries } }: {
   task: Task; accounts: Account[] | undefined; held: boolean; of: ReturnType<typeof useStarting>;
   /** The steps that the task has with this tap. */
-  all?: Pick<Phase, "id" | "name" | "readOnly">[];
+  all?: (Pick<Phase, "id" | "name" | "readOnly" | "partOf"> & { review?: boolean })[];
   /** The design stays, so an agent that worked on it can go on. */
   goesOn?: boolean;
 }) {
@@ -140,7 +140,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
   };
   return (
     <>
-      <AgentLine does={whatItDoes(task, steps)} alone accounts={accounts} of={agent} phase={first} whyNot={(a) => whyNotItself(a, task.review?.whose)} />
+      <AgentLine does={whatItDoes(task, all.filter(({ id }) => chosen.phaseIds.includes(id)))} alone accounts={accounts} of={agent} phase={first} whyNot={(a) => whyNotItself(a, task.review?.whose)} />
       {account && agent.takes && steps.slice(1).map((step) => {
         const last = goesOn ? lastOfAgent(task, step) : undefined;
         if (asks?.model !== undefined) return last && !isSameAgent(last, account.id, asks) && <p key={step.id} className="note">With this choice a new agent takes over <Inert text={step.name} /> from the saved work.</p>;
