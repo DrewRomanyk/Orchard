@@ -70,10 +70,10 @@ test("Enter after another account began to pay sends nothing until the owner has
 });
 
 /**
- * Presses Enter, or taps, in the very moment in which the page first says `says`, faster than anybody can read that. With
+ * Presses Enter in the words, or taps or presses a key on the button, in the very moment in which the page first says `says`, faster than anybody can read that. With
  * `words` it writes them first.
  */
-const sendAtOnce = (page: Page, says: string, { words, taps = false }: { words?: string; taps?: boolean } = {}) => page.evaluate(({ says, words, taps }) => {
+const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: string; button?: "tap" | "Enter" | " " } = {}) => page.evaluate(({ says, words, by }) => {
   const look = new MutationObserver(() => {
     const fields = [...document.querySelectorAll<HTMLTextAreaElement>("[data-slot=words] textarea")];
     const field = fields.find((one) => one === document.activeElement) ?? fields[0];
@@ -89,15 +89,21 @@ const sendAtOnce = (page: Page, says: string, { words, taps = false }: { words?:
       setTimeout(() => {
         const button = [...field.closest("[data-slot=words]")!.querySelectorAll("button")].find((one) => /^(Send|Create and send|Try anyway)$/.test(one.textContent!))!;
         document.body.dataset.pressed = `Send off: ${button.getAttribute("aria-disabled")}`;
-        if (taps) {
+        if (by === "tap") {
           button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
           button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+        } else if (by) {
+          // What the browser makes of a key on a button.
+          button.focus();
+          button.dispatchEvent(new KeyboardEvent("keydown", { key: by, bubbles: true, cancelable: true }));
+          button.click();
+          button.dispatchEvent(new KeyboardEvent("keyup", { key: by, bubbles: true }));
         } else field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       }, 30);
     }));
   });
   look.observe(document.body, { subtree: true, childList: true, characterData: true });
-}, { says, words, taps });
+}, { says, words, by });
 
 /** That it was no other rule that held it back, and that the words stay. */
 const heldBack = async (page: Page, sent: () => unknown[], why = TOO_NEW) => {
@@ -246,25 +252,26 @@ for (const [when, before] of [["while nothing was written yet", ""], ["with word
     await expect.poll(() => orchard.sent().length).toBe(1);
   });
 
-test("a tap right after the Lead got another model sends nothing, and the page does not say that the button moved", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  const lead = mock.project("prj-pack").lead!;
-  lead.accountId = "acc-claude";
-  await orchard.open("projects/prj-pack/new");
-  await wish(page).fill("Ring by day");
-  await rested(send(page));
-  await sendAtOnce(page, "Opus 9", { taps: true });
-  lead.asks = { model: "claude-opus-9", effort: "max" };
-  mock.changed([], ["prj-pack"]);
-  await heldBack(page, orchard.sent, NOTHING_SENT);
-});
+for (const [what, button] of [["a tap", "tap"], ["Enter on the button", "Enter"], ["the space bar on the button", " "]] as const)
+  test(`${what} right after the Lead got another model sends nothing, and the page does not say that the button moved`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    const lead = mock.project("prj-pack").lead!;
+    lead.accountId = "acc-claude";
+    await orchard.open("projects/prj-pack/new");
+    await wish(page).fill("Ring by day");
+    await rested(send(page));
+    await sendAtOnce(page, "Opus 9", { button });
+    lead.asks = { model: "claude-opus-9", effort: "max" };
+    mock.changed([], ["prj-pack"]);
+    await heldBack(page, orchard.sent, NOTHING_SENT);
+  });
 
 const INITIATIVE = "Nothing is lost when a worker stops";
 const renamed = (mock: Mock) => { mock.world.initiatives.find(({ name }) => name === INITIATIVE)!.name = "Ring twice"; mock.changed([], ["prj-orchard"]); };
 const newOpus = (mock: Mock) => { mock.offers.set("acc-claude", [{ name: "opus", title: "Opus", standsFor: "claude-opus-10" }]); mock.changed(); };
 
 /** Everything else that decides who gets the words, what they read or what that costs, and what the page says about it. */
-const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: (page: Page) => Promise<void>; says: string; comes: (mock: Mock) => void }> = {
+const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: (page: Page) => Promise<void>; says: string; comes: (mock: Mock) => void; already?: true }> = {
   "the project was paused": { at: "projects/prj-pack/new", says: "The project is paused.", comes: (mock) => { mock.pause("prj-pack"); mock.changed([], ["prj-pack"]); } },
   "the project without a Lead was paused": {
     at: "projects/prj-pack/new", before: withoutLead, ready: (page) => takes(page, /^Codex/),
@@ -274,6 +281,11 @@ const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: 
   "the agent of a thread ended": {
     at: "threads/h2", before: (mock) => { mock.thread("h2").status = "working"; delete mock.thread("h2").run.endedAt; delete mock.thread("h2").run.ending; },
     says: "Twice a day.", comes: (mock) => mock.agentReplies("h2", "Twice a day."),
+  },
+  // With an empty field the button's own words change as well.
+  "an interrupted agent did not go on": {
+    at: "threads/h2", before: (mock) => { mock.thread("h2").run.interrupted = { goesOn: true }; }, already: true,
+    says: "It did not go on.", comes: (mock) => { mock.thread("h2").run.interrupted = { goesOn: false, why: "It is not confirmed that it ended." }; mock.changed([], [], ["h2"]); },
   },
   "the model of a thread became another one": {
     at: "threads/h2", before: (mock) => { mock.thread("h2").run.asks = { model: "opus" }; },
@@ -297,17 +309,18 @@ const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: 
   },
 };
 
-for (const [what, { at, before, ready, says, comes }] of Object.entries(NEWS))
-  test(`Enter right after ${what}, while nothing was written yet, sends nothing`, async ({ page, orchard }) => {
+for (const [what, { at, before, ready, says, comes, already }] of Object.entries(NEWS))
+  test(`Enter right after ${what}, ${already ? "with words already there" : "while nothing was written yet"}, sends nothing`, async ({ page, orchard }) => {
     const { mock } = orchard;
     before?.(mock);
     await orchard.open(at);
     const field = (at.includes("/task") ? turning(page) : page).locator("[data-slot=words] textarea");
     await expect(field).toBeVisible();
     await ready?.(page);
+    if (already) await field.fill("Ring by day");
     await field.focus();
     await expect(page.locator("[data-moved]")).toHaveCount(0);
-    await sendAtOnce(page, says, { words: "Ring by day" });
+    await sendAtOnce(page, says, already ? {} : { words: "Ring by day" });
     comes(mock);
     await heldBack(page, orchard.sent);
   });

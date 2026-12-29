@@ -90,7 +90,7 @@ export async function slowly(page: Page): Promise<void> {
 /**
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
  * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not. Enter in the owner's
- * words sends by the same rule, so whoever reads that it came too soon presses it again as well.
+ * words and a key on a button send by the same rule, so whoever reads that it came too soon presses it again as well.
  */
 export function tapsLikeAPerson(page: Page): void {
   const its = Object.getPrototypeOf(page.locator("html")) as Locator & { again?: true };
@@ -120,12 +120,12 @@ export function tapsLikeAPerson(page: Page): void {
 
 async function pressed(page: Page, key: string, press: () => Promise<void>): Promise<void> {
   // Another key can close the page or take it elsewhere, so nothing is asked after it.
-  if (!key.endsWith("Enter")) return press();
-  const told = page.getByText("The page had just changed here when you pressed Enter, so nothing was sent.");
+  if (!/(Enter|Space| )$/.test(key)) return press();
+  const told = page.getByText(/^The page had just changed here( when you pressed Enter)?, so nothing was sent\.$/);
   const before = await told.count();
   await press();
   while (await told.count() > before) {
-    await expect(page.locator("[data-slot=words]").filter({ has: told }).locator("[data-moved]")).toHaveCount(0);
+    await expect(page.locator("[data-slot=words], .act").filter({ has: told }).locator("[data-moved]")).toHaveCount(0);
     await press();
   }
 }

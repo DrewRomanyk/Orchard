@@ -191,11 +191,12 @@ export function useMoved(button: RefObject<HTMLElement | null>, who?: string): M
     look.current(); // The tap can come before the next frame.
     return button.current?.dataset.moved !== undefined;
   };
+  const early = (by: "finger" | "key") => (by === "finger" ? moved() : button.current !== null && isNew(button.current));
   return {
-    press: (el, by, means) => { if (last) Object.assign(last, { button: el, stand: standOf(el), means, early: by === "finger" && moved() }); },
+    press: (el, by, means) => { if (last) Object.assign(last, { button: el, stand: standOf(el), means, early: early(by) }); },
     isMeant: (el, by, means) => {
-      if (by === "key") return !key?.button || key.button === el && key.means === means && key.stand?.says === el.textContent;
-      if (moved()) return false;
+      if (early(by)) return false;
+      if (by === "key") return !key?.button || !key.early && key.button === el && key.means === means && key.stand?.says === el.textContent;
       // A screen reader can tap without any press. If there was one, it has to be on this button, as it is now.
       if (!began) return true;
       const now = standOf(el);
@@ -208,7 +209,7 @@ export function useMoved(button: RefObject<HTMLElement | null>, who?: string): M
 export interface Meant {
   /** Something went down on it. */
   press: (el: HTMLElement, by: "finger" | "key", means: string | undefined) => void;
-  /** Whether the click that is handled now began on it, and it stood there and did the same then. A key has no place, so there only what it did and said counts. */
+  /** Whether the click that is handled now began on it, and it stood there and did the same then. A key has no place, so there only what it did and said counts, and whether that was new. */
   isMeant: (el: HTMLElement, by: "finger" | "key", means: string | undefined) => boolean;
 }
 

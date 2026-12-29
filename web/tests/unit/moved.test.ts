@@ -306,6 +306,25 @@ test("a key needs no place, but the button has to do and say the same at its end
   t.mock.timers.tick(500);
 });
 
+test("a key on a button that is new does nothing, also if it goes up later", (t) => {
+  still(t);
+  page.news();
+  replace();
+  down("key");
+  assert.equal(ends("key"), false, "it came just now");
+  down("key");
+  t.mock.timers.tick(500);
+  assert.equal(ends("key"), false, "it went down too soon");
+  t.mock.timers.tick(0);
+  down("key");
+  assert.equal(ends("key"), true);
+  page.news();
+  button.says = "Accept and start";
+  assert.equal(clicks("key"), false, "a screen reader too, also before the next frame");
+  t.mock.timers.tick(500);
+  assert.equal(clicks("key"), true);
+});
+
 test("another key does not end the press of the one that is held", (t) => {
   still(t);
   down("key", "accept the older one");
