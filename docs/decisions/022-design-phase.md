@@ -1,4 +1,4 @@
-# 021 · An agent designs with the owner
+# 022 · An agent designs with the owner
 
 The owner could not find a thread to talk to about a design, and could not tell a design from the brief of a task (old-723, 2026-12-27). No workflow had an agent that designs, so there was no such thread. The plan was accepted on 2026-12-27 by the Lead of version 6, for the owner. This says what it has to do.
 

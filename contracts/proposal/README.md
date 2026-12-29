@@ -12,7 +12,7 @@ A running Lead proposes a list with `propose_tasks`. The owner accepts exactly t
 | `key`, `onNew` | A name inside this list, so that one new task can wait for another |
 | `design.accept` | `true` for a small task: the tap approves this design too. `false`: it stays a draft and is approved later. |
 | `design.draft` | In place of `design.text`: the number of a [draft of a connected tool](../reader/README.md) that the owner gave the Lead. The design is then exactly that text, which the Host fills in. |
-| `brief` | `text` or `draft` and `accept`, instead of `design`, exactly if [an agent designs](../../docs/decisions/021-design-phase.md) in the workflow. With `accept: true` the tap lets that agent begin. It approves no design, and `starts` can name only phases that design. |
+| `brief` | `text` or `draft` and `accept`, instead of `design`, exactly if [an agent designs](../../docs/decisions/022-design-phase.md) in the workflow. With `accept: true` the tap lets that agent begin. It approves no design, and `starts` can name only phases that design. |
 | `design.optional` | For each phase or step that the workflow marks as [optional](../../docs/decisions/003-dispatch.md#optional-phases-and-steps): whether the design wants it, and why. It only recommends. |
 | `starts` | What the Lead suggests: these phases start by themselves on this account. Only together with `accept: true`. Without it the owner can still let the task start, see below. |
 | `waits`, `flag` | As in [waits](../waits/README.md). Always include `waits`. Send `"waits": []` if the task is independent. |
