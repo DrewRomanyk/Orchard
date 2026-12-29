@@ -263,6 +263,7 @@ impl OwnerDesk for Desk {
         show favorites() -> Vec<Favorite> = vec![samples::favorite()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
+        show workflow_uses() -> Vec<WorkflowUse> = vec![samples::workflow_use()];
         show plugins() -> Plugins = samples::plugins();
         show threads() -> Vec<Thread> = vec![samples::thread(LeadStatus::Idle)];
         show readers() -> Vec<Reader> = vec![samples::reader()];

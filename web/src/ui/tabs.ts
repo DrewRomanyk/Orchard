@@ -31,11 +31,11 @@ export function neighbour(open: string[], closed: string): string | undefined {
 
 /**
  * Two addresses with the same answer are one tab. What the Lead is asked about and which commit one looks at can change in it.
- * One walks through the decisions of a list, so all of these are one.
+ * One walks through the decisions of a list, so all of these are one, and so are the parts of a workflow.
  */
 export function tabOf(at: string): string {
   const [kind = "", ...of] = at.split(".");
-  if (kind === "phase") return kind;
+  if (kind === "phase" || kind === "flow") return kind;
   if (kind === "lead" || kind === "brief" || kind === "design") return [kind, of[0]].join(".");
   return kind === "changes" || kind === "checks" || kind === "talk" ? [kind, of[0], of[1]].join(".") : at;
 }

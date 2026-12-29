@@ -27,7 +27,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   const project = /projects\/([^/?]+)/.exec(page.url())![1]!;
   // Where a new agent begins is what Orchard's own workflows say.
   await page.goto(`${orchard.url}#/packs?open=engineering/fix-a-bug`);
-  await expect(page.getByRole("list", { name: "Phases of Fix a bug" }).getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/^Reproduce New agent/, /^Fix(?! New agent)/, /^Verify New agent/]);
+  await expect(page.getByRole("list", { name: "Phases of Fix a bug" }).getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/^ReproduceNew agent/, /^FixSame agent/, /^VerifyNew agent/]);
   // How a Lead comes to a task is in ask.spec.ts. Here nobody but the owner answers.
   await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Small change" });
   // One yes for the design and for its phases. It waits for what is in the way, and nobody taps again.

@@ -23,6 +23,8 @@ export interface Panel {
   body: ReactNode;
   /** Whether it has the place of the page too. Absent if it never can. */
   full?: boolean;
+  /** The page beside it needs the room, so the sidebar folds where the window is no wider than usual. */
+  spreads?: true;
   tabs: OpenTabs;
 }
 

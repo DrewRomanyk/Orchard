@@ -36,7 +36,7 @@ use super::{
         check_how_to_try, check_new, checked_identity, is_without_git, real_folder, repository_of,
         same_repository,
     },
-    runner,
+    reviews, runner,
     runs::Why,
     show::{self, Around, Copied},
 };
@@ -1406,6 +1406,38 @@ impl OwnerDesk for Orchard {
         let orchard = self.clone();
         let (alone, bundles) = blocking(move || orchard.attached()).await?;
         Ok(bundles::shown(alone.refused, bundles))
+    }
+
+    async fn workflow_uses(&self) -> Reply<Vec<WorkflowUse>> {
+        let in_use = self.store.workflows_in_use(SPACE).await?;
+        let (own, packs) = self.all_packs().await?;
+        // A new task gets one of these. One that reviews a pull request keeps its workflow a little different.
+        let now = |id: &str| {
+            let usual = packs.iter().find_map(|pack| brief::kept(pack, id, &own));
+            let for_review = reviews::kept(&own).filter(|kept| kept.workflow.id == id);
+            [usual, for_review].map(|kept| kept.map(|one| one.text))
+        };
+        let mut uses: BTreeMap<String, (WorkflowUse, [Option<String>; 2])> = BTreeMap::new();
+        for (text, tasks) in in_use {
+            // Another version of Orchard may have made it, and only the name of the workflow is needed.
+            let read = serde_json::from_str::<serde_json::Value>(&text).ok();
+            let Some(id) = read.as_ref().and_then(|it| it["workflow"]["id"].as_str()) else {
+                continue;
+            };
+            let (used, now) = uses.entry(id.into()).or_insert_with(|| {
+                let none = WorkflowUse {
+                    workflow: id.into(),
+                    tasks: 0,
+                    earlier: 0,
+                };
+                (none, now(id))
+            });
+            used.tasks += tasks;
+            if !now.iter().flatten().any(|now| *now == text) {
+                used.earlier += tasks;
+            }
+        }
+        Ok(uses.into_values().map(|(used, _)| used).collect())
     }
 
     async fn plugins(&self) -> Reply<Plugins> {
