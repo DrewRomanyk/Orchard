@@ -615,8 +615,8 @@ function look(one, report, took) {
   const said = JSON.parse(readFileSync(report, "utf8")), ran = testsInReport(cwd, said), timed = ran.filter(test => test.seconds !== undefined);
   if (part && one.all) one.share = { all: one.all, ran: ran.map(keyOfPage) };
   if (one.is === "pass" && one.expects !== undefined && ran.length !== one.expects) Object.assign(one, { is: "FAIL", wrong: `It ran ${ran.length} tests and not the ${one.expects} that were chosen` });
-  // Then its names are not all that is wrong.
-  if (one.expects !== undefined && ran.length !== one.expects) one.isNamed = false;
+  // Then its names are not all that is wrong. Of a divided whole run parts.mjs says that, which knows all parts.
+  if (flags.quick && one.expects !== undefined && ran.length !== one.expects) one.isNamed = false;
   const work = timed.reduce((all, test) => all + test.seconds, 0) / (said.config?.metadata?.actualWorkers ?? 1);
   if (one.is === "pass") keepTimes({ pages: Object.fromEntries(timed.map(test => [keyOfPage(test), test.seconds])), ...(flags.quick && { steps: { [keptAs(one)]: folderOf(one) ? Math.max(0, took - work) : took } }) });
 }

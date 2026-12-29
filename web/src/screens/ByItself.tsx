@@ -5,6 +5,7 @@ import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
+import { everyStep } from "../ui/optional.ts";
 import { lastOfAgent } from "../ui/phases.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { accountName, lastToChange } from "../ui/words.ts";
@@ -28,8 +29,8 @@ interface Chosen {
 const named = ({ id, name, run }: Phase) => ({ id, name, generation: run?.generation ?? 0 });
 /** Only a phase without a worker so far can be let go later. */
 const unstarted = (task: Task) => task.phaseDetails.filter((p) => !p.run).map(named);
-/** With the approval of a design, also those that had one. They go on from their save. */
-const unfinished = (task: Task) => task.phaseDetails.filter((p) => p.status !== "done").map(named);
+/** With the approval of a design, also those that had one, which go on from their save, and those that it can switch on. */
+export const unfinished = (task: Task) => everyStep(task).flatMap((p) => ("after" in p ? [{ id: p.id, name: p.name, generation: p.generation }] : p.status !== "done" ? [named(p)] : []));
 
 /** What each of these phases would start without, in the Host's words. */
 interface Without extends WithoutMerge { id: Id }
@@ -120,12 +121,14 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
 export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;
 
 /** Who starts these phases by themselves, and what else the owner has to know before the tap. */
-export function Starting({ task, accounts, held, goesOn = false, of: { chosen, agent, setTries } }: {
+export function Starting({ task, accounts, held, goesOn = false, all = task.phaseDetails, of: { chosen, agent, setTries } }: {
   task: Task; accounts: Account[] | undefined; held: boolean; of: ReturnType<typeof useStarting>;
+  /** The steps that the task has with this tap. */
+  all?: Pick<Phase, "id" | "name" | "readOnly">[];
   /** The design stays, so an agent that worked on it can go on. */
   goesOn?: boolean;
 }) {
-  const change = lastToChange(task.phaseDetails);
+  const change = lastToChange(all);
   const steps = task.phaseDetails.filter(({ id }) => chosen.phaseIds.includes(id));
   const first = steps[0];
   const asks = agent.takes?.asks;

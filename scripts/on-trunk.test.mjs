@@ -103,6 +103,7 @@ test("a safety test that the change touches and nobody tried is found by its fil
   // In a module its own file can say more than the first one, and a step can name no file at all.
   const read = file => [file === "journeys/a/way.rs" || file === "scripts/a.py" ? GUARD.replace("//", file.endsWith("py") ? "#" : "//") : NONE];
   assert.deepEqual([guardsLeft([{ ...one, touched: "journeys/a/way.rs" }], read).length, guardsLeft([{ name: "Contracts › test_a", kind: "untried", touched: "scripts/a.py" }], read).length], [1, 1]);
+  assert.equal(guardsLeft([{ ...one, touched: "journeys/a/way.rs" }], file => [file === one.file ? GUARD : NONE]).length, 1, "and the first one more than the module");
   assert.match(saysGuards(guardsLeft([one], () => [GUARD])[0]), /^`journeys\/a\.rs › b`: not tried on this computer\. It is a safety test for room in journeys\/a\.rs, which this change touches$/);
   assert.deepEqual(leftIn(["a"], { repeated: [{ place: "a", here: { left: [one] } }, { place: "b", here: { left: [one] } }, { place: "a", here: {} }] }), [one]);
   assert.deepEqual(leftIn(["a"], undefined), []);
