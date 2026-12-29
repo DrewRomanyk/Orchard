@@ -1,7 +1,9 @@
+// Guards rights, tap: nothing begins on a Claude plan without the owner's own yes
 //! Nothing begins on somebody's Claude plan unless they said yes to that task or action, now or before.
-//! Decision 003 says why. Every way to start is read from the code, so that a new one fails here until
-//! somebody says which kind it is. Each way without a tap is played twice with the same steps: on a
-//! stand-in, where it starts, and on a plan with a played Claude Code, which writes down that it began.
+//! Decision 003 says why. The functions that can lead to a start are read from the code, so that a new one
+//! fails here until somebody says which kind it is. Another call inside one of them is not seen. Each way
+//! without a tap is played twice with the same steps: on a stand-in, where it starts, and on a plan with a
+//! played Claude Code, which writes down that it began.
 #![cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 
 mod program;
@@ -41,6 +43,10 @@ enum Way {
     SameRun(&'static str),
     /// It begins nothing. It asks what may start, or does it for those here that call it.
     Helps,
+    /// The demo plays the owner. Every agent there is a script, also on its Claude plan.
+    Demo,
+    /// Something else has the same name, and no agent starts there.
+    Unrelated,
 }
 use Way::*;
 
@@ -49,9 +55,16 @@ const LIMIT: Way = ByItself("the_end_of_a_limit_starts_nothing");
 const LEAD: Way = ByItself("a_question_starts_no_lead");
 
 /// **Whoever adds a way to start says here who said yes to it.** One without a yes gets a case below.
-/// In the Host these begin a run, and in the store they make one or name the reason for a start.
+/// In the Host these begin a run or call what a tap of the owner calls, and in the store they make one or
+/// name who asks. The core refuses a Claude plan to everybody but the owner, so nothing else may call in
+/// their name.
 const WAYS: &[(&str, Way)] = &[
     ("host/begin::begin_with_lead", Tap),
+    ("host/owner::routes", Tap),
+    ("host/owner::begin_with_lead", Tap),
+    ("host/owner::start_review", Tap),
+    ("host/owner::start_thread", Tap),
+    ("host/owner::write_in_thread", Tap),
     ("host/owner::write_to_lead", Tap),
     ("host/owner::start", Tap),
     ("host/owner::resume", Tap),
@@ -68,6 +81,17 @@ const WAYS: &[(&str, Way)] = &[
         SameRun("a_start_that_waits_for_room_is_the_one_that_the_owner_tapped"),
     ),
     ("host/runs::launch", Helps),
+    ("host/beforehand::start_what_is_approved", Helps),
+    ("host/story::ask_lead", Demo),
+    ("host/story::bring", Demo),
+    ("host/story::go_on", Demo),
+    ("host/story::start", Demo),
+    ("host/story::talk", Demo),
+    ("host/story::tell", Demo),
+    ("host/held_room::start_room", Unrelated),
+    ("host/mod::open", Unrelated),
+    ("host/previews::hold_preview", Unrelated),
+    ("host/runs::a_refused_call_still_reached_orchard", Unrelated),
     ("store/begin::begin_with_lead", Tap),
     ("store/leads::ask_lead", Tap),
     ("store/reviews::create_review", Tap),
@@ -81,6 +105,7 @@ const WAYS: &[(&str, Way)] = &[
     ("store/artifact_links::continue_awaited", NEWS),
     ("store/limits::go_on_after_limit", LIMIT),
     ("store/leads::may_take", LEAD),
+    ("store/leads::start_lead", LEAD),
     ("store/artifact_links::continues_when_it_goes_on", Helps),
     ("store/artifact_links::take_news", Helps),
     ("store/beforehand::add", Helps),
@@ -93,6 +118,9 @@ const WAYS: &[(&str, Way)] = &[
     ("store/workers::first_worker", Helps),
     ("store/workers::follow", Helps),
     ("store/workers::hand_over", Helps),
+    ("store/workers::replace", Helps),
+    ("store/action_rules::allowed", Unrelated),
+    ("store/talk::say", Unrelated),
 ];
 
 /// The functions below this folder with such a line, each with the first one.
@@ -130,20 +158,39 @@ fn functions_with(name: &str, folder: &Path, words: &[&str], all: &mut BTreeMap<
 fn every_way_to_start_is_known() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut found = BTreeMap::new();
-    let begins = [".launch(", ".launch_with("];
+    let begins = [
+        ".launch(",
+        ".launch_with(",
+        // What the owner's taps call, here and in the store.
+        ".start(",
+        ".resume(",
+        ".ask_lead(",
+        ".write_to_lead(",
+        ".begin_with_lead(",
+        ".start_review(",
+        ".begin_review(",
+        ".create_review(",
+        ".start_thread(",
+        ".begin_thread(",
+        ".write_in_thread(",
+        ".write_there(",
+        // What the store makes for nobody's tap.
+        ".start_approved(",
+        ".continue_awaited(",
+        ".go_on_after_limit(",
+        ".start_lead(",
+        "store.replace(",
+    ];
     functions_with("host", &source.join("host/src"), &begins, &mut found);
     let makes = [
         "insert_worker(",
         "first_worker(",
         "next_run(",
         " follow(",
+        "hand_over(",
+        ".start(&mut tx",
         "Trigger::",
-        "Asker::Owner",
-        "Asker::Host",
-        "Asker::News",
-        "Asker::Limit",
-        "Asker::Answer",
-        "Asker::Approval",
+        "Asker::",
     ];
     functions_with("store", &source.join("store/src"), &makes, &mut found);
     let new = found
@@ -375,11 +422,19 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
         host.try_tap(&path, &choice).unwrap()
     }
 
+    fn runs(&self) -> Option<i64> {
+        self.place().number("SELECT count(*) FROM runs")
+    }
+
     /// On a stand-in the next agent began, and on a Claude plan nobody did.
     fn is_next(&mut self, starts: bool, so_far: &[&str], account: &str, what: &str) {
         match starts {
             true => self.until_began(&[so_far, &[account]].concat()),
-            false => self.nothing_more_begins(so_far, what),
+            false => {
+                self.nothing_more_begins(so_far, what);
+                // Not even one that ended before its agent was there.
+                assert_eq!(self.runs(), i64::try_from(so_far.len()).ok(), "{what}");
+            }
         }
     }
 }
@@ -413,11 +468,11 @@ fn news_that_an_agent_waited_for_starts_nothing() {
         let came = |phase: &Value| {
             phase["waitsFor"]["ended"].is_string() || phase["run"]["generation"] == 2
         };
-        let shown = world.host().until(&task, BUILD, came);
+        world.host().until(&task, BUILD, came);
         world.is_next(starts, &[account], account, "the news came");
         if !starts {
-            let waits = &phase(&shown, BUILD)["waitsFor"];
-            assert!(waits["needsTap"].is_string(), "{waits}");
+            let needs_tap = |phase: &Value| phase["waitsFor"]["needsTap"].is_string();
+            world.host().until(&task, BUILD, needs_tap);
         }
     }
 }
@@ -429,9 +484,20 @@ fn the_end_of_a_limit_starts_nothing() {
         world.scripts("limit 3600");
         let (status, said) = world.at_limit(account, "reset", account);
         assert_eq!(status, if starts { 200 } else { 422 }, "{said}");
+        if !starts {
+            let (status, said) = world.at_limit(STAND_IN, "reset", STAND_IN);
+            assert_eq!(status, 200, "{said}");
+        }
         let task = world.task("Quiet hours");
         world.starts(&task, BUILD, account);
         world.until_began(&[account]);
+        if !starts {
+            // Not even if the choice stands there, as another program could have left it.
+            world.place().sql(
+                "UPDATE limit_choices SET account=r.account, onto=r.account, person=r.signed_in,
+                onto_person=r.signed_in FROM runs r",
+            );
+        }
         world.asks(&task, BUILD, "get_brief", &json!({}));
         world.ends();
         let shown = world.host().until_status(&task, BUILD, "stopped");
@@ -443,7 +509,8 @@ fn the_end_of_a_limit_starts_nothing() {
         );
         world.is_next(starts, &[account], account, "the limit is over");
         if !starts {
-            let shown = world.host().task(&task);
+            let taps = |phase: &Value| phase["afterLimit"]["next"] == "taps";
+            let shown = world.host().until(&task, BUILD, taps);
             assert_eq!(phase(&shown, BUILD)["limitIsOver"], true);
         }
     }
@@ -469,7 +536,7 @@ fn a_backup_on_a_claude_plan_waits_for_a_tap() {
         (&after["next"], &after["accountId"]),
         (&json!("taps"), &json!(CLAUDE))
     );
-    world.nothing_more_begins(&[STAND_IN], "a Claude plan is the backup");
+    world.is_next(false, &[STAND_IN], CLAUDE, "a Claude plan is the backup");
 }
 
 #[test]
@@ -590,8 +657,15 @@ fn a_start_that_waits_for_room_is_the_one_that_the_owner_tapped() {
             world.until_began(expected);
             world.is_done(&task, BUILD);
         }
+        if what == "somebody else signed in" {
+            // It was refused, and did not only take too long to be seen here.
+            let refused = |phase: &Value| {
+                let said = phase["run"]["detail"].as_str().unwrap_or_default();
+                said.contains("Somebody else is signed in")
+            };
+            world.host().until(&task, BUILD, refused);
+        }
         world.nothing_more_begins(expected, what);
-        let ran = "SELECT count(*) FROM runs";
-        assert_eq!(world.place().number(ran), Some(1), "{what}");
+        assert_eq!(world.runs(), Some(1), "{what}");
     }
 }
