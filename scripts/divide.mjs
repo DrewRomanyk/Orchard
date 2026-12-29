@@ -6,11 +6,13 @@ import { readFileSync } from "node:fs";
 const KINDS = [
   ["build", /^(Rust: build .+|Web: build the page)$/],
   ["rust", /^Rust: (the tests|the Mac's part|the nearest tests and the guards|new and changed tests, \d+ times)$/],
+  // On a computer of its own, because only this one gets a systemd that runs for the tests.
+  ["service", /^Rust: Orchard as a service$/],
   ["host", /^Browser: test:host\b/],
   ["pages", /^Browser: test:(browser|panel)\b/],
   ["lint", /^(Format|Rust: lint\b.*|Rust: in the documentation|Rust: what reads the page)$/],
   // These have limits of time against a played server, and beside the other small ones two processors were too few for them.
-  ["plugins", /^(Contracts|(T3 Code|Omnigent) plugin: .+)$/],
+  ["plugins", /^Contracts$/],
   ["small", /^(Repository|Skill pack|Web|(Kind|Script): .+)$/],
 ];
 export const PARTS = KINDS.map(([kind]) => kind);

@@ -1,12 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { here, type Place } from "./route.ts";
 
 // What the owner taps may move the focus. What comes by itself, such as a page or an answer, asks here first.
 
 /** What still fades out above the page. As it goes, it gives the focus back to what opened it. */
 const CLOSING = "[role=dialog][data-closed], [role=menu][data-closed]";
 
-/** Whether one sees something above the page fade out, so that a key can be meant for it. A menu of a hidden page never finishes closing, and nobody sees that. */
-export const fades = (): boolean => [...document.querySelectorAll(CLOSING)].some((one) => one.checkVisibility());
+/** What of this one sees. A page behind a panel keeps its menus and windows in the document as they were, and none of them has the keyboard or finishes closing. */
+const seen = (which: string): Element[] => [...document.querySelectorAll(which)].filter((one) => one.checkVisibility());
+
+/** Whether something above the page fades out, so that a key can be meant for it. */
+export const fades = (): boolean => seen(CLOSING).length > 0;
 
 /** Until what the page was told is drawn. */
 export const drawn = () => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done)));
@@ -14,10 +18,10 @@ export const drawn = () => new Promise<void>((done) => requestAnimationFrame(() 
 /** Waits until the page has caught up and nothing above it is closing any more. */
 export async function closed(): Promise<void> {
   await drawn();
-  while (document.querySelector(CLOSING)) {
+  while (fades()) {
     await new Promise<void>((gone) => {
       const look = new MutationObserver(() => {
-        if (document.querySelector(CLOSING)) return;
+        if (fades()) return;
         look.disconnect();
         gone();
       });
@@ -42,7 +46,26 @@ export const isField = (one: Element | null): one is HTMLElement =>
   one instanceof HTMLTextAreaElement || one instanceof HTMLSelectElement || (one instanceof HTMLInputElement && !["radio", "checkbox", "button"].includes(one.type)) || (one instanceof HTMLElement && one.isContentEditable);
 
 /** What lies on top of the page and has the keyboard. One that is closing does not count any more. */
-export const onTop = (): Element | undefined => [...document.querySelectorAll("[role=dialog][data-open], [role=menu][data-open]")].at(-1);
+export const onTop = (): Element | undefined => seen("[role=dialog][data-open], [role=menu][data-open]").at(-1);
+
+/** Does this when a page comes back that a panel had hidden, before one sees it. */
+export function useComesBack(then: () => void): void {
+  const was = useRef(false);
+  useLayoutEffect(() => {
+    if (was.current) then();
+    was.current = true;
+  }, []);
+}
+
+/** For whatever opens above a page. If the page was hidden meanwhile, it is not suddenly there again. */
+export function useGoesWithPage(): RefObject<{ close: () => void; unmount: () => void } | null> {
+  const actions = useRef<{ close: () => void; unmount: () => void }>(null);
+  useComesBack(() => {
+    actions.current?.close();
+    actions.current?.unmount();
+  });
+  return actions;
+}
 
 /** Whether the owner writes in another field by now than the one they were in. Nobody can see what they do in a panel's frame, so that counts too. */
 export const writesElsewhere = (from?: Element | null): boolean => {
@@ -85,21 +108,44 @@ export function arrive(el: HTMLElement | null | undefined, options: FocusOptions
  * another field, and a letter that was meant for this one does not go there. So a field for something else, as beside it in the
  * panel, needs an ID of its own.
  */
-export function useGoesOnTyping(field: RefObject<HTMLTextAreaElement | null>, hash: string): void {
+export function useGoesOnTyping(field: RefObject<HTMLTextAreaElement | null>, place: Place): void {
   useLayoutEffect(() => {
-    const was = field.current!;
+    const now = field.current!, was = lastWrote();
+    // In a window that gets narrow it goes in one step and comes in the next. That is before the title of its new place asks.
+    if (was?.goesOn && was.id === now.id && document.activeElement === document.body) {
+      arrive(now);
+      if (document.activeElement === now) was.goesOn(now);
+    }
     return () => {
-      if (document.activeElement !== was) return;
-      const { id, selectionStart, selectionEnd, selectionDirection } = was;
+      if (document.activeElement !== now) return;
+      const { id, selectionStart, selectionEnd, selectionDirection } = now;
+      const goesOn = (next: HTMLTextAreaElement) => next.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      const its = wrote = { id, place, goesOn } as NonNullable<typeof wrote>;
+      // One that comes back later, as when a worker begins again, finds an owner who does something else by then.
+      void drawn().then(() => delete its.goesOn);
       // The new one is there once all of this is drawn. A key is a task of its own, so none comes before that.
       queueMicrotask(() => {
-        const now = document.getElementById(id);
-        if (!(now instanceof HTMLTextAreaElement) || location.hash !== hash) return;
-        now.focus();
-        now.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+        const next = document.getElementById(id);
+        if (!(next instanceof HTMLTextAreaElement) || location.hash !== place.hash) return;
+        next.focus();
+        goesOn(next);
       });
     };
-  }, [field, hash]);
+  }, [field, place]);
+}
+
+/** The field that went away under the owner's hands, and where it stood. After any step it counts no more, also not after one that leads back. */
+let wrote: { id: string; place: Place; goesOn?: (now: HTMLTextAreaElement) => void } | undefined;
+const lastWrote = () => (wrote?.place === here() ? wrote : undefined);
+
+/**
+ * For a field that takes the keyboard as it comes. In a window that got narrow the panel takes the place of the page, and
+ * whoever wrote on the page did not choose to go on in the panel.
+ */
+export function arriveToWrite(id: string): void {
+  const was = lastWrote();
+  if (staysThere() || was && was.id !== id) return;
+  arrive(document.getElementById(id));
 }
 
 /**
@@ -127,7 +173,7 @@ export const placing = new Set<object>();
 export function LeavesFocus(): null {
   useEffect(() => () => void setTimeout(() => {
     // Also not before one that is still closing has gone, because it decides itself where the focus goes.
-    if (document.querySelector("[role=dialog], [role=menu]")) return;
+    if (seen("[role=dialog], [role=menu]").length) return;
     // Safari runs this a fifth of a second late. The row that got the focus back can have gone by then.
     if (document.activeElement === document.body && !placing.size) instead()?.focus({ preventScroll: true });
     missed = undefined;

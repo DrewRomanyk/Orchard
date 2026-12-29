@@ -39,6 +39,8 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 **Limits:** no file over 8 GB, and 1,000 more processes than when the run began, on Linux 4,000 more threads. The system counts all programs of the owner together, so other work on the computer can use this up, and then the agent sees "Resource temporarily unavailable". Only a closed room for an agent counts for itself, from Linux 5.14 on: 1,000 for each. In a container `pids.max` counts too.
 
+**Memory has no limit.** If it runs out on Linux, the kernel ends something of an agent or a check before Orchard, as long as Orchard needs less than half of the memory itself (`oom_score_adj`, 500 higher than its own). It also ends them before the owner's other programs that need less than half. This is against accidents: a program can undo it for itself. An agent that a plugin starts itself, outside of a closed room, does not get it. A Mac has no such order.
+
 The `orchard` program has a subcommand for each helper process: `limited`, `guard`, `leash`, `room` and `stand-in`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
 
 ## The runner contract
@@ -49,6 +51,12 @@ The `orchard` program has a subcommand for each helper process: `limited`, `guar
 - `NoAnswer` is a fault, and never an honest `unknown`.
 - `Bridge` speaks with a separate program, one process for each call.
 - The tests read the same examples as `scripts/check-contracts.py`. Change a rule there first.
+
+## Trying a real tool
+
+Whatever a scripted model can show uses no real one. A real run that only shows that Orchard works with a tool takes **the cheapest model that can do it, a basic task, low effort and as few runs as possible.** It tests Orchard and not the model. A fault of Orchard is repaired and tested with a scripted model before the next real run. The owner decided this for every maker on 2026-12-29.
+
+This permits no run. Each one on somebody's plan still needs their yes for it, and a Claude plan [always asks](../../docs/decisions/003-dispatch.md).
 
 ## What each tool's sandbox stops
 

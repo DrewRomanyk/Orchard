@@ -46,12 +46,12 @@ export function acceptsOf(flow: Workflow, draft: Draft, hasChecks: boolean): Acc
 
 export const isForLead = ({ who }: AcceptBy): boolean => who === "lead_when_sure";
 
-/** Who accepts what, in one or two sentences. The names are not Orchard's. */
-export function acceptWords(phases: AcceptBy[]): string {
+/** Who accepts what, in one or two sentences. `write` puts the names of a stranger's steps into quotes. */
+export function acceptWords(phases: AcceptBy[], write = (name: string) => name): string {
   const byNeeds = Map.groupBy(phases.filter(isForLead), ({ needs }) => (needs.length ? ` if ${list(needs.map((need) => needWord[need]))}` : ", also if nothing was tried"));
   if (!byNeeds.size) return "You accept every result.";
-  const parts = [...byNeeds].map(([when, those]) => list(those.map(({ phase }) => phase)) + when);
-  const own = phases.filter((one) => !isForLead(one)).map(({ phase }) => phase);
+  const parts = [...byNeeds].map(([when, those]) => list(those.map(({ phase }) => write(phase))) + when);
+  const own = phases.filter((one) => !isForLead(one)).map(({ phase }) => write(phase));
   return `The Lead accepts ${parts.join(", and ")}.${own.length ? ` You accept ${list(own)}.` : ""}`;
 }
 
@@ -72,7 +72,7 @@ export function stateOf(setting: AcceptSetting | undefined, lead: Project["lead"
   return setting.since === "same" ? "counts" : "changed";
 }
 
-const PART: Record<string, string> = { purpose: "what it is for", proof: "when it is done", readOnly: "whether it changes files", review: "whether it is the independent review", accept: "whom it suggests to accept its result", designTemplate: "the text that a design starts from", skills: "which skills it gets", order: "the phases and their order", phase: "which phase it belongs to", ownAgent: "whether it gets a new agent" };
+const PART: Record<string, string> = { purpose: "what it is for", proof: "when it is done", readOnly: "whether it changes files", review: "whether it is the independent review", accept: "whom it suggests to accept its result", designTemplate: "the text that a brief starts from", skills: "which skills it gets", order: "the steps and their order", phase: "which phase it belongs to", ownAgent: "whether it gets a new agent", optional: "whether it is optional, and when it is worth having", phaseOptional: "whether its phase is optional, and when that is worth having" };
 
 /** Where a text changed, such as "Implement, when it is done". */
 export function placeWords({ place }: WorkflowChange): string {

@@ -21,7 +21,7 @@ import { verdict } from "../chance.mjs";
 import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
-import { TRUNK } from "../trunk.mjs";
+import { ORIGINS } from "../trunk.mjs";
 import { AT_GITHUB, hidden, ONLY_BY_CHANCE, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
 import { choose, judge } from "./checks.mjs";
 
@@ -43,7 +43,7 @@ export function partsOf({ steps }) {
   });
   const names = some => some.map(sayPart);
   // For all of `main` not every part gets a computer at once, and the longest must not begin last.
-  const behind = ["host", "rust"].flatMap(kind => all.filter(one => one.kind === kind)), others = all.filter(one => !["build", "rust", "host"].includes(one.kind));
+  const behind = ["host", "rust", "service"].flatMap(kind => all.filter(one => one.kind === kind)), others = all.filter(one => !["build", "rust", "host", "service"].includes(one.kind));
   return { build: names(all.filter(one => one.kind === "build")), behind: names(behind), alone: names(others.toSorted((a, b) => (b.kind === "pages") - (a.kind === "pages"))) };
 }
 
@@ -154,8 +154,9 @@ const TOLD = path(temporary, "told"), PLAN = path(TOLD, "plan.json"), PACKED = p
 const event = () => JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
 /** What checks.mjs chooses on the own computers too. */
 const chosen = () => choose(event());
-// No test may have the job's token, nor words such as CI, which change what tools do.
-const env = { ...outside(process.env), ORCHARD_IN_LANE: "1", PLAYWRIGHT_BROWSERS_PATH: path(homedir(), process.platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright") };
+/** What check.mjs gets. No test may have the job's token, nor words such as CI, which change what tools do. check.mjs needs to know that GitHub throws the computer away, and hands that on to nobody. */
+export const forCheck = env => ({ ...outside(env), ...(env.RUNNER_ENVIRONMENT === "github-hosted" && { ORCHARD_AT_GITHUB: "1" }) });
+const env = { ...forCheck(process.env), ORCHARD_IN_LANE: "1", PLAYWRIGHT_BROWSERS_PATH: path(homedir(), process.platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright") };
 
 /** What a test says could look like an order to the runner. Until it hears this word, it takes none. */
 function quietly(what) {
@@ -175,7 +176,7 @@ async function plan() {
   const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now() };
   writeFileSync(PLAN, JSON.stringify(said));
   // The trunk as it is now, for all parts, because it can move until they begin.
-  const trunk = execFileSync("git", ["rev-parse", `origin/${TRUNK}`], { cwd: root, encoding: "utf8" }).trim();
+  const trunk = execFileSync("git", ["rev-parse", ORIGINS], { cwd: root, encoding: "utf8" }).trim();
   for (const [name, value] of Object.entries({ ...partsOf(said), trunk })) {
     console.log(`${name}: ${JSON.stringify(value)}`);
     appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${JSON.stringify(value)}\n`);

@@ -112,6 +112,8 @@ impl Desk {
             snapshot: "{}",
             phases: &[phase("build", false), phase("review", true)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         Ok(done(self.one.create_task(tap(), task, None).await?))
     }
@@ -127,6 +129,7 @@ impl Desk {
             outdates: &[],
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(self.one.approve(tap(), task, shown).await?);
@@ -223,7 +226,7 @@ impl Desk {
         let mut ran = vec![];
         while let Some(next) = self.one.next_check("home", &self.project).await? {
             let on = self.on(&next.commit, &next.name);
-            let attempt = self.one.start_check(on).await?.unwrap();
+            let attempt = self.one.start_check(on, &next.phase).await?.unwrap();
             assert!(self.one.check_is_wanted(on, attempt).await?);
             let runs = self.one.command_of(on, attempt).await?.unwrap();
             let end = (self.one).end_check(on, attempt, CheckState::Pass, &runs.command[0]);
@@ -453,9 +456,17 @@ async fn an_accepted_result_keeps_no_check_running_for_good() -> Result<()> {
     let desk = Desk::open(&old).await?;
     let task = desk.approved("Volume").await?;
     let result = desk.propose(&task, 0, "base", "c1").await?;
-    let test = desk.one.start_check(desk.on("c1", "test")).await?.unwrap();
+    let build = desk.phase(&task, 0).await?.id;
+    let test = desk
+        .one
+        .start_check(desk.on("c1", "test"), &build)
+        .await?
+        .unwrap();
     assert!((desk.one.end_check(desk.on("c1", "test"), test, Pass, "old")).await?);
-    desk.one.start_check(desk.on("c1", "slow")).await?.unwrap();
+    desk.one
+        .start_check(desk.on("c1", "slow"), &build)
+        .await?
+        .unwrap();
     let decide = Decide {
         result: &result,
         commit: "c1",
@@ -488,7 +499,8 @@ async fn a_command_that_nobody_wants_any_more_never_starts() -> Result<()> {
     let task = desk.approved("Volume").await?;
     let result = desk.propose(&task, 0, "base", "c1").await?;
     let slow = desk.on("c1", "slow");
-    let attempt = desk.one.start_check(slow).await?.unwrap();
+    let build = desk.phase(&task, 0).await?.id;
+    let attempt = desk.one.start_check(slow, &build).await?.unwrap();
     desk.accept(&task, 0, &result, "c1").await?;
     desk.change(&new, &old).await?;
     done(desk.one.renew_checks(tap(), &task, &new, &old).await?);
@@ -518,12 +530,66 @@ async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &[],
     };
     done(desk.one.approve(tap(), &task, again).await?);
     assert_eq!(desk.view().await?.older[0].checks, old);
     desk.propose(&task, 0, "base", "c1").await?;
     assert_eq!(desk.run_all().await?, old);
+    Ok(())
+}
+
+/// The owner drops the task after the Host looked what comes next, and before that starts. Another task
+/// on the same commit needs another command under that name, so it lends neither its place nor its title.
+#[tokio::test]
+async fn a_check_starts_only_for_a_task_in_use_that_needs_it() -> Result<()> {
+    let old = [check("test", "old")];
+    let desk = Desk::open(&old).await?;
+    let another = desk.approved("Another command").await?;
+    desk.propose(&another, 0, "base", "base").await?;
+    desk.change(&[check("test", "new")], &old).await?;
+    let task = desk.approved("Dropped").await?;
+    desk.propose(&task, 0, "base", "base").await?;
+    let (other, build) = (
+        desk.phase(&another, 0).await?.id,
+        desk.phase(&task, 0).await?.id,
+    );
+    let next = async || desk.one.next_check("home", &desk.project).await;
+    assert_eq!(
+        next().await?.unwrap().phase,
+        build,
+        "the only one that it counts for"
+    );
+    let on = desk.on("base", "test");
+    assert_eq!(desk.one.start_check(on, &other).await?, None);
+
+    let dropping = Dropping {
+        publication: 1,
+        ..Dropping::default()
+    };
+    done(desk.one.drop_task(tap(), &task, dropping).await?);
+    assert_eq!(desk.one.start_check(on, &build).await?, None);
+    assert_eq!(next().await?, None);
+
+    let needs = desk.approved("Needs it").await?;
+    desk.propose(&needs, 0, "base", "base").await?;
+    let next = next().await?.unwrap();
+    assert_eq!(next.phase, desk.phase(&needs, 0).await?.id);
+    assert_eq!(desk.one.start_check(on, &next.phase).await?, Some(1));
+
+    // One that ran when the project was archived starts over once it is back.
+    let shown = desk.one.archiving("home", &desk.project).await?;
+    let seen = SeenArchiving {
+        newest: shown.newest,
+        stops: &[],
+        open_tasks: shown.open_tasks,
+        pull_requests: &[],
+        waited_for_by: &[],
+    };
+    done(desk.one.archive_project(tap(), &desk.project, seen).await?);
+    assert_eq!(desk.one.start_check(on, &next.phase).await?, None);
+    assert_eq!(desk.one.next_check("home", &desk.project).await?, None);
     Ok(())
 }
 
@@ -568,8 +634,9 @@ async fn a_check_that_nobody_needs_any_more_ends() -> Result<()> {
     let task = desk.approved("Volume").await?;
     desk.propose(&task, 0, "base", "c1").await?;
     let (test, slow) = (desk.on("c1", "test"), desk.on("c1", "slow"));
-    let one = desk.one.start_check(test).await?.unwrap();
-    let two = desk.one.start_check(slow).await?.unwrap();
+    let build = desk.phase(&task, 0).await?.id;
+    let one = desk.one.start_check(test, &build).await?.unwrap();
+    let two = desk.one.start_check(slow, &build).await?.unwrap();
     desk.change(&new, &old).await?;
     assert!(desk.one.check_is_wanted(test, one).await?);
     assert_eq!(
@@ -610,7 +677,12 @@ async fn data_from_before_reads_as_it_did() -> Result<()> {
     desk.run_all().await?;
     desk.accept(&task, 0, &result, "c1").await?;
     desk.propose(&task, 1, "c1", "c2").await?;
-    let open = desk.one.start_check(desk.on("c2", "test")).await?.unwrap();
+    let review = desk.phase(&task, 1).await?.id;
+    let open = desk
+        .one
+        .start_check(desk.on("c2", "test"), &review)
+        .await?
+        .unwrap();
     let ended = (desk.one).end_check(desk.on("c2", "test"), open, CheckState::Fail, "No.");
     assert!(ended.await?);
     let before = desk.one.task("home", &task).await?;
@@ -737,7 +809,7 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
             .await?;
     let always = format!(r#"[["start","{phase}","base"],["codex",1,0],[[],[]]]"#);
     assert_eq!(stored, always, "as it was always stored");
-    let before = "DROP TRIGGER limit_choices_end;
+    let before = "DROP TRIGGER interrupts_lead_changed; DROP TRIGGER limit_choices_end;
         ALTER TABLE runs DROP COLUMN asked_model; ALTER TABLE runs DROP COLUMN asked_effort;
         ALTER TABLE beforehand DROP COLUMN asked_model; ALTER TABLE beforehand DROP COLUMN asked_effort;
         ALTER TABLE projects DROP COLUMN lead_model; ALTER TABLE projects DROP COLUMN lead_effort;
@@ -859,6 +931,8 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
             snapshot: "{}",
             phases: &[phase(read_only)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let review = NewReview {
             host: "github.com",

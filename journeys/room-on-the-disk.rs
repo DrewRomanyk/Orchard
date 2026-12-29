@@ -764,6 +764,52 @@ fn edits_that_find_no_room_are_kept_a_little_later() {
     }
 }
 
+/// What the agent built took the last room. Nobody has to clear anything: that goes, and then its edits
+/// have room.
+#[test]
+fn a_run_that_filled_the_disk_frees_it_by_itself() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    // Nothing can be written as long as what was built is there.
+    world.place.before_git(&format!(
+        "if [ -n \"$(ls '{}'/*/built/large 2>/dev/null)\" ]; then for one in \"$@\"; do case $one in \
+         read-tree|add|hash-object|write-tree|commit-tree) echo 'fatal: write error: No space left on \
+         device' >&2; exit 128;; esac; done; fi",
+        world.data("work").display()
+    ));
+    let script = "call get_brief {}\nwrite .gitignore built/\nwrite only-here.txt Valuable.\n\
+        write built/large Compiled.\nfinish\n";
+    world.place.script("implement", script);
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    let one = || phase(&host.task(&task), BUILD).clone();
+    until("its edits are kept", || {
+        one()["run"]["setAside"]["files"] == 2
+    });
+    until("the folder goes", || world.made().is_empty());
+    assert!(all(&world.data("kept")).is_empty());
+}
+
+/// Its folder stays, because no save can hold the repository in it. What was built there does not.
+#[test]
+fn a_kept_folder_has_nothing_that_was_only_built() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    let script = "call get_brief {}\nwrite .gitignore built/\nrun git init --quiet inner\n\
+        write inner/only-here.txt Valuable.\nwrite built/large Compiled.\nfinish\n";
+    world.place.script("implement", script);
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    until("it is kept", || !all(&world.data("kept")).is_empty());
+    let kept = all(&world.data("kept")).remove(0);
+    assert!(kept.join("inner/only-here.txt").is_file());
+    assert!(!kept.join("built/large").exists());
+    let log = || host.log_text(phase(&host.task(&task), BUILD));
+    until("the log says so", || {
+        log().contains("Files that the project ignores can be missing there.")
+    });
+}
+
 /// Room would not change what a rule says no to, so the owner hears the reason and where the folder is.
 #[test]
 fn edits_that_a_rule_refuses_do_not_wait_for_room() {
@@ -1009,6 +1055,122 @@ fn nothing_goes_that_could_be_the_only_copy() {
     git(&copy, &["fsck", "--full", "--strict"]);
 }
 
+/// The first message of a thread is refused after its copy was made, so no thread knows that copy.
+#[test]
+fn a_copy_that_no_thread_knows_goes_like_the_others() {
+    let mut world = World::new(PLENTY);
+    world.project();
+    let repo = world.place.repo();
+    let refused = |world: &World| {
+        let begin = json!({
+            "text": "What is this?", "accountId": STAND_IN, "signedIn": STAND_IN, "folder": repo,
+            "git": repo.join(".git"), "commit": "0".repeat(40),
+        });
+        let (_, why) = world.host().refused("/api/threads", &begin);
+        assert!(why.contains("another last commit now"), "{why}");
+    };
+    refused(&world);
+    let copies = world.data("private/folders");
+    assert_eq!(all(&copies).len(), 1);
+    assert_eq!(world.host().get("/api/threads"), json!([]));
+    world.stop();
+    let limits = at_once();
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    until("it goes", || all(&copies).is_empty());
+
+    // Its last commit is on no branch of the owner any more, or it does not say what it is a copy of.
+    world
+        .place
+        .git(&["commit", "--quiet", "--no-verify", "--message=Lost"]);
+    world.stop();
+    world.start(&[]);
+    refused(&world);
+    world.place.git(&["reset", "--quiet", "--soft", "HEAD~1"]);
+    world.stop();
+    let one = all(&copies).remove(0);
+    let (moved, silent) = (copies.join("moved.git"), copies.join("silent.git"));
+    for (other, forgets) in [(&moved, false), (&silent, true)] {
+        let copied = Command::new("cp").arg("-R").args([&one, other]).status();
+        assert!(copied.unwrap().success());
+        if forgets {
+            fs::remove_file(other.join("orchard-copy-of")).unwrap();
+        }
+    }
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    cleaned();
+    assert_eq!(all(&copies).len(), 3, "{:?}", all(&copies));
+    // Whoever has every commit again needs none of them, and only the one in its own place goes.
+    world.place.git(&["branch", "back", "ORIG_HEAD"]);
+    until("it goes too", || !one.exists());
+    cleaned();
+    assert!(moved.exists() && silent.exists());
+}
+
+/// Orchard ends while the first message waits for its copy. The copy says already what it is.
+#[test]
+fn a_copy_that_a_crash_left_goes_like_the_others() {
+    let mut world = World::new(PLENTY);
+    world.stop();
+    world.start(&[("ORCHARD_DIE_AT", "folder read")]);
+    let commit = world.place.git(&["rev-parse", "HEAD"]);
+    let repo = world.place.repo();
+    let begin = json!({
+        "text": "What is this?", "accountId": STAND_IN, "signedIn": STAND_IN, "folder": repo,
+        "git": repo.join(".git"), "commit": commit.trim(),
+    });
+    let host = world.host.take().unwrap();
+    assert!(host.try_tap("/api/threads", &begin).is_none());
+    host.died();
+    let copies = world.data("private/folders");
+    assert_eq!(all(&copies).len(), 1);
+    let limits = at_once();
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    assert_eq!(world.host().get("/api/threads"), json!([]));
+    until("it goes", || all(&copies).is_empty());
+}
+
+/// The agent forgot what it had put aside. Its folder is the only place that has it, and the log says so.
+/// One that only commits leaves nothing that is not saved, so its folder goes as always.
+#[test]
+fn what_an_agent_left_in_the_git_of_its_folder_is_kept_and_said() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    let project = world.project();
+    let run = "run git -c user.name=Agent -c user.email=agent@localhost";
+    let puts_aside = format!(
+        "== run 1\ncall get_brief {{}}\nwrite only-here.txt Valuable.\n\
+         {run} stash push --include-untracked\ncrash 3\n\
+         == run 2\ncall get_brief {{}}\nwrite work.txt Saved.\n{run} add work.txt\n\
+         {run} commit --quiet -m Work\ncrash 3\n"
+    );
+    world.place.script("implement", &puts_aside);
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, BUILD);
+    host.until_status(&task, BUILD, "stopped");
+    let kept = || all(&world.data("kept"));
+    until("its folder is kept", || {
+        kept().len() == 1 && world.made().is_empty()
+    });
+    let one = || phase(&host.task(&task), BUILD).clone();
+    until("the page says where", || {
+        one()["run"]["kept"] == kept()[0].to_str().unwrap()
+    });
+    let says =
+        "No save can hold the stash of its git: edits that the agent put aside are still in there.";
+    let log = host.log_text(&one());
+    assert_eq!(log.matches(says).count(), 1, "{log}");
+    let show = ["show", "stash@{0}^3:only-here.txt"];
+    assert_eq!(git(&kept()[0], &show).trim(), "Valuable.");
+
+    host.resume(&task, BUILD);
+    until("the second one ends", || {
+        let run = one()["run"].clone();
+        run["generation"] == 2 && run["setAside"]["files"] == 1
+    });
+    until("its folder goes", || world.made().is_empty());
+    assert_eq!(kept().len(), 1);
+}
+
 /// The owner puts a file beside prepared downloads after the look that let them go. Once more it does
 /// not matter when: before they are moved, or after that where they stood.
 #[test]
@@ -1120,9 +1282,13 @@ fn a_copy_that_was_compared_goes_at_once_or_not_at_all() {
 #[test]
 fn nothing_goes_that_is_in_use() {
     let limits = at_once();
-    let world = World::with(PLENTY, &[("ORCHARD_LIMITS", &limits)]);
+    let mut world = World::new(PLENTY);
+    world.stop();
+    // Nothing is cleared before both work. Between the copy and its thread only the hour would guard it.
+    let (at, hold) = Hold::at(&world.place, "halves swept");
+    hold.on();
+    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
     let host = world.host();
-    host.allow_spending();
     world
         .place
         .script("thread", "call take_messages {}\nhang\n");
@@ -1145,6 +1311,8 @@ fn nothing_goes_that_is_in_use() {
     });
     let before = (world.made(), all(&world.data("private/folders")));
     assert_eq!(before.1.len(), 1);
+    hold.until_there();
+    hold.go_on();
     // Of halves only those go that somebody moved away. The others can be in the making.
     let halves = [".p7-1.12-0.old", ".p7-2.12-3.new"].map(|half| world.data("checks").join(half));
     for half in &halves {
@@ -1225,12 +1393,22 @@ fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
         }
     }
 
+    // Beside Orchard's copies too, whatever the names in there look like.
+    let looks_like_ours = ["projects", "notes", "folders"].map(|name| {
+        let photos = world.data("private").join(name).join("photos.git");
+        let file = photos.join("orchard-stage-999999999-1/file");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "Valuable").unwrap();
+        file
+    });
+
     // A Mac makes one wherever somebody looks, so nobody is told of it.
     let of_the_finder = world.data("work/.DS_Store");
     fs::write(&of_the_finder, "").unwrap();
     for _ in 0..2 {
         let says = world.says_while_it_starts(&[]);
         assert!(of_the_finder.exists());
+        assert!(looks_like_ours.iter().all(|one| one.exists()));
         for one in &ours {
             assert!(!one.exists(), "{} is still there", one.display());
         }
@@ -1373,6 +1551,11 @@ fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
         .status();
     assert!(old.unwrap().success());
     goes.push(half);
+    // Of a look at a pull request, in the copy of a project that nobody opens. No process has this number.
+    let archived = world.data("private/projects/p99.git");
+    let look = archived.join("orchard-incoming-999999999-0");
+    fs::create_dir_all(look.join("objects")).unwrap();
+    goes.push(look);
 
     // Another Orchard, and folders of the owner that a link here leads to.
     let outside = world.place.path("outside");
@@ -1388,6 +1571,9 @@ fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
     }
     symlink(outside.join("work"), world.data("work/p8-1")).unwrap();
     symlink(outside.join("work"), world.data("scratch/.p8-1.12-0.old")).unwrap();
+    let theirs = outside.join("copy/orchard-incoming-999999999-0");
+    fs::create_dir_all(&theirs).unwrap();
+    symlink(outside.join("copy"), world.data("private/projects/p98.git")).unwrap();
     world.start(&[]);
     until("all of it is gone", || {
         goes.iter().all(|one| fs::symlink_metadata(one).is_err())
@@ -1397,7 +1583,7 @@ fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
             .iter()
             .all(|one| outside.join(one).join("file").is_file())
     };
-    assert!(whole(&outside));
+    assert!(whole(&outside) && theirs.exists());
 
     // A whole folder of Orchard's own can be a link too. Then nothing behind it is Orchard's.
     world.stop();
@@ -1408,6 +1594,7 @@ fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
     let limits = at_once();
     world.start(&[("ORCHARD_LIMITS", &limits)]);
     cleaned();
-    assert!(whole(&outside));
+    // By now each copy was certainly swept once.
+    assert!(whole(&outside) && theirs.exists());
     world.stop();
 }

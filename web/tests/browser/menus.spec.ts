@@ -1,5 +1,5 @@
 // Guards tap, data: a row of a menu takes no tap that was meant for another one, and no answer reads as not sent
-import { audit, choices, dock, doing, expect, more, test } from "./orchard.ts";
+import { audit, choices, dock, doing, expect, more, presses, reads, test } from "./orchard.ts";
 import type { Locator, Page } from "@playwright/test";
 
 // What the owner chooses on a task: a list opens on its button, and what needs words beside the task. Nothing opens in the middle.
@@ -214,6 +214,50 @@ for (const [which, name] of [["first", "Write the first-run guide"], ["last", "S
   });
 }
 
+test("a finger that was down before the list came chooses no row by going up, however long it rests", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const { mock } = orchard;
+  const { handle } = mock;
+  let come = () => {};
+  /** Opens the list as if the page had just loaded. Nothing comes into it before `come`. */
+  const opens = async () => {
+    const held = new Promise<void>((done) => (come = done));
+    mock.handle = async (req, res) => {
+      if (req.url === "/api/tasks/t-logs/waits") await held;
+      return handle.call(mock, req, res);
+    };
+    const menu = await choices(page, WAIT);
+    await expect(menu).toContainText("Loading the other tasks…");
+    await menu.evaluate((el) => Promise.all(el.getAnimations().map((one) => one.finished)));
+    return menu;
+  };
+  // Once to see where a row comes in what the menu covers already.
+  let menu = await opens();
+  const first = () => menu.getByRole("option").first();
+  const early = (await menu.boundingBox())!;
+  come();
+  await expect(first()).toBeVisible();
+  const row = (await first().boundingBox())!;
+  const [from, to] = [Math.max(early.y, row.y), Math.min(early.y + early.height, row.y + row.height)];
+  expect(to - from, "a row comes where the menu is").toBeGreaterThan(6);
+  await page.reload();
+  menu = await opens();
+  const at = { x: row.x + row.width / 2, y: (from + to) / 2 };
+  const lift = await presses(page, at);
+  come();
+  await expect(first()).toBeVisible();
+  await expect(menu.locator("[data-moved]")).toHaveCount(0);
+  expect(await first().evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), at), "a row is under the finger").toBe(true);
+  await lift();
+  // A mouse taps only where it went down as well.
+  if (phone()) await expect(menu).toContainText("The list had just moved, so nothing was sent.");
+  await expect(menu).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+  await first().click();
+  await expect(menu).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(1);
+});
+
 test("a tap counts for what was on the screen, also if the task went on meanwhile", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = mock.task("t-logs");
@@ -346,6 +390,108 @@ test("what needs words stands beside the task, and the focus goes back to its bu
   // What was written is still there, and nothing was sent.
   await expect((await more(page, "Reopen Build…")).getByLabel("What should change?")).toHaveValue("Add the new journey.");
   expect(orchard.sent()).toEqual([]);
+});
+
+/** Without room for both, a panel hides the page. So the owner goes back to the task, opens this there, and goes forward to the panel again. */
+async function hides(page: Page, panel: string, open: () => Promise<unknown>) {
+  const task = page.url();
+  await page.goto(`${task}${task.includes("?") ? "&" : "?"}panel=${panel}`);
+  await expect(menuButton(page)).toHaveCount(0);
+  await page.goBack();
+  await open();
+  await page.goForward();
+  await expect(page).toHaveURL(/panel=/);
+  await expect(page.locator("#more")).toBeHidden();
+}
+
+const ABOVE = "[role=menu], [role=dialog]";
+
+for (const [where, width, height] of [["in a narrow window", 900, 800], ["on a phone", 360, 740]] as const) {
+  test(`what was open on a page that a panel hides holds up nothing, and is gone when the page comes back, ${where}`, async ({ page, orchard }) => {
+    await page.setViewportSize({ width, height });
+    await orchard.open("tasks/t-logs");
+    for (const open of [
+      async () => { await menuButton(page).click(); await expect(page.getByRole("menu")).toBeVisible(); },
+      () => choices(page, "Put it into an initiative…"),
+      () => choices(page, WAIT),
+    ]) {
+      await hides(page, "task.t-logs", open);
+      await expect(page.locator(ABOVE).first(), "the page behind keeps it as it was").toBeHidden();
+      // What comes takes the focus, as if nothing lay above it.
+      await expect.soft(page.locator("#main h1").first()).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(page).toHaveURL(/#\/tasks\/t-logs$/);
+      await expect(menuButton(page)).toBeVisible();
+      await expect(page.locator(ABOVE)).toHaveCount(0);
+      // It would come a moment later.
+      await reads(page, "/api/inbox", () => orchard.mock.changed());
+      await expect(page.locator(ABOVE)).toHaveCount(0);
+    }
+    // It opens as ever.
+    await menuButton(page).click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(menuButton(page)).toBeFocused();
+    expect(orchard.sent()).toEqual([]);
+  });
+}
+
+test("a window that gets too narrow for both closes the menu of the page, and a wider one does not bring it back", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 1300, height: 800 });
+  await orchard.open("tasks/t-logs?panel=task.t-logs");
+  await menuButton(page).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(page.locator("#more")).toBeHidden();
+  await page.setViewportSize({ width: 1300, height: 800 });
+  await expect(menuButton(page)).toBeVisible();
+  await expect(page.locator(ABOVE)).toHaveCount(0);
+});
+
+test("a picture that was large on a page that a panel hides is gone when the page comes back", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await orchard.open("tasks/t-late");
+  await hides(page, "task.t-late", async () => {
+    await page.getByRole("button", { name: /^See it large/ }).first().click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+  await page.keyboard.press("Escape");
+  await expect(menuButton(page)).toBeVisible();
+  await expect(page.locator(ABOVE)).toHaveCount(0);
+});
+
+test("nobody sees a list fade out as its page comes back", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await orchard.open("tasks/t-logs");
+  await hides(page, "task.t-logs", () => choices(page, WAIT));
+  // Counts the frames that show it, from going back until long after it would have faded out.
+  const frames = await page.evaluate((above) => new Promise<number>((done) => {
+    let [shown, after] = [0, 0];
+    const look = () => {
+      if ([...document.querySelectorAll(above)].some((one) => one.checkVisibility())) shown++;
+      if (document.querySelector("#more")?.checkVisibility()) after++;
+      if (after < 30) requestAnimationFrame(look);
+      else done(shown);
+    };
+    requestAnimationFrame(look);
+    history.back();
+  }), ABOVE);
+  expect(frames).toBe(0);
+});
+
+test("another panel gets the focus and J leads on to the next decision, also if a menu is open on the page behind it", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await orchard.open();
+  await page.getByRole("main").getByRole("link", { name: /Write the first-run guide/ }).first().click();
+  await expect(page).toHaveURL(/#\/tasks\/t-guide\?/);
+  await hides(page, "task.t-guide", async () => { await menuButton(page).click(); await expect(page.getByRole("menu")).toBeVisible(); });
+  // The title of another panel takes the focus as it comes.
+  await page.goto(page.url().replace("task.t-guide", "do.t-guide.waits"));
+  await expect.soft(page.getByRole("heading", { name: "What it waits for" })).toBeFocused();
+  await expect(page.getByRole("button", { name: /^Next: / })).toBeVisible();
+  await page.keyboard.press("j");
+  await expect(page).not.toHaveURL(/t-guide/);
 });
 
 test("a panel for something that is over by now says so", async ({ page, orchard }) => {

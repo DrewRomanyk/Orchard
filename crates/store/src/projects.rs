@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use orchard_core::{
     AccountKind, Budget, Disposition, ExecutionRoute, Pace, RoutePolicy, Trigger, lead::Skip,
 };
@@ -6,7 +8,7 @@ use sqlx::{Result, Row as _, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store, Worker,
-    beforehand::{Because, end_because},
+    beforehand::{Because, end_because, held_by_budget},
     board::tick,
     checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
@@ -136,7 +138,8 @@ impl Store {
         Ok(())
     }
 
-    /// The owner decides what an account may spend.
+    /// The owner decides what an account may spend. If that would let approved work start, it takes
+    /// [`Store::allow`] with the names of that work.
     pub async fn set_budget(
         &self,
         tap: Tap<'_>,
@@ -144,8 +147,39 @@ impl Store {
         budget: Budget,
         was: Budget,
     ) -> Result<Tapped<()>> {
+        self.decide_budget(tap, account, budget, was, &[]).await
+    }
+
+    /// The owner allows an account without a limit. `starts` is what [`Store::starts_when_allowed`]
+    /// gave, each phase with its [`crate::ToStart::approval`]. If anything else would start by now,
+    /// nothing changes, and the owner looks again.
+    pub async fn allow(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        was: Budget,
+        starts: &[(String, i64)],
+    ) -> Result<Tapped<()>> {
+        self.decide_budget(tap, account, Budget::NoLimit, was, starts)
+            .await
+    }
+
+    async fn decide_budget(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        budget: Budget,
+        was: Budget,
+        starts: &[(String, i64)],
+    ) -> Result<Tapped<()>> {
+        let may_start = matches!(budget, Budget::NoLimit | Budget::Left);
         let (budget, was) = (name_of(&BUDGETS, budget), name_of(&BUDGETS, was));
-        let what = json(&("budget", account, budget, was));
+        let shown: BTreeSet<_> = starts.iter().map(|(id, n)| (&**id, *n)).collect();
+        // Without any it says what it always said, so that it can come again after an update.
+        let what = match shown.is_empty() {
+            true => json(&("budget", account, budget, was)),
+            false => json(&("budget", account, budget, was, &shown)),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
@@ -161,6 +195,13 @@ impl Store {
             Some(now) if now != was => return Ok(Refusal::Outdated.into()),
             Some(_) => {}
         }
+        if may_start {
+            let now = held_by_budget(&mut tx, tap.space, account).await?;
+            let now: BTreeSet<_> = now.iter().map(|one| (&*one.phase, one.approval)).collect();
+            if now != shown {
+                return Ok(Refusal::Outdated.into());
+            }
+        }
         sqlx::query("UPDATE accounts SET budget=? WHERE space=? AND id=?")
             .bind(budget)
             .bind(tap.space)
@@ -172,6 +213,42 @@ impl Store {
         if budget != was && budget == name_of(&BUDGETS, Budget::NotSet) {
             end_because(&mut tx, tap.space, Because::Budget(account)).await?;
         }
+        tap.record(&mut tx, &what, account, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The owner keeps this much of the account's limit for themselves, or nothing with `None`. `was` is what
+    /// the screen showed. Whether it can be kept there at all is for the Host to say.
+    pub async fn set_keeps(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        keeps: Option<u8>,
+        was: Option<u8>,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("keeps", account, keeps, was));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let now: Option<Option<u8>> =
+            sqlx::query_scalar("SELECT keeps FROM accounts WHERE space=? AND id=?")
+                .bind(tap.space)
+                .bind(account)
+                .fetch_optional(&mut *tx)
+                .await?;
+        match now {
+            None => return Ok(Refusal::Missing.into()),
+            Some(now) if now != was => return Ok(Refusal::Outdated.into()),
+            Some(_) => {}
+        }
+        sqlx::query("UPDATE accounts SET keeps=? WHERE space=? AND id=?")
+            .bind(keeps)
+            .bind(tap.space)
+            .bind(account)
+            .execute(&mut *tx)
+            .await?;
         tap.record(&mut tx, &what, account, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

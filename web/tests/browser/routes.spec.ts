@@ -18,8 +18,8 @@ const ADDRESSES: Record<string, Address[]> = {
   ],
   "from when the panel got tabs": [
     ["#/tasks/t-pays?panel=artifact.t-pays.art-pull", PAYS, PAYS, "Pull request #482"],
-    ["#/tasks/t-pays?panel=design.t-pays", PAYS, PAYS, "Design"],
-    ["#/tasks/t-pays?panel=design.t-pays.1", PAYS, PAYS, "Design"],
+    ["#/tasks/t-pays?panel=design.t-pays", PAYS, PAYS, "Brief"],
+    ["#/tasks/t-pays?panel=design.t-pays.1", PAYS, PAYS, "Brief"],
   ],
   "from when an artifact stood beside its task or was a page of its own": [
     ["#/tasks/t-pays?artifact=art-pull", PAYS, PAYS, "Pull request #482"],
@@ -32,6 +32,8 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/kinds", "Artifact types", "Settings"],
     ["#/settings/kinds", "Artifact types", "Settings"],
     ["#/kinds/orchard%2Fpull-request", "Pull request", "Settings"],
+    ["#/packs/flow-build", "Build and review", "Settings"],
+    ["#/packs/example-tools-incidents%2Flook-back", "Look back at an incident", "Settings"],
   ],
   "from when a thread could become a task": [
     ["#/threads/h2/task", THREAD, THREAD, "Turn into a task"],
@@ -117,6 +119,8 @@ for (const [which, addresses] of Object.entries(ADDRESSES)) {
         const opens = async () => {
           await expect(page.locator("h1").filter({ visible: true })).toHaveText(test.info().project.name === "phone" ? panel ?? heading : heading);
           if (panel && test.info().project.name !== "phone") await expect(page.getByRole("complementary").getByRole("heading", { name: panel }).first()).toBeVisible();
+          // Whoever hears the page knows the panel by its name.
+          if (panel === "Brief" && test.info().project.name !== "phone") await expect(page.getByRole("complementary", { name: panel, exact: true })).toBeVisible();
           await expect((await sidebar(page)).locator("[aria-current]:not([href*='panel='])")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
         };
         await page.goto(orchard.url + address);
@@ -253,7 +257,7 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
   await rightChanges();
 
   await page.goto(`${orchard.url}?via=test#/tasks/t-late?show=design`);
-  const design = part(page, "Design").locator("details").first();
+  const design = part(page, "Brief").locator("details").first();
   await expect(design).toHaveAttribute("open");
   await page.reload();
   await expect(design).toHaveAttribute("open");
