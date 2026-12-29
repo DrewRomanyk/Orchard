@@ -196,14 +196,14 @@ for (const [where, begins] of [["to begin with a Lead", true], ["to a Lead that 
     if (begins) await takes(other, /^Codex/);
     await send(other).click();
     await expect(other.getByText("It is not known whether this arrived.")).toBeVisible();
-    // This one reads now what the other one sent, beside its own words, and finds it in the conversation.
+    // This one alone finds now what the other one sent, beside its own words.
+    await other.close();
     mock.loseAnswers = mock.loseNews = false;
     await page.goto(`${orchard.url}?again#/projects/prj-pack/new`);
     await expect(talk(page).getByText("Paint the tower")).toBeVisible();
     await page.goto(`${orchard.url}#/new`);
     await expect(wish(page)).toHaveValue("Ring only by day");
     await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Bells");
-    await other.close();
   });
 }
 

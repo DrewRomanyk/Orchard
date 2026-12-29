@@ -1070,6 +1070,46 @@ test("words from a session that ended by itself belong to the next one too, whic
   }
 });
 
+test("a window that slept while the owner signed in and out again keeps nothing from before", async () => {
+  for (const demo of [false, true]) {
+    const { wire, hosts: [here, there], said, over, hear } = await twoWindows();
+    there.setDraft("note", "Private.");
+    there.setDraft("answer q-2", "Private.");
+    over(false);
+    await settled();
+    Object.assign(wire, { signedOut: false, key: "another" });
+    await here.signIn("code");
+    await settled();
+    await here.signOut();
+    over(false);
+    // Another program at the same address says it of a session of its own.
+    if (demo) for (const { data } of said) if (typeof data === "object" && "began" in data!) Object.assign(data, { demo });
+    const [began, ...rest] = said.splice(0).filter(({ to }) => to === 1);
+    said.push(began!);
+    hear();
+    there.setDraft("new task", "Late."); // The page has not asked yet who is signed in.
+    said.push(...rest);
+    hear();
+    await settled();
+    assert.deepEqual(["note", "answer q-2", "new task"].map((key) => there.draft(key)), demo ? ["Private.", "Private.", "Late."] : [undefined, undefined, undefined]);
+  }
+});
+
+test("once another window made room, the next letter keeps the whole task, also where it is for", async () => {
+  const { hosts: [here, there], shared } = await twoWindows();
+  for (const [host, project] of [[here, "prj-1"], [there, "prj-2"]] as const) {
+    host.setDraft("new task", project);
+    host.setDraft("new task in", project);
+    host.setDraft("new task start", { name: project });
+  }
+  for (const key of ["new task", "new task in", "new task start"]) here.setDraft(key, undefined);
+  assert.equal(shared.all.size, 0);
+  there.setDraft("new task", "prj-2!");
+  const found = keptIn(() => shared).read({ owner: "Drew", demo: false });
+  assert.deepEqual(new Map([...found].map(([key, { value }]) => [key, value])), new Map<string, unknown>([["new task", "prj-2!"], ["new task in", "prj-2"], ["new task start", { name: "prj-2" }]]));
+  assert.equal(there.hasDrafts(), false);
+});
+
 test("a late word about an older session takes nothing that was written in a newer one, also when that one is over", async () => {
   const { wire, hosts: [here], kept, over, another } = await twoWindows();
   await here.signOut();

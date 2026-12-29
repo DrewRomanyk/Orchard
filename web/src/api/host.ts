@@ -70,6 +70,9 @@ interface Entry {
  */
 interface Left { left: string }
 
+/** The same of one that this owner began. */
+interface Began { began: string; owner: string; demo: boolean }
+
 /** What the owner is writing, and in which sessions this page had it. Signing out of any of them takes it away. */
 interface Draft { value: unknown; sessions: string[] }
 
@@ -84,7 +87,7 @@ interface Options {
   patience?: number;
   /** The same for a change that makes the Host copy a repository first. It gives that ten minutes itself. */
   copying?: number;
-  /** Reaches the other tabs. It carries that a session began, or `Left`. */
+  /** Reaches the other tabs. It carries `Began` or `Left`, and after each a word that also older pages know. */
   tabs?: Pick<BroadcastChannel, "postMessage" | "onmessage">;
   /** Loads the page again, from the Host that runs now. */
   renew?: () => void;
@@ -193,7 +196,7 @@ export class Host {
     if (this.#tabs) {
       this.#tabs.onmessage = ({ data }) => {
         const { kind } = this.#status.phase;
-        if (typeof data === "object") return this.#hears(data as Left);
+        if (typeof data === "object") return this.#hears(data as Left | Began);
         if (data === "began" && kind === "signed_in") this.#lost(); // Coming back finds out whose session this is.
         if (data === "began" && kind === "signed_out") {
           this.#old = true;
@@ -232,9 +235,12 @@ export class Host {
   setDraft(key: string, value: unknown): void {
     if (value === undefined) this.#drafts.delete(key);
     else this.#drafts.set(key, { value, sessions: this.#whose?.session === undefined ? [] : [this.#whose.session] });
-    if (this.#whose) {
-      if (value === undefined) this.#keptAt(key)?.drop(this.#whose, key);
-      else this.#keptAt(key)?.write(this.#whose, key, value);
+    const [whose, kept] = [this.#whose, this.#keptAt(key)];
+    if (whose && value === undefined) kept?.drop(whose, key);
+    else if (whose && kept) {
+      kept.write(whose, key, value);
+      // Another window can have made room since. The words alone would come back without their project and what was chosen for it.
+      for (const [other, { value }] of this.#drafts) if (this.#keptAt(other) === kept && !kept.holds(whose, other, value)) kept.write(whose, other, value);
     }
     this.#tell();
   }
@@ -339,6 +345,7 @@ export class Host {
       const session = (await answer.json()) as Session;
       if (!session.signedIn) return refused({ error: "signed_out", message: "That code did not work." });
       this.#enter(session);
+      if (session.pageKey !== undefined) this.#tabs?.postMessage({ began: session.pageKey, owner: session.owner ?? "You", demo: session.demo === true } satisfies Began);
       this.#tabs?.postMessage("began");
       return { kind: "done", value: session };
     } catch {
@@ -392,9 +399,21 @@ export class Host {
     this.#tabs?.postMessage("ended");
   }
 
-  #hears({ left }: Left): void {
+  #hears(said: Left | Began): void {
+    if ("began" in said) {
+      // At once, because the word that this one is over too can come before this page has asked.
+      if (this.#whose?.owner === said.owner && this.#whose.demo === said.demo) this.#belongsTo(said.began);
+      return;
+    }
+    const { left } = said;
     this.#forget(left);
     if (this.#key === left && this.#status.phase.kind === "signed_in") this.#end("elsewhere");
+  }
+
+  /** What this page has goes on in this session. */
+  #belongsTo(session: string): void {
+    if (this.#whose) this.#whose = { ...this.#whose, session };
+    for (const [name, { value, sessions }] of this.#drafts) if (!sessions.includes(session)) this.#drafts.set(name, { value, sessions: [...sessions, session] });
   }
 
   /** What was written in this session, or what this page had in it. */
@@ -769,7 +788,7 @@ export class Host {
     this.#whose = whose;
     const has = (name: string) => this.#drafts.has(name);
     for (const [name, { value, session }] of [...this.#words.read(whose, has), ...this.#answers.read(whose, has)]) this.#drafts.set(name, { value, sessions: session === undefined ? [] : [session] });
-    if (key !== undefined) for (const [name, { value, sessions }] of this.#drafts) if (!sessions.includes(key)) this.#drafts.set(name, { value, sessions: [...sessions, key] });
+    if (key !== undefined) this.#belongsTo(key);
     // Loading a page again that cannot keep its key would only sign the owner out.
     const old = (this.#old || this.#status.phase.kind === "signed_in") && this.#keep.read() === key;
     this.#clear();
