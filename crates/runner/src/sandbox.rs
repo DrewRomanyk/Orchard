@@ -306,11 +306,18 @@ pub(crate) fn real(path: &Path) -> Result<()> {
 
 /// Tools delete single files of their caches at any time, such as those that a database has only
 /// while it is open. What is gone shows nothing to anyone. A link in its place is not gone, wherever
-/// it leads. Never for a folder: without a whole tool, a check would seem to fail by itself.
+/// it leads, and a folder in its place would open all that is in it. Never for a folder: without a
+/// whole tool, a check would seem to fail by itself.
 pub(crate) fn still_there(files: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let mut there = Vec::new();
     for path in files {
         match (real(path), fs::symlink_metadata(path)) {
+            (Ok(()), Ok(facts)) if facts.is_dir() => {
+                return refused(format!(
+                    "{} is a folder now, and was a file",
+                    path.display()
+                ));
+            }
             (Ok(()), _) => there.push(path.clone()),
             (Err(_), Err(why)) if why.kind() == ErrorKind::NotFound => {}
             (Err(why), _) => return Err(why),

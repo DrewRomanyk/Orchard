@@ -19,6 +19,8 @@ const MOST_WORDS = 5;
 const MOST = 40;
 
 export const UNNAMED = "New project";
+/** Words that are all "yes, do it" name nothing. The owner sees it and can change it. */
+export const UNNAMED_INITIATIVE = "New initiative";
 
 /** Empty if the words say nothing that could be a name. `goal` says that they tell what will be so, and not what to make. */
 export function guess(words: string, goal = false): string {

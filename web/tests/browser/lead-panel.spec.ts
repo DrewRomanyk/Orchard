@@ -186,6 +186,18 @@ test("words that did not arrive keep what they were about, wherever one takes th
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=lead\.prj-orchard\.task\.t-late$/);
   await expect(chip(page)).toHaveText(`About ${LATE}`);
   await expect(field(page)).toHaveValue("Is this still needed?");
+  // Also from there while nobody can read what the Lead and the owner wrote.
+  await lost();
+  await page.route(`**${TALK}`, (route) => (route.request().method() === "GET" ? route.fulfill({ status: 403, json: { error: "forbidden", message: "Not for this session." } }) : route.fallback()));
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  mock.changed([], ["prj-orchard"]);
+  await expect(page.getByText("Not for this session.")).toBeVisible();
+  await page.getByRole("button", { name: "Change it" }).click();
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=lead\.prj-orchard\.task\.t-late$/);
+  await page.unroute(`**${TALK}`);
+  mock.changed([], ["prj-orchard"]);
+  await expect(chip(page)).toHaveText(`About ${LATE}`);
+  await expect(field(page)).toHaveValue("Is this still needed?");
 });
 
 test("a message that may have arrived goes out again with what it was about, whatever was opened since", async ({ page, orchard }) => {
