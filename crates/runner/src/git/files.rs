@@ -12,7 +12,10 @@ use rustix::{
     io::Errno,
 };
 
-use super::{Commit, Git, Project};
+use super::{
+    Commit, Git, Project,
+    inside::{self, FOLDER},
+};
 use crate::{
     claude_names::{is_another_spelling, is_forbidden},
     error::{Error, Result, failed, refused},
@@ -51,7 +54,8 @@ pub struct LeftOut {
 pub enum Reason {
     /// Its name differs from another only in letter case, and this disk holds one of them.
     SameName,
-    /// It holds its own `.git`. Neither its files nor its history are saved.
+    /// It holds its own `.git`, whether git can use that or not. Neither its files nor its history are
+    /// saved.
     Repository,
     /// A submodule with files in it. Only the commit it is pinned to is saved.
     Submodule,
@@ -64,6 +68,12 @@ pub enum Reason {
     HoldsAPlace,
     /// A Mac or Windows can take its name for the settings of Claude Code.
     Steers,
+    /// Edits that the agent put aside in the git of the folder, see [`Project::at_the_end`].
+    Stash,
+    /// A branch, a tag or notes there with commits that the files of the folder do not come from.
+    Branch,
+    /// A commit there that no branch has.
+    Commit,
 }
 
 pub struct Snapshot {
@@ -125,7 +135,7 @@ impl Project {
         let free = disk.f_bavail * disk.f_frsize;
         // The files are written twice, once here and once by git.
         let mut room = free.saturating_sub(leaves) / 2;
-        let mut left_out = self.ignored(folder, last)?;
+        let (mut left_out, mut passed) = self.ignored(folder, last)?;
         let mut lines = Vec::new();
         let mut staged: Vec<(&[u8], &str)> = Vec::new();
         let mut names = Vec::new();
@@ -186,6 +196,9 @@ impl Project {
                 }
             }
         }
+        let submodules = before.iter().filter(|(_, old)| old.mode == "160000");
+        passed.extend(submodules.map(|(path, _)| path.clone()));
+        inside::find(&root.root, &passed, inside::MOST, &mut left_out);
         let ids = self
             .git()
             .args(["hash-object", "-w", "--no-filters", "--stdin-paths"])
@@ -256,7 +269,8 @@ impl Project {
         Ok((output.stdout, closed))
     }
 
-    fn ignored(&self, folder: &Path, last: &Commit) -> Result<LeftOut> {
+    /// And the paths of all of them, as [`inside::find`] wants them.
+    fn ignored(&self, folder: &Path, last: &Commit) -> Result<(LeftOut, HashSet<Vec<u8>>)> {
         let index = self.scratch("index");
         self.indexed(&index)
             .args(["read-tree", last.as_str()])
@@ -268,14 +282,16 @@ impl Project {
         // What is made only to be shown is no loss.
         let shown_only = b".orchard-proof/";
         let paths = split(&listed).filter(|path| path != shown_only);
-        Ok(LeftOut {
+        let all = split(&listed).map(|path| path.strip_suffix(b"/").unwrap_or(path).to_vec());
+        let left_out = LeftOut {
             ignored: paths.clone().take(LISTED).map(shown).collect(),
             more_ignored: paths.count().saturating_sub(LISTED),
             other: closed
                 .into_iter()
                 .map(|p| (p, Reason::Unreadable))
                 .collect(),
-        })
+        };
+        Ok((left_out, all.collect()))
     }
 
     /// Named without its folders. No links, and none whose path a terminal would not show as it is.
@@ -545,10 +561,6 @@ pub(super) struct Root {
     pub(super) holds_git: HashMap<PathBuf, bool>,
 }
 
-const FOLDER: OFlags = OFlags::RDONLY
-    .union(OFlags::DIRECTORY)
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::CLOEXEC);
 const FILE: OFlags = OFlags::RDONLY
     .union(OFlags::NONBLOCK)
     .union(OFlags::NOFOLLOW)

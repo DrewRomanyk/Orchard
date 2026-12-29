@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { LONGEST_DESIGN } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { NewRevision, Phase, Task } from "../api/types.ts";
@@ -12,10 +12,10 @@ import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
 import { nameOf, textAt, type TextAt } from "../ui/design.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
-import { canChooseAgain, everyStep } from "../ui/optional.ts";
-import { useShown } from "../ui/shown.ts";
+import { canChooseAgain, chosenOf, everyStep, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
+import { same, useNothingShown, useShown } from "../ui/shown.ts";
 import { designPanel } from "../ui/tabs.ts";
-import { useChange, useHost, useRead } from "../ui/use.ts";
+import { useChange, useHost, useRead, useSent, useTapped, VoiceContext } from "../ui/use.ts";
 import { accountName, count, isRunning, list, ONLY_YOU, tooLong } from "../ui/words.ts";
 import { AcceptBrief } from "./AcceptBrief.tsx";
 import { Approve, useSwitched } from "./Approve.tsx";
@@ -81,7 +81,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
   const { opened } = at;
   const [draft, setDraft] = useTextDraft(task, part);
   const begin = useWriting(task, part);
-  const [switched, setSwitched] = useSwitched(task.id);
+  const { kept, lapsed, switched, set: setSwitched } = useSwitched(task);
   const [picked, pick] = useState<Mode>();
   const [full, setFull] = useState(0);
   const shown = revision ?? at.revision;
@@ -108,11 +108,17 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
     view.design({ at: part });
   };
 
+  const optional = part === "design" ? task.optional : undefined;
+  const chosen = (by: Switched) => chosenOf(optional ?? [], by, true, everyStep(task));
+  // The owner's own approval chose just that, and is no news to them.
+  const missed = part === "design" && lapsed && !same(chosen(kept!.switched), chosen({}));
+  const isOver = part === "design" && lapsed && approved && !missed;
+  useEffect(() => { if (isOver) setSwitched(undefined); }, [isOver]);
+
   if (draft && revision === undefined && bar) {
     return <Editor task={task} at={part} draft={draft} setDraft={setDraft} saved={read} view={view} />;
   }
 
-  const optional = part === "design" ? task.optional : undefined;
   const canSwitch = isLatest && !draft && optional !== undefined && canChooseAgain(task);
   const again = canSwitch && bar && switched !== undefined;
   const lines = text === undefined ? 0 : text.split("\n").length;
@@ -191,6 +197,12 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
       {approved && optional && !again && (
         <section aria-label={OPTIONAL} className="grid max-w-184 grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
           <h3 className="font-semibold">{OPTIONAL}</h3>
+          {missed && (
+            <p className="note" role="status">
+              <b>{named(shown)} was approved since you switched something here.</b> What you switched does not count any more. Below is what that approval chose.{" "}
+              <button type="button" className="link" onClick={() => setSwitched(undefined)}>Dismiss</button>
+            </p>
+          )}
           <LeftToOwner word={word} of={optional} steps={everyStep(task)} />
           {canSwitch && <Button variant="outline" onClick={() => { setSwitched(switched ?? {}); view.design({ at: part }); setTimeout(() => leadTo("approve", part)); }}>Change this</Button>}
         </section>
@@ -242,6 +254,8 @@ export function Compared({ rows }: { rows: Row[] }) {
 
 const LINE = "grid grid-cols-[minmax(0,1fr)] px-3 py-0.75 no-underline sm:grid-cols-[4.5rem_minmax(0,1fr)]";
 
+type Saving = Omit<NewRevision, "requestId">;
+
 function Editor({ task, at, draft, setDraft, saved, view }: {
   view: TaskView; task: Task; at: TextAt; draft: TextDraft; setDraft: (draft: TextDraft | undefined) => void; saved: (revision: number) => void;
 }) {
@@ -249,13 +263,40 @@ function Editor({ task, at, draft, setDraft, saved, view }: {
   const key = textKey(task, at);
   const change = useChange(at, true);
   const { designing } = task;
-  const { word, newest, yes } = textAt(task, at);
+  const { word, newest, revisions, yes } = textAt(task, at);
+  const isDesign = word === "design";
   const latest = { number: newest?.number ?? 0, text: newest?.text ?? designing?.template ?? "" };
   const named = (n: number) => nameOf(task, n);
-  // The Host counts both texts together. What became of the other one is no news about this one.
-  const shown = useShown({ after: draft.after, latest: latest.number, all: task.design.latest.number }, { after: "the revision you started from", latest: "the newest revision", all: () => undefined });
   const [leaving, setLeaving] = useState(false);
-  const behind = latest.number > draft.after;
+  // While nobody knows whether it was saved, the same text goes out as it did. The newest revision can be this very text by then.
+  const path = `${paths.task(task.id)}/design`;
+  const sent = useSent<NewRevision>(path);
+  // The Host counts both texts together, so what goes out names the newest of both, and this is the one that the owner wrote it from.
+  const startOf = ({ after }: Saving) => (designing ? revisions.findLast(({ number }) => number <= after)?.number ?? 0 : after);
+  const fromHere = sent && Boolean(sent.isDesign) === isDesign && startOf(sent) === draft.after ? sent : undefined;
+  const again = fromHere?.text === draft.text ? fromHere : undefined;
+  const { troubles } = useContext(VoiceContext);
+  const isNow = (one: Saving | undefined) => one !== undefined && latest.number === one.after + 1 && latest.text === one.text;
+  const arrived = isNow(fromHere) && !again;
+  const tapped = useTapped<NewRevision>(path);
+  // What the owner saved themselves is no news to them, and neither is what became of the other text.
+  const news = (what: string) => (_: number, now: number) => (now === latest.number && isNow(tapped) ? undefined : what);
+  const shown = useShown({ after: draft.after, latest: latest.number, all: task.design.latest.number }, { after: news("the revision you started from"), latest: news("the newest revision"), all: () => undefined });
+  const nothing = useNothingShown();
+  // Their own save changes nothing about what they had switched for the text before it. A newer revision than theirs is still news.
+  const keepsSwitched = (from: number, to: number) => {
+    const at = switchingOf(task.id), switching = host.draft<Switching>(at);
+    if (switching?.revision === from) host.setDraft(at, { ...switching, revision: to });
+  };
+  useEffect(() => {
+    // Whatever the owner typed since goes on from it, as after an answer.
+    if (!arrived) return;
+    host.forget(path);
+    troubles.drop(path);
+    keepsSwitched(draft.after, latest.number);
+    setDraft({ ...draft, after: latest.number });
+  });
+  const behind = latest.number > draft.after && !again && !arrived;
   const before = useRead(behind && draft.after > 0 ? paths.read.revision(task.id, draft.after) : undefined);
   const start = !behind ? latest.text : draft.after === 0 ? designing?.template : before.value?.text;
   // It stays the owner's text, but Orchard would keep it as a design for the other brief.
@@ -264,6 +305,23 @@ function Editor({ task, at, draft, setDraft, saved, view }: {
   const same = draft.text === start;
   // One from before there was an end can still be corrected, but not grow.
   const long = tooLong(`The ${word}`, draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
+  const save = (body: Saving) => {
+    // The Host answers a repeat with the task as it is by then, which can have a newer revision, or a yes to this one.
+    const [from, number] = [startOf(body), body.after + 1];
+    const [done, is] = [at === "brief" ? "accepted" : "approved", `Saved as a new ${isDesign ? "version" : "revision"}`];
+    return void change.send<Task, NewRevision>(path, body, {
+      say: (now) => (textAt(now, at).yes?.revision === number ? `${is}, and ${done} since.` : `${is}. It is not ${done} yet.`),
+      shows: paths.read.task(task.id), sent: key, focus: at,
+      // Whatever the owner typed meanwhile goes on from the revision that was just saved.
+      done: () => {
+        keepsSwitched(from, number);
+        const more = host.draft<TextDraft>(key);
+        if (more?.after === from) host.setDraft(key, { ...more, after: number });
+      },
+      next: () => { if (!host.draft(key)) saved(number); },
+    });
+  };
+  const words = isDesign ? "Save as a new version" : "Save as a new revision";
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
       <h3 className="text-title font-semibold">{draft.after === 0 ? "Your own design" : <>Editing {named(draft.after)}</>}</h3>
@@ -288,16 +346,9 @@ function Editor({ task, at, draft, setDraft, saved, view }: {
         <Button variant="outline" onClick={() => (same || leaving ? setDraft(undefined) : setLeaving(true))}>
           {leaving && !same ? "Yes, throw my edit away" : same ? "Stop editing" : "Discard my edit"}
         </Button>
-        <Act look="go" change={change} shown={shown} off={same ? draft.after === 0 ? "Nothing is written yet." : "Nothing changed yet." : behind ? "First look at the newer revision above." : another ? "First look at the brief that you accepted since." : long}
-          onAct={(was) => void change.send<Task, NewRevision>(paths.task(task.id) + "/design", { text: draft.text, after: was.all, ...(word === "design" && { isDesign: true, ...(draft.accepted !== undefined && { accepted: draft.accepted }) }) }, {
-            say: `Saved as a new ${word === "design" ? "version" : "revision"}. It is not ${at === "brief" ? "accepted" : "approved"} yet.`, shows: paths.read.task(task.id), sent: key, focus: at,
-            // Whatever the owner typed meanwhile goes on from the revision that was just saved.
-            done: (next) => {
-              const more = host.draft<TextDraft>(key);
-              if (more && next.design.latest.text === draft.text) host.setDraft(key, { ...more, after: next.design.latest.number });
-            },
-            next: (next) => { if (!host.draft(key)) saved(next.design.latest.number); },
-          })}>{word === "design" ? "Save as a new version" : "Save as a new revision"}</Act>
+        {again ? <Act key="save" look="go" change={change} shown={nothing} onAct={() => save(again)}>{words}</Act>
+          : <Act key="save" look="go" change={change} shown={shown} off={same ? draft.after === 0 ? "Nothing is written yet." : "Nothing changed yet." : behind ? "First look at the newer revision above." : another ? "First look at the brief that you accepted since." : long}
+            onAct={(was) => save({ text: draft.text, after: was.all, ...(isDesign && { isDesign: true, ...(draft.accepted !== undefined && { accepted: draft.accepted }) }) })}>{words}</Act>}
       </Decide>
       <p className="text-sm text-muted-foreground">Saving does not {at === "brief" ? "accept" : "approve"} it. {at === "brief" ? yes ? "The design goes on with the brief that you accepted." : "No agent designs before you accept it."
         : yes ? "Work continues on the approved revision." : word === "design" ? "Nothing is built before you approve it." : "No work can start before you approve a revision."}</p>

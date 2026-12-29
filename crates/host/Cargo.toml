@@ -93,6 +93,10 @@ name = "seven-steps"
 path = "../../journeys/seven-steps.rs"
 
 [[test]]
+name = "every-claude-start-asks"
+path = "../../journeys/every-claude-start-asks.rs"
+
+[[test]]
 name = "start-a-thread"
 path = "../../journeys/start-a-thread.rs"
 

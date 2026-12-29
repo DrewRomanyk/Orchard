@@ -188,3 +188,38 @@ test("a design that was begun or read before another brief was accepted is neith
   await expect(page.getByRole("region", { name: "Approve v2" })).toBeVisible(PLAYED);
   expect(taps(orchard, "/design").at(-1)!.body).toMatchObject({ isDesign: true, accepted: 2 });
 });
+
+for (const goesOn of [true, false]) test(`the owner’s own design is saved once although its answer got lost and a newer brief waits, ${goesOn ? "and what they type since goes on from it" : "and the same tap again opens it"}`, async ({ page, context, orchard }) => {
+  await toBrief(page, orchard, [writes(1, "At ten it is quiet")]);
+  await accept(page);
+  await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible(PLAYED);
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await part(other, "Brief").locator("summary").first().click();
+  await part(other, "Brief").getByRole("button", { name: "Edit the brief" }).click();
+  await other.getByRole("textbox", { name: "Brief" }).fill("## Outcome\n\nFrom nine on nothing rings.\n");
+  await button(other, "Save as a new revision").click();
+  await expect(other.getByRole("region", { name: "Accept brief r3" })).toBeVisible();
+
+  // So the newest of both texts is r3, and the design was begun from r2.
+  await page.goto(`${page.url().split("?")[0]}?show=design`);
+  await button(page, "Edit the design").click();
+  const text = page.getByRole("textbox", { name: "Design" });
+  await text.fill(design("Mine"));
+  const save = /\/design$/;
+  await page.route(save, async (route) => { await route.fetch(); await route.abort(); });
+  await button(page, "Save as a new version").click();
+  await expect(page.getByText("will not happen twice")).not.toHaveCount(0);
+  await page.unroute(save);
+  if (goesOn) {
+    await text.fill(design("Mine, and more"));
+    await expect(page.getByRole("heading", { name: "Editing v2" })).toBeVisible();
+    await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
+  }
+  await button(page, "Save as a new version").click();
+  await expect(page.getByRole("region", { name: goesOn ? "Approve v3" : "Approve v2" })).toBeVisible();
+  const [, first, second] = taps(orchard, "/design").map(({ body }) => body);
+  expect(first).toMatchObject({ after: 3, isDesign: true, accepted: 1 });
+  if (goesOn) expect(second).toMatchObject({ after: 4, isDesign: true, accepted: 1, text: design("Mine, and more") });
+  else expect(second).toEqual(first);
+});

@@ -103,7 +103,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
 }) {
   const [brief] = useTextDraft(task, "brief");
   const [draft] = useTextDraft(task, "design");
-  const [switched] = useSwitched(task.id);
+  const { switched } = useSwitched(task);
   const rev = Number(params.get("rev")) || undefined;
   // What was switched before stays, but where nothing can be switched, the page must not say that somebody does.
   const switches = switched !== undefined && canChooseAgain(task) && (rev === undefined || rev === textAt(task, "design").newest?.number);
