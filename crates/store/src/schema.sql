@@ -190,7 +190,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_task_number ON tasks (space, project, numb
 -- What a workflow calls a phase came later, and each row is one step of it. `part_of` is the name of
 -- that phase, or NULL if the workflow is a flat list and for a task from before. All rows of a task
 -- with one `part_of` and `shares_agent` have one agent and one conversation. Any other has its own.
--- `designs` is 1 for the steps that make the design, see decision 021. They begin with the owner's yes
+-- `designs` is 1 for the steps that make the design, see decision 022. They begin with the owner's yes
 -- to the brief, and all others with the one to a design.
 CREATE TABLE IF NOT EXISTS phases (
     space TEXT NOT NULL,

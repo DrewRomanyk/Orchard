@@ -1,5 +1,5 @@
 //! What comes before there is a design to approve: the owner's yes to a brief, and the designs that an
-//! agent writes from it. See decision 021.
+//! agent writes from it. See decision 022.
 
 use std::collections::{BTreeMap, BTreeSet};
 

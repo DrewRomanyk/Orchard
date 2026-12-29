@@ -10,7 +10,7 @@ A checkpoint is a place where work waits for a yes or a no. Each has one of thes
 | The Lead, and you when it is unsure | `lead_when_sure` | The Lead decides. [What always goes to you](#what-always-goes-to-the-owner) and [reasons for doubt](#what-unsure-is) go to you, with its recommendation. |
 | The Lead | `lead` | The Lead weighs the doubts itself. What always goes to you still does. |
 
-**For now only accepting a result can be handed over, and only as `lead_when_sure`.** A design stays with the owner, and a step that [designs](021-design-phase.md) cannot be handed over either: nobody accepts its result, only the owner's yes to a design ends it. `lead` comes after it was counted what reaches the owner.
+**For now only accepting a result can be handed over, and only as `lead_when_sure`.** A design stays with the owner, and a step that [designs](022-design-phase.md) cannot be handed over either: nobody accepts its result, only the owner's yes to a design ends it. `lead` comes after it was counted what reaches the owner.
 
 **Not checkpoints, and always the owner's:** creating a task or accepting the Lead's list, questions about a decision or a permission, waits that get looser, going on without a phase, dropping, completing an initiative, reopening what was accepted, and every setting. So each task has at least one tap of a person.
 
@@ -51,7 +51,7 @@ They are always about exactly the commit of the result and the approval in force
 
 ### The word of a review
 
-A phase marked with `review` ends with `clear`, which means that nothing has to be repaired before going on, or with `findings`, where each gap is one. The review of a design sends them as a list instead, see [021](021-design-phase.md).
+A phase marked with `review` ends with `clear`, which means that nothing has to be repaired before going on, or with `findings`, where each gap is one. The review of a design sends them as a list instead, see [022](022-design-phase.md).
 
 - **It is the reviewer's word.** Orchard knows who said it and about which commit, not if it is true. The page never shows it as a check that passed, and the owner still decides about the result.
 - **Orchard refuses a result without it,** and one whose gaps do not fit. A phase without the mark cannot have the word.

@@ -893,7 +893,7 @@ sent! {
         at: String,
     }
 
-    /// How far a task is in which an agent designs with the owner. See decision 021.
+    /// How far a task is in which an agent designs with the owner. See decision 022.
     struct Designing {
         /// The newest brief.
         brief: DesignRevision,
