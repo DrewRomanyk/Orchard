@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { about, sidebar, takes, turning, turnIntoTask, SEND } from "../browser/orchard.ts";
+import { about, sidebar, takes, tray, turning, turnIntoTask, SEND } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 const withStandIn = (page: Page) => takes(page, /^Stand-in/);
@@ -55,6 +55,24 @@ test("the owner asks something without any project, reads the answer and asks on
   await closeDrawer(page);
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.locator("#needs")).toHaveText("Nothing needs you");
+});
+
+test("the owner steers an agent at work, and the same run takes the words and answers", async ({ page, orchard }) => {
+  orchard.script("thread", ["call get_brief {}", "call take_messages {}", "say I think long about it.", "hear", "wait 2", "call take_messages {}", 'call reply_to_owner {"text": "Then I leave the bell alone.", "answers": "$last:n"}', 'call finish {"note": "Said it."}', "finish"].join("\n"));
+  await orchard.open("threads/new");
+  await page.getByLabel("What do you want to think over?").fill("Why is the export slow?");
+  await withStandIn(page);
+  await page.getByRole("button", { name: SEND }).click();
+  const talk = page.getByRole("log", { name: "What you and the agent wrote" });
+  await expect(talk.getByText("I think long about it.")).toBeVisible();
+  await page.getByRole("textbox", { name: "Write back" }).fill("Leave the bell alone");
+  await expect(page.getByRole("button", { name: SEND })).toHaveText("Steer");
+  await page.getByRole("button", { name: SEND }).click();
+  await expect(tray(page)).toContainText("On its way. The agent reads it at its next step");
+  await expect(talk.getByText("Then I leave the bell alone.")).toBeVisible();
+  await expect(tray(page)).toHaveCount(0);
+  await expect(talk.getByText("Leave the bell alone", { exact: true })).toHaveCount(1);
+  await expect(talk.getByText(/^Worked/), "one run did all of it").toHaveCount(1);
 });
 
 test("a snoozed thread is snoozed on every device, and an answer brings it back at once", async ({ page, orchard, context }) => {

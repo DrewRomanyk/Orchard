@@ -147,12 +147,12 @@ What [the trials](006-who-runs-agents.md) showed. **Omnigent** was tried with `c
 
 ### Words to an agent at work
 
-What each tool could do, looked up on 2026-12-27. Orchard starts every tool once, with all that it gets, so without an interrupt the words wait in Orchard until the agent asks for them with `take_messages`.
+What each tool could do, looked up on 2026-12-27. Orchard starts every tool once, with all that it gets, unless a row says something else, so the words wait in Orchard until the agent asks for them with `take_messages`.
 
 | | Steer: read at the next step | Interrupt, and go on in the same conversation | Says that it got them |
 |---|---|---|---|
-| Codex 0.179.0, `exec`, as Orchard runs it | No | By ending it and going on with `resume`. **This is what Orchard does.** | No |
-| Codex 0.179.0, `app-server` | `turn/steer`. **Tried:** a word sent during a command was read right after it. With another turn, or after the end, it is refused. | `turn/interrupt`. **Tried:** the turn ended as `interrupted`, and the next one knew all that was said. | It repeats the message as an item of the turn |
+| Codex 0.179.0, `exec`, where `app-server` is not as closed | No | By ending it and going on with `resume`. **This is what Orchard does.** | No |
+| Codex 0.179.0, `app-server`, as Orchard runs it | `turn/steer`. **This is what Orchard does.** A word sent during a command was read right after it. With another turn, or after the end, it is refused. | `turn/interrupt`. **Tried:** the turn ended as `interrupted`, and the next one knew all that was said. | It repeats the message as an item of the turn |
 | Claude Code 2.1.354 | With `--input-format stream-json`. Only read. | An `interrupt` request on the same input. Only read. | `--replay-user-messages`. Only read. |
 | Antigravity 1.6.4 | No. A message before the result is an error. Only read. | A signal, and a new process with `--conversation`. Only read. | No |
 | T3 Code | Its own tools offer it. The plugin does not. | The same | Not known |
@@ -160,7 +160,25 @@ What each tool could do, looked up on 2026-12-27. Orchard starts every tool once
 
 - **Whatever a tool cannot do stays visible with the reason.** `cannot` of an account has it, and Orchard never does another thing in its place.
 - **An interrupt ends the process and starts another one,** also where a tool could end only the turn. So the end is proven in the way that every end is, and it works with each tool that can go on in a conversation: Codex, Claude Code and the stand-in ([the rules](003-dispatch.md#the-owner-interrupts-an-agent)). The price is a start, and whatever command ran is cut off. Antigravity and plugins say why they cannot.
-- **Steering comes next.** It needs a tool that Orchard can write to for as long as it runs, so a start changes for each of them. For a plugin it becomes one more optional call.
+- **Claude Code can be steered next.** It needs the way in that Codex has now. For a plugin it becomes one more optional call.
+
+#### How Orchard steers
+
+Decided on 2026-12-29. **The owner's words do not go to the tool. Orchard tells it that something waits,** and the agent takes it with `take_messages`, as it takes everything else.
+
+- **So the store stays the only place that hands words over.** Nobody gets them twice, a tap that comes again adds nothing, and "Got" is Orchard's own record and not the word of a tool. Until then the owner can change them, take them back or interrupt with them. We first planned to send the words themselves. Then a second state would have to say "sent, and perhaps read", and a crash in between would leave nobody who knows. The price is one more call of a tool for the agent.
+- **If it could not be told, the words wait,** as with Queue, and the page says why. That also holds if Orchard or the agent ends in between. Nothing is told again by itself, and nothing starts.
+- **A run that cannot be told refuses Steer before anything is written.** `cannot` of an account has what holds for its tool, and `hears` of a run what holds for this one.
+
+#### What Codex needs for it
+
+`codex exec` hears nothing after its task, so Orchard runs `codex app-server` over its input and output, for every run where that is as closed as `exec`. Else it runs `exec` as before, and Steer says why it is off.
+
+- **It cannot leave out the owner's settings,** which `exec` can. So Orchard asks it for the settings and their sources first. It names each one that could change a run and gives its own value, and switches off the owner's MCP servers and features. If it does not know one, the run goes with `exec`. The run asks once more before its conversation begins, and ends without a word to a model if something new is there.
+- **It cannot leave out the owner's rules for commands** (`rules` in the home of Codex). Tried with a rule that allows a command: it did not leave Orchard's sandbox, because everything outside is denied there. This was tried with 0.179.0, so with rules and any other version the run goes with `exec`.
+- **A project with a `.codex` folder goes with `exec`.** What stands there counts as soon as the folder is trusted.
+- **It would write into the owner's settings that it trusts the folder** when a conversation begins there. Orchard says for this run that it is trusted, and then nothing is written. Without trust the agent would not get the project's `AGENTS.md`.
+- **Its help calls it experimental.** An answer that Orchard does not know ends the run, and never makes it more open.
 
 ## 5. Moving the built-in runner
 

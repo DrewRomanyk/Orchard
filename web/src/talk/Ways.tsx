@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "cn";
-import type { Account } from "../api/types.ts";
+import type { Account, Run } from "../api/types.ts";
 import { buttonVariants } from "../components/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { ArrowUp, Bolt, Check, ChevronDown, List } from "../components/icons.tsx";
@@ -52,8 +52,21 @@ export interface Ways {
  */
 const seen = new Map<string, string | undefined>();
 
-/** `key` is that of the words, `run` names the one that is at work, if any is. `text` is what the owner wrote, and `empty` says that there is nothing to send. */
-export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, account: Account | undefined, run: string | undefined, text: string, empty = text.trim() === ""): Ways {
+/** The run at work, by a name that no other one has. */
+export const atWorkIn = (where: string, run: Run | undefined) => ({ name: `${where} ${run?.generation}`, hears: run?.hears });
+type AtWork = ReturnType<typeof atWorkIn>;
+
+/** What this agent cannot do with the owner's words. What holds for its tool comes first, and then what holds for this run. */
+function cannot(way: Way, account: Account | undefined, { hears }: AtWork): string | undefined {
+  if (way === "queue") return undefined;
+  if (!account) return "Off until it is known what this agent can do.";
+  if (account.cannot[way] !== undefined || way === "interrupt") return account.cannot[way];
+  return hears ? hears.whyNot : "Orchard cannot tell this agent anything while it works.";
+}
+
+/** `key` is that of the words, `atWork` is the run at work, if any is. `text` is what the owner wrote, and `empty` says that there is nothing to send. */
+export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, account: Account | undefined, atWork: AtWork | undefined, text: string, empty = text.trim() === ""): Ways {
+  const run = atWork?.name;
   const { sends = "steer" } = useSettings();
   const [said, say] = useState<{ text: string; says: ReactNode }>();
   // A draft can go out without a word of the owner's.
@@ -62,7 +75,7 @@ export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, a
   const once = useRef<Way>(undefined);
   // Whoever does the same twice in a hurry has not read yet why nothing happened.
   const refused = useRef<{ chosen: Way | undefined; at: number }>(undefined);
-  const off = (way: Way) => (way === "queue" ? undefined : account ? account.cannot[way] : "Off until it is known what this agent can do.");
+  const off = (way: Way) => atWork && cannot(way, account, atWork);
   const usual = usualWay(sends, (way) => off(way) === undefined);
   const refuse = (says: ReactNode) => { say({ text, says }); refused.current = { chosen: once.current, at: performance.now() }; return undefined; };
   const take = () => {
@@ -103,7 +116,9 @@ export const halfOf = (ways: Ways) => ways.usual && {
   ...named(ways.usual), title: `${NAMES[ways.usual]}: ${ENTER}. ${NAMES[ways.other]}: ${WITH_ENTER} or ${WITH_CLICK}`, beside: <Others key={ways.run} ways={ways} />,
 };
 /** For a tap that goes out again as it was. It is named after what it does, whatever would be usual now, and there is nothing to choose. */
-export const againOf = ({ interrupt, working }: { interrupt?: boolean; working: boolean }) => (interrupt ? named("interrupt") : working ? named("queue") : undefined);
+export const againOf = ({ interrupt, steer, working }: { interrupt?: boolean; steer?: boolean; working: boolean }) => (interrupt ? named("interrupt") : steer ? named("steer") : working ? named("queue") : undefined);
+/** For the Host, which takes words that name no way as Queue. */
+export const asksFor = (way: Way | undefined) => (way === "interrupt" ? { interrupt: true } : way === "steer" ? { steer: true } : {});
 
 /** The right half. It goes with its run, so nobody chooses for one what they read about another. */
 function Others({ ways }: { ways: Ways }) {
