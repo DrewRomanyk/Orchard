@@ -17,7 +17,7 @@ use orchard_store::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Orchard, Reply, SPACE, brief, drafts, fault, lists,
+    Orchard, Reply, SPACE, brief, drafts, fault, lists, optional,
     projects::check_how_to_try,
     runner,
     runs::{Answer, Why, left_out},
@@ -84,6 +84,23 @@ fn planned(task: TaskSummary, flag: Option<String>) -> PlannedTask {
 }
 
 fn offered(workflow: orchard_packs::Workflow) -> OfferedWorkflow {
+    let parts = optional::parts(&workflow);
+    let its = |one: &orchard_store::Optional| {
+        let steps = workflow.steps.iter();
+        let steps = steps.filter(|step| {
+            let one = std::slice::from_ref(one);
+            optional::is_optional(one, &step.name, step.phase.as_deref())
+        });
+        steps.map(|step| step.name.clone()).collect()
+    };
+    let parts: Vec<_> = (parts.iter())
+        .map(|one| OfferedOptional {
+            part: optional::shown(one.part),
+            name: one.name.clone(),
+            worth: one.worth.clone(),
+            phases: its(one),
+        })
+        .collect();
     let phases = workflow.steps.into_iter().map(|step| OfferedPhase {
         name: step.name,
         purpose: step.purpose,
@@ -94,6 +111,7 @@ fn offered(workflow: orchard_packs::Workflow) -> OfferedWorkflow {
         description: workflow.description,
         design_template: workflow.design_template,
         phases: phases.collect(),
+        optional: parts,
     }
 }
 
