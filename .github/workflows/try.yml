@@ -59,8 +59,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          # Only the tests of a page against its stand-in need nothing of the room, which takes half a minute.
-          case $WHAT in *.rs*|*scripts/*|*tests/host/*) room=room ;; *) room= ;; esac
-          exec "$RUNNER_TEMP/own/scripts/github/ready.sh" $room
+          # Only the tests of a page against its stand-in need neither Rust nor the room.
+          case $WHAT in *.rs*|*scripts/*|*tests/host/*) needs=room ;; *) needs=web ;; esac
+          exec "$RUNNER_TEMP/own/scripts/github/ready.sh" $needs
       - name: Try
         run: exec mise exec -- node "$RUNNER_TEMP/own/scripts/try.mjs" --play

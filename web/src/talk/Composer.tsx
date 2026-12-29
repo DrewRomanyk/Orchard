@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
+import { NEW_INITIATIVE } from "../api/kept.ts";
 import type { About, Account, Asks, NewAim, Paused, Run, WriteInThread, WriteToLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { ArrowUp, Close, Square } from "../components/icons.tsx";
@@ -10,6 +11,7 @@ import type { Takes } from "../screens/Asks.tsx";
 import { chosenAccount, notReady, onClaudePlan, whoGets, type Terms } from "../screens/facts.ts";
 import { COPYING } from "../screens/Folder.tsx";
 import { Limit } from "../screens/Limit.tsx";
+import { guess, UNNAMED_INITIATIVE } from "../screens/named.ts";
 import { Through } from "../screens/Plugins.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, When } from "../ui/parts.tsx";
@@ -76,6 +78,32 @@ export function useWish(key: string, of?: Pick<Written, "text" | "set">) {
 export function putAway(host: ReturnType<typeof useHost>, key: string, sent: string | undefined): void {
   const kept = host.draft<string | { goal?: string }>(key);
   if (((typeof kept === "object" ? kept.goal : kept) ?? "").trim() === (sent ?? "").trim()) host.setDraft(key, undefined);
+}
+
+/** Words below those that stand there. */
+export const beside = (there: string, words: string): string => (there.trim() ? `${there.trimEnd()}\n\n${words}` : words);
+
+const lines = (text: string) => `\n${text.trim().replace(/[^\S\n]+$/gm, "")}\n`;
+/** Whether they stand there already: as lines of their own, or at the beginning, where the owner went on from them. A piece of another word is not them. */
+const standsIn = (there: string, words: string) => lines(there).includes(lines(words)) || there.trim().startsWith(words.trim()) && !/^[\p{L}\p{N}]/u.test(there.trim().slice(words.trim().length));
+
+/**
+ * Gives the owner the words of a tap that did not arrive, beside what another window wrote there since. What else they said
+ * about a new initiative comes back where nothing stands now. A name that is only the guess from these words does not.
+ */
+export function giveBack(host: ReturnType<typeof useHost>, key: string, { text, newInitiative: aim }: { text?: string; newInitiative?: NewAim } = {}): void {
+  if (!text?.trim()) return;
+  const kept = host.keptDraft<string | { goal?: string }>(key);
+  const there = (typeof kept === "object" ? kept.goal : kept) ?? "";
+  const words = standsIn(there, text) ? there : beside(there, text);
+  if (!key.startsWith(NEW_INITIATIVE)) return host.setDraft(key, words);
+  const { name, reachedWhen, wantedBy } = aim ?? {};
+  // A field that was emptied keeps an empty text, and nothing stands there either.
+  const stands = Object.fromEntries(Object.entries(kept ?? {}).filter(([, one]) => one.trim()));
+  host.setDraft(key, {
+    ...(name && ![guess(text, true), UNNAMED_INITIATIVE].includes(name) && { name }), ...(reachedWhen && { reachedWhen }), ...(wantedBy && { wantedBy }),
+    ...stands, goal: words,
+  });
 }
 
 /** What a tap is known by. One that makes an initiative has its own name, or the next message in the Lead's thread would end it. */
@@ -214,7 +242,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   }, [host, at]);
   // Without its ID another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
   const over = told !== undefined && !change.busy && !arrived && talk !== undefined && !unsure && !sending;
-  const anew = useEffectEvent(() => { if (isOld && told?.interrupt) clear(); tell(undefined); });
+  const anew = useEffectEvent(() => { if (isOld && told?.interrupt) clear(); giveBack(host, key, told); tell(undefined); });
   useEffect(() => { if (over && !host.isUnsure(at)) anew(); }, [host, at, over]);
   const before = useRef(told);
   useEffect(() => {
@@ -381,7 +409,11 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
         at,
         say: told.interrupt ? `${begins ? "The initiative is there. " : ""}Interrupted. ${GOES_ON_SOON}` : begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); putAway(host, written.key, told.text); done?.(told.about); },
         // Without an ID the page lets go of it after signing in, see `anew`. One with an ID would stay unknown, though a first one that nobody looked at did not happen.
-        refused: (why) => { if (why.error !== "signed_out" || requestId !== undefined) over(); }, again: written.told !== undefined,
+        refused: (why) => {
+          if (why.error === "signed_out" && requestId === undefined) return;
+          giveBack(host, written.key, tapped);
+          over();
+        }, again: written.told !== undefined,
         copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }),
       });
     }}>{says ?? SEND}</Act>

@@ -1187,6 +1187,25 @@ test("words that the browser does not take count as ones that would be lost", as
   assert.equal(host.hasDrafts(), true);
 });
 
+test("what the browser keeps by now is what another window wrote there, unless this page could not write its own", async () => {
+  const kept = words();
+  let full = false;
+  const { host } = await open({ words: { ...kept, write: (whose, key, value) => !full && kept.write(whose, key, value) } });
+  assert.equal(host.keptDraft("new task"), undefined);
+  host.setDraft("new task", "Ring");
+  kept.all.set("new task", "Fewer bells");
+  assert.equal(host.draft("new task"), "Ring");
+  assert.equal(host.keptDraft("new task"), "Fewer bells");
+  kept.all.delete("new task");
+  assert.equal(host.keptDraft("new task"), "Ring", "it is still here");
+  host.setDraft("new task", "Ring");
+  full = true;
+  host.setDraft("new task", "Ring only by day");
+  assert.equal(host.keptDraft("new task"), "Ring only by day", "what stands there is older");
+  host.setDraft("note", "half a sen");
+  assert.equal(host.keptDraft("note"), "half a sen");
+});
+
 test("signing out takes the kept words along", async () => {
   const kept = words();
   const { host } = await open({ words: kept });
