@@ -749,6 +749,11 @@ test("a quick check leaves out what finds no time, the guards before all else, a
       assert(plugins.every(name => name in JSON.parse(readFileSync(root + "-home/.cache/orchard/quick.json", "utf8")).steps), "for the next time");
     }
 
+    // They take the time of the guards, and not that of a changed test of Rust.
+    appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
+    const from = Date.now(), long = quick([1, 1, 1, 250 * workers, 250 * workers, 1, 1]), left = until(long, from);
+    assert(left > 60, `${left} s for a changed test of Rust`);
+
     // Playwright can end well without all that was chosen.
     const page = { config: { rootDir: join(root, "web/tests/browser") }, errors: [], suites: [] };
     const fewer = quick(Array(7).fill(1), [["Browser-test-browser-the-guards", 0, page]]);
