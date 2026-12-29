@@ -1,3 +1,4 @@
+// Guards tap: the start of a review is for the commit that was shown
 import type { Page } from "@playwright/test";
 import { audit, beside, choices, chosen, dock, expect, more, type Orchard, pick, picker, test } from "./orchard.ts";
 import { CANNOT } from "../../mock/fates.ts";

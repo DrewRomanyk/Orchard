@@ -1,3 +1,4 @@
+// Guards tap: a prompt starts one Lead, the one that it names
 import type { Page } from "@playwright/test";
 import { asksFor, audit, expect, pickProject, projectChoice, takes, test, type Orchard } from "./orchard.ts";
 

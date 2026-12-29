@@ -1,3 +1,4 @@
+// Guards tap: a merge that was only asked for never reads as done
 import type { Page } from "@playwright/test";
 import { audit, expect, test } from "./orchard.ts";
 

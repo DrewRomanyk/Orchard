@@ -1,3 +1,4 @@
+// Guards tap: what did not happen never reads as done before a tap
 import { audit, dock, expect, more, reads, test, takes, beside, madeAfter } from "./orchard.ts";
 
 // What the page says is what happened, also when it went wrong.

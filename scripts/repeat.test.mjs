@@ -1,3 +1,4 @@
+// Guards nothing
 // node --test scripts/repeat.test.mjs
 // Which tests repeat.mjs finds new or changed, in a repository of its own.
 import assert from "node:assert/strict";

@@ -7,6 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { AREA_OF, guardsIn, hasTests, whatGuards } from "./guards.mjs";
 import { GUARDS, GUARDS_OF_PAGE } from "./quick.mjs";
 import { TEST as HAS_TEST } from "./rust-files.mjs";
 
@@ -90,7 +91,7 @@ function decisive(file, text) {
 /** Whether somebody said of a file of crates/ that it decides nothing. */
 export const isOrdinary = file => areasOfFile(file).length === 0 && DECIDES_NOTHING.some(one => one.test(file));
 
-/** Of a file with tests, the areas that it guards. */
+/** Of a file with tests, the areas that it guards by the lists here, whatever its mark says. */
 function guardedBy(file) {
   if (/^web\/tests\/panel\/.*\.ts$/.test(file) || SCRIPTS.test(file.replace(/\.test\.mjs$/, ".mjs")) || GUARDS_OF_PAGE.some(name => file === `web/tests/browser/${name}.spec.ts`)) return ["rights"];
   if (/^crates\/[^/]+\/src\//.test(file)) return areasOfFile(file.replace(/\/tests\.rs$/, ".rs"));
@@ -104,7 +105,17 @@ export const insideOf = (folder, areas) => execFileSync("git", ["ls-files", "cra
 /** The lines that begin a test, and those that keep one from running. */
 const TEST = /^#\[(\w+::)?test\b|^(test|it)\(/, LEFT_OUT = /^#\[(ignore|cfg_attr\b.*\bignore|cfg\((?!test\)))|\b(test|it|describe)\.(skip|fixme|only|todo)\(|\b(skip|todo): /;
 
-/** Each file that differs between two commits, with whether that is more than comments and names, and how many tests it has less. Without `to` it is what stands in the folder. */
+/** The areas that lost a mark in this file, or a test that a mark of theirs is about. */
+function lostIn(file, before, now, isGone) {
+  if (!hasTests(file, before)) return [];
+  const [old, its] = [before, now].map(text => guardsIn(file, text)), count = (some, word) => some.tests.filter(one => one.words.includes(word)).length;
+  // One that said nothing yet counts as all, and whoever says now what it guards takes nothing away but with "nothing".
+  const words = isGone || !old.all && its.all?.words.length === 0 ? whatGuards(file, before)?.words ?? [] : [...old.all?.words ?? [], ...old.tests.flatMap(one => one.words)]
+    .filter(word => its.all && !its.all.words.includes(word) && (old.all?.words.includes(word) || count(its, word) < count(old, word)));
+  return AREAS.filter(area => words.some(word => AREA_OF[word] === area));
+}
+
+/** Each file that differs between two commits, with whether that is more than comments and names, how many tests it has less and which areas lost a mark. Without `to` it is what stands in the folder. */
 export function changesOf(folder, from, to) {
   const git = (...args) => execFileSync("git", args, { cwd: folder, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
   const at = (commit, file) => {
@@ -124,19 +135,21 @@ export function changesOf(folder, from, to) {
     // What the Host shows or hands on of something new reaches somebody, also if the file that does it decides nothing.
     const others = pairs.filter(one => one.file !== file && /^crates\/[^/]+\/src\/(?!.*\/tests\.rs$)/.test(one.file)).map(one => one.now);
     const [was, is] = changed.get(file) ?? [], mayRun = was !== is && ![was, is].includes("000000");
-    return { file, isNew: was === "000000" || !changed.has(file), decides: mayRun || decisive(file, before) !== decisive(file, withoutNew(file, before, now, others)), testsGone: Math.max(tests[0] - tests[1], leftOut[1] - leftOut[0], 0) };
+    const testsGone = Math.max(tests[0] - tests[1], leftOut[1] - leftOut[0], 0);
+    return { file, isNew: was === "000000" || !changed.has(file), decides: mayRun || decisive(file, before) !== decisive(file, withoutNew(file, before, now, others)), testsGone, lost: lostIn(file, before, now, testsGone > 0) };
   });
 }
 
 /** What makes a change strict: each area with the files that do. */
 export function whyStrict(changes) {
   const why = Object.fromEntries(AREAS.map(one => [one, []]));
-  for (const { file, isNew, decides, testsGone } of changes.filter(({ file }) => !file.endsWith(".md"))) {
+  for (const { file, isNew, decides, testsGone, lost = [] } of changes.filter(({ file }) => !file.endsWith(".md"))) {
     const its = decides ? areasOfFile(file) : [];
     // A new one also where the others decide nothing, because nobody has read it yet.
     if (decides && /^crates\//.test(file) && its.length === 0 && (!DECIDES_NOTHING.some(one => one.test(file)) || isNew && /^crates\/[^/]+\/(src\/|build\.rs$|Cargo\.toml$)/.test(file))) its.push(...AREAS);
     // Whether a test that is still there asks for less nobody can tell by its lines, so each reviewer has to say that.
     if (testsGone > 0) its.push(...guardedBy(file));
+    its.push(...lost);
     for (const one of new Set(its)) why[one].push(file);
   }
   return why;

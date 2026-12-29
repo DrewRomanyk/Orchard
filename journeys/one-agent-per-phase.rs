@@ -1,3 +1,4 @@
+// Guards rights: which agent may start and go on
 //! A workflow has phases, and a phase has steps. One agent does the steps of a phase in one conversation,
 //! except for those that say otherwise and for a review.
 

@@ -1,3 +1,4 @@
+// Guards nothing
 import type { Locator, Page } from "@playwright/test";
 import type { AgentStep, LogLine } from "../../src/api/types.ts";
 import { audit, expect, test, type Orchard } from "./orchard.ts";

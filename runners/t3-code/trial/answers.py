@@ -1,3 +1,4 @@
+# Guards rights: a model or an account that nobody confirmed is refused
 """What the plugin makes of answers that the real T3 Code does not give today, and which programs it
 ends. No T3 Code is needed. When in doubt it has to leave everything alone and say so.
 

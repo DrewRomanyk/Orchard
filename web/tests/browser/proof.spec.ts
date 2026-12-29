@@ -1,3 +1,4 @@
+// Guards leaves: a worker's page runs only after a tap, in a closed frame
 import type { Page } from "@playwright/test";
 import { everyWay } from "../../mock/proof.ts";
 import { audit, dock, expect, made, test, type Orchard } from "./orchard.ts";

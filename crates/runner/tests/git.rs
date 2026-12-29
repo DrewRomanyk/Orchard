@@ -1,3 +1,4 @@
+// Guards room, leaves, data: hostile repositories, what is sent, and copies that must stay
 //! Real repositories. The hostile cases plant code that would leave a file behind if it ran.
 #![cfg_attr(on_a_mac_too, doc = "One name in two spellings, and its own git")]
 

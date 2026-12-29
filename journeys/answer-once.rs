@@ -1,3 +1,4 @@
+// Guards rights, tap, data: the owner decides once, on what was on screen
 //! The owner decides once, on exactly what was on screen, and nothing else follows from it.
 //! Each case runs over two real connections to one SQLite file. Workers, the Host, git and the
 //! check runner are stand-ins.

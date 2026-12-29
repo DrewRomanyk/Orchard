@@ -1,3 +1,4 @@
+// Guards tap, leaves: what is sent stands there before the tap
 import type { Locator, Page } from "@playwright/test";
 import type { ActsThen, PullRequest } from "../../src/api/types.ts";
 import { audit, dock, doing, expect, more, type Orchard, sidebar, standing, step, tapRow, test } from "./orchard.ts";

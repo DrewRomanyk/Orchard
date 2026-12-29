@@ -1,3 +1,4 @@
+// Guards room: a check gets away from nothing and leaves nothing
 //! One check as the Host runs it: in folders of its own, on a leash, in the sandbox, through
 //! run-checks. Real processes that try to get away.
 #![cfg_attr(on_a_mac_too, doc = "Its sandbox and its leash are others")]

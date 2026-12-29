@@ -1,3 +1,4 @@
+// Guards tap: each yes counts for what was on screen
 import type { Locator, Page, Request } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";

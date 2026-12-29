@@ -1,3 +1,4 @@
+// Guards nothing
 // node --test scripts/quick.test.mjs
 // Which tests guard what a change touches, against the programs and the files that are really there.
 import assert from "node:assert/strict";

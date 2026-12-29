@@ -1,3 +1,4 @@
+// Guards rights: which changes are strict
 // node --test scripts/strict.test.mjs
 // Which changes are strict, with changes that are made up. check.test.mjs and merge.test.mjs have what follows from that.
 import assert from "node:assert/strict";
@@ -90,18 +91,40 @@ test("whoever takes away a test of an area or keeps it from running is strict as
     assert.equal(of(file, { decides: false, testsGone: 1 }), is, file);
     assert.equal(of(file, { decides: false }), "", file);
   }
-  const apart = "crates/host/src/guard/tests.rs", file = "journeys/who-accepts.rs", page = "web/tests/host/stranger.spec.ts", inner = "crates/store/src/lib.rs", one = "#[test]\nfn a() {\n    assert!(b);\n}\n", tap = "test('a', async () => {\n  expect(1);\n});\n", mine = `const A: u8 = 1;\n#[cfg(test)]\nmod tests {\n    #[tokio::test]\n    async fn a() {}\n}\n`;
+  const apart = "crates/host/src/guard/tests.rs", file = "journeys/who-accepts.rs", page = "web/tests/host/stranger.spec.ts", inner = "crates/store/src/lib.rs", one = "// Guards rights: who accepts\n#[test]\nfn a() {\n    assert!(b);\n}\n", tap = "// Guards leaves: what gets out\ntest('a', async () => {\n  expect(1);\n});\n", mine = `const A: u8 = 1;\n#[cfg(test)]\nmod tests {\n    #[tokio::test]\n    async fn a() {}\n}\n`;
   folder({ [file]: one, [page]: tap, [inner]: mine, [apart]: one }, ({ git, write, now }) => {
     for (const [where, text, is] of [
-[file, "fn a() {}\n", "rights"], [file, `#[ignore = "slow"]\n${one}`, "rights"], [file, `#[cfg_attr(not(unix), ignore)]\n${one}`, "rights"], [file, `#[cfg(target_os = "macos")]\n${one}`, "rights"], [file, `#[cfg(test)]\n${one}`, ""], [file, one + one.replace("a()", "c()"), ""], [file, one.replace("assert!(b)", "let _ = b"), ""],
-      [page, "", "rights"], [page, tap.replace("test(", "test.skip("), "rights"], [page, tap.replace("test(", "test.fixme("), "rights"], [page, tap.replace("  expect", "  test.skip(isLate);\n  expect"), "rights"], [page, tap.replace("test(", "test.only("), "rights"], [page, `test.describe.only("b", () => {\n${tap}});\n`, "rights"], [page, tap + tap, ""],
-      [apart, "", "rights"], [apart, one + one.replace("a()", "c()"), ""],
+[file, "fn a() {}\n", "rights"], [file, `#[ignore = "slow"]\n${one}`, "rights"], [file, `#[cfg_attr(not(unix), ignore)]\n${one}`, "rights"], [file, `#[cfg(target_os = "macos")]\n${one}`, "rights"], [file, `#[cfg(test)]\n${one}`, ""], [file, one + one.replace("a()", "c()").replace(/.*\n/, ""), ""], [file, one.replace("assert!(b)", "let _ = b"), ""],
+      [page, "", "rights"], [page, tap.replace("test(", "test.skip("), "rights"], [page, tap.replace("test(", "test.fixme("), "rights"], [page, tap.replace("  expect", "  test.skip(isLate);\n  expect"), "rights"], [page, tap.replace("test(", "test.only("), "rights"], [page, `test.describe.only("b", () => {\n${tap}});\n`, "rights"], [page, tap + tap.replace(/.*\n/, ""), ""],
+      [apart, "", "rights"], [apart, one + one.replace("a()", "c()").replace(/.*\n/, ""), ""],
       [inner, mine.replace("    #[tokio::test]\n", ""), "data"], [inner, mine.replace("{}", "{ more(); }"), ""],
     ]) {
       write(where, text);
       assert.equal(now(), is, `${where}: ${text}`);
       git("checkout", "--quiet", ".");
     }
+  });
+});
+
+test("whoever takes a mark away is strict in its area, and whoever adds one or sorts a file is not", () => {
+  const body = "\nuse b;\n#[test]\nfn a() {}\n", one = "// Guards data: once\n#[test]\nfn a() {}\n";
+  for (const [before, now, is] of [
+    ["// Guards room, data: x", "// Guards data: x", "start"], ["// Guards room, data: x", "// Guards data, room: another reason", ""], ["// Guards tap: x", "// Guards nothing", "rights"], ["// Guards leaves: x", "// Guards tap: x", "rights"],
+    ["// Guards nothing", "// Guards tap: x", ""], ["", "// Guards tap: x", ""], ["", "// Guards nothing", ALL], ["// Guards tap: x", "", ""],
+  ]) folder({ "journeys/a.rs": before + body }, (its) => {
+    its.write("journeys/a.rs", now + body);
+    assert.equal(its.now(), is, `${before} -> ${now}`);
+  });
+  for (const [before, now, is] of [
+    [`// Guards nothing\nuse b;\n${one}`, `// Guards nothing${body}`, "data"], [`// Guards data: x\nuse b;\n${one}`, `// Guards data: x${body}`, ""], [`// Guards nothing\nuse b;\n${one}`, `// Guards nothing\nuse b;\n${one}${one.replace("a()", "b()")}`, ""],
+    [`// Guards nothing\nuse b;\n${one}`, "// Guards nothing\n", "data"], [`// Guards nothing${body}`, "// Guards nothing\n", ""], [`// Guards tap: x\nuse b;\n${one}`, "", "data,rights"], [body, "", ALL],
+  ]) folder({ "journeys/a.rs": before }, (its) => {
+    its.write("journeys/a.rs", now);
+    assert.equal(its.now(), is, `${before} -> ${now}`);
+  });
+  folder({ "journeys/helper.rs": "// Guards data: x\nfn a() {}\n" }, (its) => {
+    its.write("journeys/helper.rs", "fn a() {}\n");
+    assert.equal(its.now(), "", "it has no tests");
   });
 });
 
@@ -186,7 +209,7 @@ test("a comment or the name of a module decides nothing, and a picture or a new 
     "crates/store/src/lib.rs": "// Why\nmod a;\npub const X: i64 = 1;\n",
     "crates/store/src/schema.sql": "-- Why\nCREATE TABLE a (b);\n",
     "crates/host/src/guard.rs": "fn a() {}\n",
-    "journeys/who-accepts.rs": "#[test]\nfn a() { assert!(b); }\n",
+    "journeys/who-accepts.rs": "// Guards rights: x\n#[test]\nfn a() { assert!(b); }\n",
   }, ({ its, git, write, now }) => {
     assert.equal(now(), "");
     write("crates/store/src/lib.rs", "// Another reason\nmod a;\npub(crate) mod b;\npub const X: i64 = 1;\n");
@@ -280,4 +303,14 @@ test("each area has guards, and all of them are there", () => {
   for (const name of guardsOfAreas(AREAS)) assert(["journeys", "crates/runner/tests", "crates/host/tests", "crates/packs/tests"].some(folder => existsSync(join(root, folder, `${name}.rs`))), name);
   for (const file of hostTestsOfAreas(AREAS)) assert(existsSync(join(root, file)), file);
   assert(guardsOfAreas(["rights"]).includes("let-a-bot-merge") && guardsOfAreas(["start"]).includes("closed-room") && guardsOfAreas(["data"]).includes("killed-host"));
+});
+
+test("a mark takes nothing away from what a lost test counts for by the lists", () => {
+  for (const [file, is] of [["journeys/go-back.rs", "data"], ["web/tests/host/tries.spec.ts", "start"]]) {
+    const text = file.endsWith(".rs") ? "#[test]\nfn a() {}\n" : "test('a', () => {});\n";
+    folder({ [file]: `// Guards nothing\n${text}` }, ({ write, now }) => {
+      write(file, "// Guards nothing\n");
+      assert.equal(now(), is, file);
+    });
+  }
 });

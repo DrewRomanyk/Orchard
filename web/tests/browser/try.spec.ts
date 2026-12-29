@@ -1,3 +1,4 @@
+// Guards tap, leaves: a tap at a tried page decides nothing about its result
 import type { Page } from "@playwright/test";
 import type { Preview } from "../../src/api/types.ts";
 import { DECIDED } from "../../mock/previews.ts";

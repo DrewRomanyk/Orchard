@@ -1,3 +1,4 @@
+// Guards rights: when an agent may go on in its conversation
 //! The same agent goes on in its own conversation wherever that is safe, and a new one takes over
 //! wherever it is not. The owner reads which of the two it was, and why.
 

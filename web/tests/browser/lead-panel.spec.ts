@@ -1,3 +1,4 @@
+// Guards tap: what a tap at the Lead sends, stops and starts
 import type { Page } from "@playwright/test";
 import { asksFor, audit, chosen, expect, picker, sidebar, takeRow, takes, tapRow, test, type Orchard } from "./orchard.ts";
 

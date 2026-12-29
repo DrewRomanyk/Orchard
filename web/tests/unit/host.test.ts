@@ -1,3 +1,4 @@
+// Guards tap, data: one tap sends one request, and keeps its ID
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Host, together, type Read } from "../../src/api/host.ts";

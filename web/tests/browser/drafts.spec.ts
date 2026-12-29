@@ -1,3 +1,4 @@
+// Guards tap: a draft is read before it goes to the Lead
 import type { Page } from "@playwright/test";
 import type { Draft } from "../../src/api/types.ts";
 import { connected, drafted } from "../../mock/story.ts";

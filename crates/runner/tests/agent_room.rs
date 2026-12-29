@@ -1,3 +1,4 @@
+// Guards room: attacks from inside of an agent's room
 //! Real rooms around a stand-in for a plugin's program, attacked from inside, and a Host that is
 //! killed. The program that plays the Host is this test file itself, started again.
 #![cfg(target_os = "linux")]
