@@ -11,20 +11,40 @@ use std::{
 use serde_json::{Map, Value, json};
 
 use super::{
-    Answered, CodexReader, Ending, Exit, Failure, LogLine, OFF, Reader, Stream, at, is_a_model,
-    is_an_id, quoted,
+    Answered, CodexReader, Ending, Exit, Failure, LineKind, LogLine, OFF, Reader, Stream, at,
+    is_a_model, is_an_id, quoted,
 };
 use crate::{
     adapter::{Became, OwnerWords, Steered},
     step::Todo,
 };
 
-/// What the owner's own setup needs so that nothing of it gets into a run. `codex exec` can leave the
-/// setup out, and the app server cannot.
+/// Who asks. Codex keeps it with each conversation that begins so, see `Codex::forget`.
+pub(super) const NAME: &str = "orchard";
+
+pub(super) const ASKS_SETTINGS: &str = "config/read";
+
+pub(super) fn which_settings(folder: &str) -> Value {
+    json!({ "cwd": folder, "includeLayers": true })
+}
+
+/// The settings of a run, in the words of `--config`, that keep the owner's own setup out of it. `codex exec`
+/// can leave the setup out, and the app server cannot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct LeavesOut {
-    pub settings: Vec<String>,
-    pub features: Vec<String>,
+pub(super) struct LeavesOut(pub Vec<String>);
+
+/// Whether each feature that this Codex knows is on where nobody says anything.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Defaults(HashMap<String, bool>);
+
+impl Defaults {
+    /// As the app server lists them. `None` if some are missing.
+    pub fn of(said: &Value) -> Option<Self> {
+        let all = said["data"].as_array().filter(|all| !all.is_empty())?;
+        let one = |one: &Value| Some((at(one, "/name").into(), one["defaultEnabled"].as_bool()?));
+        let all = all.iter().map(one).collect::<Option<_>>()?;
+        said["nextCursor"].is_null().then_some(Self(all))
+    }
 }
 
 /// They change only how Codex looks to a person, or belong to a feature that is off in a run, or the
@@ -47,12 +67,9 @@ const NO_MATTER: &[&str] = &[
     "tui",
 ];
 
-/// Said to every run, because these hold also where the owner's setup says nothing.
-pub(super) const ALWAYS: &[&str] = &[
-    "notify=[]",
-    "instructions=\"\"",
-    "developer_instructions=\"\"",
-];
+/// What `codex exec` does without being told. Subagents would work with other models than the one that the
+/// owner chose, and turning off the feature `multi_agent` takes them only from older models.
+pub(super) const ALWAYS: &[&str] = &["notify=[]", "agents.enabled=false"];
 
 /// What the run names itself. Without that the owner's setting would count.
 #[derive(Debug, Clone, Copy)]
@@ -63,7 +80,7 @@ pub(super) struct Names {
 
 impl LeavesOut {
     /// `layers` as the app server names them. `Err` says in plain words what Orchard cannot leave out.
-    pub fn of(layers: &Value, names: Names) -> Result<Self, String> {
+    pub fn of(layers: &Value, names: Names, defaults: &Defaults) -> Result<Self, String> {
         let Some(layers) = layers.as_array() else {
             return Err("Codex did not say which settings it follows".into());
         };
@@ -82,41 +99,47 @@ impl LeavesOut {
                     return Err("The project has settings of its own for Codex".into());
                 }
                 _ if all.is_empty() || is_off => {}
-                "user" | "system" => out.leave(all, names)?,
+                "user" | "system" => out.leave(all, names, defaults)?,
                 _ => return Err("Your organization sets how Codex works".into()),
             }
         }
-        out.settings.sort();
-        out.settings.dedup();
-        out.features.sort();
-        out.features.dedup();
+        out.0.sort();
+        out.0.dedup();
         Ok(out)
     }
 
-    fn leave(&mut self, all: &Map<String, Value>, names: Names) -> Result<(), String> {
+    fn leave(
+        &mut self,
+        all: &Map<String, Value>,
+        names: Names,
+        defaults: &Defaults,
+    ) -> Result<(), String> {
         for (name, value) in all {
             match name.as_str() {
                 "model" if names.model => {}
                 "model_reasoning_effort" if names.effort => {}
-                "service_tier" => self.settings.push("service_tier=\"default\"".into()),
+                "service_tier" => self.0.push("service_tier=\"default\"".into()),
                 "mcp_servers" => {
                     for server in value.as_object().into_iter().flat_map(Map::keys) {
                         // One of that name would mix with Orchard's own.
                         if !is_plain(server) || server == "orchard" {
                             return Err("A tool server of yours in Codex has a name that Orchard cannot turn off".into());
                         }
-                        self.settings
-                            .push(format!("mcp_servers.{server}.enabled=false"));
+                        self.0.push(format!("mcp_servers.{server}.enabled=false"));
                     }
                 }
                 "features" => {
                     for (feature, value) in value.as_object().into_iter().flatten() {
-                        let is_known = OFF.contains(&feature.as_str()) || feature == "code_mode";
-                        if value != false && !is_known {
-                            if !is_plain(feature) {
-                                return Err("Orchard cannot turn off a feature of Codex".into());
-                            }
-                            self.features.push(feature.clone());
+                        // The run has its own word for these. A table would mix with that.
+                        if feature == "code_mode" && value.is_object() {
+                            return Err("Your settings of Codex say more about “code_mode” than Orchard can leave out of a run".into());
+                        }
+                        if feature == "code_mode" || OFF.contains(&feature.as_str()) {
+                            continue;
+                        }
+                        // Codex passes over a name that it does not know, and refuses it from Orchard.
+                        if let Some(is_on) = defaults.0.get(feature) {
+                            self.0.push(format!("features.{feature}={is_on}"));
                         }
                     }
                 }
@@ -207,6 +230,7 @@ pub(super) struct Begins {
     /// Codex keeps the thread.
     pub is_kept: bool,
     pub names: Names,
+    pub defaults: Defaults,
     /// As the command line of this run has it.
     pub leaves_out: LeavesOut,
     pub rules: Rules,
@@ -215,7 +239,9 @@ pub(super) struct Begins {
 const HELLO: i64 = 1;
 const SETTINGS: i64 = 2;
 const THREAD: i64 = 3;
-const TURN: i64 = 4;
+const SETTINGS_AGAIN: i64 = 4;
+const TITLE: i64 = 5;
+const TURN: i64 = 6;
 /// And then one more for each message.
 const FIRST_WORDS: i64 = 100;
 
@@ -241,8 +267,7 @@ pub(super) struct TalkReader {
 
 impl TalkReader {
     pub fn new(begins: Begins) -> Self {
-        let about =
-            json!({ "name": "orchard", "title": null, "version": env!("CARGO_PKG_VERSION") });
+        let about = json!({ "name": NAME, "title": null, "version": env!("CARGO_PKG_VERSION") });
         let hello = json!({ "clientInfo": about, "capabilities": null });
         let mut all = Self {
             begins,
@@ -308,6 +333,10 @@ impl TalkReader {
             }
             return;
         }
+        // Without its title the conversation goes on as well.
+        if id == TITLE {
+            return;
+        }
         if said["error"].is_object() {
             let why = at(said, "/error/message").to_owned();
             return self.fails(Ending::said(&why));
@@ -316,19 +345,21 @@ impl TalkReader {
         match id {
             HELLO => {
                 self.say(&json!({ "method": "initialized" }));
-                let about = json!({ "cwd": self.begins.folder, "includeLayers": true });
-                self.ask(SETTINGS, "config/read", &about);
+                self.ask(
+                    SETTINGS,
+                    ASKS_SETTINGS,
+                    &which_settings(&self.begins.folder),
+                );
             }
-            // The owner can have changed them since Orchard looked. No thread began yet.
-            SETTINGS => match LeavesOut::of(&result["layers"], self.begins.names) {
-                Ok(now) if now == self.begins.leaves_out && self.begins.rules.none().is_ok() => {
-                    self.begin();
-                }
-                _ => {
-                    let why = "The settings of Codex changed while it started";
-                    self.fails(Ending::unsure(Failure::Unknown, why));
-                }
-            },
+            // The owner can have changed them since Orchard looked. Codex reads them once more when the thread
+            // begins, so what changes in that moment can start a tool server of theirs. No model hears of it.
+            SETTINGS | SETTINGS_AGAIN if !self.are_as_before(&result["layers"]) => {
+                let why =
+                    "The settings of Codex changed while it started, so no agent began. Try again";
+                self.fails(Ending::unsure(Failure::Changed, why));
+            }
+            SETTINGS => self.begin(),
+            SETTINGS_AGAIN => self.begin_turn(),
             THREAD => {
                 let thread = at(result, "/thread/id");
                 if !is_an_id(thread) {
@@ -339,9 +370,8 @@ impl TalkReader {
                 self.reader.conversation = Some(thread.into());
                 let model = at(result, "/model");
                 self.asks_for = is_a_model(model).then(|| model.into());
-                let turn = json!({ "threadId": thread, "input": input(&self.begins.task) });
-                self.begins.task.clear();
-                self.ask(TURN, "turn/start", &turn);
+                let about = which_settings(&self.begins.folder);
+                self.ask(SETTINGS_AGAIN, ASKS_SETTINGS, &about);
             }
             TURN => self.turn_began(at(result, "/turn/id")),
             _ => {}
@@ -364,6 +394,29 @@ impl TalkReader {
         self.ask(THREAD, method, &thread);
     }
 
+    fn are_as_before(&self, layers: &Value) -> bool {
+        let Begins {
+            names,
+            defaults,
+            leaves_out,
+            rules,
+            ..
+        } = &self.begins;
+        let now = LeavesOut::of(layers, *names, defaults);
+        now.as_ref() == Ok(leaves_out) && rules.none().is_ok()
+    }
+
+    fn begin_turn(&mut self) {
+        // Codex shows such a conversation among the owner's own, so they have to know it there.
+        if self.begins.is_kept && self.begins.earlier.is_none() {
+            let title = json!({ "threadId": self.thread, "name": "An agent of Orchard" });
+            self.ask(TITLE, "thread/name/set", &title);
+        }
+        let turn = json!({ "threadId": self.thread, "input": input(&self.begins.task) });
+        self.begins.task.clear();
+        self.ask(TURN, "turn/start", &turn);
+    }
+
     /// The answer and the notice can come in either order.
     fn turn_began(&mut self, id: &str) {
         if id.is_empty() || self.turn.is_some() || self.is_over {
@@ -377,7 +430,7 @@ impl TalkReader {
 
     fn told(&mut self, event: &Value) -> Vec<LogLine> {
         let params = &event["params"];
-        // A helper has a thread of its own. There is none, and it would not speak for the agent.
+        // A helper has a thread of its own, and does not speak for the agent. A run offers none.
         let other = params["threadId"].as_str();
         if other.is_some_and(|id| !self.thread.is_empty() && id != self.thread) {
             return Vec::new();
@@ -401,9 +454,11 @@ impl TalkReader {
             }
             "model/rerouted" => {
                 let (from, to) = (at(params, "/fromModel"), at(params, "/toModel"));
-                self.reader.model = Answered::new(from, to);
-                return Vec::new();
+                return self.warns(&format!("model rerouted: {from} -> {to}"));
             }
+            // Such as that the provider flagged the account. Warnings about settings have other names, and
+            // are about the owner's, which do not count here.
+            "warning" | "guardianWarning" => return self.warns(at(params, "/message")),
             _ => return Vec::new(),
         };
         let item = &params["item"];
@@ -417,6 +472,12 @@ impl TalkReader {
                 }
                 Vec::new()
             }
+            "subAgentActivity" => match (kind, at(item, "/kind")) {
+                ("item.completed", "started") => {
+                    vec![LogLine::new(LineKind::Problem, "It used a subagent")]
+                }
+                _ => Vec::new(),
+            },
             "contextCompaction" => {
                 self.is_shortened |= kind == "item.completed";
                 Vec::new()
@@ -427,6 +488,12 @@ impl TalkReader {
 
     fn pass(&mut self, event: &Value) -> Vec<LogLine> {
         self.reader.event(event)
+    }
+
+    /// As `codex exec` writes it.
+    fn warns(&mut self, message: &str) -> Vec<LogLine> {
+        let item = json!({ "type": "error", "message": message });
+        self.pass(&json!({ "type": "item.completed", "item": item }))
     }
 
     fn turn_over(&mut self, turn: &Value) -> Vec<LogLine> {
@@ -619,29 +686,44 @@ mod tests {
         ])
     }
 
+    fn defaults() -> Defaults {
+        let one = |(name, is_on): (&str, bool)| json!({ "name": name, "enabled": !is_on, "defaultEnabled": is_on });
+        let all = [
+            ("js_repl", false),
+            ("shell_tool", true),
+            ("view_image", true),
+        ];
+        Defaults::of(&json!({ "data": all.map(one), "nextCursor": null })).unwrap()
+    }
+
     #[test]
     fn whatever_orchard_cannot_leave_out_of_a_run_keeps_the_usual_way() {
-        let of = |config: Value| LeavesOut::of(&user(&config), NAMES);
+        let of = |config: Value| LeavesOut::of(&user(&config), NAMES, &defaults());
         assert_eq!(of(json!({})), Ok(LeavesOut::default()));
         let settings = json!({ "model": "m", "model_reasoning_effort": "high", "tui": { "a": 1 },
             "service_tier": "fast", "mcp_servers": { "b-1": {}, "a": {} },
-            "features": { "js_repl": true, "memories": true, "other": false } });
-        let left = of(settings).unwrap();
+            "features": { "js_repl": true, "shell_tool": false, "view_image": true, "memories": true,
+                "code_mode": true, "nobody_knows_it": true } });
         assert_eq!(
-            left.settings,
+            of(settings).unwrap().0,
             [
+                "features.js_repl=false",
+                "features.shell_tool=true",
+                "features.view_image=true",
                 "mcp_servers.a.enabled=false",
                 "mcp_servers.b-1.enabled=false",
                 "service_tier=\"default\""
             ]
         );
-        assert_eq!(left.features, ["js_repl"]);
+        assert!(of(json!({ "features": { "code_mode": { "x": 1 } } })).is_err());
         for name in [
             "model_provider",
             "model_providers",
             "permissions",
             "shell_environment_policy",
             "sandbox_mode",
+            "instructions",
+            "agents",
             "something_new",
         ] {
             let why = of(json!({ name: {} })).unwrap_err();
@@ -656,19 +738,29 @@ mod tests {
             effort: false,
         };
         for name in ["model", "model_reasoning_effort"] {
-            assert!(LeavesOut::of(&user(&json!({ name: "x" })), nothing).is_err());
+            assert!(LeavesOut::of(&user(&json!({ name: "x" })), nothing, &defaults()).is_err());
         }
         for from in ["project", "mdm", "enterpriseManaged", "something new"] {
             let layers = json!([{ "name": { "type": from }, "config": { "model": "m" } }]);
-            assert!(LeavesOut::of(&layers, NAMES).is_err(), "{from}");
+            assert!(
+                LeavesOut::of(&layers, NAMES, &defaults()).is_err(),
+                "{from}"
+            );
         }
         // Codex turns one on by itself once a thread begins there.
         for config in [json!({}), json!({ "mcp_servers": { "a": {} } })] {
             let layer = json!([{ "name": { "type": "project" }, "config": config,
                 "disabledReason": "not trusted" }]);
-            assert!(LeavesOut::of(&layer, NAMES).is_err(), "{layer}");
+            assert!(
+                LeavesOut::of(&layer, NAMES, &defaults()).is_err(),
+                "{layer}"
+            );
         }
-        assert!(LeavesOut::of(&Value::Null, NAMES).is_err());
+        assert!(LeavesOut::of(&Value::Null, NAMES, &defaults()).is_err());
+        let more = json!({ "data": [{ "name": "a", "defaultEnabled": true }], "nextCursor": "1" });
+        for features in [Value::Null, json!({ "data": [{ "name": "a" }] }), more] {
+            assert!(Defaults::of(&features).is_none(), "{features}");
+        }
     }
 
     #[test]
@@ -694,13 +786,18 @@ mod tests {
     }
 
     fn reader() -> TalkReader {
+        reader_of(false, None)
+    }
+
+    fn reader_of(is_kept: bool, earlier: Option<&str>) -> TalkReader {
         let mut reader = TalkReader::new(Begins {
             folder: "/work".into(),
             task: "The task".into(),
             model: Some("m".into()),
-            earlier: None,
-            is_kept: false,
+            earlier: earlier.map(Into::into),
+            is_kept,
             names: NAMES,
+            defaults: defaults(),
             leaves_out: LeavesOut::default(),
             rules: Rules::default(),
         });
@@ -723,22 +820,46 @@ mod tests {
         all.iter().map(|one| at(one, "/method").into()).collect()
     }
 
+    fn are(reader: &mut TalkReader, id: i64, config: &Value) {
+        let layers = user(config);
+        hears(reader, &json!({ "id": id, "result": { "layers": layers } }));
+    }
+
+    /// Up to the thread, and what it says then.
+    fn with_a_thread(reader: &mut TalkReader, begins: &str) {
+        hears(reader, &json!({ "id": HELLO, "result": {} }));
+        assert_eq!(methods(reader), ["initialized", "config/read"]);
+        are(reader, SETTINGS, &json!({}));
+        assert_eq!(methods(reader), [begins]);
+        let thread = json!({ "thread": { "id": THREAD_ID }, "model": "m" });
+        hears(reader, &json!({ "id": THREAD, "result": thread }));
+        assert_eq!(methods(reader), ["config/read"]);
+        assert_eq!(reader.conversation().as_deref(), Some(THREAD_ID));
+    }
+
     /// Up to the moment in which the agent works.
     fn at_work() -> TalkReader {
         let mut reader = reader();
-        hears(&mut reader, &json!({ "id": HELLO, "result": {} }));
-        assert_eq!(methods(&mut reader), ["initialized", "config/read"]);
-        let layers = user(&json!({}));
-        hears(
-            &mut reader,
-            &json!({ "id": SETTINGS, "result": { "layers": layers } }),
-        );
-        assert_eq!(methods(&mut reader), ["thread/start"]);
-        let thread = json!({ "thread": { "id": THREAD_ID }, "model": "m" });
-        hears(&mut reader, &json!({ "id": THREAD, "result": thread }));
+        with_a_thread(&mut reader, "thread/start");
+        are(&mut reader, SETTINGS_AGAIN, &json!({}));
         assert_eq!(methods(&mut reader), ["turn/start"]);
-        assert_eq!(reader.conversation().as_deref(), Some(THREAD_ID));
         reader
+    }
+
+    /// The owner sees it in Codex among their own, and has to know whose it is.
+    #[test]
+    fn a_new_conversation_that_codex_keeps_gets_a_title_and_goes_on_without_one() {
+        let mut new = reader_of(true, None);
+        with_a_thread(&mut new, "thread/start");
+        are(&mut new, SETTINGS_AGAIN, &json!({}));
+        assert_eq!(methods(&mut new), ["thread/name/set", "turn/start"]);
+        let no = json!({ "code": -32600, "message": "no" });
+        hears(&mut new, &json!({ "id": TITLE, "error": no }));
+        assert!(!new.has_said_all());
+        let mut later = reader_of(true, Some(THREAD_ID));
+        with_a_thread(&mut later, "thread/resume");
+        are(&mut later, SETTINGS_AGAIN, &json!({}));
+        assert_eq!(methods(&mut later), ["turn/start"]);
     }
 
     fn begins(reader: &mut TalkReader) {
@@ -836,18 +957,79 @@ mod tests {
     }
 
     #[test]
-    fn no_thread_begins_with_other_settings_than_those_that_orchard_looked_at() {
-        let mut reader = reader();
-        hears(&mut reader, &json!({ "id": HELLO, "result": {} }));
-        requests(&mut reader);
-        let layers = user(&json!({ "mcp_servers": { "new": {} } }));
-        hears(
+    fn no_model_is_asked_with_other_settings_than_those_that_orchard_looked_at() {
+        let new = json!({ "mcp_servers": { "new": {} } });
+        for has_a_thread in [false, true] {
+            let mut reader = reader();
+            let id = match has_a_thread {
+                false => {
+                    hears(&mut reader, &json!({ "id": HELLO, "result": {} }));
+                    requests(&mut reader);
+                    SETTINGS
+                }
+                true => {
+                    with_a_thread(&mut reader, "thread/start");
+                    SETTINGS_AGAIN
+                }
+            };
+            are(&mut reader, id, &new);
+            assert_eq!(requests(&mut reader), [] as [Value; 0]);
+            assert!(reader.has_said_all());
+            assert!(reader.did_nothing());
+            let exit = Exit {
+                code: Some(0),
+                signal: None,
+            };
+            let ending = reader.end(exit);
+            let is_changed = matches!(
+                &ending,
+                Ending::Failed {
+                    failure: Failure::Changed,
+                    ..
+                }
+            );
+            assert!(is_changed, "{ending:?}");
+        }
+    }
+
+    #[test]
+    fn what_codex_warns_of_is_in_the_log() {
+        let mut reader = at_work();
+        begins(&mut reader);
+        let rerouted = json!({ "threadId": THREAD_ID, "turnId": "turn-1", "fromModel": "m",
+            "toModel": "other", "reason": "highRiskCyberActivity" });
+        let flagged = json!({ "threadId": THREAD_ID, "message": "Your account was flagged" });
+        let mut lines = hears(
             &mut reader,
-            &json!({ "id": SETTINGS, "result": { "layers": layers } }),
+            &json!({ "method": "model/rerouted", "params": rerouted }),
         );
-        assert_eq!(requests(&mut reader), [] as [Value; 0]);
-        assert!(reader.has_said_all());
-        assert!(reader.did_nothing());
+        lines.extend(hears(
+            &mut reader,
+            &json!({ "method": "warning", "params": flagged }),
+        ));
+        assert_eq!(Reader::answered(&mut reader), Answered::new("m", "other"));
+        let lines: Vec<_> = lines.iter().map(|line| (line.kind, &*line.text)).collect();
+        let expected = ["model rerouted: m -> other", "Your account was flagged"];
+        assert_eq!(lines, expected.map(|text| (LineKind::Problem, text)));
+    }
+
+    /// A run offers none, so whoever reads the log has to learn of one.
+    #[test]
+    fn a_subagent_is_told_once() {
+        let mut reader = at_work();
+        begins(&mut reader);
+        let mut lines = Vec::new();
+        for method in ["item/started", "item/completed"] {
+            let item = json!({ "type": "subAgentActivity", "id": "i", "kind": "started",
+                "agentThreadId": "t", "agentPath": "/root/helper" });
+            let params = json!({ "threadId": THREAD_ID, "turnId": "turn-1", "item": item });
+            lines.extend(hears(
+                &mut reader,
+                &json!({ "method": method, "params": params }),
+            ));
+        }
+        let lines: Vec<_> = lines.iter().map(|line| (line.kind, &*line.text)).collect();
+        assert_eq!(lines, [(LineKind::Problem, "It used a subagent")]);
     }
 
     #[test]

@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     fs, mem,
     path::{Path, PathBuf},
+    process::Command,
     sync::atomic::AtomicBool,
     time::Duration,
 };
@@ -18,7 +19,7 @@ use super::{
     probe::{self, Next, Talked},
     started_by, steers, text, whole,
 };
-use talk::{Begins, LeavesOut, Names, Rules, TalkReader};
+use talk::{Begins, Defaults, LeavesOut, Names, Rules, TalkReader};
 
 use crate::{
     error::{Result, refused},
@@ -111,29 +112,32 @@ impl Codex {
         args.extend(QUIET.iter().flat_map(|setting| ["--config", setting]));
         args.extend(OFF.iter().flat_map(|feature| ["--disable", feature]));
         let command = probe::question(&self.program, &args, OWN, &[]);
-        let about =
-            json!({ "name": "orchard", "title": null, "version": env!("CARGO_PKG_VERSION") });
-        let hello = json!({ "id": 1, "method": "initialize",
-            "params": { "clientInfo": about, "capabilities": null } });
-        let begin = json!({ "method": "initialized" });
-        let ask = json!({ "id": 2, "method": method, "params": params });
-        let mut has_begun = false;
-        probe::talk(command, format!("{hello}\n"), left::LIMIT, stop, |line| {
-            let mut said: Value = serde_json::from_str(line).unwrap_or_default();
-            match (said["id"].as_i64(), said.get("result").is_some()) {
-                // It only tells something.
-                (None, _) if said["id"].is_null() => Next::Wait,
-                (Some(1), true) if !mem::replace(&mut has_begun, true) => {
-                    Next::Say(format!("{begin}\n{ask}\n"))
-                }
-                (Some(2), true) => Next::Done(Ok(said["result"].take())),
-                (Some(2), false) if said["error"].is_object() => {
-                    Next::Done(Err(at(&said, "/error/message").into()))
-                }
-                // It wants something, such as a sign-in.
-                _ => Next::Stop,
-            }
+        let said = asks(command, stop, &Value::Null, [(method, params)])?;
+        Ok(match said {
+            Talked::Said(said) => Talked::Said(said.map(|[one]| one)),
+            Talked::TooSlow => Talked::TooSlow,
+            Talked::Stopped => Talked::Stopped,
         })
+    }
+
+    /// What Codex says about its setup when it is started just as this run would be: the settings with their
+    /// sources, its features, and whether another device controls it. `None` also if this version does not
+    /// know one of Orchard's own settings, because then it ends at once.
+    fn look(&self, args: &[String], env: &[(String, String)], folder: &Path) -> Option<[Value; 3]> {
+        let args: Vec<&str> = args.iter().map(|arg| &**arg).collect();
+        let mut command = probe::question(&self.program, &args, &[], &[]);
+        command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+        // It answers the last one only to whoever says that they know its experiments.
+        let can = json!({ "experimentalApi": true });
+        let all = [
+            (talk::ASKS_SETTINGS, talk::which_settings(&text(folder))),
+            ("experimentalFeature/list", json!({ "limit": 1000 })),
+            ("remoteControl/status/read", Value::Null),
+        ];
+        match asks(command, &AtomicBool::new(false), &can, all) {
+            Ok(Talked::Said(said)) => said.ok(),
+            _ => None,
+        }
     }
 
     /// Like [`Self::ask`], for whoever only needs the answer.
@@ -244,6 +248,54 @@ impl Codex {
         }
         Ok((args, env))
     }
+}
+
+/// Asks an app server all of this at once.
+fn asks<const N: usize>(
+    command: Command,
+    stop: &AtomicBool,
+    can: &Value,
+    all: [(&str, Value); N],
+) -> std::io::Result<Talked<std::result::Result<[Value; N], String>>> {
+    let about = json!({ "name": talk::NAME, "title": null, "version": env!("CARGO_PKG_VERSION") });
+    let hello = json!({ "id": 1, "method": "initialize",
+        "params": { "clientInfo": about, "capabilities": can } });
+    let mut says = format!("{}\n", json!({ "method": "initialized" }));
+    for (id, (method, params)) in (2..).zip(all) {
+        says += &format!(
+            "{}\n",
+            json!({ "id": id, "method": method, "params": params })
+        );
+    }
+    let mut has_begun = false;
+    let mut answers = [const { None }; N];
+    probe::talk(command, format!("{hello}\n"), left::LIMIT, stop, |line| {
+        let mut said: Value = serde_json::from_str(line).unwrap_or_default();
+        // It only tells something.
+        if said["id"].is_null() {
+            return Next::Wait;
+        }
+        let id = said["id"].as_i64();
+        let is_answer = said.get("result").is_some();
+        if id == Some(1) && is_answer && !mem::replace(&mut has_begun, true) {
+            return Next::Say(mem::take(&mut says));
+        }
+        let mine = id.and_then(|id| answers.get_mut(usize::try_from(id - 2).ok()?));
+        match mine {
+            Some(mine) if is_answer => *mine = Some(said["result"].take()),
+            Some(_) if said["error"].is_object() => {
+                return Next::Done(Err(at(&said, "/error/message").into()));
+            }
+            // It wants something, such as a sign-in.
+            _ => return Next::Stop,
+        }
+        match answers.iter().all(Option::is_some) {
+            true => Next::Done(Ok(answers
+                .each_mut()
+                .map(|one| one.take().unwrap_or_default()))),
+            false => Next::Wait,
+        }
+    })
 }
 
 /// The task, and what every agent there has to know.
@@ -399,14 +451,27 @@ impl Adapter for Codex {
             Some(id) => vec![id.clone()],
             // The run ended before anybody heard the ID. No other run ever began in its folder.
             None => {
-                let about = json!({ "cwd": text(folder), "sourceKinds": ["exec", "appServer"],
-                    "modelProviders": [] });
+                // It calls what an app server began "vscode", whoever asked for it.
+                let about = json!({ "cwd": text(folder), "modelProviders": [],
+                    "sourceKinds": ["exec", "vscode", "appServer"] });
                 let Some(said) = self.answer("thread/list", about) else {
                     return refused("Codex did not say which conversations it keeps");
                 };
-                let all = said["data"].as_array().into_iter().flatten();
-                let ours = all.filter(|one| at(one, "/cwd") == text(folder));
-                ours.map(|one| at(one, "/id").to_owned()).collect()
+                let mut ours = Vec::new();
+                for one in said["data"].as_array().into_iter().flatten() {
+                    if at(one, "/cwd") != text(folder) {
+                        continue;
+                    }
+                    match (at(one, "/source"), at(one, "/originator")) {
+                        ("exec", _) | (_, talk::NAME) => ours.push(at(one, "/id").to_owned()),
+                        (_, "") => {
+                            return refused("Codex did not say who began a conversation there");
+                        }
+                        // The owner can have opened the folder with a Codex of their own.
+                        _ => {}
+                    }
+                }
+                ours
             }
         };
         for id in ids {
@@ -455,7 +520,8 @@ impl Adapter for Codex {
         }
         let alone = ["--ignore-user-config", "--ignore-rules", "--strict-config"];
         args.extend(alone.map(Into::into));
-        // `resume` refuses this one. Turning off `multi_agent` below does the same.
+        // `resume` refuses this one, and a conversation that began without them stays so. Turning off
+        // `multi_agent` is not enough: newer models have them from another feature.
         if earlier.is_none() {
             args.push("--no-subagents".into());
         }
@@ -511,23 +577,9 @@ impl Adapter for Codex {
                 return Ok(Talks::No(why.into()));
             }
         }
-        // An account that is paid by use has a home of its own without any settings.
-        let mut leaves_out = LeavesOut::default();
-        if self.by_use.is_none() {
-            let about = json!({ "cwd": text(&assignment.folder), "includeLayers": true });
-            let said = self.answer("config/read", about).unwrap_or_default();
-            leaves_out = match LeavesOut::of(&said["layers"], names) {
-                Ok(leaves_out) => leaves_out,
-                Err(why) => return Ok(Talks::No(why)),
-            };
-        }
         let mut args: Vec<String> = ["app-server", "--listen", "stdio://"]
             .map(Into::into)
             .into();
-        // It would also refuse what an older or a newer Codex left in the owner's settings.
-        if self.by_use.is_some() {
-            args.push("--strict-config".into());
-        }
         args.extend(rest);
         let own = talk::ALWAYS.iter().map(|one| (*one).to_owned());
         let own = own.chain(talk::named(model));
@@ -541,11 +593,26 @@ impl Adapter for Codex {
         // set is in `.codex`, and with that no thread begins, see `Rules`.
         let folder = quoted(&text(&assignment.folder));
         let own = own.chain([format!("projects={{{folder}={{trust_level=\"trusted\"}}}}")]);
-        for setting in own.chain(plan).chain(leaves_out.settings.iter().cloned()) {
+        for setting in own.chain(plan) {
             args.extend(["--config".into(), setting]);
         }
-        for feature in &leaves_out.features {
-            args.extend(["--disable".into(), feature.clone()]);
+        let Some([settings, features, remote]) = self.look(&args, &env, &assignment.folder) else {
+            let why = "This version of Codex did not answer what Orchard has to know before";
+            return Ok(Talks::No(why.into()));
+        };
+        // Whoever controls it from there could also give orders outside of the sandbox.
+        if at(&remote, "/status") != "disabled" {
+            return Ok(Talks::No("Codex lets another device control it".into()));
+        }
+        let Some(defaults) = Defaults::of(&features) else {
+            return Ok(Talks::No("Codex did not say which features it has".into()));
+        };
+        let leaves_out = match LeavesOut::of(&settings["layers"], names, &defaults) {
+            Ok(leaves_out) => leaves_out,
+            Err(why) => return Ok(Talks::No(why)),
+        };
+        for setting in &leaves_out.0 {
+            args.extend(["--config".into(), setting.clone()]);
         }
         let reader = TalkReader::new(Begins {
             folder: text(&assignment.folder),
@@ -554,6 +621,7 @@ impl Adapter for Codex {
             earlier: earlier.map(Into::into),
             is_kept: kept.is_some(),
             names,
+            defaults,
             leaves_out,
             rules,
         });
@@ -667,8 +735,11 @@ impl CodexReader {
                     self.trouble.went_on();
                 }
                 let over = kind == "item.completed";
-                if is_error && over {
-                    self.model = rerouted(at(item, "/message"));
+                if is_error
+                    && over
+                    && let Some(answered) = rerouted(at(item, "/message"))
+                {
+                    self.model = Some(answered);
                 }
                 match at(item, "/type") {
                     "collab_tool_call" => self.helpers(item, over),

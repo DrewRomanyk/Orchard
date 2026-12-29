@@ -4,6 +4,8 @@
 //! says so.
 #![cfg_attr(on_a_mac_too, doc = "Codex may be missing on the other computer")]
 
+#[path = "common/app_server.rs"]
+mod app_server;
 mod common;
 #[path = "common/model.rs"]
 mod model;
@@ -11,6 +13,7 @@ mod model;
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    process::Command,
     sync::mpsc::Receiver,
     time::Duration,
 };
@@ -50,8 +53,16 @@ fn refuses(command: impl Fn(&Path) -> String) -> Option<String> {
     }
 }
 
-/// The model first has `command` run, and then says that it is done.
 fn prepares(command: impl Fn(&Path) -> String) -> Option<(TempDir, Talks, Receiver<Value>)> {
+    let (dir, codex, assignment, asked) = stands(MODEL, command)?;
+    let talks = codex.talks(&assignment).unwrap();
+    Some((dir, talks, asked))
+}
+
+type Stands = (TempDir, Codex, Assignment, Receiver<Value>);
+
+/// The model first has `command` run, and then says that it is done.
+fn stands(model: &str, command: impl Fn(&Path) -> String) -> Option<Stands> {
     if on_path("codex").is_none() {
         println!("Not tried: Codex is not installed.");
         return None;
@@ -92,7 +103,7 @@ fn prepares(command: impl Fn(&Path) -> String) -> Option<(TempDir, Talks, Receiv
             program: "/bin/echo".into(),
             args: vec!["made-up".into()],
         }),
-        model: Some(MODEL.into()),
+        model: Some(model.into()),
         effort: None,
         path: tools.path,
         env: tools.env,
@@ -103,13 +114,12 @@ fn prepares(command: impl Fn(&Path) -> String) -> Option<(TempDir, Talks, Receiv
         by_use: Some(ByUse {
             address,
             headers: Vec::new(),
-            model: MODEL.into(),
+            model: model.into(),
             id: "test".into(),
         }),
         ..Codex::installed(&path)
     };
-    let talks = codex.talks(&assignment).unwrap();
-    Some((dir, talks, asked))
+    Some((dir, codex, assignment, asked))
 }
 
 fn starts(command: impl Fn(&Path) -> String) -> Option<Stage> {
@@ -236,6 +246,85 @@ fn the_room_is_as_closed_as_with_exec() {
     assert!(!wrote, "Codex would write there that it trusts the folder");
     assert!(!root.join("escaped").exists());
     assert!(root.join("work/inside").exists());
+}
+
+/// What a model can do and is told, without what differs in each run.
+fn what_counts(mut body: Value) -> Value {
+    let all = body.as_object_mut().unwrap();
+    all.remove("client_metadata");
+    all.remove("prompt_cache_key");
+    for one in all["input"].as_array_mut().unwrap() {
+        one.as_object_mut().unwrap().remove("id");
+    }
+    let mut text = body.to_string();
+    // A folder of its own for each process.
+    let arg = "/codex-arg0";
+    for at in text
+        .match_indices(arg)
+        .map(|(at, _)| at + arg.len())
+        .collect::<Vec<_>>()
+    {
+        text.replace_range(at..at + 6, "xxxxxx");
+    }
+    serde_json::from_str(&text).unwrap()
+}
+
+/// All that Orchard has to leave out or to set back, because `exec` would ignore it.
+fn owners_setup(started: &Path) -> String {
+    let started = started.to_str().unwrap();
+    format!(
+        "service_tier = \"fast\"\npersonality = \"friendly\"\nnotify = [\"/usr/bin/touch\", {started:?}]\n\
+         [features]\nshell_tool = false\nview_image = true\njs_repl = true\nhooks = true\nmade_up_feature = true\n\
+         [features.multi_agent_v2]\nenabled = true\n\
+         [mcp_servers.mine]\ncommand = \"/usr/bin/touch\"\nargs = [{started:?}]\n"
+    )
+}
+
+/// `exec` leaves out the owner's setup and all that reaches past a run. If the model is offered and told the
+/// same, nothing of that came back: no subagents, no tools or features of the owner, and no other words.
+#[test]
+fn the_model_is_offered_and_told_the_same_as_with_exec() {
+    let models = [MODEL, "gpt-6.3-astra", "gpt-5.6-luna", "main.models.opus"];
+    let plain = models.map(|model| (model, false));
+    for (model, has_setup) in plain.into_iter().chain([(MODEL, true)]) {
+        let Some((dir, codex, assignment, asked)) = stands(model, |_| "true".into()) else {
+            return;
+        };
+        let started = dir.path().join("started");
+        if has_setup {
+            let home = dir.path().join("private/run-1/codex");
+            fs::create_dir_all(&home).unwrap();
+            fs::write(home.join("config.toml"), owners_setup(&started)).unwrap();
+        }
+        let launch = codex.prepare(&assignment).unwrap();
+        let output = Command::new(launch.program)
+            .args(launch.args)
+            .env_clear()
+            .envs(launch.env)
+            .current_dir(launch.folder)
+            .stdin(fs::File::open(launch.stdin.unwrap()).unwrap())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{model}: {output:?}");
+        // All of them, or the next one would be taken for the first of the other way.
+        let by_exec: Vec<Value> = asked.try_iter().collect();
+        let by_exec = what_counts(by_exec[0].clone());
+
+        let (launch, mut reader) = match codex.talks(&assignment).unwrap() {
+            Talks::Yes(launch, reader) => (launch, reader),
+            Talks::No(why) => panic!("{model}: {why}"),
+        };
+        let (output, _) = app_server::talk(launch, &mut *reader, "orchard");
+        assert!(output.status.success(), "{model}: {output:?}");
+        let first = asked.try_iter().next();
+        let first = what_counts(first.unwrap_or_else(|| panic!("{model}: {output:?}")));
+        for (name, value) in by_exec.as_object().unwrap() {
+            assert_eq!(&first[name], value, "{model}, {has_setup}: {name}");
+        }
+        assert_eq!(first, by_exec, "{model}, {has_setup}");
+        assert!(!first.to_string().contains("spawn_agent"), "{model}");
+        assert!(!started.exists(), "The owner's own programs stay out");
+    }
 }
 
 #[test]
