@@ -141,6 +141,8 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
    Strict: no
    ```
 
+   The second line has nothing but `no` or the areas, and the reasons stand below it. Each area that it names counts, also behind a "no". Afterwards `node scripts/merge.mjs status <number>` says if it was read as more than the files ask for.
+
    Any other end than "nothing open" stops the merge until the same reader says "nothing open" of that commit or a later one. So does every other comment, because it may say no. Begin yours with "Answer" if it says nothing against the merge.
 
 3. **The keeper of `main`** merges it. GitHub then checks the whole of `main`.

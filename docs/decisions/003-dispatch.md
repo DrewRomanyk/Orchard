@@ -41,9 +41,11 @@ A restart of a dead session counts as a new worker, because the first process mi
 
 ### A Lead may start workers
 
-**Accepted on 2026-12-22. Not built, see issue old-8.** A Lead that the owner started may start any workers for its project, also Claude workers on a Claude subscription. A project or an initiative limits how many tasks run at once.
+**Accepted on 2026-12-22. Not built, see issue old-8.** A Lead that the owner started may start any workers for its project, but none on a Claude subscription. A project or an initiative limits how many tasks run at once.
 
-Anthropic says that `claude -p` and third-party apps [draw from the limits of the plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). No page says whether a Claude session may start others through a separate tool. The remaining risk is Drew's choice. A comment from somebody else and an automatic restart still never start work on a Claude subscription.
+**On a Claude subscription a Lead alone never starts anything, since 2026-12-28.** Nothing runs there unless the owner approved it for that task or action. This replaces the choice of 2026-12-22, which let such a Lead start Claude workers too. One yes of the owner may name several tasks, such as a Lead's list, if it says for each that it runs on the Claude plan.
+
+Anthropic says that `claude -p` and third-party apps [draw from the limits of the plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). No page says whether a Claude session may start others through a separate tool. A comment from somebody else and an automatic restart still never start work on a Claude subscription.
 
 ### Which models a tool offers
 
