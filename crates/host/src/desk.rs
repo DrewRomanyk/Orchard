@@ -188,6 +188,8 @@ desk! {
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
         downloads(project: &str) -> Downloads;
+        /// How many tasks use each workflow now.
+        workflow_uses() -> Vec<WorkflowUse>;
         /// Who accepts what, as the owner set it.
         who_accepts(project: &str) -> WhoAccepts;
         /// Who may trigger the actions of kinds, as the owner set it.

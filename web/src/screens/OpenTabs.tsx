@@ -8,6 +8,7 @@ import type { OpenTab, OpenTabs } from "../frame/Tabs.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
 import { ToolSign } from "../talk/ToolSign.tsx";
 import { textAt } from "../ui/design.ts";
+import { readAcceptsPanel, readFlowPanel } from "../ui/flow.ts";
 import { thingWord, whatItIs } from "../ui/kinds.ts";
 import { sharing, tabWith, threadName } from "../ui/phases.ts";
 import { closeInto, closePanel, hasLeft, leavesWithStep, passBy, toTab, type Place } from "../ui/route.ts";
@@ -133,6 +134,15 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
     case "log": {
       const begins = work.threads?.find(({ id }) => id === of.join("."))?.begins;
       return { name: "Log", more: begins, whole: `The log of its runs${begins ? `: ${begins}` : ""}`, icon: plainIcon(List) };
+    }
+    case "flow": {
+      const part = readFlowPanel(of.join("."))?.part;
+      const name = !part || part.is === "step" ? "Step" : part.is === "phase" ? "Phase" : "Brief";
+      return { name, whole: part && part.is !== "design" ? `${name} ${part.name}` : name, icon: plainIcon(List) };
+    }
+    case "accepts": {
+      const project = work.projects?.find(({ id }) => id === readAcceptsPanel(of.join("."))?.project)?.name;
+      return { name: "Who accepts", more: project, whole: `Who accepts results${project ? ` in ${project}` : ""}`, icon: plainIcon(Check) };
     }
     case "turn": return { name: "New task", whole: "New task from this thread", icon: plainIcon(ToTask) };
     case "action": return { name: "Action", whole: "Action", icon: plainIcon(Bolt) };

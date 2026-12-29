@@ -2634,6 +2634,15 @@ sent! {
         accept: SuggestedAccept,
     }
 
+    /// How many tasks that are not over use a workflow. One that no such task uses is left out.
+    struct WorkflowUse {
+        workflow: Id,
+        tasks: i64,
+        /// So many of them keep another text of it than a new task gets, because it changed since they
+        /// were made. A task never changes its own.
+        earlier: i64,
+    }
+
     struct SuggestedAccept {
         by: SuggestedWho,
         /// What has to hold for exactly the commit of the result.
