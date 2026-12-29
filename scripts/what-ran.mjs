@@ -25,6 +25,8 @@ export const PASSED_THE_WHOLE = "Passed the whole";
 export const AT_GITHUB = "Linux at GitHub";
 /** Both that run the whole of `main`. */
 export const WHOLES = ["Linux", AT_GITHUB];
+/** The step of the tests that only a computer of GitHub plays, because they change the computer of whoever runs them. */
+export const ONLY_AT_GITHUB = "Rust: Orchard as a service";
 /** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */
 export const lastLinux = (statuses, context = "Linux") => statuses.find(one => one.context === context && ["success", "failure"].includes(one.state));
 /** How the status of `main` begins if each test that failed passed in all tries. Any other failure is real. */

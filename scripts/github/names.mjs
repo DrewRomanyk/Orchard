@@ -7,20 +7,22 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lastLinux, onlyIn, TEST, WHOLES } from "../what-ran.mjs";
+import { logOf } from "./logs.mjs";
+import { AT_GITHUB, lastLinux, ONLY_AT_GITHUB, onlyIn, TEST, WHOLES } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url)), folder = join(root, "target/names"), [commit, ...more] = process.argv.slice(2);
 if (!/^[0-9a-f]{40}$/.test(commit ?? "") || more.length > 0) {
   console.error("Usage: node scripts/github/names.mjs <the whole ID of a commit of main>");
   process.exit(2);
 }
-const ask = what => execFileSync("gh", ["api", `repos/{owner}/{repo}/${what}`], { cwd: root, encoding: "utf8", maxBuffer: 2 ** 28, timeout: 120_000 });
+const gh = words => execFileSync("gh", words, { cwd: root, encoding: "utf8", maxBuffer: 2 ** 28, timeout: 120_000, stdio: ["ignore", "pipe", "pipe"] });
+const ask = what => gh(["api", `repos/{owner}/{repo}/${what}`]);
 const statuses = JSON.parse(ask(`commits/${commit}/statuses?per_page=100`));
 const runs = WHOLES.map((context) => {
   const its = lastLinux(statuses, context), id = /\/actions\/runs\/(\d+)$/.exec(its?.target_url ?? "")?.[1];
   if (!id) throw new Error(`"${context}" has no result at this commit.`);
   const job = JSON.parse(ask(`actions/runs/${id}/jobs?per_page=100`)).jobs.find(({ name }) => ["Check", "Result"].includes(name));
-  const tests = ask(`actions/jobs/${job.id}/logs`).split("\n").flatMap(line => /^\S+ (.*?)\r?$/.exec(line)?.[1].startsWith(TEST) ? [line.trimEnd().slice(line.indexOf(TEST) + TEST.length)] : []);
+  const tests = logOf(gh, job.id).split("\n").flatMap(line => /^\S+ (.*?)\r?$/.exec(line)?.[1].startsWith(TEST) ? [line.trimEnd().slice(line.indexOf(TEST) + TEST.length)] : []);
   if (tests.length === 0) throw new Error(`The log of "${context}" names no test. Runs from before 2026-12-29 name none.`);
   const file = join(folder, `${commit.slice(0, 9)}-${context.replaceAll(" ", "-")}.txt`);
   mkdirSync(folder, { recursive: true });
@@ -29,7 +31,8 @@ const runs = WHOLES.map((context) => {
   return { context, tests };
 });
 for (const [one, other] of [runs, runs.toReversed()]) {
-  const only = onlyIn(one.tests, other.tests);
+  const all = onlyIn(one.tests, other.tests), isIts = test => one.context === AT_GITHUB && test.split("  ")[1] === ONLY_AT_GITHUB, only = all.filter(test => !isIts(test));
+  if (only.length < all.length) console.log(`\n${all.length - only.length} of "${ONLY_AT_GITHUB}", which no other computer plays, do not count here.`);
   console.log(`\nOnly in "${one.context}": ${only.length}${only.map(test => `\n  ${test}`).join("")}`);
   if (only.length > 0) process.exitCode = 1;
 }
