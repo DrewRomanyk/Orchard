@@ -17,9 +17,9 @@ use orchard_core::{
 };
 use orchard_store::{
     Accepts, Asked, Asking, ByItself, CheckLook, CheckOn, CheckState, Choice, Decide, Finished,
-    Handed, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, Order, ResultView, Running,
-    Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, StartsByItself, Store, ToAccept, Verdict,
-    Wording,
+    Handed, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, Order, PhaseSummary, ResultView,
+    Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, StartsByItself, Store, ToAccept,
+    Verdict, Wording,
 };
 use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
 
@@ -228,6 +228,10 @@ impl Trial {
         let after: i64 = sqlx::query_scalar(changes).fetch_one(&self.0.raw).await?;
         assert!(after > before, "an open page hears of it");
         assert_eq!(self.found().await?, [], "once");
+        assert!(!self.look(&one, touched).await?, "not even again");
+        let mut phases = self.phases_of(result).await?.into_iter();
+        let phase = phases.find(|one| one.result.as_ref().is_some_and(|one| one.id == result));
+        assert!(!phase.unwrap().checks_first, "it is the owner's now");
         let looked = self.view(result).await?.looked.expect("it was looked at");
         assert_eq!(looked.because.as_deref(), Some(why));
         self.stays_open(result).await
@@ -240,6 +244,13 @@ impl Trial {
     }
 
     async fn view(&self, result: &str) -> Result<ResultView> {
+        let phases = self.phases_of(result).await?.into_iter();
+        let mut results = phases.filter_map(|one| one.result);
+        Ok(results.find(|one| one.id == result).unwrap())
+    }
+
+    /// The steps of the task that this result belongs to.
+    async fn phases_of(&self, result: &str) -> Result<Vec<PhaseSummary>> {
         let task: String = sqlx::query_scalar(
             "SELECT p.task FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
             WHERE r.id=?",
@@ -247,9 +258,13 @@ impl Trial {
         .bind(result)
         .fetch_one(&self.0.raw)
         .await?;
-        let view = self.store().task("home", &task).await?.unwrap();
-        let mut results = view.summary.phases.into_iter().filter_map(|one| one.result);
-        Ok(results.find(|one| one.id == result).unwrap())
+        Ok(self
+            .store()
+            .task("home", &task)
+            .await?
+            .unwrap()
+            .summary
+            .phases)
     }
 
     async fn status(&self, task: &str, at: usize) -> Result<Status> {
@@ -456,6 +471,7 @@ async fn without_that_yes_and_at_its_last_step_the_owner_accepts() -> Result<()>
     let handed = done(trial.0.start_on(&task, BUILD, "base").await?);
     trial.store().lease(&handed.worker, order().policy).await?;
     let result = trial.hands_in(&handed, &task, &[], None).await?;
+    assert!(!trial.checks_first(&task, BUILD).await?);
     trial.check(CheckState::Pass).await?;
     assert_eq!(trial.found().await?, []);
     trial.stays_open(&result).await
