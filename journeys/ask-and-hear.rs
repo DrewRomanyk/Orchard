@@ -1707,6 +1707,10 @@ async fn upgrade_from(version: i64, dump: &str) -> Result<()> {
     }
     assert_eq!(columns(&file).await?, columns(&fresh).await?, "{version}");
     for (table, columns) in columns(&older).await? {
+        // A view that went with the plugins. The rows that it read are compared like all others.
+        if table == "risks" {
+            continue;
+        }
         let [was, is] = [&older, &file].map(|file| rows(file, &table, &columns));
         assert_eq!(is.await?, was.await?, "{version}, {table}");
     }
