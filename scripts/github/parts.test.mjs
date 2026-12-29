@@ -349,7 +349,7 @@ function asJob(command, { event, told = [], its = plan, here = new URL(".", impo
     told.forEach((one, number) => writeFileSync(at(`told/${number}.json`), JSON.stringify(one)));
     const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("parts.mjs", here)), command], { encoding: "utf8", env: { ...env, PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
       RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
-    return { status, said: stdout + stderr, asked: read("asked").split("\n"), output: read("output"), summary: read("summary") };
+    return { status, said: stdout + stderr, asked: read("asked").split("\n"), output: read("output"), summary: read("summary"), kept: read("told/plan.json") };
   } finally {
     rmSync(folder, { recursive: true });
   }
@@ -498,14 +498,18 @@ test("a last job that cannot begin or breaks leaves no status behind that says t
 });
 
 test("a check takes more computers for the pages only if GitHub says that no other one waits, and all parts know that", () => {
+  const large = { ...plan, steps: plan.steps.map(one => one.name === PAGES ? { ...one, seconds: 99_999 } : one) };
   const copy = mkdtempSync(path(tmpdir(), "planned-")), here = pathToFileURL(`${copy}/scripts/github/`);
   try {
     cpSync(new URL("..", import.meta.url), path(copy, "scripts"), { recursive: true });
-    writeFileSync(path(copy, "scripts/check.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync(process.argv.at(-1), ${JSON.stringify(JSON.stringify({ commit: SHA, steps: [{ name: PAGES, kind: "pages", seconds: 99_999 }] }))});`);
+    writeFileSync(path(copy, "scripts/check.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync(process.argv.at(-1), ${JSON.stringify(JSON.stringify(large))});`);
     const parts = (env) => {
       const its = asJob("plan", { event: pullOf(OWN), here, env, programs: { git: `echo ${OLD}` } });
       assert.equal(its.status, 0, its.said);
-      return JSON.parse(/^alone=(.+)$/m.exec(its.output)[1]).length;
+      // The last job counts them again, from what the plan put down.
+      const told = good({ ...large, othersWait: env.OTHERS_WAIT !== "no" }), joined = asJob("join", { event: pullOf(OWN), its: JSON.parse(its.kept), told });
+      assert.match(joined.asked.join("\n"), /state=success/, joined.said);
+      return JSON.parse(/^alone=(.+)$/m.exec(its.output)[1]).filter(one => one.startsWith("pages")).length;
     };
     assert.deepEqual([parts({ OTHERS_WAIT: "no" }), parts({ OTHERS_WAIT: "yes" }), parts({ OTHERS_WAIT: "" }), parts({})], [5, 3, 3, 3]);
   } finally {

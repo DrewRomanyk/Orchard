@@ -113,5 +113,5 @@ export function guardsOfPage(root) {
   const folder = "web/tests/browser", names = readdirSync(join(root, folder)).filter(name => name.endsWith(".spec.ts")).sort();
   return names.filter(name => whatGuards(`${folder}/${name}`, readFileSync(join(root, folder, name), "utf8"))).map(name => name.replace(".spec.ts", ""));
 }
-/** Those of them about the closed frame, rights, signing in and what a tap decides. They come first, and a change of rights plays them on the screen of a phone too. */
+/** Those of them about the closed frame, rights, signing in and what a tap decides. A check with a limit of time plays only these of them, so that its repeats and slow tests of Rust keep theirs. A change of rights plays them on the screen of a phone too. */
 export const GUARDS_OF_PAGE = ["accepts", "app", "artifacts", "connected-tools", "decisions", "journey", "pause", "plugins", "proof", "pull-request"];
