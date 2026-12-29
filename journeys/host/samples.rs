@@ -1512,6 +1512,14 @@ pub fn refused(what: FolderKind) -> Refused {
     }
 }
 
+pub fn workflow_use() -> WorkflowUse {
+    WorkflowUse {
+        workflow: "engineering/build-a-change".into(),
+        tasks: 3,
+        earlier: 1,
+    }
+}
+
 pub fn bundles() -> Bundles {
     Bundles {
         refused: all(FolderKind::ALL, refused),
