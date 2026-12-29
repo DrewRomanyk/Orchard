@@ -229,7 +229,9 @@ test("a result names every step and every file of tests, and which of them faile
   const files = { "crates/core/src/lib.rs": { ran: 1, failed: [] }, "journeys/one-tap.rs": { ran: 2, failed: ["it_breaks"] } };
   const spec = (file, ok) => ({ title: file, specs: [], suites: [{ title: "group", specs: [{ title: "a tap", ok, file }] }] });
   const page = { config: { rootDir: join(root, "web/tests/browser") }, errors: [], suites: [spec("ask.spec.ts", true), spec("asks.spec.ts", false)] };
-  // The panel's tests break before they leave anything.
+  // Where those of the panel would lie nobody can look. That says nothing, and the steps after it still run.
+  mkdirSync(join(root, "web/test-results"), { recursive: true });
+  writeFileSync(join(root, "web/test-results/Browser-test-panel"), "x");
   mkdirSync(join(root, "web/test-results/Browser-test-browser/asks"), { recursive: true });
   const { status, passed, failed, commit, what, said } = run([["rust-tests.mjs --at-once", 1, { isWhole: true, files }], ["test:browser", 1, page], ["test:panel", 1], ["uv run", 1]]);
   rmSync(join(root, "web/test-results"), { recursive: true });

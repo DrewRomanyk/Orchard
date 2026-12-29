@@ -181,6 +181,14 @@ const sideOf = one => one.side ?? (isOfPages(one) ? pagesOn : othersOn);
 const freeFor = one => [othersOn, pagesOn].find(side => steps.every(other =>
   isOfNone(other) ? !(running.has(other) && other.side === side) : sideOf(other) !== side || other.last && !one.last || other.is && !running.has(other)));
 const reports = join(target_directory, "check");
+/** Whether something lies in a folder. One that nobody can read has nothing to show, and no reason to end the check. */
+const hasSome = (folder) => {
+  try {
+    return readdirSync(folder).length > 0;
+  } catch {
+    return false;
+  }
+};
 /** A short name stays as it is. A long one ends with a number of its own, so that two that begin alike stay apart. */
 const fileOf = (name) => {
   const plain = name.replaceAll(/[^\w-]+/g, "-");
@@ -712,7 +720,7 @@ function run(one) {
     else if (one.is === "FAIL") console.log(`\n${one.name}: ${one.wrong}\n\n== ${one.name}: ${one.command.join(" ")}\n${short(one, said)}`);
     // On a computer of GitHub's nobody gets there, and parts.mjs says where they are.
     const left = `web/test-results/${fileOf(one.name)}`;
-    if (one.is === "FAIL" && one.isPlaywright && !part && existsSync(join(cwd, left)) && readdirSync(join(cwd, left)).length > 0) console.log(`What Playwright kept of the failed tests is in ${left}, until the next check.`);
+    if (one.is === "FAIL" && one.isPlaywright && !part && hasSome(join(cwd, left))) console.log(`What Playwright kept of the failed tests is in ${left}, until the next check.`);
     let test;
     for (const line of said.split("\n")) {
       test = line.match(/^---- (.+) stdout ----$/)?.[1] ?? test;

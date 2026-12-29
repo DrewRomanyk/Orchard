@@ -10,7 +10,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFil
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { keep, say as sayKept } from "../failed-pages.mjs";
+import { keep, onOneLine, say as sayKept } from "../failed-pages.mjs";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
 import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
 import { AREAS, saidStrict } from "../strict.mjs";
@@ -115,7 +115,7 @@ async function run() {
     writeFileSync(outcome(), JSON.stringify(its));
     // The result stands before anything is copied, because that can be cut or fill the disk.
     try {
-      writeFileSync(`${outcome()}.kept`, JSON.stringify({ commit, kept: keepFailed(commit) }));
+      writeFileSync(`${outcome()}.kept`, JSON.stringify({ commit, kept: onOneLine(keepFailed(commit)) }));
     } catch (error) {
       console.log(`Nobody could write down where the pictures of failed page tests are: ${error.message}`);
     }
