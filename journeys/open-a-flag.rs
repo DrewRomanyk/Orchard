@@ -798,6 +798,14 @@ fn is_out_of_the_code(shop: &Shop, host: &Orchard, task: &str) -> String {
     builds_and_merges(shop, host, task, "always", false)
 }
 
+/// The question for the delete, with what the Host found in the code that is there now. It stands there a
+/// moment earlier with the files from before, and refuses a tap at that.
+fn until_delete(host: &Orchard, task: &str) -> Value {
+    until_seen(host, task, |one| {
+        text(&one["end"]["now"]).contains("Delete it?") && one["end"]["names"] == json!([])
+    })
+}
+
 fn until_done(host: &Orchard, task: &str) {
     let end = Instant::now() + Duration::from_secs(60);
     while host.task(task)["stage"] != "done" {
@@ -837,7 +845,7 @@ fn a_flag_that_everyone_has_goes_out_of_the_code_and_the_owner_deletes_it() {
     assert_eq!(host.refused(&path, &body).0, 409, "merged is not live");
 
     runs_now(&shop, &host, &task, &[&commit]);
-    let asks = until_end(&host, &task, "Delete it?");
+    let asks = until_delete(&host, &task);
     // A file never says who reads its flags.
     let reads = text(&asks["end"]["reads"]);
     assert!(reads.starts_with("Unknown."), "{asks}");
@@ -864,7 +872,7 @@ fn a_flag_that_everyone_has_goes_out_of_the_code_and_the_owner_deletes_it() {
     assert_eq!(ends(&shop), [""; 0]);
 
     runs_now(&shop, &host, &task, &[&commit]);
-    let asks = until_end(&host, &task, "Delete it?");
+    let asks = until_delete(&host, &task);
     // Somebody turns it down in the file, and the page is a moment old.
     let file = fs::read_to_string(shop.path("flags.json")).unwrap();
     let other = file.replace("ENABLED", "DISABLED");
@@ -899,7 +907,7 @@ fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() 
     approve(&host, &task);
     let commit = is_out_of_the_code(&shop, &host, &task);
     runs_now(&shop, &host, &task, &[&commit]);
-    until_end(&host, &task, "Delete it?");
+    until_delete(&host, &task);
     host.stop();
     let program = own(env!("CARGO_BIN_EXE_orchard"));
 
@@ -909,7 +917,7 @@ fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() 
         &shop.place,
         &[REPOSITORY_TOO, ("ORCHARD_HOLD_AT", &at)],
     );
-    let (path, body) = end_tap(&until_end(&held, &task, "Delete it?"), "delete");
+    let (path, body) = end_tap(&until_delete(&held, &task), "delete");
     hold.on();
     std::thread::scope(|scope| {
         let taps = scope.spawn(|| held.try_tap(&path, &body));
@@ -925,7 +933,7 @@ fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() 
     assert!(has_flag(&shop), "its program did not run");
     assert_eq!(ends(&shop), ["end refused owner"]);
     runs_now(&shop, &held, &task, &[&commit]);
-    until_end(&held, &task, "Delete it?");
+    until_delete(&held, &task);
     held.stop();
 
     let dies = |point| {
@@ -934,7 +942,7 @@ fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() 
             &shop.place,
             &[REPOSITORY_TOO, ("ORCHARD_DIE_AT", point)],
         );
-        let (path, body) = end_tap(&until_end(&dying, &task, "Delete it?"), "delete");
+        let (path, body) = end_tap(&until_delete(&dying, &task), "delete");
         assert!(dying.try_tap(&path, &body).is_none(), "{point}: it died");
         dying.died();
     };
@@ -943,7 +951,7 @@ fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() 
     let host = Orchard::start_as(&shop.place, Some(REPOSITORY_TOO));
     // It looks first, and asks again once a source would show it.
     shop.passes(10 * MINUTE, 0.01);
-    until_end(&host, &task, "Delete it?");
+    until_delete(&host, &task);
     assert!(has_flag(&shop));
     assert_eq!(ends(&shop).len(), 2, "nothing was tried again");
     assert_eq!(waits_for_owner(&host).len(), 1);
