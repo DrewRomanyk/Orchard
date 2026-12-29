@@ -2141,7 +2141,7 @@ fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
 
     // The same with the approval of a design, for a draft.
     let id = project.trim_start_matches("/api/projects/");
-    let task = orchard.draft_task(id, "Chimes", BUILD_A_CHANGE, DESIGN);
+    let task = orchard.draft_task(id, "Chimes", SMALL_CHANGE, DESIGN);
     let may = orchard.get(&format!("/api/tasks/{task}/may-draft"));
     let mut yes = approval(&orchard.task(&task));
     yes["drafts"] = json!({ "says": may["says"], "shown": may["shown"] });
