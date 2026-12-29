@@ -360,8 +360,8 @@ test("with few places a single check gets the computer of a try, and an answer t
     assert.equal(asked.filter(one => one.endsWith("/actions/variables/PLACES")).length, 2);
     rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
   }
-  // Also if the script of somebody else stopped it.
-  const other = await tries({ runs: [check(1, "completed")], then: [{}, {}, {}, { 1: { ...waits, jobs: [job("Build")] } }, {}, { 101: { status: "completed", conclusion: "cancelled", jobs: [{ steps: [{ name: "Try" }], started_at: "2026-12-29T00:00:05Z", completed_at: "2026-12-29T00:01:05Z" }] } }, { 1: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END), places: "6" }, "journeys/a.rs");
+  // Also if the script of somebody else stopped it. With 20 one check of 18 and all five tries are too many.
+  const other = await tries({ runs: [check(1, "completed")], then: [{}, {}, {}, { 1: { ...waits, jobs: [job("Build")] } }, {}, { 101: { status: "completed", conclusion: "cancelled", jobs: [{ steps: [{ name: "Try" }], started_at: "2026-12-29T00:00:05Z", completed_at: "2026-12-29T00:01:05Z" }] } }, { 1: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END), places: "20" }, "journeys/a.rs");
   assert.equal(other.code, 0, other.said);
   assert.match(other.said, /\nIt lost its place, most likely to a check, and waits for one again\.\n/);
   assert.equal(other.asked.filter(one => one.includes("/cancel")).length, 0);
