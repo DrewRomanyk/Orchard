@@ -278,7 +278,7 @@ test("a test that this computer could not try takes away the word of its area, a
 test("a step that nobody placed stops the check, and so does an unknown part", () => {
   assert.throws(() => kindOf("Something new"), /Name it in scripts\/divide\.mjs/);
   for (const text of ["", "rust:0/3", "rust:4/3", "rust:1", "all", "Rust"]) assert.throws(() => readPart(text), /There is no part/);
-  assert.equal(PARTS.length, 8);
+  assert.equal(PARTS.length, 9);
 });
 
 const flow = readFileSync(new URL("../../.github/workflows/github.yml", import.meta.url), "utf8").replaceAll(/^ *#.*$/gm, "");
@@ -398,8 +398,8 @@ test("a run that is started again counts nothing that an earlier attempt of it s
   }
   assert.equal(all.length, 12);
   for (const job of ["alone", "behind"]) {
-    const steps = stepsOf(job);
-    assert(steps.includes(anchored.weights) && steps.indexOf(anchored.weights) < steps.indexOf(anchored.run));
+    const steps = stepsOf(job), index = name => steps.findIndex(step => step.includes(anchored[name].trimEnd()));
+    assert(index("weights") >= 0 && index("weights") < index("run"));
     assert.deepEqual(names(anchored.weights), ["told-${{ github.run_attempt }}-plan"]);
   }
   assert.equal(stepsOf("chance").filter(step => names(step).includes(wanted)).length, 1);

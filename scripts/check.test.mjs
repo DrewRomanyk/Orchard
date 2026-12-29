@@ -1138,17 +1138,21 @@ test("page and Host tests follow the common times even when local times and work
   try {
     for (const [folder, part, file] of [["browser", "pages", "artifacts"], ["host", "host", "thread"]]) {
       const lists = ["a", "b", "c", "d"].map((title, i) => ({ title, line: i + 1, file: `tests/${folder}/${file}.spec.ts`, project: "desktop" }));
-      const key = title => `[desktop] web/${lists[0].file} › ${title}`;
-      writeFileSync(weights, JSON.stringify({ [key("d")]: 1000 }));
+      const key = ({ file, title }) => `[desktop] web/${file} › ${title}`;
+      for (const path of everything().filter(path => path.startsWith(`web/tests/${folder}/`) && path.endsWith(".spec.ts"))) {
+        if (path !== "web/" + lists[0].file) lists.push({ title: "other", line: 1, file: path.slice(4), project: "desktop" });
+      }
+      writeFileSync(weights, JSON.stringify({ [key(lists[3])]: 1000 }));
       const ran = [1, 2].map(at => {
-        const more = { PROCESSORS: String(at * 4), lists, ORCHARD_WEIGHTS: weights, times: { "quick.json": { pages: { [key("b")]: at * 1000 } } } };
+        const more = { PROCESSORS: String(at * 4), lists, ORCHARD_WEIGHTS: weights, times: { "quick.json": { pages: { [key(lists[1])]: at * 1000 } } } };
         const its = runWith(more, [], "--part", `${part}:${at}/2`, "--tell", tell);
         const step = JSON.parse(readFileSync(tell, "utf8")).steps.find(one => one.name === `Browser: test:${folder}`);
-        assert(step.share, its.said);
+        assert.equal(its.status, 0, its.said);
         assert.deepEqual(step.share.times, Object.fromEntries(step.share.ran.map(key => [key, 1])));
         return step.share.ran;
       });
-      assert.deepEqual(ran, [["d"].map(key), ["a", "b", "c"].map(key)]);
+      assert.deepEqual(ran[0], [key(lists[3])]);
+      assert.deepEqual(ran.flat().sort(), lists.map(key).sort());
     }
   } finally {
     for (const file of [weights, tell]) rmSync(file, { force: true });
