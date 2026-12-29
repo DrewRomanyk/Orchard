@@ -3930,6 +3930,50 @@ fn a_stop_counts_until_the_agent_starts() {
     assert_eq!(run["detail"], "You stopped it.", "{run:#}");
 }
 
+/// The owner started it although nobody can see the merge. That yes was for one start.
+#[test]
+fn after_a_limit_nothing_goes_on_without_a_merge_that_nobody_can_see() {
+    let place = Place::new();
+    scripts(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.allow_spending();
+    let [bells, doors] = ["Bells", "Doors"].map(|title| orchard.add_task(&project, title));
+    waits_for(&orchard, &doors, &bells);
+    orchard.accept_all(&bells);
+    let branch = branch_of(&orchard, &place, &bells);
+    place.git(&["merge", "--quiet", "--squash", &branch]);
+    place.git(&["commit", "--quiet", "-m", "Bells"]);
+    let say = json!({
+        "resultId": accepted(&orchard.task(&bells)), "newest": 0, "point": "merged", "reached": true,
+        "note": "I squashed it.",
+    });
+    orchard.tap(&format!("/api/tasks/{bells}/points"), &say);
+    let who = orchard.signed_in(STAND_IN);
+    let choice = json!({ "number": 0, "holds": false, "then": {
+        "step": "lighter", "accountId": STAND_IN, "asks": { "model": "gpt-6-luna" },
+        "signedIn": who, "theirs": who,
+    } });
+    orchard.tap("/api/accounts/stand-in/at-limit", &choice);
+    place.script("implement", "limit 3600\n");
+    until_it_starts(&orchard, "Bells is merged", &doors);
+    let shown = orchard.until(&doors, "Implement", |phase| {
+        phase["afterLimit"]["stuck"].is_string()
+    });
+    let build = phase(&shown, "Implement");
+    let stuck = text(&build["afterLimit"]["stuck"]);
+    assert!(
+        stuck.contains("cannot see whether “Bells” is in it."),
+        "{stuck}"
+    );
+    assert!(
+        stuck.ends_with("Start it yourself if that is fine."),
+        "{stuck}"
+    );
+    assert_eq!(build["run"]["generation"], 1);
+    orchard.stop();
+}
+
 /// Everybody who waits for a slow repository takes the same answer.
 #[test]
 fn many_tasks_read_a_slow_repository_only_a_few_times() {

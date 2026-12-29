@@ -8,7 +8,7 @@ import { Inert } from "../text/Text.tsx";
 import { nameOf, reviewOf, textAt } from "../ui/design.ts";
 import { Act } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
-import { chosenOf, everyStep, isOn, standsAt, type Switched } from "../ui/optional.ts";
+import { chosenOf, everyStep, isOn, type Switched } from "../ui/optional.ts";
 import { useChange, useDraft } from "../ui/use.ts";
 import { accountName, count, list, stillTemplate } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
@@ -35,8 +35,9 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const change = useChange("task");
   const [alone, moveAlone] = useState(false);
   // An older revision has no right of its own, because only the newest one can be read for that. The one that counts keeps its own.
-  const plans = !again && revision === task.design.latest.number ? task.rolloutPlans?.plans ?? [] : [];
-  const wrong = revision === task.design.latest.number ? task.rolloutPlans?.wrong : undefined;
+  const isNewest = revision === textAt(task, "design").newest?.number;
+  const plans = !again && isNewest ? task.rolloutPlans?.plans ?? [] : [];
+  const wrong = isNewest ? task.rolloutPlans?.wrong : undefined;
   const moves = isReady(plans) && !alone;
   const [switched = {}, setSwitched] = useSwitched(task.id);
   // Who designs is not started or stopped by a choice here: from this yes on, nobody designs any more.
@@ -50,7 +51,9 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const phases = unfinished(task).filter(({ id }) => steps.some((step) => step.id === id));
   const itself = useStarting(view, phases.filter(({ id }) => on.some((step) => step.id === id)));
   const known = commandsOf({ task, project, projectUnread });
-  const { publication, edit, latest, untouched } = task.design;
+  const { publication, edit, latest } = task.design;
+  // The Host says it of the newest text, which can be a brief.
+  const untouched = revision === latest.number ? task.design.untouched : undefined;
   const asks = new Map(task.requests.map((r) => [r.id, r]));
   const now = {
     revision, newest: latest.number, text: latest.text, publication: approvedOf(task), plan: task.plan.version,
@@ -89,7 +92,8 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     read(round);
     setTaken(undefined);
   }, [own, read, round]);
-  const nothingNew = again && (task.optional ?? []).every((one) => standsAt(one, switched, true) === one.on);
+  // A step that was switched on in a phase that is off again is no news.
+  const nothingNew = again && same(optional, chosenOf(task.optional ?? [], {}, true, steps));
   const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : off || nothingNew && "Nothing is switched yet.";
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
@@ -114,7 +118,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   );
   return (
     <section aria-label={`Approve ${name}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
-      {task.optional && <Switches id={task.id} of={task.optional} steps={steps} switched={switched} approved={publication !== undefined} disabled={change.busy} set={setSwitched} />}
+      {task.optional && <Switches word={word} of={task.optional} steps={steps} switched={switched} approved={publication !== undefined} disabled={change.busy} set={setSwitched} />}
       {closes.length > 0 && (
         <>
           <p>Approving closes {count(closes.length, "open question")} about {publication ? nameOf(task, publication.revision) : "the brief"}, without an answer:</p>
@@ -143,7 +147,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} of={itself} />}
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched, word)} /></p>}
-      <Decide about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={<Follows view={view} />}>
+      <Decide about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} />}>
         {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the {word}</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
       </Decide>

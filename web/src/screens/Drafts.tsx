@@ -10,6 +10,7 @@ import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
 import { count, list } from "../ui/words.ts";
+import { WithChips } from "./Chip.tsx";
 import { leadPanel } from "./about.ts";
 
 // What a connected tool wrote down for the owner: a new task that is only a text. It is read at the field for a new task
@@ -86,7 +87,7 @@ export function AboutDraft({ draft, gone, project, thrown }: { draft: Draft; gon
 const WholeDraft = ({ draft: { title, outcome, design } }: { draft: Draft }) => (
   <>
     <Facts rows={[["Title", <Inert text={title} />], ["Outcome", <span className="whitespace-pre-wrap"><Inert text={outcome} /></span>], ...(design === undefined ? [["Brief", "It wrote none."] as [string, ReactNode]] : [])]} />
-    {design !== undefined && <div className="w-full rounded-lg border border-border px-4 py-3.5 sm:px-5"><Doc text={design} top={2} /></div>}
+    {design !== undefined && <div className="w-full rounded-lg border border-border px-4 py-3.5 sm:px-5"><WithChips><Doc text={design} top={2} /></WithChips></div>}
   </>
 );
 

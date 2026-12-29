@@ -21,12 +21,12 @@ use orchard_core::{
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing, Decide,
-    Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked,
-    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow,
-    OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown,
-    Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict,
-    Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
+    About, AcceptBrief, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice,
+    Completing, Decide, Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown,
+    LeadStarted, Linked, LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords,
+    NewsView, NotNow, OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report,
+    Rest, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes,
+    UpstreamView, Verdict, Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -1070,6 +1070,11 @@ const STILL: &[(&str, &str)] = &[
     ("set_favorite", "about an account"),
     ("set_balanced", "about an account"),
     ("set_starts", "about an account"),
+    ("choose_at_limit", "about an account"),
+    ("limit_choice_is_over", "about an account"),
+    ("runs_known_as", "about an account"),
+    ("ask_after_limit", "refused, see at-a-limit.rs"),
+    ("go_on_after_limit", "refused, see at-a-limit.rs"),
     ("forget_by_use", "about an account"),
     ("save_account", "about an account"),
     ("know_account", "about an account"),
@@ -1108,6 +1113,7 @@ const STILL: &[(&str, &str)] = &[
     ("refresh_lead", "about the conversation with the Lead"),
     ("ask", "needs a worker that is not cut off"),
     ("attach", "needs a worker that is not cut off"),
+    ("write_design", "needs a worker that is not cut off"),
     ("finish_review", "needs a worker that is not cut off"),
     ("save", "needs a worker that is not cut off"),
     ("lease", "needs a worker that is not cut off"),
@@ -1403,6 +1409,20 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("send_back_and_go_on", said == Tapped::Refused(NO)).await?;
     let said = store.revise(tap(), &undecided, "Another", 1).await?;
     check("revise", said == Tapped::Refused(NO)).await?;
+    let said = store.revise_design(tap(), &undecided, "Another", 1).await?;
+    check("revise_design", said == Tapped::Refused(NO)).await?;
+    let brief = AcceptBrief {
+        revision: 1,
+        newest: 1,
+        accepted: 0,
+        plan: 0,
+        closes: &[],
+        stops: &[],
+        undoes: &[],
+        starts: None,
+    };
+    let said = store.accept_brief(tap(), &undecided, brief).await?;
+    check("accept_brief", said == Tapped::Refused(NO)).await?;
     let approve = Approve {
         revision: 1,
         newest: 1,

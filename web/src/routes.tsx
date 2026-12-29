@@ -117,7 +117,9 @@ function panelIn(place: Place): Omit<Panel, "tabs"> | undefined {
   if (at === null || hash.length > LONGEST || !isPanel(at)) return undefined;
   const { kind, of } = partsOf(at);
   const { name, fills, same, draw } = PANELS[kind]!;
-  return { at: same?.(of) ?? at, link: at, ...(name !== undefined && { name }), body: draw(of), ...(fills && { full: isFull(place) }) };
+  const isOther = kind === "task" && !(place.path[0] === "tasks" && place.path[1] === of);
+  const shown = isOther ? "Another task" : name;
+  return { at: same?.(of) ?? at, link: at, ...(shown !== undefined && { name: shown }), body: draw(of), ...(fills && { full: isFull(place) }) };
 }
 
 const NOWHERE = "There is nothing at this address";

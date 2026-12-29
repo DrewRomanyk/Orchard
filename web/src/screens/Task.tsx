@@ -12,6 +12,7 @@ import { focusOn, useAnswered, useRead, useStatus } from "../ui/use.ts";
 import { isText, placeIn } from "../ui/way.ts";
 import { ArtifactsPart, type Opens } from "./Artifacts.tsx";
 import { Asked, hasBar, useNamed } from "./Asked.tsx";
+import { canChooseAgain } from "../ui/optional.ts";
 import { AsksThere } from "./AsksThere.tsx";
 import { Changes, CHANGES } from "./Changes.tsx";
 import { useSwitched } from "./Approve.tsx";
@@ -103,12 +104,14 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const [brief] = useTextDraft(task, "brief");
   const [draft] = useTextDraft(task, "design");
   const [switched] = useSwitched(task.id);
-  const { at, phase, named, leads, made } = placeIn(task, project, params, [...(brief && !task.design.publication ? ["brief"] as const : []), ...(draft || switched ? ["design"] as const : [])]);
+  const rev = Number(params.get("rev")) || undefined;
+  // What was switched before stays, but where nothing can be switched, the page must not say that somebody does.
+  const switches = switched !== undefined && canChooseAgain(task) && (rev === undefined || rev === textAt(task, "design").newest?.number);
+  const { at, phase, named, leads, made } = placeIn(task, project, params, [...(brief && !task.design.publication ? ["brief"] as const : []), ...(draft || switches ? ["design"] as const : [])]);
   const question = useNamed(task, params.get("question"), params.has("correct"));
   useNoneOver(task);
   const panel = params.get("panel") ?? undefined;
   const dropped = task.stage === "dropped";
-  const rev = Number(params.get("rev")) || undefined;
   const exact = params.get("read") === "exact";
 
   // It is open while it needs the owner or they came for it. What they are reading never folds by itself.

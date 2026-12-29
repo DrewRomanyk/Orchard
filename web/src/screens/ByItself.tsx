@@ -27,8 +27,8 @@ interface Chosen {
 }
 
 const named = ({ id, name, run }: Phase) => ({ id, name, generation: run?.generation ?? 0 });
-/** Only a phase without a worker so far can be let go later. */
-const unstarted = (task: Task) => task.phaseDetails.filter((p) => !p.run).map(named);
+/** Only a phase without a worker so far can be let go later. One that designs is done without any where the owner wrote the design. */
+export const unstarted = (task: Pick<Task, "phaseDetails">) => task.phaseDetails.filter((p) => !p.run && p.status !== "done").map(named);
 /** With the approval of a design, also those that had one, which go on from their save, and those that it can switch on. */
 export const unfinished = (task: Task) => everyStep(task).flatMap((p) => ("after" in p ? [{ id: p.id, name: p.name, generation: p.generation }] : p.status !== "done" ? [named(p)] : []));
 
@@ -38,6 +38,9 @@ const without = (task: Task): Without[] => task.phaseDetails.flatMap(({ id, star
 
 /** The agent that stands beside a start: the one that goes on with this phase or was chosen for it since, the one that this task had last, or else the project's. */
 export function usualAgent(task: Task, project: Project | undefined, phase?: Phase): Agent | undefined {
+  // What they chose for the limit, where it waits for their tap or cannot go on by itself.
+  const { next, accountId, asks, stuck } = phase?.afterLimit ?? {};
+  if ((next === "taps" || stuck !== undefined) && accountId !== undefined) return { accountId, ...(asks && { asks }) };
   const goesOn = phase && lastOfAgent(task, phase);
   // One that the owner chose here may never have come so far that it was an agent.
   const here = goesOn && !(phase.run && phase.run.startedAt > goesOn.startedAt) ? goesOn : phase?.run;

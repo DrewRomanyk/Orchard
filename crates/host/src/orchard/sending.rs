@@ -197,7 +197,8 @@ impl<'a> Finished<'a> {
         }
         let mut done = Vec::new();
         for (summary, phase) in view.summary.phases.iter().zip(&view.phases) {
-            if summary.status == Status::LeftOut {
+            // Whoever designed changed nothing, and building can begin at a newer commit than they did.
+            if summary.status == Status::LeftOut || phase.designs {
                 continue;
             }
             let result = summary.result.as_ref();

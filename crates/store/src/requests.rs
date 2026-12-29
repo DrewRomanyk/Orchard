@@ -9,7 +9,7 @@ use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Store,
     beforehand::{Seen, add_answer, is_as_seen},
-    commands::{Refusal, Tap, Tapped, Touches},
+    commands::{Earlier, Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     leads::route_question,
     pauses::PauseShown,
@@ -102,7 +102,8 @@ impl GoesOn<'_> {
         )))
     }
 
-    /// `generation` is the run that asked or made the result, for this approval.
+    /// `generation` is the run that asked or made the result, for the yes with this
+    /// number.
     pub(crate) async fn is_as_shown(
         &self,
         tx: &mut SqliteConnection,
@@ -111,8 +112,14 @@ impl GoesOn<'_> {
         publication: i64,
         generation: i64,
     ) -> Result<bool> {
+        let designs: bool = sqlx::query_scalar("SELECT designs FROM phases WHERE space=? AND id=?")
+            .bind(space)
+            .bind(phase)
+            .fetch_one(&mut *tx)
+            .await?;
         let seen = Seen {
-            publication,
+            // Nobody goes on designing once a design is approved.
+            publication: if designs { 0 } else { publication },
             newest: self.newest,
             plan: self.plan,
             phases: &[(phase.into(), generation)],
@@ -244,7 +251,7 @@ impl Store {
             route_question(&mut tx, worker, &project, &id, lead_policy).await?;
             ids.push(id);
         }
-        close_run(&mut tx, worker, Ending::Asked, "", None).await?;
+        close_run(&mut tx, worker, Ending::Asked).await?;
         tx.commit().await?;
         Ok(Asked::New(ids))
     }
@@ -307,7 +314,13 @@ impl Store {
             .earlier(&mut tx, &what, Touches::Request(first.request))
             .await?
         {
-            return Ok(earlier.into());
+            // The words for one answer do not say to which wording. What it recorded does, also from before an update.
+            let recorded = receipt(&mut tx, tap.space, first.request, DECISION).await?;
+            let is_same = recorded.is_none_or(|one| one.wording == first.wording);
+            return Ok(match earlier {
+                Earlier::Same(_) if !is_same => Refusal::Conflict.into(),
+                earlier => earlier.into(),
+            });
         }
         let mut all = Vec::new();
         for choice in choices {

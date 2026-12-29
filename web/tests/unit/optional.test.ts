@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChosenOptional, OffStep, Optional, Phase } from "../../src/api/types.ts";
-import { chosenOf, everyStep, isOn, standsAt } from "../../src/ui/optional.ts";
+import type { ChosenOptional, OffStep, Optional, Phase, Task } from "../../src/api/types.ts";
+import { canChooseAgain, chosenOf, everyStep, isOn, standsAt } from "../../src/ui/optional.ts";
 
 const steps = [{ name: "Build", partOf: "Build" }, { name: "Switch it on", partOf: "Rollout" }, { name: "Log check", partOf: "Rollout" }];
 const one = (part: Optional["part"], name: string, more: Partial<Optional> = {}): Optional => ({ part, name, worth: "", may: "", on: false, ...more });
@@ -39,4 +39,15 @@ test("the steps that are off have their place among the others", () => {
   const names = everyStep({ phaseDetails: [phase("b"), phase("d")], offSteps: [off("a", 0), off("c", 1), off("e", 2), off("f", 2)] }).map(({ id }) => id);
   assert.deepEqual(names, ["a", "b", "c", "d", "e", "f"]);
   assert.deepEqual(everyStep({ phaseDetails: [phase("b")] }).map(({ id }) => id), ["b"]);
+});
+
+test("an approved design can be approved again with other parts until there is a newer design, and a newer brief is none", () => {
+  const can = (designs: number[], newest: number) => canChooseAgain({
+    stage: "open", optional: [one("phase", "Rollout")],
+    design: { publication: { number: 1, revision: 2 }, latest: { number: newest }, revisions: [] },
+    designing: { brief: { number: 1 }, design: { number: designs.at(-1) }, versions: designs.map((revision) => ({ revision })) },
+  } as unknown as Task);
+  assert.equal(can([2], 2), true);
+  assert.equal(can([2], 3), true);
+  assert.equal(can([2, 4], 4), false);
 });

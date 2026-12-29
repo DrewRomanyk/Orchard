@@ -276,10 +276,12 @@ CREATE TABLE IF NOT EXISTS publications (
 
 -- Which revisions are designs, in a task whose workflow has an agent that designs. Any other revision
 -- there is a brief. `phase` and `generation` are the worker that wrote it, or empty if the owner did.
+-- `accepted` is the newest yes to a brief then, or 0, because a later one can be for an older revision.
 CREATE TABLE IF NOT EXISTS design_versions (
     space TEXT NOT NULL,
     task TEXT NOT NULL,
     revision INTEGER NOT NULL,
+    accepted INTEGER NOT NULL CHECK (accepted >= 0),
     phase TEXT,
     generation INTEGER,
     PRIMARY KEY (space, task, revision),
@@ -313,12 +315,32 @@ UNION ALL
 SELECT p.space, p.id, y.number, y.revision FROM phases p
 JOIN brief_yes y ON y.space = p.space AND y.task = p.task WHERE p.designs = 1;
 
+-- The revisions that the owner can approve, so that work begins from them: where an agent designs only the
+-- designs, and in any other task all of them. A newer brief is no newer design.
+CREATE VIEW IF NOT EXISTS approvable AS
+SELECT r.space, r.task, r.number FROM revisions r
+WHERE NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = r.space AND p.task = r.task AND p.designs = 1)
+    OR EXISTS (SELECT 1 FROM design_versions d WHERE d.space = r.space
+        AND d.task = r.task AND d.revision = r.number);
+
 CREATE TRIGGER IF NOT EXISTS a_brief_is_no_design BEFORE INSERT ON publications
 WHEN EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space AND p.task = new.task AND p.designs = 1)
     AND NOT EXISTS (SELECT 1 FROM design_versions d WHERE d.space = new.space
         AND d.task = new.task AND d.revision = new.revision)
 BEGIN
     SELECT RAISE(ABORT, 'this revision is a brief, and only a design can be approved');
+END;
+
+CREATE TRIGGER IF NOT EXISTS an_accepted_brief_stays_one BEFORE INSERT ON design_versions
+WHEN EXISTS (SELECT 1 FROM brief_yes y WHERE y.space = new.space AND y.task = new.task
+        AND y.revision = new.revision)
+    OR new.phase IS NOT NULL AND NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space
+        AND p.id = new.phase AND p.task = new.task AND p.designs = 1)
+    OR NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space AND p.task = new.task AND p.designs = 1)
+    OR new.accepted <> (SELECT coalesce(max(y.number), 0) FROM brief_yes y
+        WHERE y.space = new.space AND y.task = new.task)
+BEGIN
+    SELECT RAISE(ABORT, 'a design is no accepted brief, and only an agent of its own task writes it');
 END;
 
 CREATE TRIGGER IF NOT EXISTS a_design_is_no_brief BEFORE INSERT ON brief_yes
@@ -1420,8 +1442,9 @@ CREATE INDEX IF NOT EXISTS requests_by_task ON requests (space, task);
 
 -- A trigger and no foreign key, because the step says which yes the number is from.
 CREATE TRIGGER IF NOT EXISTS a_question_is_about_a_yes BEFORE INSERT ON requests
-WHEN NOT EXISTS (SELECT 1 FROM step_yeses y WHERE y.space = new.space AND y.phase = new.phase
-    AND y.number = new.publication)
+WHEN NOT EXISTS (SELECT 1 FROM step_yeses y
+    JOIN phases p ON p.space = y.space AND p.id = y.phase AND p.task = new.task
+    WHERE y.space = new.space AND y.phase = new.phase AND y.number = new.publication)
 BEGIN
     SELECT RAISE(ABORT, 'a question needs a yes that it is about');
 END;
@@ -1573,11 +1596,12 @@ WHERE o.taken_back IS NULL AND o.publication = (SELECT max(b.number) FROM public
     WHERE b.space = o.space AND b.task = o.task);
 
 -- The accepted result of each whole task: the one of its last phase that is on and was not left out.
+-- Never one of a phase that designs, because that is no work anybody could merge.
 CREATE VIEW IF NOT EXISTS task_results AS
 SELECT p.space, p.project, p.task, r.id AS result, r.files, r.rowid AS turn
 FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
     AND r.decision = 'accepted' AND r.superseded = 0
-WHERE p.task IS NOT NULL AND (EXISTS (SELECT 1 FROM left_out_now o
+WHERE p.task IS NOT NULL AND p.designs = 0 AND (EXISTS (SELECT 1 FROM left_out_now o
         WHERE o.space = p.space AND o.result = r.id)
     OR NOT EXISTS (SELECT 1 FROM phases l
         WHERE l.space = p.space AND l.task = p.task AND l.position > p.position
@@ -2712,6 +2736,8 @@ CREATE TABLE IF NOT EXISTS beforehand (
     tries INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0),
     -- 1 if it came with the yes to a brief. Then `publication` is the number of that yes.
     designs INTEGER NOT NULL DEFAULT 0 CHECK (designs IN (0, 1)),
+    -- Whoever deletes a project finds what belongs to its tasks by these keys.
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id)
 ) STRICT;
 
@@ -2738,12 +2764,95 @@ CREATE TABLE IF NOT EXISTS beforehand_phases (
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)
 ) STRICT;
 
--- One yes never reaches over the approval of the design.
+-- One yes never reaches over the approval of the design, nor into another task.
 CREATE TRIGGER IF NOT EXISTS a_start_beforehand_stays_on_its_side BEFORE INSERT ON beforehand_phases
-WHEN (SELECT b.designs FROM beforehand b WHERE b.number = new.number)
-    <> (SELECT p.designs FROM phases p WHERE p.space = new.space AND p.id = new.phase)
+WHEN NOT EXISTS (SELECT 1 FROM beforehand b
+    JOIN phases p ON p.space = b.space AND p.task = b.task AND p.designs = b.designs
+    WHERE b.number = new.number AND p.space = new.space AND p.id = new.phase)
 BEGIN
     SELECT RAISE(ABORT, 'a yes to the brief starts no building, and one to the design no designing');
+END;
+
+-- What the owner chose for the time when an account reaches its limit, if that is more than to be
+-- asked. See `limit.rs` in core. `onto` is where it goes on: the account itself, or the backup. The two
+-- persons are who was signed in to each then, as in `beforehand`. `known_as` is the same as far as the
+-- tool says it when somebody asks it for that, which is more than each run says. One that ended stays ended.
+CREATE TABLE IF NOT EXISTS limit_choices (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    step TEXT NOT NULL CHECK (step IN ('reset', 'lighter', 'backup')),
+    onto TEXT NOT NULL,
+    model TEXT,
+    effort TEXT,
+    person TEXT,
+    onto_person TEXT,
+    known_as TEXT,
+    onto_known_as TEXT,
+    -- A time of the one clock.
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    ended TEXT CHECK (ended IN ('taken_back', 'account', 'person', 'budget', 'asks_first', 'model')),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id),
+    FOREIGN KEY (space, onto) REFERENCES accounts (space, id),
+    CHECK ((step = 'backup') = (onto <> account)),
+    CHECK (step <> 'reset' OR (model IS NULL AND effort IS NULL)),
+    CHECK (step <> 'lighter' OR model IS NOT NULL)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_limit_choice ON limit_choices (space, account)
+    WHERE ended IS NULL;
+
+-- Whoever changes one of the two accounts can do it in many ways, and each ends the consent.
+CREATE TRIGGER IF NOT EXISTS limit_choices_end AFTER UPDATE OF kind, by_use, budget, balanced ON accounts BEGIN
+    UPDATE limit_choices SET ended = CASE
+        WHEN old.kind <> new.kind OR old.by_use IS NOT new.by_use THEN 'account'
+        WHEN new.budget = 'not_set' THEN 'budget'
+        ELSE 'asks_first' END
+    WHERE space = new.space AND ended IS NULL AND (account = new.id OR onto = new.id)
+        AND (old.kind <> new.kind OR old.by_use IS NOT new.by_use
+            OR (new.budget = 'not_set' AND old.budget <> 'not_set')
+            OR (new.balanced = 0 AND old.balanced = 1));
+END;
+
+-- A run on a task that ended at the limit of its account while such a choice held. `next` is the
+-- generation that went on because of it, and it is written in the step that makes that worker.
+CREATE TABLE IF NOT EXISTS after_limits (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    choice INTEGER NOT NULL,
+    -- The last time of the one clock before it ended.
+    at INTEGER NOT NULL,
+    -- The version of the task's plan then.
+    plan INTEGER NOT NULL,
+    -- Why nothing can follow although a choice held, see `limit.rs` in core.
+    asks TEXT CHECK (asks IN ('no_time', 'two_resets', 'stepped', 'same_model', 'next_is_limited')),
+    -- The owner wants to be asked after all, for this run only.
+    asked_by TEXT,
+    next INTEGER,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
+    FOREIGN KEY (choice) REFERENCES limit_choices (number),
+    CHECK (next IS NULL OR (next = generation + 1 AND asked_by IS NULL AND asks IS NULL))
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS limit_choices_insert AFTER INSERT ON limit_choices BEGIN
+    INSERT INTO changes (space) VALUES (new.space);
+END;
+
+CREATE TRIGGER IF NOT EXISTS limit_choices_update AFTER UPDATE ON limit_choices BEGIN
+    INSERT INTO changes (space) VALUES (new.space);
+END;
+
+CREATE TRIGGER IF NOT EXISTS after_limits_insert AFTER INSERT ON after_limits BEGIN
+    INSERT INTO changes (space, project, task) SELECT space, project, task
+        FROM phase_owners WHERE space = new.space AND phase = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS after_limits_update AFTER UPDATE ON after_limits BEGIN
+    INSERT INTO changes (space, project, task) SELECT space, project, task
+        FROM phase_owners WHERE space = new.space AND phase = new.phase;
 END;
 
 -- Each run that Orchard started after another one of the same phase, because the yes `number` still

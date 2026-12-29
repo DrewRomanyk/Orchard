@@ -2,8 +2,11 @@
 //! another one builds what the owner approved. The whole program runs, and its agents follow scripts.
 
 mod program;
+#[allow(dead_code)] // Only what sends one task is needed here.
+mod sending;
 
 use program::*;
+use sending::{ended, made_up_github, send_all, until};
 use serde_json::{Value, json};
 
 const BUILD_A_CHANGE: &str = "engineering/build-a-change";
@@ -395,6 +398,12 @@ fn whoever_designs_reaches_nobody_outside_and_starts_no_building() {
         let refused = call(&place, designer, tool, &json!({})).unwrap_err();
         assert_eq!(refused, "This run has no such tool.", "{tool}");
     }
+    // It works from the yes to the brief, and hears where that number is.
+    let mut question: Value =
+        serde_json::from_str(include_str!("../contracts/request-help/decision.json")).unwrap();
+    question["subjectRevision"] = "publication-1".into();
+    let why = call(&place, designer, "request_help", &question).unwrap_err();
+    assert!(why.contains("`brief.subjectRevision`"), "{why}");
     let design = json!({ "after": 1, "text": "Quiet from ten." });
     call(&place, designer, "write_design", &design).unwrap();
     let over = json!({ "summary": "Quiet", "gaps": [] });
@@ -445,6 +454,38 @@ fn a_crash_loses_and_doubles_nothing() {
     orchard.stop();
 }
 
+/// The whole Host lets it go on by itself, as the owner chose for the limit of its account. Nothing is
+/// approved then, so it has to know the yes to the brief.
+#[test]
+fn a_designer_goes_on_after_the_limit_of_its_account() {
+    let (place, orchard, id) = begin(&format!(
+        "== run 1\ncall get_brief {{}}\nlimit 3600\n== run 2\n{THEN_DESIGNS}"
+    ));
+    let who = orchard.signed_in(STAND_IN);
+    let choice = json!({
+        "requestId": new_id(), "number": 0, "holds": false,
+        "then": { "step": "reset", "accountId": STAND_IN, "signedIn": who, "theirs": who },
+    });
+    orchard.tap("/api/accounts/stand-in/at-limit", &choice);
+    let (path, body) = accept(&orchard, &orchard.task(&id), true);
+    orchard.tap(&path, &body);
+    let task = orchard.until(&id, DESIGNS, |one| {
+        one["status"] == "stopped" && one.get("handoffBlocked").is_none()
+    });
+    let next = &phase(&task, DESIGNS)["afterLimit"];
+    assert_eq!(next["next"], "goes_on", "{task:#}");
+    place.sql(
+        "UPDATE runs SET limited_until=limited_until-7200,
+        ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours') WHERE limited_until>0",
+    );
+    // Orchard looks at every change for what may start.
+    orchard.add_task(text(&task["projectId"]), "Wakes it");
+    let done = orchard.until_status(&id, DESIGNS, "done");
+    assert_eq!((ran(&done, DESIGNS), ran(&done, BUILDS)), (2, 0));
+    assert_eq!(phase(&done, BUILDS)["status"], "blocked");
+    orchard.stop();
+}
+
 /// The agent ends without a design, and the owner has every way on.
 #[test]
 fn a_designer_that_fails_leaves_the_owner_every_way_on() {
@@ -482,4 +523,68 @@ fn a_designer_that_fails_leaves_the_owner_every_way_on() {
     orchard.start_phase(&id, BUILDS);
     orchard.until_status(&id, BUILDS, "result");
     orchard.stop();
+}
+
+/// Building begins at the newest commit, also if others merged something since the design. So a pull request
+/// has only what was built, and needs no result of a designer.
+#[test]
+fn what_was_designed_first_is_sent_with_only_its_own_changes() {
+    for by_hand in [false, true] {
+        let place = Place::new();
+        let (there, _) = made_up_github(&place);
+        place.script(
+            "draft-the-design",
+            "call get_brief {}\ncall write_design {\"after\": 1, \"text\": \"Quiet from ten.\"}\n\
+             call finish_phase {\"summary\": \"One switch\", \"gaps\": []}\nfinish\n",
+        );
+        let orchard = Orchard::start(&place);
+        orchard.allow_spending();
+        let project = orchard.add_project_with(&place, &json!([]));
+        let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+        let upstream = format!("/api/projects/{project}/upstream");
+        orchard.tap(&upstream, &json!({ "upstream": at }));
+        let task = json!({
+            "title": "Quiet hours", "outcome": "At night nothing rings.",
+            "workflow": BUILD_A_CHANGE, "fingerprint": orchard.fingerprint(BUILD_A_CHANGE),
+            "design": BRIEF,
+        });
+        let task = orchard.tap(&format!("/api/projects/{project}/tasks"), &task);
+        let id = text(&task["id"]).to_owned();
+        let (path, body) = accept(&orchard, &task, false);
+        orchard.tap(&path, &body);
+        if by_hand {
+            let mine = json!({ "after": 1, "text": "Quiet from ten.", "isDesign": true });
+            orchard.tap(&format!("/api/tasks/{id}/design"), &mine);
+        } else {
+            orchard.start_phase(&id, DESIGNS);
+            orchard.until_status(&id, DESIGNS, "done");
+        }
+
+        place.add_to_main("bells.md", "New bells");
+        let to = there.to_str().unwrap();
+        place.git(&["push", "--quiet", to, "main"]);
+        let approve = approval(&orchard.task(&id));
+        orchard.tap(&format!("/api/tasks/{id}/approve"), &approve);
+        // Orchard reads the branch again only after a moment.
+        until("it starts from the newest commit", || {
+            let (path, body) = start(&orchard.task(&id), BUILDS);
+            orchard.try_tap(&path, &body).unwrap().0 == 200
+        });
+        orchard.until_status(&id, BUILDS, "result");
+        orchard.accept(&id, BUILDS, true);
+        let done = orchard.accept_all(&id);
+        assert_eq!(done["stage"], "on_its_way", "by hand: {by_hand}");
+        let path = format!("/api/tasks/{id}/pull-request");
+        let would = orchard.get(&path);
+        orchard.tap(&path, &send_all(&would));
+        let sent = ended(&orchard, &id, 1);
+        assert_eq!(sent["state"], "opened", "{sent}");
+        let branch = text(&would["sends"]["branch"]);
+        let files = git(&there, &["show", "--format=", "--name-only", branch]);
+        assert_eq!(files.trim(), "notes.txt", "by hand: {by_hand}");
+        let newest = git(&there, &["rev-parse", "main"]);
+        let below = git(&there, &["rev-parse", &format!("{branch}~1")]);
+        assert_eq!(below, newest, "by hand: {by_hand}");
+        orchard.stop();
+    }
 }

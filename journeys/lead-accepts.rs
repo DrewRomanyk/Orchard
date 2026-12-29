@@ -21,7 +21,7 @@ use orchard_store::{
     Settings, Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Undoes, Verdict, Wording,
     Worker, Yes,
 };
-use sqlx::Result;
+use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
 
 const DESIGN: &str = "# Louder\n\n## Money\n\n## Release\n";
 const PAID: &str = "# Louder\n\n## Money\n\nIt costs more.\n";
@@ -580,6 +580,34 @@ async fn the_lead_accepts_what_the_owner_lets_it() -> Result<()> {
     };
     let reviews = format!(r#"[["{review}","clear"]]"#);
     assert_eq!(kept, [by_lead("[]"), by_lead(&reviews)]);
+    Ok(())
+}
+
+/// Its yes is one to a brief, so its number can be the same as the one of the approval by chance.
+#[tokio::test]
+async fn a_review_of_a_design_is_none_of_the_work() -> Result<()> {
+    let trial = Trial::open().await?;
+    let (task, result) = trial.built().await?;
+    let reviews = trial.phase(&task, 1).await?.0;
+    // Without the workers that such a review has.
+    let own = SqliteConnectOptions::new().filename(&trial.desk.file);
+    let mut own = own.foreign_keys(false).connect().await?;
+    let designs = "UPDATE phases SET designs=1, part_of='Design' WHERE id=?1 AND ?2<>''";
+    let found = "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
+            review,decision,decided_by,decided_at)
+        SELECT space,'of-the-design',?1,1,1,files,publication,'','[]','findings','accepted','orchard',at
+        FROM results WHERE id=?2";
+    for change in [designs, found] {
+        let change = sqlx::query(change).bind(&reviews).bind(&result);
+        assert_eq!(change.execute(&mut own).await?.rows_affected(), 1);
+    }
+    let lead = trial.lead_with(&result).await?;
+    assert_eq!(trial.yes(&lead, &result).await?, LeadAnswer::Done);
+    let kept: String = sqlx::query_scalar("SELECT reviews FROM result_decisions WHERE result=?")
+        .bind(&result)
+        .fetch_one(&trial.desk.raw)
+        .await?;
+    assert_eq!(kept, "[]");
     Ok(())
 }
 

@@ -319,6 +319,7 @@
         "number": 3,
         "text": "# Quiet hours"
       },
+      "reviewAgain": "p-0",
       "template": "# Outcome",
       "undoes": [
         "p-1"
@@ -328,6 +329,49 @@
           "at": "2026-12-21T22:20:00Z",
           "by": "Drew",
           "forBrief": false,
+          "review": {
+            "accountId": "a-1",
+            "at": "2026-12-21T22:20:00Z",
+            "findings": [
+              {
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              },
+              {
+                "answer": {
+                  "became": "repaired",
+                  "revision": 3,
+                  "why": "Under Acceptance."
+                },
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              },
+              {
+                "answer": {
+                  "became": "not_followed",
+                  "revision": 3,
+                  "why": "Under Acceptance."
+                },
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              }
+            ],
+            "gaps": [
+              "Nobody can tell what a holiday is."
+            ],
+            "resultId": "r-2",
+            "summary": "It can be built, but not tried.",
+            "word": "findings"
+          },
           "reviews": [
             {
               "generation": 1,
@@ -340,6 +384,49 @@
           "at": "2026-12-21T22:20:00Z",
           "by": "Drew",
           "forBrief": true,
+          "review": {
+            "accountId": "a-1",
+            "at": "2026-12-21T22:20:00Z",
+            "findings": [
+              {
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              },
+              {
+                "answer": {
+                  "became": "repaired",
+                  "revision": 3,
+                  "why": "Under Acceptance."
+                },
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              },
+              {
+                "answer": {
+                  "became": "not_followed",
+                  "revision": 3,
+                  "why": "Under Acceptance."
+                },
+                "found": {
+                  "evidence": "Acceptance has one case, about the switch.",
+                  "text": "No case says how anybody sees that it is quiet.",
+                  "weight": "matters"
+                }
+              }
+            ],
+            "gaps": [
+              "Nobody can tell what a holiday is."
+            ],
+            "resultId": "r-2",
+            "summary": "It can be built, but not tried.",
+            "word": "findings"
+          },
           "reviews": [
             {
               "generation": 1,
@@ -416,6 +503,20 @@
         "yes": 3
       },
       {
+        "afterLimit": {
+          "accountId": "codex",
+          "asks": {
+            "effort": "high",
+            "model": "big"
+          },
+          "at": "2026-12-27T14:00:00Z",
+          "generation": 2,
+          "guessed": true,
+          "next": "goes_on",
+          "step": "reset",
+          "stuck": "Codex did not answer."
+        },
+        "asksAt": "2026-12-21T22:20:00Z",
         "baseCommit": "c0",
         "baseMoved": false,
         "baseProblem": "Each has commits that the other has not.",
@@ -535,6 +636,7 @@
         "history": [
           {
             "accountId": "codex",
+            "atLimit": true,
             "closing": true,
             "detail": "Usage limit reached until 23:08",
             "endedAt": "2026-12-21T22:20:00Z",
@@ -562,6 +664,7 @@
           "checks_passed",
           "independent_review"
         ],
+        "limitIsOver": true,
         "name": "Build",
         "newerBase": "c9",
         "partOf": "Build",

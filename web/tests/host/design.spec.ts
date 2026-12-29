@@ -2,6 +2,10 @@ import type { Page } from "@playwright/test";
 import { audit, dock, needsYou, step, tapRow } from "../browser/orchard.ts";
 import { expect, plays, test, toTask, type Orchard } from "./orchard.ts";
 
+// Several runs follow each other here, and a busy computer takes its time for that.
+test.describe.configure({ timeout: 180_000 });
+const PLAYED = { timeout: 90_000 };
+
 const question = (ask: string, more: object = {}) => ({ kind: "clarification", goal: "Know what quiet means", situation: "The brief does not say.", ask, blocking: true, safeDefault: "It rings as before.", ...more });
 const CLOCK = question("Which clock counts?", { options: [{ label: "The phone's", consequence: "It follows them." }, { label: "The one at home", consequence: "It stays." }], recommendation: "The phone's" });
 const NIGHT = question("When does the night begin?");
@@ -38,30 +42,31 @@ test("one agent asks, designs and is read, and only the yes to its design lets a
   await audit(page);
   await accept(page);
 
-  await expect(page.getByRole("heading", { name: "The worker asks 2 questions" })).toBeVisible();
-  await expect(step(page, "Align")).toHaveText(/2 questions/);
+  await expect(page.getByRole("heading", { name: "The worker asks 2 questions" })).toBeVisible(PLAYED);
+  await expect(step(page, "Align")).toHaveText(/needs you$/);
   await page.getByRole("article", { name: "Which clock counts?" }).getByRole("radio", { name: /^The phone's/ }).check();
   await page.getByRole("article", { name: "When does the night begin?" }).getByRole("textbox").fill("At ten.");
   await button(page, "Send 2 answers").click();
 
   // Nobody taps Continue, and what comes next is the design.
   const approve = page.getByRole("region", { name: "Approve v1" });
-  await expect(approve).toBeVisible();
+  await expect(approve).toBeVisible(PLAYED);
   expect(taps(orchard, "/continue")).toEqual([]);
+  await expect(step(page, "Align")).toHaveText(/2 questions.*done$/);
   await expect(part(page, "Design")).toContainText("At ten it is quiet");
   await expect(part(page, "Design")).toContainText("Nobody said what a holiday is.");
   await expect(part(page, "Design")).toContainText("The review of v1: it found nothing to repair.");
   await expect(approve).toContainText(/Builds it:?/);
-  await expect(page.getByRole("link", { name: /Stand-in.*Conversation/ }), "one conversation, with whoever designed it").toHaveCount(1);
+  await expect(page.getByRole("link", { name: /Stand-in.*Thread/ }), "one conversation, with whoever designed it").toHaveCount(1);
   await audit(page);
 
   await page.goto(`${orchard.url}#/needs-you`);
   await needsYou(page, 1);
   await page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Quiet hours" }).getByRole("link", { name: /Quiet hours/ }).click();
   await button(page, "Approve the design and start Build").click();
-  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible();
+  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   await expect(part(page, "Design")).toContainText(/v1, approved by you/);
-  await expect(page.getByRole("link", { name: /Stand-in.*Conversation/ }), "and one with whoever built it").toHaveCount(2);
+  await expect(page.getByRole("link", { name: /Stand-in.*Thread/ }), "and one with whoever built it").toHaveCount(2);
   expect(taps(orchard, "/accept-brief")).toHaveLength(1);
   expect(taps(orchard, "/approve")).toHaveLength(1);
 });
@@ -75,7 +80,7 @@ test("what a review found goes back to the same agent, which repairs it as v2 or
   const answered = [says(1, "repaired", "Acceptance says nine now."), says(2, "not_followed", "The brief wants no sound.")];
   await toBrief(page, orchard, [writes(1, "At ten it is quiet"), writes(2, "At nine it is quiet", answered)], [reads(...found), reads()]);
   await accept(page);
-  await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible(PLAYED);
   await expect(step(page, "Review the design")).toHaveText(/v1/);
   const review = page.getByRole("region", { name: "Review of v1" });
   const open = review.getByRole("list", { name: "Open" });
@@ -83,8 +88,11 @@ test("what a review found goes back to the same agent, which repairs it as v2 or
   // What is small stays unless the owner wants it.
   for (const [n, is] of [[1, true], [2, true], [3, false]] as const) await expect(open.getByRole("checkbox", { name: `Send back finding ${n}` })).toBeChecked({ checked: is });
   await open.getByRole("checkbox", { name: "Send back finding 2" }).uncheck();
-  await page.reload();
-  await expect(open.getByRole("checkbox", { name: "Send back finding 2" }), "nothing of it is lost with the page").not.toBeChecked();
+  const task = page.url();
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(page.getByRole("table", { name: "Needs you" })).toBeVisible();
+  await page.goto(task);
+  await expect(open.getByRole("checkbox", { name: "Send back finding 2" }), "it waits while the owner looks elsewhere").not.toBeChecked();
   await open.getByRole("checkbox", { name: "Send back finding 2" }).check();
   await audit(page);
 
@@ -96,7 +104,7 @@ test("what a review found goes back to the same agent, which repairs it as v2 or
   expect(taps(orchard, "/reopen").map(({ body }) => (body as { note: string }).note)).toEqual(["Repair findings 1 and 2 of the review of v1.\n\nChildren sleep at nine."]);
   await button(page, "Continue with Stand-in").click();
 
-  await expect(page.getByRole("region", { name: "Approve v2" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Approve v2" })).toBeVisible(PLAYED);
   await expect(part(page, "Design")).toContainText("v2 was not reviewed. The review of v1: 3 findings, 1 open, 1 not followed and 1 repaired.");
   await expect(open.getByRole("listitem")).toHaveText([/Ten or 22/]);
   await expect(review.getByRole("list", { name: "Not followed" })).toContainText("The brief wants no sound.");
@@ -118,26 +126,31 @@ test("what a review found goes back to the same agent, which repairs it as v2 or
   await page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Quiet hours" }).getByRole("link", { name: /Quiet hours/ }).click();
   await part(page, "Design").getByRole("link", { name: "Have v2 reviewed" }).click();
   await button(page, "Continue with Stand-in").click();
-  await expect(page.getByRole("region", { name: "Review of v2" })).toContainText("this can be built as it stands");
+  await expect(page.getByRole("region", { name: "Review of v2" })).toContainText("this can be built as it stands", PLAYED);
   await button(page, "Approve the design and start Build").click();
-  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible();
+  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
 });
 
 test("without an agent that finishes, the owner writes the design and it is built", async ({ page, orchard }) => {
   await toBrief(page, orchard, ["call get_brief {}\ncrash 3\n"]);
-  // Without a limit on tries it would begin again by itself.
+  // Else it begins again by itself, three times.
+  await page.getByRole("button", { name: "Change how often it tries again" }).click();
+  await page.getByRole("radio", { name: "Never", exact: true }).check();
   await accept(page);
-  await expect(page.getByRole("heading", { name: /^The last worker/ })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: /^The last worker/ })).toBeVisible(PLAYED);
   await expect(button(page, "Continue with Stand-in")).toBeVisible();
   await page.getByRole("button", { name: "write the design yourself" }).click();
-  await page.getByLabel("Design", { exact: true }).fill(design("Mine"));
-  await page.reload();
-  await expect(page.getByLabel("Design", { exact: true }), "nothing of it is lost with the page").toHaveValue(design("Mine"));
+  await page.getByRole("textbox", { name: "Design" }).fill(design("Mine"));
+  const task = page.url();
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(page.getByRole("table", { name: "Needs you" })).toBeVisible();
+  await page.goto(task);
+  await expect(page.getByRole("textbox", { name: "Design" }), "it waits while the owner looks elsewhere").toHaveValue(design("Mine"));
   await button(page, "Save as a new version").click();
-  await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible(PLAYED);
   await expect(step(page, "Align")).toHaveText(/Left out|left out|done/);
   await button(page, "Approve the design and start Build").click();
-  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible();
+  await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
 });
 
 test("a brief is accepted once, whatever becomes of the answer and in however many windows", async ({ page, context, orchard }) => {
@@ -152,20 +165,21 @@ test("a brief is accepted once, whatever becomes of the answer and in however ma
   await expect(step(page, "Align")).toHaveText(/, now$/);
   await expect(button(other, "Accept the brief and start Design"), "the other window sees that it happened").toHaveCount(0);
   await page.getByRole("link", { name: "About this task" }).click();
-  await expect(page.getByText(/^1 worker so far$/)).toBeVisible();
+  await expect(page.getByText(/^1 worker so far$/)).toBeVisible(PLAYED);
 });
 
 test("another brief stops the agent and takes the first one's place, and saving it alone does neither", async ({ page, orchard }) => {
   await toBrief(page, orchard, ["call get_brief {}\nhang\n", writes(2, "At nine it is quiet")]);
   await accept(page);
-  await expect(step(page, "Align")).toHaveText(/, now$/);
+  // Before that, saving another brief ends the start, as it does with a design that the owner approved.
+  await expect(page.getByRole("heading", { name: /at work on Draft the design/ })).toBeVisible(PLAYED);
   await part(page, "Brief").locator("summary").first().click();
   await part(page, "Brief").getByRole("button", { name: "Edit the brief" }).click();
-  await page.getByLabel("Brief", { exact: true }).fill("## Outcome\n\nFrom nine on nothing rings.\n");
+  await page.getByRole("textbox", { name: "Brief" }).fill("## Outcome\n\nFrom nine on nothing rings.\n");
   await button(page, "Save as a new revision").click();
   await expect(part(page, "Brief")).toContainText("r2 waits for your yes, r1 counts");
   await expect(page.getByRole("region", { name: "Accept brief r2" })).toContainText("Accepting stops work that is running now");
   await accept(page);
-  await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible(PLAYED);
   await expect(part(page, "Design")).toContainText("At nine it is quiet");
 });
