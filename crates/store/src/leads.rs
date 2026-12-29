@@ -129,11 +129,11 @@ impl Store {
     }
 
     /// The Host found before a start why the Lead does not start by itself, and the questions that wait go to
-    /// the owner. One at work goes on.
+    /// the owner. One at work goes on, and one that the owner interrupted does in a moment.
     pub async fn lead_does_not_start(&self, space: &str, project: &str, why: Skip) -> Result<()> {
         let mut tx = self.write().await?;
         let lead = Lead::read(&mut tx, space, project).await?;
-        if lead.is_some_and(|lead| lead.last != LastRun::Working) {
+        if lead.is_some_and(|lead| lead.last != LastRun::Working && !lead.goes_on) {
             hand_up(&mut tx, space, project, Which::All, why).await?;
             tx.commit().await?;
         }
