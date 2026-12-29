@@ -16,7 +16,7 @@ function move(box: Element, to: Element & { moveBefore?: (one: Element, before: 
 
 export interface PanelBox {
   box: Element;
-  /** For the place that has it now. Page and frame learn of the room one after the other, so the old place can go before the new one is there. Meanwhile it waits at the end of the document. */
+  /** For the place that has it now. The old place goes before the new one is there. Meanwhile it waits at the end of the document. */
   into: RefCallback<HTMLElement>;
   /** Looks where the owner reads. What it gives ends that and takes the box away. */
   watch: () => () => void;

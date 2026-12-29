@@ -171,8 +171,9 @@ export function Pages() {
   useEffect(() => { if (!instead) seen.current = task; });
   // A task that was there stays behind it, unseen. What the owner decides there rests on what they read before they looked something up, and would
   // begin again with a new page. The panel stands first, so that whatever looks for the title finds the one that is seen.
+  // The frame hears of the room from here. Heard by itself it came first, and for a moment a panel that goes had the title of the page.
   return (
-    <Shell panel={panel}>
+    <Shell panel={panel} room={room}>
       {task !== undefined && <KeepsTask key={task} id={task} />}
       {instead && <PanelPage panel={panel} walk={<Walk brief />} />}
       {(!instead || task !== undefined && seen.current === task) && <Activity mode={instead ? "hidden" : "visible"}>{draw(place)}</Activity>}

@@ -271,3 +271,22 @@ test("whoever reads in one long paragraph stays about there", async ({ page, orc
     await expect.poll(async () => Math.abs(await share() - was)).toBeLessThan(0.03);
   }
 });
+
+test("a page that shows itself what its panel showed keeps the focus and its name", async ({ page, orchard }) => {
+  await wide(page, WIDE);
+  await orchard.open("packs/flow-build");
+  const lanes = page.getByRole("list", { name: /^Phases of / });
+  const card = (name: string) => lanes.getByRole("link", { name: new RegExp(`^${name}.*agent`, "i") });
+  await card("Build").click();
+  await expect(page.getByRole("complementary", { name: "A part of a workflow" })).toBeVisible();
+  await card("Review").focus();
+  await wide(page, NARROW);
+  await stands(page, NARROW);
+  await expect(lanes.getByRole("region", { name: "Build", exact: true })).toBeVisible();
+  await expect(card("Review")).toBeFocused();
+  await expect(page).toHaveTitle(/Build and review · Orchard$/);
+  await wide(page, WIDE);
+  await stands(page, WIDE);
+  await expect(page).toHaveTitle(/Build and review · Orchard$/);
+  expect(await page.evaluate(() => document.querySelectorAll("body > .contents").length)).toBe(0);
+});
