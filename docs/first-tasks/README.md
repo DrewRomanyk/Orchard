@@ -74,7 +74,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `conversations` | A local port, and Codex. Without Codex it leaves out the one test that needs it. |
 | `real` | A real agent tool. Only started by hand. |
 | `real-omnigent` | Omnigent, Codex and a sandbox. Only started by hand. On macOS it is empty. |
-| `as-a-service` | A systemd that runs for you, where it makes units of its own. Only started by hand. On macOS it is empty. |
+| `as-a-service` | A systemd that runs for you, where it makes units of its own. So checks play it only on GitHub's computers, and you start it by hand. On macOS it is empty. |
 | `self_check` | The network, and to start a sandbox. Only started by hand. |
 
 The browser tests are left out too, because they need a browser and a local port.
@@ -230,7 +230,7 @@ mise exec -- node scripts/try.mjs "scripts/merge.test.mjs nothing merges that is
 - **It is no check.** It writes nothing at the commit, and no merge counts it. Whatever it says, the change still needs its quick check.
 - Nobody has to ask GitHub how far it is. The script waits, and ends with 0 if nothing failed, 1 if something did, 2 if the order was wrong and 3 without a result. It names the failed tests, and each name that fitted no test, which is no result. The whole log is in `~/.cache/orchard/tries`.
 - A test in Rust has to build first, each time from nothing. On 2026-12-28 a program of ten journeys took 4.1 minutes, of which 2 for the tools, 1.8 to build and 20 seconds to play. A file of the page five times took 1.2 minutes, and all tests of `merge.mjs` 1.8. None waited for a computer.
-- At most four run at once for everybody. None begins while the running checks may want all of GitHub's computers, and the youngest one ends if a job of a check has to wait. It then starts again by itself. `node scripts/try.mjs --waits` says how many tries of a computer had to wait for checks, and how long.
+- At most four run at once for everybody. None begins while the running checks may want all of GitHub's computers, and the youngest one ends if a job of a check has to wait. It then starts again by itself. The whole of `main` counts only with the computers that it has, because it holds its other jobs back on purpose. `node scripts/try.mjs --waits` says how many tries of a computer had to wait for checks, and how long.
 - What differs on a Mac, and what needs more than 4 processors, still needs your own computers.
 
 ### GitHub starts the checks
@@ -257,7 +257,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
   - A pull request from a fork gets its result only in the log, and no status, so it cannot be merged. Read it, push it to a branch here and open a pull request from that.
   - A new step of `check.mjs` needs a place in [`divide.mjs`](../../scripts/divide.mjs), or every divided check stops.
 - **`main` is red if one of its two whole runs is,** and only a later pass of the same one ends that. `merge.mjs status` names which it is. "On GitHub's computers" means the run "GitHub's computers" of that commit: its job `Result` has the failed tests, and the job of the part has their whole output.
-- **Whether both played the same:** `mise exec -- node scripts/github/names.mjs <commit>` writes the tests of each run with how they ended into a file, and says what stands in only one of them. The sums in the status can match although the tests differ. `light` always differs, because GitHub's computers have too few processors.
+- **Whether both played the same:** `mise exec -- node scripts/github/names.mjs <commit>` writes the tests of each run with how they ended into a file, and says what stands in only one of them. The sums in the status can match although the tests differ. `light` always differs, because GitHub's computers have too few processors. The tests of Orchard as a service are only there, and it says so without counting them.
 - To check again, take the label `check` off and put it on again, or start the run again at GitHub, with all of its jobs. Only the failed ones give no result on GitHub's own computers.
 - **Nothing starts if the branch conflicts with `main`,** or goes into a branch that `check.yml` does not name. That is GitHub's rule for the first. For a pull request that goes into `main` only later, set the label.
 - A branch without `scripts/github` has to take in `main` first.

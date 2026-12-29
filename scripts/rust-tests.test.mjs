@@ -276,6 +276,20 @@ test("the shares of several computers have each test once, and say of all of the
   assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share, { all: [all[0]], ran: [], late: [all[0]], untried: [] });
 });
 
+test("the tests with #[ignore] run only for whoever asks for them, and then nothing else does", () => {
+  const programs = { one: { a: "false", asleep: "echo here" } }, report = join(root, "written.json");
+  const { status, said } = run(programs, "--by-hand", "--only", source("one"), "--write", report, "--verbose");
+  assert.equal(status, 0, said);
+  assert.match(said, /^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured/m);
+  assert.match(said, /^---- one asleep stdout ----$/m);
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).files[source("one")], { ran: 1, wrong: 0, failed: [] });
+  assert.match(run({ one: { a: "true", asleep: "[ \"$4\" = --ignored ]" } }, "--by-hand").said, /ok\. 1 passed/, "or the program would leave it out");
+  const red = run({ one: { a: "true", asleep: "echo 'Not tried: no systemd'; false" } }, "--by-hand");
+  assert.equal(red.status, 1);
+  assert.match(red.said, /Not tried: no systemd/);
+  assert.equal(run({ one: { a: "true", b: "true" } }, "--only", `${source("one")} b`, "--by-hand").status, 1, "none of them has the name");
+});
+
 test("what another computer built runs here without Cargo", () => {
   run({ one: { a: "true" } });
   const built = readFileSync(join(root, "built"), "utf8").split("\n").map(line => JSON.parse(line)), file = join(root, "built.json");
