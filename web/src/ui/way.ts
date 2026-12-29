@@ -101,6 +101,9 @@ export interface Placed {
   made?: { what: (typeof MADE)[keyof typeof MADE]; phase: Phase };
 }
 
+/** Behind `show` in an address: somebody wants to read a question that was answered, and not what came of it. */
+export const ASKED_THERE = "asked";
+
 /**
  * Whether the owner can say yes to a design that its agent did not hand in, because it stopped or asks something, or to one from
  * before the brief that they accepted since. They have to come for it, since what the agent needs comes first.
@@ -136,7 +139,9 @@ export function placeIn(task: Task, project: Project | undefined, params: URLSea
     return { at, phase, named, leads: at === text && !params.has("rev") && !params.has("read") ? undefined : text };
   }
   // The design is what the task is at, and somebody comes for its agent: for what that asked, or because it still needs them.
-  if (now === "design" && own?.designs && show === null && task.stage !== "dropped" && (asking || ["asks", "stopped", "ready", "continue"].includes(own.status))) return { at: { phase: own.id }, phase: own, named: own };
+  // The address of a question is also where the owner waits after their own answer, and there the design takes its place.
+  const reads = asking && (show === ASKED_THERE || show === null && asked!.with === "lead");
+  if (now === "design" && own?.designs && task.stage !== "dropped" && (reads || show === null && ["asks", "stopped", "ready", "continue"].includes(own.status))) return { at: { phase: own.id }, phase: own, named: own };
   // A newer revision waits. Whatever the worker needs from the owner comes first, and so does a pull request that they came to send.
   const waits = newer && !own && show === null && !(params.has("send") && ["pull-request", "reviewers"].includes(now as string)) && !["asks", "result", "stopped"].includes(phase?.status ?? "");
   const at = waits ? newer : now;

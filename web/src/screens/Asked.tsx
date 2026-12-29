@@ -9,7 +9,7 @@ import { Place, Quote } from "../ui/parts.tsx";
 import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { isUnreviewed, nameOf, newerIn, textAt, type TextAt } from "../ui/design.ts";
-import { isText, type At } from "../ui/way.ts";
+import { ASKED_THERE, isText, type At } from "../ui/way.ts";
 import { accountName, isGoingOn, isRunning, short } from "../ui/words.ts";
 import { canAskAbout } from "./about.ts";
 import { PhaseWaits } from "./Artifact.tsx";
@@ -198,7 +198,7 @@ export function Notes({ phase, view: { task, project, accounts } }: { phase: Pha
   return <Waiting phase={phase} task={task} title={title} messages={messages}>{comes && <p className="text-muted-foreground">{comes}</p>}</Waiting>;
 }
 
-/** Other questions about a phase. Each opens above, in the place of what is asked. */
+/** Other questions about a phase. Each opens above, in the place of what is asked. With a `title` they stand beside the design that came of them. */
 export function Others({ of, task, title }: { of: HelpRequest[]; task: Task; title?: string }) {
   if (of.length === 0) return null;
   return (
@@ -207,7 +207,7 @@ export function Others({ of, task, title }: { of: HelpRequest[]; task: Task; tit
       <ul className={ROWS}>
         {of.map((one) => (
           <li key={one.id} className={LINE}>
-            <a className={LINK} href={href(["tasks", task.id], { phase: one.phaseId, question: one.id })}><Quote text={one.ask} /></a>
+            <a className={LINK} href={href(["tasks", task.id], { phase: one.phaseId, question: one.id, show: title && ASKED_THERE })}><Quote text={one.ask} /></a>
             <span className="text-sm text-muted-foreground">{one.state === "open" ? one.with === "lead" ? "With the Lead" : "Also open" : one.state === "closed" ? "Closed" : "Answered"}</span>
           </li>
         ))}

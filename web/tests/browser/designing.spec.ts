@@ -73,7 +73,7 @@ test("what a review found in a design stands beside the yes to it, and a version
 test("a question that the agent of a design asked leads to that question", async ({ page, orchard }) => {
   const task = designed(orchard, [BRIEF, V1], [2]);
   const answered = structuredClone(orchard.mock.world.tasks.flatMap(({ requests }) => requests).find(({ state, with: whose }) => state === "answered" && whose === "lead")!) satisfies HelpRequest;
-  task.requests = [{ ...answered, id: "req-guide", taskId: task.id, phaseId: DRAFT, ask: "Who reads the guide first?" }];
+  task.requests = [{ ...answered, with: "owner", id: "req-guide", taskId: task.id, phaseId: DRAFT, ask: "Who reads the guide first?" }];
   orchard.mock.changed([task.id]);
   await orchard.open("tasks/t-guide");
   await expect(approve(page, "v1")).toBeVisible();

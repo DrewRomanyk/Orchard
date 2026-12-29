@@ -89,11 +89,14 @@ test("whoever comes for the design of an agent that stopped can decide about it"
 });
 
 test("an address leads to what an agent that designed was asked or still needs, also once the design is there", () => {
-  const requests = [{ id: "q", phaseId: "draft", publication: 1 }];
+  const requests = [{ id: "q", phaseId: "draft", publication: 1, with: "lead" }];
   const answered = { ...written, requests } as unknown as Task;
   assert.deepEqual(place(answered, "phase=draft&question=q"), ["phase-draft", undefined]);
   assert.deepEqual(place(answered, "question=q"), ["phase-draft", undefined]);
   assert.deepEqual(place(answered, "phase=draft&question=q&show=design"), ["design", undefined], "from there one gets back to it");
+  const own = { ...written, requests: [{ ...requests[0], with: "owner" }] } as unknown as Task;
+  assert.deepEqual(place(own, "phase=draft&question=q"), ["design", undefined], "there the owner waits for it after their own answer");
+  assert.deepEqual(place(own, "phase=draft&question=q&show=asked"), ["phase-draft", undefined], "and here they want to read that");
   // The owner wrote a design while the agent waits for an answer.
   const open = task([1], [version(2, { wrote: undefined })], [draft("asks", { run, yes: 1 }), build()], { accepted: yes(1, 1), requests });
   assert.equal(now(open), "design");

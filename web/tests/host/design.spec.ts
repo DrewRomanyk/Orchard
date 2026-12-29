@@ -1,7 +1,7 @@
 // Guards tap: what the owner accepts, sends back and approves is what they read
 import type { BrowserContext, Page } from "@playwright/test";
 import { audit, dock, needsYou, step, tapRow } from "../browser/orchard.ts";
-import { expect, plays, test, toTask, type Orchard } from "./orchard.ts";
+import { expect, loses, plays, test, toTask, type Orchard } from "./orchard.ts";
 
 // Several runs follow each other here, and a busy computer takes its time for that.
 test.describe.configure({ timeout: 180_000 });
@@ -194,15 +194,13 @@ async function acceptsLater(other: Page) {
 }
 
 /** The owner saves a design of their own, and the answer to that gets lost. */
-async function losesTheAnswer(page: Page) {
+async function losesTheAnswer(page: Page, orchard: Orchard) {
   await page.goto(`${page.url().split("?")[0]}?show=design`);
   await button(page, "Edit the design").click();
   await page.getByRole("textbox", { name: "Design" }).fill(design("Mine"));
-  const save = /\/design$/;
-  await page.route(save, async (route) => { await route.fetch(); await route.abort(); });
-  await button(page, "Save as a new version").click();
+  const id = /#\/tasks\/([^/?]+)/.exec(page.url())![1]!;
+  await loses(page, orchard, `/api/tasks/${id}/design`, () => button(page, "Save as a new version").click());
   await expect(page.getByText("will not happen twice")).not.toHaveCount(0);
-  await page.unroute(save);
 }
 
 test("a design that was begun or read before another brief was accepted is neither saved nor approved for that one", async ({ page, context, orchard }) => {
@@ -223,7 +221,7 @@ test("a design that was begun or read before another brief was accepted is neith
 for (const goesOn of [true, false]) test(`the owner’s own design is saved once although its answer got lost and a newer brief waits, ${goesOn ? "and what they type since goes on from it" : "and the same tap again opens it"}`, async ({ page, context, orchard }) => {
   await withNewerBrief(page, context, orchard);
   // So the newest of both texts is r3, and the design was begun from r2.
-  await losesTheAnswer(page);
+  await losesTheAnswer(page, orchard);
   if (goesOn) {
     await page.getByRole("textbox", { name: "Design" }).fill(design("Mine, and more"));
     await expect(page.getByRole("heading", { name: "Editing v2" })).toBeVisible();
@@ -239,7 +237,7 @@ for (const goesOn of [true, false]) test(`the owner’s own design is saved once
 
 test("a design whose answer got lost is saved anew for the brief that the owner says it fits", async ({ page, context, orchard }) => {
   const other = await withNewerBrief(page, context, orchard);
-  await losesTheAnswer(page);
+  await losesTheAnswer(page, orchard);
   // The second window was about to accept r3 while that design came.
   await expect(changed(other)).toContainText("the design, which has a newer version");
   await button(other, "I read what changed").click();
