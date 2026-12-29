@@ -41,7 +41,9 @@ const KINDS = {
 };
 /** The words of a name in a page's or a script's test. pnpm hands them to a shell, in quotes, so whoever allows more here has to try that too. */
 const WORDS = /^[\p{L}\p{N}][\p{L}\p{N} _,.:;'’()›#=/+%?!-]{0,199}$/u;
-const PROJECTS = ["desktop", "phone"], MOST_FILES = 20, MOST_TIMES = 20;
+/** The screens of the page's tests. */
+export const PROJECTS = ["desktop", "phone"];
+const MOST_FILES = 20, MOST_TIMES = 20;
 
 /** Reads what somebody asks for, on their own computer and once more where it runs, because anybody who may write can send anything there. */
 export function readWhat({ tests, times = 1, project, ...others }) {

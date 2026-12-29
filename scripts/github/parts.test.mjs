@@ -407,7 +407,7 @@ test("all of trunk gets a status of its own name, so that it never replaces what
   assert.match(asJob("join", { event: PUSH, told, its }).output, /^chance=yes$/m);
   const left = asJob("chance", { event: PUSH, told });
   for (const line of [`repos/a/b/check-runs`, "name=Failed by chance", `head_sha=${SHA}`, "conclusion=neutral"]) assert(left.asked.includes(line), left.said);
-  assert.deepEqual(JSON.parse(/<!-- again (.+) -->/.exec(left.asked.join("\n"))[1]), [one], "what is real gets no such issue");
+  assert.deepEqual(JSON.parse(/<!-- again (.+) -->/.exec(left.asked.join("\n"))[1]), [{ ...one, by: AT_GITHUB }], "what is real gets no such issue, and its status says who found it");
   assert.deepEqual(asJob("chance", { event: PUSH, told: good() }).asked, [""]);
   assert.match(ifOf("chance"), / && github\.event_name == 'push' && /, "not only a script of the checked branch keeps it from a pull request");
 });
