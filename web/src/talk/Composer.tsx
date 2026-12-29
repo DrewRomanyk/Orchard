@@ -315,8 +315,9 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     : initiative?.off !== undefined ? initiative.off
     : way ?? (!starts ? undefined
     : (account && notReady(account)) ?? payer.off ?? not));
-  // Also while nothing is written, when nobody has to read a change: words can come and go out in one moment.
-  const who = whoGets(payer.of(payer.facts), payer.asks, payer.more?.(payer.facts), about && !about.gone && about.says, thread?.newest, initiative?.name);
+  // Also while nothing is written, when nobody has to read a change: words can come and go out in one moment. A pause and the
+  // end of a run ask nobody to confirm them, but the owner has to be able to see that this starts an agent, and where.
+  const who = whoGets(payer.of(payer.facts), payer.asks, payer.more?.(payer.facts), about && !about.gone && about.says, thread?.newest, initiative?.name, starts, paused?.number);
   // An empty field shows no words that would go out, so the button says it.
   const says = idle ? undefined : starts && account?.limit ? "Try anyway" : text || draft ? undefined : "Send it now";
   return (

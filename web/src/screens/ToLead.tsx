@@ -275,7 +275,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const says = !idle && fresh ? "Create and send" : !idle && account?.limit ? "Try anyway" : undefined;
   const nothing = useNothingShown();
   const button = {
-    look: "go" as const, change, hush: idle, button: tap, who: whoGets(account && terms(account), agent?.asks, fresh && folder, thread?.newest, initiative?.name), ...(says ? { size: "sm" as const } : { className: ROUND }), ...askingFirst(account),
+    look: "go" as const, change, hush: idle, button: tap, who: whoGets(account && terms(account), project?.id, fresh && folder, thread?.newest, initiative?.name, pause?.pause), ...(says ? { size: "sm" as const } : { className: ROUND }), ...askingFirst(account),
     about: [notesOf(id, account, project?.paused), thread?.says, draft && `${id}-draft`, fresh && (locked || !start.takes) && "new-project-what"].filter(Boolean).join(" "),
   };
   return (

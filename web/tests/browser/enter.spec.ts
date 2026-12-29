@@ -1,7 +1,7 @@
 // Guards tap, rights: Enter sends nothing until the owner could read who gets it
 import type { Page } from "@playwright/test";
 import type { Mock } from "../../mock/server.ts";
-import { addProject, expect, NOTHING_SENT, rested, takes, test } from "./orchard.ts";
+import { addProject, expect, NOTHING_SENT, pickInitiative, rested, takes, test, turning } from "./orchard.ts";
 
 // Enter sends like a tap: only what the owner can have read, and to whom they can have read. Where a finger types it begins a new line.
 test.beforeEach(() => test.skip(test.info().project.name === "phone", "A finger types a new line."));
@@ -75,21 +75,26 @@ test("Enter after another account began to pay sends nothing until the owner has
  */
 const sendAtOnce = (page: Page, says: string, { words, taps = false }: { words?: string; taps?: boolean } = {}) => page.evaluate(({ says, words, taps }) => {
   const look = new MutationObserver(() => {
-    const field = document.querySelector<HTMLTextAreaElement>("[data-slot=words] textarea");
-    if (!field || !document.querySelector("main")!.textContent!.includes(says)) return;
+    const fields = [...document.querySelectorAll<HTMLTextAreaElement>("[data-slot=words] textarea")];
+    const field = fields.find((one) => one === document.activeElement) ?? fields[0];
+    // The panel stands beside the page, and what it is about stands in the page.
+    if (!field || ![document.querySelector("main"), field.closest("aside")].some((one) => one?.textContent!.includes(says))) return;
     look.disconnect();
-    if (words !== undefined) {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-    setTimeout(() => {
-      const button = [...field.closest("[data-slot=words]")!.querySelectorAll("button")].find((one) => /^(Send|Create and send|Try anyway)$/.test(one.textContent!))!;
-      document.body.dataset.pressed = `Send off: ${button.getAttribute("aria-disabled")}`;
-      if (taps) {
-        button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-        button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-      } else field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    }, 30);
+    // Only once the news was drawn, or the button would already say something else when the page looks at it.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (words !== undefined) {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      setTimeout(() => {
+        const button = [...field.closest("[data-slot=words]")!.querySelectorAll("button")].find((one) => /^(Send|Create and send|Try anyway)$/.test(one.textContent!))!;
+        document.body.dataset.pressed = `Send off: ${button.getAttribute("aria-disabled")}`;
+        if (taps) {
+          button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+          button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+        } else field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      }, 30);
+    }));
   });
   look.observe(document.body, { subtree: true, childList: true, characterData: true });
 }, { says, words, taps });
@@ -98,7 +103,7 @@ const sendAtOnce = (page: Page, says: string, { words, taps = false }: { words?:
 const heldBack = async (page: Page, sent: () => unknown[], why = TOO_NEW) => {
   await expect(page.locator("body")).toHaveAttribute("data-pressed", "Send off: false");
   await expect(page.getByText(why)).toBeVisible();
-  await expect(page.locator("[data-slot=words] textarea")).toHaveValue("Ring by day");
+  await expect(page.locator("[data-slot=words]").filter({ hasText: why }).locator("textarea")).toHaveValue("Ring by day");
   expect(sent()).toEqual([]);
 };
 
@@ -146,9 +151,9 @@ for (const [where, address] of [["a project", "projects/prj-pack/new"], ["a thre
   });
 
 /** A project whose first message also starts its Lead. */
-const withoutLead = (mock: Mock) => {
-  mock.world.leadTalk.delete("prj-pack");
-  delete mock.project("prj-pack").lead;
+const withoutLead = (mock: Mock, id = "prj-pack") => {
+  mock.world.leadTalk.delete(id);
+  delete mock.project(id).lead;
 };
 
 test("Enter right after the page could first say who becomes the Lead sends nothing", async ({ page, orchard }) => {
@@ -252,4 +257,84 @@ test("a tap right after the Lead got another model sends nothing, and the page d
   lead.asks = { model: "claude-opus-9", effort: "max" };
   mock.changed([], ["prj-pack"]);
   await heldBack(page, orchard.sent, NOTHING_SENT);
+});
+
+const INITIATIVE = "Nothing is lost when a worker stops";
+const renamed = (mock: Mock) => { mock.world.initiatives.find(({ name }) => name === INITIATIVE)!.name = "Ring twice"; mock.changed([], ["prj-orchard"]); };
+const newOpus = (mock: Mock) => { mock.offers.set("acc-claude", [{ name: "opus", title: "Opus", standsFor: "claude-opus-10" }]); mock.changed(); };
+
+/** Everything else that decides who gets the words, what they read or what that costs, and what the page says about it. */
+const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: (page: Page) => Promise<void>; says: string; comes: (mock: Mock) => void }> = {
+  "the project was paused": { at: "projects/prj-pack/new", says: "The project is paused.", comes: (mock) => { mock.pause("prj-pack"); mock.changed([], ["prj-pack"]); } },
+  "the project without a Lead was paused": {
+    at: "projects/prj-pack/new", before: withoutLead, ready: (page) => takes(page, /^Codex/),
+    says: "The project is paused.", comes: (mock) => { mock.pause("prj-pack"); mock.changed([], ["prj-pack"]); },
+  },
+  // Until then the words only waited for it. Now they start one.
+  "the agent of a thread ended": {
+    at: "threads/h2", before: (mock) => { mock.thread("h2").status = "working"; delete mock.thread("h2").run.endedAt; delete mock.thread("h2").run.ending; },
+    says: "Twice a day.", comes: (mock) => mock.agentReplies("h2", "Twice a day."),
+  },
+  "the model of a thread became another one": {
+    at: "threads/h2", before: (mock) => { mock.thread("h2").run.asks = { model: "opus" }; },
+    ready: (page) => expect(page.locator("[data-slot=words]")).toContainText("Opus 9"), says: "Opus 10", comes: newOpus,
+  },
+  "the model of a new thread became another one": {
+    at: "threads/new", before: (mock) => { Object.assign(mock.threads.list()[0]!.run, { accountId: "acc-claude", asks: { model: "opus" } }); },
+    ready: (page) => expect(page.locator("[data-slot=words]")).toContainText("Opus 9"), says: "Opus 10", comes: newOpus,
+  },
+  "the thread for a Lead got an answer": { at: "threads/h2/task?project=prj-pack", says: "Twice a day.", comes: (mock) => mock.agentReplies("h2", "Twice a day.") },
+  "the thread for a first Lead got an answer": {
+    at: "threads/h2/task?project=prj-pack", before: withoutLead, ready: (page) => takes(turning(page), /^Codex/),
+    says: "Twice a day.", comes: (mock) => mock.agentReplies("h2", "Twice a day."),
+  },
+  "the initiative for a Lead got another name": {
+    at: "threads/h2/task?project=prj-orchard", ready: (page) => pickInitiative(page, INITIATIVE), says: "Ring twice", comes: renamed,
+  },
+  "the initiative for a first Lead got another name": {
+    at: "threads/h2/task?project=prj-orchard", before: (mock) => withoutLead(mock, "prj-orchard"),
+    ready: async (page) => { await takes(turning(page), /^Codex/); await pickInitiative(page, INITIATIVE); }, says: "Ring twice", comes: renamed,
+  },
+};
+
+for (const [what, { at, before, ready, says, comes }] of Object.entries(NEWS))
+  test(`Enter right after ${what}, while nothing was written yet, sends nothing`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    before?.(mock);
+    await orchard.open(at);
+    const field = (at.includes("/task") ? turning(page) : page).locator("[data-slot=words] textarea");
+    await expect(field).toBeVisible();
+    await ready?.(page);
+    await field.focus();
+    await expect(page.locator("[data-moved]")).toHaveCount(0);
+    await sendAtOnce(page, says, { words: "Ring by day" });
+    comes(mock);
+    await heldBack(page, orchard.sent);
+  });
+
+test("Enter right after the page could first say what the words are about sends nothing", async ({ page, orchard }) => {
+  const { mock } = orchard, come = holds(mock, "/api/tasks/t-late");
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard.task.t-late");
+  const field = page.locator("#to-lead");
+  await field.fill("Ring by day");
+  await expect(send(page)).toHaveAccessibleDescription(/Off until what it is about has loaded\./);
+  await rested(send(page));
+  await sendAtOnce(page, "Task: ");
+  come();
+  await heldBack(page, orchard.sent);
+});
+
+test("Enter right after Back brought another project without a Lead sends nothing", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  for (const id of ["prj-pack", "prj-orchard"]) withoutLead(mock, id);
+  await orchard.open("projects/prj-orchard/new");
+  await wish(page).fill("Ring by day");
+  await takes(page, /^Codex/);
+  await page.evaluate(() => { location.hash = "#/projects/prj-pack/new"; });
+  await expect(page.getByText("Engineering pack has no Lead yet")).toBeVisible();
+  await expect(wish(page)).toHaveValue("Ring by day");
+  await rested(send(page));
+  await sendAtOnce(page, "Orchard has no Lead yet");
+  await page.evaluate(() => history.back());
+  await heldBack(page, orchard.sent);
 });
