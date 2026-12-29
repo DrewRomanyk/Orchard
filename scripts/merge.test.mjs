@@ -682,15 +682,12 @@ test("after a second failure only a merged change opens trunk that names the cau
   }
   seven();
   works("merge", "1");
-  // A cause ends what was before it. If it also was more than chance, a whole run of the computer that found it has to be green with it.
-  const GREEN_NOW = /^trunk is closed, .* failed at \w{7}: .*Its cause is known, and now the whole run that found it has to be green with that change in it\./, before = hub();
-  // Where only a repeat failed, both have to be green.
+  // A cause ends what was before it. If it also was more than chance, a whole run has to be green with it, on either computer.
+  const GREEN_NOW = /^trunk is closed, .* failed at \w{7}: .*Its cause is known, and now a whole run has to be green with that change in it, and this test has to pass there\./, before = hub();
   edit(one => one.state = "OPEN");
   repeats(quiet, "failure");
   refuses(GREEN_NOW);
   whole(oid, "success", "Passed the whole: 5 tests", TESTS, { minutes: 1 });
-  refuses(GREEN_NOW);
-  whole(oid, "success", "Passed the whole: 5 tests", TESTS, { ...HUB, minutes: 1 });
   works("merge", "1");
   write(join(root, "hub.json"), JSON.stringify(before));
   edit(one => one.state = "OPEN");
@@ -698,9 +695,11 @@ test("after a second failure only a merged change opens trunk that names the cau
   refuses(GREEN_NOW);
   whole(second, "success", "Passed the whole: 5 tests", TESTS, { minutes: 1 });
   refuses(GREEN_NOW);
+  // The test passed there, but not all did.
+  whole(oid, "failure", "Red, and real: Format", ["FAIL  Format", ...TESTS], { minutes: 1 });
+  assert.match(run("merge", "1").error, /now a whole run has to be green with that change in it/);
+  assert(!isMerged());
   whole(oid, "success", "Passed the whole: 5 tests", TESTS, { ...HUB, minutes: 1 });
-  refuses(GREEN_NOW);
-  whole(oid, "success", "Passed the whole: 5 tests", TESTS, { minutes: 1 });
   works("merge", "1");
 });
 
@@ -925,7 +924,7 @@ test("a guarding test that really failed closes trunk at once, and anything else
   assert.match(closes([page("loud")]), /Until/);
   const good = trunk({ "good.txt": "good\n" });
   whole(good, "success", "Passed the whole: 5 tests", TESTS, { minutes: 4 });
-  assert.match(run("merge", "1").error, /"Linux" has not passed since/);
+  assert.match(run("merge", "1").error, /since then no whole run was green in which it passed/);
   whole(good, "success", "Passed the whole: 5 tests", [...TESTS, page("loud").replace("failed", "passed")], { minutes: 3 });
   works("merge", "1");
 });

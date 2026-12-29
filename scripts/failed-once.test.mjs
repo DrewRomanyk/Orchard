@@ -89,17 +89,17 @@ test("a second failure closes until the cause is known, and that ends only what 
   assert.match(why({ failures: () => [record("d"), record("c"), record("b")], causesOf: () => ["b"] }), /failed at 3 commits/, "no change explains a failure that it has itself");
   // One that was no chance also needs a green run with the repair in it.
   const again = { repeats: () => [run(1, "failed")], causesOf: () => ["c"] };
-  assert.match(why(again), /its cause is known, and now the whole run that found it has to be green/);
+  assert.match(why(again), /its cause is known, and now a whole run has to be green/);
   for (const [more, closes] of [[{ failures: () => [record("b"), record("b", { by: AT_GITHUB })] }, true], [{ testsOf: () => ["passed  Web  x"] }, true], [{ testsOf: () => undefined }, true], [{ repeats: () => undefined }, true], [{ repeats: () => [run(1, "unknown")] }, true], [{ repeats: () => [run(2)] }, true], [{ repeats: () => [run(1, "runs")] }, false], [{ repeats: () => [] }, false], [{ statusesOf: () => [status("Linux", "failure")] }, true]])
     assert.equal(why({ causesOf: () => ["c"], ...more }) !== "", closes, "what may have been more than chance, also what nobody can read any more, and not what nobody has done yet");
   assert.equal(why({ ...again, hasPassedSince: (failed, causes) => failed === "b" && causes[0] === "c" }), "");
   assert.match(why({ failures: () => [], earlier: () => ["a", "b"] }), /^$/, "without a new one an old one closes nothing");
   const old = { failures: () => [record("d")], earlier: () => ["b"], causesOf: at => at === KEY ? ["e"] : [] };
-  assert.match(why(old), /at b: its cause is known, and now the whole run/, "of an old one nobody knows whether it was chance");
+  assert.match(why(old), /at b: its cause is known, and now a whole run/, "of an old one nobody knows whether it was chance");
   assert.equal(why({ ...old, hasPassedSince: () => true }), "");
   // One more failure never asks for less.
   const more = { failures: () => [record("d"), record("b")], repeats: () => [run(2, "passed", { commit: "d" }), run(1, "failed")], causesOf: () => ["e"] };
-  assert.match(why(more), /at b: its cause is known, and now the whole run that found it has to be green/);
+  assert.match(why(more), /at b: its cause is known, and now a whole run has to be green/);
   assert.equal(why({ ...more, hasPassedSince: failed => failed === "b" }), "");
 });
 
@@ -241,7 +241,7 @@ test("a test guards by the mark of its file, and what nobody can read may guard"
 test("a test ended in one way if the log says so, and in any that nobody can rule out if not", () => {
   const RUST = record("b"), of = is => LINE.replace("passed", is), UNKNOWN = ["passed", "failed", "skipped", "gone"];
   for (const [ends, tests] of [[["passed"], [LINE]], [["failed"], [of("failed")]], [["skipped"], [of("skipped")]], [["skipped"], [of("not tried")]], [["passed", "skipped"], [LINE, of("not tried")]],
-    [["gone"], [`${LINE}_too`]], [["gone"], ["FAIL  Format"]], [["passed", "skipped", "gone"], [`1 of 2 named  ${STEP}`]], [["passed", "gone"], [`pass  ${STEP}`]], [UNKNOWN, [`FAIL  ${STEP}`]], [["passed"], [LINE, `FAIL  ${STEP}`]], [UNKNOWN, undefined]]) assert.deepEqual(endsOf(tests, RUST), ends, String(tests));
+    [["gone"], [`${LINE}_too`]], [["gone"], ["FAIL  Format"]], [["passed", "gone"], [`1 of 2 named  ${STEP}`]], [UNKNOWN, [`FAIL  ${STEP}`]], [["passed"], [LINE, `FAIL  ${STEP}`]], [UNKNOWN, undefined]]) assert.deepEqual(endsOf(tests, RUST), ends, String(tests));
 });
 
 const step = (name, conclusion) => ({ name, conclusion }), job = (measured, played, said) => ({ steps: [step("Tools", "success"), step(STEPS.measure, measured), step(STEPS.play, played), step(STEPS.say, said)] });
@@ -274,7 +274,7 @@ test("a run says by its steps how it ended, also if somebody stopped it or start
   ]) assert.equal(howItEnded(run, jobs), is, JSON.stringify([run, jobs]));
 });
 
-const [HOME, HUB] = WHOLES, REAL = "Red, and real: Something", CHANCED = "Red by chance only: 1 test passed in all tries", GREEN = "Passed the whole: 5 tests", BROKE = LINE.replace("passed", "failed"), LEFT_OUT = LINE.replace("passed", "not tried"), FORMAT = "FAIL  Format";
+const [HOME, HUB] = WHOLES, REAL = "Red, and real: Something", CHANCED = "Red by chance only: 1 test passed in all tries", GREEN = "Passed the whole: 1 test, 0 skipped, in 5 min", BROKE = LINE.replace("passed", "failed"), LEFT_OUT = LINE.replace("passed", "not tried"), FORMAT = "FAIL  Format";
 const PAGE = "web/tests/browser/quiet.spec.ts", REPEAT = { status: "completed", conclusion: "success", run_attempt: 1 }, sha = name => name.padEnd(40, "0");
 /**
  * What closes `main` by all that Git and GitHub say, without a process for it. `results` has whole runs, the oldest first: the commit, the computer, what its
@@ -308,29 +308,31 @@ function closes(results, { runs = [], cause, says = `Cause of ${KEY}: two taps m
 }
 const ONCE = [["a", HOME, CHANCED, [BROKE]], ["a", HUB, GREEN, [LINE]]], RED_REPEAT = ["a", { conclusion: "failure" }, [job("success", "failure", "failure")]];
 
-test("one that is real closes until its own computer passed, whatever another try at the same commit was red for", () => {
-  const RED = ["a", HUB, REAL, [BROKE]], STILL = /^it failed again when a check tried it, and "Linux at GitHub" has not passed since$/;
+test("one that is real closes until it passed in a later run that is green as a whole, on whichever computer", () => {
+  const RED = ["a", HUB, REAL, [BROKE]], STILL = /^it failed again when a check tried it, and since then no whole run was green in which it passed$/;
   assert.match(closes([RED]), STILL);
   assert.match(closes([RED, ["a", HUB, "Failed: Format", [FORMAT]]]), STILL);
-  assert.match(closes([RED, ["b", HUB, "Failed: Format", [FORMAT, LINE]], ["b", HOME, GREEN, [LINE]]]), STILL);
+  assert.match(closes([RED, ["b", HUB, "Failed: Format", [FORMAT, LINE]], ["b", HOME, GREEN, [LEFT_OUT]]]), STILL);
+  assert.equal(closes([RED, ["b", HUB, "Failed: Format", [FORMAT, LINE]], ["b", HOME, GREEN, [LINE]]]), "", "the other computer runs the same system");
+  assert.match(closes([["a", HUB, REAL, [`FAIL  ${STEP}`]], ["b", HOME, GREEN, [LINE]]]), /nobody can read which/, "it may be one that the other computer never plays");
   const rerun = ["a", HUB, GREEN, [LINE]];
   assert.match(closes([RED, rerun]), STILL, "nobody repaired it");
   assert.match(closes([["a", HUB, REAL, [`FAIL  ${STEP}`]], rerun]), /nobody can read which tests that were, and it has not passed since$/);
   assert.equal(closes([["a", HUB, REAL, ["FAIL  Rust: build the tests"]], rerun]), "", "no test failed there");
   assert.match(closes([rerun, ["a", HUB, REAL, ["FAIL  Rust: build the tests"]]]), /so not every test could play, and it has not passed since$/, "the later try counts there too");
   assert.equal(closes([RED, rerun, ["b", HUB, GREEN, [LINE]]]), "");
-  assert.equal(closes([RED, ["b", HUB, CHANCED, [`failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:1:1 › a`, LINE]]]), "");
+  assert.match(closes([RED, ["b", HUB, CHANCED, [`failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:1:1 › a`, LINE]]]), STILL, "red by chance is not green");
   const whole = tests => closes([RED, ["b", HUB, GREEN, tests]]), named = tests => closes([RED, ["b", HUB, GREEN, tests]], { cause: "b" });
   for (const [tests, why] of [[[`${LINE}_too`], "it is gone"], [undefined, "nobody can read it"], [[LEFT_OUT], "it did not play"], [[LINE, LEFT_OUT], "its log says both"]]) assert.match(whole(tests), STILL, why);
-  assert.equal(whole([`pass  ${STEP}`]), "", "the whole step passed, and it names no test");
-  assert.equal(whole([`pass  ${STEP}`, "1 of 2 named  Web"]), "", "another step lacks a name");
+  assert.match(whole([`pass  ${STEP}`]), STILL, "the step names no test, so nobody knows whether it played this one");
+  assert.equal(whole([LINE, "1 of 2 named  Web"]), "", "another step lacks a name");
   assert.match(whole([`4 of 5 named  ${STEP}`]), STILL, "the fifth may be this one, and may have been skipped");
   assert.equal(whole([LINE, `4 of 5 named  ${STEP}`]), "");
   assert.equal(named([`${LINE}_too`]), "", "a strict review read why it is gone");
-  assert.match(named(undefined), /has to be green with that change in it$/);
+  assert.match(named(undefined), /has to be green with that change in it, and this test/);
   // However many commits came since.
   const commits = Array.from({ length: 99 }, (_, nth) => `c${String(nth).padStart(2, "0")}`);
-  assert.match(closes([RED, ["c98", HOME, GREEN, [LINE]]], { commits: ["a", ...commits] }), STILL);
+  assert.match(closes([RED, ["c98", HOME, GREEN, [LEFT_OUT]]], { commits: ["a", ...commits] }), STILL);
 });
 
 test("what a red run cannot name closes too, and how the code is written waits its hour", () => {
@@ -366,30 +368,31 @@ test("a file of the code that is called like a program of tests is none", () => 
 });
 
 test("a newer failure hides nothing that an older one still needs", () => {
-  const AGAIN = [["c", HOME, CHANCED, [BROKE]], ["c", HUB, GREEN, [LINE]]], more = { cause: "b", runs: [RED_REPEAT, ["c"]] }, GREEN_WITH = /^its cause is known, and now the whole run that found it has to be green with that change in it$/;
-  assert.match(closes([...ONCE, ["b", HUB, GREEN, [LINE]]], { ...more, runs: [RED_REPEAT] }), GREEN_WITH);
-  assert.match(closes([...ONCE, ["b", HUB, GREEN, [LINE]], ...AGAIN], more), GREEN_WITH);
+  const AGAIN = [["c", HOME, CHANCED, [BROKE]], ["c", HUB, GREEN, [LINE]]], more = { cause: "b", runs: [RED_REPEAT, ["c"]] }, GREEN_WITH = /^its cause is known, and now a whole run has to be green with that change in it, and this test has to pass there$/;
+  AGAIN[1] = ["c", HUB, "Failed: Format", [FORMAT, LINE]];
+  assert.match(closes([...ONCE, ["b", HUB, GREEN, [LEFT_OUT]]], { ...more, runs: [RED_REPEAT] }), GREEN_WITH);
+  assert.match(closes([...ONCE, ["b", HUB, GREEN, [LEFT_OUT]], ...AGAIN], more), GREEN_WITH);
   assert.equal(closes([...ONCE, ["b", HOME, GREEN, [LINE]], ...AGAIN], more), "");
 });
 
-test("only the computers that saw it fail, or may have, have to be green with the repair", () => {
+test("one run that is green as a whole with the repair is enough, whichever computer saw it fail", () => {
   const after = other => closes([ONCE[0], ["a", HUB, REAL, other], ["b", HOME, GREEN, [LINE]]], { cause: "b", runs: [RED_REPEAT] });
   assert.equal(after([FORMAT, LINE]), "", "it was red for something else");
-  assert.match(after([BROKE]), /has to be green/);
-  assert.match(after([`FAIL  ${STEP}`]), /has to be green/);
+  assert.equal(after([BROKE]), "", "both saw it, and the test passed in a green one since");
+  assert.match(after([`FAIL  ${STEP}`]), /nobody can read which tests that were/);
   assert.match(closes([...ONCE, ["b", HOME, GREEN, [LEFT_OUT]]], { cause: "b", runs: [RED_REPEAT] }), /has to be green/, "a green run that did not try it");
 });
 
 test("a cause opens only with a green run that played this very test, on each screen that played it before", () => {
-  const WITH = /^its cause is known, and now the whole run that found it has to be green with that change in it$/, green = (at, tests) => WHOLES.map(by => [at, by, GREEN, tests]);
+  const WITH = /^its cause is known, and now a whole run has to be green with that change in it, and this test has to pass there$/, green = (at, tests) => WHOLES.map(by => [at, by, GREEN, tests]);
   // Only the repeat saw it fail, so no whole run has a record of it.
   const after = tests => closes([...green("a", [LINE]), ...green("b", tests)], { cause: "b", runs: [RED_REPEAT] });
   assert.equal(after([LINE]), "");
   assert.equal(after([`${LINE}_too`]), "", "a strict review read why it is gone");
   for (const tests of [[LEFT_OUT], [LINE.replace("passed", "skipped")], undefined]) assert.match(after(tests), WITH, String(tests));
-  assert.match(closes([...green("a", [LINE]), ["b", HOME, GREEN, [LINE]], ["b", HUB, GREEN, [LEFT_OUT]]], { cause: "b", runs: [RED_REPEAT] }), WITH, "one computer did not play it");
+  assert.equal(closes([...green("a", [LINE]), ["b", HOME, GREEN, [LINE]], ["b", HUB, GREEN, [LEFT_OUT]]], { cause: "b", runs: [RED_REPEAT] }), "", "one of both played it");
   assert.equal(closes([["a", HOME, GREEN, [LEFT_OUT]], ["a", HUB, GREEN, [LINE]], ["b", HOME, GREEN, [LEFT_OUT]], ["b", HUB, GREEN, [LINE]]], { cause: "b", runs: [RED_REPEAT] }), "", "one computer never could");
-  assert.match(closes([...green("a", [LINE]), ["b", HOME, GREEN, [LINE]], ["b", HUB, "Failed: Format", [FORMAT, LINE]]], { cause: "b", runs: [RED_REPEAT] }), WITH, "not all of it was green");
+  assert.match(closes([...green("a", [LINE]), ["b", HOME, GREEN, [LEFT_OUT]], ["b", HUB, "Failed: Format", [FORMAT, LINE]]], { cause: "b", runs: [RED_REPEAT] }), WITH, "where it passed, not all was green");
   assert.match(closes([...green("a", [LEFT_OUT]), ...green("b", [LEFT_OUT])], { cause: "b", runs: [RED_REPEAT] }), WITH, "no computer ever played it");
 
   const LOUD = "web/tests/browser/loud.spec.ts › a", both = (phone, desktop) => [["phone", phone], ["desktop", desktop]].map(([screen, is]) => `${is}  Browser: test:browser  [${screen}] › tests/browser/loud.spec.ts:2:1 › a`);
@@ -411,11 +414,24 @@ test("a cause opens only with a green run that played this very test, on each sc
 });
 
 test("behind a cause nothing is forgotten that somebody saw, and nothing counts that nobody can read", () => {
-  const WITH = /^its cause is known, and now the whole run that found it has to be green with that change in it$/, green = (at, tests) => WHOLES.map(by => [at, by, GREEN, tests]);
+  const WITH = /^its cause is known, and now a whole run has to be green with that change in it, and this test has to pass there$/, green = (at, tests) => WHOLES.map(by => [at, by, GREEN, tests]);
   // Both saw the same break, each at a commit of its own.
-  const both = [["a", HOME, REAL, [BROKE]], ["b", HUB, REAL, [BROKE]], ["c", HOME, GREEN, [LINE]]];
-  for (const more of [[], [["c", HUB, GREEN, [LEFT_OUT]]], [["c", HUB, "Failed: Format", [FORMAT, LINE]]]]) assert.match(closes([...both, ...more], { cause: "c" }), WITH, String(more));
-  assert.equal(closes([...both, ["c", HUB, GREEN, [LINE]]], { cause: "c" }), "");
+  const both = [["a", HOME, REAL, [BROKE]], ["b", HUB, REAL, [BROKE]]];
+  for (const more of [[], [["c", HOME, GREEN, [LEFT_OUT]]], [["c", HOME, CHANCED, [LINE, "failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:1:1 › a"]]]]) assert.match(closes([...both, ...more], { cause: "c", commits: ["a", "b", "c"] }), WITH, String(more));
+  assert.equal(closes([...both, ["c", HOME, GREEN, [LINE]]], { cause: "c" }), "");
+  // The desktop broke only at the second commit, and the green run played only the phone.
+  const LOUD = "web/tests/browser/loud.spec.ts › a", page = (is, screen) => `${is}  Browser: test:browser  [${screen}] › tests/browser/loud.spec.ts:2:1 › a`, phone = page("failed", "phone");
+  const screens = last => closes([["a", HOME, REAL, [phone]], ["b", HOME, REAL, [phone, page("failed", "desktop")]], ["c", HOME, GREEN, [page("passed", "phone"), last]]], { cause: "c", says: `Cause of ${LOUD}: two taps met` });
+  assert.match(screens(page("skipped", "desktop")), WITH);
+  assert.equal(screens(page("passed", "desktop")), "");
+  // A test that is gone has to be gone from a log that is whole.
+  const gone = (counted, tests) => closes([["a", HOME, REAL, [BROKE]], ["b", HOME, `Passed the whole: ${counted}, in 5 min`, tests]], { cause: "b" }), OTHER = "passed  Web  x";
+  assert.equal(gone("1 test, 0 skipped", [OTHER]), "");
+  assert.equal(gone("4 tests, 1 skipped", [OTHER, "skipped  Web  y", "not tried  Web  z", "1 of 2 named  Contracts", "passed  Contracts  a"]), "", "what another step lacks counts too");
+  assert.match(gone("2 tests, 0 skipped", [`${LINE}_too`, `1 of 2 named  ${STEP}`]), WITH, "its own step lacks a name");
+  for (const counted of ["2 tests, 0 skipped", "1 test, 1 skipped", "5 tests"]) assert.match(gone(counted, [OTHER]), WITH, `${counted}, and only one has a line`);
+  // It passed once, and a second try of that run had no way to play it.
+  assert.equal(closes([["a", HOME, REAL, [BROKE]], ["b", HOME, GREEN, [LINE]], ["b", HOME, GREEN, [LEFT_OUT]]], { cause: "b" }), "");
   // The other computer never had a result for it, so the same version passed nowhere else.
   assert.match(closes([ONCE[0]], { cause: "b", commits: ["a", "b"] }), WITH);
   assert.match(closes([ONCE[0], ["b", HOME, GREEN, [LEFT_OUT]]], { cause: "b" }), WITH);
@@ -443,12 +459,12 @@ test("a repeat that nobody can read closes beside a real failure too, and also i
   assert.match(after([REAL, [BROKE]], [LINE]), LOST_IT);
   assert.match(after([GREEN, [LINE]], [LINE]), LOST_IT);
   assert.equal(after([REAL, [BROKE]], [LINE], { runs: [["a", { conclusion: "cancelled" }, [job("success", "cancelled", "success")]]] }), "", "its last step found no failure");
-  assert.match(after([GREEN, [LINE]], [LEFT_OUT], { cause: "b" }), /has to be green with that change in it$/);
+  assert.match(after([GREEN, [LINE]], [LEFT_OUT], { cause: "b" }), /has to be green with that change in it, and this test/);
   assert.equal(closes([...WHOLES.map(by => ["a", by, GREEN, [LINE]]), ...WHOLES.map(by => ["b", by, GREEN, [LINE]])], { runs: [LOST], cause: "b" }), "");
 });
 
 test("what one try left as chance says nothing of another try at the same commit", () => {
-  const CHANCE = ["a", HOME, CHANCED, [BROKE]], RED = ["a", HOME, REAL, [BROKE]], other = ["a", HUB, GREEN, [LINE]], fixed = ["b", HUB, GREEN, [LINE]], more = { cause: "b", runs: [["a"]] };
+  const CHANCE = ["a", HOME, CHANCED, [BROKE]], RED = ["a", HOME, REAL, [BROKE]], other = ["a", HUB, GREEN, [LINE]], fixed = ["b", HUB, GREEN, [LEFT_OUT]], more = { cause: "b", runs: [["a"]] };
   for (const [first, second, minute] of [[CHANCE, RED, 0], [RED, CHANCE, 1]]) {
     const tries = [first, second, other, fixed], records = [["a", HOME, minute]];
     assert.match(closes(tries, { ...more, records }), /has to be green with that change in it/);
@@ -477,7 +493,7 @@ test("what nobody can read between two failures counts as a pass, and one that d
   for (const lines of [[GREEN, [LEFT_OUT]], ["Failed: Format", [FORMAT]], [REAL, [BROKE]]]) assert.equal(between(...lines), "", String(lines));
   assert.equal(closes([["a", HOME, REAL, [BROKE]], ["b", HOME, REAL, [BROKE]], ["b", HOME, GREEN, [LINE]], ["c", HOME, GREEN, [LINE]]]), "", "what came after both is not between them");
   // A green run that did not try it ends nothing either.
-  assert.match(closes([["a", HOME, REAL, [BROKE]], ["b", HOME, GREEN, [LEFT_OUT]]]), /"Linux" has not passed since/);
+  assert.match(closes([["a", HOME, REAL, [BROKE]], ["b", HOME, GREEN, [LEFT_OUT]]]), /since then no whole run was green in which it passed/);
 });
 
 test("a test that broke on one screen and then on another broke twice, if it passed there before", () => {

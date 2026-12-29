@@ -19,7 +19,7 @@ import { testsOf } from "./github/logs.mjs";
 import { whatGuards } from "./guards.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
 import { PROJECTS, readWhat } from "./try.mjs";
-import { HIDDEN, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, WHOLES } from "./what-ran.mjs";
+import { HIDDEN, ONLY_BY_CHANCE, PASSED_THE_WHOLE, WHOLES } from "./what-ran.mjs";
 
 /** How often a test has to pass at rest. It is fixed here, so nobody chooses it after the first ones passed. */
 export const TIMES = 20;
@@ -97,16 +97,12 @@ export function hasPassed(tests, one) {
 }
 
 const UNKNOWN = ["passed", "failed", "skipped", "gone"];
-/** Some of the tests that a step played have no line there, so nobody knows how one of these ended, also in a green step. */
-const lacksNames = tests => tests.some(line => /^\d+ of \d+ named {2}/.test(line));
 /** Each way in which this test can have ended in a whole run, by its lines. More than one means that nobody knows, and "gone" that it was not there. */
 export function endsOf(tests, one) {
   if (!tests) return UNKNOWN;
   const said = Object.entries({ passed: "passed", failed: "failed", skipped: "skipped", "not tried": "skipped" }).filter(([is]) => hasPassed(tests.filter(line => line.startsWith(`${is}  `)).map(line => line.replace(is, "passed")), one)).map(([, end]) => end);
   if (said.length > 0) return said;
-  if (namelessIn(tests).includes(one.step)) return UNKNOWN;
-  if (!isGreen(tests, one.step, true)) return ["gone"];
-  return lacksNames(tests.filter(line => stepOf(line) === one.step)) ? ["passed", "skipped", "gone"] : ["passed", "gone"];
+  return namelessIn(tests).includes(one.step) ? UNKNOWN : isGreen(tests, one.step, true) ? ["passed", "gone"] : ["gone"];
 }
 const isOnly = (ends, end) => ends.every(one => one === end);
 
@@ -207,7 +203,7 @@ export function whatCloses(hub) {
   return [...hub.unread(), ...hidden, ...mute, ...[...new Set([...seen, ...lost].flatMap(one => one.key ?? []))].flatMap((key) => {
     const at = (some, commit) => some.filter(one => one.key === key && one.commit === commit), closes = (commit, why, isOpen = false) => why ? [{ key, at: commit, why, isOpen }] : [];
     const all = [...new Set([...seen.filter(one => one.key === key).map(one => one.commit), ...hub.earlier(key)])];
-    // One break counts once, but each computer that saw it and each repeat that nobody can read still needs its own pass.
+    // One break counts once, but whatever else saw it, and each repeat that nobody can read, still needs a pass after it.
     const every = [...new Set([...all, ...[...named, ...lost].filter(one => one.key === key).map(one => one.commit)])];
     const causes = hub.causesOf(key, every), explains = commit => causes.filter(one => one !== commit && hub.isBefore(commit, one)), open = all.filter(commit => explains(commit).length === 0);
     // A run that somebody started again can fail again at the same commit. What both computers saw there is one failure.
@@ -223,14 +219,13 @@ export function whatCloses(hub) {
     const now = open.length === 1 ? why(open[0]) : undefined;
     if (now && !now.isOpen) return closes(open[0], now.why);
     // One that never was only chance needs more than its cause: each computer that saw it fail, or may have, has to be green with the repair in it.
-    const left = every.find(commit => explains(commit).length > 0 && (at(named, commit).length > 0 || !(why(commit) ?? { isEarly: true }).isEarly) && !hub.hasPassedSince(commit, explains(commit), {
-      key, by: [...at(chance, commit), ...at(named, commit), ...nameless.filter(one => one.commit === commit && !hub.isNamedIn(one, whole({ key })))].map(one => one.by) }));
-    if (left) return closes(left, "its cause is known, and now the whole run that found it has to be green with that change in it");
+    const left = every.find(commit => explains(commit).length > 0 && (at(named, commit).length > 0 || !(why(commit) ?? { isEarly: true }).isEarly) && !hub.hasPassedSince(commit, explains(commit), key));
+    if (left) return closes(left, "its cause is known, and now a whole run has to be green with that change in it, and this test has to pass there");
     const [unknown] = lost.filter(one => one.key === key && explains(one.commit).length === 0);
     if (unknown) return closes(unknown.commit, `nobody can say how a repeat ended that was stopped: ${unknown.page}`);
     // With its cause known, `left` has asked for more than this.
     const last = first(still.filter(one => one.key === key && explains(one.commit).length === 0));
-    if (last) return closes(last.commit, `it failed again when a check tried it, and "${last.by}" has not passed since`);
+    if (last) return closes(last.commit, "it failed again when a check tried it, and since then no whole run was green in which it passed");
     return closes(now && open[0], now?.why, true);
   })];
 }
@@ -371,8 +366,8 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     });
   };
   const ended = new Map(), isAllGreen = one => Boolean(one.description?.startsWith(one.state === "failure" ? ONLY_BY_CHANCE : PASSED_THE_WHOLE));
-  /** The later results of the computer that found this one, up to another one. */
-  const since = (older, later) => records().is.said.flatMap(({ oid, results }) => results.filter(one => one.context === older.by && isBefore(older.commit, oid) && !(oid === older.commit && one.created_at <= older.created_at)
+  /** The later results of the computer that found this one, or of these, up to another one. */
+  const since = (older, later, by = [older.by]) => records().is.said.flatMap(({ oid, results }) => results.filter(one => by.includes(one.context) && isBefore(older.commit, oid) && !(oid === older.commit && one.created_at <= older.created_at)
     && (!later || isBefore(oid, later.commit) && !(oid === later.commit && one.created_at >= later.created_at))).map(status => ({ status, oid })));
   /** Whether a green run says nothing of this test, because this computer had no way to play it. */
   const hasSkipped = ({ status, oid }, one) => one.name !== undefined && isOnly(endsOf(readTests(status, oid), one), "skipped");
@@ -382,6 +377,12 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     return tests && Object.entries({ passed: "passed", failed: "failed", skipped: "skipped", "not tried": "skipped" }).flatMap(([said, is]) =>
       failuresIn(tests.filter(line => line.startsWith(`${said}  `)).map(line => line.replace(said, "failed"))).filter(one => key.endsWith(one.name)
         && withKey(one, commit, [...failures, ...reals.filter(other => other.file)]).key === key).map(({ step, project }) => ({ is, step, project })));
+  };
+  /** Whether a green log has a line for each test that its status counted, except in steps that say how many names they lack and are none of these. */
+  const isWhole = ({ description }, tests, steps) => {
+    const [, ran, skipped] = /: (\d+) tests?, (\d+) skipped/.exec(description) ?? [], lacking = tests.map(line => /^(\d+) of (\d+) named {2}(.+)$/.exec(line)).filter(Boolean);
+    return !lacking.some(([, , , step]) => steps.includes(step))
+      && tests.filter(line => /^(passed|skipped|not tried) {2}/.test(line)).length + lacking.reduce((sum, [, some, all]) => sum + (all - some), 0) === Number(ran) + Number(skipped);
   };
   return {
     failures: () => records().is.failures,
@@ -400,44 +401,31 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
       return isGood ? !hasSkipped(one, older) : endsOf(tests, older).includes("passed");
     }),
     /**
-     * Whether all of a later run of the same computer passed, or only failed by chance, and this very test with it, on its screen. What nobody can read is no
-     * pass, and a test that is gone has none. Another try at the same commit only shows that a test that really failed passes now and then, because nobody repaired it.
+     * Whether a later run was green as a whole, on whichever computer, and this very test passed in it, on its screen. What nobody can read is no pass, and a
+     * test that is gone has none. Another try at the same commit only shows that a test that really failed passes now and then, because nobody repaired it.
+     * If nobody knows which test it was, the other computer may never play it, so only the same one can say it.
      */
-    isOver: older => since(older).some(({ status, oid }) => {
-      if (!isAllGreen(status) || oid === older.commit && !older.testless) return false;
-      const ends = older.name === undefined ? ["passed"] : endsOf(readTests(status, oid), older);
-      return ends.includes("passed") && ends.every(end => ["passed", "gone"].includes(end));
-    }),
+    isOver: older => since(older, undefined, older.name === undefined ? undefined : WHOLES).some(({ status, oid }) => status.description?.startsWith(PASSED_THE_WHOLE)
+      && (oid !== older.commit || Boolean(older.testless)) && (older.name === undefined || isOnly(endsOf(readTests(status, oid), older), "passed"))),
     /** Whether the log of a real failure without a name still names this test. */
     isNamedIn: ({ commit, status }, one) => isNamed(readTests(status, commit) ?? [], one),
     /** Where it failed by what its issue remembers. */
     earlier: key => issues().is.filter(one => one.about.key === key).flatMap(one => one.about.commits).filter(at => isBefore(start, at) && isBefore(at, ORIGINS)),
     causesOf: (key, failed) => mergedSince(failed.reduce((first, at) => isBefore(at, first) ? at : first)).filter(one => saysCause(one.body, key) && strictYes(one.number).some(text => saysCause(text, key))).map(one => one.commit),
     /**
-     * Whether each of these computers, or of those that were red there, had a whole green run with one of the causes in it, in which this test passed on each
-     * screen that played it before. A computer that never could play it does not have to, if another one did. A test that is gone passes too, because a strict
-     * review read why, and only if it had a line before and no step lacks one now.
+     * Whether a run was green as a whole with one of the causes in it, on whichever computer, and this test passed in it on each screen that played it before.
+     * A test that is gone passes too, because a strict review read why, and only if it had a line before and none can be missing now.
      */
-    hasPassedSince: (failed, causes, { key, by }) => {
-      const { said, failures, reals } = records().is, reds = by.length > 0 ? by : WHOLES.filter(context => statusesOf(failed).some(one => one.context === context && one.state === "failure"));
-      const before = WHOLES.map((context) => {
-        const held = [...failures, ...reals].filter(one => (one.key ?? keyOf(one)) === key && one.commit === failed && one.by === context).map(({ project }) => ({ is: "failed", project }));
-        return { context, lines: [...held, ...said.find(({ oid }) => oid === failed)?.results.filter(one => one.context === context).flatMap(status => linesOf(status, failed, key) ?? []) ?? []] };
-      });
-      const played = some => [...new Set(some.flatMap(({ lines }) => lines.filter(one => one.is !== "skipped").map(one => one.project)))], file = key.split(" › ")[0], all = played(before);
-      const known = all.length > 0 ? all : file.endsWith(".spec.ts") ? screensOf({ file, name: key.slice(file.length + 3) }) : [undefined];
-      const linesAt = context => before.find(one => one.context === context).lines;
-      // A repeat can fail where no whole run did, or where the red one never played the test.
-      return (reds.some(context => played([{ lines: linesAt(context) }]).length > 0) ? reds : WHOLES).every((context) => {
-        const lines = linesAt(context), own = played([{ lines }]), asked = own.length > 0 ? own : lines.length > 0 && all.length > 0 ? [] : known;
-        return said.some(({ oid, results }) => {
-          const last = lastLinux(results, context);
-          if (!causes.some(cause => isBefore(cause, oid)) || !last?.description.startsWith(PASSED_THE_WHOLE)) return false;
-          const now = linesOf(last, oid, key);
-          if (now?.length === 0) return before.some(one => one.lines.length > 0) && !lacksNames(readTests(last, oid));
-          return Boolean(now) && asked.every(project => now.some(one => one.project === project && !now.some(other => other.project === project && other.step === one.step && other.is !== "passed")));
-        });
-      });
+    hasPassedSince: (failed, causes, key) => {
+      const { said, failures, reals } = records().is, file = key.split(" › ")[0];
+      const lines = said.find(({ oid }) => oid === failed)?.results.flatMap(status => linesOf(status, failed, key) ?? []) ?? [], steps = [...new Set(lines.map(one => one.step))];
+      const held = [...failures, ...reals].filter(one => (one.key ?? keyOf(one)) === key && one.commit === failed), played = [...new Set([...held, ...lines.filter(one => one.is !== "skipped")].map(one => one.project))];
+      const asked = played.length > 0 ? played : file.endsWith(".spec.ts") ? screensOf({ file, name: key.slice(file.length + 3) }) : [undefined];
+      return said.some(({ oid, results }) => causes.some(cause => isBefore(cause, oid)) && results.some((status) => {
+        const now = status.description?.startsWith(PASSED_THE_WHOLE) ? linesOf(status, oid, key) : undefined;
+        if (now?.length === 0) return steps.length > 0 && isWhole(status, readTests(status, oid), steps);
+        return Boolean(now) && asked.every(project => now.some(one => one.project === project && !now.some(other => other.project === project && other.step === one.step && other.is !== "passed")));
+      }));
     },
     /** When the whole runs ended in which this test failed, or can have failed, at this commit on this computer. Mostly there is only one. */
     triesOf: (one) => {
