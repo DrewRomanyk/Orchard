@@ -30,7 +30,7 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
  * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told, and "all" does so also with what holds for every button.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside, means: more }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
@@ -50,6 +50,8 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   button?: RefObject<HTMLButtonElement | null>;
   /** The other half of this button, such as a menu with more ways to do it. It works also while this half is off. */
   beside?: ReactNode;
+  /** What a tap can do besides that is not in the facts, such as with a key held. If it changes under a finger, that tap counts for nothing. */
+  means?: string | undefined;
 }) {
   const { online } = useStatus();
   const id = useId();
@@ -65,7 +67,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
     : !facts ? "Off until everything has loaded."
     : off;
   const disabled = Boolean(reason) || change.busy;
-  const means = () => (disabled ? undefined : JSON.stringify(facts));
+  const means = () => (disabled ? undefined : JSON.stringify([facts, more]));
   const all = [{ name: children, onAct, look, title }, ...also];
   // The page moves all of them together, so the first one says it for all.
   const draw = ({ name, onAct, look = "plain", title }: (typeof all)[number], i: number) => (

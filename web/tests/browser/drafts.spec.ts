@@ -102,6 +102,29 @@ test("a draft without words can interrupt the Lead at work", async ({ page, orch
   expect(sent).not.toHaveProperty("text");
 });
 
+test("words that leave their draft do not interrupt a run that began since", async ({ page, orchard }) => {
+  leave(orchard.mock, { projectId: "prj-orchard" });
+  const to = async (at: string) => { await page.goto(`${orchard.url}#/projects/prj-orchard/${at}`); };
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  await expect(chip(page)).toBeVisible();
+  await wish(page).fill("Stop, this first");
+  await page.goto(`${orchard.url}#/accounts`);
+  await expect(wish(page)).toHaveCount(0);
+  orchard.mock.nextIn("prj-orchard");
+  // The empty field for a new task knows the run that is at work now.
+  await to("new");
+  await expect(wish(page)).toHaveValue("");
+  await expect(send(page)).toHaveText("Queue");
+  await to("new?draft=1");
+  await expect(wish(page)).toHaveValue("Stop, this first");
+  await page.getByRole("button", { name: "Do not send the draft" }).click();
+  await expect(chip(page)).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Stop, this first");
+  await sendAs(page, "Interrupt");
+  await expect(page.getByText(/^This is another run than the one that was at work when you wrote this, so nothing was stopped\./)).toBeVisible();
+  expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([]);
+});
+
 test("a way that an earlier version kept for these words does nothing any more", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard/new");
   await wish(page).fill("Stop, this first");

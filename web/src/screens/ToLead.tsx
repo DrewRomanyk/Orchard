@@ -5,6 +5,7 @@ import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } f
 import { Button } from "../components/button.tsx";
 import { beside, DRAFT_GONE, DraftChip, Composer, giveBack, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
 import { isWaiting } from "../talk/steps.ts";
+import { seenWith } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
@@ -72,7 +73,9 @@ export function useChosenLead(key: string): { accountId: string | undefined; new
 
 /** Adds the owner's words for one thing to those for another, with what they chose there. Nothing that stands there is lost. */
 export function moveWords(host: ReturnType<typeof useHost>, from: string, to: string): void {
-  addWords(host, to, host.draft<string>(from) ?? "");
+  const words = host.draft<string>(from) ?? "", there = host.draft<string>(to) ?? "";
+  if (words.trim() && !there.includes(words.trim())) seenWith(from, to, !there.trim());
+  addWords(host, to, words);
   const start = host.draft<Start>(startOf(from));
   if (start && !host.draft<Start>(startOf(to))) host.setDraft(startOf(to), start);
   for (const one of [from, startOf(from)]) host.setDraft(one, undefined);

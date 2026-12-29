@@ -10,7 +10,7 @@ import { Field, ROUND } from "../talk/Composer.tsx";
 import { useIsLate } from "../talk/Own.tsx";
 import { isWaiting } from "../talk/steps.ts";
 import { Tray } from "../talk/Tray.tsx";
-import { againOf, halfOf, useWays } from "../talk/Ways.tsx";
+import { againOf, halfOf, useWays, wayOf } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, OldWords, When } from "../ui/parts.tsx";
 import { isReviewer } from "../ui/phases.ts";
@@ -78,13 +78,15 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
   const id = `tell-${phase.id}`;
   const text = words.text.trim();
   const ways = useWays(id, tap, account, `${phase.id} ${phase.run?.generation}`, words.text);
+  // One from before this agent began waits for it like any other note.
+  const was = again && (wayOf(again) ?? "queue");
   return (
     <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
       <OldWords words={words} set={set} />
-      <Field id={id} label="Tell the worker something" placeholder="Tell the worker something" busy={change.busy} tap={tap} written={{ text: words.text, told: undefined, set: (text = "") => set({ text }) }} {...(!again && { ways })}
+      <Field id={id} label="Tell the worker something" placeholder="Tell the worker something" busy={change.busy} tap={tap} written={{ text: words.text, told: undefined, set: (text = "") => set({ text }) }} ways={was ? ways.again(was) : ways}
         tools={account && <span title={OTHER} className="min-w-0 px-2"><Agent account={account} of={phase.run ?? {}} /><span className="sr-only">. {OTHER}</span></span>}>
         <Stop phase={phase} task={task} />
-        <Act {...(again ? againOf(again) : halfOf(ways))!} button={tap} change={change} shown={shown} hush={!words.old} onAct={(was) => {
+        <Act {...(was ? againOf(was, ways) : halfOf(ways)!)} button={tap} change={change} shown={shown} hush={!words.old} onAct={(was) => {
           const way = again ? "queue" : ways.take();
           if (way) void send(was, { focus: [id, "talk"], interrupts: way === "interrupt" });
         }} off={text ? waits : words.old ? "Use what you wrote again, or throw it away." : "Write your message first."} />
