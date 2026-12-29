@@ -404,7 +404,8 @@ test("with few places a single check gets the computer of a try, and an answer t
     assert.equal(fewer.code, 0, fewer.said);
     assert.match(fewer.said, /\nIt lost its place, most likely to a check, and waits for one again\.\n/);
     assert(fewer.asked.some(one => one.includes(`inputs[place]=${many + 1}`)), "a place can have two digits");
-    assert.equal(fewer.asked.filter(one => one.includes("/cancel")).map(one => /runs\/(\d+)/.exec(one)[1]).join().slice(0, 3), comes === stops ? String(id) : "", "itself first, and never the repeat");
+    const gone = fewer.asked.filter(one => one.includes("/cancel")).map(one => Number(/runs\/(\d+)/.exec(one)[1]));
+    assert.deepEqual([gone[0], gone.includes(30), new Set(gone).size], [comes === stops ? id : undefined, false, gone.length], "itself first, each once, and never the repeat");
   }
   // Whoever waits for a place stops one too, because the script of that one can be gone.
   rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
