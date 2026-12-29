@@ -3,7 +3,7 @@
 Read Orchard, use it, fork it and change it as you like: the [licence](LICENSE) allows it.
 
 <!-- To open up later, change the next line, and the one in README.md that says the same. -->
-**Issues and pull requests are closed for now.** Agents work on this repository and read its issues, so text from strangers is a risk that we do not take yet.
+**Issues, comments and pull requests are closed for now.** Only the owner and their agents write here. The agents read what stands there, so text from strangers is a risk that we do not take yet.
 
 Report a weakness [privately](SECURITY.md).
 
