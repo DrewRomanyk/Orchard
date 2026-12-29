@@ -850,6 +850,28 @@ async fn whoever_waited_for_the_change_does_not_wait_again() -> Result<()> {
     Ok(())
 }
 
+/// The owner approves the same version once more, such as with another optional step. What an older page
+/// shows does not count any more, and the end goes on as it was.
+#[tokio::test]
+async fn the_same_design_approved_again_leaves_the_end_as_it_is() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.later(14 * DAY).await?;
+    let before = shop.view("menu").await?;
+    let rollout = shop.flags["menu"].rollout.clone();
+    shop.approve(1, 1, &[], DAYS).await?;
+    assert_eq!(shop.flags["menu"].rollout, rollout, "nothing began anew");
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::TakeOut));
+    let tapped = shop.taps(tap(), ("menu", &before.shown), "take out");
+    refused(&tapped.await?, "the page is from before that yes");
+    shop.is_ready("menu").await?;
+    let begun = shop.begins("menu").await?;
+    shop.deletes("menu", &begun).await?;
+    shop.ended(&begun.action, ActionState::Did).await?;
+    shop.ticks().await?;
+    assert!(shop.is_done().await?);
+    Ok(())
+}
+
 /// The step that built it is optional and off since. Nobody can work there, so the next one takes it out.
 #[tokio::test]
 async fn a_step_that_is_off_takes_nothing_out() -> Result<()> {
