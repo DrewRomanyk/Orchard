@@ -61,6 +61,8 @@ interface Entry {
   again: boolean;
   /** Goes up when answers on their way must not be shown any more. */
   round: number;
+  /** How many changes of the owner's went out before it was asked for what is here. */
+  after: number;
   loaded: Loaded<unknown>;
 }
 
@@ -75,7 +77,7 @@ interface Options {
   patience?: number;
   /** The same for a change that makes the Host copy a repository first. It gives that ten minutes itself. */
   copying?: number;
-  /** Reaches the other tabs. It carries only that a session began or ended. */
+  /** Reaches the other tabs. It carries only that a session began or ended, or that the browser forgot the words for something new. */
   tabs?: Pick<BroadcastChannel, "postMessage" | "onmessage">;
   /** Loads the page again, from the Host that runs now. */
   renew?: () => void;
@@ -88,6 +90,11 @@ interface Options {
 }
 
 const NOTHING: Loaded<never> = {};
+
+export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The key of a session that began in another tab comes some milliseconds after the news of it, or never, if the browser keeps none. */
+const KEY_COMES = 1000;
 /** So that a day of looking at results does not fill the memory. */
 const MOST_FILES = 40;
 
@@ -142,7 +149,7 @@ export class Host {
   /** The page's half of the sign-in. Goes along with every request. */
   #key: string | undefined;
   #entries = new Map<string, Entry>();
-  #listeners = new Set<() => void>();
+  #listeners = new Set<(news: boolean) => void>();
   #drafts = new Map<string, unknown>();
   /** Whose drafts these are. */
   #whose: Whose | undefined;
@@ -161,6 +168,12 @@ export class Host {
   #busy = new Set<string>();
   /** What goes out with them, as it was. */
   #going = new Map<string, object>();
+  /** The tap at "Sign out" that is on its way. */
+  #leaving: Promise<unknown> | undefined;
+  /** The key that it went out with last, if its answer was lost, until the page knows whether that session is still there. */
+  #wished: string | undefined;
+  /** Called once this page can read the key that another tab kept. */
+  #keyComes: (() => void) | undefined;
   /** The IDs of those changes. Whoever finds another one here was let go, see `happened`. */
   #tries = new Map<string, string>();
   /** Taps whose result is unknown. Repeating one sends the same ID. `sent` is the body as it was. */
@@ -168,6 +181,7 @@ export class Host {
   /** How many changes the owner sent, and up to which of them everything on screen was loaded again. */
   #changes = 0;
   #renewed = 0;
+  #news = 0;
   /** Aborted when the session ends. Its identity also tells old answers from new ones. */
   #life = new AbortController();
   /** Whether this page is finding out who is signed in, and whether somebody signed in elsewhere since it asked. */
@@ -202,6 +216,8 @@ export class Host {
           this.#forgetDrafts();
           if (kind === "signed_in") this.#end("elsewhere");
         }
+        // What this page still holds of them stands nowhere else any more, so it waits with loading again.
+        if (data === "forgot") for (const name of this.#lasting) if (isWish(name)) this.#lasting.delete(name);
         if (data === "began" && kind === "signed_in") this.#lost(); // Coming back finds out whose session this is.
         if (data === "began") {
           this.#awaits = true;
@@ -210,10 +226,14 @@ export class Host {
       };
     }
     // Not before the news. What the other tabs say comes in its order, and an "ended" from before would end the new session here.
-    this.#keep.follow(() => { if (this.#awaits) this.#began(); });
+    this.#keep.follow(() => {
+      this.#keyComes?.();
+      if (this.#awaits) this.#began();
+    });
   }
 
-  subscribe = (listener: () => void): (() => void) => {
+  /** Tells of everything that a read, a draft or the status may say differently now. `news` is false only for what this page did itself. */
+  subscribe = (listener: (news: boolean) => void): (() => void) => {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   };
@@ -243,14 +263,17 @@ export class Host {
   setDraft(key: string, value: unknown): void {
     const was = this.#drafts.get(key);
     if (value === undefined) this.#drafts.delete(key);
-    else this.#drafts.set(key, value);
+    else {
+      this.#drafts.set(key, value);
+      this.#wished = undefined; // Whoever writes on has stayed.
+    }
     const kept = isWish(key) ? this.#words : key.startsWith(ANSWER) ? this.#answers : undefined;
     if (this.#whose && kept) {
       this.#lasting.delete(key);
       if (value === undefined) kept.drop(this.#whose, key, was);
       else if (kept.write(this.#whose, key, value)) this.#lasting.add(key);
     }
-    this.#tell();
+    this.#tell(false);
   }
 
   /** Puts an answer where a read holds it among others. The next load of that read replaces it. */
@@ -399,20 +422,67 @@ export class Host {
     this.#set({ ...this.#status, phase: { ...rest, ...(problem !== undefined && { problem }) } });
   }
 
+  /**
+   * It rests on nothing that is on screen. So it also counts while the page still loads, or waits for Orchard to come back.
+   * It is about this browser: also a session that another tab began meanwhile ends.
+   */
   async signOut(): Promise<Outcome<undefined>> {
-    if (!this.#status.online) return { kind: "ignored" };
+    if (this.#status.phase.kind !== "signed_in" || this.#leaving) return { kind: "ignored" };
+    const leaving = this.#signOut(this.#life);
+    this.#leaving = leaving;
+    this.#tell();
+    const outcome = await leaving;
+    // Another tab can have signed out first.
+    return outcome.kind === "ignored" && this.status().phase.kind === "signed_out" ? { kind: "done", value: undefined } : outcome;
+  }
+
+  /** While the tap at "Sign out" is on its way. */
+  isLeaving = (): boolean => this.#leaving !== undefined;
+
+  async #signOut(life: AbortController): Promise<Outcome<undefined>> {
+    const tried = new Set<string>();
+    // The cookie may belong to a newer session by now. With the old key the Host says "signed out", and that one would live on.
+    let key = this.#keep.read() ?? this.#key ?? "";
     try {
-      const answer = await this.#ask("DELETE", "/api/session");
-      if (!answer.ok && answer.status !== 401) return { kind: "refused", refusal: await refusalOf(answer) };
+      for (;;) {
+        tried.add(key);
+        if (key !== this.#key) this.#awaits = false;
+        const said = await this.#inTime(async (signal) => {
+          const answer = await this.#ask("DELETE", "/api/session", undefined, signal, { "x-orchard-page-key": key });
+          return answer.ok || answer.status === 401 ? answer.ok : refusalOf(answer);
+        });
+        if (typeof said !== "boolean") return { kind: "refused", refusal: said };
+        if (this.#awaits && tried.has(this.#keep.read() ?? key)) await Promise.race([new Promise<void>((comes) => { this.#keyComes = comes; }), this.#wait(KEY_COMES)]);
+        if (life !== this.#life) return { kind: "ignored" };
+        const next = [this.#keep.read(), said ? undefined : this.#key].find((one) => one !== undefined && !tried.has(one));
+        if (next === undefined) {
+          this.#leave(key);
+          this.#tabs?.postMessage("ended");
+          return { kind: "done", value: undefined };
+        }
+        key = next;
+      }
     } catch {
+      if (life !== this.#life) return { kind: "ignored" };
+      this.#wished = key;
       this.#lost();
       return { kind: "unknown" };
+    } finally {
+      if (life === this.#life) {
+        this.#leaving = undefined;
+        this.#tell();
+      }
     }
-    if (this.#whose) this.#words.clear(this.#whose);
+  }
+
+  /** The owner signed out here, so their words go. `key` is that of the session that ended. */
+  #leave(key: string): void {
+    // A newer session can be the owner's where this page still shows a demo, or the other way round. Nobody knows which, so both go.
+    if (key !== this.#key) for (const demo of [false, true]) for (const kept of [this.#words, this.#answers]) kept.clear({ demo });
+    else if (this.#whose) this.#words.clear(this.#whose);
+    this.#key = key;
     this.#forgetDrafts();
     this.#end();
-    this.#tabs?.postMessage("ended");
-    return { kind: "done", value: undefined };
   }
 
   /**
@@ -437,7 +507,7 @@ export class Host {
     this.#going.set(at, body);
     this.#tries.set(at, requestId);
     const isMine = () => life === this.#life && this.#tries.get(at) === requestId;
-    this.#tell();
+    this.#tell(false);
     const patience = new AbortController();
     const slow = copies || asksOutside(path) || runsKind(path);
     const timer = setTimeout(() => patience.abort(), copies ? this.#copying : slow ? this.#patience : this.#silence);
@@ -456,7 +526,7 @@ export class Host {
       if (!isMine()) return { kind: "ignored" };
       this.#unsure.delete(at);
       void this.#changed();
-      if (shows !== undefined) this.#entry(shows).loaded = this.#understood(shows, value);
+      if (shows !== undefined) Object.assign(this.#entry(shows), { loaded: this.#understood(shows, value), after: this.#changes });
       return { kind: "done", value };
     } catch {
       if (life !== this.#life) return { kind: "ignored" };
@@ -525,7 +595,7 @@ export class Host {
     if (!loads.length) return false;
     // An answer is drawn while its read goes on, if something changed again meanwhile.
     let stop = () => {};
-    await Promise.race([...loads, new Promise<void>((told) => { stop = this.subscribe(told); })]);
+    await Promise.race([...loads, new Promise<void>((told) => { stop = this.subscribe(() => told()); })]);
     stop();
     await new Promise((drawn) => setTimeout(drawn));
     return true;
@@ -550,7 +620,7 @@ export class Host {
 
   /** The owner moved on, so the next tap here is a new one. */
   forget(at: string): void {
-    if (this.#unsure.delete(at)) this.#tell();
+    if (this.#unsure.delete(at)) this.#tell(false);
   }
 
   /**
@@ -595,7 +665,7 @@ export class Host {
   #entry(path: string): Entry {
     let entry = this.#entries.get(path);
     if (!entry) {
-      entry = { users: 0, again: false, round: 0, loaded: NOTHING };
+      entry = { users: 0, again: false, round: 0, after: 0, loaded: NOTHING };
       this.#entries.set(path, entry);
     }
     return entry;
@@ -615,7 +685,7 @@ export class Host {
       return answered;
     });
     entry.loading = loading;
-    if (look) this.#tell();
+    if (look) this.#tell(false);
     return loading;
   }
 
@@ -625,7 +695,7 @@ export class Host {
     try {
       do {
         entry.again = false;
-        const round = entry.round;
+        const [round, after] = [entry.round, this.#changes];
         const next = isLog(path) ? await this.#follow(path, entry, line.signal) : await this.#read(path, line.signal);
         if (life !== this.#life || line !== this.#line) return false;
         if (next === "signed_out") {
@@ -633,7 +703,9 @@ export class Host {
           return false;
         }
         if (next && round === entry.round) {
+          if (this.isRenewing() && entry.loaded.value !== undefined && entry.after === after && !same(entry.loaded, next)) this.#news++;
           entry.loaded = next;
+          entry.after = after;
           this.#tell();
         } else if (round !== entry.round && isLook(path)) entry.again = true; // Nothing else asks for a look again.
       } while (entry.again && entry.users > 0);
@@ -760,6 +832,13 @@ export class Host {
    * before, so nobody begins to decide on that.
    */
   isRenewing = (): boolean => this.#renewed < this.#changes;
+
+  /**
+   * Goes up when, in that time, something is different that was already from after the owner's change. So it comes from
+   * somebody else, or from their next tap if its event is here before its answer. Nobody can tell that apart yet, and
+   * one word too many costs less than one too few.
+   */
+  news = (): number => this.#news;
 
   #changed(): Promise<boolean> {
     this.#changes += 1;
@@ -900,13 +979,16 @@ export class Host {
     const answer = await this.#ask("GET", "/api/session", undefined, signal, { "x-orchard-page-key": key ?? "" });
     if (!answer.ok && answer.status !== 401) throw new Error("No session answer");
     const session: Session = answer.ok ? ((await answer.json()) as Session) : { signedIn: false };
+    await this.#leaving; // Going into the newer session would take back that the owner signs out.
     if (life !== this.#life) return false;
+    signal.throwIfAborted(); // The answer to that was lost, and this one can be from before.
     if (session.signedIn && key === this.#key) {
+      this.#wished = undefined;
       this.#awaits = false;
       return true;
     }
     if (session.signedIn) this.#enter(session, key);
-    else this.#end("itself");
+    else this.#end("itself", key);
     return false;
   }
 
@@ -921,7 +1003,20 @@ export class Host {
     this.#status = { ...this.#status, heardAt: this.#now() };
   }
 
-  #end(ended?: "itself" | "elsewhere"): void {
+  /** `about` is the key that the Host knows no more. */
+  #end(ended?: "itself" | "elsewhere", about = this.#key): void {
+    if (ended === "itself" && this.#leaving) {
+      // What was still loading can hear it before the tap at "Sign out" has its answer. Ending here would take that request back.
+      const life = this.#life;
+      void this.#leaving.then(() => { if (life === this.#life) this.#end("itself", about); });
+      return;
+    }
+    if (ended === "itself" && about !== undefined && about === this.#wished && !this.#awaits && [undefined, about].includes(this.#keep.read())) {
+      this.#leave(about);
+      // The answer to the tap was lost. Whether the Host still got it nobody knows, so what stands in other tabs stays there.
+      this.#tabs?.postMessage("forgot");
+      return;
+    }
     const was = this.#key;
     // Only the tab that signs out does. Any other one can still read the old key after the next one came, and would drop that.
     if (!ended) this.#keep.drop(was);
@@ -948,6 +1043,8 @@ export class Host {
     this.#entries.clear();
     this.#busy.clear();
     this.#going.clear();
+    this.#leaving = undefined;
+    this.#wished = undefined;
     this.#tries.clear();
     this.#unsure.clear();
     this.#renewed = this.#changes;
@@ -960,8 +1057,8 @@ export class Host {
     this.#tell();
   }
 
-  #tell(): void {
-    for (const listener of this.#listeners) listener();
+  #tell(news = true): void {
+    for (const listener of this.#listeners) listener(news);
   }
 }
 

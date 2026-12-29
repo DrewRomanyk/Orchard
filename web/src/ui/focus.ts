@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { here, type Place } from "./route.ts";
 
 // What the owner taps may move the focus. What comes by itself, such as a page or an answer, asks here first.
 
@@ -107,21 +108,44 @@ export function arrive(el: HTMLElement | null | undefined, options: FocusOptions
  * another field, and a letter that was meant for this one does not go there. So a field for something else, as beside it in the
  * panel, needs an ID of its own.
  */
-export function useGoesOnTyping(field: RefObject<HTMLTextAreaElement | null>, hash: string): void {
+export function useGoesOnTyping(field: RefObject<HTMLTextAreaElement | null>, place: Place): void {
   useLayoutEffect(() => {
-    const was = field.current!;
+    const now = field.current!, was = lastWrote();
+    // In a window that gets narrow it goes in one step and comes in the next. That is before the title of its new place asks.
+    if (was?.goesOn && was.id === now.id && document.activeElement === document.body) {
+      arrive(now);
+      if (document.activeElement === now) was.goesOn(now);
+    }
     return () => {
-      if (document.activeElement !== was) return;
-      const { id, selectionStart, selectionEnd, selectionDirection } = was;
+      if (document.activeElement !== now) return;
+      const { id, selectionStart, selectionEnd, selectionDirection } = now;
+      const goesOn = (next: HTMLTextAreaElement) => next.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      const its = wrote = { id, place, goesOn } as NonNullable<typeof wrote>;
+      // One that comes back later, as when a worker begins again, finds an owner who does something else by then.
+      void drawn().then(() => delete its.goesOn);
       // The new one is there once all of this is drawn. A key is a task of its own, so none comes before that.
       queueMicrotask(() => {
-        const now = document.getElementById(id);
-        if (!(now instanceof HTMLTextAreaElement) || location.hash !== hash) return;
-        now.focus();
-        now.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+        const next = document.getElementById(id);
+        if (!(next instanceof HTMLTextAreaElement) || location.hash !== place.hash) return;
+        next.focus();
+        goesOn(next);
       });
     };
-  }, [field, hash]);
+  }, [field, place]);
+}
+
+/** The field that went away under the owner's hands, and where it stood. After any step it counts no more, also not after one that leads back. */
+let wrote: { id: string; place: Place; goesOn?: (now: HTMLTextAreaElement) => void } | undefined;
+const lastWrote = () => (wrote?.place === here() ? wrote : undefined);
+
+/**
+ * For a field that takes the keyboard as it comes. In a window that got narrow the panel takes the place of the page, and
+ * whoever wrote on the page did not choose to go on in the panel.
+ */
+export function arriveToWrite(id: string): void {
+  const was = lastWrote();
+  if (staysThere() || was && was.id !== id) return;
+  arrive(document.getElementById(id));
 }
 
 /**

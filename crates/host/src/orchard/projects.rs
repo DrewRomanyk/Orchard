@@ -22,7 +22,7 @@ use tokio::{
 
 use super::{
     Orchard, Reply, SPACE, blocking,
-    disk_room::refused as no_room,
+    disk_room::{note_copy_of, refused as no_room},
     fault, lock,
     merges::{Attempt, Done},
     owner::{outdated, refused},
@@ -396,6 +396,8 @@ impl Orchard {
         let copy = self.copy_to_read(&folder.git).await?;
         let reading = self.reading(&folder.git);
         let _reading = reading.lock().await;
+        let (at, of) = (self.places.read_by_threads(&folder.git), folder.clone());
+        blocking(move || note_copy_of(&at, &of)).await??;
         let store::Folder { path, git } = folder.clone();
         let (path, git) = (PathBuf::from(path), PathBuf::from(git));
         let last = last.map(Commit::parse).transpose()?;

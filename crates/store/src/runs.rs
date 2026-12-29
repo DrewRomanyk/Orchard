@@ -1,5 +1,5 @@
 use orchard_core::{RunFor, lead::Skip};
-use sqlx::{Result, SqliteConnection, SqlitePool};
+use sqlx::{Executor, Result, Sqlite, SqliteConnection};
 
 use crate::{
     Store,
@@ -501,6 +501,7 @@ const WORKERS: &str = workers!();
 /// Whose workers something is about.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Of<'a> {
+    Phase(&'a str),
     Task(&'a str),
     /// With its Lead.
     Project(&'a str),
@@ -511,6 +512,7 @@ impl<'a> Of<'a> {
     /// What selects them from [`WORKERS`], and the one value it needs as `?2`.
     fn sql(self) -> (&'static str, &'a str) {
         match self {
+            Self::Phase(id) => ("p.id=?2", id),
             Self::Task(id) => ("t.id=?2", id),
             Self::Project(id) => ("coalesce(p.project,t.project)=?2", id),
             Self::Yes(Yes::Account(id)) => (
@@ -542,7 +544,11 @@ pub struct AtWork {
 }
 
 /// Every worker that is at work, those of no step last, also one whose agent the Host still prepares.
-pub(crate) async fn at_work(db: &SqlitePool, space: &str, of: Of<'_>) -> Result<Vec<AtWork>> {
+pub(crate) async fn at_work<'e>(
+    db: impl Executor<'e, Database = Sqlite>,
+    space: &str,
+    of: Of<'_>,
+) -> Result<Vec<AtWork>> {
     let (which, id) = of.sql();
     type Row = (String, i64, Option<String>, Option<String>, String);
     let found: Vec<Row> = sqlx::query_as(&format!(
@@ -562,6 +568,24 @@ pub(crate) async fn at_work(db: &SqlitePool, space: &str, of: Of<'_>) -> Result<
         name,
     });
     Ok(found.collect())
+}
+
+/// Ends those of `waits`, each phase with its generation, that are still at work here. They wait for
+/// room on the disk, and nothing of them was made.
+pub(crate) async fn end_waiting(
+    tx: &mut SqliteConnection,
+    space: &str,
+    of: Of<'_>,
+    waits: &[(String, i64)],
+) -> Result<Vec<Worker>> {
+    let mut ended = vec![];
+    for one in at_work(&mut *tx, space, of).await? {
+        let mut waits = waits.iter();
+        if waits.any(|(phase, generation)| (phase, *generation) == (&one.phase, one.generation)) {
+            ended.extend(cut_off(tx, space, Of::Phase(&one.phase)).await?);
+        }
+    }
+    Ok(ended)
 }
 
 impl Store {

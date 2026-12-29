@@ -454,6 +454,13 @@ impl Live {
             .collect()
     }
 
+    /// The same, each phase with its generation.
+    pub fn did_not_begin(&self) -> Vec<Key> {
+        let live = lock(&self.0);
+        let waiting = live.iter().filter(|(_, one)| one.waits.is_some());
+        waiting.map(|(key, _)| key.clone()).collect()
+    }
+
     pub fn holds(&self, worker: &Worker, taken: Taken) {
         if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
             one.taken = Some(taken);
@@ -869,11 +876,12 @@ impl Orchard {
             // An answer to it then asks for a tap more.
             eprintln!("Whom a run works for could not be recorded: {error}");
         }
+        let mut again = false;
         let (end, remains) = loop {
             if let Some(room) = room.take() {
                 self.live.holds(&worker, room);
             } else {
-                let door = self.wait_for_room(&worker, &account, who.as_ref(), &mut told);
+                let door = self.wait_for_room(&worker, &account, who.as_ref(), &mut told, again);
                 match door.await {
                     Door::Open => {}
                     Door::Shut(why) => break (End::told(why), None),
@@ -893,6 +901,7 @@ impl Orchard {
             let could_not = end.reason == Some(Because::NotStarted) && remains.is_none();
             let waits = could_not && !self.reads_logs.has(&worker);
             if waits && !self.live.has_begun(&worker) && self.lacks_room(&worker).await {
+                again = true;
                 continue;
             }
             break (end, remains);
