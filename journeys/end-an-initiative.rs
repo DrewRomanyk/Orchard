@@ -23,7 +23,7 @@ use orchard_core::{
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    About, AcceptBrief, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice,
+    About, AcceptBrief, ActionWords, Aim, Allowed, Answered, Approve, Asks, Begins, ByRule, Choice,
     Completing, Decide, Dropping, Ending, FoundSending, GoesOn, InitiativeView, Interrupting,
     LeadShown, LeadStarted, Linked, LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish,
     NewWords, NewsView, NotNow, OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced,
@@ -1879,14 +1879,14 @@ async fn a_run_that_waited_for_room_does_not_begin_once_its_task_is_dropped() ->
     let store = &desk.store;
     let task = desk.ready("Alarms").await?;
     let waits = done(desk.start(&task, 0).await?).worker;
-    assert!(store.begins_now(&waits).await?);
+    assert_eq!(store.begins_now(&waits).await?, Begins::Now);
     desk.drop(&task).await?;
     let dropped = desk.rows().await?;
-    assert!(!store.begins_now(&waits).await?);
+    assert_eq!(store.begins_now(&waits).await?, Begins::No);
     assert!(!store.admit(&waits, "token").await?);
     assert_eq!(desk.rows().await?, dropped);
     desk.take_up(&task).await?;
-    assert!(!store.begins_now(&waits).await?);
+    assert_eq!(store.begins_now(&waits).await?, Begins::No);
     assert!(!store.admit(&waits, "token").await?);
     Ok(())
 }
