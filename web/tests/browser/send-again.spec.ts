@@ -112,3 +112,35 @@ test("a note that never arrived is left for another worker only once the owner h
   await expect(words).toHaveValue("");
   expect(phase.waiting.map(({ text }) => text)).toEqual([NOTE]);
 });
+
+for (const [what, meanwhile] of Object.entries({
+  "the owner cleared the field": async (page: Page, o: Orchard) => {
+    await page.getByRole("textbox", { name: "Tell the worker something" }).fill("");
+    next(o);
+    await page.getByRole("textbox", { name: "Tell the worker something" }).fill(NOTE);
+  },
+  "the design was approved again": async (page: Page, { mock }: Orchard) => {
+    const { design } = mock.task("t-pays");
+    design.publication = { ...design.publication!, number: design.publication!.number + 1 };
+    mock.changed(["t-pays"]);
+    await button(page, "Use it here").click();
+  },
+})) {
+  test(`the same words are another note once ${what}`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    const [phase] = mock.phase("t-pays-review");
+    await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
+    await page.getByRole("textbox", { name: "Tell the worker something" }).fill(NOTE);
+    mock.loseAnswers = true;
+    const first = await sends(orchard, page, "Send") as { requestId: string };
+    await expect(page.getByRole("alert")).toContainText("will not happen twice");
+    mock.loseAnswers = false;
+    await expect(page.getByText(NOTE).first()).toBeVisible();
+    await meanwhile(page, orchard);
+    await reads(page);
+    const second = await sends(orchard, page, "Send") as { requestId: string };
+    expect(second.requestId).not.toBe(first.requestId);
+    expect(second).toMatchObject({ text: NOTE, generation: phase.run!.generation, publication: mock.task("t-pays").design.publication!.number });
+    await expect.poll(() => phase.waiting.length).toBe(2);
+  });
+}

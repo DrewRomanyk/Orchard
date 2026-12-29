@@ -4,7 +4,7 @@ import { Textarea } from "../components/textarea.tsx";
 import { Act, Field, OldWords } from "../ui/parts.tsx";
 import { useOnlyWaits } from "../talk/Ways.tsx";
 import { useNothingShown, useShown, type Shown } from "../ui/shown.ts";
-import { useChange, useSent, useWords } from "../ui/use.ts";
+import { useChange, useHost, useSent, useWords } from "../ui/use.ts";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
 import { Outdates } from "./Question.tsx";
 
@@ -17,17 +17,23 @@ export const noteKey = (phase: Phase) => `note ${phase.id}`;
 /**
  * The words of a note, what a tap rests on, and the tap. It `reaches` nobody without an approved design. While nobody knows
  * whether it arrived, the same words go out as they did, whoever works there by now: for another worker it would be a second note.
+ * They are other words under another approval, and once the owner has cleared the field.
  */
 export function useNote(phase: Phase, task: Task) {
   const design = approved(task);
   const outdates = undecided(phase);
   const receiver = worker(phase);
   const key = noteKey(phase);
-  const [words, set] = useWords(key, `${design?.number}`);
+  const [words, write] = useWords(key, `${design?.number}`);
   const change = useChange(`phase ${phase.id}`, true);
   const path = `${paths.phase(phase.id)}/notes`;
   const sent = useSent<NoteBody>(path);
-  const again = sent?.text === words.text.trim() ? sent : undefined;
+  const again = sent?.publication === design?.number && sent?.text === words.text.trim() ? sent : undefined;
+  const host = useHost();
+  const set: typeof write = (next) => {
+    if (next.text?.trim() === "") host.forget(path);
+    write(next);
+  };
   const nothing = useNothingShown();
   const now = useShown(design && { design, receiver, outdates }, { design: designChanged, receiver: workerChanged, outdates: "the result that waits for you" });
   const shown: Shown<NonNullable<typeof now.facts> | { again: typeof again & object }> = again ? { ...nothing, facts: { again } } : now;
