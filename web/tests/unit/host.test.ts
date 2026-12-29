@@ -271,6 +271,16 @@ test("while everything loads after the owner's change, only what replaces an ans
   await host.change("/api/act", {}, THING);
   await settle();
   assert.equal(host.news(), 1, "what was there is from before this one");
+
+  wire.held.add(`GET ${THING}`).add("POST /api/act");
+  const tap = host.change("/api/act", {}, THING);
+  wire.posts().at(-1)!.answer(200, { n: 4 });
+  await tap;
+  await settle();
+  assert.deepEqual([host.peek(THING).value, host.news()], [{ n: 4 }, 1]);
+  wire.reads().at(-1)!.answer(200, { n: 5 });
+  await settle();
+  assert.deepEqual([host.peek(THING).value, host.isRenewing(), host.news()], [{ n: 5 }, true, 2], "the answer to the tap was read too");
 });
 
 test("whoever comes after a change gets nothing from before it, also if a load for nobody was still on its way", async () => {

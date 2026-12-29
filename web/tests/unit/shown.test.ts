@@ -81,6 +81,13 @@ test("whoever began before this was on the page is told what is different, also 
   const [first, then] = await readsWhile(names, { now: result, began, renewing: true }, { now: result, began });
   assert.deepEqual([first!.facts, first!.changed], [undefined, []]);
   assert.deepEqual([then!.facts, then!.changed], [began, ["the result"]]);
+
+  const late = { ...result, checks: "failed" };
+  const [, told] = await readsWhile(names, { now: result, began, renewing: true }, { now: late, began, renewing: true, news: 1 });
+  assert.deepEqual([told!.facts, told!.changed], [began, ["the result", "a check"]], "all of it, not only what came last");
+  const [, back, done] = await readsWhile(names, { now: result, began, renewing: true }, { now: began, began, renewing: true, news: 1 }, { now: began, began, news: 1 });
+  assert.deepEqual([back!.facts, back!.changed], [undefined, []], "it is as they read it, but not everything has loaded");
+  assert.deepEqual([done!.facts, done!.changed], [began, []]);
 });
 
 test("one tap on two things is off while either changed, and reading counts only for what stood there of both", async () => {

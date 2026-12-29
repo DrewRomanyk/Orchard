@@ -90,6 +90,9 @@ interface Options {
 }
 
 const NOTHING: Loaded<never> = {};
+
+export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 /** So that a day of looking at results does not fill the memory. */
 const MOST_FILES = 40;
 
@@ -459,7 +462,7 @@ export class Host {
       if (!isMine()) return { kind: "ignored" };
       this.#unsure.delete(at);
       void this.#changed();
-      if (shows !== undefined) this.#entry(shows).loaded = this.#understood(shows, value);
+      if (shows !== undefined) Object.assign(this.#entry(shows), { loaded: this.#understood(shows, value), after: this.#changes });
       return { kind: "done", value };
     } catch {
       if (life !== this.#life) return { kind: "ignored" };
@@ -636,7 +639,7 @@ export class Host {
           return false;
         }
         if (next && round === entry.round) {
-          if (this.isRenewing() && entry.loaded.value !== undefined && entry.after === after) this.#news++;
+          if (this.isRenewing() && entry.loaded.value !== undefined && entry.after === after && !same(entry.loaded, next)) this.#news++;
           entry.loaded = next;
           entry.after = after;
           this.#tell();
@@ -767,8 +770,9 @@ export class Host {
   isRenewing = (): boolean => this.#renewed < this.#changes;
 
   /**
-   * Goes up when, in that time, something was loaded again that was already from after the owner's change. Whatever is
-   * different then comes from somebody else.
+   * Goes up when, in that time, something is different that was already from after the owner's change. So it comes from
+   * somebody else, or from their next tap if its event is here before its answer. Nobody can tell that apart yet, and
+   * one word too many costs less than one too few.
    */
   news = (): number => this.#news;
 

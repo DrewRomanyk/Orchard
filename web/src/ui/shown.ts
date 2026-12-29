@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { same } from "../api/host.ts";
 import { useNews, useRenewing } from "./use.ts";
 
 /**
@@ -31,7 +32,7 @@ interface Held<T> {
 /** What was confirmed before there was anything to read counts for nothing. */
 const UNREAD = -1;
 
-export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+export { same };
 
 /**
  * The rule behind every button that asks the Host for something: what the owner read is what gets
@@ -47,7 +48,7 @@ export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.strin
  *
  * `began` is what the owner read when they began, if that was before this was on the page.
  */
-export function useShown<T extends object>(now: T | undefined, names: Names<T>, began = now): Shown<T> {
+export function useShown<T extends object>(now: T | undefined, names: Names<T>, began?: T): Shown<T> {
   const [held, hold] = useState<Held<T>>();
   const [renewing, news] = [useRenewing(), useNews()];
   const waits = renewing && Object.keys(names).length > 0;
@@ -56,14 +57,15 @@ export function useShown<T extends object>(now: T | undefined, names: Names<T>, 
     const facts = waits ? now : (began ?? now);
     if (!held || held.news !== (waits ? news : undefined) || !same(held.latest, facts)) next = { facts, latest: facts, changed: [], round: 0, ...(waits && { news }) };
   } else if (now && held && !same(held.latest, now)) {
+    const facts = (held.news !== undefined && began) || held.facts;
     const changed = (Object.keys(names) as (keyof T)[])
-      .filter((key) => !same(held.facts[key], now[key]))
+      .filter((key) => !same(facts[key], now[key]))
       .flatMap((key) => {
         const name = names[key];
-        return (typeof name === "string" ? name : name(held.facts[key], now[key])) ?? [];
+        return (typeof name === "string" ? name : name(facts[key], now[key])) ?? [];
       });
-    if (!changed.length && !held.changed.length && !same(held.facts, now)) next = { ...held, facts: now, latest: now, ...(held.news !== undefined && { news }) };
-    else next = { facts: held.facts, latest: now, changed: changed.length ? changed : held.changed, round: held.round + 1 };
+    if (!changed.length && !held.changed.length && (held.news !== undefined || !same(facts, now))) next = { ...held, facts: now, latest: now, ...(held.news !== undefined && { news }) };
+    else next = { facts, latest: now, changed: changed.length ? changed : held.changed, round: held.round + 1 };
   }
   if (next !== held) hold(next);
   const read = useCallback((round: number) => {
