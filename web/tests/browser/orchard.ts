@@ -47,7 +47,7 @@ export const testComponents = base.extend<{ url: string }>({
 });
 
 /** What a button says that took no tap because the page had just moved or changed it, or because the tap began on something else. */
-export const NOTHING_SENT = "The page had just moved or changed this button, so nothing was sent.";
+export const NOTHING_SENT = "The page had just changed here, so nothing was sent.";
 
 /**
  * Waits until the page lets a button take a tap again, and no longer than for anything else here. Playwright by itself looks

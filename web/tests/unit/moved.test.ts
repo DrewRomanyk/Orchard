@@ -403,6 +403,26 @@ test("where a click has a time of its own, each of several taps is refused all t
   assert.deepEqual([clicks("finger"), clicks("finger")], [false, false]);
 });
 
+test("a tap after a finger that only rested counts, also if iOS does not say that it went up", (t) => {
+  still(t);
+  const click = (pointerId: number) => { fires("click", { detail: 1, pointerId }); return meant.isMeant(element as unknown as HTMLElement, "finger", "accept"); };
+  // It selected text, so no click came of it.
+  down("finger", "accept", {}, { pointerId: 65 });
+  up("finger", { pointerId: 65 });
+  down("finger", "accept", element, { pointerId: 66 });
+  assert.equal(click(66), true, "the selection goes, and with it the end of the tap");
+  down("finger", "accept", element, { pointerId: 67 });
+  up("finger", { pointerId: 67 });
+  assert.equal(click(67), true);
+  assert.equal(click(65), false, "if the one of the first finger comes after all, it is still its own");
+  down("finger", "accept", {}, { pointerId: 68 });
+  assert.equal(click(68), false, "it began on something else");
+  for (const pointerId of [71, 72, 73]) { down("finger", "accept", pointerId === 71 ? element : {}, { pointerId }); up("finger", { pointerId }); }
+  assert.deepEqual([click(71), click(72), click(73)], [true, false, false], "each names its own finger");
+  down("finger", "accept", element, { pointerId: 74 });
+  assert.deepEqual([click(74), clicks("finger")], [true, true], "that finger is over, so a screen reader counts");
+});
+
 test("a finger of which nobody heard that it went up refuses one tap", (t) => {
   still(t);
   down("finger", "accept", {});

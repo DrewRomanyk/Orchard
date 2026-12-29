@@ -42,9 +42,9 @@ const unseen = (): Press => ({ on: null, at: -Infinity });
 /** What is down now, a finger or the mouse. Each by itself, because one can rest somewhere while another one taps. */
 const fingers = new Map<number, Press>();
 /**
- * What went up, and when. On a page that is busy several can go up before the first of their clicks comes, seconds late. In
- * Chrome a click has the time and the pointer of its press. Safari gives the one of a finger others, which can also be the time
- * of a later press, so it needs both to be sure. Any other click belongs to the newest press without one.
+ * What went up, and when. On a page that is busy several can go up before the first of their clicks comes, seconds late. A
+ * click names its pointer. The mouse is always the same one, so there the time has to be the one of the press too. Where nothing
+ * of that name waits for a click, as in the WebKit of Playwright, it belongs to the newest press without one.
  */
 let lifted: { press: Press; at: number; pointer: number; clicked?: true }[] = [];
 /** Nobody taps more often than this before the first click comes. */
@@ -99,13 +99,16 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
     since = (isTrusted ? key : key ?? going)?.at;
     if (detail === 0) return;
     const surely = lifted.findLast(({ at, pointer }) => at === timeStamp && pointer === pointerId);
-    const its = surely ?? lifted.findLast(({ clicked }) => !clicked);
-    // While everything that went down is still down, none of it can click.
-    began = its?.press ?? (fingers.size ? unseen() : undefined);
+    // While iOS takes a selection away it says of a tap only that it began, and gives the click all the same.
+    const down = surely ? undefined : fingers.get(pointerId);
+    const its = surely ?? lifted.findLast(({ clicked, pointer }) => !clicked && pointer === pointerId) ?? lifted.findLast(({ clicked }) => !clicked);
+    // While everything that went down is still down, none of it can click, unless it says so itself.
+    began = down ?? its?.press ?? (fingers.size ? unseen() : undefined);
     // One that the page makes itself leaves the browser's own to come.
     if (!isTrusted) return;
     going = began;
     since = began?.at;
+    if (down) return void fingers.delete(pointerId);
     // That one went up and nobody heard of it, or it goes up as one that nobody saw go down.
     if (!its) return fingers.clear();
     its.clicked = true;

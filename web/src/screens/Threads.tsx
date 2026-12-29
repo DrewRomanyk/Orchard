@@ -209,19 +209,20 @@ const TURN = "aria-[current]:border-border aria-[current]:bg-hover aria-[current
 const ROOM = "max-[20rem]:hidden";
 const IN_MENU = "hidden max-[20rem]:flex";
 const RESTS_NOT = "threads-at-work";
+export const AT_WORK = "Not while an agent is at work";
 
 /** What the owner does with the thread as a whole. */
 function Tools({ thread, newest }: { thread: Thread; newest: number }) {
   const { id, status, place } = thread;
   const [snoozing, snooze] = useState(false);
   const [sign, menu] = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
-  const { busy, put } = usePutAway(thread, newest);
+  const { busy, put } = usePutAway(thread, newest, "thread-tools");
   // Its answer would only bring the thread back.
   const works = status === "working";
   const settled = place === "settled";
   const settle = settled ? "Take it back" : "Settle";
   const snoozes = place === "snoozed" ? "Snoozed" : "Snooze";
-  const why = works ? { "aria-describedby": RESTS_NOT, title: "Not while an agent is at work" } : {};
+  const why = works ? { "aria-describedby": RESTS_NOT, title: AT_WORK } : {};
   const turn = `turn.${id}`;
   return (
     <>
@@ -255,10 +256,11 @@ const STOOD = 1000;
 /**
  * Settles the thread, snoozes it until a time, or takes it back. "Settle" becomes "Take it back" at the same place, also under a
  * finger, if that happened elsewhere, and between the two taps of a double tap. So a tap does nothing that began before the
- * thread stood as it does now, right after it, or on another button.
+ * thread stood as it does now, right after it, or on another button. `near` is where a refusal belongs, and `place` is where the
+ * page shows that the thread is.
  */
-function usePutAway({ id, status, place, run: { generation } }: Thread, newest: number) {
-  const change = useChange("thread-tools");
+export function usePutAway({ id, status, run: { generation }, ...thread }: Thread, newest: number, near?: string, place = thread.place) {
+  const change = useChange(near);
   const { troubles } = useContext(VoiceContext);
   const clock = useClock();
   const working = status === "working";
@@ -277,7 +279,7 @@ function usePutAway({ id, status, place, run: { generation } }: Thread, newest: 
   /** Whether it was sent. A row of the menu names no button, because the menu asks where the tap began, and lets a mouse slide there from its own button. */
   const put = (on: Element | undefined, away: boolean, until?: Date) => {
     if (beganBefore(from.current!) || on && !beganOn(on)) {
-      troubles.set({ text: "The thread had just changed, so nothing was sent.", places: ["thread-until", "thread-tools"], focus: false, at: paths.thread(id) });
+      troubles.set({ text: "The thread had just changed, so nothing was sent.", places: ["thread-until", ...(near !== undefined ? [near] : [])], focus: false, at: paths.thread(id) });
       return false;
     }
     const say = !away ? "The thread is back" : until ? `Snoozed. It comes back at ${clock(until)}, or with the next answer` : "Settled. It comes back with the next message";
@@ -296,7 +298,7 @@ function showIt(row: HTMLElement | null) {
 }
 
 /** Until when. Without a time it is back now. */
-function Until({ place, until, put }: { place: Thread["place"]; until: string | undefined; put: (on: Element, until?: Date) => void }) {
+export function Until({ place, until, put }: { place: Thread["place"]; until: string | undefined; put: (on: Element, until?: Date) => void }) {
   const host = useHost();
   const clock = useClock();
   const { hours } = useSettings();
@@ -343,7 +345,8 @@ const ONE = "min-h-8.5 w-full justify-start px-2 text-base font-normal";
 
 /**
  * Stands below the last message. Once that is on screen, the owner has had it in front of them, and the Host keeps that
- * for all their devices, also that it is back from a snooze. A page in the background shows nothing. What comes later is not on screen yet, so it does not count.
+ * for all their devices, also that it is back from a snooze. It names the end of that snooze, because the word can arrive after
+ * the owner set another one. A page in the background shows nothing. What comes later is not on screen yet, so it does not count.
  * It says so once for each message, because the Host tells every open page, and also if the Host refuses. One that comes
  * while the last word is on its way waits for that to end.
  */
@@ -362,7 +365,7 @@ function Seen({ thread: { id, unread, back }, talk }: { thread: Thread; talk: Th
       stop();
       const before = said.current;
       said.current = { newest, back };
-      void host.change<Thread, SeeThread>(at, { newest }, paths.read.thread(id)).then(({ kind }) => {
+      void host.change<Thread, SeeThread>(at, { newest, ...(back !== undefined && { back }) }, paths.read.thread(id)).then(({ kind }) => {
         // Orchard never heard it, or nobody knows. It is said again once Orchard is back.
         if (kind === "ignored" || kind === "unknown") said.current = before;
       });

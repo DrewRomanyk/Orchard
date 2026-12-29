@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, presses, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, expect, presses, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
 
 // The owner settles a thread or snoozes it. Both only take it out of sight.
 
@@ -53,6 +53,8 @@ const elsewhere = ({ mock }: Orchard, until?: number) => {
   mock.changed([], [], ["h1"]);
 };
 const middle = async (one: Locator) => { const box = (await one.boundingBox())!; return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; };
+/** One tap and no second one. `click` taps again when the first one was refused, and by then the news can have stood long enough. */
+const tapOnce = async (page: Page, one: Locator) => { const lift = await presses(page, await middle(one)); await lift(); };
 
 // In the menu the space bar chooses as it goes down, so there it leaves no time for anything.
 for (const [where, by] of [["the bar", "a finger or the mouse"], ["the bar", "the space bar"], ["the menu", "a finger or the mouse"]] as const) {
@@ -163,17 +165,18 @@ test("the mouse can go down on the button of the menu and settle a thread by bei
   expect(awayOf(orchard).map(({ away }) => away)).toEqual([true]);
 });
 
-test("a finger on a time to snooze until does not take back what was snoozed elsewhere meanwhile", async ({ page, orchard }) => {
+for (const from of ["its page", "the list"]) test(`a finger on a time to snooze until, from ${from}, does not take back what was snoozed elsewhere meanwhile`, async ({ page, orchard }) => {
   await orchard.open("threads/h1");
   const back = choices(page).getByRole("button", { name: "Take it back now" });
-  const opens = async (name: "Snooze" | "Snoozed") => {
-    await tool(page, name).click();
-    await expect(choices(page)).toBeVisible();
-    await choices(page).evaluate((el) => Promise.all(el.getAnimations().map(({ finished }) => finished)));
-  };
+  if (from === "its page") await tool(page, "Snooze").click();
+  else {
+    await (await row(page, "h1")).click({ button: "right" });
+    await tapRow(page.getByRole("menuitem", { name: "Snooze…" }));
+  }
+  await expect(choices(page)).toBeVisible();
+  await choices(page).evaluate((el) => Promise.all(el.getAnimations().map(({ finished }) => finished)));
   // Once to see where it comes, and back.
   elsewhere(orchard, Date.now() + HOUR);
-  await opens("Snoozed");
   const at = await middle(back);
   orchard.mock.threads.put(orchard.mock.thread("h1"), { newest: 2, away: false });
   orchard.mock.changed([], [], ["h1"]);
@@ -375,7 +378,7 @@ test("an answer that comes right before the tap does not go out of sight with it
   await stood(page);
   orchard.mock.agentReplies("h1", "Or not at all.");
   await expect(page.getByRole("log").getByText("Or not at all.")).toBeVisible();
-  await tool(page, "Settle").click();
+  await tapOnce(page, tool(page, "Settle"));
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByText(SETTLED)).toHaveCount(0);
   expect(orchard.mock.thread("h1").away).toBeUndefined();
@@ -421,7 +424,7 @@ test("a run that failed without a word is news to a tap as well", async ({ page,
   orchard.mock.threads.ends(one, "failed", "It crashed.");
   orchard.mock.changed([], [], [one.id]);
   await expect(page.getByText(/It crashed\./)).toBeAttached();
-  await choices(page).getByRole("button", { name: /^Tomorrow morning/ }).click();
+  await tapOnce(page, choices(page).getByRole("button", { name: /^Tomorrow morning/ }));
   await expect(page.getByRole("alert")).toBeVisible();
   expect(one.away).toBeUndefined();
   await stood(page);

@@ -1,8 +1,8 @@
-import { Fragment, memo, useId, useRef, type ReactNode } from "react";
+import { createContext, Fragment, memo, useContext, useId, useRef, type ReactNode } from "react";
 import { cn } from "cn";
 import { Button } from "../components/button.tsx";
 import { useCopy } from "../ui/copy.ts";
-import { blocks, inline, inName, pieces, plain, type Piece } from "./inert.ts";
+import { addresses, blocks, inline, inName, pieces, plain, type Address, type Piece } from "./inert.ts";
 
 function Marks({ text, of = pieces }: { text: string; of?: (text: string) => Piece[] }): ReactNode {
   return of(text).map((p, i) =>
@@ -11,6 +11,20 @@ function Marks({ text, of = pieces }: { text: string; of?: (text: string) => Pie
     ),
   );
 }
+
+/** Draws an address that Orchard knows as a chip, and any other one as `raw`. Without it every address stays text. */
+export const Addresses = createContext<((props: { of: Address; raw: ReactNode }) => ReactNode) | undefined>(undefined);
+
+function Linked({ text }: { text: string }): ReactNode {
+  const Draw = useContext(Addresses);
+  if (!Draw) return <Marks text={text} />;
+  return addresses(text).map((one, i) => (typeof one === "string" ? <Marks key={i} text={one} /> : <Draw key={i} of={one} raw={<Marks text={one.raw} />} />));
+}
+
+/** As `Inert`, and what Orchard knows by its address is a chip in it. */
+export const InertLinked = memo(function InertLinked({ text }: { text: string }) {
+  return <span className="inert" dir="auto"><Linked text={text} /></span>;
+});
 
 /** Any text Orchard did not write itself. Line breaks are kept. */
 export const Inert = memo(function Inert({ text }: { text: string }) {
@@ -59,10 +73,10 @@ export function Prose({ text }: { text: string }): ReactNode {
   return (
     <span className="inert" dir="auto">
       {inline(text).map((part, i) => {
-        const body = <Marks key={i} text={part.value} />;
+        if (part.kind === "code") return <code key={i}><Marks text={part.value} /></code>;
+        const body = <Linked key={i} text={part.value} />;
         if (part.kind === "strong") return <strong key={i}>{body}</strong>;
         if (part.kind === "em") return <em key={i}>{body}</em>;
-        if (part.kind === "code") return <code key={i}>{body}</code>;
         return body;
       })}
     </span>

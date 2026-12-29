@@ -99,7 +99,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       {!second && changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
       {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div> : all.map(draw)}
       {reason ? <span className={hush === "all" || hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
-        : missed && <span className="hint" role="status">The page had just moved or changed this button, so nothing was sent.</span>}
+        : missed && <span className="hint" role="status">The page had just changed here, so nothing was sent.</span>}
       {!second && change.busy && <Sending text={sending} late={late} />}
     </div>
   );
