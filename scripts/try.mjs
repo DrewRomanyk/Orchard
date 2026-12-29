@@ -171,20 +171,21 @@ export function wants(all) {
   return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
 }
 const placeOf = run => /in place ([1-4])$/.exec(run.display_title)?.[1];
+const isPlaying = job => job.status === "in_progress";
 /** Whether a job of a check waits for a computer, longer than each one does at first. */
 const isShort = (checks, now) => checks.flat().some(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000);
-/** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs. */
-export function freePlace(runs, checks, now = Date.now()) {
+/** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs, and `ofMain` how many computers a whole run of `main` has. */
+export function freePlace(runs, checks, ofMain = 0, now = Date.now()) {
   if (isShort(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
   const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), place = ["1", "2", "3", "4"].find(one => !taken.includes(one));
   if (tries.length >= MOST || !place) return { by: "tries", why: `all ${MOST} places for tries are taken` };
-  const need = checks.reduce((sum, jobs) => sum + wants(jobs), 0);
-  return need + tries.length < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(job => job.status === "in_progress").length + tries.length >= PLACES, why: `${checks.length} checks may want ${need} of GitHub's ${PLACES} computers` };
+  const need = checks.reduce((sum, jobs) => sum + wants(jobs), ofMain);
+  return need + tries.length < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + tries.length >= PLACES, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""} may want ${need} of GitHub's ${PLACES} computers` };
 }
 /** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
-export function makesRoom(runs, checks, now = Date.now()) {
+export function makesRoom(runs, checks, ofMain = 0, now = Date.now()) {
   // Beside a single one there is room for all tries, so that one waits for something else.
-  if (checks.length < 2 || !isShort(checks, now)) return undefined;
+  if (checks.length + (ofMain > 0 ? 1 : 0) < 2 || !isShort(checks, now)) return undefined;
   if (runs.some(run => run.path === ".github/workflows/try.yml" && run.conclusion === "cancelled" && now - Date.parse(run.updated_at) < 60_000)) return undefined;
   return runs.filter(isOf("try")).toSorted((a, b) => b.id - a.id)[0]?.id;
 }
@@ -217,10 +218,12 @@ const A = "repos/{owner}/{repo}/actions";
 const EVERY = 30_000;
 /** Who runs now, and with `isWhole` the jobs of the checks too, which costs one more question for each. */
 async function look(isRunning, isWhole = true) {
-  const { workflow_runs: runs } = await api(`${A}/runs?per_page=100&exclude_pull_requests=true`), its = runs.filter(isOf("github"));
+  // The whole of `main` holds its own jobs back, so one that is "queued" lacks no computer. One that is "pending" waits for the run before it.
+  const isMain = run => run.event === "push", isHeld = run => run.status === "pending";
+  const { workflow_runs: runs } = await api(`${A}/runs?per_page=100&exclude_pull_requests=true`), its = runs.filter(isOf("github")).filter(run => !(isMain(run) && isHeld(run)));
   // One check alone leaves room for all tries, so only a second one needs a look at its jobs.
-  const isTight = its.length > 1, checks = !isWhole || isRunning && !isTight ? [] : await Promise.all(its.map(async run => (await api(`${A}/runs/${run.id}/jobs?per_page=100`)).jobs));
-  return { runs, checks, isTight };
+  const isTight = its.length > 1, all = !isWhole || isRunning && !isTight ? [] : await Promise.all(its.map(async run => ({ run, jobs: isHeld(run) ? [] : (await api(`${A}/runs/${run.id}/jobs?per_page=100`)).jobs })));
+  return { runs, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight };
 }
 
 const DOOR = join(cache, "door"), WAITS = join(cache, "waits.jsonl");
@@ -307,7 +310,7 @@ async function start(commit, what) {
   leaves = await door();
   try {
     for (let told; ;) {
-      const { runs, checks } = await look(false), { place, why, by, isFull } = freePlace(runs, checks), inTheWay = makesRoom(runs, checks);
+      const { runs, checks, ofMain } = await look(false), { place, why, by, isFull } = freePlace(runs, checks, ofMain), inTheWay = makesRoom(runs, checks, ofMain);
       if (inTheWay) await stop(inTheWay);
       if (place) {
         const { workflow_run_id: id } = await api("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`);
@@ -335,7 +338,7 @@ async function wait(id) {
   let wasTight = false;
   for (let at = 0; ; at++) {
     await pause(EVERY);
-    const { runs, checks, isTight } = await look(true, at % 2 === 0), mine = runs.find(run => run.id === id) ?? await api(`${A}/runs/${id}`);
+    const { runs, checks, ofMain, isTight } = await look(true, at % 2 === 0), mine = runs.find(run => run.id === id) ?? await api(`${A}/runs/${id}`);
     wasTight ||= isTight;
     if (mine.status === "completed") {
       if (mine.conclusion !== "cancelled") return mine;
@@ -345,7 +348,7 @@ async function wait(id) {
       if (hasBegun) note("made room");
       return started = undefined;
     }
-    const youngest = makesRoom(runs, checks);
+    const youngest = makesRoom(runs, checks, ofMain);
     if (youngest) await stop(youngest);
   }
 }
