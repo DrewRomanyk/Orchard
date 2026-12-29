@@ -167,11 +167,13 @@ test("only the youngest try goes, and only if a job of a check waits longer than
 
 /** The whole of `main` as GitHub listed run 52488080662 at 9:24 on 2026-12-29: it holds three parts back by `max-parallel`, one for eight minutes. */
 const OF_MAIN = [["Plan", "completed"], ["Build", "completed"], ["pages:2/3"], ["plugins", "queued"], ["lint"], ["small", "completed"], ["pages:1/3"], ["pages:3/3"], ["host"], ["rust:3/5"], ["rust:4/5", "queued"], ["rust:1/5"], ["rust:5/5", "queued"], ["rust:2/5"]].map(one => job(...one));
+/** The same run once four of these have ended. */
+const LESS_OF_MAIN = OF_MAIN.filter(one => one.status !== "in_progress" || !/^(pages|host)/.test(one.name));
 /** One that waits for the run before it has no job there. */
 const main = (id, status = "in_progress") => ({ ...check(id, status), event: "push", jobs: status === "pending" ? [] : OF_MAIN });
 test("what the whole of main holds back by itself lacks no computer, and what it has still counts", () => {
   const now = Date.parse("2026-12-29T00:01:00Z"), playing = OF_MAIN.filter(one => one.status === "in_progress").length, begins = [job("Plan", "completed"), job("Build")], waits = [job("rust:1/3", "queued")];
-  assert.equal(playing, 8);
+  assert.deepEqual([playing, LESS_OF_MAIN.filter(one => one.status === "in_progress").length], [8, 4]);
   assert.deepEqual(freePlace([], [], playing, now), { place: "1" });
   assert.deepEqual(freePlace([tried(5, 1), tried(6, 2), tried(7, 3)], [], playing, now), { place: "4" });
   // 4 and 15 leave one.
@@ -395,8 +397,8 @@ test("a script makes room with the youngest try, also if that is another one's, 
 
 test("a try begins beside the whole of main, also if a second one waits, and stops no other try for it", async () => {
   const other = { ...tried(900, 4), jobs: [] };
-  // Beside 8 that play and 11 that a check may want there is one place, and not if what waits by itself counts too.
-  for (const runs of [[main(1), other], [main(1), main(2, "pending"), other], [main(1), { ...check(2), event: "pull_request", jobs: [job("Build")] }]]) {
+  // Beside 4 that play and 15 that a check may want there is one place, and not if what waits by itself counts too.
+  for (const runs of [[main(1), other], [main(1), main(2, "pending"), other], [{ ...main(1), jobs: LESS_OF_MAIN }, { ...check(2), event: "pull_request", jobs: [job("Build")] }]]) {
     const at = 100 + runs.length, { code, said, asked } = await tries({ runs, then: [{}, {}, {}, {}, {}, { [at]: DONE }], log: logOf(END) }, "journeys/a.rs");
     assert.equal(code, 0, said);
     assert.doesNotMatch(said, /Waits:|lost its place/);
@@ -438,10 +440,10 @@ test("a try that plays beside the whole of main goes for a check that comes late
   const second = await tries({ runs: [main(1), main(2, "pending")], then: [{}, {}, {}, { 102: taken }, {}, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(second.code, 0, second.said);
   assert.match(second.said, /It lost its place, most likely to a check, and waits for one again\./);
-  // With 8 of main, 11 that a check may want and one try there is no place left.
-  const third = await tries({ runs: [main(1), asks([job("Build")]), { ...tried(900, 4), jobs: [] }], then: [{}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  // With 4 of main, 15 that a check may want and one try there is no place left.
+  const third = await tries({ runs: [{ ...main(1), jobs: LESS_OF_MAIN }, asks([job("Build")]), { ...tried(900, 4), jobs: [] }], then: [{}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(third.code, 0, third.said);
-  assert.match(third.said, /^Waits: 1 check and a whole run of main may want 23 of GitHub's 20 computers\.$/m);
+  assert.match(third.said, /^Waits: 1 check and a whole run of main may want 19 of GitHub's 20 computers\.$/m);
 });
 
 test("nobody waits for good behind a door that a dead script left", async () => {
