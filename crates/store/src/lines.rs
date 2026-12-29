@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use orchard_core::line::{self, Becomes, Change, Had};
+use orchard_core::line::{self, Change, Had};
 use sqlx::{Result, SqliteConnection};
 
 use crate::{

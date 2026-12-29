@@ -949,7 +949,7 @@ async fn a_yes_to_the_flag_says_of_no_change_that_it_is_merged() -> Result<()> {
     // The page of any of them can say it.
     done(says(&results[0]).await?.expect("all of it is merged"));
     let plan = desk.plan(&task).await?;
-    let owner = plan.words.iter().filter(|word| word.by == Source::Owner);
+    let owner = plan.words.iter().filter(|word| word.by == Speaker::Owner);
     let owner: Vec<_> = owner.map(|word| word.point).collect();
     assert_eq!(owner, [Point::FlagSome, Point::FlagEveryone]);
     assert_eq!(plan.stage, Stage::Done);
