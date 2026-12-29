@@ -24,6 +24,7 @@ The details behind the [five steps in the README](../README.md#use-it-on-a-proje
   - You let a project's Lead start for a question.
   - You let an account start work by itself. An agent on it that waited for news then goes on when the news comes. If you also chose people whose comments may go along, the agent gets their words without a tap.
   - You chose for an account what follows [when its limit is reached](decisions/003-dispatch.md#when-the-limit-of-a-plan-is-reached): the work goes on at the reset, with a lighter model, or on a backup account. At first it waits and asks you.
+- **You can keep some of an account's limit for yourself,** in Settings under Agents and plans. With less than that left, nothing of the above starts there by itself, except a lighter model that you chose for a reached limit. What runs goes on, and you can still tap.
 - Accepting adds the branch `orchard/<task>-<phase>` and changes nothing else in your repository. Sending it to GitHub as a pull request is [a tap or a right of its own](decisions/014-publishing.md).
 
 ## Like an app
