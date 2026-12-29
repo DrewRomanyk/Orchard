@@ -167,7 +167,8 @@ function merge(number, flag, how) {
   if (from !== head || headOf(headRefName) !== head) refuse(`${headRefName} has moved on from ${short(head)}. If somebody just pushed, try again in a minute.`);
   fetch(head);
   if (git("diff", "--name-only", ORIGINS, "--", "scripts")) refuse(`The scripts of this copy are not those of ${TRUNK}. Run this in a copy that stands at ${ORIGINS}.`);
-  const others = JSON.parse(gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefOid")).filter(one => one.number !== Number(number) && isBefore(one.headRefOid, head) && !isBefore(one.headRefOid, ORIGINS));
+  // One from another repository never merges here, so it must not hold up the branch on which somebody brought its work, or any other.
+  const others = JSON.parse(gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefOid,isCrossRepository")).filter(one => one.isCrossRepository !== true && one.number !== Number(number) && isBefore(one.headRefOid, head) && !isBefore(one.headRefOid, ORIGINS));
   if (others.length > 0) refuse(`#${number} has all of ${and(others.map(one => `#${one.number}`))} in it, which would merge with it unasked. That has to merge first, or be closed.`);
   const { files } = joined(ORIGINS, head);
   if (files) refuse(`#${number} conflicts with ${TRUNK} in ${files.join(", ")}. Only then its branch has to take in ${TRUNK}.`);
@@ -218,8 +219,12 @@ function status() {
   }
 }
 
-/** No check needs to be anybody at GitHub. */
-const NO_TOKENS = Object.fromEntries(["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"].map(name => [name, undefined]));
+/**
+ * All that a check gets of the environment of whoever starts it, beside what `mac` sets itself: who and where they are, and where the tools keep their things.
+ * A list of what it does not get would miss the next token, or the socket of an agent that holds keys.
+ */
+const HANDED_ON = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "DEVELOPER_DIR", "SDKROOT", "CARGO_HOME", "RUSTUP_HOME",
+  "MISE_CACHE_DIR", "MISE_CONFIG_DIR", "MISE_DATA_DIR", "MISE_STATE_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CARGO_BUILD_JOBS", "RUST_TEST_THREADS"];
 /** No step of a check ends with this. */
 const CHANGED = 78;
 /** The Mac's part of a commit, in a copy of its own that stays, so that Cargo need not build everything each time. */
@@ -238,7 +243,7 @@ async function mac(given) {
   const child = spawn("lockf", ["-k", join(cache, "heavy.lock"), "sh", "-c", `{ [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- node scripts/check.mjs --mac --verbose; } >> "$ORCHARD_MAC_LOG" 2>&1; code=$?
     [ "$(git rev-parse HEAD)" = ${commit} ] && [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; exit $code`], {
     cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...process.env, ...NO_TOKENS, CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
+    env: { ...Object.fromEntries(HANDED_ON.filter(name => name in process.env).map(name => [name, process.env[name]])), CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
   });
   // The lock, the shell and the check are one group.
   let isStopped = false;
