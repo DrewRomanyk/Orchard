@@ -280,14 +280,11 @@ await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith
 for (const action of ["merge", "comment"]) {
   const step = read(`${action}.json`).steps[0];
   step.ask.account = "first";
-  const { outside } = step;
-  step.outside = outside.slice(0, 1);
+  step.outside = step.outside.slice(0, 1);
   const data = step.outside[0].body.data;
   data.viewer = { id: "other" };
   assert.match((await play(step))[0].accountChanged, /account changed/);
   data.viewer.id = "first";
-  // All that it reads before it writes.
-  step.outside = outside.slice(0, -1);
   for (const no of ["Paused.", "You said no.", "The rule changed."]) {
     assert.deepEqual(await play(step, HERE, { no }), [{ refused: no }]);
   }

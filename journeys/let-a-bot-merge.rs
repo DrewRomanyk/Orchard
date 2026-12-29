@@ -463,7 +463,7 @@ fn a_label_or_the_owners_hold_stops_the_bot_until_somebody_taps() {
     });
     assert_eq!(now["hold"]["own"], Value::Null, "{now}");
     let (code, why) = host.refused(&format!("{at}/act"), &doors.yes(&at));
-    assert!(code == 409 && why.contains(HELD), "{code} {why}");
+    assert!(code == 422 && why.contains(HELD), "{code} {why}");
 
     // The owner holds it too, so it stays as it is when the label goes.
     let now = host.tap(&format!("{at}/hold"), &json!({}));
@@ -473,7 +473,7 @@ fn a_label_or_the_owners_hold_stops_the_bot_until_somebody_taps() {
     let now = host.tap(&look, &json!({}));
     assert_eq!(there(&now), Value::Null, "{now}");
     let (code, why) = host.refused(&format!("{at}/act"), &doors.yes(&at));
-    assert!(code == 409 && why.contains("in Orchard"), "{code} {why}");
+    assert!(code == 422 && why.contains("in Orchard"), "{code} {why}");
 
     // Nobody holds it any more, and still only a tap merges what was on hold.
     let now = host.tap(&format!("{at}/hold/end"), &json!({"number": own}));
@@ -496,7 +496,7 @@ fn a_label_or_the_owners_hold_stops_the_bot_until_somebody_taps() {
     // A label that comes after the last look stops the tap too.
     doors.labels(42, &["Do-Not-Merge"]);
     let (code, why) = host.refused(&format!("{at}/act"), &doors.yes(&at));
-    assert!(code == 409 && why.contains(HELD), "{code} {why}");
+    assert!(code == 422 && why.contains(HELD), "{code} {why}");
     assert_eq!(doors.orders(42), Vec::<String>::new());
     doors.labels(42, &[]);
     host.tap(&look, &json!({}));

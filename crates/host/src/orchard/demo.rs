@@ -452,7 +452,8 @@ mod tests {
         assert_eq!(numbers.len(), 4, "{numbers:?}");
         let find = json!({ "question": "find", "text": opened["html_url"] });
         let id = ask(&pull, node, &find)["found"]["id"].clone();
-        let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
+        let labels = json!({ "hold_labels": "hold" });
+        let look = json!({ "question": "look", "artifacts": [{ "id": id, "settings": labels }] });
         let reading = ask(&pull, node, &look)["reading"].clone();
         let fields = &reading["fields"];
         let now = [&fields["checks"], &fields["review"]];
@@ -475,8 +476,7 @@ mod tests {
             let id = ask(&pull, node, &json!({ "question": "find", "text": link }))["found"]["id"]
                 .clone();
             let look = |follow: Value| {
-                let look =
-                    json!({ "question": "look", "artifacts": [{ "id": id, "follow": follow }] });
+                let look = json!({ "question": "look", "artifacts": [{ "id": id, "follow": follow, "settings": labels }] });
                 ask(&pull, node, &look)["reading"].clone()
             };
             let before = look(json!([]));
@@ -512,7 +512,8 @@ mod tests {
             let link = format!("https://github.com/ridgeline/doors/pull/{number}");
             let find = json!({ "question": "find", "text": link });
             let id = ask(&pull, node, &find)["found"]["id"].clone();
-            let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
+            let look =
+                json!({ "question": "look", "artifacts": [{ "id": id, "settings": labels }] });
             (id, ask(&pull, node, &look)["reading"].clone())
         };
         let (id, missing) = look(43);

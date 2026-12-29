@@ -14,7 +14,7 @@
 
 1. In the transaction that writes a merge down, by a rule, by an agent with the right to it, or by the owner's tap. A look right before that says what is there now.
 2. Once more in the store when the program has everything ready.
-3. The program reads the labels itself as the last thing before it merges, or before it writes the comment that has a bot merge.
+3. The program reads the labels itself as the last thing before it merges, or before it writes the comment that has a bot merge. That comes after the yes of the store, which can take a minute while the database is busy.
 
 What counts as a merge is what [021](021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) counts as one, so a comment with `/merge` is on hold too.
 

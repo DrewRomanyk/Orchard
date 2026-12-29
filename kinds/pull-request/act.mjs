@@ -25,15 +25,15 @@ let permission;
 let stillFree = async () => {};
 let written = false;
 async function write(...request) {
-  await stillFree();
   await permission();
+  await stillFree();
   written = true;
   return send(...request);
 }
 
 async function mutate(...request) {
-  await stillFree();
   await permission();
+  await stillFree();
   written = true;
   return graphql(...request);
 }
@@ -42,7 +42,10 @@ function no(why) {
   throw new Refused(why);
 }
 
-/** The last question before a merge, because somebody can set a label at any time. */
+/**
+ * The very last question before a merge. It comes after the yes of Orchard, because that can take over a minute, and
+ * GitHub has no way to merge only if a label is not there.
+ */
 async function notHeld(host, id, settings) {
   const { node, hidden } = await graphql(host, `query($id: ID!) { node(id: $id) { ... on PullRequest { ${LABELS} } } }`, { id });
   const { on, by } = heldBy(node, hidden, settings);
