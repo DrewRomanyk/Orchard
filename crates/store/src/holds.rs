@@ -359,6 +359,10 @@ async fn in_orchard(
                 OR (SELECT count(DISTINCT line) FROM as_this)=1),
             -- As long as nobody can tell which, a no of each of them counts and a yes of none.
             unclear AS (SELECT 1 WHERE (SELECT count(DISTINCT line) FROM sent)>1),
+            -- Somebody put the commit of another change onto this pull request. A yes to that one is none here.
+            known AS (SELECT c.line FROM changes_of_artifacts c WHERE c.space=?1 AND c.artifact=?2),
+            foreign_one AS (SELECT 1 WHERE EXISTS (SELECT 1 FROM known)
+                AND NOT EXISTS (SELECT 1 FROM sent WHERE line IN (SELECT line FROM known))),
             states AS (SELECT c.state FROM sent s JOIN phases p ON p.space=?1 AND p.line=s.line
                 JOIN check_states c ON c.space=?1 AND c.phase=p.id AND c.files=s.files),
             words AS (SELECT r.review AS word, r.decision,
@@ -377,10 +381,10 @@ async fn in_orchard(
                 AND NOT EXISTS (SELECT 1 FROM left_out_now o WHERE o.space=p.space
                     AND o.line=p.line AND o.position<p.position))
         SELECT EXISTS (SELECT 1 FROM states) AND NOT EXISTS (SELECT 1 FROM states WHERE state<>'pass')
-                AND NOT EXISTS (SELECT 1 FROM unclear),
+                AND NOT EXISTS (SELECT 1 FROM unclear) AND NOT EXISTS (SELECT 1 FROM foreign_one),
             EXISTS (SELECT 1 FROM words WHERE word='findings' AND NOT by_owner OR decision='sent_back'),
-            EXISTS (SELECT 1 FROM words WHERE by_owner),
-            EXISTS (SELECT 1 FROM asked),
+            EXISTS (SELECT 1 FROM words WHERE by_owner) AND NOT EXISTS (SELECT 1 FROM foreign_one),
+            EXISTS (SELECT 1 FROM asked) AND NOT EXISTS (SELECT 1 FROM foreign_one),
             EXISTS (SELECT 1 FROM asked WHERE NOT is_clear UNION ALL SELECT 1 FROM unclear)"),
     )
     .bind(space)

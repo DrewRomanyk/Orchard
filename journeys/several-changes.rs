@@ -18,7 +18,7 @@ use orchard_core::{
 use orchard_store::{
     Approve, ByItself, ChangeShown, ChangesShown, Ending, Handed, LineView, NewSending, Order,
     Receiver, Refusal, Says, SendingState, Speaker, StartsShown, Stood, Store, Tapped, There,
-    Undoes,
+    Undoes, UpstreamView,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -212,13 +212,24 @@ async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
     assert_eq!(shows(&desk.store, &tasks).await?, before);
 
     // What was accepted goes on from there, and what was sent goes nowhere a second time.
-    let once_more = sending(&result, "base");
-    let again = (desk.store).send(tap(), &sent, &once_more, (None, None));
-    assert!(!matches!(again.await?, Tapped::Done(_)));
+    let place = UpstreamView {
+        host: "github.com".into(),
+        repository: "tide/timer".into(),
+        branch: "main".into(),
+        opens: None,
+    };
+    let place = (desk.store).set_upstream(tap(), &desk.project, Some(&place), None);
+    done(place.await?);
+    let sends = async |task: &str, result: &str| {
+        let new = sending(result, "base");
+        desk.store.send(tap(), task, &new, (None, None)).await
+    };
+    let again = sends(&sent, &result).await?;
+    assert!(matches!(again, Tapped::Refused(Refusal::Outdated)));
     assert_eq!(desk.phases(&begun).await?[0].3, Some(first));
-    for position in 1..3 {
-        desk.accept(&begun, position).await?;
-    }
+    desk.accept(&begun, 1).await?;
+    let last = desk.accept(&begun, 2).await?;
+    done(sends(&begun, &last).await?);
     Ok(())
 }
 
@@ -328,6 +339,30 @@ async fn going_on_without_the_rest_of_one_change_leaves_the_task_open() -> Resul
         desk.accept(&task, position).await?;
     }
     assert_eq!(desk.plan(&task).await?.stage, Stage::OnItsWay);
+    Ok(())
+}
+
+/// The commit that the work on a change began at, also once the one before it is accepted.
+#[tokio::test]
+async fn each_change_has_a_beginning_of_its_own() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Alarms").await?;
+    desk.another_change(&task).await?;
+    for position in 0..3 {
+        desk.accept(&task, position).await?;
+    }
+    let facts = async || -> Result<(Option<String>, Option<String>)> {
+        let sql = "SELECT base, task_began FROM phase_facts WHERE task=? AND position=4";
+        let facts = sqlx::query_as(sql).bind(&task);
+        facts.fetch_one(&desk.raw).await
+    };
+    assert_eq!(
+        facts().await?,
+        (None, None),
+        "it builds on no accepted step"
+    );
+    done(desk.start_on(&task, 3, "later").await?);
+    assert_eq!(facts().await?, (None, Some("later".into())));
     Ok(())
 }
 

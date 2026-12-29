@@ -1951,6 +1951,45 @@ async fn opening_one_change_again_leaves_the_yes_to_another() -> Result<()> {
     Ok(())
 }
 
+/// Two changes can be the same commit for a while. What Orchard puts onto one of them says nothing about
+/// the other.
+#[tokio::test]
+async fn a_later_commit_for_one_change_leaves_the_yes_to_the_same_commit_of_another() -> Result<()>
+{
+    let (office, task, _) = with_a_rule().await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    desk.another_change(&task).await?;
+    let mut ids = vec![];
+    for (position, number) in [(0, 7), (3, 8)] {
+        let handed = done(desk.start(&task, position).await?);
+        store.lease(&handed.worker, order().policy).await?;
+        desk.propose_with(&handed, "one").await?;
+        let of = office.due(&task).await?.expect("it is due");
+        let sent = office.opens_as(&of, "one", number).await?;
+        ids.push(office.has_a_yes(&task, &sent, number).await?);
+    }
+    sqlx::query("UPDATE sendings SET commit_id='sent-7'")
+        .execute(&desk.raw)
+        .await?;
+    let eight = "https://github.com/tide/timer/pull/8";
+    office.reads(&ids[1], eight, "sent-7", Some(false)).await?;
+    done(office.says_yes(&ids[1], "sent-7").await?);
+    assert_eq!(office.acts().await?, [&*task, &*task]);
+    sqlx::raw_sql(
+        "CREATE TEMP TABLE later AS SELECT * FROM sendings WHERE number=7;
+        UPDATE later SET id='later', onto=7, number=NULL, commit_id='next', state='sending', stood=NULL,
+            request_there='no', branch_there='no';
+        UPDATE sendings SET later='later' WHERE number=7;
+        INSERT INTO sendings SELECT * FROM later; DROP TABLE later;",
+    )
+    .execute(&desk.raw)
+    .await?;
+    assert_eq!(office.acts().await?, [&*task]);
+    let begun = office.begins(&task, &ids[1]).await?;
+    assert!(matches!(begun, Allowed::Now { .. }), "{begun:?}");
+    Ok(())
+}
+
 /// Orchard did not open it, but it read that it is a draft. The owner went on without some phases, and
 /// takes that back.
 #[tokio::test]
