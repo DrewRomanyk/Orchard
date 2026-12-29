@@ -8,7 +8,7 @@ Where Orchard goes, and in which order. The owner agreed to it on December 28, 2
 
 **Orchard is built with Orchard, always on, on several machines.** For that the owner first has to be able to decide from a phone.
 
-- **The core stays.** Only the Host decides, each yes is for one version, nothing happens twice, and work survives a crash. What is missing is features.
+- **The core stays.** Only the Host decides, each yes is for exactly what was shown, nothing happens twice, and work survives a crash. What is missing is features.
 - **One Host leads.** The other machines run a small worker that calls it. Later the Host that leads can be a hosted core, with PostgreSQL.
 - **What one sees can be replaced.** Orchard is the part behind it: first comes a native app, then a phone, then an API with versions for other programs.
 - **Artifacts go beyond GitHub:** changes, checks, reviews and flags in other systems.
@@ -32,11 +32,11 @@ What is left of it stands under [Open](handoff.md#open). Added to it: one whole 
 3. **A hosted core as the Host that leads** ([#15](https://github.com/DrewRomanyk/Orchard/issues/15)), and the API for other programs.
 4. **More than one person** ([#246](https://github.com/DrewRomanyk/Orchard/issues/246)).
 
-These stages are cut into versions while version 7 is designed. Other issues with the label `later` have no place in this order yet.
+These stages are cut into versions while version 7 is designed. Only the issues that set the order are named here. [Issue 248](https://github.com/DrewRomanyk/Orchard/issues/248) has all of them as they were agreed on that day. An issue with the label `later` that stands in neither has no place yet.
 
 ## Decided, so that nobody has to ask again
 
-- Nothing starts on a Claude plan without the owner's own yes for that task or action. [Decision 003](decisions/003-dispatch.md) has the rule.
+- Nothing starts on a Claude plan without the owner's own yes. [Decision 003](decisions/003-dispatch.md) says what counts as one, also for a Lead that the owner started.
 - The Host belongs on a machine that stays awake. Nothing is built for a Host on a computer that sleeps.
 - SSH is one way to another machine. It is not the only one, and not the one to design for.
 - A hosted core is one that you host yourself first.
