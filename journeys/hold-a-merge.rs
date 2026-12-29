@@ -996,6 +996,20 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
         (SELECT id FROM phases WHERE line LIKE '%-2' AND position=6)";
     change.sql(clear).await?;
     assert!(change.plan().await?.is_some(), "its own review");
+
+    // Somebody puts the commit of the first change onto this pull request, which had another one. What is
+    // known about that is no yes here, and a no is one.
+    change
+        .sql("UPDATE sendings SET commit_id='two', files='two' WHERE id='s-2'")
+        .await?;
+    says("'clear'", &format!("NOT IN {of_other}")).await?;
+    change
+        .rests_as(Merging::Unchecked, "of another change")
+        .await?;
+    says("'findings'", &format!("NOT IN {of_other}")).await?;
+    change
+        .rests_as(Merging::Opposed, "a no of another change")
+        .await?;
     Ok(())
 }
 

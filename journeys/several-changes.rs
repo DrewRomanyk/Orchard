@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use desk::*;
 use orchard_core::{phase::Status, question::State};
 use orchard_store::{
-    NewSending, Order, Refusal, SendingState, Stood, Store, Tapped, There, Undoes,
+    NewSending, Order, Refusal, SendingState, Stood, Store, Tapped, There, Undoes, UpstreamView,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -197,13 +197,24 @@ async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
     assert_eq!(shows(&desk.store, &tasks).await?, before);
 
     // What was accepted goes on from there, and what was sent goes nowhere a second time.
-    let once_more = sending(&result, "base");
-    let again = (desk.store).send(tap(), &sent, &once_more, (None, None));
-    assert!(!matches!(again.await?, Tapped::Done(_)));
+    let place = UpstreamView {
+        host: "github.com".into(),
+        repository: "tide/timer".into(),
+        branch: "main".into(),
+        opens: None,
+    };
+    let place = (desk.store).set_upstream(tap(), &desk.project, Some(&place), None);
+    done(place.await?);
+    let sends = async |task: &str, result: &str| {
+        let new = sending(result, "base");
+        desk.store.send(tap(), task, &new, (None, None)).await
+    };
+    let again = sends(&sent, &result).await?;
+    assert!(matches!(again, Tapped::Refused(Refusal::Outdated)));
     assert_eq!(desk.phases(&begun).await?[0].3, Some(first));
-    for position in 1..3 {
-        desk.accept(&begun, position).await?;
-    }
+    desk.accept(&begun, 1).await?;
+    let last = desk.accept(&begun, 2).await?;
+    done(sends(&begun, &last).await?);
     Ok(())
 }
 
