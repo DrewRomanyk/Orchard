@@ -346,6 +346,7 @@ impl OwnerDesk for Desk {
         tap change_project(ChangeProject) -> Project = samples::project(None);
         tap let_move(LetMove) -> Task = samples::full_task();
         tap move_rollout(MoveRollout) -> Task = samples::full_task();
+        tap end_flag(EndFlag) -> Task = samples::full_task();
         tap set_agent(SetAgent) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_identity(SetIdentity) -> Project = samples::project(None);

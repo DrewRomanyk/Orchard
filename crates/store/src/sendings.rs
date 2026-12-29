@@ -1098,12 +1098,14 @@ impl Store {
         }
         let board = Board::read(&mut tx, space).await?;
         let words = board.words();
-        let look = board.look(&words);
         for task in tasks {
             let over = |known: point::Task<'_>| {
                 known.dropped || known.reads(Point::Merged) == Reading::Reached
             };
-            if !look.find(&task).is_some_and(over) {
+            // About the work of now. That can be the change that takes a flag out, long after the first one
+            // was merged.
+            let known = board.find(&task).zip(words.get(&*task));
+            if !known.is_some_and(|(known, words)| over(known.task(words))) {
                 let one = sending(&mut tx, space, &task).await?;
                 all.extend(one.map(|one| (task, one)));
             }

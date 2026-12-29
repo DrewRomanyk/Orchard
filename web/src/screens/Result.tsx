@@ -19,6 +19,7 @@ import { goesOn, wentOn } from "./answer.ts";
 import { Delivery } from "./Delivery.tsx";
 import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, NO_BRANCHES, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";
+import { TakesOut } from "./FlagEnd.tsx";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
 import { Proof, showsOf } from "./Proof.tsx";
 import { factsOf, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
@@ -271,11 +272,12 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     claims: phase.evidence.map(({ claim, observed, commit, current, point, file, before, chart }) => ({ claim, observed, commit, current, point, chart, files: [file?.id, before?.id] })),
     steered: result.steered, branch: phase.branch, ...commands,
     run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, plan: task.plan.version, account: account && terms(account),
-    newest: task.design.latest.number, without: phase.startsWithout?.says, pause: loaded ? { now: pauseFor(project, task) } : undefined, from: loaded ? branchesOf(project) : undefined,
+    takesOut: task.takesOut, newest: task.design.latest.number, without: phase.startsWithout?.says, pause: loaded ? { now: pauseFor(project, task) } : undefined, from: loaded ? branchesOf(project) : undefined,
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
     design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
+    takesOut: "which flag it takes out of the code",
     commands: (was) => (was || older ? "the checks that count for this task" : undefined), present: (was) => (was || older ? "the checks of the project" : undefined),
     // Only who goes on with it rests on these.
     run: "the last worker", plan: () => (back ? "what this task waits for" : undefined),
@@ -367,6 +369,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
           {last && !back && !only && (isReady(one) && sends ? <WhatGoes task={task} project={project} one={one} busy={change.busy} folded /> : <NotNow of={one}><b>You can accept it now, but not open a pull request with it.</b>{" "}</NotNow>)}
         </section>
       )}
+      <TakesOut task={task} />
       {dock}
     </>
   );

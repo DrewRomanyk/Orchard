@@ -518,31 +518,12 @@ impl Store {
             return Ok(Refusal::NoteNeeded.into());
         }
         // Read again and in order, so each later phase is looked at in this transaction.
-        type Later = (String, bool, Option<i64>, Option<String>);
-        let later: Vec<Later> = sqlx::query_as(
-            "SELECT l.phase, l.active, l.save, (SELECT id FROM results r WHERE r.space=l.space
-                AND r.phase=l.phase AND r.decision='accepted' AND r.superseded=0)
-            FROM phase_facts l JOIN phase_facts p
-            ON p.space=l.space AND p.task=l.task AND l.position>p.position
-            WHERE p.space=? AND p.phase=?",
-        )
-        .bind(space)
-        .bind(&found.phase)
-        .fetch_all(&mut *tx)
-        .await?;
+        let later = later(&mut tx, space, &found.phase).await?;
         if later.iter().any(|(_, active, ..)| *active) {
             return Ok(Refusal::LaterPhaseRunning.into());
         }
         let accepted = later.iter().filter_map(|(.., result)| result.as_deref());
-        let open: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT q.id, q.version FROM requests q JOIN phases l ON l.space=q.space
-                AND l.id=q.phase JOIN phases p ON p.space=l.space AND p.task=l.task
-            WHERE p.space=? AND p.id=? AND l.position>p.position AND q.state='open'",
-        )
-        .bind(space)
-        .bind(&found.phase)
-        .fetch_all(&mut *tx)
-        .await?;
+        let open = open_later(&mut tx, space, &found.phase).await?;
         let open: BTreeSet<_> = open.iter().map(|(id, v)| (&**id, *v)).collect();
         let saved = later
             .iter()
@@ -551,45 +532,8 @@ impl Store {
         if now != (results, closes, saves) {
             return Ok(Refusal::Outdated.into());
         }
-        let phases = later.iter().map(|(phase, ..)| phase);
-        for phase in phases.clone().chain([&found.phase]) {
-            sqlx::query("UPDATE results SET superseded=1 WHERE space=? AND phase=?")
-                .bind(space)
-                .bind(phase)
-                .execute(&mut *tx)
-                .await?;
-        }
-        for phase in phases {
-            sqlx::query(
-                "UPDATE requests SET state='closed' WHERE space=? AND phase=? AND state='open'",
-            )
-            .bind(space)
-            .bind(phase)
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query(
-                "UPDATE phases SET redo_after=(SELECT coalesce(max(generation),0) FROM workers
-                    WHERE space=?1 AND phase=?2) WHERE space=?1 AND id=?2",
-            )
-            .bind(space)
-            .bind(phase)
-            .execute(&mut *tx)
-            .await?;
-        }
-        let facts = &found.facts;
-        tell_note(
-            &mut tx,
-            tap,
-            &found.phase,
-            facts.publication,
-            (note, DECIDED),
-        )
-        .await?;
-        if found.publication < facts.publication {
-            tell_design(&mut tx, space, found.task(), &found.phase).await?;
-        }
-        settle(&mut tx, space, &[found.task()], New::default()).await?;
-        tap.record(&mut tx, &what, result, facts.is_for.project())
+        found.take_back(&mut tx, tap, &later, note).await?;
+        tap.record(&mut tx, &what, result, found.facts.is_for.project())
             .await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -769,7 +713,7 @@ pub(crate) struct Proposal {
     pub publication: i64,
     /// Nobody decided it and nothing superseded it.
     is_open: bool,
-    is_accepted: bool,
+    pub is_accepted: bool,
     pub facts: PhaseFacts,
 }
 
@@ -786,7 +730,89 @@ pub(crate) struct Decided<'a> {
     pub reason: &'a str,
 }
 
+/// A phase after another one: its ID, whether an agent is at work there, its last save, and its accepted
+/// result.
+pub(crate) type Later = (String, bool, Option<i64>, Option<String>);
+
+pub(crate) async fn later(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+) -> Result<Vec<Later>> {
+    sqlx::query_as(
+        "SELECT l.phase, l.active, l.save, (SELECT id FROM results r WHERE r.space=l.space
+            AND r.phase=l.phase AND r.decision='accepted' AND r.superseded=0)
+        FROM phase_facts l JOIN phase_facts p
+        ON p.space=l.space AND p.task=l.task AND l.position>p.position
+        WHERE p.space=? AND p.phase=?",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_all(tx)
+    .await
+}
+
+/// The questions of the phases after this one that nobody answered, each with its version.
+pub(crate) async fn open_later(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+) -> Result<Vec<(String, i64)>> {
+    sqlx::query_as(
+        "SELECT q.id, q.version FROM requests q JOIN phases l ON l.space=q.space
+            AND l.id=q.phase JOIN phases p ON p.space=l.space AND p.task=l.task
+        WHERE p.space=? AND p.id=? AND l.position>p.position AND q.state='open'",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_all(tx)
+    .await
+}
+
 impl Proposal {
+    /// Takes an accepted result back. The caller has made sure that nobody works in a later phase, and
+    /// that the owner saw what this undoes there.
+    pub async fn take_back(
+        &self,
+        tx: &mut SqliteConnection,
+        tap: Tap<'_>,
+        later: &[Later],
+        note: &str,
+    ) -> Result<()> {
+        let space = tap.space;
+        let phases = later.iter().map(|(phase, ..)| phase);
+        for phase in phases.clone().chain([&self.phase]) {
+            sqlx::query("UPDATE results SET superseded=1 WHERE space=? AND phase=?")
+                .bind(space)
+                .bind(phase)
+                .execute(&mut *tx)
+                .await?;
+        }
+        for phase in phases {
+            sqlx::query(
+                "UPDATE requests SET state='closed' WHERE space=? AND phase=? AND state='open'",
+            )
+            .bind(space)
+            .bind(phase)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "UPDATE phases SET redo_after=(SELECT coalesce(max(generation),0) FROM workers
+                    WHERE space=?1 AND phase=?2) WHERE space=?1 AND id=?2",
+            )
+            .bind(space)
+            .bind(phase)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let facts = &self.facts;
+        tell_note(tx, tap, &self.phase, facts.publication, (note, DECIDED)).await?;
+        if self.publication < facts.publication {
+            tell_design(tx, space, self.task(), &self.phase).await?;
+        }
+        settle(tx, space, &[self.task()], New::default()).await
+    }
+
     /// Store the decision with what it rests on, and what follows from it for the other tasks. The
     /// caller has made sure in this transaction that it may be taken.
     pub async fn decide(

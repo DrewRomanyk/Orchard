@@ -30,6 +30,8 @@ pub(super) enum Last {
     Rule(Arc<store::PreparedAction>),
     Tap(Box<store::OfKind>),
     Rollout,
+    /// The owner deletes a flag for good, see [`Orchard::end_by_owner`].
+    End,
     Already,
 }
 
@@ -314,12 +316,25 @@ impl Orchard {
                             return Err("Something changed before it could be sent.".into());
                         }
                     }
+                    Last::End => {
+                        let id = id.as_deref().ok_or("Missing tap.")?;
+                        let may = orchard.store.may_still_delete(SPACE, id, now());
+                        let may = host.block_on(may);
+                        if !may.map_err(|_| "Orchard could not save the decision.".to_owned())? {
+                            return Err("Something changed before it could be sent.".into());
+                        }
+                    }
                     Last::Already => return Err("No pending approval.".into()),
                 }
                 Ok(())
             };
-            let (acted, _) =
-                kind.act_checked(ask, &asked.of(), asked.account.as_deref(), &mut decide);
+            let (acted, _) = match asked.last {
+                Last::End => match decide() {
+                    Ok(()) => kind.end(ask, &asked.of()),
+                    Err(why) => (Acted::Refused(why), String::new()),
+                },
+                _ => kind.act_checked(ask, &asked.of(), asked.account.as_deref(), &mut decide),
+            };
             let end = match acted {
                 Acted::Unsure(why) if asked.did_it => {
                     let (known, _) = kind.did_it(ask, &asked.of());
@@ -417,7 +432,7 @@ impl Orchard {
         let all = self.all_kinds().await?;
         for one in open {
             let known = all.named(&one.kind).filter(|known| known.may_run());
-            let action = known.and_then(|known| known.kind.action(&one.runs));
+            let action = known.and_then(|known| known.kind.described(&one.runs));
             let (Some((known, action)), Some(operation)) = (known.zip(action), one.operation)
             else {
                 continue;

@@ -744,6 +744,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         review: None,
         rollouts: vec![],
         rollout_plans: None,
+        takes_out: vec![],
     }
 }
 
@@ -1866,6 +1867,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "MoveRollout",
             json!({"requestId": "1", "does": "yes", "asks": "again 10% 1800000000000", "shown": "[4,2,0.0,true]"}),
         ),
+        (
+            "EndFlag",
+            json!({"requestId": "1", "does": "keep", "shown": "[4,2]", "why": "Support needs it"}),
+        ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
@@ -2516,6 +2521,9 @@ pub fn full_task() -> Task {
         review: Some(review()),
         rollouts: vec![rollout(RolloutState::Asks)],
         rollout_plans: Some(rollout_plans()),
+        takes_out: vec![s(
+            "This takes the flag “menu” out of the code. From then on the flag turns nothing off any more, and going back takes a new change.",
+        )],
         ..task
     }
 }
@@ -2599,6 +2607,38 @@ pub fn rollout(state: RolloutState) -> Rollout {
         since: Some(s(AT)),
         asks: Some(rollout_asks()),
         not_enough: Some(s("orders that were made have to be sent again")),
+        end: Some(flag_end(StepIs::Next, PlaceIs::TakenBack)),
+    }
+}
+
+pub fn flag_end(out_of_code: StepIs, is: PlaceIs) -> FlagEnd {
+    FlagEnd {
+        out_of_code,
+        deleted: StepIs::Next,
+        now: s("No code that runs asks for the flag any more. Delete it?"),
+        asks: true,
+        wrong: false,
+        kept: false,
+        over: false,
+        can: EndDoes::ALL.to_vec(),
+        shown: s("[4,2]"),
+        places: vec![EndPlace {
+            artifact_id: s("a-4"),
+            title: s("production"),
+            is,
+            says: s("It runs release 7."),
+        }],
+        until: Some(s(AT)),
+        at: Some(s(AT)),
+        tells: Some(s("Take the flag “menu” out of the code.")),
+        reads: Some(s("No, says its source.")),
+        names: Some(vec![s("src/menu.rs")]),
+        delete: Some(DeleteFlag {
+            title: s("Delete the flag"),
+            changes: s("The flag is no longer in the file."),
+            protects: s("Other flags stay."),
+            risk: Some(s("An edit of another program may be lost.")),
+        }),
     }
 }
 

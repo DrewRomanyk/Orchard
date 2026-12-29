@@ -87,6 +87,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/wish/put-away PutWishAway → Task  Takes one off the page that is out of date
  * POST   /api/tasks/:id/rollouts LetMove → Task      Orchard moves the flags of the approved design from now on
  * POST   /api/rollouts/:id       MoveRollout → Task    Pause, go on, yes, off or leave. Off answers once that was tried
+ * POST   /api/rollouts/:id/end   EndFlag → Task      Take it out of the code, keep it, say that this is live, or delete it for good
  * POST   /api/tasks/:id/wish/let-rule-count LetRuleCount → Task  The right counts for the task again, after a no
  * POST   /api/tasks/:id/pull-request/leave LeavePullRequest → Task  Leaves that one as it is
  * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.

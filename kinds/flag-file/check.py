@@ -185,6 +185,18 @@ def home(folder):
     print("a path from the home folder")
 
 
+def deleted():
+    """Wherever it stands in the file, what is around it stays as it was."""
+    flag = '{"state": "ENABLED", "variants": {"a": 1}}'
+    for whole in ('{"flags": {%s}}', '{"x": 1, "flags": {\n  %s\n}, "y": 2}'):
+        for names in (["k"], ["k", "b"], ["b", "k"], ["b", "k", "c"]):
+            each = ", ".join(f'"{name}": {flag}' for name in names)
+            left = json.loads(file.patch(whole % each, {("flags", "k"): file.REMOVE}))
+            assert list(left["flags"]) == [name for name in names if name != "k"]
+            assert left == dict(json.loads(whole % each), flags=left["flags"])
+    print("a flag taken out of its file, also the only one")
+
+
 def values():
     many = {f"text-{n}": "Good evening, and welcome to our kitchen. " * 9 for n in range(4)}
     said = main.told(many)
@@ -260,6 +272,7 @@ if __name__ == "__main__":
     targeting()
     versions()
     values()
+    deleted()
     for case in sorted(Path("cases").glob("*.json")):
         with tempfile.TemporaryDirectory() as root:
             replay(case, Path(root).resolve())

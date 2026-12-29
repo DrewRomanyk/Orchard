@@ -488,6 +488,13 @@ impl Orchard {
         }
     }
 
+    /// The newest base commit by the last read, if nothing changed since.
+    pub(super) fn known_head(&self, project: &str) -> Option<String> {
+        let heads = lock(&self.heads);
+        let head = heads.get(project).filter(|head| !head.forgotten)?;
+        head.commit.as_ref().ok().cloned()
+    }
+
     /// What was read last, for a try that the repository is too slow for.
     pub(super) fn head_for(&self, project: &ProjectView, attempt: &Attempt) -> Option<Head> {
         let heads = lock(&self.heads);

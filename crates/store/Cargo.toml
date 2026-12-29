@@ -111,3 +111,7 @@ path = "../../journeys/a-right-to-open.rs"
 [[test]]
 name = "open-step-by-step"
 path = "../../journeys/open-step-by-step.rs"
+
+[[test]]
+name = "end-of-a-flag"
+path = "../../journeys/end-of-a-flag.rs"

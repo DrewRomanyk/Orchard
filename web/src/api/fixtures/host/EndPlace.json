@@ -1,0 +1,26 @@
+[
+  {
+    "artifactId": "a-4",
+    "is": "runs",
+    "says": "It runs release 7.",
+    "title": "production"
+  },
+  {
+    "artifactId": "a-4",
+    "is": "not_yet",
+    "says": "It runs release 7.",
+    "title": "production"
+  },
+  {
+    "artifactId": "a-4",
+    "is": "taken_back",
+    "says": "It runs release 7.",
+    "title": "production"
+  },
+  {
+    "artifactId": "a-4",
+    "is": "unknown",
+    "says": "It runs release 7.",
+    "title": "production"
+  }
+]

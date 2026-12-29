@@ -23,7 +23,7 @@ As of December 25, 2026, half past midnight. What was decided on the way is in [
 | Paid by use | Works with the real tools against a stand-in gateway. A run is held to its gateway on Linux only. |
 | What a worker shows, and "Try it" | Pictures, videos, tables, charts, texts and pages with a result ([019](decisions/019-proof.md)). "Try it" on a Mac and on Linux |
 | Closed rooms and Omnigent | Linux only. One small run with a real model worked. |
-| A flag that opens by itself | By the steps that the owner approved with the design, and off when a number turns bad ([020](decisions/020-rollout.md)). So far only with files as the flag and its numbers. |
+| A flag that opens by itself | By the steps that the owner approved with the design, and off when a number turns bad ([020](decisions/020-rollout.md)). Then it goes out of the code, and the owner deletes it. So far only with files as the flag and its numbers. |
 | Upgrades | The data has number 45. There is a copy before each upgrade, and `orchard go-back`. |
 | Checks | The whole check of December 25, 00:02, on Linux: 3,313 passed, none failed. The Mac ran its part. |
 

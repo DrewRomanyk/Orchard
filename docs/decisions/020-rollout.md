@@ -79,9 +79,27 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 - **A program whose kind [asks before it writes](../../contracts/artifact/README.md) hears a tap until then.** So a pause, "off" or a yes that ended in between still stops it.
 - **Only stand-ins turn the clock.** With them a file called `clock` in their folder adds milliseconds to the time of a rollout. No other build and no other start reads it.
 
+## The end of a flag
+
+After 100% [the design says](../../contracts/rollout/README.md#the-end-of-a-flag) how long the flag stays in the code. The rest is one line on the card of the flag, and never a second card: out of the code, live without it, deleted. One rule in [core](../../crates/core/src/flag_end.rs) says what is so now and whether the owner may be asked, and the [store](../../crates/store/src/flag_ends.rs) asks it in the transaction of each tap.
+
+- **In this order,** because code that still runs would get its default without the flag, and could take the feature away. If the flag is turned back before, its days begin again, and Orchard asks. While the change is on its way that is said as well, because the change would give the new way to everyone.
+- **It is a change like any other.** The tap takes the accepted results back and tells the agent that builds what to do. Its question says that going back takes a new change from then on. What waited for this task still counts the change from before, so nobody waits a second time.
+- **Merged is not live, and unknown is never live.** Every place of the task counts, also one that it got since. A deployment that was taken back stops it, and the card says where.
+- **Only the owner deletes.** The kind has it beside its actions and never among them, so nothing that names an action can reach it. The data takes a try to delete only from an action that an owner decided and nobody else proposed.
+- **The tap is for what the card showed:** this flag in this version, each place with what it said, whether somebody reads it, the files that still have its name, and what its kind does. Before anything is sent the Host reads the flag and every place again. If one of them is another now, or cannot be read, nothing happens and the card shows how it is. The page alone decides nothing.
+- **What nobody can say is called unknown.** A kind that never counts who reads a flag does not hold it, because then no flag there could ever go. The card says "Unknown" beside the button. A kind that counts and cannot say it now does hold it.
+- **The files with its name are a hint and no lock.** Orchard searches the newest base branch for the title of the flag. A name can also stand in a text or in a list of changes, and code can build it from parts.
+- **Nothing twice.** The try is written down before its program starts. Of a lost answer Orchard looks for the flag first, for five minutes, before the owner can tap again. Only a look says that it is gone, whatever the program answered. A flag that somebody else deleted ends the card and is no error.
+- **The same flag at two sources is two cards.** Each has a tap of its own, so if one fails the other stays done, and the next tap is about what is left.
+- **A flag that Orchard only watched** gets no button. It says that the owner deletes it at its source, and sees when that happened.
+- **Keeping it is the owner's as well,** at any time but while the change is on its way or the flag is being deleted, and with a reason.
+- **The wait is no work.** Nobody is asked, and the Inbox has nothing, until the days are over.
+- **A task that was done before Orchard knew this stays done.** One that was still open gets what its approved design says, counted from when everyone got the flag.
+
 ## What the contract got
 
-Two small things that name no product, both in [the format](../../contracts/artifact/README.md): `share`, with which a kind says how to give something to a part of the people and how to turn it off, and `measures`, with which one says how a number was between two moments. No kind learns of a schedule. Orchard asks for a share and for a time.
+Three small things that name no product, all in [the format](../../contracts/artifact/README.md): `share`, with which a kind says how to give something to a part of the people and how to turn it off, and `measures`, with which one says how a number was between two moments, and `ends`, with which one deletes for good. No kind learns of a schedule. Orchard asks for a share and for a time.
 
 ## Picks that the owner may change
 
@@ -90,7 +108,9 @@ Two small things that name no product, both in [the format](../../contracts/arti
 3. A number that is not good makes the time of the step begin again. The other way would be to ask at once.
 4. By itself Orchard turns a flag off only in the way that the owner agreed to. The other way would be to run whatever a new version of the kind does for "off", which is quicker and lets another program act without a yes.
 5. After the approval of another design a flag that was turned off stays off, and "Begin again" is a tap of its own. The other way would be to take the approval for that tap.
-6. A step is a share in percent. A group such as "the team" needs a word in the contract, and comes with the first real product that has them.
+6. The agent that takes the flag out waits for the owner's tap. That it begins by itself after the days, and that two flags leave the code side by side, comes with [several changes in one task](../proposals/many-changes.md#order).
+7. A flag that Orchard did not open is not deleted here, whatever its kind can do.
+8. A step is a share in percent. A group such as "the team" needs a word in the contract, and comes with the first real product that has them.
 
 ## Not taken
 

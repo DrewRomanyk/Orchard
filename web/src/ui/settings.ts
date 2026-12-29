@@ -18,11 +18,15 @@ export interface Settings extends Look {
   folded?: string[];
   /** How work is shown at a place, where that is not a list. */
   views?: Record<string, OtherView>;
+  /** The cards that the owner opened or folded, by what each is about. Any other opens by itself if it needs somebody. The one that changed last is at the end. */
+  cards?: Record<string, CardIs>;
   /** What is open at the right of a task, a project or another page, as the addresses say it. The place that changed last is at the end. */
   tabs?: Record<string, string[]>;
 }
 
-/** Tabs of so many places are kept. */
+export type CardIs = "open" | "folded";
+
+/** Tabs of so many places are kept, and so many cards. */
 const PLACES = 100;
 
 export type View = "list" | OtherView;
@@ -33,6 +37,7 @@ export function known(text: string | null): Settings {
   const all = parse(text);
   const views = Object.entries(all.views ?? {}).filter((one): one is [string, OtherView] => one[1] === "graph" || one[1] === "board");
   const tabs = Object.entries(all.tabs ?? {}).filter((one): one is [string, string[]] => Array.isArray(one[1]) && one[1].length > 0 && one[1].every((at) => typeof at === "string")).slice(-PLACES);
+  const cards = Object.entries(all.cards ?? {}).filter((one): one is [string, CardIs] => one[1] === "open" || one[1] === "folded").slice(-PLACES);
   return {
     ...knownLook(all),
     ...(all.hours === 12 || all.hours === 24 ? { hours: all.hours } : {}),
@@ -41,6 +46,7 @@ export function known(text: string | null): Settings {
     ...(typeof all.panel === "number" && all.panel > 0 ? { panel: all.panel } : {}),
     ...(Array.isArray(all.folded) && all.folded.length && all.folded.every((one) => typeof one === "string") ? { folded: all.folded } : {}),
     ...(views.length ? { views: Object.fromEntries(views) } : {}),
+    ...(cards.length ? { cards: Object.fromEntries(cards) } : {}),
     ...(tabs.length ? { tabs: Object.fromEntries(tabs) } : {}),
   };
 }
@@ -93,6 +99,13 @@ export function useView(place: string): [View, (view: View) => void] {
   const { views = {} } = useSettings();
   const { [place]: now, ...others } = views;
   return [now ?? "list", (view) => choose({ views: view === "list" ? others : { ...others, [place]: view } })];
+}
+
+/** Whether this card is open: as the owner left it, or else as `begins` says it now. */
+export function useCard(card: string, begins: boolean): [boolean, (open: boolean) => void] {
+  const { cards = {} } = useSettings();
+  const { [card]: now, ...others } = cards;
+  return [now === undefined ? begins : now === "open", (open) => choose({ cards: { ...others, [card]: open ? "open" : "folded" } })];
 }
 
 /** What is open at the right of this place, and how to keep something else. */

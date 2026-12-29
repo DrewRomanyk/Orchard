@@ -629,3 +629,209 @@ fn a_source_that_hangs_holds_up_no_tap_and_the_owner_hears_the_way_out() {
     fs::remove_file(shop.path("hangs")).unwrap();
     host.stop();
 }
+
+const EVERY_DAY: i64 = 14 * DAY;
+
+/// A worker changes the menu, and everything after it is accepted. The owner takes it into `main`, and the
+/// shop gets it if it `runs`. Gives the commit.
+fn builds_and_merges(shop: &Shop, host: &Orchard, task: &str, menu: &str, runs: bool) -> String {
+    let done = r#"call finish_phase {"summary": "Done", "gaps": [], "handled": "$ids"}"#;
+    let ends = format!("{done}\nfinish\n");
+    shop.place
+        .script("default", &format!("call take_messages {{}}\n{ends}"));
+    shop.place.script(
+        "implement",
+        &format!("call take_messages {{}}\nwrite menu.txt {menu}\n{ends}"),
+    );
+    let phases = host.task(task)["phases"].clone();
+    for phase in phases.as_array().unwrap() {
+        let name = text(&phase["name"]);
+        if phase["status"] == "continue" {
+            host.resume(task, name);
+        } else {
+            host.start_phase(task, name);
+        }
+        host.until_status(task, name, "result");
+        host.accept(task, name, true);
+    }
+    let shown = host.until(task, "Implement", |phase| {
+        phase["delivery"]["state"] == "delivered"
+    });
+    let branch = text(&phase(&shown, "Implement")["branch"]);
+    let commit = shop.place.git(&["rev-parse", branch]).trim().to_owned();
+    shop.place
+        .git(&["update-ref", "refs/heads/main", commit.as_str()]);
+    // As if a pull request had been merged, so that a place can be asked about its commit.
+    shop.place.merged(task, &commit);
+    shop.place.sql(&format!(
+        "UPDATE sendings SET result=(SELECT r.id FROM results r JOIN phases p ON p.space=r.space
+            AND p.id=r.phase WHERE p.task='{task}' AND r.decision='accepted' AND r.superseded=0
+            ORDER BY p.position DESC LIMIT 1) WHERE id='{commit}'"
+    ));
+    if runs {
+        shop.runs(&[&commit]);
+    }
+    commit
+}
+
+fn end_tap(shown: &Value, does: &str) -> (String, Value) {
+    let body = json!({ "does": does, "shown": shown["end"]["shown"] });
+    (format!("{}/end", flag_path(shown)), body)
+}
+
+fn until_end(host: &Orchard, task: &str, says: &str) -> Value {
+    until_seen(host, task, |one| text(&one["end"]["now"]).contains(says))
+}
+
+/// The flag has gone to everyone, its days are over, and an agent took it out of the code. That is merged
+/// and does not run yet. Gives the commit.
+fn is_out_of_the_code(shop: &Shop, host: &Orchard, task: &str) -> String {
+    builds_and_merges(shop, host, task, "if on(menu)", true);
+    shop.passes(HOUR, 0.01);
+    until_share(shop, host, task, 10);
+    shop.passes(DAY, 0.01);
+    until_share(shop, host, task, 100);
+    shop.passes(DAY, 0.01);
+    let waits = until_end(host, task, "The design leaves it there for 14 days.");
+    assert_eq!(waits["state"], "done", "{waits}");
+    assert_ne!(host.task(task)["stage"], "done", "its flag is still there");
+    assert_eq!(waits_for_owner(host), [""; 0]);
+    shop.passes(EVERY_DAY, 0.01);
+    let asks = until_end(host, task, "Shall an agent take the flag out of the code?");
+    assert_eq!(waits_for_owner(host).len(), 1);
+    let (path, body) = end_tap(&asks, "take_out");
+    let after = host.tap(&path, &body);
+    let says = text(&after["takesOut"][0]);
+    assert!(says.contains("going back takes a new change"), "{after}");
+    builds_and_merges(shop, host, task, "always", false)
+}
+
+fn until_done(host: &Orchard, task: &str) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while host.task(task)["stage"] != "done" {
+        assert!(Instant::now() < end, "{}", rollout(host, task));
+        sleep(Duration::from_millis(50));
+    }
+}
+
+fn has_flag(shop: &Shop) -> bool {
+    let all = fs::read_to_string(shop.path("flags.json")).unwrap();
+    let all: Value = serde_json::from_str(&all).unwrap();
+    // The other flag of the file is none of its business.
+    assert_eq!(all["flags"]["banner"]["state"], "DISABLED", "{all}");
+    all["flags"].get("menu").is_some()
+}
+
+fn ends(shop: &Shop) -> Vec<String> {
+    shop.place.rows(
+        "SELECT x.runs||' '||x.state||' '||x.by FROM flag_deletes d
+        JOIN artifact_actions x ON x.space=d.space AND x.id=d.action ORDER BY d.rowid",
+    )
+}
+
+/// From a flag that everyone has to none, with the real kind and a shop that gets each change later.
+#[test]
+fn a_flag_that_everyone_has_goes_out_of_the_code_and_the_owner_deletes_it() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    let commit = is_out_of_the_code(&shop, &host, &task);
+    let merged = until_end(&host, &task, "does not run at “The shop” yet");
+    assert_eq!(merged["end"]["places"][0]["is"], "not_yet", "{merged}");
+    let (path, body) = end_tap(&merged, "delete");
+    assert_eq!(host.refused(&path, &body).0, 409, "merged is not live");
+
+    shop.runs(&[&commit]);
+    let asks = until_end(&host, &task, "Delete it?");
+    // A file never says who reads its flags.
+    let reads = text(&asks["end"]["reads"]);
+    assert!(reads.starts_with("Unknown."), "{asks}");
+    let artifact = text(&asks["artifactId"]);
+    let page = host.get(&format!("/api/artifacts/{artifact}"));
+    // An ordinary button cannot name it, whatever somebody sends.
+    let act = json!({ "action": "end", "version": page["version"], "reading": page["reading"],
+        "shown": "k", "input": [] });
+    let (status, says) = host.refused(&format!("/api/artifacts/{artifact}/act"), &act);
+    assert!((400..500).contains(&status), "{status} {says}");
+
+    // The shop takes its release back while the page is open. Nobody told Orchard.
+    shop.runs(&[]);
+    let (path, body) = end_tap(&asks, "delete");
+    assert_eq!(host.refused(&path, &body).0, 409, "it does not run now");
+    assert!(has_flag(&shop));
+    let back = until_end(&host, &task, "somebody took it back there");
+    assert_eq!(back["end"]["wrong"], true, "{back}");
+    // Nobody can look at the place at all.
+    let there = fs::read_to_string(shop.path("shop.json")).unwrap();
+    fs::write(shop.path("shop.json"), "?").unwrap();
+    assert!((400..500).contains(&host.refused(&path, &body).0));
+    fs::write(shop.path("shop.json"), there).unwrap();
+    assert_eq!(ends(&shop), [""; 0]);
+
+    shop.runs(&[&commit]);
+    let asks = until_end(&host, &task, "Delete it?");
+    // Somebody turns it down in the file, and the page is a moment old.
+    let file = fs::read_to_string(shop.path("flags.json")).unwrap();
+    let other = file.replace("ENABLED", "DISABLED");
+    assert_ne!(other, file);
+    fs::write(shop.path("flags.json"), &other).unwrap();
+    let (path, body) = end_tap(&asks, "delete");
+    assert_eq!(host.refused(&path, &body).0, 409, "it is another flag now");
+    assert!(has_flag(&shop));
+
+    let asks = until_seen(&host, &task, |one| {
+        one["end"]["shown"] != body["shown"] && !one["end"]["delete"].is_null()
+    });
+    let (path, body) = end_tap(&asks, "delete");
+    let gone = host.tap(&path, &body);
+    assert!(!has_flag(&shop), "{gone}");
+    assert_eq!(gone["rollouts"][0]["end"]["over"], true, "{gone}");
+    until_done(&host, &task);
+    assert_eq!(ends(&shop), ["end did owner"]);
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+    host.stop();
+}
+
+/// Wherever Orchard dies, one tap deletes the flag once or not at all, and nobody has to guess which.
+#[test]
+fn a_stop_at_any_point_deletes_a_flag_once() {
+    for point in ["a flag is deleted", "a kind did it"] {
+        let shop = Shop::new();
+        let host = shop.host();
+        let task = shop.task(&host);
+        shop.link_all(&host, &task);
+        approve(&host, &task);
+        let commit = is_out_of_the_code(&shop, &host, &task);
+        shop.runs(&[&commit]);
+        until_end(&host, &task, "Delete it?");
+        host.stop();
+
+        let dying = Orchard::start_with(
+            Path::new(env!("CARGO_BIN_EXE_orchard")),
+            &shop.place,
+            &[OFTEN, ("ORCHARD_DIE_AT", point)],
+        );
+        let asks = until_end(&dying, &task, "Delete it?");
+        let (path, body) = end_tap(&asks, "delete");
+        assert!(dying.try_tap(&path, &body).is_none(), "{point}: it died");
+        dying.died();
+        let happened = point == "a kind did it";
+        assert_eq!(has_flag(&shop), !happened, "{point}");
+
+        let host = shop.host();
+        if happened {
+            until_done(&host, &task);
+            assert_eq!(ends(&shop), ["end did owner"], "{point}");
+        } else {
+            // It looks first, and asks again once a source would show it.
+            shop.passes(10 * MINUTE, 0.01);
+            until_end(&host, &task, "Delete it?");
+            assert!(has_flag(&shop));
+            assert_eq!(ends(&shop).len(), 1, "nothing was tried again");
+            assert_eq!(waits_for_owner(&host).len(), 1);
+        }
+        host.stop();
+    }
+}

@@ -60,7 +60,20 @@ pub struct Task<'a> {
     pub dropped: bool,
     /// It only read a commit of somebody else, so nothing of it goes anywhere. Accepted is its end.
     pub only_reads: bool,
+    pub clean_up: CleanUp,
     pub words: &'a [Word<'a>],
+}
+
+/// Whether a flag of the task still has to go, see [`crate::flag_end`]. Nobody who waits for the task
+/// waits for that: the points are about the change that they wait for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CleanUp {
+    /// The design asks for none, or it is from before Orchard did this.
+    #[default]
+    None,
+    Owed,
+    /// Every flag of it is gone, or the owner kept it.
+    Over,
 }
 
 /// Only [`Reading::Reached`] lets a step start.
@@ -181,7 +194,12 @@ impl<'a> Task<'a> {
     /// `since` is what it was before. A task gets done only when that is read, and a dropped one
     /// never is.
     pub fn done(&self, since: Option<i64>, now: i64) -> Option<i64> {
-        let reached = self.reads(Point::Done) == Reading::Reached;
+        let reached = match self.clean_up {
+            CleanUp::None => self.reads(Point::Done) == Reading::Reached,
+            CleanUp::Owed => return None,
+            // Nobody can read a flag any more that is gone, so what was read last counts.
+            CleanUp::Over => self.stands(Point::Done),
+        };
         let still = since.filter(|_| !self.new_flag && self.stands(Point::Done));
         still.or(reached.then_some(now)).filter(|_| !self.dropped)
     }
@@ -527,6 +545,48 @@ mod tests {
             }
         }
         seen
+    }
+
+    #[test]
+    fn a_task_is_done_only_after_its_flag_is_gone_and_nobody_waits_for_that() {
+        let word = |point, fresh| Word {
+            source: Source::Connector("flags"),
+            point,
+            reached: true,
+            result: "r1",
+            flag: Some("menu"),
+            at: 1,
+            fresh,
+            old: false,
+        };
+        let merged = Word {
+            source: Source::Repository,
+            flag: None,
+            ..word(Point::Merged, true)
+        };
+        let all = |fresh| {
+            let flag = [Point::FlagSome, Point::FlagEveryone].map(|point| word(point, fresh));
+            [merged, flag[0], flag[1]]
+        };
+        let (read, unread) = (all(true), all(false));
+        let task = |clean_up, words| Task {
+            approved: true,
+            result: Some("r1"),
+            flag: Some("menu"),
+            clean_up,
+            words,
+            ..Task::default()
+        };
+        let owed = task(CleanUp::Owed, &read);
+        assert_eq!(owed.reads(Point::Done), Reached);
+        assert_eq!(owed.done(None, 7), None);
+        assert_eq!(owed.done(Some(3), 7), None);
+        assert_eq!(owed.stage(false), Stage::OnItsWay);
+        assert_eq!(task(CleanUp::None, &read).done(None, 7), Some(7));
+        // Nobody can read a flag that is gone.
+        assert_eq!(task(CleanUp::None, &unread).done(None, 7), None);
+        assert_eq!(task(CleanUp::Over, &unread).done(None, 7), Some(7));
+        assert_eq!(task(CleanUp::Over, &[merged]).done(None, 7), None);
     }
 
     /// Whoever waits for such a task goes on once it is accepted, whichever point they wait for.
