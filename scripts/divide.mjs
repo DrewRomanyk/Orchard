@@ -9,7 +9,8 @@ const KINDS = [
   // On a computer of its own, because only this one gets a systemd that runs for the tests.
   ["service", /^Rust: Orchard as a service$/],
   ["host", /^Browser: test:host\b/],
-  ["pages", /^Browser: test:browser\b/],
+  // Safari's marked cases stay together with the Mac's other checks.
+  ["pages", /^Browser: test:(browser\b|panel --grep @mac$)/],
   ["panel", /^Browser: test:panel\b/],
   ["lint", /^(Format|Rust: lint\b.*|Rust: in the documentation|Rust: what reads the page)$/],
   // These have limits of time against a played server, and beside the other small ones two processors were too few for them.

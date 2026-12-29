@@ -122,15 +122,16 @@ const all = programs.flatMap(program => program.tests.map(name => ({ program, na
 // Each fills up to four demos with work, which is more than a computer can do for several of these beside the others.
 const isDemo = ({ name }) => /(^|_)demo(_|$)/.test(name);
 const weights = flags.part ? sharedTimes() : {};
-const mine = flags.part ? share(all, readPart(`rust:${flags.part}`), { keyOf: one => one.key, secondsOf: one => weights[one.key] ?? secondsOfRust(one.is), alone: isDemo }) : all;
+const weightOf = one => weights[one.key] ?? secondsOfRust(one.is);
+const mine = flags.part ? share(all, readPart(`rust:${flags.part}`), { keyOf: one => one.key, secondsOf: weightOf, alone: isDemo }) : all;
 const tests = mine.flatMap(one => Array.from({ length: times }, () => ({ ...one })));
 const rankOf = ({ program, name }) => flags.only.findIndex((one) => {
   const [source, chosen] = one.split(" ");
   return source === program.source && (!chosen || fits(name, chosen));
 });
 if (end !== undefined) for (const test of tests) test.rank = rankOf(test);
-// One that nobody has timed yet can be long. A computer that has timed none, such as each of GitHub's, goes by weights.json.
-const isNew = Object.keys(before).length === 0, lasts = ({ is }) => before[is] ?? (isNew ? secondsOfRust(is) : Infinity);
+// One that nobody has timed yet can be long. A computer that has timed none, such as each of GitHub's, goes by the shared weights.
+const isNew = Object.keys(before).length === 0, lasts = one => before[one.is] ?? (isNew ? weightOf(one) : Infinity);
 tests.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0) || lasts(b) - lasts(a) || 0);
 
 const from = performance.now();
@@ -239,9 +240,15 @@ if (flags.write) {
     wrong: failed.filter(test => test.program === program).length,
     failed: [...new Set(failed.filter(test => test.program === program).map(test => test.name))],
   }]));
-  const measured = flags.part && times === 1 && ran.length > 0 ? { times: Object.fromEntries(ran.map(test => [test.key, Number(test.took.toFixed(2))])) } : {};
+  const share = flags.part ? {
+    all: all.map(one => one.key).sort(),
+    ran: ran.filter(test => !test.isCut).map(test => test.key),
+    late: late.map(test => test.key),
+    untried: [...new Set(ran.filter(test => test.passed && /Not tried: /.test(test.said)).map(test => test.is))],
+    ...(times === 1 && ran.length > 0 && { times: Object.fromEntries(ran.map(test => [test.key, Number(test.took.toFixed(2))])) }),
+  } : undefined;
   // Without `isWhole` nobody can say of those that did not fail that they passed.
-  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, ...(flags.part && { share: { ...measured, all: all.map(one => one.key), ran: [...new Set(ran.filter(test => !test.isCut).map(test => test.key))], late: late.map(test => test.key), untried: [...new Set(ran.filter(test => test.passed && /Not tried: /.test(test.said)).map(test => test.is))] } }), ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })), untried: untried.map(({ source, name }) => ({ source, name })) }) }));
+  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, share, ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })), untried: untried.map(({ source, name }) => ({ source, name })) }) }));
 }
 
 if (!stopped) {

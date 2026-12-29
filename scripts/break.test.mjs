@@ -12,7 +12,7 @@ for(const [script,original,broken,file,name] of [
  ['places','most: 24','most: 23',parts,'a check can have no more jobs'],
  ['rust-tests','alone: isDemo','alone: () => false','rust-tests','the demos get separate'],
  ['rust-tests','weights[one.key]','undefined','rust-tests','the demos get separate'],
- ['rust-tests','isNew ? secondsOfRust(is)','isNew ? 1','rust-tests','a fresh computer starts'],
+ ['rust-tests','isNew ? weightOf(one)','isNew ? 1','rust-tests','a fresh computer starts'],
  ['rust-tests','length: times','length: 1','rust-tests','the demos get separate'],
  ['rust-tests','times === 1 && ran.length','times === 2 && ran.length','rust-tests','a fresh computer starts'],
  ['check','secondsOfPage(keyOf(item), weights)','item.seconds','check','page and Host tests follow'],
@@ -23,7 +23,12 @@ for(const [script,original,broken,file,name] of [
  ['github/weights','Math.max(0.01, seconds)','seconds',parts,'the last successful whole check'],
  ['github/parts','if (uneven)','if (false)',parts,'another copy never'],
  ['github/parts','if (state === "success" && !event().pull_request)','if (true)',parts,'the last successful whole check'],
- ['github/parts','const copies = kind === "rust"','const copies = true',parts,'another copy never'],
+ ['github/parts','const copies = Number','const copies = 1 || Number',parts,'another copy never'],
+ ['github/parts','if (expected.size !== all.length)','if (false)',parts,'another copy never'],
+ ['github/parts','!expected.has(key)','false',parts,'another copy never'],
+ ['divide','panel --grep @mac','panel --grep nothing',parts,'a check goes into more parts'],
+ ['rust-tests','isBusy && isDemo(test)','false','rust-tests','only one test of the demo'],
+ ['github/weights','if (!result) return {};','if (!result) return {bad:1};',parts,'the last successful whole check'],
 ]) test('Notice the break in '+script+' at '+original,()=>{
  const path='scripts/'+script+'.mjs', was=readFileSync(path,'utf8');
  const run=()=>spawnSync(process.execPath,['--test','--test-reporter=tap','--test-name-pattern='+name,'scripts/'+file+'.test.mjs'],{encoding:'utf8',timeout:60000,env:{...process.env,NODE_TEST_CONTEXT:undefined}});

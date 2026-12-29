@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after as atEnd, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { isPlayed } from "./failed-pages.mjs";
 import { gaps, partsOf, result } from "./github/parts.mjs";
 import { ALSO_ON_A_MAC } from "./on-a-mac.mjs";
 import { whatToCheck } from "./what-to-check.mjs";
@@ -195,6 +196,11 @@ function runWith({ times = {}, lists, ...more }, ends, ...args) {
   assert(isQuick || existsSync(result), stdout + stderr);
   const began = readFileSync(log, "utf8").trim().split("\n");
   rmSync(log);
+  // At GitHub nobody finds the pictures of a step that failed-pages.mjs does not know. What is marked for a Mac never runs there.
+  for (const line of began.filter(one => !one.includes("--grep @mac"))) {
+    const [, folder = "again"] = / test:(?:browser|panel) .*--output test-results\/([\w-]+)/.exec(line) ?? [];
+    assert(folder === "again" || isPlayed(folder), `failed-pages.mjs names no step ${folder}`);
+  }
   const { passed, ...written } = isQuick ? {} : JSON.parse(readFileSync(result, "utf8"));
   rmSync(plan);
   rmSync(result, { force: true });
@@ -1110,8 +1116,10 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     }
     assert.match(ofRust.began.find(line => line.includes(" --limit ")), / --times 6 .* --built \S+\/target\/check\/built\.json /, "nobody builds there");
     // The stand-in for Playwright reports only some of the tests, and a real one all of its share.
-    const ranOf = part => part.steps.find(step => step.name === "Browser: test:browser").share.ran;
-    ranOf(pages.told).push(...ranOf(told.find(one => one.part === pages.told.part)));
+    const shareOf = part => part.steps.find(step => step.name === "Browser: test:browser").share;
+    const extra = shareOf(pages.told).ran;
+    for (const part of [pages.told, ...told.filter(one => one.part.startsWith("pages"))]) shareOf(part).all.push(...extra);
+    extra.push(...shareOf(told.find(one => one.part === pages.told.part)).ran);
     const red = part => told.map(one => one.part === part.told.part ? part.told : one);
     assert.match(result({ plan, told: red(pages), commit: head(), seconds: 1, what: "the whole" }).title, /^Red by chance only: 1 test passed in all tries$/);
   } finally {

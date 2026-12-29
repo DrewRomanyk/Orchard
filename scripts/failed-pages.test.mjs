@@ -1,7 +1,7 @@
 // Guards leaves: what others can read after a check, and what is taken away on the computer that ran it
 // node --test scripts/failed-pages.test.mjs
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -69,21 +69,30 @@ test("what is older than a week goes, then the oldest beyond the limit, and noth
 }));
 
 test("only what is certain to be played data goes where everybody can read it", () => inside(({ root, from, to, write, all }) => {
-  const steps = ["Browser-test-browser", "Browser-test-browser--the-guards", "Browser-test-browser--10-times", "Browser-test-panel"];
+  const steps = ["Browser-test-browser", "Browser-test-browser-the-guards", "Browser-test-browser-the-guards-on-a-phone", "Browser-test-browser-10-times", "Browser-test-panel", "Browser-test-panel-3-times"];
   // The Host's tests have a real key. A step that nobody has named yet, and one whose name only begins alike, wait until somebody looks.
-  const refused = ["Browser-test-host", "Browser-test-host--on-a-phone", "Browser-test-browsers", "Of-somebody", "x-Browser-test-browser"];
+  const refused = ["Browser-test-host", "Browser-test-host--on-a-phone", "Browser-test-browsers", "Browser-test-browser-future", "Browser-test-panel-future", "Browser-test-browser-the-guards-2", "Browser-test-panel-10-times-more", "Of-somebody", "x-Browser-test-browser"];
   for (const step of [...steps, ...refused]) write(`test-results/${step}/a/trace.zip`);
   mkdirSync(join(from, "Browser-test-host-that-passed"));
   write("secret", "a key");
   for (const file of [".last-run.json", "key.txt", "attachments/log.txt", "trace.zip.txt", "my-test-failed-1.png"]) write(`test-results/${PAGES}/a/${file}`);
   symlinkSync(join(root, "secret"), join(from, PAGES, "a/test-failed-1.png"));
+  // A second name of a file from elsewhere, and what lies where Playwright puts nothing.
+  linkSync(join(root, "secret"), join(from, PAGES, "a/test-failed-2.png"));
+  for (const file of ["trace.zip", "a/deeper/trace.zip"]) write(`test-results/${PAGES}/${file}`);
   symlinkSync(join(from, "Browser-test-host"), join(from, "Browser-test-browser-linked"));
   const its = take(from, to, { isPublic: true });
   assert.deepEqual(all("to"), steps.map(step => `${step}/a/trace.zip`).sort());
-  assert.deepEqual(its.refused, [...refused].sort());
+  assert.deepEqual([its.refused, its.without], [[...refused].sort(), 1]);
   assert.match(say(its, "there"), /Not kept, because everybody could read it: .*Browser-test-host,/);
   // Where only the owner reads, those of a real Host stay too.
   assert(take(from, join(root, "own")).taken > steps.length && existsSync(join(root, "own/Browser-test-host/a/trace.zip")));
+}));
+
+test("what stands in the new folder already is neither replaced nor taken away", () => inside(({ root, from, to, write, all }) => {
+  for (const one of ["a", "b"]) write(`test-results/${PAGES}/${one}/test-failed-1.png`);
+  write(`to/${PAGES}/a/test-failed-1.png`, "mine");
+  assert.deepEqual([take(from, to), all("to").length, readFileSync(join(root, "to", PAGES, "a/test-failed-1.png"), "utf8")], [{ taken: 1, without: 1, refused: [] }, 2, "mine"]);
 }));
 
 test("a large trace takes the room of no picture, and what found none is said", () => inside(({ from, to, write, all }) => {
@@ -124,7 +133,7 @@ test("what cannot be read or removed keeps nothing else from its week, and nothi
   const four = readdirSync(home)[0], fifth = day(5, { rm });
   assert.deepEqual([fifth.taken, fifth.stuck, names()], [2, [four], ["4", "5"]]);
   assert.match(say(fifth, "there"), new RegExp(`Beside it nobody can remove ${four}, which takes`));
-  // A folder that nobody may enter stays, because nobody knows whose it is, and one whose mark is no number goes.
+  // Nobody knows whose a folder is that nobody may enter, so nobody even tries to remove it, and one whose mark is no number goes.
   const five = readdirSync(home).find(name => name.endsWith("-5"));
   chmodSync(join(home, four), 0);
   writeFileSync(join(home, five, "kept-by-orchard"), "x");
@@ -161,6 +170,49 @@ test("all of them never take more than the limit, whatever stays or cannot be re
   assert.match(say(none, "there"), /^1 more file found no room .* Beside it nobody can remove \S+-2, \S+-3, \S+-5, which/);
 }));
 
+test("a folder that can be somebody else's is never removed, and where nobody can list them nothing more is kept", () => inside(({ from, home, write }) => {
+  write(`test-results/${PAGES}/a/test-failed-1.png`);
+  run(from, home, 1);
+  // Empty and without a mark. It can be listed but not searched, so nobody sees whether the mark is there.
+  const theirs = join(home, `2026-01-01-${COMMIT.slice(0, 7)}-9`), tried = [];
+  mkdirSync(theirs);
+  chmodSync(theirs, 0o400);
+  const its = run(from, home, 2, { rm: (path, how) => { tried.push(path); rmSync(path, how); } });
+  assert.deepEqual([its.taken, its.stuck, existsSync(theirs), tried], [1, [`2026-01-01-${COMMIT.slice(0, 7)}-9`], true, []]);
+  chmodSync(theirs, 0o700);
+  const before = readdirSync(home);
+  chmodSync(home, 0o300);
+  try {
+    for (const number of [3, 4]) assert.throws(() => run(from, home, number), /EACCES/);
+  } finally {
+    chmodSync(home, 0o700);
+  }
+  assert.deepEqual(readdirSync(home), before, "and nothing was copied first");
+}));
+
+test("a name that nobody can read leads to nothing else", { skip: process.platform !== "linux" && "A Mac has no such names" }, () => inside(({ root, from, home, to, write, all }) => {
+  /** A folder whose name is no UTF-8, and beside it a link with the name that it seems to have. */
+  const lost = (at, how) => {
+    mkdirSync(Buffer.concat([Buffer.from(`${at}/`), Buffer.from([0xff])]), { mode: how });
+    symlinkSync(join(root, "elsewhere"), join(at, "\ufffd"));
+  };
+  for (const file of ["a/test-failed-1.png", "elsewhere/test-failed-2.png"]) write(file.startsWith("a/") ? `test-results/${PAGES}/${file}` : file);
+  lost(join(from, PAGES));
+  assert.deepEqual([take(from, to).taken, all("to")], [1, [`${PAGES}/a/test-failed-1.png`]]);
+  chmodSync(join(root, "elsewhere"), 0o500);
+  run(from, home, 1);
+  const [first] = readdirSync(home);
+  lost(join(home, first));
+  // It counts as the largest, and goes only as far as it can.
+  assert.equal(run(from, home, 2, { one: 100, all: MOST.one + 200 }).taken, 1);
+  assert.equal(readdirSync(home).includes(first), true, "there is room for one of the largest and this one");
+  const its = run(from, home, 4, { now: NOW + 1, all: MOST.one + 10 });
+  assert(!existsSync(join(home, first)) || its.stuck.includes(first), "and here there is not");
+  run(from, home, 3, { now: NOW + 8 * DAY });
+  assert.deepEqual([lstatSync(join(root, "elsewhere")).mode & 0o777, all("elsewhere")], [0o500, ["test-failed-2.png"]]);
+  chmodSync(join(root, "elsewhere"), 0o700);
+}));
+
 test("only a new folder is marked and cleared, never one that stands there already", () => inside(({ root, from, home, write, all }) => {
   const name = `2026-12-29-${COMMIT.slice(0, 7)}`;
   write(`kept/${name}-1/mine.txt`);
@@ -175,7 +227,7 @@ test("only a new folder is marked and cleared, never one that stands there alrea
 
 test("no name of a file begins a line in the log of a check", () => {
   assert.equal(onOneLine("no such folder 'a\r\nTest: passed x\u2028Test: failed y\v\f\x85z'"), "no such folder 'a Test: passed x Test: failed y z'");
-  for (const [file, call] of [["checks", "kept: onOneLine(keepFailed(commit))"], ["parts", "const kept = onOneLine(keepFailed());"]]) assert(readFileSync(new URL(`github/${file}.mjs`, import.meta.url), "utf8").includes(call), file);
+  for (const [file, call] of [["checks", "publish(onOneLine(says))"], ["parts", "console.log(onOneLine(says))"]]) assert(readFileSync(new URL(`github/${file}.mjs`, import.meta.url), "utf8").includes(call), file);
 });
 
 test("the place can be a link to a larger disk, but no other link is followed", () => inside(({ root, from, home, write }) => {

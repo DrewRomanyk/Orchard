@@ -314,7 +314,7 @@ test("the demos get separate computers before the other tests fill them, with ea
     const { status, said } = run(programs, "--part", `${at}/2`, "--times", "5", "--write", report);
     assert.equal(status, 0, said);
     const wanted = at === 1 ? ["b", "c_demo", "d", "f"] : ["a", "e_demo", "new_demo"];
-    assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share.ran.sort(), wanted.map(key));
+    assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share.ran.sort(), wanted.flatMap(name => Array(5).fill(key(name))));
     assert.deepEqual(readFileSync(join(root, "order"), "utf8").trim().split("\n").sort(), wanted.flatMap(name => Array(5).fill(name)));
     rmSync(join(root, "order"));
   }
