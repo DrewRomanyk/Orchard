@@ -6,8 +6,9 @@
 //! ends the guards too, and then Orchard cannot tell the owner's programs from what a worker left.
 //! With `KillMode=process` a git that hangs stays, and so does a worker whose guard is gone.
 //!
-//! By hand only, because it makes units of the person who runs it. Each has a name of its own and
-//! goes with its case. Your own `orchard` service is never touched.
+//! They make units of the person who runs them, so checks play them only on GitHub's computers,
+//! which are thrown away afterwards, and nowhere else but by hand. Each unit has a name of its own
+//! and goes with its case. Your own `orchard` service is never touched.
 #![cfg(target_os = "linux")]
 
 mod program;
@@ -59,6 +60,21 @@ fn wait_for(what: &str, limit: Duration, is: impl Fn() -> bool) -> Duration {
 fn send(process: &str, signal: &str) {
     let sent = Command::new("/bin/kill").args([signal, process]).status();
     assert!(sent.unwrap().success());
+}
+
+/// Whoever starts these wants them played, so without a systemd they fail and say why.
+fn runtime() -> String {
+    let runtime = env::var("XDG_RUNTIME_DIR");
+    let runtime = runtime.expect("Not tried: no systemd runs for you, without XDG_RUNTIME_DIR");
+    let ask = ["--user", "show-environment"];
+    let asked = Command::new("systemctl").args(ask).output();
+    let asked = asked.expect("Not tried: this computer has no systemctl");
+    let said = String::from_utf8_lossy(&asked.stderr);
+    assert!(
+        asked.status.success(),
+        "Not tried: no systemd runs for you: {said}"
+    );
+    runtime
 }
 
 /// A name that no other unit has.
@@ -138,6 +154,7 @@ struct Service {
 
 impl Service {
     fn new(what: &str, more: &[&str], variable: Option<(&str, &str)>) -> Self {
+        let runtime = runtime();
         let place = Place::new();
         fs::write(place.path("leave.sh"), LEAVE).unwrap();
         let leave = place.path("leave.sh");
@@ -158,9 +175,8 @@ impl Service {
         gets.extend(variable.map(|(name, _)| name));
         let gets: String = gets.iter().map(|g| format!(" --setenv={g}")).collect();
         let script = format!(
-            "export XDG_RUNTIME_DIR='{}'\n\
+            "export XDG_RUNTIME_DIR='{runtime}'\n\
              systemd-run --user --quiet --collect --unit={}{lines}{gets} '{}' \"$@\" || exit\n",
-            env::var("XDG_RUNTIME_DIR").expect("systemd runs for this person"),
             unit.0,
             own(env!("CARGO_BIN_EXE_orchard")).display(),
         );

@@ -43,7 +43,7 @@ export function partsOf({ steps }) {
   });
   const names = some => some.map(sayPart);
   // For all of `main` not every part gets a computer at once, and the longest must not begin last.
-  const behind = ["host", "rust"].flatMap(kind => all.filter(one => one.kind === kind)), others = all.filter(one => !["build", "rust", "host"].includes(one.kind));
+  const behind = ["host", "rust", "service"].flatMap(kind => all.filter(one => one.kind === kind)), others = all.filter(one => !["build", "rust", "host", "service"].includes(one.kind));
   return { build: names(all.filter(one => one.kind === "build")), behind: names(behind), alone: names(others.toSorted((a, b) => (b.kind === "pages") - (a.kind === "pages"))) };
 }
 
