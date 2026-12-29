@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import type { Host, Loaded, Read } from "../api/host.ts";
 import type { Command, Refusal } from "../api/types.ts";
 import { arrive, closed, placing, title, writesElsewhere } from "./focus.ts";
-import { parse } from "./route.ts";
+import { parse, stepping } from "./route.ts";
 import { FRAME, Troubles } from "./trouble.ts";
 
 export const HostContext = createContext<Host | undefined>(undefined);
@@ -294,7 +294,8 @@ export function useSending(at: string): boolean {
 
 /**
  * Moves the focus once the page has caught up with a change and what lay above it is gone, unless a tap took it somewhere
- * else before that. With a `host` it also waits for something that is drawn only after more reads, however long these take.
+ * else before that. A panel that is done closes with a step back, and until that has come it can hide the page.
+ * With a `host` it also waits for something that is drawn only after more reads, however long these take.
  * If the owner was writing in `was`, they go on at the same place in the text.
  */
 export function focusOn(id: string | readonly string[], host?: Host, was?: Element | null): void {
@@ -303,9 +304,17 @@ export function focusOn(id: string | readonly string[], host?: Host, was?: Eleme
   let before: Element | null | undefined;
   const tap = () => { before = document.activeElement; };
   addEventListener("pointerdown", tap, { capture: true, once: true });
-  void closed().then(() => {
+  const step = stepping();
+  // Only then is there time for a key. The one that is still held down belongs to the tap before.
+  let keyed: Element | null | undefined;
+  const key = ({ repeat }: KeyboardEvent) => { if (!repeat) keyed ??= document.activeElement; };
+  if (step) addEventListener("keydown", key, true);
+  void Promise.resolve(step).then(closed).then(() => {
     removeEventListener("pointerdown", tap, true);
+    removeEventListener("keydown", key, true);
     const now = document.activeElement;
+    // The title of a page takes the focus as it comes, which is no step of the owner.
+    if (keyed !== undefined && now !== keyed && now !== document.body && now !== title()) return;
     if (writesElsewhere(from) || (before !== undefined && now !== before && now !== document.body)) return;
     const el = find();
     if (el) arrive(el, {});

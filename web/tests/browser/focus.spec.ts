@@ -1,7 +1,7 @@
 // Guards nothing
 import type { Page } from "@playwright/test";
 import { connected, drafted } from "../../mock/story.ts";
-import { audit, dock, expect, pick, sidebar, styled, test, turning, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, more, pick, sidebar, styled, test, turning, type Orchard } from "./orchard.ts";
 
 // What comes by itself never takes the keyboard out of what the owner is in. Each test types on after it came.
 
@@ -704,4 +704,44 @@ for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the fiel
     await page.waitForTimeout(500);
     await expect(wish).not.toBeFocused();
   }
+});
+
+/** And what each of them began. The page itself waits for one. */
+const twoFrames = (page: Page) => page.evaluate(async () => { for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done))); });
+
+/** Drops a task while the browser takes its time with the step back that closes the panel, and waits until the page could have given up on it. */
+async function dropsAndWaits(page: Page, orchard: Orchard): Promise<() => Promise<void>> {
+  await orchard.open("tasks/t-aside");
+  const panel = await more(page, "Drop this task…");
+  await page.evaluate(() => {
+    const steps: (() => void)[] = [];
+    const real = history.go.bind(history);
+    history.go = (by) => { steps.push(() => real(by)); };
+    history.back = () => history.go(-1);
+    Object.assign(window, { letStep: () => { for (const step of steps.splice(0)) step(); }, stepsHeld: () => steps.length });
+  });
+  await panel.getByRole("button", { name: "Drop this task" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { stepsHeld: () => number }).stepsHeld())).toBe(1);
+  await twoFrames(page);
+  return () => page.evaluate(() => { (window as unknown as { letStep: () => void }).letStep(); });
+}
+const dropped = (page: Page) => page.getByRole("main").getByRole("heading", { name: "This task is dropped" });
+
+test("what a drop leads to gets the focus, however late the browser closes the panel", async ({ page, orchard }) => {
+  const letStep = await dropsAndWaits(page, orchard);
+  await letStep();
+  await expect(page).not.toHaveURL(/panel=/);
+  await expect(dropped(page)).toBeFocused();
+});
+
+test("who went elsewhere with a key before the panel closed stays there", async ({ page, orchard }) => {
+  const letStep = await dropsAndWaits(page, orchard);
+  const to = phone() ? page.getByRole("button", { name: /^Open the sidebar/ }) : (await sidebar(page)).getByRole("link").first();
+  // Tab, without counting what lies between.
+  await page.keyboard.press("Shift");
+  await to.focus();
+  await letStep();
+  await expect(dropped(page)).toBeVisible();
+  await twoFrames(page);
+  await expect(to).toBeFocused();
 });

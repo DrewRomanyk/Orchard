@@ -121,6 +121,18 @@ let passing = false;
 /** The step that comes next gets this address in place of its own. */
 let becomes: string | undefined;
 
+/** The browser takes a step back only later, and on a busy computer after more than one frame. Until then the page is where it was. */
+let coming: { arrived: Promise<void>; end: () => void } | undefined;
+function goBack(by = -1): void {
+  if (!coming) {
+    let end = () => {};
+    coming = { arrived: new Promise((done) => { end = done; }), end };
+  }
+  history.go(by);
+}
+/** Until the page is where a step leads that it takes back by itself, as when a panel is done. Undefined if none is on its way. */
+export const stepping = (): Promise<void> | undefined => coming?.arrived;
+
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
@@ -135,6 +147,8 @@ export const usePlace = (): Place => useSyncExternalStore(subscribe, here, here)
 function arrive(): void {
   place = parse(location.hash);
   for (const listener of listeners) listener();
+  coming?.end();
+  coming = undefined;
 }
 
 /** Several links of a page can lead to the same place. */
@@ -269,7 +283,7 @@ export const step = {
 
 /** Goes to an address by undoing the step that opened this one, if it came from there. */
 export function back(to: string, closes = false): void {
-  if (entry.opened && entry.from !== undefined && same(entry.from) === same(to)) history.back();
+  if (entry.opened && entry.from !== undefined && same(entry.from) === same(to)) goBack();
   else go(to, { replace: true, opened: false, closes });
 }
 
@@ -315,7 +329,7 @@ export function closePanel(): void {
   if (under && under.at < entry.at && same(withPanel(under.hash)) === same(to)) {
     // A link led to that step with its panel, so there is none before it.
     if (opens(under)) becomes = to;
-    history.go(under.at - entry.at);
+    goBack(under.at - entry.at);
   } else back(to, true);
 }
 /** After the tab that was seen is closed, this one is. If the owner came from there, that step is undone. */
@@ -327,6 +341,6 @@ export const closeInto = (panel: string): void => back(withPanel(place.hash, pan
 export function closeThis(panel: string, all = false): void {
   if (place.query.get(PANEL) !== panel) return;
   leavesWithStep([panel]);
-  if (!all && entry.opened && entry.from !== undefined && parse(entry.from).path.join("/") === place.path.join("/")) history.back();
+  if (!all && entry.opened && entry.from !== undefined && parse(entry.from).path.join("/") === place.path.join("/")) goBack();
   else closePanel();
 }
