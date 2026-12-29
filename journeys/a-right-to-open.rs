@@ -1147,11 +1147,26 @@ async fn each_change_of_a_task_is_opened_once_for_itself() -> Result<()> {
     let wish = office.asks(&office.lead, &task, "It is done.").await?;
     assert_eq!(wish.line, format!("{task}-2"), "what was handed in last");
     office.declines(&task, &wish.id).await?;
-    let due = store.to_create("home").await?;
-    let due: Vec<_> = due.iter().map(|one| one.line.clone()).collect();
-    assert_eq!(due, [format!("{task}-1")]);
+    let due = async || -> Result<Vec<String>> {
+        let due = store.to_create("home").await?.into_iter();
+        Ok(due.map(|one| one.line).collect())
+    };
+    assert_eq!(due().await?, [format!("{task}-1")]);
+    // From then on the right counts there for what comes next, and here still for what is there.
+    let rule = store.create_rule("home", &desk.project).await?.unwrap();
+    done(
+        store
+            .let_rule_count(tap(), &task, (&wish.id, rule.number))
+            .await?,
+    );
+    assert_eq!(due().await?, [format!("{task}-1")]);
 
-    // What the Lead accepted of one of them keeps no other from going out.
+    // One that is open keeps no other from going out, and neither does what the Lead accepted of one.
+    let both = desk.ready("Both").await?;
+    desk.another_change(&both).await?;
+    for position in 0..6 {
+        desk.accept(&both, position).await?;
+    }
     let task = desk.task("C").await?;
     desk.approve(&task).await?;
     desk.another_change(&task).await?;
@@ -1164,14 +1179,21 @@ async fn each_change_of_a_task_is_opened_once_for_itself() -> Result<()> {
     by_lead.execute(&desk.raw).await?;
     let mut goes = vec![];
     for of in store.to_create("home").await? {
-        if of.task == task {
+        if of.task == task || of.task == both {
             let new = sending(&of.result);
             let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
             goes.push((of.line.clone(), sent.await?.is_some()));
         }
     }
-    let [one, two] = [1, 2].map(|number| format!("{task}-{number}"));
-    assert_eq!(goes, [(one, false), (two, true)]);
+    goes.sort();
+    let mut all = vec![
+        (format!("{both}-1"), true),
+        (format!("{both}-2"), true),
+        (format!("{task}-1"), false),
+        (format!("{task}-2"), true),
+    ];
+    all.sort();
+    assert_eq!(goes, all);
     Ok(())
 }
 
