@@ -31,6 +31,8 @@ test("a check that fails goes back as often as the owner said, and each try can 
   await expect(yes).toContainText("or an agent ends without a result, it waits for you");
   await page.getByRole("radio", { name: "Twice", exact: true }).check();
   await expect(yes).toContainText("2 times at most. So up to 5 runs");
+  // Each step waits for the owner here.
+  await page.getByRole("checkbox", { name: "Accept a step by itself if every check passes" }).uncheck();
   await approve(page).click();
 
   const tries = page.getByRole("region", { name: "Tries" });
