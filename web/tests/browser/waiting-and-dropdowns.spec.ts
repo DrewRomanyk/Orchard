@@ -133,6 +133,7 @@ test("every replaced dropdown uses Orchard's shared menu with the same choices, 
   await expect(form.getByRole("region", { name: "What would change" })).toContainText("The Lead may do “Merge” for github.example/orchard/orchard");
   await audit(page);
   await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByRole("button", { name: "Save" })).toHaveCount(0);
   await expect.poll(() => orchard.sent().filter(({ path }) => path.endsWith("/override")).length).toBe(1);
   const override = JSON.parse((orchard.sent().findLast(({ path }) => path.endsWith("/override"))!.body as { text: string }).text) as {
     places: Record<string, { actions: { merge: { who: { may: string }; with: Record<string, unknown> } } }>;
@@ -150,6 +151,7 @@ test("every replaced dropdown uses Orchard's shared menu with the same choices, 
   await pick(page, form.getByRole("button", { name: "How: As one commit" }), /^How:/, "Not fixed");
   await pick(page, form.getByRole("button", { name: "Delete branch: Yes" }), /^Delete branch:/, "Not fixed");
   await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByRole("button", { name: "Save" })).toHaveCount(0);
   await expect.poll(() => orchard.sent().filter(({ path }) => path.endsWith("/override")).length).toBe(2);
   const cleared = JSON.parse((orchard.sent().findLast(({ path }) => path.endsWith("/override"))!.body as { text: string }).text) as {
     places: Record<string, { actions: { merge: { who: { may: string }; with?: Record<string, unknown> } } }>;
