@@ -6,11 +6,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-let root, atMetadata;
+let root, atMetadata, before;
 beforeEach(() => {
   atMetadata = "true";
+  before = [];
   root = realpathSync(mkdtempSync(join(tmpdir(), "orchard-rust-tests-")));
   mkdirSync(join(root, "bin"));
 });
@@ -20,6 +21,30 @@ const program = (path, text) => {
   writeFileSync(path, "#!/bin/sh\n" + text);
   chmodSync(path, 0o755);
 };
+
+/** From here on rust-tests.mjs goes by a clock that stands still until one of its programs moves it, because on a busy
+ * computer Node alone can take seconds to start. `on` is the line of shell that moves it on by so many milliseconds,
+ * and `limits` has how many each limit was set for. */
+function playClock() {
+  const [clock, set, file] = ["clock", "limits", "clock.mjs"].map(name => join(root, name));
+  const begins = 1_000_000, reset = () => writeFileSync(clock, String(begins));
+  reset();
+  writeFileSync(file, `import { appendFileSync, readFileSync } from "node:fs";
+    const now = Date.now = () => Number(readFileSync(${JSON.stringify(clock)}, "utf8"));
+    globalThis.setTimeout = (act, after) => {
+      appendFileSync(${JSON.stringify(set)}, after + "\\n");
+      const due = now() + after, timer = setInterval(() => {
+        if (now() < due) return;
+        clearInterval(timer);
+        act();
+      }, 5);
+      return timer;
+    };`);
+  before = ["--import", pathToFileURL(file).href];
+  // In one step, so that nobody reads an empty file.
+  const limits = () => readFileSync(set, "utf8").trim().split("\n").map(Number);
+  return { begins, reset, limits, on: by => `echo $(($(cat "${clock}") + ${by})) > "${clock}.new"; mv "${clock}.new" "${clock}"` };
+}
 
 /** The file of a program as rust-tests.mjs names it. */
 const source = name => relative(fileURLToPath(new URL("../", import.meta.url)), join(root, name + ".rs"));
@@ -47,7 +72,7 @@ function run(programs, ...more) {
  echo '{"target_directory": "${root}/target"}' ;; test) cat "${root}/built" ;; esac`);
   const args = [fileURLToPath(new URL("rust-tests.mjs", import.meta.url)), ...more, "--", "--workspace"];
   const env = { ...process.env, HOME: root, PATH: join(root, "bin") + delimiter + process.env.PATH };
-  const { status, stdout, stderr } = spawnSync(process.execPath, args, { env, encoding: "utf8" });
+  const { status, stdout, stderr } = spawnSync(process.execPath, [...before, ...args], { env, encoding: "utf8" });
   return { status, said: stdout + stderr };
 }
 
@@ -62,10 +87,15 @@ test("one that fails is named with what it said, and the others are counted", ()
 });
 
 test("one that hangs is stopped after its time and has failed, and the others go on", () => {
-  const { status, said } = run({ one: { good: "true", hangs: "echo began; sleep 30" } }, "--limit", "1", "--at-once", "1", "--times", "2", "--write", join(root, "written.json"));
+  const clock = playClock();
+  // Again and again, because the first time can come before its limit begins to count.
+  const hangs = `echo began; for n in $(seq 600); do ${clock.on(1000)}; sleep 0.05; done; touch "${root}/over"`;
+  const { status, said } = run({ one: { good: "true", hangs } }, "--limit", "1", "--at-once", "1", "--times", "2", "--write", join(root, "written.json"));
   assert.equal(status, 1);
   assert.match(said, /^began\nIt did not end within 1 s, so it was stopped\.$/m);
   assert.match(said, /^failures:\n {4}one hangs$/m);
+  assert(!existsSync(join(root, "over")), "it was stopped, and did not end by itself");
+  assert.deepEqual(clock.limits(), [1000, 1000, 1000, 1000]);
   const { isWhole, files } = JSON.parse(readFileSync(join(root, "written.json"), "utf8"));
   assert.deepEqual([isWhole, Object.values(files)], [true, [{ ran: 4, wrong: 2, failed: ["hangs"] }]]);
 });
@@ -103,8 +133,10 @@ test("what took the longest last time comes first, and nothing stays behind", ()
 });
 
 test("only one test of the demo runs at a time, all of them run, and the others go on beside it", () => {
-  const demo = `mkdir "${root}/demo" && sleep 0.3 && rmdir "${root}/demo"`;
-  const { status, said } = run({ one: { a_new_demo: demo, the_demo_ends: demo, demo_again: demo, beside: `sleep 0.1; [ -d "${root}/demo" ]` } }, "--at-once", "4");
+  // The first one stays until the other one was there beside it, so nothing has to come in time.
+  const waits = one => `until [ -e "${root}/${one}" ]; do sleep 0.02; done`;
+  const demo = `mkdir "${root}/demo" && { ${waits("seen")}; sleep 0.1; rmdir "${root}/demo"; }`;
+  const { status, said } = run({ one: { a_new_demo: demo, the_demo_ends: demo, demo_again: demo, beside: `${waits("demo")}; touch "${root}/seen"` } }, "--at-once", "4", "--limit", "60");
   assert.equal(status, 0, said);
   assert.match(said, /^test result: ok\. 4 passed; 0 failed/m);
 });
@@ -113,10 +145,12 @@ test("with an end what somebody named first comes first, what finds no time is n
   const report = join(root, "report");
   const programs = { one: { a: "true", b: "true" }, two: { long: "true", short: "true", other: "true" } }, last = join(root, ".cache/orchard/rust-tests.json");
   mkdirSync(join(root, ".cache/orchard"), { recursive: true });
+  const clock = playClock();
   const until = (seconds, ...more) => {
+    clock.reset();
     writeFileSync(last, JSON.stringify({ "one a": 2, "one b": 1, "two long": 100, "two short": 0.1, "two other": 0.2 }));
     rmSync(join(root, "order"), { force: true });
-    const { status, said } = run(programs, "--at-once", "1", "--until", String(Date.now() + seconds * 1000), "--only", `${source("two")} short`, "--only", source("one"), "--only", source("two"), "--write", report, ...more);
+    const { status, said } = run(programs, "--at-once", "1", "--until", String(clock.begins + seconds * 1000), "--only", `${source("two")} short`, "--only", source("one"), "--only", source("two"), "--write", report, ...more);
     return { status, said, order: existsSync(join(root, "order")) ? readFileSync(join(root, "order"), "utf8").trim().split("\n") : [], ...JSON.parse(readFileSync(report, "utf8")) };
   };
   const { status, said, order, late } = until(60);
@@ -124,7 +158,7 @@ test("with an end what somebody named first comes first, what finds no time is n
   assert.deepEqual([order, late], [["short", "a", "b", "other"], [{ source: source("two"), name: "long", rank: 2 }]]);
   assert.match(said, /^No time for 1 tests:\n {4}two long$[^]*^test result: ok\. 4 passed; 0 failed; 2 ignored; 0 measured; 1 filtered out/m);
   // The first one takes all the time there is, and still runs as often as it has to.
-  programs.two.short = "sleep 0.5";
+  programs.two.short = clock.on(900);
   const often = until(0.9, "--times", "3");
   assert.deepEqual([often.order, often.late.length], [["short", "short", "short"], 4]);
   assert.deepEqual(until(-1).order, []);
@@ -166,10 +200,10 @@ test("only what somebody names runs, as often as they say, and a file says which
 });
 
 test("something that a test leaves behind holds nothing up, and the programs are there for it", () => {
-  const began = Date.now();
-  const { status, said } = run({ one: { good: "sleep 5 & [ -x \"$ORCHARD_OWN_PROGRAMS/orchard\" ]" } });
+  const { status, said } = run({ one: { good: `sleep 60 & echo $! > "${root}/pid"; [ -x "$ORCHARD_OWN_PROGRAMS/orchard" ]` } });
   assert.equal(status, 0, said);
-  assert(Date.now() - began < 4000);
+  // This fails if it has ended, so the end came before it.
+  process.kill(Number(readFileSync(join(root, "pid"), "utf8")));
 });
 
 test("no test at all is no pass, and a named program without one is told", () => {
@@ -182,14 +216,22 @@ test("no test at all is no pass, and a named program without one is told", () =>
 });
 
 test("whoever stops it reads which ones still ran, and nothing of them goes on", () => {
-  const hangs = `echo so far; sleep 60 & echo $! > "${root}/pid"; kill -TERM $PPID; wait`;
+  const hangs = `echo so far; { sleep 60; touch "${root}/over"; } & echo $! > "${root}/pid"; kill -TERM $PPID; wait`;
   const { status, said } = run({ one: { hangs, never: "true" } }, "--at-once", "1", "--write", join(root, "report"));
   assert.equal(status, 1);
   assert.match(said, /^so far\nIt still ran after [\d.]+ s, when SIGTERM came\.$/m);
   assert.match(said, /^SIGTERM stopped this\. 1 never began\. These still ran:\n {4}one hangs$/m);
   assert.match(said, /^test result: FAILED\. 0 passed; 1 failed/m);
   assert.equal(JSON.parse(readFileSync(join(root, "report"), "utf8")).isWhole, false);
-  assert.throws(() => process.kill(Number(readFileSync(join(root, "pid"), "utf8")), 0), { code: "ESRCH" });
+  // It has its signal by now, but on a busy computer it can need a moment to go. Left alone it says that it came to its end.
+  const pid = readFileSync(join(root, "pid"), "utf8").trim(), isThere = () => {
+    const { stdout, error } = spawnSync("ps", ["-o", "stat=", "-p", pid], { encoding: "utf8" });
+    assert.ifError(error);
+    // A dead one that nobody cleared away yet is a Z.
+    return /^[^Z\s]/.test(stdout);
+  };
+  while (isThere()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  assert(!existsSync(join(root, "over")), "it was stopped, and did not end by itself");
 });
 
 test("the times of last time can be missing, empty or impossible to keep", () => {
