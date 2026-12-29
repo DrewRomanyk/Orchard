@@ -1362,6 +1362,13 @@ pub fn limit_choice(step: Option<LimitStep>, holds: bool) -> LimitChoice {
     }
 }
 
+pub fn keeps_rest(can: bool) -> KeepsRest {
+    KeepsRest {
+        percent: can.then_some(20),
+        locked: (!can).then(|| s("Its plugin does not tell Orchard what is left.")),
+    }
+}
+
 pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: bool) -> Account {
     Account {
         id: s("codex"),
@@ -1375,6 +1382,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         starts,
         at_limit: (available || starts == Starts::Balanced)
             .then(|| limit_choice(available.then_some(LimitStep::Backup), available)),
+        keeps: (available || starts == Starts::Balanced).then(|| keeps_rest(available)),
         cannot: Cannot {
             steer: s("It takes no words while it works."),
             interrupt: (!available).then(|| s("Orchard cannot let this tool go on yet.")),
@@ -1501,6 +1509,14 @@ pub fn refused(what: FolderKind) -> Refused {
         what,
         folder: s("/Users/drew/unfinished"),
         why: s("bundle.json is missing. Give the folder that holds it."),
+    }
+}
+
+pub fn workflow_use() -> WorkflowUse {
+    WorkflowUse {
+        workflow: "engineering/build-a-change".into(),
+        tasks: 3,
+        earlier: 1,
     }
 }
 
@@ -1886,6 +1902,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "number": 2, "holds": true,
             "then": {"step": "backup", "accountId": "acc-2", "asks": {"model": "big"},
                 "signedIn": "somebody-1", "theirs": "somebody-2"}}),
+        ),
+        (
+            "SetKeeps",
+            json!({"requestId": "1", "percent": 20, "was": 10}),
         ),
         (
             "NewProject",

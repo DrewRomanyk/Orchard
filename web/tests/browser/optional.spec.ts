@@ -291,11 +291,27 @@ test("a list sends a step as off where the page shows it so, because its phase i
 test("the page of a workflow says what is off, and when it is worth having", async ({ page, orchard }) => {
   optional(orchard.mock);
   await orchard.open("packs");
-  await page.getByRole("button", { name: "Build and review" }).click();
-  const phases = page.getByRole("list", { name: "Phases of Build and review" }).getByRole("listitem");
+  const row = page.getByRole("link", { name: /^Build and review/ });
+  await expect(row).toContainText("Rollout, optional, 2 steps");
+  await row.click();
+  const phases = page.getByRole("list", { name: "Phases of Build and review" });
+  await expect(phases.getByRole("link", { name: /^Rollout/ })).toHaveText("RolloutOptional");
+  await expect(phases.getByRole("link", { name: /^Build$/ })).toHaveCount(1);
+  await expect(phases.getByRole("link", { name: /^Log check/ })).toHaveText("Log checkOptional · New agent · Reads only");
+  await phases.getByRole("link", { name: /^Rollout/ }).click();
+  if (test.info().project.name !== "phone") {
+    // Beside the open panel there is still room for its lanes on a usual wide screen.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.getByRole("complementary", { name: "A part of a workflow" })).toBeVisible();
+    await expect.poll(() => phases.locator(":scope > li").evaluateAll((all) => new Set(all.map((one) => one.getBoundingClientRect().top)).size)).toBe(1);
+  }
   const off = "Off until you switch it on for a task.";
-  await expect(phases.filter({ hasText: /^Rollout/ })).toContainText(`${off} “When members get the change behind a feature flag.”`);
-  await expect(phases.filter({ hasText: /^Log check/ })).toContainText(`${off} “When a mistake would only show in the logs.”`);
-  await expect(phases.filter({ hasText: /^Build/ }).first()).not.toContainText(off);
+  await expect(page.getByText(`${off} “When members get the change behind a feature flag.”`)).toBeVisible();
+  await phases.getByRole("link", { name: /^Log check/ }).click();
+  await expect(page.getByText(`${off} “When a mistake would only show in the logs.”`)).toBeVisible();
+  await expect(page.getByText("Its phase Rollout is off until you switch it on for a task. This step needs both.")).toBeVisible();
+  // The step before it may be the last one that changes files, and that depends on what the owner switches on.
+  await phases.getByRole("link", { name: /^Build(?=.*agent)/ }).click();
+  await expect(page.getByText("unless you switch on a later step that changes files")).toBeVisible();
   await audit(page);
 });
