@@ -2082,6 +2082,18 @@ impl OwnerDesk for Orchard {
         self.talk_of(project, LogPart::default()).await
     }
 
+    async fn interrupt_lead(
+        &self,
+        owner: &str,
+        project: &str,
+        with: InterruptWith,
+    ) -> Reply<Vec<LeadMessage>> {
+        let phase = self.lead_phase(project).await?;
+        self.interrupt_with(owner, OwnWords::Lead(project), &phase, &with)
+            .await?;
+        self.talk_of(project, LogPart::default()).await
+    }
+
     async fn proposals(&self, project: &str) -> Reply<Vec<Proposal>> {
         self.project_view(project).await?;
         let lists = self.store.proposals(SPACE, project, DECIDED).await?;
@@ -2566,6 +2578,31 @@ impl OwnerDesk for Orchard {
         self.full_task(&task).await
     }
 
+    async fn interrupt_phase(
+        &self,
+        owner: &str,
+        phase: &str,
+        with: InterruptWithNote,
+    ) -> Reply<Task> {
+        let task = self.task_of(phase).await?;
+        let InterruptWithNote {
+            request_id,
+            message,
+            was,
+            generation,
+            publication,
+        } = with;
+        let of = OwnWords::Note { phase, publication };
+        let with = InterruptWith {
+            request_id,
+            message,
+            was,
+            generation,
+        };
+        self.interrupt_with(owner, of, phase, &with).await?;
+        self.full_task(&task).await
+    }
+
     async fn take_result(&self, owner: &str, phase: &str, take: TakeResult) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &take.request_id);
@@ -2910,6 +2947,18 @@ impl OwnerDesk for Orchard {
         change: ChangeWords,
     ) -> Reply<Thread> {
         self.change_words(owner, OwnWords::Thread(thread), &change)
+            .await?;
+        self.show_thread(thread).await
+    }
+
+    async fn interrupt_thread(
+        &self,
+        owner: &str,
+        thread: &str,
+        with: InterruptWith,
+    ) -> Reply<Thread> {
+        let phase = self.thread_view(thread).await?.phase;
+        self.interrupt_with(owner, OwnWords::Thread(thread), &phase, &with)
             .await?;
         self.show_thread(thread).await
     }

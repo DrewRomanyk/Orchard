@@ -46,6 +46,22 @@ export const testComponents = base.extend<{ url: string }>({
   }, { auto: true }],
 });
 
+/** The button beside the owner's words. While an agent works, it is named after what it does with them. */
+export const SEND = /^(Send|Queue|Steer|Interrupt)$/;
+/** Sends what is written in another way than the usual one, out of the menu. */
+export async function sendAs(part: Page | Locator, way: "Queue" | "Steer" | "Interrupt"): Promise<void> {
+  await part.getByRole("button", { name: "Other ways to send" }).click();
+  const page = "mouse" in part ? part : part.page();
+  await page.getByRole("menuitem", { name: new RegExp(`^${way}`) }).click();
+}
+
+/** What the owner chose in the settings, before the page is opened. */
+export const usually = (page: Page, sends: "interrupt" | "queue" | "steer"): Promise<unknown> =>
+  page.addInitScript((sends) => localStorage.setItem("orchard.settings", JSON.stringify({ sends })), sends);
+
+/** What the owner wrote and no agent has read, above the field. */
+export const tray = (page: Page) => page.getByRole("region", { name: "Not read yet" });
+
 /** What it says if the page changed nothing, and nobody can tell what the owner meant. */
 export const UNCLEAR = "It was not clear what you meant, so nothing was sent.";
 /** What a button says that took no tap because the page had just moved or changed it, or because the tap began on something else. */
