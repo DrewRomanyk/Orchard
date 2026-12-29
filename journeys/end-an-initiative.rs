@@ -1840,6 +1840,7 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
         since: 0,
         then: BTreeSet::new(),
         looked_at: vec![],
+        read: vec![],
     };
     let let_act = store.let_rules_act(tap(), at, &[since]).await?;
     assert_eq!(let_act, Tapped::Refused(Refusal::Dropped));
@@ -1856,6 +1857,10 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     let rests = Err(Stops::CameBack(CameBack::TakenUp));
     assert_eq!(store.may_push("home", this).await?, rests);
     assert_eq!(store.may_ask("home", this).await?, rests);
+    // It is still on its way, and the tap would let it go on, so the page says so.
+    let goes_on = [(sent.id.clone(), Would::GoOn)];
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, goes_on);
     desk.lets_rules_act(&of.task).await?;
     assert_eq!(store.may_ask("home", this).await?, Ok(()));
     store.stopped_sending().await?;
@@ -1867,7 +1872,6 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     let said = store.send_on_by_rule("home", &of.task, shown).await?;
     assert_eq!(said, None, "the owner did not let it");
     let rest = store.resting_rules("home", at).await?.remove(0);
-    let goes_on = [(sent.id.clone(), Would::GoOn)];
     assert_eq!(rest.then, goes_on);
     desk.lets_rules_act(&of.task).await?;
     let said = store.send_on_by_rule("home", &of.task, shown).await?;

@@ -37,7 +37,10 @@ fn would((id, would): (String, Would)) -> RuleWould {
             still_asks: still_asks.then_some(true),
             ..nothing_else(&title)
         },
-        Would::Open => nothing_else(OPENS),
+        Would::Open { still_asks } => RuleWould {
+            still_asks: still_asks.then_some(true),
+            ..nothing_else(OPENS)
+        },
         Would::GoOn => nothing_else(GOES_ON),
     }
 }
@@ -76,19 +79,20 @@ impl Orchard {
     }
 
     async fn rules_soon_for(&self, task: &str) -> Reply<()> {
-        for artifact in self.artifacts_of(&[task]).await? {
+        for (artifact, _) in self.artifacts_of(&[task]).await? {
             self.rules_soon(&artifact);
         }
         Ok(())
     }
 
-    async fn artifacts_of(&self, tasks: &[&str]) -> Reply<Vec<String>> {
+    /// Each with the number of its reading.
+    async fn artifacts_of(&self, tasks: &[&str]) -> Reply<Vec<(String, i64)>> {
         let all = self.store.artifacts(SPACE).await?.into_iter();
         let theirs = all.filter(|one| {
             let mut links = one.links.iter();
             links.any(|link| tasks.contains(&&*link.task))
         });
-        Ok(theirs.map(|one| one.id).collect())
+        Ok(theirs.map(|one| (one.id, one.reading)).collect())
     }
 
     pub(super) async fn let_act(
@@ -100,8 +104,9 @@ impl Orchard {
         // What a rule would do and has not asked yet is not on screen either, so it asks now and the tap is late.
         // Before the turn, because the programs of kinds take their time.
         let tasks: Vec<_> = shown.tasks.iter().map(|one| &*one.task_id).collect();
-        for artifact in self.artifacts_of(&tasks).await? {
-            self.only_ask(&artifact).await;
+        let read = self.artifacts_of(&tasks).await?;
+        for (artifact, _) in &read {
+            self.only_ask(artifact).await;
         }
         let looked_at = self.only_ask_to_open(&tasks).await?;
         // Whatever else says what rules may do comes before this or after it.
@@ -113,6 +118,7 @@ impl Orchard {
                 since: one.since,
                 then: one.then.into_iter().collect(),
                 looked_at: looked_at.clone(),
+                read: read.clone(),
             })
             .collect();
         did(self.store.let_rules_act(tap, at, &shown).await?)?;

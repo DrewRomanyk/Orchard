@@ -639,7 +639,8 @@ async fn what_stops(
     Ok((!same_place).then_some(Stops::Elsewhere))
 }
 
-/// The one cut short with which a right would go on now if the task had not come back.
+/// The one with which a right would go on now if the task had not come back: it was cut short, or a try of it is under
+/// way since before that and stops before anything leaves.
 pub(crate) async fn rests(
     tx: &mut SqliteConnection,
     space: &str,
@@ -647,8 +648,8 @@ pub(crate) async fn rests(
 ) -> Result<Option<String>> {
     let one: Option<(String, String, i64, String)> = sqlx::query_as(
         "SELECT id, result, allowed_by, coalesce(wish,'') FROM sendings
-        WHERE space=? AND task=? AND state='half' AND later IS NULL AND allowed_by IS NOT NULL
-            AND rule_ended=0 AND let_be=0 AND tries-stopped<=1",
+        WHERE space=? AND task=? AND later IS NULL AND allowed_by IS NOT NULL AND rule_ended=0
+            AND (state='sending' OR state='half' AND let_be=0 AND tries-stopped<=1)",
     )
     .bind(space)
     .bind(task)

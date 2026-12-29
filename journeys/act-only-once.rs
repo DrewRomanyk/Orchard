@@ -768,7 +768,7 @@ async fn rests_after(way: Returns) -> Result<()> {
     let at = RestsAt::Task(task);
     let rest = store.resting_rules("home", at).await?.remove(0);
     assert_eq!((rest.because, rest.then.len()), (because, 0));
-    let before = as_shown(rest);
+    let before = desk.as_shown(rest).await?;
 
     // It asks once, with the exact words, and does nothing by itself.
     let rests = Allowed::No(NotNow::CameBack(because));
@@ -788,7 +788,7 @@ async fn rests_after(way: Returns) -> Result<()> {
     assert_eq!(rest.then, [(question.id.clone(), would)]);
 
     // Only the tap for what is on screen now lets the rule act, and once.
-    let shown = [as_shown(rest)];
+    let shown = [desk.as_shown(rest).await?];
     let said = store.let_rules_act(tap(), at, &[before]).await?;
     assert_eq!(said, Tapped::Refused(Refusal::Outdated));
     assert_eq!(post.by_rule(None, 3).await?, asked);
@@ -866,9 +866,8 @@ async fn a_question_belongs_to_the_rule_that_asked_it() -> Result<()> {
     let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
     assert_eq!(post.by_rule(None, 2).await?, rests);
     let at = RestsAt::Task(task);
-    let old = [as_shown(
-        desk.store.resting_rules("home", at).await?.remove(0),
-    )];
+    let rest = desk.store.resting_rules("home", at).await?.remove(0);
+    let old = [desk.as_shown(rest).await?];
 
     post.set_rule(Some(&sends(7.0)), "Seven pages").await?;
     assert_eq!(post.question().await?, None, "gone with its rule");
@@ -919,8 +918,8 @@ async fn a_question_goes_when_what_its_kind_does_is_decided_anew() -> Result<()>
     assert_eq!(post.question().await?, None);
 
     let given = "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
-        VALUES ('home','letter',1,'{}','files','drew',1)";
-    let ended = "UPDATE kind_overrides SET ended_by='drew', ended_at=2";
+        VALUES ('home','letter',1,'{}','files','owner',1)";
+    let ended = "UPDATE kind_overrides SET ended_by='owner', ended_at=2";
     for (sql, over) in [(given, 1), (ended, 0)] {
         assert_eq!(post.by_rule(None, 3).await?, rests, "it asks anew");
         sqlx::query(sql).execute(&post.desk.raw).await?;
@@ -987,7 +986,7 @@ async fn each_try_that_was_stopped_says_why() -> Result<()> {
             words: &|given, _| Ok((given.clone(), words())),
         };
         let plan = store.prepare_action("home", wanted, 2).await?.unwrap();
-        let pause = "INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'drew')";
+        let pause = "INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'owner')";
         if says.is_empty() {
             let pause = sqlx::query(pause).bind(&post.desk.project);
             pause.execute(&post.desk.raw).await?;
@@ -1117,8 +1116,8 @@ async fn nobody_lets_rules_act_in_a_pause() -> Result<()> {
     let at = RestsAt::Task(task);
     let before = desk.store.resting_rules("home", at).await?.remove(0);
     assert!(!before.paused);
-    let shown = [as_shown(before)];
-    sqlx::query("INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'drew')")
+    let shown = [desk.as_shown(before).await?];
+    sqlx::query("INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'owner')")
         .bind(&desk.project)
         .execute(&desk.raw)
         .await?;
@@ -1184,10 +1183,49 @@ async fn an_agent_also_waits_for_the_owner_in_a_task_that_came_back() -> Result<
     };
     assert_eq!((id, still_asks), (&draft, &true));
     desk.lets_rules_act(task).await?;
-    // This one is with the owner already, and the next one goes.
-    let question = post.question().await?.expect("still a draft");
-    assert_eq!(question.id, draft);
-    began(post.by_rule(Some(of(&draft, &worker)), 3).await?);
+    // This one is with the owner already, also if the agent says the same again or the rule is a new one.
+    for new_rule in [false, true] {
+        if new_rule {
+            post.let_act(Who::Worker).await?;
+        }
+        assert_eq!(post.wants(&worker).await?, draft);
+        let left = Allowed::No(NotNow::AskedOwner);
+        let again = post.by_rule(Some(of(&draft, &worker)), 3).await?;
+        assert_eq!(again, left, "{new_rule}");
+        let question = post.question().await?.expect("still a draft");
+        assert_eq!(question.id, draft);
+    }
+    // The next one goes.
+    post.see(&signed(2)).await?;
+    let next = post.wants(&worker).await?;
+    assert_ne!(next, draft);
+    began(post.by_rule(Some(of(&next, &worker)), 4).await?);
+    Ok(())
+}
+
+/// The list on the page is from before something new was read at another artifact of the task. That can let another rule
+/// act, so the tap is late, and nobody has to find out first whether it does.
+#[tokio::test]
+async fn to_let_rules_act_is_late_once_something_new_was_read() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::ByItself).await?;
+    let other = link(&desk.store, "home", outside::letter("two", task)).await?;
+    let open = Letter::default();
+    see(&desk.store, "home", &other.artifact, 1, &open).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let at = RestsAt::Task(task);
+    let rest = desk.store.resting_rules("home", at).await?.remove(0);
+    let before = desk.as_shown(rest.clone()).await?;
+    see(&desk.store, "home", &other.artifact, 2, &signed(1)).await?;
+    let now = desk.store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(now, rest, "its rule did not ask yet");
+    let late = desk.store.let_rules_act(tap(), at, &[before]).await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+    desk.lets_rules_act(task).await?;
     Ok(())
 }
 

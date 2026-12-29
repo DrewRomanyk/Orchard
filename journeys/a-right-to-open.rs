@@ -487,7 +487,7 @@ async fn rests_after(opened_again: bool) -> Result<()> {
     let rest = store.resting_rules("home", at).await?.remove(0);
     assert_eq!((rest.because, &rest.then[..]), (because, &[][..]));
     // Nobody asked yet, so no list names it. A tap that did not look at it does not count.
-    let before = as_shown(rest);
+    let before = desk.as_shown(rest).await?;
     let said = store.let_rules_act(tap(), at, std::slice::from_ref(&before));
     assert_eq!(said.await?, Tapped::Refused(Refusal::Outdated));
 
@@ -497,7 +497,10 @@ async fn rests_after(opened_again: bool) -> Result<()> {
     assert_eq!((&wish.state, &*wish.problem), (&WishState::Asks, asks.1));
     assert_eq!(office.due(&task).await?, None, "asked once");
     let rest = store.resting_rules("home", at).await?.remove(0);
-    assert_eq!(rest.then, [(wish.id.clone(), Would::Open)]);
+    assert_eq!(
+        rest.then,
+        [(wish.id.clone(), Would::Open { still_asks: false })]
+    );
     // Their page showed something else.
     let said = store.let_rules_act(tap(), at, &[before]).await?;
     assert_eq!(said, Tapped::Refused(Refusal::Outdated));
@@ -526,10 +529,103 @@ async fn what_the_host_looked_at_and_could_not_ask_holds_no_tap_back() -> Result
     let rest = store.resting_rules("home", at).await?.remove(0);
     let shown = LetAct {
         looked_at,
-        ..as_shown(rest)
+        ..desk.as_shown(rest).await?
     };
     done(store.let_rules_act(tap(), at, &[shown]).await?);
     assert_eq!(store.resting_rules("home", at).await?, []);
+    Ok(())
+}
+
+/// Another run hands in the same files and the owner accepts them. The question from before was about the run before it,
+/// so the right asks again, and until then no list says that something would be opened.
+#[tokio::test]
+async fn the_same_files_accepted_again_are_asked_about_again() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.accepted("A").await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let asks = (HOW, CameBack::TakenUp.says());
+    let first = office.due(&task).await?.expect("a question");
+    assert!(store.wait_for_owner("home", &first, None, asks, 5).await?);
+    desk.take_back(&task).await?;
+    desk.accept_all(&task).await?;
+    let at = RestsAt::Task(&task);
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, []);
+    let shown = desk.as_shown(rest).await?;
+    let said = store.let_rules_act(tap(), at, &[shown]).await?;
+    assert_eq!(said, Tapped::Refused(Refusal::Outdated));
+
+    let again = office.due(&task).await?.expect("a question");
+    assert_eq!(again.came_back, Some(CameBack::TakenUp));
+    assert!(store.wait_for_owner("home", &again, None, asks, 6).await?);
+    assert_eq!(office.due(&task).await?, None, "asked once");
+    let wish = office.wish(&task).await?.expect("a question");
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, [(wish.id, Would::Open { still_asks: false })]);
+    desk.lets_rules_act(&task).await?;
+    let now = office.due(&task).await?.expect("covered again");
+    assert_eq!(now.came_back, None);
+    Ok(())
+}
+
+/// The three ways in which the kind that opens a pull request is decided anew, in their order.
+const DECIDED_ANEW: [&str; 3] = [
+    "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
+        VALUES ('home',?,1,'{}','files','owner',1)",
+    "UPDATE kind_overrides SET ended_at=2, ended_by='owner' WHERE kind=?",
+    "UPDATE kind_yes SET ended_at=2, ended_by='owner' WHERE kind=?",
+];
+
+/// An agent asked for it, so the owner has it already, and no tap for their rules sends it. That stays so if the kind
+/// that opens it is decided anew.
+#[tokio::test]
+async fn what_an_agent_asked_for_waits_for_the_owner_after_their_rules_act_again() -> Result<()> {
+    for who in [Who::ByItself, Who::Lead] {
+        for decided_anew in 0..=DECIDED_ANEW.len() {
+            println!("{who:?} {decided_anew}");
+            let office = Office::open(who).await?;
+            let (desk, store) = (&office.desk, &office.desk.store);
+            let kind = (store.create_rule("home", &desk.project).await?.unwrap()).kind;
+            let agreed = BTreeMap::new();
+            done((store.agree_to_kind(tap(), &kind, "files", &agreed)).await?);
+            if decided_anew == 2 {
+                // This one ends what the first one began.
+                sqlx::query(DECIDED_ANEW[0])
+                    .bind(&kind)
+                    .execute(&desk.raw)
+                    .await?;
+            }
+            let task = office.accepted("A").await?;
+            desk.drop(&task).await?;
+            desk.take_up(&task).await?;
+            let wish = office.asks(&office.lead, &task, "It is done.").await?;
+            let asks = (HOW, CameBack::TakenUp.says());
+            let of = office.due(&task).await?.expect("a question");
+            let waits = store.wait_for_owner("home", &of, Some(&wish.id), asks, 5);
+            assert!(waits.await?);
+            if let Some(way) = decided_anew.checked_sub(1) {
+                let way = sqlx::query(DECIDED_ANEW[way]).bind(&kind);
+                assert_eq!(way.execute(&desk.raw).await?.rows_affected(), 1);
+            }
+            let at = RestsAt::Task(&task);
+            let rest = store.resting_rules("home", at).await?.remove(0);
+            let open = (wish.id.clone(), Would::Open { still_asks: true });
+            assert_eq!(
+                rest.then,
+                Vec::from_iter((decided_anew == 0).then_some(open))
+            );
+            desk.lets_rules_act(&task).await?;
+            assert_eq!(office.due(&task).await?, None, "nobody said yes to it");
+            let there = office.wish(&task).await?.expect("it stays");
+            assert_eq!((&there.id, there.state), (&wish.id, WishState::Asks));
+            assert!(!there.problem.is_empty(), "the page says why");
+            let again = office.asks(&office.lead, &task, "Really.").await?;
+            assert!(!again.problem.is_empty());
+            assert_eq!(office.due(&task).await?, None);
+        }
+    }
     Ok(())
 }
 
@@ -560,12 +656,6 @@ async fn the_question_goes_with_the_right() -> Result<()> {
 /// Nobody opens anything there in the old way after the owner decided anew about the kind that does it.
 #[tokio::test]
 async fn the_question_goes_when_the_kind_that_opens_is_decided_anew() -> Result<()> {
-    let ways = [
-        "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
-            VALUES ('home',?,1,'{}','files','drew',1)",
-        "UPDATE kind_overrides SET ended_at=2, ended_by='drew' WHERE kind=?",
-        "UPDATE kind_yes SET ended_at=2, ended_by='drew' WHERE kind=?",
-    ];
     let office = Office::open(Who::ByItself).await?;
     let (desk, store) = (&office.desk, &office.desk.store);
     let kind = (store.create_rule("home", &desk.project).await?.unwrap()).kind;
@@ -574,7 +664,7 @@ async fn the_question_goes_when_the_kind_that_opens_is_decided_anew() -> Result<
     let task = office.accepted("A").await?;
     desk.drop(&task).await?;
     desk.take_up(&task).await?;
-    for way in ways {
+    for way in DECIDED_ANEW {
         let rests = office.due(&task).await?.expect("a question");
         let asks = (HOW, CameBack::TakenUp.says());
         assert!(store.wait_for_owner("home", &rests, None, asks, 5).await?);

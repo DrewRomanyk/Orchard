@@ -115,6 +115,33 @@ test("a rule asks first for a task that came back, and one tap lets the rules ac
   expect(orchard.sent()).toMatchObject([{ path: "/api/tasks/t-pays/let-rules-act", body: { tasks: [{ taskId: "t-pays", since: 7, then: ["act-merge"] }] } }]);
 });
 
+test("an artifact says for which other task your rules ask", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const pull = mock.artifacts.get("art-pull");
+  const { why: _, ...draft } = pull.actions.find(({ id }) => id === "act-draft")!;
+  const others = mock.initiative("i-handoff").tasks.filter((id) => id !== "t-pays");
+  // This task is none of those that came back.
+  const asks = (i: number) => {
+    const [taskId, id, title] = [others[i]!, `act-${i}`, `Menu ${i}`];
+    pull.links = [...pull.links, { ...pull.links[0]!, id: `link-${i}`, taskId }];
+    pull.actions = [...pull.actions.filter(({ by }) => by === "rule"), { ...draft, id, action: "merge", title: "Merge", input: [], by: "rule", why: BECAUSE, canBeUndone: false, taskId }];
+    mock.rest({ taskId, title, since: 7, because: BECAUSE, then: [{ id, title: "Merge", changes: "It goes into main.", artifactId: "art-pull", on: pull.title }] });
+  };
+  asks(0);
+  await orchard.open(PULL);
+  const drafts = page.getByRole("region", { name: "Your rule wants to: Merge" });
+  const rests = page.getByRole("region", { name: "Your rules ask first" });
+  await expect(rests.getByRole("heading")).toHaveText(["For “Menu 0”"]);
+  await expect(drafts).toContainText("For “Menu 0”: You took this task up again");
+  // The rule of another project asks for the same thing.
+  asks(1);
+  await page.reload();
+  await expect(rests.getByRole("heading")).toHaveText(["For “Menu 0”", "For “Menu 1”"]);
+  await expect(drafts).toHaveCount(2);
+  await expect(drafts.last()).toContainText("For “Menu 1”: You took this task up again");
+  await audit(page);
+});
+
 test("the tap that lets rules act counts only for what was on screen", async ({ page, orchard }) => {
   wouldMerge(orchard);
   const { mock } = orchard;

@@ -9,19 +9,20 @@ import { useChange } from "../ui/use.ts";
  * this is the one that lets them act again. The Host names only tasks for which a rule would do something now.
  */
 export function RestingRules({ rests, path, focus, names = rests.length > 1 }: {
-  rests: readonly RulesRest[]; /** Of the task or initiative. */ path: string; focus: string; /** Whether each line says which task it is about. */ names?: boolean;
+  rests: readonly RulesRest[]; /** Of the task or initiative. */ path: string; focus: string; /** Whether it says which task it is about: at each line, or once above all if there is one. */ names?: boolean;
 }) {
   const change = useChange();
   const tasks = rests.map(({ taskId, since, then }) => ({ taskId, since, then: then.map(({ id }) => id) }));
   const shown = useShown({ tasks }, { tasks: "what your rules would do" });
   if (rests.length === 0) return null;
-  const all = rests.flatMap((rest) => rest.then.map((one) => ({ one, task: names ? rest.title : undefined })));
+  const all = rests.flatMap((rest) => rest.then.map((one) => ({ one, task: names && rests.length > 1 ? rest.title : undefined })));
   // Two tasks can ask the same, and that happens once.
   const at = all.filter(({ one }, i) => all.findIndex((other) => other.one.id === one.id) === i);
   const [now, later] = [at.filter(({ one }) => !one.stillAsks), at.filter(({ one }) => one.stillAsks)];
   const why = [...new Set(rests.map(({ because }) => because))];
   return (
     <div role="group" aria-label="Rules that ask first" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
+      {names && rests.length === 1 && <h3 className="font-semibold">For “<Inert text={rests[0]!.title} />”</h3>}
       {why.map((one) => <p key={one}><Inert text={one} /></p>)}
       {now.length > 0 && <div className="text-sm"><p>If you let them act again, this happens now:</p><Would all={now} /></div>}
       {later.length > 0 && <div className="text-sm"><p>{now.length > 0 ? "This still waits for your yes:" : "Nothing happens at once. This still waits for your yes:"}</p><Would all={later} /></div>}
