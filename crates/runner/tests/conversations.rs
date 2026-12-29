@@ -427,11 +427,14 @@ fn codex_says_who_is_signed_in_and_which_model_a_conversation_had() {
 #[test]
 fn a_codex_that_does_not_say_all_of_this_hears_nothing() {
     let settings = json!({ "result": { "layers": [] } });
-    let feature = json!({ "name": "shell_tool", "defaultEnabled": true });
-    let features = json!({ "result": { "data": [feature], "nextCursor": null } });
+    let feature = |is_on: bool| {
+        let one = json!({ "name": "shell_tool", "enabled": is_on, "defaultEnabled": true });
+        json!({ "result": { "data": [one], "nextCursor": null } })
+    };
+    let features = feature(true);
     let status = |word: &str| json!({ "result": { "status": word } });
     let error = json!({ "error": { "message": "unknown method" } });
-    let talks = |answers: [&Value; 3]| {
+    let talks_if = |passes_over: bool, answers: [&Value; 3]| {
         let place = Place::new();
         let lines: Vec<String> = (2..)
             .zip(answers)
@@ -442,7 +445,8 @@ fn a_codex_that_does_not_say_all_of_this_hears_nothing() {
             })
             .collect();
         let script = format!(
-            "read -r hello; echo '{{\"id\":1,\"result\":{{}}}}'; read -r begin\n{}\ncat",
+            "case \"$*\" in *no_codex_knows_this*) {passes_over} || exit 1 ;; esac\n\
+             read -r hello; echo '{{\"id\":1,\"result\":{{}}}}'; read -r begin\n{}\ncat",
             lines.join("\n")
         );
         let codex = Codex {
@@ -455,7 +459,13 @@ fn a_codex_that_does_not_say_all_of_this_hears_nothing() {
             Talks::No(why) => Some(why),
         }
     };
-    assert_eq!(talks([&settings, &features, &status("disabled")]), None);
+    let talks = |answers: [&Value; 3]| talks_if(false, answers);
+    let good = [&settings, &features, &status("disabled")];
+    assert_eq!(talks(good), None);
+    let why = talks_if(true, good).unwrap();
+    assert!(why.contains("pass over"), "{why}");
+    let why = talks([&settings, &feature(false), &status("disabled")]).unwrap();
+    assert!(why.contains("feature"), "{why}");
     for word in ["connecting", "connected", "errored", "something new"] {
         let why = talks([&settings, &features, &status(word)]).unwrap();
         assert!(why.contains("another device"), "{word}: {why}");

@@ -28,22 +28,50 @@ pub(super) fn which_settings(folder: &str) -> Value {
     json!({ "cwd": folder, "includeLayers": true })
 }
 
-/// The settings of a run, in the words of `--config`, that keep the owner's own setup out of it. `codex exec`
-/// can leave the setup out, and the app server cannot.
+/// The owner's own setup, as far as it matters to a run. `codex exec` can leave it out, and the app server
+/// cannot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct LeavesOut(pub Vec<String>);
+pub(super) struct LeavesOut {
+    /// What the run says so that nothing of it counts, in the words of `--config`.
+    pub settings: Vec<String>,
+    /// Features under names that Codex does not list. Most have no effect, and some are an older name of
+    /// one that has, see [`Features::are_as_with_exec`].
+    unlisted: Vec<String>,
+}
 
-/// Whether each feature that this Codex knows is on where nobody says anything.
+/// Each feature that this Codex knows.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Defaults(HashMap<String, bool>);
+pub(super) struct Features(HashMap<String, Feature>);
 
-impl Defaults {
+#[derive(Debug, Clone, Copy)]
+struct Feature {
+    is_on: bool,
+    /// Where nobody says anything.
+    by_default: bool,
+}
+
+impl Features {
     /// As the app server lists them. `None` if some are missing.
     pub fn of(said: &Value) -> Option<Self> {
         let all = said["data"].as_array().filter(|all| !all.is_empty())?;
-        let one = |one: &Value| Some((at(one, "/name").into(), one["defaultEnabled"].as_bool()?));
+        let one = |one: &Value| {
+            let feature = Feature {
+                is_on: one["enabled"].as_bool()?,
+                by_default: one["defaultEnabled"].as_bool()?,
+            };
+            Some((at(one, "/name").into(), feature))
+        };
         let all = all.iter().map(one).collect::<Option<_>>()?;
         said["nextCursor"].is_null().then_some(Self(all))
+    }
+
+    /// Whatever the owner's setup says and under which name: all that Orchard turns off is off, and the rest
+    /// is as Codex has it by itself.
+    pub fn are_as_with_exec(&self) -> bool {
+        self.0.iter().all(|(name, feature)| {
+            let is_off = OFF.contains(&name.as_str());
+            feature.is_on == (feature.by_default && !is_off)
+        })
     }
 }
 
@@ -80,7 +108,7 @@ pub(super) struct Names {
 
 impl LeavesOut {
     /// `layers` as the app server names them. `Err` says in plain words what Orchard cannot leave out.
-    pub fn of(layers: &Value, names: Names, defaults: &Defaults) -> Result<Self, String> {
+    pub fn of(layers: &Value, names: Names, features: &Features) -> Result<Self, String> {
         let Some(layers) = layers.as_array() else {
             return Err("Codex did not say which settings it follows".into());
         };
@@ -99,12 +127,12 @@ impl LeavesOut {
                     return Err("The project has settings of its own for Codex".into());
                 }
                 _ if all.is_empty() || is_off => {}
-                "user" | "system" => out.leave(all, names, defaults)?,
+                "user" | "system" => out.leave(all, names, features)?,
                 _ => return Err("Your organization sets how Codex works".into()),
             }
         }
-        out.0.sort();
-        out.0.dedup();
+        out.settings.sort();
+        out.settings.dedup();
         Ok(out)
     }
 
@@ -112,20 +140,21 @@ impl LeavesOut {
         &mut self,
         all: &Map<String, Value>,
         names: Names,
-        defaults: &Defaults,
+        features: &Features,
     ) -> Result<(), String> {
         for (name, value) in all {
             match name.as_str() {
                 "model" if names.model => {}
                 "model_reasoning_effort" if names.effort => {}
-                "service_tier" => self.0.push("service_tier=\"default\"".into()),
+                "service_tier" => self.settings.push("service_tier=\"default\"".into()),
                 "mcp_servers" => {
                     for server in value.as_object().into_iter().flat_map(Map::keys) {
                         // One of that name would mix with Orchard's own.
                         if !is_plain(server) || server == "orchard" {
                             return Err("A tool server of yours in Codex has a name that Orchard cannot turn off".into());
                         }
-                        self.0.push(format!("mcp_servers.{server}.enabled=false"));
+                        self.settings
+                            .push(format!("mcp_servers.{server}.enabled=false"));
                     }
                 }
                 "features" => {
@@ -137,9 +166,13 @@ impl LeavesOut {
                         if feature == "code_mode" || OFF.contains(&feature.as_str()) {
                             continue;
                         }
-                        // Codex passes over a name that it does not know, and refuses it from Orchard.
-                        if let Some(is_on) = defaults.0.get(feature) {
-                            self.0.push(format!("features.{feature}={is_on}"));
+                        match features.0.get(feature) {
+                            Some(Feature { by_default, .. }) => {
+                                self.settings
+                                    .push(format!("features.{feature}={by_default}"));
+                            }
+                            // Codex refuses such a name from Orchard.
+                            None => self.unlisted.push(format!("{feature}={value}")),
                         }
                     }
                 }
@@ -230,7 +263,7 @@ pub(super) struct Begins {
     /// Codex keeps the thread.
     pub is_kept: bool,
     pub names: Names,
-    pub defaults: Defaults,
+    pub features: Features,
     /// As the command line of this run has it.
     pub leaves_out: LeavesOut,
     pub rules: Rules,
@@ -397,12 +430,12 @@ impl TalkReader {
     fn are_as_before(&self, layers: &Value) -> bool {
         let Begins {
             names,
-            defaults,
+            features,
             leaves_out,
             rules,
             ..
         } = &self.begins;
-        let now = LeavesOut::of(layers, *names, defaults);
+        let now = LeavesOut::of(layers, *names, features);
         now.as_ref() == Ok(leaves_out) && rules.none().is_ok()
     }
 
@@ -686,26 +719,51 @@ mod tests {
         ])
     }
 
-    fn defaults() -> Defaults {
-        let one = |(name, is_on): (&str, bool)| json!({ "name": name, "enabled": !is_on, "defaultEnabled": is_on });
+    /// Whether each is on, and whether it is by default.
+    fn listed(all: &[(&str, bool, bool)]) -> Value {
+        let one = |(name, is_on, by_default): &(&str, bool, bool)| json!({ "name": name, "enabled": is_on, "defaultEnabled": by_default });
+        json!({ "data": all.iter().map(one).collect::<Vec<_>>(), "nextCursor": null })
+    }
+
+    fn features() -> Features {
         let all = [
-            ("js_repl", false),
-            ("shell_tool", true),
-            ("view_image", true),
+            ("js_repl", true, false),
+            ("shell_tool", false, true),
+            ("view_image", true, true),
         ];
-        Defaults::of(&json!({ "data": all.map(one), "nextCursor": null })).unwrap()
+        Features::of(&listed(&all)).unwrap()
+    }
+
+    #[test]
+    fn every_feature_has_to_be_as_with_exec_whatever_turned_it_on_or_off() {
+        let are = |all: &[_]| Features::of(&listed(all)).unwrap().are_as_with_exec();
+        let good = [
+            ("apps", false, true),
+            ("shell_tool", true, true),
+            ("js_repl", false, false),
+        ];
+        assert!(are(&good));
+        for bad in [
+            ("apps", true, true),
+            ("shell_tool", false, true),
+            ("js_repl", true, false),
+        ] {
+            assert!(!are(&[good[1], bad]), "{bad:?}");
+        }
     }
 
     #[test]
     fn whatever_orchard_cannot_leave_out_of_a_run_keeps_the_usual_way() {
-        let of = |config: Value| LeavesOut::of(&user(&config), NAMES, &defaults());
+        let of = |config: Value| LeavesOut::of(&user(&config), NAMES, &features());
         assert_eq!(of(json!({})), Ok(LeavesOut::default()));
         let settings = json!({ "model": "m", "model_reasoning_effort": "high", "tui": { "a": 1 },
             "service_tier": "fast", "mcp_servers": { "b-1": {}, "a": {} },
             "features": { "js_repl": true, "shell_tool": false, "view_image": true, "memories": true,
                 "code_mode": true, "nobody_knows_it": true } });
+        let left = of(settings).unwrap();
+        assert_eq!(left.unlisted, ["nobody_knows_it=true"]);
         assert_eq!(
-            of(settings).unwrap().0,
+            left.settings,
             [
                 "features.js_repl=false",
                 "features.shell_tool=true",
@@ -738,12 +796,12 @@ mod tests {
             effort: false,
         };
         for name in ["model", "model_reasoning_effort"] {
-            assert!(LeavesOut::of(&user(&json!({ name: "x" })), nothing, &defaults()).is_err());
+            assert!(LeavesOut::of(&user(&json!({ name: "x" })), nothing, &features()).is_err());
         }
         for from in ["project", "mdm", "enterpriseManaged", "something new"] {
             let layers = json!([{ "name": { "type": from }, "config": { "model": "m" } }]);
             assert!(
-                LeavesOut::of(&layers, NAMES, &defaults()).is_err(),
+                LeavesOut::of(&layers, NAMES, &features()).is_err(),
                 "{from}"
             );
         }
@@ -752,14 +810,15 @@ mod tests {
             let layer = json!([{ "name": { "type": "project" }, "config": config,
                 "disabledReason": "not trusted" }]);
             assert!(
-                LeavesOut::of(&layer, NAMES, &defaults()).is_err(),
+                LeavesOut::of(&layer, NAMES, &features()).is_err(),
                 "{layer}"
             );
         }
-        assert!(LeavesOut::of(&Value::Null, NAMES, &defaults()).is_err());
-        let more = json!({ "data": [{ "name": "a", "defaultEnabled": true }], "nextCursor": "1" });
+        assert!(LeavesOut::of(&Value::Null, NAMES, &features()).is_err());
+        let mut more = listed(&[("a", true, true)]);
+        more["nextCursor"] = "1".into();
         for features in [Value::Null, json!({ "data": [{ "name": "a" }] }), more] {
-            assert!(Defaults::of(&features).is_none(), "{features}");
+            assert!(Features::of(&features).is_none(), "{features}");
         }
     }
 
@@ -797,7 +856,7 @@ mod tests {
             earlier: earlier.map(Into::into),
             is_kept,
             names: NAMES,
-            defaults: defaults(),
+            features: features(),
             leaves_out: LeavesOut::default(),
             rules: Rules::default(),
         });
@@ -958,8 +1017,15 @@ mod tests {
 
     #[test]
     fn no_model_is_asked_with_other_settings_than_those_that_orchard_looked_at() {
-        let new = json!({ "mcp_servers": { "new": {} } });
-        for has_a_thread in [false, true] {
+        let server = json!({ "mcp_servers": { "new": {} } });
+        // Nobody looks at the features again, and this is an older name of one.
+        let feature = json!({ "features": { "connectors": true } });
+        for (has_a_thread, new) in [
+            (false, &server),
+            (true, &server),
+            (false, &feature),
+            (true, &feature),
+        ] {
             let mut reader = reader();
             let id = match has_a_thread {
                 false => {
@@ -972,7 +1038,7 @@ mod tests {
                     SETTINGS_AGAIN
                 }
             };
-            are(&mut reader, id, &new);
+            are(&mut reader, id, new);
             assert_eq!(requests(&mut reader), [] as [Value; 0]);
             assert!(reader.has_said_all());
             assert!(reader.did_nothing());
