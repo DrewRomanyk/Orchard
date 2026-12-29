@@ -48,12 +48,21 @@ export function Choice<T extends string>({ label, all, options, value, onChange 
 }
 
 /** One of a few, where one always counts. It has the look of a field, so it stands in a form. */
-export function OneOf<T extends string>({ id, label, options, value, onChange }: { id: string; label: string; options: Option<T>[]; value: T; onChange: (value: T) => void }) {
+export function OneOf<T extends string>({ id, describedBy, label, options, value, onChange, align, className }: {
+  id?: string;
+  describedBy?: string | undefined;
+  label: string;
+  options: Option<T>[];
+  value: T;
+  onChange: (value: T) => void;
+  align?: "start" | "end";
+  className?: string;
+}) {
   const name = options.find((one) => one.value === value)?.name ?? value;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger id={id} aria-label={`${label}: ${plain(name)}`} render={<Button variant="outline" className="w-full min-w-0 justify-between font-normal text-foreground touch:min-h-touch" />}><OneLine text={name} /><ChevronDown /></DropdownMenuTrigger>
-      <DropdownMenuContent className="max-w-[min(24rem,calc(100vw-1rem))]">
+      <DropdownMenuTrigger id={id} aria-describedby={describedBy} aria-label={`${label}: ${plain(name)}`} render={<Button variant="outline" className={cn("w-full min-w-0 shrink justify-between font-normal text-foreground touch:min-h-touch", className)} />}><OneLine text={name} /><ChevronDown /></DropdownMenuTrigger>
+      <DropdownMenuContent align={align} className="max-w-[min(24rem,calc(100vw-1rem))]">
         <DropdownMenuRadioGroup value={value} onValueChange={(next: T) => onChange(next)}>
           {options.map((one) => <DropdownMenuRadioItem key={one.value} value={one.value}><Shown name={one.name} /></DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup>
