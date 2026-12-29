@@ -90,10 +90,9 @@ export function countIn(said, test, root) {
     ...(suite.suites ?? []).flatMap(inner => look(inner, [...above, inner.title])),
   ];
   const all = said.suites.flatMap(suite => look(suite, [])).filter(({ projectName }) => !test.project || projectName === test.project), its = all.filter(({ status }) => status !== "skipped");
-  // One that ran on no device stands for all at this place, because the others would hide it.
-  if (all.some(({ says }) => !its.some(one => one.says === says))) return { of: 0, failed: 0 };
   if (its.some(({ results = [] }) => results.some(({ errors = [] }) => errors.some(({ message }) => NO_BROWSER.test(message))))) return undefined;
-  return { of: its.length, failed: its.filter(({ status }) => status !== "expected").length };
+  // The one that ran least stands for all at this place, because the others would hide it.
+  return { of: Math.min(...(all.length > 0 ? all : [{}]).map(({ says }) => its.filter(one => one.says === says).length)), failed: its.filter(({ status }) => status !== "expected").length };
 }
 
 const root = fileURLToPath(new URL("../", import.meta.url));

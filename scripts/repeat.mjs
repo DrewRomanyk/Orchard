@@ -221,8 +221,9 @@ const isWhole = ({ isAll, isOne }, how) => isAll && how !== "each" && (how === "
 function changedInRust(root, packages, commits, file, how) {
   if (!file.endsWith(".rs") || !existsSync(join(root, file))) return [];
   const text = readFileSync(join(root, file), "utf8");
-  if (!TEST.test(text)) return [];
-  return packages.flatMap(one => one.targets).filter(hasTest).flatMap((target) => {
+  const targets = packages.flatMap(one => one.targets).filter(hasTest);
+  if (!TEST.test(text)) return how === "whole" && targets.some(one => one.kind[0] === "test" && relative(root, one.src_path) === file) && !textsAt(root, commits, file).includes(text) ? [{ place: `${file} *` }] : [];
+  return targets.flatMap((target) => {
     const place = modulesOf(root, target.src_path).get(file);
     if (!place) return [];
     const isOnlyTests = target.kind[0] === "test" || new RegExp(OF_TESTS).test(place.gates);
@@ -252,10 +253,10 @@ export const changedPageTests = (root, commits, file) => places(changedInPage(ro
 /** Each changed test of a file by itself, those first that are likeliest to fail now and then. One of a loop stands for all of it. */
 export const eachChanged = (root, packages, commits, file) => [...changedInRust(root, packages, commits, file, "each"), ...changedInPage(root, commits, file, "each")].toSorted(byHow);
 /**
- * The places that have every new and changed test of a file, also one that nobody can read here. Of the page a whole file has all, and its report says which of
- * them ran. rust-tests.mjs says that only of a test with its own place, so those stand beside it.
+ * The places that have every new and changed test of a file. A whole file also has those that nobody can read here, and each that anybody can read stands beside
+ * it, because of a file nobody says which test this computer left out. Of Rust it also has those that only a macro makes, where a program holds no other.
  */
-export const broughtBy = (root, packages, commits, file) => [...new Set(places([...changedInPage(root, commits, file, "whole"), ...["whole", "each"].flatMap(how => changedInRust(root, packages, commits, file, how))]))];
+export const broughtBy = (root, packages, commits, file) => [...new Set(places(["whole", "each"].flatMap(how => [...changedInRust(root, packages, commits, file, how), ...changedInPage(root, commits, file, how)])))];
 /** The place in this order. What stands for a whole file comes last. */
 export const worth = ({ how }) => how ? HOWS.indexOf(how) : HOWS.length;
 export const byHow = (a, b) => worth(a) - worth(b);

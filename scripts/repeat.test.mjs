@@ -168,12 +168,20 @@ test("what a change brings has a place for each test, also for one that nobody c
   const of = (file, text) => (write(file, text), broughtBy(root, packages(), [head()], file)), NEW = "web/tests/browser/new.spec.ts", WAY = "journeys/way.rs";
   assert.deepEqual([of(SPEC, PAGE), of(WAY, "#[test]\nfn old() {}\n"), broughtBy(root, packages(), [head()], "web/tests/browser/gone.spec.ts")], [[], [], []]);
   assert.deepEqual(of(SPEC, PAGE.replace("toBe(1)", "toBe(3)")), ["tests/browser/a.spec.ts:5"]);
-  // The whole file, because its report also says who was skipped.
-  for (const text of ['test("one", () => {});\n', 'test("one", () => {});\ntest.skip("two", () => {});\n', "for (const how of [1, 2]) test(`x ${how}`, () => {});\n", 'test("one", () => {});\ntest("two", () => {});\n']) assert.deepEqual(of(NEW, text), ["tests/browser/new.spec.ts"], text);
-  assert.deepEqual(of(SPEC, `${PAGE}test.skip("three", () => {});\n`), ["tests/browser/a.spec.ts"]);
+  // Of a whole file nobody says what this computer does not even list, so each that can be read stands beside it.
+  const ofNew = (...lines) => ["tests/browser/new.spec.ts", ...lines.map(line => `tests/browser/new.spec.ts:${line}`)];
+  for (const [text, ...lines] of [['test("one", () => {});\n', 1], ['test("one", () => {});\ntest.skip("two", () => {});\n', 1], ["for (const how of [1, 2]) test(`x ${how}`, () => {});\n"],
+    ['test("one", () => {});\nif (process.platform === "darwin") {\n  test("two", () => {});\n}\n', 1, 3]]) assert.deepEqual(of(NEW, text), ofNew(...lines), text);
+  assert.deepEqual(of(SPEC, `${PAGE}test.skip("three", () => {});\n`), ["tests/browser/a.spec.ts", "tests/browser/a.spec.ts:5", "tests/browser/a.spec.ts:12"]);
   assert.deepEqual(of(WAY, "#[test]\nfn old() {}\n\n#[test]\n#[ignore]\nfn asleep() {}\n"), ["journeys/way.rs asleep"]);
   assert.deepEqual(of(WAY, "#[test]\nfn new() {}\n\n#[test]\n#[ignore]\nfn asleep() {}\n"), ["journeys/way.rs *", "journeys/way.rs new", "journeys/way.rs asleep"]);
   assert.deepEqual(of(WAY, "#[test]\nfn new() {}\nmany!(others);\n"), ["journeys/way.rs *", "journeys/way.rs new"]);
+  // One without a test that can be read is a program with those of a macro, or helps others and has none.
+  assert.deepEqual([of(WAY, "many!(others);\n"), of("crates/a/src/lib.rs", "pub fn a() {}\n")], [["journeys/way.rs *"], []]);
+  write(WAY, "many!(others);\n");
+  assert.deepEqual(changedRustTests(root, packages(), [head()], WAY), [], "a check repeats what it did before");
+  commit(WAY, "many!(others);\n");
+  assert.deepEqual(of(WAY, "many!(others);\n"), []);
 });
 
 test("a program in another language inside of a test counts, also where it looks like an import or a comment", () => {

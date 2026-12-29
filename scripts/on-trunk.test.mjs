@@ -82,18 +82,18 @@ test("only a report that has its end says how often a test failed", () => {
   assert.deepEqual(countIn(said, PAGE, "/x"), { of: 3, failed: 2 });
   // By its place it counts on all devices, and a whole file with everything in it.
   assert.deepEqual([9, 5, 6].map(line => countIn(said, { file: PAGE.file, line }, "/x")), [{ of: 4, failed: 3 }, { of: 1, failed: 1 }, { of: 0, failed: 0 }]);
-  assert.deepEqual([countIn(said, { file: PAGE.file }, "/x"), countIn(said, { file: "web/tests/browser/b.spec.ts" }, "/x")], [{ of: 5, failed: 4 }, { of: 0, failed: 0 }]);
+  assert.deepEqual([countIn(said, { file: PAGE.file }, "/x"), countIn(said, { file: "web/tests/browser/b.spec.ts" }, "/x")], [{ of: 1, failed: 4 }, { of: 0, failed: 0 }]);
   // One that is skipped on each device is not hidden by the others.
   const asleep = structuredClone(said);
   asleep.suites[0].specs.push(spec("sleeps", ["phone", "skipped"], ["desktop", "skipped"]));
-  assert.deepEqual([countIn(asleep, { file: PAGE.file }, "/x"), countIn(asleep, { file: PAGE.file, line: 5 }, "/x"), countIn(asleep, PAGE, "/x")], [{ of: 0, failed: 0 }, { of: 1, failed: 1 }, { of: 3, failed: 2 }]);
-  // Nor by one of the same title in another group, or at another line. One that is meant for one device runs there.
-  const [twin, line, phone] = [["another group", "other", 5], ["a group", "one (tap)", 40], ["a group", "small", 5]].map(([group, title, line], at) => {
+  assert.deepEqual([countIn(asleep, { file: PAGE.file }, "/x"), countIn(asleep, { file: PAGE.file, line: 5 }, "/x"), countIn(asleep, PAGE, "/x")], [{ of: 0, failed: 4 }, { of: 1, failed: 1 }, { of: 3, failed: 2 }]);
+  // Nor by one of the same title in another group, or at another line, nor by one of the same loop. One that is meant for one device runs there.
+  const [twin, line, loop, phone] = [["another group", "other", 5], ["a group", "one (tap)", 40], ["a group", "one (key)", 9], ["a group", "small", 5]].map(([group, title, line], at) => {
     const its = structuredClone(said);
-    its.suites[0].suites.push({ title: group, specs: [{ ...spec(title, ["phone", at === 2 ? "expected" : "skipped"], ["desktop", "skipped"]), line }] });
+    its.suites[0].suites.push({ title: group, specs: [{ ...spec(title, ["phone", at === 3 ? "expected" : "skipped"], ["desktop", "skipped"]), line }] });
     return countIn(its, { file: PAGE.file }, "/x");
   });
-  assert.deepEqual([twin, line, phone], [{ of: 0, failed: 0 }, { of: 0, failed: 0 }, { of: 6, failed: 4 }]);
+  assert.deepEqual([twin, line, loop, phone].map(one => one.of), [0, 0, 0, 1]);
   // Where no browser begins, each test fails on every commit.
   for (const message of ["Error: browserType.launch: Executable doesn't exist at /x", "Error: browserType.launchPersistentContext: Target closed"]) {
     const none = structuredClone(said);
