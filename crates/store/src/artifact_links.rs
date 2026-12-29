@@ -18,6 +18,7 @@ use crate::{
     artifact_actions::ActionWords,
     artifacts::{ArtifactNewsView, NEWS_ROWS, news, place_of},
     commands::{Refusal, Tap, Tapped, Touches},
+    holds,
     leads::may_act,
     needs_person::{self as kept, NeedsPerson, held},
     pauses::{For, pace},
@@ -346,6 +347,7 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        holds::mark_if_held(&mut tx, tap.space, &ids.artifact).await?;
         kept::keep_resting(&mut tx, tap.space, &task, rests).await?;
         let project = project_of(&mut tx, tap.space, &task).await?;
         tap.record(&mut tx, &what, id, project.as_deref()).await?;

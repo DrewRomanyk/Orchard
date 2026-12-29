@@ -558,9 +558,11 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- `parts` is there if that reading said something about named parts, and `contains` if its kind can say
 -- whether it has the change of a task in it, with an answer for each that was asked. `was_draft` is 1 as
 -- soon as Orchard knows that it is or was a draft, and never 0 again: `draft_yeses` says when rules act
--- there. `held` is 1 while its source says that somebody holds its merge, and `held_version` the last
--- version that was held there or in Orchard, so nothing merges that by itself. `drafted_again` is the
--- highest number that its kind ever said for how often it was made a draft again. All times are Unix
+-- there. `hold` is what the last reading said about a hold on its merge at its source, or NULL if none said
+-- something since Orchard asks for it. `held_versions` are all that were held there or in Orchard, so
+-- nothing merges them by itself. `held_until` is there if a version can have come while it was held, and
+-- the first look with a higher number than that is the last one to add its version. `drafted_again` is
+-- the highest number that its kind ever said for how often it was made a draft again. All times are Unix
 -- milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
@@ -595,8 +597,9 @@ CREATE TABLE IF NOT EXISTS artifacts (
     parts TEXT CHECK (json_valid(parts)),
     contains TEXT CHECK (json_valid(contains)),
     was_draft INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1)),
-    held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
-    held_version TEXT,
+    hold TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown')),
+    held_versions TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(held_versions)),
+    held_until INTEGER,
     drafted_again INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
@@ -973,10 +976,16 @@ CREATE VIEW IF NOT EXISTS actions_for_owner AS
 SELECT x.space, x.id, x.artifact FROM open_actions x WHERE x.state IN ('asks', 'unsure')
 AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w, json_each(w.does) d
         WHERE w.space = x.space AND w.id = x.id AND d.value = 'merge')
-    AND EXISTS (SELECT 1 FROM artifacts a WHERE a.space = x.space AND a.id = x.artifact AND (a.held = 1
+    AND EXISTS (SELECT 1 FROM artifacts a WHERE a.space = x.space AND a.id = x.artifact AND (a.hold IS 'yes'
         OR EXISTS (SELECT 1 FROM needs_person n JOIN artifacts o ON o.space = n.space AND o.id = n.artifact
             WHERE n.space = a.space AND n.ended_at IS NULL
-            AND (o.id = a.id OR lower(o.link) = lower(a.link))))))
+            AND (o.id = a.id OR lower(o.link) = lower(a.link)))
+        -- The same as `STILL_READ` in `holds.rs`.
+        OR EXISTS (SELECT 1 FROM artifacts o JOIN artifact_links l ON l.space = o.space AND l.artifact = o.id
+            JOIN tasks t ON t.space = l.space AND t.id = l.task
+            WHERE o.space = a.space AND lower(o.link) = lower(a.link) AND o.hold = 'yes' AND l.ended IS NULL
+            AND NOT EXISTS (SELECT 1 FROM archived_projects p
+                WHERE p.space = t.space AND p.project = t.project)))))
 UNION ALL
 SELECT r.space, r.action, r.artifact FROM action_requests r
 JOIN artifacts a ON a.space = r.space AND a.id = r.artifact

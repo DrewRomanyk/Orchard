@@ -44,10 +44,12 @@ function no(why) {
 
 /**
  * The very last question before a merge. It comes after the yes of Orchard, because that can take over a minute, and
- * GitHub has no way to merge only if a label is not there.
+ * GitHub has no way to merge only if a label is not there. Nor does it compare the commit for a comment that a bot
+ * waits for.
  */
-async function notHeld(host, id, settings) {
-  const { node, hidden } = await graphql(host, `query($id: ID!) { node(id: $id) { ... on PullRequest { ${LABELS} } } }`, { id });
+async function notHeld(host, id, version, settings) {
+  const { node, hidden } = await graphql(host, `query($id: ID!) { node(id: $id) { ... on PullRequest { headRefOid ${LABELS} } } }`, { id });
+  if (node?.headRefOid !== version) no("Somebody changed it since you looked. Nothing was merged.");
   const { on, by } = heldBy(node, hidden, settings);
   if (on) no(`It is on hold: ${by}. Nothing was merged.`);
   if (on === null) no("GitHub does not show all of its labels, so nobody can tell whether it is on hold. Nothing was merged.");
@@ -123,7 +125,7 @@ const actions = {
 export async function act(host, id, { artifact: { version }, action, input, operation, account, settings, merges }, mayI) {
   permission = mayI;
   // A comment can merge too, where a bot does it.
-  if (merges || action === "merge") stillFree = () => notHeld(host, id, settings);
+  if (merges || action === "merge") stillFree = () => notHeld(host, id, version, settings);
   try {
     const pr = account ? await checked(host, id, account) : await ask(host, id, NOW);
     if (!pr) return { accountChanged: "The signed-in account changed. Check again." };

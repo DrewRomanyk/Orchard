@@ -2,7 +2,7 @@
   "why": "Only the newest run of a workflow counts, and only if something started it that GitHub counts",
   "steps": [
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -219,7 +219,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -448,7 +448,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -665,7 +665,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -870,7 +870,7 @@
       "events": ["checks_passed"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",

@@ -113,12 +113,17 @@ fn a_kind_can_say_what_stands_in_the_way_of_a_merge() {
     let folder = example();
     let merge = json!({"hold": "held", "heldBy": "by",
         "unopposed": [{"field": "percent", "atMost": 0}],
-        "checked": [{"field": "held", "is": false}],
-        "reviewed": [{"field": "percent", "atLeast": 0}]});
+        "checked": [{"field": "test", "is": "passed"}],
+        "reviewed": [{"field": "approvals", "atLeast": 1}]});
     change(&folder, "kind.json", |kind| {
         let fields = kind["fields"].as_array_mut().unwrap();
         fields.push(json!({"name": "held", "title": "Held", "type": "yes_no"}));
         fields.push(json!({"name": "by", "title": "By", "type": "text"}));
+        fields.push(
+            json!({"name": "approvals", "title": "Approvals", "type": "number",
+            "perVersion": true}),
+        );
+        kind["actions"][0]["asksBefore"] = json!(true);
         kind["merge"] = merge;
     });
     let read = Kind::load(folder.path()).unwrap().merge.unwrap();
@@ -128,12 +133,18 @@ fn a_kind_can_say_what_stands_in_the_way_of_a_merge() {
     assert_eq!((read.under_way.len(), read.no_checks.len()), (0, 0));
     // Whoever writes a text could then say that it was reviewed.
     let others = json!([{"field": "by", "is": "kim"}]);
+    // An approval of an older version is none of this one.
+    let older = json!([{"field": "percent", "atLeast": 1}]);
     let wrong = [
         ("hold", json!("by"), "yes_no"),
         ("heldBy", json!("held"), "is no text"),
         ("checked", json!([]), "one in reviewed"),
         ("reviewed", json!([]), "one in reviewed"),
+        ("unopposed", json!([]), "one in reviewed"),
         ("reviewed", others, "words of others"),
+        ("checked", older.clone(), "without perVersion"),
+        ("noChecks", older.clone(), "without perVersion"),
+        ("reviewed", older, "without perVersion"),
         (
             "underWay",
             json!([{"field": "none", "is": true}]),
@@ -150,6 +161,12 @@ fn a_kind_can_say_what_stands_in_the_way_of_a_merge() {
         assert!(said.contains(why), "{name}: {said}");
         change(&folder, "kind.json", |kind| kind["merge"] = before);
     }
+    // Somebody can put it on hold in the last moment, and only this lets Orchard say so.
+    change(&folder, "kind.json", |kind| {
+        kind["actions"][0]["asksBefore"] = json!(false);
+    });
+    let said = Kind::load(folder.path()).unwrap_err().to_string();
+    assert!(said.contains("asksBefore"), "{said}");
     let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
     let merge = |kind| Kind::load(&own.join(kind)).unwrap().merge;
     assert_eq!(merge("pull-request").unwrap().hold, "on_hold");
@@ -686,6 +703,17 @@ fn a_share_names_a_way_to_give_it_and_one_to_take_it_away() {
         kind["actions"][0]["later"] = json!({"happened": [{"field": "state", "is": "on"}]});
     });
     assert!(Kind::load(folder.path()).is_err());
+    // A schedule asks nobody for a hold.
+    change(&folder, "kind.json", |kind| {
+        let action = kind["actions"][0].as_object_mut().unwrap();
+        action.remove("later");
+        action["name"] = json!("merge_more");
+        for part in ["set", "off"] {
+            kind["share"][part]["action"] = json!("merge_more");
+        }
+    });
+    let said = Kind::load(folder.path()).unwrap_err().to_string();
+    assert!(said.contains("counts as a merge"), "{said}");
 }
 
 /// Whoever cannot tell whether it is off cannot tell its share.

@@ -97,7 +97,7 @@ pub use drafts::{
 };
 pub use drops::{Dropping, TakingUp};
 pub use favorites::Favorite;
-pub use holds::{HoldView, merges};
+pub use holds::{HeldElsewhere, HoldView, merges};
 pub use home::{Ranks, Step};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
@@ -627,10 +627,15 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("results", "draft_kept_by", "INTEGER"),
         (
             "artifacts",
-            "held",
-            "INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1))",
+            "hold",
+            "TEXT CHECK (hold IN ('none', 'no', 'yes', 'unknown'))",
         ),
-        ("artifacts", "held_version", "TEXT"),
+        (
+            "artifacts",
+            "held_versions",
+            "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(held_versions))",
+        ),
+        ("artifacts", "held_until", "INTEGER"),
         (
             "needs_person",
             "artifact",

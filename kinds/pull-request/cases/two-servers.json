@@ -6,13 +6,13 @@
         "question": "look",
         "artifacts": [
           {
-            "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+            "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
           },
           {
-            "id": "git.cafe.example/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+            "id": "git.cafe.example/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
           },
           {
-            "id": "git.nobody.example/PR_kwAE", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+            "id": "git.nobody.example/PR_kwAE", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
           }
         ]
       },
@@ -664,7 +664,7 @@
         },
         "action": "close",
         "input": {},
-        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -729,7 +729,7 @@
         },
         "action": "close",
         "input": {},
-        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [],
       "answers": [

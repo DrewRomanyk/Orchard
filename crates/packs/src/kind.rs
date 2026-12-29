@@ -19,6 +19,7 @@ use orchard_core::{
     effective::{Later, MINUTES, OfKind, Part, PartState, Ready},
     merging::MergeOf,
     moment::{moment, moment_of},
+    needs_person::{Action, Does},
 };
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
@@ -402,7 +403,6 @@ struct MergeFile {
     held_by: String,
     #[serde(default)]
     under_way: Vec<ConditionFile>,
-    #[serde(default)]
     unopposed: Vec<ConditionFile>,
     checked: Vec<ConditionFile>,
     #[serde(default)]
@@ -761,7 +761,7 @@ impl Kind {
         let steps = steps.collect::<Result<_, _>>()?;
         count("actions", file.actions.len(), 0, 16)?;
         check_names("actions", file.actions.iter().map(|one| &one.name))?;
-        let asks_before = file
+        let asks_before: BTreeSet<String> = file
             .actions
             .iter()
             .filter(|a| a.asks_before)
@@ -781,8 +781,23 @@ impl Kind {
         let draft = file.draft.map(|one| draft(one, &fields, &actions));
         let draft = draft.transpose()?;
         let merge = file.merge.map(|one| merge(one, &fields)).transpose()?;
+        // The owner can turn any of them into one that merges, such as a comment for a bot.
+        let asks = |one: &KindAction| asks_before.contains(&one.name);
+        ensure(merge.is_none() || actions.iter().all(asks), || {
+            "a kind with merge needs asksBefore in every action, because somebody can put it on hold in \
+             the last moment"
+                .into()
+        })?;
         let share = file.share.map(|one| by_share(one, &fields, &actions));
         let share = share.transpose()?;
+        for step in share.iter().flat_map(|share| [&share.set, &share.off]) {
+            let action = actions.iter().find(|one| one.name == *step);
+            ensure(!action.is_some_and(|one| merges(&file.name, one)), || {
+                format!(
+                    "share cannot use {step}, because that counts as a merge and no schedule merges anything"
+                )
+            })?;
+        }
         ensure(draft.is_none() || share.is_none(), || {
             "a kind cannot have both draft and share: a schedule moves a share by itself, and nothing \
              acts by itself at a draft"
@@ -2100,20 +2115,52 @@ fn merge(file: MergeFile, fields: &[Titled]) -> Result<MergeOf, String> {
     ensure(has(&file.held_by, &[Type::Text, Type::LongText]), || {
         "merge.heldBy names a field that is not there, or that is no text".into()
     })?;
-    // Without a condition everything would count as checked or reviewed.
+    // Without a condition everything would count as that.
     ensure(
-        !file.checked.is_empty() && !file.reviewed.is_empty(),
-        || "merge needs a condition in checked and one in reviewed".into(),
+        !file.unopposed.is_empty() && !file.checked.is_empty() && !file.reviewed.is_empty(),
+        || "merge needs a condition in unopposed, one in checked and one in reviewed".into(),
     )?;
+    // What an older version has would count for the newest one.
+    let of_this_version = |what: &str, given| {
+        let all = conditions(what, given, fields)?;
+        let of_it = |one: &Condition| match &one.of {
+            Of::Field(name) => {
+                let mut fields = fields.iter().map(|one| &one.field);
+                fields.any(|one| one.name == *name && one.per_version)
+            }
+            Of::Part(_) => true,
+        };
+        ensure(all.iter().all(of_it), || {
+            format!(
+                "{what} names a field without perVersion, so what an older version has would count"
+            )
+        })?;
+        Ok::<_, String>(all)
+    };
     Ok(MergeOf {
         hold: file.hold,
         held_by: file.held_by,
         under_way: conditions("merge.underWay", file.under_way, fields)?,
         unopposed: conditions("merge.unopposed", file.unopposed, fields)?,
-        checked: conditions("merge.checked", file.checked, fields)?,
-        no_checks: conditions("merge.noChecks", file.no_checks, fields)?,
-        reviewed: conditions("merge.reviewed", file.reviewed, fields)?,
+        checked: of_this_version("merge.checked", file.checked)?,
+        no_checks: of_this_version("merge.noChecks", file.no_checks)?,
+        reviewed: of_this_version("merge.reviewed", file.reviewed)?,
     })
+}
+
+/// Whether this one counts as a merge as its kind has it, see [`Does::all`]. Turning a flag off is no
+/// reason to look away here.
+fn merges(kind: &str, action: &KindAction) -> bool {
+    let none = Values::new();
+    let does = Does {
+        kind,
+        name: &action.name,
+        runs: &action.name,
+        later: action.later.as_ref(),
+        share: None,
+        said: [&none, &none],
+    };
+    does.all().contains(&Action::Merge)
 }
 
 /// Whoever turns off or gives a share has nothing else to say, so everything has to be here.

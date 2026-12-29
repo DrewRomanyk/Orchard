@@ -6,7 +6,7 @@
         "question": "look",
         "artifacts": [
           {
-            "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" },
+            "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" },
             "follow": [
               { "name": "cafe/merge", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "own": true },
               { "name": "cafe/e2e", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
@@ -327,7 +327,7 @@
       "ask": {
         "question": "look",
         "artifacts": [
-          { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }, "follow": [{ "name": "cafe/merge", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "own": true }] }
+          { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }, "follow": [{ "name": "cafe/merge", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "own": true }] }
         ]
       },
       "outside": [
@@ -555,7 +555,7 @@
       "ask": {
         "question": "look",
         "artifacts": [
-          { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }, "follow": [{ "name": "cafe/merge", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "own": true }] }
+          { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }, "follow": [{ "name": "cafe/merge", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "own": true }] }
         ]
       },
       "outside": [
@@ -743,7 +743,7 @@
       "ask": {
         "question": "look",
         "artifacts": [
-          { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }, "follow": [{ "name": "cafe/merge", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "own": true }] }
+          { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }, "follow": [{ "name": "cafe/merge", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "own": true }] }
         ]
       },
       "outside": [
