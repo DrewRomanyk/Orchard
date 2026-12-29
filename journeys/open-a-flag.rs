@@ -709,14 +709,17 @@ fn a_number_from_an_older_answer_opens_no_flag_further() {
             sleep(Duration::from_millis(50));
         }
     };
-    measured(1);
-    // Nobody asks a second time before the first answer was dealt with.
-    shop.passes(MINUTE, 0.01);
-    measured(2);
+    // The second answer is about the whole day. Nobody asks again before that one was dealt with.
+    for times in 1..=3 {
+        measured(times);
+        if times < 3 {
+            shop.passes(HOUR, 0.01);
+        }
+    }
     assert_eq!(shop.flag(), (true, 10), "{}", rollout(&host, &task));
 
     changed("03");
-    shop.passes(MINUTE, 0.01);
+    shop.passes(HOUR, 0.01);
     until_share(&shop, &host, &task, 100);
     host.stop();
 }
