@@ -242,6 +242,7 @@ fn only_what_the_project_ignores_goes_before_the_edits_are_kept() {
         desk.write(file, "Changed");
     }
     // The owner's own settings and those of this folder ignore more, and nobody asks them.
+    fs::create_dir_all(desk.folder.join(".git/info")).unwrap();
     fs::write(desk.folder.join(".git/info/exclude"), "new.txt\n").unwrap();
     for inner in ["real", "target/inner"] {
         git(&desk.folder, &["init", "-q", inner]);
