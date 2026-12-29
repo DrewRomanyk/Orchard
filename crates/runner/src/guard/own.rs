@@ -1,9 +1,10 @@
 //! The Host's own short commands need all three streams, including stdin. Like the leash,
 //! this guard watches its parent. Unlike a worker it never has to be found again by number.
 //!
-//! If the Host is gone or gives a command up, everything ends that the command started. If the command
-//! ends by itself, the caller decides what goes on: nothing, what [`leave_detached`] allows, or
-//! all of it with [`leave_background`]. With [`ask_first`] it decides that only after the end.
+//! If the Host is gone, closes or gives a command up, everything ends that the command started. If
+//! the command ends by itself, the caller decides what goes on: nothing, what [`leave_detached`]
+//! allows, or all of it with [`leave_background`]. With [`ask_first`] it decides that only after the
+//! end.
 
 use std::{
     env,
@@ -44,6 +45,65 @@ pub fn install() -> io::Result<()> {
 /// Demo setup runs before the data folder exists. From here on, recovery waits for us.
 pub fn in_folder(lock: &Path) {
     LOCK.set(lock.into()).expect("only one data folder");
+}
+
+/// Every guard that holds this lock ends its command from now on, and a new one starts nothing. Whoever
+/// has the lock alone later takes that back with [`reopen`].
+pub fn close(lock: &File) -> io::Result<()> {
+    lock.set_len(1)
+}
+
+/// See [`close`].
+pub fn reopen(lock: &File) -> io::Result<()> {
+    lock.set_len(0)
+}
+
+fn closes(lock: Option<&File>) -> bool {
+    let about = lock.and_then(|lock| lock.metadata().ok());
+    about.is_some_and(|about| about.len() > 0)
+}
+
+/// The guards that hold this lock or wait for it, by what the system says of their commands. Only to
+/// name them: any program can call itself like that.
+pub fn with_lock(lock: &Path) -> io::Result<Vec<u32>> {
+    #[cfg(target_os = "linux")]
+    {
+        let is_one = |all: &[u8]| {
+            let mut words = all.split(|byte| *byte == 0).skip(1);
+            words.next() == Some(b"guard-own")
+                && words.nth(1) == Some(lock.as_os_str().as_encoded_bytes())
+        };
+        let all = fs::read_dir("/proc")?.filter_map(|entry| {
+            let entry = entry.ok()?;
+            let id = entry.file_name().to_str()?.parse().ok()?;
+            is_one(&fs::read(entry.path().join("cmdline")).ok()?).then_some(id)
+        });
+        Ok(all.collect())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        // Without a guard, because none starts anything while the Host closes.
+        let output = crate::group::listed(
+            Command::new("/bin/ps")
+                .args(["-x", "-ww", "-o", "pid=,command="])
+                .env_clear(),
+            Duration::from_secs(2),
+        )?;
+        let is_one = |command: &str| {
+            let rest = command
+                .split_once(" guard-own ")
+                .map_or("", |(_, rest)| rest);
+            let after = rest.split_once(' ').map_or("", |(_, after)| after);
+            let after = after.strip_prefix(&*lock.to_string_lossy());
+            after.is_some_and(|after| after.starts_with(' '))
+        };
+        let text = String::from_utf8_lossy(&output.stdout);
+        let ids = text.lines().filter_map(|line| {
+            let (id, command) = line.trim_start().split_once(' ')?;
+            is_one(command).then(|| id.parse().ok()).flatten()
+        });
+        Ok(ids.collect())
+    }
 }
 
 pub fn command(program: impl AsRef<OsStr>) -> Command {
@@ -255,7 +315,13 @@ fn run() -> io::Result<u8> {
     signal_hook::flag::register(SIGCHLD, Arc::new(AtomicBool::new(false)))?;
     #[cfg(target_os = "linux")]
     rustix::process::set_child_subreaper(Some(rustix::process::getpid()))?;
-    if parent_id() != parent || stop.load(Ordering::Relaxed) || force.load(Ordering::Relaxed) {
+    if closes(lock.as_ref()) {
+        // No code, because that could count as an answer of the command that never ran.
+        signal_hook::low_level::emulate_default_handler(Signal::KILL.as_raw())?;
+    }
+    let given_up =
+        || parent_id() != parent || force.load(Ordering::Relaxed) || closes(lock.as_ref());
+    if given_up() || stop.load(Ordering::Relaxed) {
         return Ok(1);
     }
     // Without a name for this start of the computer the mark simply holds for longer.
@@ -283,7 +349,7 @@ fn run() -> io::Result<u8> {
     #[cfg(not(target_os = "linux"))]
     let mut found = false;
     while !crate::group::has_ended(child.id())? {
-        if parent_id() != parent || force.load(Ordering::Relaxed) {
+        if given_up() {
             #[cfg(not(target_os = "linux"))]
             {
                 // Standing still, it can neither start another one after this look nor end by itself.
@@ -300,7 +366,7 @@ fn run() -> io::Result<u8> {
         delay = (delay * 2).min(Duration::from_millis(20));
     }
     // The leader is our unreaped child until after the last signal.
-    let interrupted = parent_id() != parent || force.load(Ordering::Relaxed);
+    let interrupted = given_up();
     if interrupted || after != "leave" {
         let _ = kill_process_group(group, Signal::KILL);
     }
@@ -310,7 +376,7 @@ fn run() -> io::Result<u8> {
         // Its group is gone, so nothing of that can still write.
         let _ = report.iter_mut().try_for_each(|pipe| pipe.write_all(b"."));
         while !kept.load(Ordering::Relaxed) {
-            if parent_id() != parent || force.load(Ordering::Relaxed) {
+            if given_up() {
                 refused = true;
                 break;
             }
@@ -318,9 +384,7 @@ fn run() -> io::Result<u8> {
         }
     }
     #[cfg(not(target_os = "linux"))]
-    if refused
-        || !kept.load(Ordering::Relaxed) && (parent_id() != parent || force.load(Ordering::Relaxed))
-    {
+    if refused || !kept.load(Ordering::Relaxed) && given_up() {
         while !tree
             .stop_others(&mut || {})
             .is_ok_and(|left| left.is_empty())

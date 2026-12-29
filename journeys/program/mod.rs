@@ -570,6 +570,17 @@ impl Orchard {
         wait_for_death(&mut command.stdout(Stdio::null()).spawn().unwrap());
     }
 
+    /// What it says when it does not start.
+    pub fn refuses(place: &Place, variables: &[(&str, &str)]) -> String {
+        let program = own(env!("CARGO_BIN_EXE_orchard"));
+        let ended = Self::command(&program, place, variables)
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert_eq!(ended.status.code(), Some(1), "{ended:?}");
+        String::from_utf8(ended.stderr).unwrap()
+    }
+
     /// What a tool said about itself is old at once.
     pub fn start_with_old_answers(place: &Place) -> Self {
         Self::start_as(place, Some(("ORCHARD_ANSWERS_AGE", "1")))

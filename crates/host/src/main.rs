@@ -330,6 +330,12 @@ fn serve(mut serve: Serve) -> Result<(), Stop> {
     let outcome = runtime.block_on(host(&serve, &data, path, demo.as_ref()));
     // Before the folder is given back, so nothing of this Host can still write to it.
     runtime.shutdown_timeout(Duration::from_secs(1));
+    if let Some(who) = data.end_programs() {
+        eprintln!(
+            "Something that Orchard started has not ended yet ({who}). It was told to, and the next \
+             start waits for it."
+        );
+    }
     drop(data);
     outcome
 }

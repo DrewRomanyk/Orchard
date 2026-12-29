@@ -1085,6 +1085,36 @@ fn recovery_waits_for_the_last_guard() {
     });
 }
 
+/// A thread of the Host can still want something when it closes. No code may look like an answer.
+#[test]
+fn a_guard_starts_nothing_for_a_host_that_closes() {
+    use orchard_host::data::DataFolder;
+    use std::os::unix::process::ExitStatusExt;
+    let place = Place::new();
+    let data = place.data();
+    let ran = place.path("ran");
+    let guarded = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_orchard"))
+            .args(["guard-own", &std::process::id().to_string()])
+            .arg(data.join("programs.lock"))
+            .args(["/bin/sh", "sh", "-c", "echo > \"$0\""])
+            .arg(&ran)
+            .status()
+            .unwrap()
+    };
+    let folder = DataFolder::open(&data).unwrap();
+    assert!(guarded().success());
+    fs::remove_file(&ran).unwrap();
+    assert_eq!(folder.end_programs(), None);
+    drop(folder);
+    let refused = guarded();
+    assert_eq!(refused.signal(), Some(9), "{refused}");
+    assert!(!ran.exists());
+    // The next Host takes that back.
+    let _next = DataFolder::open(&data).unwrap();
+    assert!(guarded().success());
+}
+
 #[test]
 fn the_browser_of_a_finished_token_command_can_go_on() {
     let outside = Outside::new();

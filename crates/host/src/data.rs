@@ -9,9 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use orchard_runner::guard::own;
+
 use crate::{
     Door, HostKey,
     link::{self, Links},
+    orchard::fault,
 };
 pub(crate) use private::{open_file, open_lock, replace};
 
@@ -19,11 +22,24 @@ pub(crate) use private::{open_file, open_lock, replace};
 /// holds the lock too. That is not another Orchard.
 const LEFT_BEHIND: Duration = Duration::from_secs(5);
 
+/// How long this Host waits at its end for what it started. Usually that takes no time at all. Together
+/// with all that comes before it, it has to be over before a service manager uses force.
+const LAST_PROGRAMS: Duration = Duration::from_secs(10);
+
+/// How long the next Host waits for the same. Nobody looks at a service that starts, and one that
+/// fails this slowly is started again as often as it takes.
+const OLD_PROGRAMS: Duration = Duration::from_secs(60);
+
+/// When it says that it waits.
+const SOON: Duration = Duration::from_secs(2);
+
 /// The data folder, held by this process alone for as long as this value lives.
 #[derive(Debug)]
 pub struct DataFolder {
     path: PathBuf,
     _lock: File,
+    /// Each guard of the Host's own short commands shares it until all of its command has ended.
+    programs: File,
 }
 
 impl DataFolder {
@@ -63,8 +79,39 @@ impl DataFolder {
         let programs = path.join("programs.lock");
         let old = private::open_lock(&programs)?;
         private::check(&programs, &old.metadata()?)?;
-        old.lock()?;
-        Ok(Self { path, _lock: lock })
+        let limit = fault::limit("old programs", OLD_PROGRAMS);
+        let ended = have_ended(&old, limit, || {
+            let who = who(&programs);
+            eprintln!("What an earlier Orchard started has not ended yet ({who}). Waiting for it.");
+        })?;
+        if !ended {
+            return Err(refused(format!(
+                "What an earlier Orchard started has still not ended ({}). Orchard uses {} only \
+                 after that, because both could change the same files. Look at what that process \
+                 runs. End that first and then the process, and start again.",
+                who(&programs),
+                path.display()
+            )));
+        }
+        own::reopen(&old)?;
+        old.unlock()?;
+        Ok(Self {
+            path,
+            _lock: lock,
+            programs: old,
+        })
+    }
+
+    /// Ends every short command of this Host that still runs, with all that it started, and lets none
+    /// begin any more. What has not ended in time, in words. Nothing else of the Host may run now.
+    pub fn end_programs(&self) -> Option<String> {
+        // Without the word they still end as soon as this process has.
+        let _ = own::close(&self.programs);
+        let limit = fault::limit("last programs", LAST_PROGRAMS);
+        match have_ended(&self.programs, limit, || {}) {
+            Ok(true) => None,
+            _ => Some(who(&self.path.join("programs.lock"))),
+        }
     }
 
     /// The folder itself, for what a command changes there while a Host may run.
@@ -123,6 +170,38 @@ impl DataFolder {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+}
+
+/// Whether every guard let go of this lock in time. Then this process has it alone.
+fn have_ended(programs: &File, limit: Duration, still_waits: impl FnOnce()) -> io::Result<bool> {
+    let began = Instant::now();
+    let mut still_waits = Some(still_waits);
+    loop {
+        match programs.try_lock() {
+            Ok(()) => return Ok(true),
+            Err(fs::TryLockError::Error(error)) => return Err(error),
+            Err(fs::TryLockError::WouldBlock) => {}
+        }
+        if began.elapsed() >= limit {
+            return Ok(false);
+        }
+        if began.elapsed() >= SOON
+            && let Some(say) = still_waits.take()
+        {
+            say();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn who(programs: &Path) -> String {
+    let ids = own::with_lock(programs).unwrap_or_default();
+    let ids: Vec<_> = ids.iter().map(ToString::to_string).collect();
+    match &*ids {
+        [] => "nobody can tell which process it is".into(),
+        [one] => format!("process {one}"),
+        more => format!("processes {}", more.join(", ")),
     }
 }
 
