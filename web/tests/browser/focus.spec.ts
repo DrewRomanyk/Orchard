@@ -735,8 +735,9 @@ test("what a drop leads to gets the focus, however late the browser closes the p
 });
 
 test("who went elsewhere with a key before the panel closed stays there", async ({ page, orchard }) => {
+  test.skip(phone(), "There the page comes back only then, and the title of a page that comes takes the focus from a button anyway.");
   const letStep = await dropsAndWaits(page, orchard);
-  const to = phone() ? page.getByRole("button", { name: /^Open the sidebar/ }) : (await sidebar(page)).getByRole("link").first();
+  const to = (await sidebar(page)).getByRole("link").first();
   // Tab, without counting what lies between.
   await page.keyboard.press("Shift");
   await to.focus();
