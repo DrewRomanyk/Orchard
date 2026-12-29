@@ -44,7 +44,8 @@ function gitHub(path) {
   else if (what === "graphql") {
     const one = now.pulls.find(one => args.includes(`number=${one.number}`));
     if (!/itemTypes:\[HEAD_REF_FORCE_PUSHED_EVENT,HEAD_REF_DELETED_EVENT\]/.test(fields.query)) process.exit(1);
-    answer({ data: { repository: { pullRequest: { timelineItems: { nodes: one.pushedOver ? [{ __typename: "HeadRefForcePushedEvent" }] : [] } } } } });
+    // `true`: the branch was deleted once, and GitHub does not say what it was at.
+    answer({ data: { repository: { pullRequest: { timelineItems: { pageInfo: { hasNextPage: Boolean(one.hasMore) }, nodes: one.pushedOver === true ? [{}] : (one.pushedOver ?? []).map(oid => ({ beforeCommit: { oid } })) } } } } });
   } else if (group === "api" && what.includes("/pulls/")) {
     const one = now.pulls.find(one => what.endsWith(`/pulls/${one.number}`)), here = { id: 7, full_name: "somebody/some" };
     answer({ state: one.state === "OPEN" ? "open" : "closed", user: { login: "somebody" }, ...one.asked, head: { sha: one.headRefOid, repo: here, ...one.asked?.head }, base: { repo: here, ...one.asked?.base } });
@@ -822,6 +823,65 @@ test("a red Mac's part from before trunk was merged in stops the merge until a l
   }
   ofMac(head, "success", "Passed the Mac's part: 5 tests");
   works("merge", "1");
+});
+
+test("a red Mac's part at any commit of a change stops the merge until a later one passed, whatever came after it", () => {
+  const ofMac = (at, state, words) => says(at, state, words, { context: "Mac" }), PASSED = "Passed the Mac's part: 5 tests", onTrunk = trunk({ "b.txt": "b\n" });
+  // One of trunk is none of the change.
+  ofMac(onTrunk, "failure", "Failed: process of_trunk");
+  pull();
+  const fresh = hub();
+  works("merge", "1");
+  write(join(root, "hub.json"), JSON.stringify(fresh));
+  const red = pull(), isRed = new RegExp(`^#1 is red on a Mac, because the Mac's part did not pass at ${red.slice(0, 7)}: Failed: process a_guard\\. Only a pass at a later commit takes that back\\. On a Mac: node scripts/merge\\.mjs mac 1$`, "m");
+  ofMac(red, "failure", "Failed: process a_guard");
+  const later = pull({ "c.txt": "c\n" }, { onto: red }), last = pull({}, { onto: later });
+  refuses(isRed);
+  assert.match(works("status", "1"), new RegExp(`\\n  red on a Mac at ${red.slice(0, 7)}: Failed: process a_guard`));
+  // Trunk as the first parent, and the change as the second. Then the same with a part of the change that passed, which has nothing of the red one.
+  const beside = commit({ "d.txt": "d\n" }, { onto: "origin/trunk", branch: "beside" });
+  ofMac(beside, "success", PASSED);
+  for (const [one, other] of [["origin/trunk", last], [beside, last], [last, beside]]) {
+    git("checkout", "--quiet", "--detach", one);
+    git("merge", "--quiet", "--no-ff", "-m", "Both", other);
+    pull({}, { onto: git("rev-parse", "HEAD") });
+    refuses(isRed);
+  }
+  // A pass before it says nothing of it, and one after it does, also with more commits on top.
+  pull({}, { onto: last });
+  ofMac(git("rev-parse", `${red}^`), "success", PASSED);
+  refuses(isRed);
+  ofMac(later, "success", PASSED);
+  works("merge", "1");
+});
+
+test("a red Mac's part that somebody pushed over stops the merge until the last commit passed, and so does one that GitHub cannot show", () => {
+  const ofMac = (at, state, words) => says(at, state, words, { context: "Mac" }), PASSED = "Passed the Mac's part: 5 tests", UNKNOWN = /^Somebody took commits out of #1, or GitHub does not answer whether they did, .* a pass at \w{7} does\. On a Mac: node scripts\/merge\.mjs mac 1$/m;
+  const red = pull(), gone = pull({ "c.txt": "c\n" }, { onto: red }), head = pull({ "a.txt": "again\n" });
+  edit(one => one.pushedOver = [gone]);
+  const quiet = hub(), back = () => write(join(root, "hub.json"), JSON.stringify(quiet));
+  works("merge", "1");
+  for (const at of [red, gone]) {
+    back();
+    ofMac(at, "failure", "Failed: process a_guard");
+    refuses(new RegExp(`^#1 is red on a Mac, because the Mac's part did not pass at ${at.slice(0, 7)}: Failed: process a_guard`));
+    ofMac(head, "success", PASSED);
+    works("merge", "1");
+  }
+  back();
+  ofMac(red, "failure", "Failed: process a_guard");
+  ofMac(gone, "success", PASSED);
+  works("merge", "1");
+  for (const how of [one => one.pushedOver = true, one => one.hasMore = true, one => one.pushedOver = [gone, "f".repeat(40)]]) {
+    back();
+    edit(how);
+    refuses(UNKNOWN);
+    ofMac(head, "success", PASSED);
+    works("merge", "1");
+  }
+  back();
+  change(now => now.isSilent = ["graphql"]);
+  refuses(UNKNOWN);
 });
 
 test("nobody's code runs or merges here who may not write here, and nothing of it is fetched, also on a Mac", () => {

@@ -20,7 +20,7 @@
 // because it may say no in words that no script knows. One that says nothing against the merge begins with "Answer".
 //
 // The Mac's part goes on counting like a review, unless somebody pushed over the branch. Then it has to be of the last commit. Once a test
-// failed there, that commit stays red, whatever a second run says. A run that broke by itself is no result and may run again.
+// failed there, that commit stays red, whatever a second run says, and the change merges only after a later one passed. A run that broke by itself is no result and may run again.
 //
 // It judges by the scripts of main, so run it in a copy that stands there. docs/decisions/005-join.md has the reasons.
 import { execFileSync, spawn } from "node:child_process";
@@ -158,13 +158,16 @@ function* onlyMerged(head) {
   }
 }
 const isOnlyMerged = (commit, head) => onlyMerged(head).some(at => at === commit);
-const TAKEN_OUT = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){timelineItems(first:1,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT,HEAD_REF_DELETED_EVENT]){nodes{__typename}}}}}";
-/** Whether every commit that this pull request ever had is still in it. If GitHub does not say so, that is a no. */
-function hasAllItHad(number) {
+const TAKEN_OUT = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){timelineItems(first:100,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT,HEAD_REF_DELETED_EVENT]){pageInfo{hasNextPage} nodes{... on HeadRefForcePushedEvent{beforeCommit{oid}}}}}}}";
+/** The commits that somebody pushed over, each the last one of the branch until then. `isAll` is false if GitHub does not say so of every one. */
+function takenOut(number) {
   try {
-    return JSON.parse(gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", `number=${number}`, "-f", `query=${TAKEN_OUT}`)).data.repository.pullRequest.timelineItems.nodes.length === 0;
+    const { nodes, pageInfo } = JSON.parse(gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", `number=${number}`, "-f", `query=${TAKEN_OUT}`)).data.repository.pullRequest.timelineItems;
+    const tips = [...new Set(nodes.map(one => one.beforeCommit?.oid).filter(Boolean))];
+    if (tips.length > 0) fetch(...tips);
+    return { tips, isAll: !pageInfo.hasNextPage && nodes.every(one => one.beforeCommit?.oid), isUntouched: nodes.length === 0 };
   } catch {
-    return false;
+    return { tips: [], isAll: false, isUntouched: false };
   }
 }
 /** What a Mac says of a commit, by all its statuses. One red counts more than any green, before it or after it, or a second try would hide it. */
@@ -173,19 +176,25 @@ function macOf(statuses) {
   return its.find(one => one.state === "failure") ?? its[0];
 }
 /**
- * What a Mac last said of the change, and at which commit. A red one counts until a later commit passed, whatever else is unknown: a later run
- * without a result takes no red one back. An earlier yes counts only if no later no can be missing. That one could stand at a commit that
- * somebody took out of the branch, for example to merge `main` again.
+ * What a Mac last said of the change, and at which commit. A red one at any commit of its own counts until a later one passed, whatever came
+ * between them, or whoever repairs a remark of a review would lose it. The same holds for one that somebody pushed over, and there only a yes
+ * at the last commit is surely later. `canMiss` says that a red one may stand where GitHub shows nothing. A yes from before `main` was
+ * merged in counts only if nobody ever pushed over the branch.
  */
 function macsLast(number, head) {
-  let none;
-  for (const at of onlyMerged(head)) {
-    const its = macOf(statusesOf(at)), found = its && { ...its, at };
-    if (found?.state === "failure") return found;
-    if (found?.state === "success") return none ?? (at === head || hasAllItHad(number) ? found : undefined);
-    none ??= found;
-  }
-  return none;
+  const asked = new Map(), saidOf = at => asked.get(at) ?? asked.set(at, macOf(statusesOf(at)) ?? {}).get(at), passed = [];
+  const redIn = (...which) => git("rev-list", "--topo-order", ...which, `^${ORIGINS}`).split("\n").filter(Boolean).find((at) => {
+    if (passed.some(later => isBefore(at, later))) return false;
+    if (saidOf(at).state === "success") passed.push(at);
+    return saidOf(at).state === "failure";
+  });
+  const red = redIn(head);
+  if (red) return { ...saidOf(red), at: red };
+  if (saidOf(head).state === "success") return { ...saidOf(head), at: head };
+  const { tips, isAll, isUntouched } = takenOut(number), gone = tips.length > 0 && redIn(...tips, `^${head}`);
+  if (gone) return { ...saidOf(gone), at: gone };
+  const at = onlyMerged(head).find(at => saidOf(at).state);
+  return { ...at && (saidOf(at).state !== "success" || isUntouched) && { ...saidOf(at), at }, canMiss: !isAll };
 }
 
 const FIELDS = "number,title,state,isDraft,baseRefName,headRefName,headRefOid,body,comments,reviews";
@@ -265,8 +274,9 @@ function merge(number, flag, how) {
   if (!/^[ *_`]*Strict[*_`]*:[*_` ]*\w/im.test(review.body)) refuse(`The review of #${number} by ${review.by} has no line "Strict: no" or "Strict: data, rights, start", so nobody answered whether it alters what may start, who may do what or how data is kept.`);
   // Not every change needs the Mac's part, but none merges with a red one.
   const mac = macsLast(number, head);
-  if (mac?.state === "failure") refuse(`#${number} is red on a Mac, because the Mac's part did not pass at ${short(mac.at)}: ${mac.description}. ${HELPS}`);
-  if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}.${sayUnclear(said.filter(one => one.more.includes("start")))} On a Mac: node scripts/merge.mjs mac ${number}`);
+  if (mac.state === "failure") refuse(`#${number} is red on a Mac, because the Mac's part did not pass at ${short(mac.at)}: ${mac.description}. ${mac.at === head ? HELPS : `Only a pass at a later commit takes that back. On a Mac: node scripts/merge.mjs mac ${number}`}`);
+  if (areas.includes("start") && !(mac.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac.state ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}.${sayUnclear(said.filter(one => one.more.includes("start")))} On a Mac: node scripts/merge.mjs mac ${number}`);
+  if (mac.canMiss) refuse(`Somebody took commits out of #${number}, or GitHub does not answer whether they did, so the Mac's part may be red at one that nobody sees here. If trying again does not help, a pass at ${short(head)} does. On a Mac: node scripts/merge.mjs mac ${number}`);
 
   const reds = redTrunk(), isRed = reds.length > 0, isLate = isRed && reds[0].minutes > PATIENCE;
   if (isLate && !how) refuse(`${sayRed(reds)}. After ${PATIENCE} only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
@@ -274,7 +284,7 @@ function merge(number, flag, how) {
   if (without) refuse(`#${number} does not contain ${short(without.at)}, where ${TRUNK} became red, so its check says nothing about that. Take in ${TRUNK}.`);
 
   const since = git("rev-list", "--count", "--no-merges", `${head}..${ORIGINS}`);
-  console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${mac?.state === "success" && mac.at !== head ? ` The Mac's part passed at ${short(mac.at)}, and only ${TRUNK} came after that.` : ""}${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${isRed ? `\n${sayRed(reds)}` : ""}`);
+  console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${mac.state === "success" && mac.at !== head ? ` The Mac's part passed at ${short(mac.at)}, and only ${TRUNK} came after that.` : ""}${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${isRed ? `\n${sayRed(reds)}` : ""}`);
   if (isRed && how) gh("pr", "comment", number, "--body", `${sayRed(reds)}. This merges all the same, because it repairs that, says whoever merges: ${how}`);
   gh("pr", "merge", number, "--merge", "--match-head-commit", head);
   if (look().state !== "MERGED") refuse(`GitHub took the order, but #${number} is not merged yet. Look there.`);
@@ -306,8 +316,10 @@ function status(number) {
   fetch(...pulls.map(one => one.headRefOid));
   if (number === undefined) sayTrunk();
   for (const pull of pulls) {
-    const { files } = joined(ORIGINS, pull.headRefOid), { areas, said } = strictnessOf(pull);
-    console.log(`\n#${pull.number} ${harmless(pull.title)}${pull.isDraft ? " (draft)" : ""}\n  ${short(pull.headRefOid)}: ${lastLinux(statusesOf(pull.headRefOid))?.description ?? "not checked"}`
+    const { files } = joined(ORIGINS, pull.headRefOid), { areas, said } = strictnessOf(pull), statuses = statusesOf(pull.headRefOid);
+    // For all of them only the last commit, or this would ask GitHub hundreds of times.
+    const mac = number === undefined ? { ...macOf(statuses), at: pull.headRefOid } : macsLast(number, pull.headRefOid);
+    console.log(`\n#${pull.number} ${harmless(pull.title)}${pull.isDraft ? " (draft)" : ""}\n  ${short(pull.headRefOid)}: ${lastLinux(statuses)?.description ?? "not checked"}${mac.state === "failure" ? `\n  red on a Mac at ${short(mac.at)}: ${mac.description}` : ""}`
       + `${areas.length > 0 ? `\n  strict: ${areas.join(", ")}` : ""}${[...sayAllRead(said), ...said.some(one => !one.isPlain) ? [PLAIN] : []].map(one => `\n    ${one}`).join("")}${files ? `\n  conflicts with ${TRUNK} in ${files.join(", ")}` : ""}`);
   }
 }
