@@ -1,0 +1,122 @@
+[
+{
+"file": "crates/core/src/merging.rs",
+"line": 125,
+"old": "Place::OnOpen => return Self::OnOpen,",
+"new": "Place::OnOpen => {}"
+},
+{
+"file": "crates/core/src/merging.rs",
+"line": 126,
+"old": "Place::Out => return Self::Out,",
+"new": "Place::Out => {}"
+},
+{
+"file": "crates/core/src/merging.rs",
+"line": 132,
+"old": "if here.place == Place::OnAnother {",
+"new": "if false {"
+},
+{
+"file": "crates/store/src/holds.rs",
+"line": 438,
+"old": "(place == Place::OnOpen)",
+"new": "(false && place == Place::OnOpen)"
+},
+{
+"file": "crates/store/src/holds.rs",
+"line": 398,
+"old": "place: place(tx, (space, artifact), version).await?.0,",
+"new": "place: Place::Free,"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 156,
+"old": "Some(below) if !merged(below)",
+"new": "Some(below) if false && !merged(below)"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 157,
+"old": "_ if is_out => Place::Out,",
+"new": ""
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 158,
+"old": "if brings && !same",
+"new": "if !same"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 158,
+"old": "if brings && !same",
+"new": "if false && brings && !same"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 136,
+"old": "AND t.files=s.files WHERE",
+"new": "WHERE"
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 136,
+"old": " AND s.commit_id=it.built_on",
+"new": ""
+},
+{
+"file": "crates/store/src/lines.rs",
+"line": 132,
+"old": "ORDER BY s.commit_id=?3 DESC, s.rowid DESC",
+"new": "ORDER BY s.rowid"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 1844,
+"old": "AND s.files = t.files AND s.state = 'opened' ORDER BY s.rowid DESC LIMIT 1), t.files)",
+"new": "AND 0 LIMIT 1), t.files)"
+},
+{
+"file": "crates/store/src/schema.sql",
+"line": 1844,
+"old": "AND s.files = t.files AND s.state = 'opened' ORDER BY s.rowid DESC LIMIT 1), t.files)",
+"new": "AND s.state = 'opened' ORDER BY s.rowid DESC LIMIT 1), t.files)"
+},
+{
+"file": "crates/store/src/values.rs",
+"line": 172,
+"old": "below.is_none() && stands_on_open(row, look)?",
+"new": "stands_on_open(row, look)?"
+},
+{
+"file": "crates/store/src/values.rs",
+"line": 172,
+"old": "below.is_none() && stands_on_open(row, look)?",
+"new": "false"
+},
+{
+"file": "crates/store/src/values.rs",
+"line": 201,
+"old": "generation == 0 && row.try_get(\"is_first\")? && stands_on_open(row, look)?",
+"new": "false"
+},
+{
+"file": "crates/store/src/values.rs",
+"line": 201,
+"old": "row.try_get(\"is_first\")? && stands_on_open(row, look)?",
+"new": "stands_on_open(row, look)?"
+},
+{
+"file": "crates/store/src/values.rs",
+"line": 201,
+"old": "row.try_get(\"is_first\")? && stands_on_open(row, look)?",
+"new": "row.try_get(\"is_first\")?"
+},
+{
+"file": "crates/store/src/optional.rs",
+"line": 497,
+"old": " AND c.line IS p.line",
+"new": ""
+}
+]

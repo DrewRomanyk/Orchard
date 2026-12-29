@@ -1,0 +1,98 @@
+[
+{
+"file": "crates/host/src/orchard/newer.rs",
+"line": 91,
+"old": "&& below(view, position).is_none_or(|below| below.is_merged)",
+"new": ""
+},
+{
+"file": "crates/host/src/orchard/newer.rs",
+"line": 139,
+"old": "below.filter(|below| !below.is_merged)",
+"new": "below.filter(|_| false)"
+},
+{
+"file": "crates/host/src/orchard/newer.rs",
+"line": 178,
+"old": "on_merged: below.is_some(),",
+"new": "on_merged: false,"
+},
+{
+"file": "crates/host/src/orchard/newer.rs",
+"line": 265,
+"old": "in [own, below].into_iter().flatten()",
+"new": "in [own].into_iter().flatten()"
+},
+{
+"file": "crates/host/src/orchard/show.rs",
+"line": 1155,
+"old": "&& !is_on_open)",
+"new": ")"
+},
+{
+"file": "crates/host/src/orchard/sending.rs",
+"line": 645,
+"old": "!below.is_merged && !matches!(state, Some(SendingState::Opened { .. }))",
+"new": "false && !below.is_merged && !matches!(state, Some(SendingState::Opened { .. }))"
+},
+{
+"file": "crates/host/src/orchard/sending.rs",
+"line": 2276,
+"old": "(what.commit == start || what.files == start)",
+"new": "what.files == start"
+},
+{
+"file": "crates/host/src/orchard/sending.rs",
+"line": 2276,
+"old": "(what.commit == start || what.files == start)",
+"new": "what.commit == start"
+},
+{
+"file": "crates/host/src/orchard/sending.rs",
+"line": 2287,
+"old": "if *stood == Stood::Closed && !below.is_merged",
+"new": "if false && *stood == Stood::Closed && !below.is_merged"
+},
+{
+"file": "crates/host/src/orchard/sending.rs",
+"line": 1177,
+"old": "(finished.span.on != On::Base)",
+"new": "false"
+},
+{
+"file": "crates/host/src/orchard/sending.rs",
+"line": 1108,
+"old": "first.extend(finished.span.on.says().filter(|_| !is_fixed));",
+"new": ""
+},
+{
+"file": "crates/host/src/orchard/sending.rs",
+"line": 2436,
+"old": "_ if span.on != On::Base => return",
+"new": "_ if false => return"
+},
+{
+"file": "crates/host/src/orchard/sending.rs",
+"line": 1973,
+"old": "orchard.create_soon();",
+"new": ""
+},
+{
+"file": "crates/host/src/orchard/may_create.rs",
+"line": 1004,
+"old": " || waits_for_below(&view)",
+"new": ""
+},
+{
+"file": "crates/host/src/orchard/may_create.rs",
+"line": 1049,
+"old": " || on_unsent",
+"new": ""
+},
+{
+"file": "crates/runner/src/git/newer.rs",
+"line": 169,
+"old": "if of.on_merged",
+"new": "if false && of.on_merged"
+}
+]
