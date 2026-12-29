@@ -9,7 +9,9 @@ use std::{
     time::Instant,
 };
 
-use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, question::Refused};
+use orchard_core::{
+    Budget as Spending, RunFor, identity, limit::counts_the_rest, phase::Blocker, question::Refused,
+};
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
@@ -34,7 +36,7 @@ use super::{
         check_how_to_try, check_new, checked_identity, is_without_git, real_folder, repository_of,
         same_repository,
     },
-    runner,
+    reviews, runner,
     runs::Why,
     show::{self, Around, Copied},
 };
@@ -1057,17 +1059,19 @@ impl OwnerDesk for Orchard {
         if view.pause.now.is_some() {
             for one in self.store.starts_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = self.why_not_right_then(&one, &account).await;
+                let why = self.why_not_right_then(&one, &account).await?;
                 starts.push((one, why));
             }
             for one in self.store.continues_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = self.why_no_agent(&account, &one.asks).await;
+                let why = self.why_no_agent(&account, &one.asks, true).await?;
                 goes_on.push((one, false, why));
             }
             for one in self.store.goes_on_after_pause(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = self.why_no_agent(&account, &one.asks).await;
+                let why = self
+                    .why_no_agent(&account, &one.asks, counts_the_rest(one.step))
+                    .await?;
                 let why = match one.waits {
                     true => {
                         let at = self.store.clock(one.at).await?;
@@ -1100,11 +1104,11 @@ impl OwnerDesk for Orchard {
         };
         let (mut starts, mut goes_on) = (vec![], vec![]);
         for one in self.store.starts_when_allowed(SPACE, &account.id).await? {
-            let why = self.why_not_right_then(&one, &account).await;
+            let why = self.why_not_right_then(&one, &account).await?;
             starts.push((one, why));
         }
         for one in (self.store.continues_when_allowed(SPACE, &account.id)).await? {
-            let why = self.why_no_agent(&account, &one.asks).await;
+            let why = self.why_no_agent(&account, &one.asks, true).await?;
             goes_on.push((one, false, why));
         }
         let tasks = self.store.task_lines(SPACE, None).await?;
@@ -1394,6 +1398,38 @@ impl OwnerDesk for Orchard {
         let orchard = self.clone();
         let (alone, bundles) = blocking(move || orchard.attached()).await?;
         Ok(bundles::shown(alone.refused, bundles))
+    }
+
+    async fn workflow_uses(&self) -> Reply<Vec<WorkflowUse>> {
+        let in_use = self.store.workflows_in_use(SPACE).await?;
+        let (own, packs) = self.all_packs().await?;
+        // A new task gets one of these. One that reviews a pull request keeps its workflow a little different.
+        let now = |id: &str| {
+            let usual = packs.iter().find_map(|pack| brief::kept(pack, id, &own));
+            let for_review = reviews::kept(&own).filter(|kept| kept.workflow.id == id);
+            [usual, for_review].map(|kept| kept.map(|one| one.text))
+        };
+        let mut uses: BTreeMap<String, (WorkflowUse, [Option<String>; 2])> = BTreeMap::new();
+        for (text, tasks) in in_use {
+            // Another version of Orchard may have made it, and only the name of the workflow is needed.
+            let read = serde_json::from_str::<serde_json::Value>(&text).ok();
+            let Some(id) = read.as_ref().and_then(|it| it["workflow"]["id"].as_str()) else {
+                continue;
+            };
+            let (used, now) = uses.entry(id.into()).or_insert_with(|| {
+                let none = WorkflowUse {
+                    workflow: id.into(),
+                    tasks: 0,
+                    earlier: 0,
+                };
+                (none, now(id))
+            });
+            used.tasks += tasks;
+            if !now.iter().flatten().any(|now| *now == text) {
+                used.earlier += tasks;
+            }
+        }
+        Ok(uses.into_values().map(|(used, _)| used).collect())
     }
 
     async fn plugins(&self) -> Reply<Plugins> {
@@ -2780,6 +2816,11 @@ impl OwnerDesk for Orchard {
 
     async fn set_at_limit(&self, owner: &str, account: &str, set: SetAtLimit) -> Reply<Account> {
         self.choose_at_limit(owner, account, set).await?;
+        self.account_on_page(account).await
+    }
+
+    async fn set_keeps(&self, owner: &str, account: &str, set: SetKeeps) -> Reply<Account> {
+        self.keep_a_rest(owner, account, set).await?;
         self.account_on_page(account).await
     }
 
