@@ -390,6 +390,12 @@ test("a click with the time of a press belongs to that one, in whatever order th
   tap(-50, element);
   assert.equal(comes(-50), true);
   assert.equal(clicks("finger"), true, "a screen reader is not refused for what the right button did before");
+  tap(-49, element, 3);
+  down("finger", "accept", {}, { pointerId: 3 });
+  assert.equal(comes(-49, 3), true, "whatever went down before that click came");
+  tap(-48, {}, 3);
+  down("finger", "accept", element, { pointerId: 3 });
+  assert.equal(comes(-48, 3), false, "also if that is on the button");
 });
 
 test("where a click has a time of its own, each of several taps is refused all the same", (t) => {
@@ -421,6 +427,29 @@ test("a tap after a finger that only rested counts, also if iOS does not say tha
   assert.deepEqual([click(71), click(72), click(73)], [true, false, false], "each names its own finger");
   down("finger", "accept", element, { pointerId: 74 });
   assert.deepEqual([click(74), clicks("finger")], [true, true], "that finger is over, so a screen reader counts");
+});
+
+test("the number of the mouse names nobody, because Safari also gives it to the click of a finger", (t) => {
+  still(t);
+  const click = () => { fires("click", { detail: 1, pointerId: 1 }); return meant.isMeant(element as unknown as HTMLElement, "finger", "accept"); };
+  const finger = () => { down("finger", "accept", {}, { pointerId: 0 }); up("finger", { pointerId: 0 }); };
+  down("finger");
+  up("finger");
+  finger();
+  assert.equal(click(), false, "the right button was pressed here before, and gives no click");
+  down("finger");
+  finger();
+  assert.equal(click(), false, "nobody heard that the mouse was let go here");
+  up("finger");
+  down("finger", "accept", {});
+  up("finger");
+  down("finger");
+  assert.equal(click(), false, "the click of a press elsewhere came only after the next one went down here");
+  assert.equal(ends("finger"), true);
+  down("finger", "accept", element, { pointerId: 81 });
+  up("finger", { pointerId: 81 });
+  down("finger", "accept", {}, { pointerId: 82 });
+  assert.equal(click(), false, "one finger only rested here, and of the next one nobody heard that it went up");
 });
 
 test("a finger of which nobody heard that it went up refuses one tap", (t) => {
