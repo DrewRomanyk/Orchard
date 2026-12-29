@@ -31,6 +31,8 @@ class Wire {
   /** What the Host's clock says, if it says so. */
   date: Date | undefined;
   streams: { send: (text: string) => void; drop: () => void; close: () => void; cursor: string | undefined }[] = [];
+  /** A stream then stays open although the page gave it up. */
+  deaf = false;
   /** Paths that wait for the test instead of answering at once. */
   held = new Set<string>();
 
@@ -49,7 +51,7 @@ class Wire {
       if (signedOut) return call.answer(401, { error: "signed_out", message: "Bye" });
       const body = new ReadableStream<Uint8Array>({
         start: (controller) => {
-          init.signal?.addEventListener("abort", () => {
+          if (!this.deaf) init.signal?.addEventListener("abort", () => {
             try { controller.error(new DOMException("aborted", "AbortError")); } catch { /* already closed */ }
           });
           this.streams.push({
@@ -583,9 +585,9 @@ test("silence means offline, and a new stream is opened", async (t) => {
 });
 
 /** A page that shows a thing whose first answer is not here yet, so it was never online. */
-async function halfLoaded() {
-  const wire = new Wire();
-  const host = new Host({ tabs: tab(), keep: wire.keep, fetch: wire.fetch, wait: () => new Promise((done) => setImmediate(done)) });
+async function halfLoaded({ deaf = false, ...more }: ConstructorParameters<typeof Host>[0] & { deaf?: boolean } = {}) {
+  const wire = Object.assign(new Wire(), { deaf });
+  const host = new Host({ tabs: tab(), keep: wire.keep, ...more, fetch: wire.fetch, wait: () => new Promise((done) => setImmediate(done)) });
   wire.held.add(`GET ${THING}`);
   host.subscribe(() => { if (host.status().phase.kind === "signed_in" && !wire.reads().length) host.watch(THING); });
   await host.open();
@@ -655,6 +657,55 @@ test("a Host that stays silent when the page asks who is signed in counts as awa
   await opened;
   await settle();
   assert.equal(host.status().phase.kind, "signed_in");
+});
+
+test("a Host that falls silent while a link signs in leaves no page that waits for ever", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const signedOut of [false, true]) {
+    const wire = new Wire();
+    wire.signedOut = signedOut;
+    wire.held.add("POST /api/session");
+    const host = new Host({ tabs: tab(), keep: wire.keep, fetch: wire.fetch, silence: 40, wait: () => new Promise((done) => setImmediate(done)) });
+    const opened = host.open("code");
+    await settle();
+    assert.equal(wire.posts().length, 1);
+    assert.equal(host.status().phase.kind, signedOut ? "signed_out" : "opening");
+    t.mock.timers.tick(40);
+    assert.equal((await opened).kind, signedOut ? "unknown" : "done");
+    const { phase } = host.status();
+    if (phase.kind === "signed_out") assert.match(phase.problem ?? "", /^Orchard did not answer\./);
+    else assert.equal(phase.kind, "signed_in");
+    assert.equal(host.isBusy("sign-in"), false);
+  }
+});
+
+test("signs of life make the first load wait no longer for an answer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { wire, host } = await halfLoaded({ silence: 40 });
+  for (const ms of [15, 15, 9]) {
+    t.mock.timers.tick(ms);
+    wire.streams[0]!.send("event: ping\ndata: {}\n\n");
+    await settle();
+  }
+  assert.equal(host.status().failedAt, undefined);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.ok(host.status().failedAt);
+});
+
+test("a stream of an earlier try changes nothing for the next one, also if it stays open", async () => {
+  const { wire } = await halfLoaded({ deaf: true });
+  wire.reads()[0]!.drop();
+  await settle();
+  assert.equal(wire.streams.length, 2);
+  const before = wire.reads().length;
+  wire.streams[0]!.send('id: 6\ndata: {"tasks":[],"projects":[]}\n\n');
+  await settle();
+  assert.equal(wire.reads().length, before);
+  wire.streams[1]!.drop();
+  await settle();
+  assert.equal(wire.streams.length, 3);
+  assert.equal(wire.streams[2]!.cursor, undefined);
 });
 
 test("a change that never gets an answer becomes unknown", async (t) => {

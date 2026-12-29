@@ -172,7 +172,7 @@ function Offline() {
       {/* A page that still loads for the first time has lost nothing, however long that takes. */}
       {!online && (heardAt ?? failedAt) && (
         <div className="offline">
-          <b>Orchard is not answering.</b> {heardAt ? `This is how things were at ${clock(heardAt)}.` : "It went away before everything here had loaded."}{" "}
+          <b>Orchard is not answering.</b> {heardAt ? `This is how things were at ${clock(heardAt)}.` : "Not everything here has loaded."}{" "}
           You can read, but nothing can be sent or kept to send later. It reconnects by itself.
         </div>
       )}

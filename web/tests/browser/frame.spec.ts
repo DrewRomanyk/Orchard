@@ -417,7 +417,7 @@ test.describe("while one answer is still missing", () => {
     await half(page, orchard);
     orchard.mock.stop();
     await expect(message(page)).toBeVisible();
-    await expect(message(page)).toContainText("It went away before everything here had loaded.");
+    await expect(message(page)).toContainText("Not everything here has loaded.");
     await expect(message(page)).not.toContainText("This is how things were");
     await audit(page);
     await page.unroute("**/api/inbox");

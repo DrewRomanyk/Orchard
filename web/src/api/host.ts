@@ -266,20 +266,18 @@ export class Host {
   /** Finds out who is signed in, and signs in with a code if there is one. */
   async open(code?: string): Promise<Outcome<Session>> {
     for (let tries = 0; ; tries++) {
-      const patience = new AbortController();
-      const timer = setTimeout(() => patience.abort(), this.#silence);
       try {
         this.#key = this.#keep.read();
-        const answer = await this.#ask("GET", "/api/session", undefined, AbortSignal.any([this.#life.signal, patience.signal]));
-        if (answer.ok) {
-          const session = (await answer.json()) as Session;
-          if (session.signedIn) {
-            // First, because a page that loads again takes its key and every request with it.
-            this.#enter((code && await this.#spend(code)) || session);
-            return { kind: "done", value: session };
-          }
-        } else if (answer.status !== 401) {
-          throw new Error("No session answer");
+        const session = await this.#inTime(async (signal) => {
+          const answer = await this.#ask("GET", "/api/session", undefined, signal);
+          if (answer.ok) return (await answer.json()) as Session;
+          if (answer.status !== 401) throw new Error("No session answer");
+          return undefined;
+        });
+        if (session?.signedIn) {
+          // First, because a page that loads again takes its key and every request with it.
+          this.#enter((code && await this.#spend(code)) || session);
+          return { kind: "done", value: session };
         }
         this.#keep.drop(this.#key);
         this.#key = undefined;
@@ -289,9 +287,18 @@ export class Host {
         this.#old = true;
         this.#set({ phase: { kind: "unreachable" }, online: false });
         await this.#wait(pause(tries));
-      } finally {
-        clearTimeout(timer);
       }
+    }
+  }
+
+  /** Asks about a session. No event stream is there yet that would notice a Host that takes the question and stays silent. */
+  async #inTime<T>(ask: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const patience = new AbortController();
+    const timer = setTimeout(() => patience.abort(), this.#silence);
+    try {
+      return await ask(AbortSignal.any([this.#life.signal, patience.signal]));
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -309,9 +316,11 @@ export class Host {
   /** Gives the new session if the one here had ended without this page knowing. */
   async #spend(code: string): Promise<Session | undefined> {
     try {
-      const answer = await this.#ask("POST", "/api/session", { code });
-      const session = answer.ok ? (await answer.json()) as Session : undefined;
-      return session?.pageKey === undefined ? undefined : session;
+      return await this.#inTime(async (signal) => {
+        const answer = await this.#ask("POST", "/api/session", { code }, signal);
+        const session = answer.ok ? (await answer.json()) as Session : undefined;
+        return session?.pageKey === undefined ? undefined : session;
+      });
     } catch {
       return undefined;
     }
@@ -332,9 +341,11 @@ export class Host {
       return { kind: "refused", refusal };
     };
     try {
-      const answer = await this.#ask("POST", "/api/session", { code });
-      if (!answer.ok) return refused(await refusalOf(answer));
-      const session = (await answer.json()) as Session;
+      const session = await this.#inTime(async (signal) => {
+        const answer = await this.#ask("POST", "/api/session", { code }, signal);
+        return answer.ok ? (await answer.json()) as Session : refusalOf(answer);
+      });
+      if ("error" in session) return refused(session);
       if (!session.signedIn) return refused({ error: "signed_out", message: "That code did not work." });
       this.#enter(session);
       this.#tabs?.postMessage("began");
