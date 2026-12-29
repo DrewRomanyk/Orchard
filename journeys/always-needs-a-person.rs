@@ -559,21 +559,28 @@ async fn a_lead_that_gets_ready_begins_for_a_message_of_the_owner() -> Result<()
 }
 
 /// The owner took over the only question while the Lead got ready. An agent would begin with nothing to do.
+/// What this very run has read is still with it, and it goes on.
 #[tokio::test]
 async fn a_lead_that_gets_ready_has_nothing_left() -> Result<()> {
-    let desk = Desk::open().await?;
-    let store = &desk.store;
-    let initiative = desk.initiative().await?;
-    let lead = desk.lead_for(&initiative).await?;
-    assert!(!store.lead_has_nothing(&lead).await?);
-    let question: String = sqlx::query_scalar("SELECT id FROM requests")
-        .fetch_one(&desk.raw)
-        .await?;
-    let asked = store.request("home", &question).await?.unwrap();
-    assert!(asked.with_lead);
-    done(store.take(tap(), &question, asked.version).await?);
-    assert_eq!(store.start_is_kept(&lead).await?, None);
-    assert!(store.lead_has_nothing(&lead).await?);
+    for has_read in [false, true] {
+        let desk = Desk::open().await?;
+        let store = &desk.store;
+        let initiative = desk.initiative().await?;
+        let lead = desk.lead_for(&initiative).await?;
+        if has_read {
+            let read = store.lease(&lead, order().policy).await?;
+            assert_eq!(read.unwrap().ids.len(), 1);
+        }
+        assert!(!store.lead_has_nothing(&lead).await?);
+        let question: String = sqlx::query_scalar("SELECT id FROM requests")
+            .fetch_one(&desk.raw)
+            .await?;
+        let asked = store.request("home", &question).await?.unwrap();
+        assert!(asked.with_lead);
+        done(store.take(tap(), &question, asked.version).await?);
+        assert_eq!(store.start_is_kept(&lead).await?, None);
+        assert_eq!(store.lead_has_nothing(&lead).await?, !has_read);
+    }
     Ok(())
 }
 

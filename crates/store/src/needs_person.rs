@@ -295,13 +295,16 @@ impl Store {
     }
 
     /// Whether Orchard started this Lead by itself and all that it started for is gone meanwhile, such as
-    /// a question that the owner answered. Then [`Store::start_lead`] would not start it now.
+    /// a question that the owner answered. Then [`Store::start_lead`] would not start it now. What this
+    /// very run has read is with it, and not gone.
     pub async fn lead_has_nothing(&self, worker: &Worker) -> Result<bool> {
         let mut tx = self.0.begin().await?;
         let by_itself: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM workers w JOIN phases p ON p.space=w.space AND p.id=w.phase
             WHERE w.space=? AND w.phase=? AND w.generation=? AND w.automatic=1
-            AND p.task IS NULL AND p.project IS NOT NULL)",
+            AND p.task IS NULL AND p.project IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.space=w.space AND d.phase=w.phase
+                AND d.generation=w.generation))",
         )
         .bind(&worker.space)
         .bind(&worker.phase)
