@@ -49,8 +49,8 @@ function gitHub(path) {
   } else if (what === "graphql" && fields.query.includes("mergeCommit{oid}")) {
     answer({ data: { repository: Object.fromEntries([...fields.query.matchAll(/(p\d+):pullRequest\(number:(\d+)\)/g)].map(([, name, number]) => [name, now.pulls.find(one => one.number === Number(number)) ?? null])) } });
   } else if (/\/actions\/workflows\/(check|github)\.yml\/runs\?/.test(what)) {
-    const all = [...new Set(now.statuses.map(one => one.sha))].map(head_sha => ({ head_sha, run_attempt: now.tries?.[head_sha] ?? 1 }));
-    answer({ total_count: all.length, workflow_runs: all });
+    const all = [...new Set(now.statuses.map(one => one.sha))].filter(one => one !== now.unlisted).map(head_sha => ({ head_sha, run_attempt: now.tries?.[head_sha] ?? 1 }));
+    answer({ total_count: all.length + (now.unlisted ? 1 : 0), workflow_runs: all });
   } else if (what.includes("/actions/workflows/repeat.yml/runs?")) {
     const [size, page] = ["per_page", "page"].map(name => Number(new RegExp(`[?&]${name}=(\\d+)`).exec(what)[1]));
     answer({ workflow_runs: now.runs.slice(size * (page - 1), size * page) });
@@ -657,7 +657,7 @@ test("what failed before the rule came to trunk was decided by hand and closes n
 });
 
 test("after a second failure only a merged change opens trunk that names the cause in its text and in its strict review", () => {
-  const first = trunk({ "journeys/one-tap.rs": journey }), second = trunk({ "b.txt": "b\n" }), CAUSE = `Cause of ${KEY}: two taps met`;
+  const first = trunk({ "journeys/one-tap.rs": journey }), second = trunk({ "b.txt": "b\n" }), quiet = trunk({ "quiet.txt": "quiet\n" }), CAUSE = `Cause of ${KEY}: two taps met`;
   failsOnce(first);
   failsOnce(second);
   for (const at of [first, second]) repeats(at);
@@ -682,9 +682,18 @@ test("after a second failure only a merged change opens trunk that names the cau
   seven();
   works("merge", "1");
   // A cause ends what was before it. If it also was more than chance, a whole run of the computer that found it has to be green with it.
+  const GREEN_NOW = /^trunk is closed, .* failed at \w{7}: .*Its cause is known, and now the whole run that found it has to be green with that change in it\./, before = hub();
+  // Where only a repeat failed, both have to be green.
+  edit(one => one.state = "OPEN");
+  repeats(quiet, "failure");
+  refuses(GREEN_NOW);
+  whole(oid, "success", "Passed the whole: 5 tests", TESTS, { minutes: 1 });
+  refuses(GREEN_NOW);
+  whole(oid, "success", "Passed the whole: 5 tests", TESTS, { ...HUB, minutes: 1 });
+  works("merge", "1");
+  write(join(root, "hub.json"), JSON.stringify(before));
   edit(one => one.state = "OPEN");
   repeats(first, "failure");
-  const GREEN_NOW = /^trunk is closed, .* failed at \w{7}: .*Its cause is known, and now the whole run that found it has to be green with that change in it\./;
   refuses(GREEN_NOW);
   whole(second, "success", "Passed the whole: 5 tests", TESTS, { minutes: 1 });
   refuses(GREEN_NOW);
@@ -770,20 +779,57 @@ test("a failure counts wherever trunk saw it: for real, at rest at another commi
   assert.match(run("status").out, new RegExp(`^No issue remembers yet what failed by chance at ${second.slice(0, 7)}: it_counts_once\\. This opens or renews it: node scripts/merge\\.mjs chance ${second}$`, "m"));
   change(now => now.issues.push({ number: 9, state: "open", labels: [], html_url: "x", body: `x\n\n<!-- chance ${JSON.stringify({ key: KEY, commits: [second], until: "2099-01-01T00:00:00Z" })} -->` }));
   assert.doesNotMatch(run("status").out, /No issue remembers/);
-  // Two real ones are one break until the computer that found it passed again. The other one ends nothing.
-  again();
-  const later = trunk({ "e.txt": "e\n" }), quiet = ["failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:2:1 › a"], good = ["success", "Passed the whole: 5 tests", TESTS];
+});
+
+test("one break counts once, and it is over once the test passed on the same computer", () => {
+  const files = { "journeys/one-tap.rs": journey, "web/tests/browser/loud.spec.ts": "// Guards tap: a tap\ntest(\"a\", () => {});\n", "web/tests/browser/quiet.spec.ts": "// Guards nothing\ntest(\"a\", () => {});\n" };
+  const [a, b, c, end] = [files, { "b.txt": "b\n" }, { "c.txt": "c\n" }, { "d.txt": "d\n" }].map(some => trunk(some));
   pull();
-  for (const [tests, who, isTwice] of [[BAD, {}, true], [BAD, HUB, false], [quiet, {}, false]]) {
-    change(now => Object.assign(now, { statuses: now.statuses.filter(one => one.sha === now.pulls[0].headRefOid), checks: [], runs: [] }));
-    edit(one => one.state = "OPEN");
-    whole(first, "failure", "Red, and real: Something", tests, { minutes: 60 });
-    whole(green, ...good, { ...who, minutes: 50 });
-    whole(second, "failure", "Red, and real: Something", tests, { minutes: 40 });
-    whole(later, ...good, { minutes: 30 });
-    if (isTwice) refuses(TWICE);
-    else works("merge", "1");
-  }
+  const clean = hub(), of = is => [`${is}  Rust: the tests  one-tap it_counts_once`], RED = of("failed"), GOOD = of("passed"), page = (name, screen = "phone") => `failed  Browser: test:browser  [${screen}] › tests/browser/${name}.spec.ts:2:1 › a`;
+  const TWICE = /^trunk is closed, .*It failed at 2 commits/m, NAMELESS = /^trunk is closed, .*nobody can read which tests that were, and one of them may have failed at another commit too/m;
+  /** Each result, the oldest first: where, whether that run is red, and its lines. All ends with a green one. */
+  const course = (says_, results, how = () => {}) => {
+    write(join(root, "hub.json"), JSON.stringify(clean));
+    for (const [nth, [at, isRed, tests, who = {}]] of [...results, [end, false, GOOD], [end, false, GOOD, HUB]].entries()) {
+      whole(at, isRed ? "failure" : "success", isRed === "by chance" ? "Red by chance only: 1 test passed in all tries" : isRed ? "Red, and real: Something" : "Passed the whole: 5 tests", tests, { ...who, minutes: 90 - 10 * nth });
+      if (isRed === "by chance") change(now => now.checks.push({ sha: at, output: { text: '\n\n<!-- again [{"file":"web/tests/browser/quiet.spec.ts","name":"a","step":"Browser: test:browser","project":"phone","is":"held","by":"Linux"}] -->' } }));
+    }
+    change((now) => {
+      now.tries = Object.fromEntries([a, b, c].map(at => [at, now.statuses.filter(one => one.sha === at && one.context === "Linux").length]));
+      how(now);
+    });
+    const { error } = run("merge", "1");
+    if (says_) assert.match(error, says_, JSON.stringify(results));
+    else assert.equal(error, "", JSON.stringify(results));
+  };
+  course(undefined, [[a, true, RED], [b, true, RED]]);
+  course(new RegExp(`${KEY}\\. It failed at 2 commits`), [[a, true, RED], [b, false, GOOD], [c, true, RED]]);
+  course(undefined, [[a, true, RED], [b, false, GOOD, HUB], [c, true, RED]]);
+  // At the same commit the time decides.
+  course(TWICE, [[a, true, RED], [a, false, GOOD], [b, true, RED]]);
+  course(undefined, [[a, true, RED], [b, true, RED], [b, false, GOOD]]);
+  course(undefined, [[a, false, GOOD], [a, true, RED], [b, true, RED]]);
+  course(TWICE, [[a, true, RED], [a, false, GOOD], [b, true, RED]], (now) => {
+    now.unlisted = a;
+    delete now.tries[a];
+  });
+  // A run that is red because of something else can say that this test passed, and one by chance ends a red as it does in merge.mjs.
+  course(TWICE, [[a, true, RED], [b, true, ["FAIL  Format", ...GOOD]], [c, true, RED]]);
+  course(undefined, [[a, true, RED], [b, true, ["FAIL  Format"]], [c, true, RED]]);
+  course(TWICE, [[a, true, RED], [b, "by chance", [page("quiet")]], [c, true, RED]]);
+  // Without its name it may be the same test, but a build has none.
+  for (const lines of [["FAIL  Rust: the tests"], [], ["failed  Contracts  x", "1 of 2 named  Contracts"]]) course(NAMELESS, [[a, true, lines], [b, false, GOOD], [c, true, RED]]);
+  course(undefined, [[a, true, ["FAIL  Rust: build the tests"]], [b, false, GOOD], [c, true, RED]]);
+  course(undefined, [[a, true, [page("quiet")]], [b, false, GOOD], [c, true, [page("quiet")]]]);
+  // On the other screen the same test failed by chance.
+  course(/^trunk is closed, .*It has not passed on another computer/m, [[c, true, [page("loud"), page("loud", "desktop")]], [c, false, [page("loud", "desktop").replace("failed", "passed")], HUB]], now => now.checks.push({ sha: c, output: { text: '\n\n<!-- again [{"file":"web/tests/browser/loud.spec.ts","name":"a","step":"Browser: test:browser","project":"desktop","is":"held","by":"Linux"}] -->' } }));
+  // Two programs with one name: nobody knows whose mark counts.
+  git("checkout", "--quiet", "--detach", "origin/trunk");
+  const twins = [{ "crates/x/tests/twin.rs": "// Guards nothing\n", "journeys/twin.rs": journey }, { "e.txt": "e\n" }, { "f.txt": "f\n" }, { "g.txt": "g\n" }].map(some => trunk(some));
+  pull();
+  change(now => Object.assign(clean, { pulls: now.pulls, statuses: now.statuses.filter(one => one.sha === now.pulls[0].headRefOid) }));
+  const twin = ["failed  Rust: the tests  twin it_counts_once"];
+  course(TWICE, [[twins[0], true, twin], [twins[1], false, GOOD], [twins[2], true, twin], [twins[3], false, GOOD]]);
 });
 
 test("a guarding test that really failed closes trunk at once, and anything else after an hour", () => {

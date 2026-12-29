@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { failedGuard, failuresIn, hasPassed, HOWS, howItEnded, isGuarding, readKey, saysCause, STEPS, TIMES, titleOf, whatCloses } from "./failed-once.mjs";
+import { failedGuard, failuresIn, hasNameless, hasPassed, HOWS, howItEnded, isGuarding, readKey, saysCause, STEPS, TIMES, titleOf, whatCloses } from "./failed-once.mjs";
 import { hasFailed, MOST, roundOf, wrongWith } from "./repeat-at-rest.mjs";
 import { AT_GITHUB } from "./what-ran.mjs";
 
@@ -34,7 +34,7 @@ test("one failure stays open if it passed elsewhere and closes at once without t
   assert.equal(why({ repeats: () => [run(1, "passed", { how: HOWS[1] })] }), "", "the test alone, where the file takes too long");
   assert.equal(why({ repeats: () => [] }), `${KEY} at b: open, nobody has repeated it at rest yet, and it has to be done at once. This plays it 20 times, a number that nobody can change, and one failure among them closes main: node scripts/repeat-at-rest.mjs b "${KEY}"`);
   for (const [name, statuses, says] of [
-    ["the other has not ended", [status("Linux", "failure")], /at b: it has not passed on another computer yet, because only one has a result for this commit\. Get the result of the other one first, because that alone can open it again$/],
+    ["the other has not ended", [status("Linux", "failure")], /at b: it has not passed on another computer yet, because only one has a result for this commit\. Get the result of the other one first, because that alone can open it again: gh run list --commit b shows its run, and gh run rerun <its ID> starts one again that was cut$/],
     ["the other was cut", [status("Linux", "failure"), { ...status(AT_GITHUB, "error"), description: "No result" }], /only one has a result/],
     ["the other passed with less than the whole", [status("Linux", "failure"), { ...status(AT_GITHUB, "success"), description: "Passed the quick check: 5 tests" }], /only one has a result/],
     ["the same one passed when it ran once more", [status("Linux", "success"), status("Linux", "failure")], /only one has a result/],
@@ -109,7 +109,15 @@ test("a failure that was more than chance counts too, and one break counts once"
   assert.match(why({ failures: () => [record("d")], reals: () => [real("b")], repeats: () => [run(1, "passed", { commit: "d" })] }), /at d: it failed at 2 commits/);
   const both = { failures: () => [], reals: () => [real("d"), real("b")] };
   assert.equal(why(both), "", "no run passed between them, so nobody had repaired it yet");
-  assert.match(why({ ...both, isEnded: (one, at) => one.commit === "b" && at === "d" }), /at d: it failed at 2 commits/);
+  assert.match(why({ ...both, isEnded: (one, other) => one.commit === "b" && other.commit === "d" }), /at d: it failed at 2 commits/);
+  // Of three the last two are one, and each computer and screen has its own.
+  const three = { failures: () => [], reals: () => [real("d"), real("c"), real("a")], causesOf: () => ["b"], hasPassedSince: () => true };
+  assert.equal(why({ ...three, isEnded: one => one.commit === "a" }), "");
+  for (const more of [{ by: AT_GITHUB }, { project: "phone" }]) {
+    const isEnded = (one, other) => one.commit === "a" && Object.keys(more).every(name => one[name] !== more[name]) && other.commit === "c";
+    assert.match(why({ failures: () => [], reals: () => [real("c", more), real("c"), real("b", more), real("a", more), real("a")], isEnded }), /at c: it failed at 2 commits/, "one of them passed in between");
+    assert.equal(why({ failures: () => [], reals: () => [real("c", more), real("b", more), real("a", more), real("a")], isEnded }), "", "and did not fail again");
+  }
   assert.equal(why({ ...both, reals: () => [real("d", { key: "other › test" }), real("b")], isEnded: () => true }), "", "each test for itself");
   // A log that nobody can read may have named it.
   const nameless = { commit: "a", by: AT_GITHUB };
@@ -134,6 +142,11 @@ test("what no script can repeat is for the keeper of main, and no line says how 
   assert.doesNotMatch(says, /repeat-at-rest/);
 });
 
+test("a red step without all of its names may hide one, and one that plays no tests hides none", () => {
+  for (const [isIt, ...lines] of [[true, "FAIL  Rust: the tests"], [true, "failed  Contracts  a", "1 of 2 named  Contracts"], [true, "FAIL  Kind: deployment"], [false, "1 of 2 named  Contracts"], [false, "failed  Contracts  a"],
+    [false, "FAIL  Rust: build the tests"], [false, "FAIL  Web: build the page"], [false, "FAIL  Rust: lint"], [false, "FAIL  Format"], [false, "FAIL  Repository"], [false, "passed  Web  a"]]) assert.equal(hasNameless(lines), isIt, String(lines));
+});
+
 test("a log names each test that failed, whatever kind it is", () => {
   assert.deepEqual(failuresIn(["passed  Web  x", "FAIL  Web", "failed  Browser: test:host  [phone] › tests/host/a.spec.ts:3:1 › a group › it  is", "failed  Rust: the tests  agent_room way_out::closed", "failed  Script: merge  it (goes)"]), [
     { step: "Browser: test:host", project: "phone", file: "web/tests/host/a.spec.ts", name: "a group › it  is" }, { step: "Rust: the tests", program: "agent_room", name: "way_out::closed" }, { step: "Script: merge", name: "it (goes)" },
@@ -153,6 +166,10 @@ test("whether it passed elsewhere is read by its whole name, step and screen", (
   assert(hasPassed([LINE], record("b")));
   for (const other of [`${LINE}_too`, LINE.replace("one-tap", "two-taps"), LINE.replace("passed", "not tried"), LINE.replace(STEP, "Rust: Orchard as a service")]) assert(!hasPassed([other], record("b")), other);
   assert(!hasPassed([LINE], record("b", { said: "nothing" })), "nobody knows its program");
+  // By a log alone, where nobody knows the file.
+  assert(hasPassed([LINE], { step: STEP, program: "one-tap", name: NAME }));
+  assert(!hasPassed([LINE], { step: STEP, program: "two-taps", name: NAME }));
+  assert(hasPassed(["passed  Script: merge  it goes"], { step: "Script: merge", name: "it goes" }));
 });
 
 test("a test guards by the mark of its file, and what nobody can read may guard", () => {
