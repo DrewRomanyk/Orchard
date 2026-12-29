@@ -187,7 +187,7 @@ test("a red step without all of its names may hide one, and one that plays no te
 
 test("a red log hides nothing of a test that it names, and one of the page needs a line for each of its screens", () => {
   const one = { file: "web/tests/browser/a.spec.ts", name: "a › b", step: "Browser: test:browser", project: "phone" }, line = (is, screen, file = "a") => `${is}  Browser: test:browser  [${screen}] › tests/browser/${file}.spec.ts:2:1 › a › b`;
-  for (const is of ["passed", "skipped", "failed", "not tried"]) assert.equal(isNamed([line("passed", "phone"), line(is, "desktop")], one), true, is);
+  for (const is of ["passed", "skipped", "failed", "not tried"]) assert.equal(isNamed([line("passed", "phone"), line(is, "desktop"), "FAIL  Browser: test:browser"], one), true, is);
   // Of a step that names all its tests, or that never ran, nothing is hidden.
   for (const lines of [[line("passed", "phone")], ["pass  Browser: test:browser"], ["not run  Browser: test:browser"], ["1 of 2 named  Browser: test:browser"]]) assert.equal(isNamed([...lines, "FAIL  Contracts"], one), true, String(lines));
   for (const lines of [[line("passed", "phone"), "FAIL  Browser: test:browser"], [line("passed", "desktop"), "FAIL  Browser: test:browser"], ["FAIL  Contracts"], []]) assert.equal(isNamed(lines, one), false, String(lines));

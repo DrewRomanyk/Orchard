@@ -870,13 +870,14 @@ test("one break counts once, and it is over once the test passed on the same com
   // If it is red there too, only one that passed there and that neither names can have failed twice.
   course(NAMELESS, [[a, true, [LAST]], [b, true, [LAST, ...GOOD]], [c, true, [LAST]]]);
   for (const [one, other] of [[[], GOOD], [GOOD, []], [of("skipped"), []], [[], of("not tried")]]) course(undefined, [[a, true, [LAST, ...one]], [b, true, [LAST, ...GOOD]], [c, true, [LAST, ...other]]]);
+  course(undefined, [["x", a], ["y", b], ["x", c]].map(([name, at]) => [at, true, [LAST, `passed  Web  ${name}`]]));
   // Also of two that are not the first of their break: this one passed in the first, and can have failed in the second and in the last.
   course(NAMELESS, [[a, true, [LAST, ...GOOD]], [b, true, [LAST]], [c, true, [LAST, ...GOOD]], [end, true, [LAST]]]);
   // A page test that only moved is the same one.
   course(undefined, [a, b, c].map((at, nth) => [at, true, ["FAIL  Browser: test:browser", page("quiet").replace("failed", "passed").replace(":2:1", `:${nth + 2}:1`)]]));
   // One with a name passed there too if its step did without all names, and cannot have failed where its step lacks none.
   course(TWICE, [[a, true, RED], [b, true, [FORMAT, "1 of 2 named  Rust: the tests"]], [c, true, RED]]);
-  course(undefined, [[a, true, RED], [b, true, [FORMAT, "1 of 2 named  Contracts"]], [c, true, RED]]);
+  for (const lines of [["1 of 2 named  Contracts"], [...of("skipped"), "passed  Rust: the tests  one-tap it_is_older"]]) course(undefined, [[a, true, RED], [b, true, [FORMAT, ...lines]], [c, true, RED]]);
   course(undefined, [[a, true, [...PART, "passed  Rust: the tests  one-tap it_is_older"]], [b, false, GOOD], [c, "by chance", RED], [c, false, GOOD, HUB]], recordAt(c));
   // What such a run names as failed counts by itself.
   course(undefined, [[a, true, [...PART, ...RED]], [b, true, [...PART, ...RED]]]);

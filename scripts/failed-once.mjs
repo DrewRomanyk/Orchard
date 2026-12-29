@@ -105,7 +105,7 @@ export const screensOf = ({ file, name }) => file.endsWith("/notices.spec.ts") |
 export function isNamed(tests, one) {
   // This file also plays in Safari's engine, whose lines nobody reads.
   if (one.file?.endsWith("/artifacts.spec.ts") && namelessIn(tests).some(step => step.startsWith("Browser: test:panel"))) return false;
-  if (one.step && !canHide(tests, one.step)) return true;
+  if (!canHide(tests, one.step)) return true;
   const all = tests.map(line => line.replace(/^(skipped|failed|not tried) {2}/, "passed  "));
   return one.file?.startsWith("web/") ? screensOf(one).every(project => hasPassed(all, { ...one, project })) : hasPassed(all, one);
 }
