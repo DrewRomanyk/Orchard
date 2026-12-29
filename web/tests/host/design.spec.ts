@@ -88,8 +88,11 @@ test("what a review found goes back to the same agent, which repairs it as v2 or
   // What is small stays unless the owner wants it.
   for (const [n, is] of [[1, true], [2, true], [3, false]] as const) await expect(open.getByRole("checkbox", { name: `Send back finding ${n}` })).toBeChecked({ checked: is });
   await open.getByRole("checkbox", { name: "Send back finding 2" }).uncheck();
-  await page.reload();
-  await expect(open.getByRole("checkbox", { name: "Send back finding 2" }), "nothing of it is lost with the page").not.toBeChecked();
+  const task = page.url();
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(page.getByRole("table", { name: "Needs you" })).toBeVisible();
+  await page.goto(task);
+  await expect(open.getByRole("checkbox", { name: "Send back finding 2" }), "it waits while the owner looks elsewhere").not.toBeChecked();
   await open.getByRole("checkbox", { name: "Send back finding 2" }).check();
   await audit(page);
 
