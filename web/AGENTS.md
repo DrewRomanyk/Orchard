@@ -45,9 +45,17 @@ One worker plays the tests of `tests/browser` in one page after the other, becau
 - What a message to the Lead is about stands in the panel's address. [`about.ts`](src/screens/about.ts) and the Host's `says_about` make the same words, so change both.
 - Only rows near the screen are drawn, and `overflow-anchor` is off there, because the page itself holds what one looks at in its place.
 
+## Chips and the menu of a thing
+
+- A thing that Orchard knows (a ticket, a pull request, a deployment, a flag, a task, a thread) is a [`Chip`](src/screens/Chip.tsx) wherever it is named in a text, on Home and in a conversation. What it says comes only from the Host's reads ([`chips.ts`](src/ui/chips.ts)). A text gives the address and nothing else, and only the very same address counts. Any other address stays text. What leads outside goes through [`OpenLink.tsx`](src/screens/OpenLink.tsx), where the owner first reads the whole address. Put `WithChips` around a conversation or a design, and never around what the owner has to see exactly as it is, such as a comparison.
+- The state stands before the title, because a title comes from outside and could look like a state.
+- Nothing in a chip is a box of its own (`flex`, `block`), or a copied sentence breaks into lines. Its address is in it, one pixel wide: Chrome copies nothing out of a box without any width.
+- What has `menuOf` gets the shared menu ([`ThingMenu.tsx`](src/screens/ThingMenu.tsx)) by right click and by key, and needs `MoreAbout` beside it for a phone. An entry there calls the function that the page has for it. The menu decides nothing. A drawer needs its own `MenuArea` with a `near`, or it hides what was refused. What a tap in the menu is about is how it stood when the menu opened.
+- Not there yet: people, dates and documents would each be one more case of `Known` in `Chip.tsx`, and typing @ would put the address of a thing into the text.
+
 ## Text and looks
 
-- Draw every text that Orchard did not write with `Inert`, or `Doc` for a design. Never set HTML, never make a link of it, and never use it as a card's title.
+- Draw every text that Orchard did not write with `Inert`, or `Doc` for a design. Never set HTML, never make a link of it, and never use it as a card's title. The one exception is an address that Orchard knows, as a chip.
 - The Host serves a strict content policy: no inline styles or scripts, no `style` props, nothing from another address.
 - Colors, type and shadows come from [`theme.css`](src/theme.css). Green is Orchard and what one can do, amber only means that something needs the owner and comes with `Sign` or `Glyph` from [`Glyph.tsx`](src/frame/Glyph.tsx), except in `PaceSign` for "Over pace", as the owner chose, blue is being worked on. A theme changes no color with a meaning. Only `data-states` does, for owners who see red and green alike: there done is blue and working violet. So every state takes its color from `theme.css` and has a sign or a word too. [`styles.css`](src/styles.css) is the old look. Delete its rules with the screens that use them.
 - Write a time with `When` or `useClock`, and words for states in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication".
