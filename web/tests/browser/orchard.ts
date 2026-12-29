@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test as base, expect, type Locator, type Page, type Request, type Route } from "@playwright/test";
+import { test as base, expect, type Locator, type Page, type Request, type Route, type TestInfo } from "@playwright/test";
 import { Mock } from "../../mock/server.ts";
 import { serve } from "../../mock/serve.ts";
 
@@ -103,6 +103,57 @@ export async function slowly(page: Page): Promise<void> {
   });
 }
 
+const sample = () => new Promise<void>((done) => setTimeout(done, 500));
+
+/** Ask Chrome separately, because even counting elements stopped answering in #358. */
+async function chromeTime(page: Page): Promise<string> {
+  const session = await page.context().browser()!.newBrowserCDPSession();
+  try {
+    const read = async () => (await session.send("SystemInfo.getProcessInfo")).processInfo;
+    const before = await read(), start = performance.now();
+    await sample();
+    const after = await read();
+    const used = after.flatMap(({ id, type, cpuTime }) => {
+      const was = before.find((p) => p.id === id);
+      return was ? [`${type} ${Math.round(1000 * (cpuTime - was.cpuTime))}`] : [];
+    });
+    return `CPU ms over ${Math.round(performance.now() - start)} ms: ${used.join(", ")}`;
+  } finally {
+    await session.detach();
+  }
+}
+
+/** Only positions in the built page. The profile can also hold addresses and words from outside. */
+async function busyScript(page: Page): Promise<string> {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send("Profiler.enable");
+    await session.send("Profiler.start");
+    await sample();
+    const { profile: { nodes, samples } } = await session.send("Profiler.stop");
+    const hot = nodes.filter(({ hitCount, callFrame }) => hitCount && /\/assets\/index-[\w-]+\.js$/.test(callFrame.url))
+      .sort((a, b) => b.hitCount! - a.hitCount!).slice(0, 3);
+    const places = hot.map(({ hitCount, callFrame: { lineNumber, columnNumber } }) => `${hitCount} at ${lineNumber + 1}:${columnNumber + 1}`);
+    return `${samples?.length} samples, busiest in the build: ${places.join(", ") || "none"}`;
+  } finally {
+    await session.detach();
+  }
+}
+
+/** The test can end in cleanup, so write what we know even if none of these calls ever returns. */
+function slowTap(page: Page, at: string, { file, line, project, repeatEachIndex }: TestInfo): void {
+  const where = `${basename(file)}:${line} [${project.name}] repeat ${repeatEachIndex}`;
+  console.warn(`${where} still waiting after 5 s at ${at}`);
+  const late = new Promise<string>((done) => setTimeout(() => done("no reply"), 1500));
+  const ask = (answer: Promise<string>) => Promise.race([answer.catch(() => "failed"), late]);
+  void Promise.all([
+    ask(page.evaluate(() => document.visibilityState)),
+    ask(page.evaluate(() => new Promise<string>((done) => requestAnimationFrame(() => done("drawn"))))),
+    ask(chromeTime(page)),
+    ask(busyScript(page)),
+  ]).then(([state, frame, chrome, script]) => console.warn(`${where} page: ${state}, frame: ${frame}, Chrome: ${chrome}, JS: ${script}`));
+}
+
 /**
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
  * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
@@ -115,11 +166,23 @@ export function tapsLikeAPerson(page: Page): void {
     const tap = its[kind];
     its[kind] = async function (this: Locator, options) {
       const told = () => this.page().getByText(/ had just (moved|changed).*, so nothing was sent\.$/).count();
-      const before = await told();
-      await tap.call(this, options);
-      while (await told() > before) {
-        await rested(this);
-        await tap.call(this.and(this.page().locator(":not([data-moved])")), options);
+      let at = "count before " + kind;
+      const info = test.info();
+      const watch = setTimeout(() => slowTap(this.page(), at, info), 5000);
+      try {
+        const before = await told();
+        at = kind;
+        await tap.call(this, options);
+        at = "count after " + kind;
+        while (await told() > before) {
+          at = "waiting for the button to stand still";
+          await rested(this);
+          at = "another " + kind;
+          await tap.call(this.and(this.page().locator(":not([data-moved])")), options);
+          at = "count after " + kind;
+        }
+      } finally {
+        clearTimeout(watch);
       }
     };
   }

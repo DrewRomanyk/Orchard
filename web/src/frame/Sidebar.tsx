@@ -17,7 +17,7 @@ import { Glyph, LeadSign, leadTitle, Logo, NeedsNumber, NewAnswer, ThreadGlyph }
 import { New } from "./New.tsx";
 import { SEARCH_KEYS, SIDEBAR_KEYS } from "./Search.tsx";
 import { PanelLink, useLeadOpen } from "./SidePanel.tsx";
-import { homeOf, isQuiet, leadIs, live, QUIET, statesOf, type LeadIs, type State } from "./state.ts";
+import { homeOf, isQuiet, leadIs, live, QUIET, statesOf, threadGroup, type LeadIs, type State, type ThreadGroup } from "./state.ts";
 import { ProjectLine } from "../ui/project.tsx";
 import { menuOf, MoreAbout } from "../ui/more.tsx";
 
@@ -188,7 +188,8 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
       const list = box.current;
       if (!list) return undefined;
       if (thread !== undefined) {
-        const place = work.threads?.find((one) => one.id === thread)?.place;
+        const one = work.threads?.find((each) => each.id === thread);
+        const place = one && threadGroup(one, work.inbox?.threads);
         return [...list.querySelectorAll<HTMLElement>("a[data-thread]")].find((el) => el.dataset.thread === thread)
           ?? [...list.querySelectorAll<HTMLElement>("button[data-fold]")].find((el) => el.dataset.fold === `threads ${place}`);
       }
@@ -239,7 +240,7 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
       <div className="px-2 pb-2">{PLACES.map(row)}</div>
       <div ref={box} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3" data-slot="projects">
         {/* Not before the threads, which would push them down. */}
-        {work.threads && <Threads all={work.threads} unread={work.noThreads} here={here} folds={folds} />}
+        {work.threads && <Threads all={work.threads} unread={work.noThreads} needs={work.inbox?.threads} here={here} folds={folds} />}
         {projects !== undefined && work.threads && projects.length > 0 && (
           <>
             <Caption id="in-projects">Projects</Caption>
@@ -276,15 +277,15 @@ const RECENT = 5;
 /** So many of a group that the owner unfolds. */
 const FEW = 10;
 
-const GROUPS = [["working", "Working"], ["snoozed", "Snoozed"], ["settled", "Settled"]] as const;
+const GROUPS = [["working", "Working"], ["waiting", "Waiting"], ["snoozed", "Snoozed"], ["settled", "Settled"]] as const;
 
 /**
  * The talks that belong to no project. Where it is the owner's turn they stand first, without a heading. Of these the
  * newest are in sight, and any whose message waits or that is back from a snooze. The rest says if there is something new in
  * it. The others are folded under what they are at, and one that is open there stays in sight below its heading.
  */
-function Threads({ all, unread, here, folds }: { all: Thread[]; unread: boolean; here: Here; folds: Folds }) {
-  const at = (place: Thread["place"]) => all.filter((one) => one.place === place);
+function Threads({ all, unread, needs, here, folds }: { all: Thread[]; unread: boolean; needs?: readonly string[] | undefined; here: Here; folds: Folds }) {
+  const at = (place: ThreadGroup) => all.filter((one) => threadGroup(one, needs) === place);
   const fresh = here.page === "new-thread";
   return (
     <section aria-labelledby="in-threads">
@@ -294,20 +295,20 @@ function Threads({ all, unread, here, folds }: { all: Thread[]; unread: boolean;
       </div>
       {all.length === 0 && <a href={href(["threads", "new"])} aria-current={fresh ? "page" : undefined} className={ROW}><Plus className="size-4 shrink-0" />New thread</a>}
       {unread && <p className="px-2 py-1 text-sm text-muted-foreground">Your threads could not be read.</p>}
-      <SomeThreads of="threads" all={at("yours").toSorted((a, b) => since(b) - since(a))} most={RECENT} here={here} folds={folds} />
-      {GROUPS.map(([place, name]) => <ThreadGroup key={place} place={place} name={name} all={at(place)} here={here} folds={folds} />)}
+      <SomeThreads of="threads" all={at("yours").toSorted((a, b) => since(b) - since(a))} most={RECENT} here={here} folds={folds} needs={needs} />
+      {GROUPS.map(([place, name]) => <ThreadFold key={place} place={place} name={name} all={at(place)} here={here} folds={folds} needs={needs} />)}
     </section>
   );
 }
 
-function ThreadGroup({ place, name, all, here, folds }: { place: Thread["place"]; name: string; all: Thread[]; here: Here; folds: Folds }) {
+function ThreadFold({ place, name, all, here, folds, needs }: { place: Exclude<ThreadGroup, "yours">; name: string; all: Thread[]; here: Here; folds: Folds; needs?: readonly string[] | undefined }) {
   const [open, setOpen] = folds;
   const key = `threads ${place}`;
   const expanded = open.has(key);
   const Chevron = expanded ? ChevronDown : ChevronRight;
   // Whatever comes back first stands first.
   const sorted = place === "snoozed" ? all.toSorted((a, b) => (a.until ?? "").localeCompare(b.until ?? "")) : all;
-  const fresh = place === "working" && all.some(({ unread }) => unread);
+  const fresh = (place === "working" || place === "waiting") && all.some(({ unread }) => unread);
   return all.length > 0 && (
     <>
       <button type="button" data-fold={key} aria-expanded={expanded} onClick={() => setOpen(key, !expanded)} className={cn(ROW, "cursor-pointer text-sm text-muted-foreground")}>
@@ -315,32 +316,35 @@ function ThreadGroup({ place, name, all, here, folds }: { place: Thread["place"]
         {fresh && !expanded && <><NewAnswer /><span className="sr-only">, with a new answer</span></>}
         <span className="ml-auto text-xs"><span className="sr-only">, </span>{all.length}</span>
       </button>
-      <SomeThreads of={key} all={expanded ? sorted : sorted.filter(({ id }) => id === here.thread)} most={FEW} here={here} folds={folds} name={name} />
+      <SomeThreads of={key} all={expanded ? sorted : sorted.filter(({ id }) => id === here.thread)} most={FEW} here={here} folds={folds} name={name} needs={needs} />
     </>
   );
 }
 
-function SomeThreads({ of, all, most, here, folds: [open, setOpen], name }: { of: string; all: Thread[]; most: number; here: Here; folds: Folds; name?: string }) {
+function SomeThreads({ of, all, most, here, folds: [open, setOpen], name, needs }: { of: string; all: Thread[]; most: number; here: Here; folds: Folds; name?: string; needs?: readonly string[] | undefined }) {
   const key = `${of} more`;
   const expanded = open.has(key);
-  const first = all.filter((one, i) => i < most || one.id === here.thread || one.waits !== undefined || one.back !== undefined);
+  const first = all.filter((one, i) => i < most || one.id === here.thread || one.waits !== undefined || needs?.includes(one.id) || one.back !== undefined);
   // A row that says "1 more thread" would take the place of the thread itself.
   const shown = expanded || all.length === first.length + 1 ? all : first;
   const rest = all.filter((one) => !shown.includes(one));
   return all.length > 0 && (
     <>
       <ul aria-label={name ?? "Your turn"} className={cn("list-none", name !== undefined && "ml-4 border-l border-border pl-1")}>
-        {shown.map((one) => (
-          <li key={one.id} className="flex">
-            <a href={href(["threads", one.id])} data-thread={one.id} {...menuOf(`thread.${one.id}`)} aria-current={here.thread === one.id ? "page" : undefined} className={cn(ROW, BESIDE_MORE)}>
-              <ThreadGlyph thread={one} />
-              <OneLine text={one.begins} className={cn("flex-1", (one.unread || one.back) && "font-bold")} />
-              {threadWord(one) !== undefined && <span className="sr-only">, {threadWord(one)!.toLowerCase()}</span>}
-              {one.until !== undefined && <span className="shrink-0 text-xs font-normal text-muted-foreground"><span className="sr-only">, back at </span><Shortly at={one.until} /></span>}
-            </a>
-            <MoreAbout about={`thread.${one.id}`} name={one.begins} className={MORE} />
-          </li>
-        ))}
+        {shown.map((one) => {
+          const word = needs?.includes(one.id) && one.waits === undefined ? "Needs you" : threadWord(one);
+          return (
+            <li key={one.id} className="flex">
+              <a href={href(["threads", one.id])} data-thread={one.id} {...menuOf(`thread.${one.id}`)} aria-current={here.thread === one.id ? "page" : undefined} className={cn(ROW, BESIDE_MORE)}>
+                <ThreadGlyph thread={one} needs={needs} />
+                <OneLine text={one.begins} className={cn("flex-1", (one.unread || one.back) && "font-bold")} />
+                {word !== undefined && <span className="sr-only">, {word.toLowerCase()}</span>}
+                {one.until !== undefined && <span className="shrink-0 text-xs font-normal text-muted-foreground"><span className="sr-only">, back at </span><Shortly at={one.until} /></span>}
+              </a>
+              <MoreAbout about={`thread.${one.id}`} name={one.begins} className={MORE} />
+            </li>
+          );
+        })}
       </ul>
       {(rest.length > 0 || expanded && all.length > first.length + 1) && (
         <button type="button" data-fold={key} aria-expanded={expanded} onClick={() => setOpen(key, !expanded)} className={cn(ROW, "cursor-pointer pl-8 text-xs text-muted-foreground")}>
