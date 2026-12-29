@@ -805,7 +805,7 @@ test("one break counts once, and it is over once the test passed on the same com
   };
   course(undefined, [[a, true, RED], [b, true, RED]]);
   course(new RegExp(`${KEY}\\. It failed at 2 commits`), [[a, true, RED], [b, false, GOOD], [c, true, RED]]);
-  course(undefined, [[a, true, RED], [b, false, GOOD, HUB], [c, true, RED]]);
+  course(TWICE, [[a, true, RED], [b, false, GOOD, HUB], [c, true, RED]]);
   // At the same commit the time decides.
   course(TWICE, [[a, true, RED], [a, false, GOOD], [b, true, RED]]);
   course(undefined, [[a, true, RED], [b, true, RED], [b, false, GOOD]]);

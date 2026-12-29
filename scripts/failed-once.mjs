@@ -174,18 +174,18 @@ const repeatsThat = (end, hub) => hub.repeats().flatMap((run) => {
 export function whatCloses(hub) {
   if (!hub.repeats()) return [...hub.unread(), { why: "GitHub does not say how the repeats at rest ended" }];
   const chance = hub.failures().map(one => ({ ...one, key: keyOf(one) })), red = repeatsThat("failed", hub), lost = repeatsThat("unknown", hub), real = hub.reals();
-  // As long as the test has not passed on that computer in between, it is the same break, however many commits saw it.
+  // As long as the test has not passed on that computer in between, and no green run of either one has ended it, it is the same break, however many commits saw it.
   const isOlder = (one, other) => one.commit === other.commit ? one.by === other.by && one.created_at < other.created_at : hub.isBefore(one.commit, other.commit);
   const breaks = real.filter((one) => {
     const older = real.filter(other => other.key === one.key && isOlder(other, one)), own = older.filter(other => other.by === one.by && other.project === one.project);
     const some = own.length > 0 ? own : older, last = some.filter(other => !some.some(later => isOlder(other, later)));
     // Where only the other computer or screen saw it before, a pass on this one also shows that this is a new one.
-    return last.length === 0 || last.some(other => hub.isEnded(other, one) || own.length === 0 && hub.isEnded({ ...other, by: one.by, project: one.project, created_at: "" }, one));
+    return last.length === 0 || last.some(other => hub.isEnded(other, one) || hub.isOver(other, one) || own.length === 0 && hub.isEnded({ ...other, by: one.by, project: one.project, created_at: "" }, one));
   });
   const seen = [...chance, ...red, ...breaks];
   // Without all names it may be any test that its log does not name. That says nothing of a single failure, but it can hide the second one, unless
-  // the other is of the same break. A break ends with a pass on either of their computers.
-  const isEndedBetween = (older, later, one) => [older.by, later.by].some(by => hub.isEnded({ ...one, status: older.status, commit: older.commit, by, created_at: by === older.by ? older.created_at : "" }, later));
+  // the other is of the same break. A break ends with a pass on either of their computers, or with whatever ended the failure.
+  const isEndedBetween = (older, later, one) => [older.by, later.by].some(by => hub.isEnded({ ...one, status: older.status, commit: older.commit, by, created_at: by === older.by ? older.created_at : "" }, later)) || older.name !== undefined && hub.isOver(older, later);
   const isAnother = (one, other) => {
     if (one.commit === other.commit && one.by !== other.by) return false;
     if (chance.includes(other) && one.commit === other.commit) return hub.triesOf(other).some(at => at !== one.created_at);
@@ -196,7 +196,7 @@ export function whatCloses(hub) {
   const whole = other => other.step ? other : { ...[...chance, ...real].find(one => one.key === other.key), ...other };
   const isHiding = one => seen.some(other => other.key && !hub.isNamedIn(one, whole(other)) && isAnother(one, other)) || nameless.some(other => isAnother(one, other));
   const hidden = nameless.filter(isHiding).map(({ commit, by }) => ({ at: commit, why: `"${by}" is red there, nobody can read which tests that were, and one of them may have failed at another commit too. If that stays so for some minutes, the keeper of ${TRUNK} decides with the lead` }));
-  // One that is real closes until a later pass of the same computer, also if nobody knows what failed. The first of a break says since when.
+  // One that is real closes until a later green run, also if nobody knows what failed. The first of a break says since when.
   const still = real.filter(one => !hub.isOver(one)), first = some => some.find(one => !some.some(other => isOlder(other, one)));
   const mute = WHOLES.map(by => first(still.filter(one => !one.key && one.by === by && !hidden.some(other => other.at === one.commit)))).filter(Boolean)
     .map(({ commit, by, testless }) => ({ at: commit, why: `"${by}" is red there, ${testless ?? "nobody can read which tests that were"}, and it has not passed since` }));
@@ -218,7 +218,7 @@ export function whatCloses(hub) {
     };
     const now = open.length === 1 ? why(open[0]) : undefined;
     if (now && !now.isOpen) return closes(open[0], now.why);
-    // One that never was only chance needs more than its cause: each computer that saw it fail, or may have, has to be green with the repair in it.
+    // One that never was only chance needs more than its cause: a whole run has to be green with the repair in it, and the test has to pass there.
     const left = every.find(commit => explains(commit).length > 0 && (at(named, commit).length > 0 || !(why(commit) ?? { isEarly: true }).isEarly) && !hub.hasPassedSince(commit, explains(commit), key));
     if (left) return closes(left, "its cause is known, and now a whole run has to be green with that change in it, and this test has to pass there");
     const [unknown] = lost.filter(one => one.key === key && explains(one.commit).length === 0);
@@ -403,9 +403,9 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     /**
      * Whether a later run was green as a whole, on whichever computer, and this very test passed in it, on its screen. What nobody can read is no pass, and a
      * test that is gone has none. Another try at the same commit only shows that a test that really failed passes now and then, because nobody repaired it.
-     * If nobody knows which test it was, the other computer may never play it, so only the same one can say it.
+     * What came after such a run is a new failure, so `later` asks the same up to that one. If nobody knows which test it was, the other computer may never play it, so only the same one can say it.
      */
-    isOver: older => since(older, undefined, older.name === undefined ? undefined : WHOLES).some(({ status, oid }) => status.description?.startsWith(PASSED_THE_WHOLE)
+    isOver: (older, later) => since(older, later, older.name === undefined ? undefined : WHOLES).some(({ status, oid }) => status.description?.startsWith(PASSED_THE_WHOLE)
       && (oid !== older.commit || Boolean(older.testless)) && (older.name === undefined || isOnly(endsOf(readTests(status, oid), older), "passed"))),
     /** Whether the log of a real failure without a name still names this test. */
     isNamedIn: ({ commit, status }, one) => isNamed(readTests(status, commit) ?? [], one),

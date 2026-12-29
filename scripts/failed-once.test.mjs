@@ -21,7 +21,7 @@ const status = (context, state, minute = 10) => ({ context, state, description: 
 const run = (number, is = "passed", { minute = 20 + number, commit = "b", how = HOWS[0], ...more } = {}) => ({ run_number: number, is, isOurs: true, created_at: at(minute), display_title: titleOf({ commit, how, key: KEY }), html_url: `run/${number}`, ...more });
 /** One failure at `b` on one computer and a pass on the other, repeated at rest. The commits are a, b, c, and so on, in the order of `main`. */
 const hub = (more = {}) => ({
-  unread: () => [], reals: () => [], isEnded: () => false, isOver: () => true, isNamedIn: () => false, triesOf: () => [at(10)], isAbout: () => true, failures: () => [record("b")], earlier: () => [], causesOf: () => [], hasPassedSince: () => false, isBefore: (one, other) => one <= other,
+  unread: () => [], reals: () => [], isEnded: () => false, isOver: (older, later) => !later, isNamedIn: () => false, triesOf: () => [at(10)], isAbout: () => true, failures: () => [record("b")], earlier: () => [], causesOf: () => [], hasPassedSince: () => false, isBefore: (one, other) => one <= other,
   statusesOf: () => [status("Linux", "failure"), status(AT_GITHUB, "success")], testsOf: () => [LINE], repeats: () => [run(1)], howItEnded: one => one.is, ...more,
 });
 /** One that failed again when a check tried it. */
@@ -461,6 +461,20 @@ test("a repeat that nobody can read closes beside a real failure too, and also i
   assert.equal(after([REAL, [BROKE]], [LINE], { runs: [["a", { conclusion: "cancelled" }, [job("success", "cancelled", "success")]]] }), "", "its last step found no failure");
   assert.match(after([GREEN, [LINE]], [LEFT_OUT], { cause: "b" }), /has to be green with that change in it, and this test/);
   assert.equal(closes([...WHOLES.map(by => ["a", by, GREEN, [LINE]]), ...WHOLES.map(by => ["b", by, GREEN, [LINE]])], { runs: [LOST], cause: "b" }), "");
+});
+
+test("what ends a failure also ends its break, so the next one is a second failure", () => {
+  // Merging opened at b by the other computer, although the one that saw it had no way to play the test, or no result.
+  const RED = at => [at, HOME, REAL, [BROKE]], TWICE = /^it failed at 2 commits/, last = WHOLES.map(by => ["d", by, GREEN, [LINE]]);
+  for (const between of [[["b", HUB, GREEN, [LINE]]], [["b", HUB, GREEN, [LINE]], ["b", HOME, GREEN, [LEFT_OUT]]]]) assert.match(closes([RED("a"), ["a", HUB, REAL, [BROKE]], ...between, RED("c"), ["c", HUB, GREEN, [LINE]], ...last]), TWICE);
+  // What opened nothing ends no break either.
+  for (const between of [[["b", HUB, GREEN, [LEFT_OUT]]], [["b", HUB, CHANCED, ["failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:1:1 › a", LINE]]]]) assert.equal(closes([RED("a"), ...between, RED("c"), ...last]), "", String(between));
+  assert.equal(closes([RED("a"), RED("b"), ["b", HUB, GREEN, [LINE]], ...last], { commits: ["a", "b", "d"] }), "", "the pass came after both");
+  // The later one may be this test too, and nobody can read that.
+  assert.match(closes([RED("a"), ["b", HUB, GREEN, [LINE]], ["c", HOME, REAL, [`FAIL  ${STEP}`]], ...last]), /one of them may have failed at another commit too/);
+  // Two that nobody can name are of steps that hide nothing of each other, so the green run between them says no more than before.
+  const other = [["a", HOME, REAL, ["FAIL  Contracts", "pass  Kind: deployment"]], ["b", HOME, GREEN, ["passed  Contracts  x", "pass  Kind: deployment"]], ["c", HOME, REAL, ["FAIL  Kind: deployment", "passed  Contracts  x"]]];
+  assert.equal(closes([...other, ...last]), "");
 });
 
 test("what one try left as chance says nothing of another try at the same commit", () => {
