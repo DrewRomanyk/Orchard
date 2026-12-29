@@ -214,7 +214,7 @@ test("an edit that is sent again is not called unapproved if it was approved mea
   await expect(page.getByText("It is not approved yet.")).toHaveCount(0);
 });
 
-test("an edit that the page shows before its answer gets lost is no news to the owner who saved it", async ({ page, orchard }) => {
+for (const [where, leaves] of [["on the page", false], ["who left the page meanwhile", true]] as const) for (const first of ["the edit", "the loss"] as const) test(`an edit whose answer gets lost is no news to the owner ${where}, if ${first} is known first`, async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-logs?show=design");
   await button(page, "Edit the design").click();
@@ -226,11 +226,21 @@ test("an edit that the page shows before its answer gets lost is no news to the 
   await page.route(save, async (route) => { await route.fetch(); await lost; await route.abort(); });
   await button(page, SAVE).click();
   await expect.poll(() => revisions(orchard)).toEqual([1, 2]);
+  if (leaves) {
+    await page.goto(`${orchard.url}#/settings`);
+    await expect(text).toHaveCount(0);
+    await page.goto(`${orchard.url}#/tasks/t-logs?show=design`);
+    await expect(text).toHaveValue("# Mine");
+  }
+  if (first === "the edit") {
+    mock.changed(["t-logs"]);
+    await expect(page.getByText("r2 waits for your yes")).toBeVisible();
+  }
+  lose();
+  await expect(page.getByText("will not happen twice")).not.toHaveCount(0);
+  await page.unroute(save);
   mock.changed(["t-logs"]);
   await expect(page.getByText("r2 waits for your yes")).toBeVisible();
-  lose();
-  await expect(page.getByRole("alert")).toContainText("will not happen twice");
-  await page.unroute(save);
   await text.fill("# Mine\n\nand more");
   await expect(page.getByRole("heading", { name: "Editing r2" })).toBeVisible();
   await expect(page.getByText("Changed while you were here:")).toHaveCount(0);

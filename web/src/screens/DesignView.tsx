@@ -11,7 +11,7 @@ import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { designPanel } from "../ui/tabs.ts";
-import { useChange, useDraft, useHost, useRead, useSent, VoiceContext } from "../ui/use.ts";
+import { useChange, useDraft, useHost, useRead, useSent, useTapped, VoiceContext } from "../ui/use.ts";
 import { count, list, ONLY_YOU, tooLong } from "../ui/words.ts";
 import { WithChips } from "./Chip.tsx";
 import { Approve } from "./Approve.tsx";
@@ -187,8 +187,7 @@ function Editor({ task, draft, setDraft, saved, view }: {
   const { troubles } = useContext(VoiceContext);
   const isNow = (one: Saving | undefined) => one !== undefined && latest.number === one.after + 1 && latest.text === one.text;
   const arrived = sent?.after === draft.after && isNow(sent) && !again;
-  // The page can show what was saved before it knows that the answer got lost.
-  const [tapped, taps] = useState<Saving | undefined>(sent);
+  const tapped = useTapped<NewRevision>(path);
   // What the owner saved themselves is no news to them.
   const news = (what: string) => (_: number, now: number) => (now === latest.number && isNow(tapped) ? undefined : what);
   const shown = useShown({ after: draft.after, latest: latest.number }, { after: news("the revision you started from"), latest: news("the newest revision") });
@@ -207,7 +206,6 @@ function Editor({ task, draft, setDraft, saved, view }: {
   // One from before there was an end can still be corrected, but not grow.
   const long = tooLong("The design", draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
   const save = (body: Saving) => {
-    taps(body);
     // The Host answers a repeat with the task as it is by then, which can have a newer revision, or an approval of this one.
     const number = body.after + 1;
     return void change.send<Task, NewRevision>(path, body, {

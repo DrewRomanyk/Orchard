@@ -145,16 +145,19 @@ test("what was sent stays as it was until it is known what became of it", async 
   wire.held.add("POST /api/act");
   const lost = host.change("/api/act", body);
   assert.equal(host.sentTo("/api/act"), undefined, "nothing is lost yet");
+  assert.equal(host.tappedAt("/api/act"), body, "but it is known what goes out");
   wire.posts()[0]!.drop();
   await lost;
   await settle();
   assert.equal(host.sentTo("/api/act"), body);
   const again = host.change("/api/act", host.sentTo("/api/act")!);
   assert.equal(host.sentTo("/api/act"), body, "also while it goes out again");
+  assert.equal(host.tappedAt("/api/act"), body);
   assert.deepEqual(wire.posts()[1]!.body, wire.posts()[0]!.body);
   wire.posts()[1]!.answer(409, { error: "outdated", message: "Something changed." });
   await again;
   assert.equal(host.sentTo("/api/act"), undefined, "a refusal says that it did not happen");
+  assert.equal(host.tappedAt("/api/act"), undefined);
 });
 
 test("a refusal gives the Host's words and loads everything again", async () => {

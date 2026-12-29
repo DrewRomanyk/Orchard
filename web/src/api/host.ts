@@ -159,6 +159,8 @@ export class Host {
   #files = new Map<number, Promise<Blob | undefined>>();
   /** Changes on their way, by address. */
   #busy = new Set<string>();
+  /** What goes out with them, as it was. */
+  #going = new Map<string, object>();
   /** Taps whose result is unknown. Repeating one sends the same ID. `sent` is the body as it was. */
   #unsure = new Map<string, { body: string; requestId: string; sent: object }>();
   /** How many changes the owner sent, and up to which of them everything on screen was loaded again. */
@@ -385,6 +387,7 @@ export class Host {
     const unsure = this.#unsure.get(at);
     const requestId = unsure?.body === text ? unsure.requestId : this.#newId();
     this.#busy.add(at);
+    this.#going.set(at, body);
     this.#tell();
     const patience = new AbortController();
     const slow = copies || asksOutside(path) || runsKind(path);
@@ -417,7 +420,10 @@ export class Host {
       return { kind: "unknown" };
     } finally {
       clearTimeout(timer);
-      if (life === this.#life) this.#busy.delete(at);
+      if (life === this.#life) {
+        this.#busy.delete(at);
+        this.#going.delete(at);
+      }
       this.#tell();
     }
   }
@@ -443,6 +449,11 @@ export class Host {
   /** What was sent with that change. Only the very same goes out with the ID that it had, and anything else is another change. */
   sentTo(at: string): object | undefined {
     return this.#unsure.get(at)?.sent;
+  }
+
+  /** The same, and also while it goes out for the first time. Not for sending it: only to know it again when the page shows it. */
+  tappedAt(at: string): object | undefined {
+    return this.#going.get(at) ?? this.sentTo(at);
   }
 
   /** What became of the newest look at this path. Undefined once it has an answer. */
@@ -847,6 +858,7 @@ export class Host {
     this.#key = undefined;
     this.#entries.clear();
     this.#busy.clear();
+    this.#going.clear();
     this.#unsure.clear();
     this.#renewed = this.#changes;
     life.abort();

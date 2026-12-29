@@ -264,6 +264,19 @@ export function useSent<B extends Command>(at: string): Omit<B, "requestId"> | u
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 
+/**
+ * What the owner sent there last, from the tap on, also from before this was on the page, and kept once it is known what became of
+ * it. The page can show what a tap did before its answer comes or gets lost, and then this says that it is the owner's own.
+ */
+export function useTapped<B extends Command>(at: string): Omit<B, "requestId"> | undefined {
+  const host = useHost();
+  const snapshot = () => host.tappedAt(at) as Omit<B, "requestId"> | undefined;
+  const now = useSyncExternalStore(host.subscribe, snapshot, snapshot);
+  const [last, keep] = useState(now);
+  if (now && now !== last) keep(now);
+  return now ?? last;
+}
+
 /** True while a change is on its way, also one that was sent before the owner left this page and came back. */
 export function useSending(at: string): boolean {
   const host = useHost();
