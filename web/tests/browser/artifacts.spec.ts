@@ -1035,12 +1035,14 @@ for (const height of [130, 640]) {
 }
 
 const TOO_MUCH = `for (let i = 0; i < 100; i++) say("nothing");`;
-for (const [how, { under, moves }] of Object.entries({
+for (const [how, { under, moves }] of Object.entries<{ under: boolean; moves?: string }>({
   "below a panel that gets another height": { under: true, moves: `say("ui/notifications/size-changed", { height: 640 }); ${READY}` },
   "below a panel that is closed because it says too much": { under: true, moves: TOO_MUCH },
   // At the end of the page, which gets shorter: the browser scrolls, and what stands above moves down.
   "above a panel that gets lower": { under: false, moves: `say("ui/notifications/size-changed", { height: 120 });` },
   "above a panel that is closed because it says too much": { under: false, moves: TOO_MUCH },
+  // The new one begins with the height that every panel begins with.
+  "above a high panel that comes in another version": { under: false },
 })) {
   test(`a button takes no tap for a moment ${how}`, async ({ page, orchard }) => {
     if (!under) await page.setViewportSize({ width: page.viewportSize()!.width, height: 1000 });
@@ -1054,6 +1056,13 @@ for (const [how, { under, moves }] of Object.entries({
     const its = page.locator('iframe[title="Panel by orchard/flag-file"]');
     const frame = (await (await its.elementHandle())!.contentFrame())!;
     await frame.waitForFunction("typeof say === 'function'");
+    const height = () => its.evaluateAll(([one]) => one?.clientHeight);
+    if (!moves) {
+      await frame.evaluate(`say("ui/notifications/size-changed", { height: 640 }); ${READY}`);
+      await expect.poll(height).toBe(640);
+      await expect(its).toHaveAttribute("data-shown");
+    }
+    const began = await height();
     if (under) {
       await page.getByText("Details", { exact: true }).last().click(); // On a wide page the task beside it has some too.
       await page.getByText("Take it off this task").click();
@@ -1078,8 +1087,13 @@ for (const [how, { under, moves }] of Object.entries({
       await (await presses(page, { x: x + width / 2, y: y + height / 2 }))();
     };
     const was = await at();
-    await frame.evaluate(moves);
-    await expect.poll(() => its.evaluateAll(([one]) => one?.clientHeight), "the panel has another height").not.toBe(416);
+    if (moves) await frame.evaluate(moves);
+    else {
+      const { artifacts } = orchard.mock;
+      artifacts.kind("orchard/flag-file").shown = "another";
+      artifacts.changed(artifacts.get("art-flag"));
+    }
+    await expect.poll(height, "the panel has another height").not.toBe(began);
     expect(Math.abs((await at()).y - was.y), "and it has moved the button").toBeGreaterThan(20);
     await taps();
     await expect(page.getByText(NOTHING_SENT)).toBeVisible();
