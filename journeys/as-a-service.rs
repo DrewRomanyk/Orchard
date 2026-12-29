@@ -323,13 +323,15 @@ impl Service {
     /// It never fails itself, or the first failure would be lost.
     fn how_it_went(&self) -> String {
         let unit = format!("{}.service", self.unit.0);
-        let shows = "--property=ActiveState,SubState,Result,MainPID,ExecMainPID,ExecMainCode,\
+        // One that it has forgotten is `not-found`, and then the rest here says nothing.
+        let shows = "--property=LoadState,ActiveState,SubState,Result,MainPID,ExecMainPID,ExecMainCode,\
             ExecMainStatus,NRestarts,OOMPolicy";
-        let state = says("systemctl", &["--user", "show", shows, &unit]);
+        let (state, no_state) = says("systemctl", &["--user", "show", shows, &unit]);
         let of_unit = format!("--user-unit={unit}");
         let time = "--output=short-precise";
-        let systemd = says("journalctl", &["--no-pager", "--lines=60", time, &of_unit]);
-        let kernel = says("journalctl", &["--no-pager", "--dmesg", time]);
+        let (systemd, no_systemd) =
+            says("journalctl", &["--no-pager", "--lines=60", time, &of_unit]);
+        let (kernel, no_kernel) = says("journalctl", &["--no-pager", "--dmesg", time]);
         let kernel = of_the_kernel(&kernel, &unit);
         let events = read(&self.group.with_file_name("memory.events"));
         let printed = read(&self.place.path("service.log"));
@@ -339,8 +341,9 @@ impl Service {
         let printed = printed[printed.len().saturating_sub(40)..].join("\n");
         let runs = self.runs();
         format!(
-            "== The service, as systemd has it now\n{state}\n== What systemd did\n{systemd}\n\
-             == Its memory\n{events}\n== Whom the kernel ended\n{kernel}\n\
+            "== The service, as systemd has it now\n{no_state}{state}\n\
+             == What systemd did\n{no_systemd}{systemd}\n\
+             == Its memory\n{events}\n== Whom the kernel ended\n{no_kernel}{kernel}\n\
              == What Orchard printed last\n{printed}\n== What runs there now\n{runs:#?}"
         )
     }
@@ -350,10 +353,13 @@ fn read(file: &Path) -> String {
     fs::read_to_string(file).unwrap_or_else(|why| why.to_string())
 }
 
-fn says(program: &str, args: &[&str]) -> String {
+/// What it answers, and apart from that why it cannot. A person who may not read the journal of the
+/// system would otherwise look like one whose kernel ended nobody.
+fn says(program: &str, args: &[&str]) -> (String, String) {
+    let text = |said: Vec<u8>| String::from_utf8_lossy(&said).into_owned();
     match Command::new(program).args(args).output() {
-        Ok(done) => String::from_utf8_lossy(&[done.stderr, done.stdout].concat()).into_owned(),
-        Err(why) => format!("{program}: {why}"),
+        Ok(done) => (text(done.stdout), text(done.stderr)),
+        Err(why) => (String::new(), format!("{program}: {why}\n")),
     }
 }
 
