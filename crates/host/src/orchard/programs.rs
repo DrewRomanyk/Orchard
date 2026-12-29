@@ -297,7 +297,7 @@ mod tests {
             path: String::new(),
             env: vec![],
             readable: vec![],
-            files: [&of_before[..], &[other.clone()]].concat(),
+            files: [&of_before[..], std::slice::from_ref(&other)].concat(),
             missing: vec![],
         };
         let now = here.with_openssl(&HOMEBREWS_SETTINGS).files;
