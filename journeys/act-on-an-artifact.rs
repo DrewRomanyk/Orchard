@@ -231,7 +231,7 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
         outside.place.path("until-over.sh").display()
     );
     outside.place.script("implement", &script);
-    let host = Orchard::start(&outside.place);
+    let (host, hold) = Orchard::start_and_hold_at(&outside.place, "looked at the rest");
     let task = a_task(&host, &outside);
     agree(&host);
     let run = host.start_phase(&task, "Implement");
@@ -312,8 +312,52 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     assert_eq!(then()["goesOn"][0]["name"], "Implement", "{}", then());
     let run = |task: &Value| phase(task, "Implement")["run"]["generation"].clone();
     assert_eq!(run(&host.task(&task)), 1);
+    // Less is left than the owner keeps, so the news alone starts nothing.
+    let left = outside.place.scripts().join("left");
+    fs::write(&left, "5 3600").unwrap();
+    let keeps = "/api/accounts/stand-in/keeps";
+    host.tap(keeps, &json!({ "percent": 10 }));
+    let detail = then()["goesOn"][0]["detail"].clone();
+    assert!(
+        text(&detail).starts_with("Stand-in has 5% of its limit"),
+        "{detail}"
+    );
     let on = json!({ "pause": paused["paused"]["number"], "starts": [] });
     host.tap(&format!("{project}/go-on"), &on);
+    until("held back", || {
+        let now = host.task(&task);
+        let waits = phase(&now, "Implement")["waitsFor"].to_string();
+        waits.contains("Stand-in has 5% of its limit").then_some(())
+    });
+    assert_eq!(run(&host.task(&task)), 1);
+    // Enough is left now, and then the owner keeps more while Orchard gets ready.
+    hold.on();
+    fs::write(&left, "50 3600").unwrap();
+    host.tap(keeps, &json!({ "percent": 40, "was": 10 }));
+    hold.until_there();
+    host.tap(keeps, &json!({ "percent": 60, "was": 40 }));
+    hold.go_on();
+    until("held back once more", || {
+        let waits = phase(&host.task(&task), "Implement")["waitsFor"].to_string();
+        waits.contains("and you keep 60%").then_some(())
+    });
+    assert_eq!(run(&host.task(&task)), 1);
+    host.stop();
+    // Or somebody uses the account elsewhere, right before the worker is made.
+    let (host, hold) = Orchard::start_and_hold_at(&outside.place, "the news has its task");
+    hold.on();
+    host.tap(keeps, &json!({ "percent": 40, "was": 60 }));
+    hold.until_there();
+    fs::write(&left, "5 3600").unwrap();
+    hold.go_on();
+    // This start says nothing, and the tap wakes the next look.
+    host.tap(keeps, &json!({ "percent": 30, "was": 40 }));
+    until("held back a third time", || {
+        let waits = phase(&host.task(&task), "Implement")["waitsFor"].to_string();
+        waits.contains("Stand-in has 5% of its limit").then_some(())
+    });
+    assert_eq!(run(&host.task(&task)), 1);
+    host.tap(keeps, &json!({ "was": 30 }));
     let done = until("went on", || {
         let now = host.task(&task);
         (phase(&now, "Implement")["result"].is_object()).then_some(now)
