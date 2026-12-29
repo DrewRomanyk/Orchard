@@ -17,7 +17,7 @@ const windows = (box = storage()) => Array.from({ length: 4 }, () => keptIn(() =
 test("what was kept is read again, whatever it is, and all that belongs to the same words is one record", () => {
   const box = storage();
   const kept = keptIn(() => box);
-  const all = { "new task": "Ring only by day", "new task start": { name: "Bells" }, "new task turn": { project: "prj-1" }, "new task sent": { text: "x" }, "new task begun": { requestId: "tap-1" }, "new task in": "prj-1" };
+  const all = { "new task": "Ring only by day", "new task start": { name: "Bells" }, "new task turn": { project: "prj-1" }, "new task way": { way: "interrupt", of: "1" }, "new task sent": { text: "x" }, "new task begun": { requestId: "tap-1" }, "new task in": "prj-1" };
   kept.write(drew, "new task", parts(all));
   assert.equal(kept.holds(drew, "new task", parts(all)), true);
   assert.deepEqual([...box.all.keys()], ["orchard.words.2 new task"]);

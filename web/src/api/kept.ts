@@ -44,9 +44,12 @@ export const WISH_IN = inOf(NEW_TASK);
 export const startOf = (words: string): string => `${words} start`;
 /** The same beside a thread that becomes one. */
 export const turnOf = (words: string): string => `${words} turn`;
-const BESIDE = ["start", "turn", "sent", "begun"];
+/** What happens with them if the agent is at work. */
+export const wayOf = (words: string): string => `${words} way`;
+const BESIDE = ["start", "turn", "way", "sent", "begun"];
+const ENDS = new RegExp(` (in|${BESIDE.join("|")})$`);
 /** The words that this belongs to. */
-export const wordsOf = (key: string): string => key.replace(/ (in|start|turn|sent|begun)$/, "");
+export const wordsOf = (key: string): string => key.replace(ENDS, "");
 export const isTap = (key: string): boolean => / (sent|begun)$/.test(key);
 /** All names that belong to these words, the project last. */
 export const partsOf = (words: string): string[] => [words, ...BESIDE.map((end) => `${words} ${end}`), inOf(words)];

@@ -408,3 +408,16 @@ test("a Lead at work gets the words later, and the initiative is there at once",
   expect(taps(orchard)).toEqual([{ path: TO_LEAD, body: expect.objectContaining({ working: true, generation: 7 }) }]);
   expect(lead.run.generation).toBe(7);
 });
+
+test("the words for a new initiative can interrupt the Lead at work, and the same tap makes it", async ({ page, orchard }) => {
+  const lead = orchard.mock.project("prj-orchard").lead!;
+  expect(lead.status).toBe("working");
+  await orchard.open("projects/prj-orchard/new-initiative");
+  await wish(page).fill("Calm nights");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await send(page).click();
+  await there(page, "Calm nights", "Calm nights");
+  await expect(page.getByText("You interrupted it. It goes on with your words as soon as its end is confirmed.")).toBeVisible();
+  expect(taps(orchard)).toEqual([{ path: TO_LEAD, body: expect.objectContaining({ interrupt: true, text: "Calm nights", newInitiative: { name: "Calm nights", goal: "Calm nights", reachedWhen: "" } }) }]);
+  expect(made(orchard, "Calm nights")).toHaveLength(1);
+});
