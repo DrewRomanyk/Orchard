@@ -18,7 +18,7 @@ Accepted on 2026-12-21, for two things only: sending comments and reviews of a p
 | ChatGPT plan or Google plan | Balanced | Yes |
 | API key | Balanced | Yes |
 
-Since 2026-12-28 the approval of a design can also name an agent that [reads the logs before a flag opens further](020-rollout.md#an-agent-reads-the-logs). It is only for an account that may start by itself, so never for a Claude plan.
+Since 2026-12-28 the approval of a design can also name an agent that [reads the logs before a flag opens further](020-rollout.md#an-agent-reads-the-logs). It is only for an account that may start by itself, so never for a Claude plan. A Google plan cannot do it either, because Antigravity keeps each conversation, with the log in it.
 
 Balanced sends comments only from people the owner chose, nobody at first, and asks again after 10 automatic batches without a new commit. A batch is everything that waits when the worker next takes messages. The owner also decides on a budget or No limit. Until then nothing starts by itself. The setting belongs to the account, not the task.
 

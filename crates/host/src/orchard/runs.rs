@@ -1543,9 +1543,9 @@ impl Orchard {
             None => self.at_the_end(worker).await,
         };
         let standing = self.standing(worker).await;
-        if let Ok(RunFor::Logs { .. }) = standing.as_ref().map(|standing| &standing.is_for) {
-            return (without_words(&failure, &until), limited_until);
-        }
+        let reads_logs = self.reads_logs.has(worker)
+            || (standing.as_ref())
+                .is_ok_and(|standing| matches!(standing.is_for, RunFor::Logs { .. }));
         let account = standing.map(|standing| standing.account);
         let account = account.unwrap_or_default();
         let failure = match failure {
@@ -1568,11 +1568,17 @@ impl Orchard {
             } => (self.store.clock(*at).await.unwrap_or_default(), *at),
             _ => (String::new(), NO_RESET),
         };
-        let whose = Whose::of(&self.tools, &account);
-        (
-            explained(&failure, &when, sure, &whose, said),
-            is_limit.then_some(ReachedLimit { until, end }),
-        )
+        let words = match reads_logs {
+            true => without_words(&failure, &when),
+            false => explained(
+                &failure,
+                &when,
+                sure,
+                &Whose::of(&self.tools, &account),
+                said,
+            ),
+        };
+        (words, is_limit.then_some(ReachedLimit { until, end }))
     }
 
     /// Everything after a run, in the order that [`super::repair`] can take up at any point.

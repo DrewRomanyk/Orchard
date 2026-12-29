@@ -323,7 +323,10 @@ impl Reader {
             let why = "The account of the agent that reads them may not start by itself now.";
             return Ok(Err(why.into()));
         }
-        if limits(&mut *tx, &self.space).await?.contains_key(account) {
+        if limits(&mut *tx, &self.space, 0)
+            .await?
+            .contains_key(account)
+        {
             let why = "The account of the agent that reads them is at its limit.";
             return Ok(Err(why.into()));
         }
@@ -479,7 +482,7 @@ impl Store {
         if kept.rows_affected() == 0 {
             return Ok(false);
         }
-        close_run(&mut tx, worker, Ending::Finished, "", None).await?;
+        close_run(&mut tx, worker, Ending::Finished).await?;
         tx.commit().await?;
         Ok(true)
     }

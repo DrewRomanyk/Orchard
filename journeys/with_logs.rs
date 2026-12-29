@@ -441,6 +441,7 @@ async fn only_an_agent_that_the_owner_lets_read_may_begin() -> Result<()> {
     let all: Vec<_> = all.collect();
     assert_eq!(all, [("codex", true, false), ("claude", false, true)]);
     // Antigravity would keep the words of the log.
+    let store = &menu.desk.store;
     let google = AccountKind::Antigravity;
     store
         .save_account("home", "google", "Google", google)

@@ -82,8 +82,12 @@ fn who_gets_only_orchards_tools_can_use_no_other() {
     let usual = asked_by_codex(by_script, "Short", edits(false));
     assert!(usual.has_edited, "the test can edit: {:?}", usual.requests);
 
-    let alone = asked_by_codex(by_script, "Short", edits(true));
+    let secret = "kim paid with 4242";
+    let alone = asked_by_codex(by_script, secret, edits(true));
     assert!(!alone.has_edited);
+    let last = answer(alone.requests.last().unwrap()).unwrap();
+    assert!(last.contains(secret), "{last}");
+    assert_eq!(alone.kept, [""; 0], "Codex keeps nothing of what it read");
     let harmless = ["exec", "wait", "request_user_input_async", "get_brief"];
     assert_eq!(offered(&alone.requests[0]), harmless);
     let last = alone.requests.last().unwrap().to_string();
@@ -123,6 +127,8 @@ struct Asked {
     /// What Orchard's tools wrote down.
     log: String,
     has_edited: bool,
+    /// The files of Codex that have the brief.
+    kept: Vec<String>,
 }
 
 fn asked_by_codex(model: &str, brief: &str, plays: Plays) -> Asked {
@@ -202,7 +208,30 @@ fn asked_by_codex(model: &str, brief: &str, plays: Plays) -> Asked {
         requests: asked.try_iter().collect(),
         log,
         has_edited: folder.join(EDITED).exists(),
+        kept: with_these(&root, brief)
+            .filter(|path| *path != text)
+            .map(|path| path.display().to_string())
+            .collect(),
     }
+}
+
+fn with_these(root: &Path, words: &str) -> impl Iterator<Item = PathBuf> {
+    let (mut folders, mut found) = (vec![root.to_owned()], Vec::new());
+    while let Some(folder) = folders.pop() {
+        for one in fs::read_dir(folder).unwrap().flatten() {
+            let (path, kind) = (one.path(), one.file_type().unwrap());
+            if kind.is_dir() {
+                folders.push(path);
+            } else if kind.is_file() {
+                let all = fs::read(&path).unwrap();
+                let mut parts = all.windows(words.len());
+                if parts.any(|part| part == words.as_bytes()) {
+                    found.push(path);
+                }
+            }
+        }
+    }
+    found.into_iter()
 }
 
 const EDITED: &str = "edited.txt";

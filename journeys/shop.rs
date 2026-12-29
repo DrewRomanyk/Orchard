@@ -134,7 +134,7 @@ impl Shop {
     }
 
     pub fn host_with(&self, more: &[(&str, &str)]) -> Orchard {
-        let program = Path::new(env!("CARGO_BIN_EXE_orchard"))
+        let program = PathBuf::from(env!("CARGO_BIN_EXE_orchard"))
             .canonicalize()
             .unwrap();
         let all = [&[OFTEN], more].concat();
