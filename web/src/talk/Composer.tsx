@@ -16,7 +16,7 @@ import { Act, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useSending, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
-import { sentAway, startOf, toldOf } from "./sent.ts";
+import { sentAway, startNow, toldOf, type Tap } from "./sent.ts";
 import { isWaiting } from "./steps.ts";
 import type { Line, Partner } from "./Conversation.tsx";
 import { useWays } from "./Ways.tsx";
@@ -59,10 +59,10 @@ export function useWritten(key: string): Written {
 export function useWish(key: string) {
   const host = useHost();
   const [text = "", set] = useDraft<string>(key);
-  const [open, keep] = useDraft<{ project: string; told: Told; start?: unknown }>(toldOf(key));
+  const [open, keep] = useDraft<{ project: string; told: Told } & Tap>(toldOf(key));
   const to = (project: string): Written => {
     const told = open?.project === project ? open.told : undefined;
-    return { key, text: told?.text ?? text, set, told, tell: (told) => keep(told && { project, told, start: open ? open.start : host.draft(startOf(key)) }) };
+    return { key, text: told?.text ?? text, set, told, tell: (told) => keep(told && { project, told, start: open ? open.start : startNow(host, key) }) };
   };
   return { text, set, open, to };
 }

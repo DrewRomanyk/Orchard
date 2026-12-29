@@ -5,28 +5,29 @@
  */
 export interface Kept {
   /** All that this owner left, without what the page `has` already. What another one left goes. */
-  read(whose: Whose, has?: (key: string) => boolean): Map<string, Found>;
+  read(whose: Whose, has?: (key: string) => boolean): Map<string, Written>;
   /** Not if another window wrote something there that this page never read. Nobody would know that it is lost. */
-  write(whose: Whose, key: string, value: unknown): void;
+  write(whose: Whose, key: string, written: Written): void;
   /** Whether the page can go without losing this: it is still there, or it was only read here and whoever changed it had read it too. */
   holds(whose: Whose, key: string, value: unknown): boolean;
   /** Takes away what this page read or wrote there last, and leaves what another window wrote since. */
   drop(whose: Whose, key: string): void;
-  clear(whose: Pick<Whose, "demo">): void;
-  /** Takes away what was last written in this session, whoever reads it now. */
-  forget(session: string): void;
+  /** Takes away what `goes`, whoever wrote or reads it. */
+  forget(whose: Pick<Whose, "demo">, goes: (one: Written) => boolean): void;
 }
 
-/** A demo can run where the real one ran before, and its words are nobody's. The session is the one that this page is in, or was. */
-export interface Whose { owner: string; demo: boolean; session?: string | undefined }
+/** A demo can run where the real one ran before, and its words are nobody's. */
+export interface Whose { owner: string; demo: boolean }
 
-/** `session` is the one that it was written in. Older pages did not say it. */
-export interface Found { value: unknown; session?: string }
+/** In which session and when, in milliseconds. Pages from before 2026-12-29 did not say it, so theirs counts as older than all else. */
+export interface Written { value: unknown; session?: string | undefined; at: number }
 
 /** What the names of these texts begin with. */
 export const NEW_TASK = "new task";
 /** Holds for which project the owner writes one. */
 export const WISH_IN = `${NEW_TASK} in`;
+/** What belongs to one task: its words, where it is for, what was chosen for it and the tap that sent it. */
+export const taskOf = (key: string): string => key.replace(/ (in|start|sent|begun)$/, "");
 
 /** What the names of the answers to workers begin with. */
 export const ANSWER = "answer ";
@@ -43,7 +44,7 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
       return undefined;
     }
   };
-  const parsed = (text: string | undefined) => quietly(() => JSON.parse(text ?? "") as { owner?: string; value?: unknown; session?: string } | null) ?? undefined;
+  const parsed = (text: string | undefined) => quietly(() => JSON.parse(text ?? "") as Partial<Written & Whose> | null) ?? undefined;
   /** In whichever session it was written. */
   const says = (text: string | undefined, { owner }: Whose, value: unknown) => {
     const kept = parsed(text);
@@ -58,21 +59,21 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
     quietly((all) => all.removeItem(name));
   };
   return {
-    read: (whose, has = () => false) => new Map(names(whose).flatMap((name): [string, Found][] => {
+    read: (whose, has = () => false) => new Map(names(whose).flatMap((name): [string, Written][] => {
       const key = name.slice(place(whose).length);
       const found = there(name) ?? "";
       const kept = parsed(found);
       if (kept?.owner === whose.owner && kept.value !== undefined) {
         if (has(key)) return [];
         last.set(name, { text: found, read: true });
-        return [[key, { value: kept.value, ...(kept.session !== undefined && { session: kept.session }) }]];
+        return [[key, { value: kept.value, session: kept.session, at: kept.at ?? 0 }]];
       }
       remove(name);
       return [];
     })),
-    write: (whose, key, value) => {
+    write: (whose, key, written) => {
       const name = place(whose) + key;
-      const [now, next, known] = [there(name), JSON.stringify({ owner: whose.owner, value, session: whose.session }), last.get(name)];
+      const [now, next, known] = [there(name), JSON.stringify({ owner: whose.owner, ...written }), last.get(name)];
       // From now on it is more than what this page read, also if this one does not get there.
       if (known) known.read = false;
       if (now !== undefined && now !== known?.text) return;
@@ -88,8 +89,10 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
       if (there(name) === last.get(name)?.text) remove(name);
       last.delete(name);
     },
-    clear: (whose) => names(whose).forEach(remove),
-    forget: (session) => [true, false].flatMap((demo) => names({ demo })).filter((name) => parsed(there(name))?.session === session).forEach(remove),
+    forget: (whose, goes) => names(whose).filter((name) => {
+      const { value, session, at = 0 } = parsed(there(name)) ?? {};
+      return goes({ value, session, at });
+    }).forEach(remove),
   };
 }
 
@@ -98,4 +101,4 @@ export const wordsInBrowser: Kept = keptIn(() => localStorage);
 export const answersInTab: Kept = keptIn(() => sessionStorage);
 
 /** It keeps nothing, so nobody is told that it does. */
-export const keptNowhere: Kept = { read: () => new Map(), write: () => {}, holds: () => false, drop: () => {}, clear: () => {}, forget: () => {} };
+export const keptNowhere: Kept = { read: () => new Map(), write: () => {}, holds: () => false, drop: () => {}, forget: () => {} };

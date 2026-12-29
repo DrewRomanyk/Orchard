@@ -458,10 +458,47 @@ async fn codes_and_sessions_run_out() {
     let left = host.ask("GET", "/api/session", &gone, "").await;
     assert_eq!(left.json()["left"], true);
     let code = host.door.new_code();
-    sleep(Duration::from_millis(1600)).await;
+    sleep(Duration::from_millis(1100)).await;
+    assert_eq!(host.try_code(&code).await.status, 401);
+    sleep(Duration::from_millis(500)).await;
     let left = host.ask("GET", "/api/session", &gone, "").await;
     assert_eq!(left.body, over.body);
-    assert_eq!(host.try_code(&code).await.status, 401);
+}
+
+/// Only the last ones, or somebody who signs in and out for ever would fill the memory.
+#[tokio::test]
+async fn the_host_remembers_the_last_eight_that_the_owner_signed_out_of() {
+    let host = host();
+    // It begins before all the others, and ends after eight of them.
+    let first = host.signed(&host.sign_in().await);
+    let mut gone = vec![];
+    for at in 0..10 {
+        let signed = match at {
+            8 => first.clone(),
+            _ => host.signed(&host.sign_in().await),
+        };
+        host.ask("DELETE", "/api/session", &signed, "").await;
+        gone.push(signed);
+    }
+    for (at, signed) in gone.iter().enumerate() {
+        let session = host.ask("GET", "/api/session", signed, "").await;
+        assert_eq!(session.json()["left"] == true, at > 1, "{at}");
+    }
+}
+
+/// The page keeps the words for a demo apart from those for the real Orchard at the same address.
+#[tokio::test]
+async fn a_demo_says_that_the_owner_signed_out_of_a_demo() {
+    let desk = Desk {
+        demo: true,
+        ..Desk::default()
+    };
+    let host = Running::start_at(0, Limits::default(), Path::new("/nowhere"), desk.into());
+    let signed = host.signed(&host.sign_in().await);
+    host.ask("DELETE", "/api/session", &signed, "").await;
+    let left = host.ask("GET", "/api/session", &signed, "").await;
+    let said = json!({ "signedIn": false, "left": true, "demo": true });
+    assert_eq!(left.json(), said);
 }
 
 /// A browser sends the cookie to every port of a name, so the owner's side has a name of its own.

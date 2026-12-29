@@ -4,7 +4,7 @@ import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { DRAFT_GONE, DraftChip, Composer, Field as Words, isWhatWasSent, Known, Note, notesOf, ROUND, SEND, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
-import { letGo, sentAway, startOf, tappedOf } from "../talk/sent.ts";
+import { letGo, sentAway, startNow, startOf, tappedOf, type Tap } from "../talk/sent.ts";
 import { isWaiting } from "../talk/steps.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
@@ -52,7 +52,7 @@ type Changes = { [K in keyof Start]?: Start[K] | undefined };
  * A tap that nobody knows the end of. Only the very same one is safe to repeat, so its ID is kept with it, also over a reload.
  * `newest` is what the Lead's conversation had by then, and `start` what the owner had chosen.
  */
-interface Tapped { requestId: string; body: Omit<BeginWithLead, "requestId">; newest: number; start?: Start | undefined }
+interface Tapped extends Tap { requestId: string; body: Omit<BeginWithLead, "requestId">; newest: number }
 
 const sentFrom = (key: string) => `${paths.beginnings} ${key}`;
 
@@ -252,7 +252,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   };
   const begin = (was: NonNullable<typeof shown.facts>) => {
     const by = was.accounts.find((one) => one.id === was.agent?.accountId);
-    if (by) send({ requestId: host.newId(), newest: was.newest, start: host.draft<Start>(startOf(key)), body: {
+    if (by) send({ requestId: host.newId(), newest: was.newest, start: startNow(host, key), body: {
       ...(was.where.project !== undefined ? { projectId: was.where.project } : { project: { name: was.where.name!, folder: was.where.folder! } }),
       ...(text && { text }), ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }), ...(draft && { draft: draft.number }),
       ...(was.initiative && { initiative: was.initiative.id }), ...(fresh && aim && { newInitiative: sentAim(aim) }),

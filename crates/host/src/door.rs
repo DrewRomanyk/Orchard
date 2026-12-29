@@ -31,8 +31,9 @@ pub struct Door {
 #[derive(Default)]
 struct Sessions {
     alive: HashMap<String, Session>,
-    /// Those that the owner signed out of, until they would have run out. The answer to signing out
-    /// can get lost, and only this tells a page that comes back what to do with the owner's words.
+    /// The last ones that the owner signed out of, until they would have run out. The answer to
+    /// signing out can get lost, and only this tells a page that comes back what to do with the
+    /// owner's words.
     left: HashMap<String, Session>,
 }
 
@@ -54,6 +55,7 @@ struct Code {
 struct Session {
     /// The hash of the second half, which only the page has.
     page_key: String,
+    /// When it began, or when the owner signed out of it.
     since: Instant,
     until: Deadline,
     /// Dropped with the session, which tells the event streams.
@@ -198,6 +200,7 @@ impl Door {
         make_room(&mut sessions.left);
         // A new sender, because dropping the old one is what ends the event streams.
         let session = Session {
+            since: Instant::now(),
             alive: watch::Sender::new(()),
             ..session
         };

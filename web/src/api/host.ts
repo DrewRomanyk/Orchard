@@ -1,5 +1,5 @@
 import { eventReader } from "./events.ts";
-import { ANSWER, keptNowhere, NEW_TASK, WISH_IN, type Kept, type Whose } from "./kept.ts";
+import { ANSWER, keptNowhere, NEW_TASK, taskOf, WISH_IN, type Kept, type Whose, type Written } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
@@ -65,16 +65,11 @@ interface Entry {
 }
 
 /**
- * The owner signed out of this session. It has the page's half of the key, which every tab can read in the browser
- * anyway, so that a word that comes late never ends a newer session or takes its words.
+ * The owner signed out of this session, and by then had written everything up to `at`. All of that goes, and what was still
+ * written in this session. It has the page's half of the key, which every tab can read in the browser anyway, so that a
+ * word that comes late never ends a newer session or takes its words.
  */
-interface Left { left: string }
-
-/** The same of one that this owner began. */
-interface Began { began: string; owner: string; demo: boolean }
-
-/** What the owner is writing, and in which sessions this page had it. Signing out of any of them takes it away. */
-interface Draft { value: unknown; sessions: string[] }
+interface Left { left: string; at: number; demo: boolean }
 
 interface Options {
   fetch?: typeof fetch;
@@ -87,7 +82,7 @@ interface Options {
   patience?: number;
   /** The same for a change that makes the Host copy a repository first. It gives that ten minutes itself. */
   copying?: number;
-  /** Reaches the other tabs. It carries `Began` or `Left`, and after each a word that also older pages know. */
+  /** Reaches the other tabs. It carries that a session began, or `Left`. */
   tabs?: Pick<BroadcastChannel, "postMessage" | "onmessage">;
   /** Loads the page again, from the Host that runs now. */
   renew?: () => void;
@@ -155,9 +150,9 @@ export class Host {
   #key: string | undefined;
   #entries = new Map<string, Entry>();
   #listeners = new Set<() => void>();
-  #drafts = new Map<string, Draft>();
-  /** Whose drafts these are. */
-  #whose: Whose | undefined;
+  #drafts = new Map<string, Written>();
+  /** Whose drafts these are, and in which session this page is, or was. */
+  #whose: (Whose & { session: string | undefined }) | undefined;
   #words: Kept;
   #answers: Kept;
   /**
@@ -196,7 +191,7 @@ export class Host {
     if (this.#tabs) {
       this.#tabs.onmessage = ({ data }) => {
         const { kind } = this.#status.phase;
-        if (typeof data === "object") return this.#hears(data as Left | Began);
+        if (typeof data === "object") return this.#hears(data as Left);
         if (data === "began" && kind === "signed_in") this.#lost(); // Coming back finds out whose session this is.
         if (data === "began" && kind === "signed_out") {
           this.#old = true;
@@ -233,14 +228,16 @@ export class Host {
   }
 
   setDraft(key: string, value: unknown): void {
-    if (value === undefined) this.#drafts.delete(key);
-    else this.#drafts.set(key, { value, sessions: this.#whose?.session === undefined ? [] : [this.#whose.session] });
     const [whose, kept] = [this.#whose, this.#keptAt(key)];
-    if (whose && value === undefined) kept?.drop(whose, key);
-    else if (whose && kept) {
-      kept.write(whose, key, value);
+    if (value === undefined) {
+      this.#drafts.delete(key);
+      if (whose) kept?.drop(whose, key);
+    } else {
+      const written = { value, session: whose?.session, at: this.#now().getTime() };
+      this.#drafts.set(key, written);
+      if (whose) kept?.write(whose, key, written);
       // Another window can have made room since. The words alone would come back without their project and what was chosen for it.
-      for (const [other, { value }] of this.#drafts) if (this.#keptAt(other) === kept && !kept.holds(whose, other, value)) kept.write(whose, other, value);
+      if (whose && kept) for (const [other, written] of this.#drafts) if (other !== key && taskOf(other) === taskOf(key)) kept.write(whose, other, written);
     }
     this.#tell();
   }
@@ -345,7 +342,6 @@ export class Host {
       const session = (await answer.json()) as Session;
       if (!session.signedIn) return refused({ error: "signed_out", message: "That code did not work." });
       this.#enter(session);
-      if (session.pageKey !== undefined) this.#tabs?.postMessage({ began: session.pageKey, owner: session.owner ?? "You", demo: session.demo === true } satisfies Began);
       this.#tabs?.postMessage("began");
       return { kind: "done", value: session };
     } catch {
@@ -365,7 +361,7 @@ export class Host {
 
   async signOut(): Promise<Outcome<undefined>> {
     if (!this.#status.online) return { kind: "ignored" };
-    const [key, demo] = [this.#key, this.#whose?.demo === true];
+    const [key, demo, at] = [this.#key, this.#whose?.demo === true, this.#now().getTime()];
     try {
       // Its stream ends with the session, maybe before this answer is here. That must not end this question.
       const answer = await this.#ask("DELETE", "/api/session", undefined, AbortSignal.timeout(this.#silence));
@@ -380,49 +376,34 @@ export class Host {
       return { kind: "unknown" };
     }
     // The stream can end first, and then only this answer says why. The page can even be in the next session by now.
-    if (key !== undefined) this.#left(key, demo);
+    if (key !== undefined) this.#left(key, demo, at);
     if (this.#key === undefined || this.#key === key) this.#end();
     return { kind: "done", value: undefined };
   }
 
   /**
    * The owner signed out of the session with this key, so nothing that they wrote until then stays in the browser. Only that
-   * takes it along: a wish that never arrived, or a session that ended by itself, leaves it.
+   * takes it along: a wish that never arrived, or a session that ended by itself, leaves it. If the Host says it, nobody knows
+   * when it was. As long as no other session began since, it is all that is there.
    */
-  #left(key: string, demo: boolean): void {
-    // Nobody signed in since, so all that is there is from then or from before.
-    if (this.#keep.read() === key) for (const kept of [this.#words, this.#answers]) kept.clear({ demo });
-    this.#keep.drop(key);
-    this.#forget(key);
-    this.#tabs?.postMessage({ left: key } satisfies Left);
+  #left(left: string, demo: boolean, at = this.#keep.read() === left ? this.#now().getTime() : 0): void {
+    this.#keep.drop(left);
+    const said: Left = { left, at, demo };
+    this.#forget(said);
+    this.#tabs?.postMessage(said);
     // A page from before 2026-12-29 knows only this word, and can stay open for as long as the owner is writing in it.
     this.#tabs?.postMessage("ended");
   }
 
-  #hears(said: Left | Began): void {
-    if ("began" in said) {
-      // At once, because the word that this one is over too can come before this page has asked.
-      if (this.#whose?.owner === said.owner && this.#whose.demo === said.demo) this.#belongsTo(said.began);
-      return;
-    }
-    const { left } = said;
-    this.#forget(left);
-    if (this.#key === left && this.#status.phase.kind === "signed_in") this.#end("elsewhere");
+  #hears(said: Left): void {
+    this.#forget(said);
+    if (this.#key === said.left && this.#status.phase.kind === "signed_in") this.#end("elsewhere");
   }
 
-  /** What this page has goes on in this session. */
-  #belongsTo(session: string): void {
-    if (this.#whose) this.#whose = { ...this.#whose, session };
-    for (const [name, { value, sessions }] of this.#drafts) if (!sessions.includes(session)) this.#drafts.set(name, { value, sessions: [...sessions, session] });
-  }
-
-  /** What was written in this session, or what this page had in it. */
-  #forget(session: string): void {
-    for (const [key, { sessions }] of this.#drafts) if (sessions.includes(session)) {
-      if (this.#whose) this.#keptAt(key)?.drop(this.#whose, key);
-      this.#drafts.delete(key);
-    }
-    for (const kept of [this.#words, this.#answers]) kept.forget(session);
+  #forget({ left, at, demo }: Left): void {
+    const goes = (one: Written) => one.session === left || one.at <= at;
+    if (this.#whose?.demo === demo) for (const [key, one] of this.#drafts) if (goes(one)) this.#drafts.delete(key);
+    for (const kept of [this.#words, this.#answers]) kept.forget({ demo }, goes);
     this.#tell();
   }
 
@@ -784,11 +765,11 @@ export class Host {
     if (session.pageKey !== undefined) this.#keep.write(session.pageKey);
     const owner = session.owner ?? "You";
     const whose = { owner, demo: session.demo === true, session: key };
-    if (this.#whose?.owner !== owner || this.#whose.demo !== whose.demo) this.#forgetDrafts();
+    // What is kept of a real one stays while a demo runs in its place. What another owner left goes as soon as it is read.
+    if (this.#whose?.owner !== owner || this.#whose.demo !== whose.demo) this.#drafts.clear();
     this.#whose = whose;
     const has = (name: string) => this.#drafts.has(name);
-    for (const [name, { value, session }] of [...this.#words.read(whose, has), ...this.#answers.read(whose, has)]) this.#drafts.set(name, { value, sessions: session === undefined ? [] : [session] });
-    if (key !== undefined) this.#belongsTo(key);
+    for (const [name, written] of [...this.#words.read(whose, has), ...this.#answers.read(whose, has)]) this.#drafts.set(name, written);
     // Loading a page again that cannot keep its key would only sign the owner out.
     const old = (this.#old || this.#status.phase.kind === "signed_in") && this.#keep.read() === key;
     this.#clear();
@@ -812,7 +793,7 @@ export class Host {
       };
       const lost = new Promise<never>((_, reject) => line.signal.addEventListener("abort", () => reject(new Error("Lost"))));
       lost.catch(() => {});
-      let opened = false;
+      let whole = false;
       try {
         heard();
         // The cookie may belong to a newer session by now. Its state and its key are not ours.
@@ -825,11 +806,11 @@ export class Host {
           cursor = undefined; // The Host may no longer know it, or the session. The next round asks, and loads everything.
           throw new Error("No event stream");
         }
-        opened = true;
-        failures = 0;
         heard();
         if (!(await Promise.race([this.#renewAll(), lost]))) throw new Error("Not everything was loaded");
         if (life !== this.#life) return;
+        whole = true;
+        failures = 0;
         this.#set({ ...this.#status, online: true });
         const read = eventReader();
         const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -848,7 +829,7 @@ export class Host {
       }
       if (life !== this.#life) return;
       this.#set({ ...this.#status, online: false, failedAt: this.#now() });
-      await this.#wait(opened ? 250 : pause(failures++));
+      await this.#wait(whole ? 250 : pause(failures++));
     }
   }
 
@@ -886,11 +867,6 @@ export class Host {
     this.#clear();
     this.#old = true;
     this.#set({ phase: { kind: "signed_out", ...(ended && { ended }) }, online: true });
-  }
-
-  #forgetDrafts(): void {
-    this.#drafts.clear();
-    if (this.#whose) this.#answers.clear(this.#whose);
   }
 
   /** Forgets everything that belongs to a session except the drafts, and stops whatever is on its way. */

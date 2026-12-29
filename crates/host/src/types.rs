@@ -302,7 +302,8 @@ sent! {
         /// Only stand-ins work here, and everything is gone when Orchard stops.
         demo: bool,
         /// The owner signed out of the session whose cookie and key came with this. Any other end
-        /// is not said, and neither is this one after Orchard was started again.
+        /// is not said. This one is forgotten when the session would have run out, after several
+        /// newer ones, and when Orchard stops.
         left: bool,
     }
 

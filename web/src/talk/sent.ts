@@ -11,16 +11,18 @@ export const toldOf = (key: string) => `${key} sent`;
 export const tappedOf = (key: string) => `${key} begun`;
 
 type Drafts = Pick<Host, "draft" | "setDraft">;
-/** Every such tap keeps the `start` of then. */
-interface Tap { start?: unknown }
+/** Every such tap keeps the `start` of then, or null. One from before 2026-12-29 does not say it, and counts as the only one there. */
+export interface Tap { start?: unknown }
 
-const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
+/** What to keep with a tap. */
+export const startNow = (host: Drafts, key: string): object | null => host.draft<object>(startOf(key)) ?? null;
+const isItsOwn = (host: Drafts, key: string, tap: Tap | undefined) => tap?.start === undefined || JSON.stringify(startNow(host, key)) === JSON.stringify(tap.start);
 
 /** What the tap at `tap` sent is no longer the owner's to send. What was written or chosen for something else stays. */
 export function sentAway(host: Drafts, key: string, tap: string, text = ""): void {
-  const start = host.draft<Tap>(tap)?.start;
+  const isIts = isItsOwn(host, key, host.draft<Tap>(tap));
   if ((host.draft<string>(key) ?? "").trim() === text) host.setDraft(key, undefined);
-  if (same(host.draft(startOf(key)), start)) host.setDraft(startOf(key), undefined);
+  if (isIts) host.setDraft(startOf(key), undefined);
   host.setDraft(tap, undefined);
 }
 
@@ -30,7 +32,6 @@ export function sentAway(host: Drafts, key: string, tap: string, text = ""): voi
  */
 export function letGo(host: Drafts, key: string): void {
   const tapped = host.draft<Tap & { body: { project?: { name: string; folder: string } } }>(tappedOf(key));
-  const start = host.draft<object>(startOf(key));
-  if (tapped?.body.project && same(start, tapped.start)) host.setDraft(startOf(key), { ...start, name: tapped.body.project.name, folder: tapped.body.project.folder });
+  if (tapped?.body.project && isItsOwn(host, key, tapped)) host.setDraft(startOf(key), { ...startNow(host, key), name: tapped.body.project.name, folder: tapped.body.project.folder });
   host.setDraft(tappedOf(key), undefined);
 }
