@@ -117,7 +117,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/links/:id/unlink` | `number` | |
 | `POST /api/links/:id/news` | | `news`, each by its ID, and what is left out goes on waiting. `send` |
 | `POST /api/threads` | `signedIn` `git` `commit` | `text` `accountId` `asks` `folder` |
-| `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks`, `interrupt`, which only ends an agent that was at work on screen and still is, and `signedIn`, which is compared only if no agent was at work |
+| `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `asks`, `accountId`, which has to be the one of the agent at work if there is one, `interrupt`, which only ends an agent that was at work on screen and still is, and `signedIn`, which is compared only if no agent was at work |
 | `POST /api/threads/:id/messages/change` | `message` `was` | `text` |
 | `POST /api/threads/:id/messages/interrupt` | `message` `was` `generation` | |
 | `POST /api/threads/:id/stop` | `generation` | |

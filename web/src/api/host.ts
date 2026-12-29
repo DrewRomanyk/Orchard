@@ -144,7 +144,7 @@ export class Host {
   /** The page's half of the sign-in. Goes along with every request. */
   #key: string | undefined;
   #entries = new Map<string, Entry>();
-  #listeners = new Set<() => void>();
+  #listeners = new Set<(news: boolean) => void>();
   #drafts = new Map<string, unknown>();
   /** Whose drafts these are. */
   #whose: Whose | undefined;
@@ -226,7 +226,8 @@ export class Host {
     });
   }
 
-  subscribe = (listener: () => void): (() => void) => {
+  /** Tells of everything that a read, a draft or the status may say differently now. `news` is false only for what this page did itself. */
+  subscribe = (listener: (news: boolean) => void): (() => void) => {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   };
@@ -266,7 +267,7 @@ export class Host {
       if (value === undefined) kept.drop(this.#whose, key, was);
       else if (kept.write(this.#whose, key, value)) this.#lasting.add(key);
     }
-    this.#tell();
+    this.#tell(false);
   }
 
   /** Puts an answer where a read holds it among others. The next load of that read replaces it. */
@@ -500,7 +501,7 @@ export class Host {
     this.#going.set(at, body);
     this.#tries.set(at, requestId);
     const isMine = () => life === this.#life && this.#tries.get(at) === requestId;
-    this.#tell();
+    this.#tell(false);
     const patience = new AbortController();
     const slow = copies || asksOutside(path) || runsKind(path);
     const timer = setTimeout(() => patience.abort(), copies ? this.#copying : slow ? this.#patience : this.#silence);
@@ -588,7 +589,7 @@ export class Host {
     if (!loads.length) return false;
     // An answer is drawn while its read goes on, if something changed again meanwhile.
     let stop = () => {};
-    await Promise.race([...loads, new Promise<void>((told) => { stop = this.subscribe(told); })]);
+    await Promise.race([...loads, new Promise<void>((told) => { stop = this.subscribe(() => told()); })]);
     stop();
     await new Promise((drawn) => setTimeout(drawn));
     return true;
@@ -613,7 +614,7 @@ export class Host {
 
   /** The owner moved on, so the next tap here is a new one. */
   forget(at: string): void {
-    if (this.#unsure.delete(at)) this.#tell();
+    if (this.#unsure.delete(at)) this.#tell(false);
   }
 
   /**
@@ -678,7 +679,7 @@ export class Host {
       return answered;
     });
     entry.loading = loading;
-    if (look) this.#tell();
+    if (look) this.#tell(false);
     return loading;
   }
 
@@ -1041,8 +1042,8 @@ export class Host {
     this.#tell();
   }
 
-  #tell(): void {
-    for (const listener of this.#listeners) listener();
+  #tell(news = true): void {
+    for (const listener of this.#listeners) listener(news);
   }
 }
 
