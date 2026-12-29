@@ -1682,6 +1682,7 @@ FROM artifact_links l WHERE l.ended IS NULL;
 
 -- Every check that counts for a phase's current save, with its state there. One that did not run
 -- yet, or ran as another command, still waits. `counts` is 0 if its row is about another command.
+-- Whoever designs changes no files, so no check says anything about their work.
 CREATE VIEW IF NOT EXISTS check_states AS
 SELECT f.space, f.project, f.task, f.phase, f.files, c.key AS place, c.value AS item,
     json_extract(c.value, '$[0]') AS name,
@@ -1694,7 +1695,8 @@ LEFT JOIN checks k ON k.space = f.space AND k.project = f.project AND k.files = 
     AND k.name = json_extract(c.value, '$[0]')
 LEFT JOIN check_commands m ON m.space = k.space AND m.project = k.project AND m.files = k.files
     AND m.name = k.name
-WHERE f.files IS NOT NULL;
+WHERE f.files IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = f.space AND p.id = f.phase AND p.designs = 1);
 
 -- The latest change of each thing a client shows, for the event stream. An empty `project` and
 -- `task` mean the whole space, such as an account. `project` can also be a thread or an artifact,

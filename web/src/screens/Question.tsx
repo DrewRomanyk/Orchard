@@ -38,7 +38,7 @@ export const decides = (r: HelpRequest, phase: Phase, task: Task, correcting: bo
 export const decidesAny = (request: HelpRequest, phase: Phase, task: Task, correcting: readonly string[]): boolean =>
   askedWith(request, task).some((one) => decides(one, phase, task, correcting.includes(one.id)));
 
-const AN_EARLIER = ", an earlier approval";
+const anEarlier = ({ designs }: Phase) => (designs ? ", and you accepted another one since" : ", an earlier approval");
 
 /** Leads to exactly the text that something is about. */
 const TextLink = ({ view, revision }: { view: TaskView; revision: number }) => (
@@ -79,7 +79,7 @@ export function Questions({ request, phase, view, focus = false, correcting, cor
     <section data-questions="" aria-labelledby={`all-${id}`} className="grid scroll-mt-16 grid-cols-[minmax(0,1fr)] gap-5">
       <div>
         <h2 id={`all-${id}`} className="text-title font-semibold">The worker {open > 0 ? "asks" : "asked"} {asked.length} questions</h2>
-        <p className="text-sm text-muted-foreground">{open > 0 && open < asked.length && <>{open} still open. </>}Asked <When at={askedAt} />, about <TextLink view={view} revision={revision} />{phase.yes !== publication && AN_EARLIER}</p>
+        <p className="text-sm text-muted-foreground">{open > 0 && open < asked.length && <>{open} still open. </>}Asked <When at={askedAt} />, about <TextLink view={view} revision={revision} />{phase.yes !== publication && anEarlier(phase)}</p>
       </div>
       {all}
       <Place id={`questions ${phase.id}`} />
@@ -135,7 +135,7 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
       {one && (!current || r.state !== "open") && (
         <p className="text-sm text-muted-foreground">
           {(r.state === "open" ? requestWord : askedWord)[r.kind]} <When at={r.askedAt} />, about{" "}
-          <TextLink view={view} revision={r.revision} />{!current && AN_EARLIER}
+          <TextLink view={view} revision={r.revision} />{!current && anEarlier(phase)}
         </p>
       )}
       {r.original && (

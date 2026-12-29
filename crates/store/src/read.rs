@@ -441,6 +441,8 @@ pub struct PhaseSummary {
     pub status: Status,
     /// When the oldest message came that waits for its next worker.
     pub told_at: Option<String>,
+    /// Since when the last of that waits.
+    pub told_last: Option<String>,
     /// The newest one.
     pub run: Option<RunView>,
     /// The newest one that a reopened phase did not undo.
@@ -2032,10 +2034,13 @@ async fn phase_summaries(
         results.insert(row.try_get::<String, _>("phase")?, result);
     }
     let rows = sqlx::query(
-        "SELECT f.*, p.name, p.designs, (SELECT min(e.at) FROM deliveries d
+        "WITH waits_for AS NOT MATERIALIZED (SELECT d.phase, e.at FROM deliveries d
             JOIN events e ON e.space=d.space AND e.seq=d.seq
-            WHERE d.space=f.space AND d.phase=f.phase AND d.state IN ('pending','leased')
-            AND e.kind IN ('decision','interpretation','note','design')) AS told_at
+            WHERE d.space=?1 AND d.state IN ('pending','leased')
+            AND e.kind IN ('decision','interpretation','note','design'))
+        SELECT f.*, p.name, p.designs,
+        (SELECT min(at) FROM waits_for m WHERE m.phase=f.phase) AS told_at,
+        (SELECT max(at) FROM waits_for m WHERE m.phase=f.phase) AS told_last
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         WHERE f.space=?1 AND f.task IS NOT NULL AND (?2 IS NULL OR f.task=?2) ORDER BY f.position",
     )
@@ -2058,6 +2063,7 @@ async fn phase_summaries(
             designs: row.try_get("designs")?,
             status,
             told_at: row.try_get("told_at")?,
+            told_last: row.try_get("told_last")?,
             run: runs.remove(&id),
             after_limit: view(status, after.remove(&id)),
             result: results.remove(&id),

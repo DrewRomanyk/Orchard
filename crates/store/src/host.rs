@@ -9,6 +9,7 @@ use sqlx::{Result, Row as _, SqliteConnection};
 
 use crate::{
     Store,
+    checks::may_start,
     commands::Tap,
     leads::may_act,
     projects::kind_name,
@@ -679,8 +680,8 @@ impl Store {
             .collect()
     }
 
-    /// The oldest check of a project that waits, on a commit that is some phase's current save. One
-    /// of a dropped task or an archived project goes on waiting. One that was running when the Host died waits again.
+    /// The oldest check of a project that waits, with a phase that it counts for and whose current save it
+    /// is on. One of a dropped task or an archived project goes on waiting. One that was running when the Host died waits again.
     /// Checks on older commits, and those that count for no task any more, are cancelled.
     pub async fn next_check(&self, space: &str, project: &str) -> Result<Option<NextCheck>> {
         let mut tx = self.write().await?;
@@ -693,15 +694,14 @@ impl Store {
         .bind(project)
         .execute(&mut *tx)
         .await?;
-        let next: Option<(String, String, String)> = sqlx::query_as(
-            "SELECT f.phase, c.files, c.name FROM checks c
-            JOIN phase_facts f ON f.space=c.space AND f.project=c.project AND f.files=c.files
-            WHERE c.space=? AND c.project=? AND c.state IN ('waiting','running')
-            AND f.task IS NOT NULL AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=f.space
-                AND d.task=f.task AND d.taken_up IS NULL)
-            AND c.project NOT IN (SELECT project FROM archived_projects r WHERE r.space=c.space)
-            ORDER BY c.rowid, f.position LIMIT 1",
-        )
+        let next: Option<(String, String, String)> = sqlx::query_as(concat!(
+            "SELECT s.phase, c.files, c.name FROM checks c
+            JOIN check_states s USING(space,project,files,name)
+            JOIN phases p ON p.space=s.space AND p.id=s.phase
+            WHERE c.space=? AND c.project=? AND c.state IN ('waiting','running') AND ",
+            may_start!(),
+            " ORDER BY c.rowid, p.position LIMIT 1"
+        ))
         .bind(space)
         .bind(project)
         .fetch_optional(&mut *tx)

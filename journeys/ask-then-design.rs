@@ -79,12 +79,16 @@ finish
 
 /// A task with a brief that nobody accepted, whose designer does `designs`.
 fn begin(designs: &str) -> (Place, Orchard, String) {
+    begin_with(designs, &json!([]))
+}
+
+fn begin_with(designs: &str, checks: &Value) -> (Place, Orchard, String) {
     let place = Place::new();
     place.script("draft-the-design", designs);
     place.script("implement", IMPLEMENTS);
     let orchard = Orchard::start(&place);
     orchard.allow_spending();
-    let project = orchard.add_project_with(&place, &json!([]));
+    let project = orchard.add_project_with(&place, checks);
     let task = json!({
         "title": "Quiet hours", "outcome": "At night nothing rings.", "workflow": BUILD_A_CHANGE,
         "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": BRIEF,
@@ -553,13 +557,47 @@ fn a_designer_that_fails_leaves_the_owner_every_way_on() {
         "it hears what is missing: {log}"
     );
 
+    let asked = || -> Vec<Value> {
+        let items = orchard.get("/api/inbox")["items"].clone();
+        let mut asked: Vec<_> = (items.as_array().unwrap().iter())
+            .filter(|one| one["taskId"] == id.as_str() && one["section"] == "needs_you")
+            .map(|one| json!([one["kind"], one["isDesign"]]))
+            .collect();
+        asked.sort_by_key(Value::to_string);
+        asked
+    };
+    assert_eq!(asked(), [json!(["stopped", null])]);
     let by_hand = json!({ "after": 1, "text": "Quiet from ten.", "isDesign": true });
     let task = orchard.tap(&format!("/api/tasks/{id}/design"), &by_hand);
     assert_eq!(task["designing"]["versions"].as_array().unwrap().len(), 1);
+    // Nobody waits for the agent now, unless the owner tells it something after all.
+    assert_eq!(asked(), [json!(["approve_design", true])]);
+    let (path, body) = note(&task, DESIGNS, "Read mine and make it shorter.");
+    orchard.tap(&path, &body);
+    let both = [json!(["approve_design", true]), json!(["continue", null])];
+    assert_eq!(asked(), both);
+    let task = orchard.task(&id);
     let approved = orchard.tap(&format!("/api/tasks/{id}/approve"), &approval(&task));
     assert_eq!(phase(&approved, BUILDS)["status"], "ready");
     orchard.start_phase(&id, BUILDS);
     orchard.until_status(&id, BUILDS, "result");
+    orchard.stop();
+}
+
+/// A designer changes no files, so what a check says about the commit that they read sends no design back.
+#[test]
+fn the_checks_of_the_project_are_about_what_is_built() {
+    let checks = json!([{ "name": "Quiet", "command": ["test", "-f", "quiet.md"] }]);
+    let (_place, orchard, id) = begin_with(THEN_DESIGNS, &checks);
+    let (path, body) = accept(&orchard, &orchard.task(&id), true);
+    orchard.tap(&path, &body);
+    let task = orchard.until_status(&id, DESIGNS, "done");
+    assert_eq!(phase(&task, DESIGNS)["checks"], json!([]));
+    orchard.tap(&format!("/api/tasks/{id}/approve"), &approval(&task));
+    orchard.start_phase(&id, BUILDS);
+    let task = orchard.until(&id, BUILDS, |one| one["checks"][0]["state"] == "pass");
+    assert_eq!(phase(&task, DESIGNS)["checks"], json!([]));
+    assert_eq!(phase(&task, DESIGNS)["status"], "done");
     orchard.stop();
 }
 

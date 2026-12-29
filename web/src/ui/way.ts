@@ -144,5 +144,7 @@ export function placeIn(task: Task, project: Project | undefined, params: URLSea
   if (show === "rollout") return { at, phase, named, leads: "rollout" };
   const step = STEPS.find((one) => one === show);
   const over = own && !asking && (own.id !== phase?.id || own.result?.decision) && (own.result || own.save);
-  return { at, phase, named: own, leads: show === "build" || over || step && step !== at ? "changes" : undefined };
+  // What somebody who designs made is the design.
+  const made = over && own.designs && show !== "build" ? textIn(task, "design", undefined) : over || show === "build" || step && step !== at ? "changes" : undefined;
+  return { at, phase, named: own, leads: made === at ? undefined : made };
 }

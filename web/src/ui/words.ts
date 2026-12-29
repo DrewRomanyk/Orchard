@@ -36,6 +36,9 @@ export const suggestionWords = ({ by, needs }: SuggestedAccept): string =>
 export const leadAccepts = (needs: AcceptNeed[]): string =>
   `You let the Lead accept the result${needs.length ? ` if ${list(needs.map((need) => needWord[need]))}` : ", also if nothing was tried"}. If Orchard or the Lead has a doubt, it comes to you.`;
 
+/** What an item of the inbox asks for. Only the Host knows whether the yes is to a design. */
+export const itemWord = ({ kind, isDesign }: Pick<InboxItem, "kind" | "isDesign">): string => (isDesign ? "Design to approve" : stateWord[kind]);
+
 /** What a task is at, or what it needs. */
 export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", string> = {
   question: "Question",

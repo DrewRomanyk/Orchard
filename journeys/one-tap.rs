@@ -57,6 +57,16 @@ fn approve_and_start(orchard: &Orchard, task: &Value) -> (String, Value) {
     (format!("/api/tasks/{}/approve", id(task)), body)
 }
 
+const SPENDS: &str = "/api/accounts/stand-in/budget";
+
+/// Allowing the stand-in without a limit, for the work that is on screen.
+fn allow(shown: &Value) -> Value {
+    let starts = shown["starts"].as_array().unwrap().iter();
+    let starts =
+        starts.map(|one| json!({ "phaseId": one["phaseId"], "approval": one["approval"] }));
+    json!({ "budget": "no_limit", "was": "not_set", "starts": starts.collect::<Vec<_>>() })
+}
+
 /// The same tap from a page that shows this pause.
 fn in_the_pause(
     number: &Value,
@@ -129,7 +139,14 @@ fn from_the_design_to_the_last_phase_nobody_taps_to_start() {
         "{}",
         stuck()
     );
-    orchard.allow_spending();
+    let shown = orchard.get(SPENDS);
+    let first = &shown["starts"][0];
+    assert_eq!(
+        (&first["taskId"], &first["name"], &first["accountId"]),
+        (&json!(id), &json!("Implement"), &json!(STAND_IN))
+    );
+    assert_eq!(first.get("detail"), None, "only the budget holds it");
+    orchard.tap(SPENDS, &allow(&shown));
     let names = task["phases"].as_array().unwrap().iter();
     for name in names.map(|phase| text(&phase["name"])) {
         orchard.until_status(id, name, "result");
@@ -406,6 +423,60 @@ fn what_a_list_lets_start_ends_with_the_budget_of_its_account() {
     orchard.stop();
 }
 
+/// The tap that allows an account counts for the work that stood beside it. What got ready meanwhile
+/// asks again.
+#[test]
+fn allowing_an_account_starts_what_the_page_named_and_nothing_else() {
+    let place = Place::new();
+    scripts(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let empty = orchard.get(SPENDS);
+    assert_eq!(empty, json!({ "starts": [], "goesOn": [] }));
+    let approved = || {
+        let (path, body) = approve_and_start(&orchard, &new_task(&orchard, &project));
+        text(&orchard.tap(&path, &body)["id"]).to_owned()
+    };
+    let one = approved();
+    let shown = orchard.get(SPENDS);
+    let named = |shown: &Value| -> Vec<String> {
+        let starts = shown["starts"].as_array().unwrap().iter();
+        starts.map(|one| text(&one["taskId"]).into()).collect()
+    };
+    assert_eq!(named(&shown), [&*one]);
+    let two = approved();
+    // A page that names nothing, one from before the second yes, and one that made something up.
+    let mut wrong = allow(&shown);
+    wrong["starts"][0]["approval"] = json!(99);
+    for old in [allow(&empty), allow(&shown), wrong] {
+        let (status, said) = orchard.refused(SPENDS, &old);
+        assert!(
+            status == 409 && said.contains("What would start now"),
+            "{said}"
+        );
+    }
+    for task in [&one, &two] {
+        stays_with(&orchard, &project, task, 0);
+    }
+    let shown = orchard.get(SPENDS);
+    assert_eq!(named(&shown).len(), 2);
+    assert!(named(&shown).contains(&one) && named(&shown).contains(&two));
+    let mut tap = allow(&shown);
+    tap["requestId"] = new_id().into();
+    orchard.tap(SPENDS, &tap);
+    for task in [&one, &two] {
+        orchard.until_status(task, "Implement", "result");
+    }
+    assert_eq!(
+        orchard.get(SPENDS),
+        empty,
+        "nothing waits for this any more"
+    );
+    // Its answer was lost. The same tap again only shows what it did.
+    assert_eq!(orchard.tap(SPENDS, &tap)["budget"], "no_limit");
+    orchard.stop();
+}
+
 /// The yes is stored before anything starts. So the next Host starts what the last one owed, once.
 #[test]
 fn a_crash_between_the_yes_and_the_start_loses_and_doubles_nothing() {
@@ -621,11 +692,42 @@ fn an_answer_waits_for_what_is_in_its_way() {
         (&row["section"], &row["detail"]),
         (&json!("needs_you"), &goes_on(&spent)["stuck"])
     );
-    let budget = json!({ "budget": "no_limit", "was": "spent" });
-    orchard.tap("/api/accounts/stand-in/budget", &budget);
+    // Here also an answer waits for the budget, so the tap names it too.
+    let mut budget = allow(&orchard.get(SPENDS));
+    budget["was"] = "spent".into();
+    assert_eq!(budget["starts"].as_array().unwrap().len(), 1);
+    orchard.tap(SPENDS, &budget);
     let shown = orchard.until_status(&spent, "Implement", "result");
     assert_eq!(ran(&shown, "Implement"), 2);
     assert_eq!(ran(&orchard.task(&taken), "Implement"), 1);
+    orchard.stop();
+}
+
+/// Whether anybody set a budget makes no difference for an answer. So the tap that sets one says nothing of
+/// an answer that waits for something else.
+#[test]
+fn allowing_an_account_does_not_name_an_answer_that_waits_for_a_limit() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    let asks = until_it_asks(&orchard, &place, &task);
+    let limited = |until: &str| place.sql(&format!("UPDATE runs SET limited_until={until}"));
+    limited("unixepoch()+3600");
+    let (path, body) = answer_and_go_on(&orchard, &asks);
+    orchard.tap(&path, &body);
+    orchard.until(&task, "Implement", |phase| {
+        let stuck = phase["goesOn"]["stuck"].as_str();
+        stuck.is_some_and(|why| why.contains("limit"))
+    });
+    let shown = orchard.get(SPENDS);
+    assert_eq!(shown, json!({ "starts": [], "goesOn": [] }));
+    orchard.tap(SPENDS, &allow(&shown));
+    stays_with(&orchard, &project, &task, 1);
+    limited("NULL");
+    new_task(&orchard, &project);
+    let shown = orchard.until_status(&task, "Implement", "result");
+    assert_eq!(ran(&shown, "Implement"), 2);
     orchard.stop();
 }
 

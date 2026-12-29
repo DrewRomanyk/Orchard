@@ -1428,7 +1428,7 @@ pub fn message(message: &store::MessageView) -> Message {
         }
         DESIGN => (
             MessageKind::Design,
-            format!("The owner approved the brief again. Approval {text} is the current one."),
+            format!("The owner approved another version. Approval {text} is the current one."),
         ),
         QUESTION => (MessageKind::Question, text.clone()),
         _ if message.outdated => (MessageKind::Note, format!("{text}\n\n{OUTDATED}")),
@@ -1585,7 +1585,7 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
             note: said(lead).1,
         }),
         closed_because: request.closed_by.map(|_| {
-            "You approved the brief again. If it still matters, the next worker asks again.".into()
+            "Your next yes closed it. If it still matters, the next worker asks again.".into()
         }),
         original: request.original.as_ref().map(|own| Original {
             goal: own.wording.goal.clone(),
@@ -1937,15 +1937,33 @@ pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
     }
 }
 
-/// `starts` and `goes_on` have the reason of each one that cannot start at once, and `goes_on` says of
-/// each whether it ended at a limit. `tasks` are all of the project.
+/// What starts and what goes on once the owner lets it, each with the reason if that is not at once.
+/// The second says of each whether it ended at a limit.
+type Starting = Vec<(store::ToStart, Option<String>)>;
+type GoingOn = Vec<(store::ToContinue, bool, Option<String>)>;
+
+/// `tasks` are all of the project.
 pub fn pausing(
     pause: &store::PauseView,
     running: Vec<store::AtWork>,
-    starts: Vec<(store::ToStart, Option<String>)>,
-    goes_on: Vec<(store::ToContinue, bool, Option<String>)>,
+    starts: Starting,
+    goes_on: GoingOn,
     tasks: &[store::TaskLine],
 ) -> Pausing {
+    let (starts, goes_on) = then(starts, goes_on, tasks);
+    Pausing {
+        newest: pause.number,
+        running: at_work(running, tasks, &[]),
+        starts,
+        goes_on,
+    }
+}
+
+pub fn then(
+    starts: Starting,
+    goes_on: GoingOn,
+    tasks: &[store::TaskLine],
+) -> (Vec<StartsThen>, Vec<GoesOnThen>) {
     let title = |id: &str| title_of(tasks, id);
     let name = |id: &str| {
         let mut phases = tasks.iter().flat_map(|task| &task.phases);
@@ -1973,12 +1991,7 @@ pub fn pausing(
             after_limit: after_limit.then_some(true),
             detail,
         });
-    Pausing {
-        newest: pause.number,
-        running: at_work(running, tasks, &[]),
-        starts: starts.collect(),
-        goes_on: goes_on.collect(),
-    }
+    (starts.collect(), goes_on.collect())
 }
 
 pub fn model(model: orchard_runner::Model) -> OfferedModel {
@@ -2695,7 +2708,23 @@ fn item(task: &store::TaskSummary) -> InboxItem {
         unreviewed: None,
         why: None,
         step: None,
+        is_design: None,
     }
+}
+
+/// Whether the owner wrote the newest design themselves, and nobody told its agent anything since. Then
+/// nobody waits for that agent, however it stands.
+fn does_without(task: &store::TaskSummary, phase: &store::PhaseSummary) -> bool {
+    let written = task.designing.as_ref().and_then(store::Designing::current);
+    let by_owner = written.filter(|(_, one)| one.wrote.is_none());
+    let rests = matches!(
+        phase.status,
+        Status::Ready | Status::Continue | Status::Stopped
+    );
+    phase.designs
+        && rests
+        && !is_about_to(task, &phase.id)
+        && by_owner.is_some_and(|(_, one)| phase.told_last.as_ref().is_none_or(|at| *at < one.at))
 }
 
 /// The two yeses of a task in which an agent designs, each only while it is the owner's turn.
@@ -2747,6 +2776,7 @@ fn about_design(task: &store::TaskSummary, now: &store::Designing) -> Vec<InboxI
         section: Section::NeedsYou,
         kind: InboxKind::ApproveDesign,
         unreviewed: unread.then_some(true),
+        is_design: Some(true),
         detail: match approved {
             None if unread => format!(
                 "Design v{n} is ready to read, and nobody reviewed it since it changed. Nothing is built \
@@ -3071,7 +3101,8 @@ fn phase_item(
 ) -> Option<InboxItem> {
     let phase = &task.phases[position];
     // The yes to the design waits instead, and says so.
-    if (task.review_again()).is_some_and(|review| review.id == phase.id) {
+    let review_waits = (task.review_again()).is_some_and(|review| review.id == phase.id);
+    if review_waits || does_without(task, phase) {
         return None;
     }
     let run = phase.run.as_ref();

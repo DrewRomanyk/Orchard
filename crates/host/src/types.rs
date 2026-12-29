@@ -400,6 +400,15 @@ sent! {
         goes_on: Vec<GoesOnThen>,
     }
 
+    /// What allowing an account without a limit would let start now. Empty if its budget holds nothing.
+    struct Allowing {
+        /// Approved before to start by itself.
+        starts: Vec<StartsThen>,
+        /// Without an approval, because the news came that its agent waited for, and work may start by
+        /// itself on this account.
+        goes_on: Vec<GoesOnThen>,
+    }
+
     /// What archiving the project would be about now. All of it goes back with the tap.
     struct Archiving {
         /// The newest pause, also one that ended, or 0.
@@ -1855,6 +1864,9 @@ sent! {
         why: String,
         /// What the worker said or did last, while it is at work.
         step: LatestStep,
+        /// The yes is to a design, and not to the brief of a task where nobody designs. Only with
+        /// `approve_design`.
+        is_design: bool,
     }
 
     /// The first line of it, cut if it is long. `kind` is `said`, `ran` or `edited`.
@@ -4286,5 +4298,7 @@ received! {
         budget: BudgetChoice,
         /// The setting on screen before the change.
         was: Budget,
+        /// `Allowing.starts` on screen. Absent, nothing may start with it.
+        starts: Option<Vec<SeenStart>>,
     }
 }

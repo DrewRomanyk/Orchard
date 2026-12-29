@@ -44,6 +44,9 @@ const LOG_PAGE = 500;
 const TALK = 100;
 
 const outdated = (message: string) => new Refused("outdated", message);
+/** The starts of a tap, or of an answer, in one word to compare. */
+const startsIn = (all: T.SeenStart[]) => all.map(({ phaseId, approval }) => `${phaseId} ${approval}`).sort().join();
+
 /** A question's words, as they were before the Lead changed them. */
 const asked = ({ goal, situation, ask, safeDefault, recommendation, attempts, options }: T.HelpRequest): T.HelpRequest["original"] =>
   structuredClone({ goal, situation, ask, safeDefault, attempts, options, ...(recommendation === undefined ? {} : { recommendation }) });
@@ -863,7 +866,36 @@ export class Mock {
     const running: T.Pausing["running"] = mine.flatMap((task) => task.phaseDetails.filter((phase) => phase.status === "working")
       .map((phase) => ({ phaseId: phase.id, generation: phase.run!.generation, name: phase.name, projectId, taskId: task.id, title: task.title })));
     if (lead?.status === "working" && lead.run) running.push({ phaseId: `lead-${projectId}`, generation: lead.run.generation, name: "Lead", projectId });
-    const starts = !paused ? [] : mine.filter((task) => this.#held(task)).flatMap((task): T.Pausing["starts"] => {
+    const held = !paused ? [] : mine.filter((task) => this.#held(task));
+    const { starts, goesOn } = this.#then(held);
+    for (const task of held) for (const { id, name, status, afterLimit } of task.phaseDetails) {
+      if (status !== "stopped" || afterLimit?.next !== "goes_on") continue;
+      const detail = afterLimit.at === undefined ? undefined : "The limit has to reset first.";
+      goesOn.push({ taskId: task.id, title: task.title, phaseId: id, name, accountId: afterLimit.accountId, afterLimit: true, ...(detail && { detail }) });
+    }
+    return { newest: this.#pauses.get(projectId) ?? 0, running, starts, goesOn };
+  }
+
+  /** What only the budget of this account holds, as it is once that is allowed. */
+  #allowing(account: T.Account): T.Allowing {
+    const { budget } = account;
+    if (budget !== "not_set" && budget !== "spent") return { starts: [], goesOn: [] };
+    account.budget = "no_limit";
+    try {
+      const { starts, goesOn } = this.#then(this.world.tasks.filter((task) => !this.#held(task)));
+      const answers = (phaseId: string) => this.world.tasks.some(({ phaseDetails }) => phaseDetails.some(({ id, goesOn }) => id === phaseId && goesOn?.holds));
+      return {
+        starts: starts.filter((one) => one.accountId === account.id && (budget === "spent" || !answers(one.phaseId))),
+        goesOn: goesOn.filter((one) => one.accountId === account.id),
+      };
+    } finally {
+      account.budget = budget;
+    }
+  }
+
+  /** What of these tasks starts or goes on by itself as soon as nothing holds it. */
+  #then(tasks: T.Task[]): T.Allowing {
+    const starts = tasks.flatMap((task): T.StartsThen[] => {
       const answered = task.phaseDetails.find((p) => p.goesOn?.holds);
       if (answered) {
         const { accountId, number } = answered.goesOn!;
@@ -875,17 +907,12 @@ export class Mock {
       const detail = this.#cannotStart(this.#account(accountId), asks);
       return [{ taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, accountId, approval: number, at, ...(detail && { detail }) }];
     });
-    const goesOn = !paused ? [] : mine.filter((task) => this.#held(task)).flatMap((task) => this.#heard(task).map((phase): T.GoesOnThen => {
+    const goesOn = tasks.flatMap((task) => this.#heard(task).map((phase): T.GoesOnThen => {
       const { accountId, asks } = phase.run!;
       const detail = this.#cannotStart(this.#account(accountId), asks);
       return { taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, accountId, ...(detail && { detail }) };
     }));
-    if (paused) for (const task of mine.filter((task) => this.#held(task))) for (const { id, name, status, afterLimit } of task.phaseDetails) {
-      if (status !== "stopped" || afterLimit?.next !== "goes_on") continue;
-      const detail = afterLimit.at === undefined ? undefined : "The limit has to reset first.";
-      goesOn.push({ taskId: task.id, title: task.title, phaseId: id, name, accountId: afterLimit.accountId, afterLimit: true, ...(detail && { detail }) });
-    }
-    return { newest: this.#pauses.get(projectId) ?? 0, running, starts, goesOn };
+    return { starts, goesOn };
   }
 
   /** The phases whose news came and whose account lets them go on without a tap. */
@@ -1062,8 +1089,7 @@ export class Mock {
 
   #goOn(projectId: string, { pause, starts }: T.GoOn): void {
     this.#samePause(projectId, pause);
-    const seen = (all: { phaseId: string; approval: number }[]) => all.map(({ phaseId, approval }) => `${phaseId} ${approval}`).sort().join();
-    if (seen(this.#pausing(projectId).starts) !== seen(starts)) throw outdated("What would start now has changed. Look at it again.");
+    if (startsIn(this.#pausing(projectId).starts) !== startsIn(starts)) throw outdated("What would start now has changed. Look at it again.");
     delete this.project(projectId).paused;
     const wake = () => this.world.tasks.filter((task) => task.projectId === projectId).forEach((task) => this.startApproved(task));
     this.#later(1, wake);
@@ -1231,6 +1257,7 @@ export class Mock {
     if (kind === "inbox") return this.#inbox();
     if (kind === "accounts" && part === "models") return this.#models(this.#account(id));
     if (kind === "accounts" && part === "left") return this.#left(this.#account(id).id);
+    if (kind === "accounts" && part === "budget") return this.#allowing(this.#account(id));
     if (kind === "accounts" && part === "at-work") return this.#atWork([this.#account(id).id]);
     if (kind === "plugins" && part === "at-work") return this.#atWork(w.accounts.filter((one) => one.plugin === id).map((one) => one.id));
     if (kind === "accounts") return w.accounts.map((one) => this.#shown(one));
@@ -1503,9 +1530,12 @@ export class Mock {
     }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
-      const { budget, was } = body as T.SetBudget;
+      const { budget, was, starts = [] } = body as T.SetBudget;
       if (!repeat && was !== account.budget) throw outdated("The budget was changed after this was shown.");
+      const then = this.#allowing(account);
+      if (!repeat && budget === "no_limit" && startsIn(then.starts) !== startsIn(starts)) throw outdated("What would start now has changed. Look at it again.");
       if (!repeat) account.budget = budget;
+      if (!repeat && budget === "no_limit" && then.starts.length + then.goesOn.length > 0) this.#later(1, () => this.world.tasks.forEach((task) => this.startApproved(task)));
       if (!repeat && budget === "not_set") this.limits.ends(account.id, "What you chose for this limit ended, because you turned off automatic starts for an account in your choice.");
       this.changed();
       return account;

@@ -152,6 +152,8 @@ function designPhase(task: Task, { brief, accepted, versions }: Designing): Task
   const written = versions.findLast(({ forBrief }) => forBrief);
   const asked = drafts && accepted ? task.requests.filter((one) => one.phaseId === drafts.id && one.publication === accepted.number).length : 0;
   const { publication, edit } = task.design;
+  // A brief that the owner wrote later and never accepted is not the one that is built.
+  const counts = publication && accepted ? accepted.revision : brief.number;
   const talk = talkOf(task, all);
   // One agent asks and writes, in one step of the workflow. What it is at stands with whichever of the two that is.
   const drafting = drafts && ([
@@ -161,7 +163,7 @@ function designPhase(task: Task, { brief, accepted, versions }: Designing): Task
   return {
     key: "design", part: "design", word: all.find(({ partOf }) => partOf !== undefined)?.partOf ?? DESIGN, ...(talk && { talk }),
     steps: [
-      { key: "brief", word: "Brief", is: publication || accepted?.revision === brief.number ? "past" : "now", says: `r${brief.number}` },
+      { key: "brief", word: "Brief", is: publication || accepted?.revision === brief.number ? "past" : "now", says: `r${counts}` },
       ...(drafting ?? []),
       ...all.filter((phase) => phase !== drafts).map((phase): PhaseStep => {
         // It can be about an older version than the newest one.

@@ -19,7 +19,7 @@ test("the Lead's answer to an agent that designs is about the brief, and final o
   const why = (status: Phase["status"], yes: number, more: Partial<Task["design"]> = {}) =>
     whyFinal({ publication: 1 } as HelpRequest, { name: "Draft the design", status, yes, designs: true } as Phase, { designing: {}, design: more } as Task);
   assert.equal(why("asks", 1), undefined);
-  assert.match(why("asks", 2)!, /^The brief has a newer approval/);
+  assert.match(why("asks", 2)!, /^You accepted another brief since, so/);
   assert.match(why("done", 1, { publication: { number: 1 } as Publication })!, /You approved a design since/, "both yeses have the number 1 and are not the same");
 });
 

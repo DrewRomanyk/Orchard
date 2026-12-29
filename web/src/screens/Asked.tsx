@@ -107,7 +107,10 @@ function DesignAsks({ at, view, phase }: { at: TextAt; view: TaskView; phase: Ph
   const until = at === "brief" ? yes ? `The design goes on with ${nameOf(task, yes.revision)} until then.` : "No agent designs before that."
     : yes ? `The work goes on with ${nameOf(task, yes.revision)} until then.` : task.designing ? "Nothing is built before that." : "No work starts before that.";
   // It has the bar only because the owner went there, and this waits all the same.
-  const waits = (yes || task.designing) && phase && phase.id !== task.designing?.reviewAgain && ["asks", "result", "stopped", ...(task.designing && !yes ? ["ready", "continue"] : [])].includes(phase.status) ? phase : undefined;
+  // Whoever wrote the design themselves waits for no agent, unless they told it something since.
+  const own = at === "design" && !yes ? task.designing?.versions.findLast(({ forBrief }) => forBrief) : undefined;
+  const without = phase?.designs && own && !own.wrote && phase.status !== "asks" && !task.startsItself?.holds && !phase.goesOn?.holds && !phase.waiting.some((one) => one.at > own.at);
+  const waits = !without && (yes || task.designing) && phase && phase.id !== task.designing?.reviewAgain && ["asks", "result", "stopped", ...(task.designing && !yes ? ["ready", "continue"] : [])].includes(phase.status) ? phase : undefined;
   return (
     <>
       <div>
@@ -196,10 +199,10 @@ export function Notes({ phase, view: { task, project, accounts } }: { phase: Pha
 }
 
 /** Other questions about a phase. Each opens above, in the place of what is asked. */
-export function Others({ of, task }: { of: HelpRequest[]; task: Task }) {
+export function Others({ of, task, title = "Other questions" }: { of: HelpRequest[]; task: Task; title?: string }) {
   if (of.length === 0) return null;
   return (
-    <section aria-label="Other questions">
+    <section aria-label={title}>
       <ul className={ROWS}>
         {of.map((one) => (
           <li key={one.id} className={LINE}>

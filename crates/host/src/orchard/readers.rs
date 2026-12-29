@@ -269,8 +269,12 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "Read and accept the brief, so that an agent can design it.",
             None,
         ),
+        InboxKind::ApproveDesign if item.is_design == Some(true) => (
+            "Read and approve the design. Nothing is built before that.",
+            None,
+        ),
         InboxKind::ApproveDesign => (
-            "Read and approve the brief, or the design if an agent wrote one. Building starts only after that.",
+            "Read and approve the brief. The work starts only after that.",
             None,
         ),
         InboxKind::Start => (
@@ -317,8 +321,10 @@ fn place_of(item: &InboxItem) -> String {
     if let Some(question) = &item.request_id {
         place.push(format!("question={question}"));
     }
-    if matches!(item.kind, InboxKind::AcceptBrief | InboxKind::ApproveDesign) {
-        place.push("show=design".into());
+    match item.kind {
+        InboxKind::AcceptBrief => place.push("show=brief".into()),
+        InboxKind::ApproveDesign => place.push("show=design".into()),
+        _ => {}
     }
     if item.kind == InboxKind::Rollout {
         place.push("show=rollout".into());
@@ -630,7 +636,27 @@ mod tests {
             unreviewed: None,
             why: None,
             step: None,
+            is_design: None,
         }
+    }
+
+    #[test]
+    fn a_yes_leads_to_the_text_that_it_is_about() {
+        let about = |kind, is_design| {
+            let one = InboxItem {
+                is_design,
+                ..item("t", kind, Section::NeedsYou)
+            };
+            let what = asked(&one, false).unwrap().0;
+            (place_of(&one), what.contains("approve the design"))
+        };
+        let brief = ("tasks/t?show=brief".to_owned(), false);
+        assert_eq!(about(InboxKind::AcceptBrief, None), brief);
+        // Where nobody designs, the brief has kept the name that it always had in the address.
+        let plain = ("tasks/t?show=design".to_owned(), false);
+        assert_eq!(about(InboxKind::ApproveDesign, None), plain);
+        let design = ("tasks/t?show=design".to_owned(), true);
+        assert_eq!(about(InboxKind::ApproveDesign, Some(true)), design);
     }
 
     /// Orchard's notes can name folders of the owner's.

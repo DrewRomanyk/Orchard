@@ -22,7 +22,6 @@ use super::{
     Orchard, Reply, SPACE,
     accounts::{Ask, pace_at},
     asks::{self, For},
-    beforehand::may_use,
     blocking, brief, bundles,
     drafts::with_draft,
     fault,
@@ -1066,30 +1065,17 @@ impl OwnerDesk for Orchard {
         if view.pause.now.is_some() {
             for one in self.store.starts_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                // What is known already, in the order of the start itself. Nobody is asked.
-                let known = match may_use(&one, &account) {
-                    Ok(()) => self.is_known_to_have(&account, &one.asks).await,
-                    Err(why) => Err(why),
-                };
-                let why = known.err().map(|why| why.message);
-                let why = why.or_else(|| self.why_not_start(&account.id));
-                let why = why.or_else(|| self.why_not_as_approved(&one, &account));
+                let why = self.why_not_right_then(&one, &account).await;
                 starts.push((one, why));
             }
             for one in self.store.continues_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = match self.is_known_to_have(&account, &one.asks).await {
-                    Ok(()) => self.why_not_start(&account.id),
-                    Err(why) => Some(why.message),
-                };
+                let why = self.why_no_agent(&account, &one.asks).await;
                 goes_on.push((one, false, why));
             }
             for one in self.store.goes_on_after_pause(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = match self.is_known_to_have(&account, &one.asks).await {
-                    Ok(()) => self.why_not_start(&account.id),
-                    Err(why) => Some(why.message),
-                };
+                let why = self.why_no_agent(&account, &one.asks).await;
                 let why = match one.waits {
                     true => {
                         let at = self.store.clock(one.at).await?;
@@ -1112,6 +1098,26 @@ impl OwnerDesk for Orchard {
         }
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
         Ok(show::pausing(&view.pause, running, starts, goes_on, &tasks))
+    }
+
+    async fn allowing(&self, account: &str) -> Reply<Allowing> {
+        // As it is after that tap.
+        let account = store::AccountView {
+            budget: Spending::NoLimit,
+            ..self.account(account).await?
+        };
+        let (mut starts, mut goes_on) = (vec![], vec![]);
+        for one in self.store.starts_when_allowed(SPACE, &account.id).await? {
+            let why = self.why_not_right_then(&one, &account).await;
+            starts.push((one, why));
+        }
+        for one in (self.store.continues_when_allowed(SPACE, &account.id)).await? {
+            let why = self.why_no_agent(&account, &one.asks).await;
+            goes_on.push((one, false, why));
+        }
+        let tasks = self.store.task_lines(SPACE, None).await?;
+        let (starts, goes_on) = show::then(starts, goes_on, &tasks);
+        Ok(Allowing { starts, goes_on })
     }
 
     async fn archiving(&self, project: &str) -> Reply<Archiving> {
@@ -2749,7 +2755,18 @@ impl OwnerDesk for Orchard {
             BudgetChoice::NoLimit => Spending::NoLimit,
         };
         let was = show::spending(set.was);
-        did(self.store.set_budget(tap, account, budget, was).await?)?;
+        let starts = set.starts.unwrap_or_default().into_iter();
+        let starts: Vec<_> = starts.map(|one| (one.phase_id, one.approval)).collect();
+        let done = match budget {
+            Spending::NoLimit => self.store.allow(tap, account, was, &starts).await?,
+            _ => self.store.set_budget(tap, account, budget, was).await?,
+        };
+        if matches!(done, Tapped::Refused(No::Outdated))
+            && self.account(account).await?.budget == was
+        {
+            return Err(outdated("What would start now has changed."));
+        }
+        did(done)?;
         self.changed();
         self.account_on_page(account).await
     }

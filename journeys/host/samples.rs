@@ -974,6 +974,13 @@ pub fn pausing() -> Pausing {
     }
 }
 
+pub fn allowing() -> Allowing {
+    let Pausing {
+        starts, goes_on, ..
+    } = pausing();
+    Allowing { starts, goes_on }
+}
+
 pub fn archiving() -> Archiving {
     let other = |id: &str, title: &str| TaskTitle {
         task_id: s(id),
@@ -1331,6 +1338,7 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         unreviewed: full.then_some(true),
         why: full.then(|| s("The test passed.")),
         step: full.then(|| latest_step(LogKind::Ran)),
+        is_design: full.then_some(true),
     }
 }
 
@@ -1944,7 +1952,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "SetBudget",
-            json!({"requestId": "1", "budget": "no_limit", "was": "left"}),
+            json!({"requestId": "1", "budget": "no_limit", "was": "left",
+            "starts": [{"phaseId": "p", "approval": 4}]}),
         ),
         (
             "SetAtLimit",

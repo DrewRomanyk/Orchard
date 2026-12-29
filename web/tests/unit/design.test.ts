@@ -69,6 +69,14 @@ test("an address leads to the text that it names, and to the brief while there i
   assert.deepEqual(place(approved, "show=design"), ["phase-build", "design"]);
 });
 
+test("the address of a step that designs leads to the design", () => {
+  const made = { run, yes: 1, result: { id: "res", decision: { kind: "accepted" } } };
+  const built = { ...approved, phaseDetails: [draft("done", made), build("ready")] };
+  assert.deepEqual(place(built, "phase=draft"), ["phase-build", "design"], "among the changes there is nothing of it");
+  assert.deepEqual(place({ ...written, phaseDetails: [draft("done", made), build()] }, "phase=draft"), ["design", undefined], "it is what is asked");
+  assert.deepEqual(place(built, "phase=draft&show=build"), ["phase-build", "changes"]);
+});
+
 test("whoever comes for the design of an agent that stopped can decide about it", () => {
   assert.deepEqual(place(stopped, "show=design"), ["design", undefined]);
   assert.deepEqual(place(stopped, ""), ["phase-draft", undefined]);
@@ -82,6 +90,9 @@ test("a newer brief waits only until a design is approved", () => {
   assert.equal(newerIn(newer()), "brief");
   assert.equal(newerIn(written), undefined);
   assert.equal(newerIn(newer({ design: { publication: yes(1, 2) } })), undefined);
+  const over = newer({ design: { publication: yes(1, 2) } });
+  assert.match(says(over), /^Brief r1 past/, "nobody accepted r3, so it is not what is built");
+  assert.match(says(newer()), /^Brief r3 now/);
   assert.equal(newerIn({ ...approved, design: { ...approved.design, edit: {} } } as unknown as Task), "design");
 });
 

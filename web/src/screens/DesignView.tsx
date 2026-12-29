@@ -21,6 +21,7 @@ import { useChange, useHost, useRead } from "../ui/use.ts";
 import { accountName, count, isRunning, list, ONLY_YOU, tooLong } from "../ui/words.ts";
 import { AcceptBrief } from "./AcceptBrief.tsx";
 import { Approve, useSwitched } from "./Approve.tsx";
+import { Others } from "./Asked.tsx";
 import { WithChips } from "./Chip.tsx";
 import { ReviewLine, ReviewPart, useTicks } from "./DesignReview.tsx";
 import { LeftToOwner, OPTIONAL } from "./Optional.tsx";
@@ -125,6 +126,8 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
   const off = mode === "changes" && !rows ? "Off until both revisions have loaded." : cut && "Show the whole text first.";
   // Building began from the approved design, so nobody can say yes to another brief.
   const over = part === "brief" && design.publication !== undefined;
+  // Whatever became of them, they say why the design is as it is. Before there is one, they stand with what is asked.
+  const asked = part === "design" && designing ? task.requests.filter(({ phaseId }) => task.phaseDetails.some(({ id, designs }) => designs && id === phaseId)) : [];
   const drafts = version?.wrote && task.phaseDetails.find(({ id }) => id === version.wrote!.phaseId);
   const atWork = part === "design" && designing !== undefined && !design.publication && task.phaseDetails.some((phase) => phase.designs && isRunning(phase));
   const { result: handedIn } = drafts || {};
@@ -137,7 +140,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm text-muted-foreground">
           <p>
             {approved ? <b className="font-semibold text-done">{part === "brief" ? "Accepted" : "Approved"} {named(shown)}</b>
-              : <b className="font-semibold">{named(shown)}, {isLatest ? `not ${done} yet` : yes && shown < yes.revision ? "an older revision" : "not the newest"}</b>}
+              : <b className="font-semibold">{named(shown)}, {isLatest ? over ? "never accepted" : `not ${done} yet` : yes && shown < yes.revision ? "an older revision" : "not the newest"}</b>}
             {approved ? <> by you, <When at={yes.at} /></> : version?.wrote ? (
               <>, written by <Inert text={accountName(view.accounts, version.by)} />, <When at={version.at} /></>
             ) : written && (
@@ -204,6 +207,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
       {again && <Approve key={`again ${shown}`} view={view} shown={shown} off={off} write={undefined} again={{ leave: () => { setSwitched(undefined); view.design({ at: part }); } }} />}
       {!bar && text !== undefined && <p><PanelLink panel={designPanel(task, part, isLatest ? undefined : shown)} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">Keep it open beside the task</PanelLink></p>}
       {drafts && isLatest && <FromAgent phase={drafts} view={view} />}
+      {asked.length > 0 && isLatest && <Others title="Questions and answers" of={asked} task={task} />}
       {version && <ReviewPart view={view} revision={shown} ticks={canAsk ? ticks : undefined} />}
       {canAsk && <More title={ticks.numbers.length > 0 ? `Ask for changes, with ${count(ticks.numbers.length, "finding")}` : "Ask for changes"}>{() => <Reopen phase={drafts} task={task} resultId={handedIn.id} ticks={ticks} />}</More>}
       {reviewAgain && <p><a className={cn(buttonVariants({ variant: "outline" }), "text-foreground no-underline touch:min-h-touch")} href={href(["tasks", task.id], { phase: reviewAgain })}>Have {named(shown)} reviewed{version?.review && " again"}</a></p>}
@@ -279,10 +283,10 @@ function Editor({ task, at, draft, setDraft, saved, view }: {
           <button type="button" className="link" onClick={() => setDraft({ ...draft, after: latest.number })}>I included what I need. Save mine after {named(latest.number)}</button>
         </div>
       )}
-      <Field label={word === "design" ? "Design" : "Brief"} hint={`Plain text with # headings and - lists. Links and pictures stay as text. ${ONLY_YOU}`}>
+      <Field label={word === "design" ? "Design" : "Brief"} hint={`Plain text with # headings and - lists. Links and pictures stay as text.${at === "brief" && designing ? "" : ` ${ONLY_YOU}`}`}>
         {(ids) => <textarea {...ids} className="design-text" rows={26} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />}
       </Field>
-      <Decide next={<Follows view={view} />}>
+      <Decide next={<Follows view={view} brief={at === "brief" && designing !== undefined} />}>
         <Button variant="outline" onClick={() => (same || leaving ? setDraft(undefined) : setLeaving(true))}>
           {leaving && !same ? "Yes, throw my edit away" : same ? "Stop editing" : "Discard my edit"}
         </Button>

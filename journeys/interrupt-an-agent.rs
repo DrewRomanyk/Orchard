@@ -568,6 +568,7 @@ async fn an_interrupt_ends_with_the_step_that_is_switched_off() -> Result<()> {
         review: false,
         part_of: None,
         shares_agent: false,
+        designs: false,
         skills: &[],
     };
     let new = NewTask {
