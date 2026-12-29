@@ -1,3 +1,4 @@
+// Guards rights, tap, data: which agent may start and go on, and nothing runs twice
 //! A workflow has phases, and a phase has steps. One agent does the steps of a phase in one conversation,
 //! except for those that say otherwise and for a review.
 
@@ -67,12 +68,19 @@ impl Story {
         (Self { place, task }, orchard)
     }
 
-    /// The owner accepted the first step.
+    /// The owner accepted the first step, and its run is over. The page shows a result while the agent still
+    /// talks, and whoever stops Orchard then stops it in the middle of a turn, so it hears its brief again.
     fn with_the_first_step() -> (Self, Orchard) {
         let (story, orchard) = Self::new();
         story.does(&orchard, FIRST);
         orchard.accept(&story.task, FIRST, true);
+        orchard.until(&story.task, FIRST, |_| story.no_run_is_left());
         (story, orchard)
+    }
+
+    fn no_run_is_left(&self) -> bool {
+        let left = "SELECT count(*) FROM workers WHERE stopped=0";
+        self.place.number(left) == Some(0)
     }
 
     fn does(&self, orchard: &Orchard, step: &str) -> (String, String) {
@@ -426,9 +434,8 @@ fn a_step_is_told_again_unless_its_agent_ended_a_turn_with_it() {
             orchard.tap(&format!("/api/phases/{}/stop", text(&step["id"])), &stop);
         }
         if end == "finish" || !dies {
-            let is_over = "SELECT count(*) FROM workers WHERE stopped=0";
             orchard.until(&story.task, NEXT, |step| {
-                step["status"] == "stopped" && story.place.number(is_over) == Some(0)
+                step["status"] == "stopped" && story.no_run_is_left()
             });
         }
         if dies {

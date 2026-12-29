@@ -1,3 +1,4 @@
+// Guards data: a project is added once
 import type { Page } from "@playwright/test";
 import { expect, test, type Orchard } from "./orchard.ts";
 

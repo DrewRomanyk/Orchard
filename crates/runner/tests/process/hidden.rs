@@ -1,3 +1,4 @@
+// Guards room, data: a program that hides ends with its run, and what the owner started lives on
 //! What hides from an agent's guard on a Mac. Each program here writes down its own number and
 //! ends by itself, so a test that fails leaves nothing for long.
 

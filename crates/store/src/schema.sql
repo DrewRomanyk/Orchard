@@ -1323,7 +1323,7 @@ AND r.publication = (SELECT max(b.number) FROM publications b
 AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space = q.space AND x.task = q.task
     AND x.taken_up IS NULL);
 
--- What a Lead was asked about tasks that are dropped now. It gets them once they are taken up.
+-- What a Lead was asked about tasks that are dropped now. Once they are taken up, it gets what it had read.
 CREATE VIEW IF NOT EXISTS resting_questions AS
 SELECT e.space, e.seq FROM events e JOIN requests r ON r.space = e.space AND r.id = e.artifact
 JOIN drops d ON d.space = r.space AND d.task = r.task AND d.taken_up IS NULL
@@ -2513,6 +2513,88 @@ CREATE TABLE IF NOT EXISTS beforehand_phases (
     FOREIGN KEY (number) REFERENCES beforehand (number),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)
 ) STRICT;
+
+-- What the owner chose for the time when an account reaches its limit, if that is more than to be
+-- asked. See `limit.rs` in core. `onto` is where it goes on: the account itself, or the backup. The two
+-- persons are who was signed in to each then, as in `beforehand`. `known_as` is the same as far as the
+-- tool says it when somebody asks it for that, which is more than each run says. One that ended stays ended.
+CREATE TABLE IF NOT EXISTS limit_choices (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    step TEXT NOT NULL CHECK (step IN ('reset', 'lighter', 'backup')),
+    onto TEXT NOT NULL,
+    model TEXT,
+    effort TEXT,
+    person TEXT,
+    onto_person TEXT,
+    known_as TEXT,
+    onto_known_as TEXT,
+    -- A time of the one clock.
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    ended TEXT CHECK (ended IN ('taken_back', 'account', 'person', 'budget', 'asks_first', 'model')),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id),
+    FOREIGN KEY (space, onto) REFERENCES accounts (space, id),
+    CHECK ((step = 'backup') = (onto <> account)),
+    CHECK (step <> 'reset' OR (model IS NULL AND effort IS NULL)),
+    CHECK (step <> 'lighter' OR model IS NOT NULL)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_limit_choice ON limit_choices (space, account)
+    WHERE ended IS NULL;
+
+-- Whoever changes one of the two accounts can do it in many ways, and each ends the consent.
+CREATE TRIGGER IF NOT EXISTS limit_choices_end AFTER UPDATE OF kind, by_use, budget, balanced ON accounts BEGIN
+    UPDATE limit_choices SET ended = CASE
+        WHEN old.kind <> new.kind OR old.by_use IS NOT new.by_use THEN 'account'
+        WHEN new.budget = 'not_set' THEN 'budget'
+        ELSE 'asks_first' END
+    WHERE space = new.space AND ended IS NULL AND (account = new.id OR onto = new.id)
+        AND (old.kind <> new.kind OR old.by_use IS NOT new.by_use
+            OR (new.budget = 'not_set' AND old.budget <> 'not_set')
+            OR (new.balanced = 0 AND old.balanced = 1));
+END;
+
+-- A run on a task that ended at the limit of its account while such a choice held. `next` is the
+-- generation that went on because of it, and it is written in the step that makes that worker.
+CREATE TABLE IF NOT EXISTS after_limits (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    choice INTEGER NOT NULL,
+    -- The last time of the one clock before it ended.
+    at INTEGER NOT NULL,
+    -- The version of the task's plan then.
+    plan INTEGER NOT NULL,
+    -- Why nothing can follow although a choice held, see `limit.rs` in core.
+    asks TEXT CHECK (asks IN ('no_time', 'two_resets', 'stepped', 'same_model', 'next_is_limited')),
+    -- The owner wants to be asked after all, for this run only.
+    asked_by TEXT,
+    next INTEGER,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
+    FOREIGN KEY (choice) REFERENCES limit_choices (number),
+    CHECK (next IS NULL OR (next = generation + 1 AND asked_by IS NULL AND asks IS NULL))
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS limit_choices_insert AFTER INSERT ON limit_choices BEGIN
+    INSERT INTO changes (space) VALUES (new.space);
+END;
+
+CREATE TRIGGER IF NOT EXISTS limit_choices_update AFTER UPDATE ON limit_choices BEGIN
+    INSERT INTO changes (space) VALUES (new.space);
+END;
+
+CREATE TRIGGER IF NOT EXISTS after_limits_insert AFTER INSERT ON after_limits BEGIN
+    INSERT INTO changes (space, project, task) SELECT space, project, task
+        FROM phase_owners WHERE space = new.space AND phase = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS after_limits_update AFTER UPDATE ON after_limits BEGIN
+    INSERT INTO changes (space, project, task) SELECT space, project, task
+        FROM phase_owners WHERE space = new.space AND phase = new.phase;
+END;
 
 -- Each run that Orchard started after another one of the same phase, because the yes `number` still
 -- covered that. The run before it is the one with the generation before. `n` says which try of that yes

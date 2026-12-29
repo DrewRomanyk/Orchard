@@ -86,6 +86,10 @@ name = "end-an-initiative"
 path = "../../journeys/end-an-initiative.rs"
 
 [[test]]
+name = "taken-up-again"
+path = "../../journeys/taken-up-again.rs"
+
+[[test]]
 name = "pause-a-project"
 path = "../../journeys/pause-a-project.rs"
 
@@ -108,6 +112,10 @@ path = "../../journeys/change-your-words.rs"
 [[test]]
 name = "a-right-to-open"
 path = "../../journeys/a-right-to-open.rs"
+
+[[test]]
+name = "at-a-limit"
+path = "../../journeys/at-a-limit.rs"
 
 [[test]]
 name = "open-step-by-step"

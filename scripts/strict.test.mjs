@@ -1,3 +1,4 @@
+// Guards rights: which changes are strict
 // node --test scripts/strict.test.mjs
 // Which changes are strict, with changes that are made up. check.test.mjs and merge.test.mjs have what follows from that.
 import assert from "node:assert/strict";
@@ -24,11 +25,11 @@ test("the files that hold the rules make a change strict, by what they decide", 
     ["crates/host/src/worker.rs", "start"], ["crates/host/src/orchard/worker.rs", "start"], ["runners/t3-code/plugin.json", "start"], ["scripts/check.mjs", "rights"], ["scripts/quick.mjs", "rights"], ["scripts/what-ran.mjs", "rights"], ...["budget", "chance", "check-repo", "nearest", "rust-files", "rust-tests", "what-to-check"].map(name => [`scripts/${name}.mjs`, "rights"]), ["contracts/reader/read_plan.schema.json", "rights"], ["contracts/request-help/input.schema.json", "rights"], ["contracts/proposal/tasks.schema.json", "rights"], ["contracts/submit-feedback/input.schema.json", "rights"], ["contracts/pack/pack.schema.json", ""],
     ["crates/host/src/orchard/checks.rs", "start"], ["crates/host/src/orchard/accounts.rs", "start"], ["crates/host/src/orchard/owner.rs", "rights,start"], ["crates/host/src/owner.rs", "rights"], ["scripts/github/checks.mjs", "rights"], ["scripts/github/before-job.sh", "rights"],
     ["crates/runner/src/git/publish.rs", "rights"], ["crates/runner/src/git/command.rs", "rights,start"], ["crates/host/src/orchard/threads.rs", "rights,start"], ["crates/store/src/threads.rs", "rights,start"], ["crates/host/src/orchard/previews.rs", "start"], ["crates/host/src/orchard/previews/linux.rs", "start"], ["crates/host/src/orchard/merges.rs", "rights,start"], ["crates/host/src/orchard/mod.rs", "rights,start"],
-    ["crates/store/src/requests.rs", "rights"], ["crates/store/src/proposals.rs", "rights,start"], ["crates/store/src/artifact_actions.rs", "rights"], ["crates/store/src/drafts.rs", "rights"], ["crates/store/src/host.rs", "rights,start"], ["crates/host/src/orchard/upstream.rs", "rights"], ["crates/host/src/orchard/brief.rs", "rights"], ["crates/store/src/read.rs", "rights"], ["crates/store/src/archives.rs", "data,rights"], ["crates/packs/src/kind.rs", "rights"], ["crates/packs/src/runner.rs", "rights,start"],
+    ["crates/store/src/requests.rs", "rights"], ["crates/store/src/proposals.rs", "rights,start"], ["crates/store/src/artifact_actions.rs", "rights"], ["crates/store/src/drafts.rs", "rights"], ["crates/store/src/host.rs", "rights,start"], ["crates/host/src/orchard/upstream.rs", "rights"], ["crates/host/src/orchard/brief.rs", "rights"], ["crates/store/src/read.rs", "rights,start"], ["crates/store/src/artifact_links.rs", "rights,start"], ["crates/store/src/archives.rs", "data,rights"], ["crates/packs/src/kind.rs", "rights"], ["crates/packs/src/runner.rs", "rights,start"],
     ["web/src/ui/shown.ts", "rights"], ["web/playwright.config.ts", "rights"], ["web/playwright.panel.config.ts", "rights"], ["web/vite.config.ts", ""], ["scripts/on-a-mac.mjs", "rights"], ["scripts/lane.mjs", "rights"], ["scripts/repeat.mjs", "rights"], ["kinds/deployment/kind.json", "rights"], ["kinds/deployment/look.mjs", "rights"], ["kinds/pull-request/act.mjs", "rights"], ["kinds/flag-file/main.py", "rights"], ["kinds/new/main.mjs", "rights"], ["kinds/jira-ticket/check.mjs", ""], ["kinds/jira-ticket/stand-in.mjs", ""], ["kinds/jira-ticket/panel.html", ""], ["kinds/jira-ticket/cases/a.json", ""], ["extensions/new/main.mjs", "rights"],
     ["web/src/ui/deciding.tsx", "rights"], ["web/src/ui/panel.ts", "rights"], ["web/src/screens/Panel.tsx", "rights"], ["web/src/components/dropdown-menu.tsx", "rights"], ["web/package.json", "rights"], ...["check.mjs", "try-panel.ts", "typecheck.mjs", "offline.mjs"].map(name => [`web/scripts/${name}`, "rights"]), ["web/scripts/look.ts", ""], ["Cargo.toml", "start"], ["Cargo.lock", ""],
     ["crates/core/src/initiative.rs", "rights"], ["crates/core/src/document.rs", "rights"], ["crates/host/src/orchard/fault.rs", "start"], ["extensions/run-checks/guard.mjs", "rights"],
-    ["crates/runner/src/adapter/models.rs", "start"], ["crates/runner/src/adapter/left.rs", ""], ["crates/store/src/favorites.rs", ""], ["crates/host/src/types/page.rs", ""], ["crates/host/src/orchard/demo/story.rs", ""], ["crates/host/demo/story.json", ""], ["web/src/screens/Home.tsx", ""], ["scripts/tidy.mjs", ""], ["scripts/near.mjs", ""], ["scripts/tidy.test.mjs", ""], ["scripts/github/checks.test.mjs", ""], ["scripts/github/runner.sh", "rights"], ["scripts/chance-issues.mjs", "rights"], ["scripts/runner_rules.py", "rights"], ["scripts/new.mjs", "rights"], ["scripts/trunk.mjs", "rights"], ["scripts/check", "rights"], ["docs/handoff.md", ""], ["contracts/runner/README.md", ""],
+    ["crates/runner/src/adapter/models.rs", "start"], ["crates/runner/src/adapter/left.rs", "start"], ["crates/core/src/limit.rs", "rights,start"], ["crates/store/src/limits.rs", "rights,start"], ["crates/host/src/orchard/limits.rs", "rights,start"], ["crates/runner/src/adapter/stand_in.rs", ""], ["crates/store/src/favorites.rs", ""], ["crates/host/src/types/page.rs", ""], ["crates/host/src/orchard/demo/story.rs", ""], ["crates/host/demo/story.json", ""], ["web/src/screens/Home.tsx", ""], ["scripts/tidy.mjs", ""], ["scripts/near.mjs", ""], ["scripts/tidy.test.mjs", ""], ["scripts/github/checks.test.mjs", ""], ["scripts/github/runner.sh", "rights"], ["scripts/chance-issues.mjs", "rights"], ["scripts/runner_rules.py", "rights"], ["scripts/new.mjs", "rights"], ["scripts/trunk.mjs", "rights"], ["scripts/check", "rights"], ["docs/handoff.md", ""], ["contracts/runner/README.md", ""],
   ]) assert.equal(of(file), is, file);
 });
 
@@ -90,17 +91,63 @@ test("whoever takes away a test of an area or keeps it from running is strict as
     assert.equal(of(file, { decides: false, testsGone: 1 }), is, file);
     assert.equal(of(file, { decides: false }), "", file);
   }
-  const apart = "crates/host/src/guard/tests.rs", file = "journeys/who-accepts.rs", page = "web/tests/host/stranger.spec.ts", inner = "crates/store/src/lib.rs", one = "#[test]\nfn a() {\n    assert!(b);\n}\n", tap = "test('a', async () => {\n  expect(1);\n});\n", mine = `const A: u8 = 1;\n#[cfg(test)]\nmod tests {\n    #[tokio::test]\n    async fn a() {}\n}\n`;
+  const apart = "crates/host/src/guard/tests.rs", file = "journeys/who-accepts.rs", page = "web/tests/host/stranger.spec.ts", inner = "crates/store/src/lib.rs", one = "// Guards rights: who accepts\n#[test]\nfn a() {\n    assert!(b);\n}\n", tap = "// Guards leaves: what gets out\ntest('a', async () => {\n  expect(1);\n});\n", mine = `const A: u8 = 1;\n#[cfg(test)]\nmod tests {\n    #[tokio::test]\n    async fn a() {}\n}\n`;
   folder({ [file]: one, [page]: tap, [inner]: mine, [apart]: one }, ({ git, write, now }) => {
     for (const [where, text, is] of [
-[file, "fn a() {}\n", "rights"], [file, `#[ignore = "slow"]\n${one}`, "rights"], [file, `#[cfg_attr(not(unix), ignore)]\n${one}`, "rights"], [file, `#[cfg(target_os = "macos")]\n${one}`, "rights"], [file, `#[cfg(test)]\n${one}`, ""], [file, one + one.replace("a()", "c()"), ""], [file, one.replace("assert!(b)", "let _ = b"), ""],
-      [page, "", "rights"], [page, tap.replace("test(", "test.skip("), "rights"], [page, tap.replace("test(", "test.fixme("), "rights"], [page, tap.replace("  expect", "  test.skip(isLate);\n  expect"), "rights"], [page, tap.replace("test(", "test.only("), "rights"], [page, `test.describe.only("b", () => {\n${tap}});\n`, "rights"], [page, tap + tap, ""],
-      [apart, "", "rights"], [apart, one + one.replace("a()", "c()"), ""],
+[file, "fn a() {}\n", "rights"], [file, `#[ignore = "slow"]\n${one}`, "rights"], [file, `#[cfg_attr(not(unix), ignore)]\n${one}`, "rights"], [file, `#[cfg(target_os = "macos")]\n${one}`, "rights"], [file, `#[cfg(test)]\n${one}`, ""], [file, one + one.replace("a()", "c()").replace(/.*\n/, ""), ""], [file, one.replace("assert!(b)", "let _ = b"), ""],
+      [page, "", "rights"], [page, tap.replace("test(", "test.skip("), "rights"], [page, tap.replace("test(", "test.fixme("), "rights"], [page, tap.replace("  expect", "  test.skip(isLate);\n  expect"), "rights"], [page, tap.replace("test(", "test.only("), "rights"], [page, `test.describe.only("b", () => {\n${tap}});\n`, "rights"], [page, tap + tap.replace(/.*\n/, ""), ""],
+      [apart, "", "rights"], [apart, one + one.replace("a()", "c()").replace(/.*\n/, ""), ""],
       [inner, mine.replace("    #[tokio::test]\n", ""), "data"], [inner, mine.replace("{}", "{ more(); }"), ""],
     ]) {
       write(where, text);
       assert.equal(now(), is, `${where}: ${text}`);
       git("checkout", "--quiet", ".");
+    }
+  });
+});
+
+test("whoever takes a mark away is strict in its area, and whoever adds one or sorts a file is not", () => {
+  const body = "\nuse b;\n#[test]\nfn a() {}\n", one = "// Guards data: once\n#[test]\nfn a() {}\n";
+  for (const [before, now, is] of [
+    ["// Guards room, data: x", "// Guards data: x", "start"], ["// Guards room, data: x", "// Guards data, room: another reason", ""], ["// Guards tap: x", "// Guards nothing", "rights"], ["// Guards leaves: x", "// Guards tap: x", "rights"],
+    ["// Guards nothing", "// Guards tap: x", ""], ["", "// Guards tap: x", ""], ["", "// Guards nothing", ALL], ["// Guards tap: x", "", ""],
+  ]) folder({ "journeys/a.rs": before + body }, (its) => {
+    its.write("journeys/a.rs", now + body);
+    assert.equal(its.now(), is, `${before} -> ${now}`);
+  });
+  for (const [before, now, is] of [
+    [`// Guards nothing\nuse b;\n${one}`, `// Guards nothing${body}`, "data"], [`// Guards data: x\nuse b;\n${one}`, `// Guards data: x${body}`, ""], [`// Guards nothing\nuse b;\n${one}`, `// Guards nothing\nuse b;\n${one}${one.replace("a()", "b()")}`, ""],
+    [`// Guards nothing\nuse b;\n${one}#[test]\nfn b() {}\n`, `// Guards nothing\nuse b;\n${one.replace("a()", "b()")}#[test]\nfn a() {}\n`, "data"],
+    [`// Guards nothing\nuse b;\n${one}`, "// Guards nothing\n", "data"], [`// Guards nothing${body}`, "// Guards nothing\n", ""], [`// Guards tap: x\nuse b;\n${one}`, "", "data,rights"], [body, "", ALL],
+  ]) folder({ "journeys/a.rs": before }, (its) => {
+    its.write("journeys/a.rs", now);
+    assert.equal(its.now(), is, `${before} -> ${now}`);
+  });
+  folder({ "journeys/helper.rs": "// Guards data: x\nfn a() {}\n" }, (its) => {
+    its.write("journeys/helper.rs", "fn a() {}\n");
+    assert.equal(its.now(), "", "it has no tests");
+  });
+});
+
+test("a test of Python, one in a folder below and one that a loop makes on its line are missed as well", () => {
+  const python = "# Guards room: x\nimport a\nclass A:\n    def test_a(self):\n        pass\n    def test_b(self):\n        pass\n", loop = "// Guards tap: x\nimport a;\nfor (const one of all) test(`a ${one}`, () => {});\n";
+  for (const [file, before, now, is] of [
+    ...["", python.replace(/ {4}def test_b[^]*/, ""), python.replace("def test_b", "def b"), python.replace("    def test_b", "    @unittest.skip('x')\n    def test_b"), python.replace("    def test_b", "    @skipIf(a, 'x')\n    def test_b"), python.replace("    def test_b", "    @unittest.expectedFailure\n    def test_b"),
+      python.replace(/pass\n$/, "self.skipTest('x')\n")].map(text => ["runners/a/trial/cases.py", python, text, "start"]),
+    ["runners/a/trial/cases.py", python, `${python}    def test_c(self):\n        pass\n`, ""], ["runners/a/trial/cases.py", python, python.replace("pass", "a.b()"), ""],
+    ["crates/runner/tests/room/way.rs", "// Guards room: x\nuse b;\n#[test]\nfn a() {}\n", "", "start"], ["web/tests/unit/a.test.ts", loop, "// Guards tap: x\nimport a;\n", "rights"], ["web/tests/browser/a.spec.ts", "// Guards tap: x\nimport a;\ntest.describe('a', all);\n", "", "rights"], ["web/tests/unit/a.test.ts", loop, loop.replace("test(", "test.skip("), "rights"],
+    ...["raise unittest.SkipTest('x')", "raise SkipTest('x')"].map(line => ["runners/a/trial/cases.py", python, python.replace("pass", line), "start"]), ["runners/a/trial/cases.py", python, python.replace("    def test_b", "    @pytest.mark.skip\n    def test_b"), "start"],
+    ...["#![cfg(any())]\nuse b;\n#[test]\nfn a() {}\n", "use b;\n#[test] #[ignore]\nfn a() {}\n"].map(text => ["journeys/a.rs", "// Guards tap: x\nuse b;\n#[test]\nfn a() {}\n", `// Guards tap: x\n${text}`, "rights"]),
+    ...["test('a', (t) => {\n  t.skip();\n});\n", "test('a', { \"skip\": true }, () => {});\n", "for (const b of []) test('a', () => {});\n"].map(text => ["web/tests/unit/a.test.ts", "// Guards tap: x\nimport a;\ntest('a', () => {});\n", `// Guards tap: x\nimport a;\n${text}`, "rights"]),
+    ["journeys/a.rs", "// Guards tap: x\n#![cfg(unix)]\nuse b;\n#[test]\nfn a() {}\n", "// Guards tap: x\nuse b;\n#[test]\n#[ignore]\nfn a() {}\n", "rights"], ["journeys/a.rs", "// Guards tap: x\n#![cfg(unix)]\nuse b;\n#[test]\nfn a() {}\n", "// Guards tap: x\n#![cfg(any())]\nuse b;\n#[test]\nfn a() {}\n", "rights"],
+    ["journeys/a.rs", "// Guards tap: x\n#![cfg(unix)]\nuse b;\n#[test]\nfn a() {}\n", "// Guards tap: x\nuse b;\n#![cfg(unix)]\n#[test]\nfn a() {}\n", ""], ["runners/a/trial/cases.py", python, python.replace("    def test_b", "    @pytest.mark.xfail\n    def test_b"), "start"],
+    ["kinds/a/check.mjs", "// Guards leaves: x\nimport a;\nassert(a);\n", "", "rights"], ["kinds/a/check.py", "# Guards data: x\nimport a\n", "# Guards nothing\nimport a\n", "data"], ["kinds/a/check.mjs", "// Guards leaves: x\nimport a;\nassert(a);\n", "// Guards leaves: x\nimport a;\nassert(b);\n", ""],
+  ]) folder({ [file]: before }, (its) => {
+    its.write(file, now);
+    assert.equal(its.now(), is, `${file}: ${now}`);
+    if (now === "") {
+      rmSync(join(its.its, file));
+      assert.equal(its.now(), is, `${file} is gone`);
     }
   });
 });
@@ -186,7 +233,7 @@ test("a comment or the name of a module decides nothing, and a picture or a new 
     "crates/store/src/lib.rs": "// Why\nmod a;\npub const X: i64 = 1;\n",
     "crates/store/src/schema.sql": "-- Why\nCREATE TABLE a (b);\n",
     "crates/host/src/guard.rs": "fn a() {}\n",
-    "journeys/who-accepts.rs": "#[test]\nfn a() { assert!(b); }\n",
+    "journeys/who-accepts.rs": "// Guards rights: x\n#[test]\nfn a() { assert!(b); }\n",
   }, ({ its, git, write, now }) => {
     assert.equal(now(), "");
     write("crates/store/src/lib.rs", "// Another reason\nmod a;\npub(crate) mod b;\npub const X: i64 = 1;\n");
@@ -280,4 +327,14 @@ test("each area has guards, and all of them are there", () => {
   for (const name of guardsOfAreas(AREAS)) assert(["journeys", "crates/runner/tests", "crates/host/tests", "crates/packs/tests"].some(folder => existsSync(join(root, folder, `${name}.rs`))), name);
   for (const file of hostTestsOfAreas(AREAS)) assert(existsSync(join(root, file)), file);
   assert(guardsOfAreas(["rights"]).includes("let-a-bot-merge") && guardsOfAreas(["start"]).includes("closed-room") && guardsOfAreas(["data"]).includes("killed-host"));
+});
+
+test("a mark takes nothing away from what a lost test counts for by the lists", () => {
+  for (const [file, is] of [["journeys/go-back.rs", "data"], ["web/tests/host/tries.spec.ts", "start"]]) {
+    const text = file.endsWith(".rs") ? "#[test]\nfn a() {}\n" : "test('a', () => {});\n";
+    folder({ [file]: `// Guards nothing\n${text}` }, ({ write, now }) => {
+      write(file, "// Guards nothing\n");
+      assert.equal(now(), is, file);
+    });
+  }
 });
