@@ -866,7 +866,7 @@ test("one break counts once, and it is over once the test passed on the same com
   course(NAMELESS, [[a, true, PART], [b, true, ["FAIL  Format", GAP]], [c, true, PART]]);
   course(NAMELESS, [[a, true, ["FAIL  Kind: deployment"]], [b, true, ["FAIL  Format", "pass  Kind: deployment"]], [c, true, ["FAIL  Kind: deployment"]]]);
   course(undefined, [a, b, c].map(at => [at, true, [...PART, SAFARI]]));
-  course(undefined, [[a, true, PART], [b, true, ["FAIL  Format", GAP]], [c, true, ["FAIL  Kind: deployment"]]]);
+  course(undefined, [[a, true, ["FAIL  Contracts"]], [b, true, ["FAIL  Format", GAP]], [c, true, ["FAIL  Kind: deployment"]]]);
   course(TWICE, [[a, true, RED], [b, true, ["FAIL  Format", "1 of 2 named  Rust: the tests"]], [c, true, RED]]);
   course(undefined, [[a, true, RED], [b, true, ["FAIL  Format", GAP]], [c, true, RED]]);
   // A page test that only moved is the same one.
