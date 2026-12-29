@@ -5,7 +5,8 @@
 //   tag: "@mac"                               at a test of Playwright, or for all in web/playwright*.config.ts
 //   , also on a Mac                           at the end of the name of a test in check.test.mjs or merge.test.mjs
 //
-// Nothing sets `on_a_mac_too`, so it changes no program, and the compiler refuses another spelling.
+// Nothing sets `on_a_mac_too`, so it changes no program, and the compiler refuses another spelling. What a marked test
+// reaches is for a review: `wrongMarks` sees only whether one stands beside the code that differs.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { modulesOf, TEST } from "./rust-files.mjs";
@@ -14,64 +15,94 @@ import { modulesOf, TEST } from "./rust-files.mjs";
 export const ALSO_ON_A_MAC = /, also on a Mac$/;
 
 const MARK = /^[ \t]*#(!?)\[cfg_attr\(\s*on_a_mac_too,\s*doc = "[^"\n]*\w[^"\n]*"\s*,?\s*\)\]/gm;
+/** Attributes over any number of lines, and comments. */
+const ABOVE = String.raw`(?:#\[(?:"(?:[^"\\]|\\[^])*"|[^"\]])*\]\s*|\/\/[^\n]*\n\s*)`;
 /** The attributes and comments above a function, and its name. */
-const FUNCTION = /^[ \t]*((?:#\[[^\]]*\]\s*|\/\/[^\n]*\n\s*)+)(?:pub(?:\([^)]*\))? )?(?:const )?(?:async )?fn (\w+)/gm;
+const FUNCTION = new RegExp(String.raw`^[ \t]*(${ABOVE}+)(?:pub(?:\([^)]*\))? )?(?:const )?(?:async )?fn (\w+)`, "gm");
+/** The same above a module with a body. */
+const MODULE = new RegExp(String.raw`^[ \t]*(${ABOVE}*)(?:pub(?:\([^)]*\))? )?mod (\w+) \{$`, "gm");
+/** A macro, and each place that uses one, with what stands above. */
+const MACRO = /^macro_rules! (\w+) \{$[^]*?^\}/gm;
+const USE = new RegExp(String.raw`^[ \t]*(${ABOVE}*)(\w+)! ?[{(\[]`, "gm");
 const SPELLED = ["on_a_mac_too", "test", "unix", "windows", "debug_assertions"];
 
 /** Every way in which Rust can ask what it runs on. */
 const SYSTEM = /\btarget_(os|vendor|family|env|abi|arch)\b|\bconsts::(OS|FAMILY|ARCH)\b/;
-const LINUX = String.raw`cfg\((?:target_os = "linux"|all\(test, target_os = "linux"\))\)`;
-const ONLY_LINUX = new RegExp(String.raw`^#!\[${LINUX}\]`, "m");
-/** Whole items that only Linux compiles. An indented one is a part of a function that a Mac has too. */
-const ITEMS_OF_LINUX = new RegExp(String.raw`^#\[${LINUX}\]`, "gm");
-/** The same for one test, however deep it stands. */
-const TESTS_OF_LINUX = new RegExp(String.raw`^[ \t]*#\[${LINUX}\]\s*(?=#\[(?:tokio::)?test\b)`, "gm");
-const isOfLinux = ({ gates }) => new RegExp(String.raw`#\[${LINUX}\]`).test(gates);
-/** Whether Linux does not compile what these attributes stand above. */
-const leavesOutLinux = (gates) => (gates.match(/^[ \t]*#!?\[cfg\(.*$/gm) ?? [])
-  .some(gate => SYSTEM.test(gate) && !/(?<!not\()\btarget_os = "linux"/.test(gate));
+/** What the condition of a `cfg` may be on Linux and on a Mac. What this does not know may be either. */
+function holds(condition, on) {
+  const words = condition.match(/"[^"]*"|\w+|[(),=]/g) ?? [];
+  const known = {
+    unix: () => true, windows: () => false, test: () => true, target_family: value => value === "unix", target_os: value => value === on,
+    target_vendor: value => on === "macos" ? value === "apple" : value === "apple" ? false : undefined,
+  };
+  const read = () => {
+    const word = words.shift();
+    if (words[0] === "(") {
+      const its = [];
+      for (words.shift(); words.length > 0 && words[0] !== ")";) words[0] === "," ? words.shift() : its.push(read());
+      words.shift();
+      if (word === "not") return its[0] === undefined ? undefined : !its[0];
+      const decides = word === "any";
+      return its.includes(decides) ? decides : its.includes(undefined) ? undefined : !decides;
+    }
+    const value = words[0] === "=" ? words.splice(0, 2)[1].slice(1, -1) : undefined;
+    return Object.hasOwn(known, word) ? known[word](value) : undefined;
+  };
+  return read();
+}
+const GATE = /#!?\[\s*cfg\(([^\]]*)\)\s*\]/g;
+const conditions = (gates) => [...gates.replaceAll(/^[ \t]*\/\/.*$/gm, "").matchAll(GATE)].map(([, condition]) => condition);
+/** Whether a system never compiles what these attributes stand above. */
+const leavesOut = (gates, on) => conditions(gates).some(one => holds(one, on) === false);
+const isOfLinux = ({ gates }) => leavesOut(gates, "macos");
+/** What stands at the top about the whole file. */
+const topOf = (text) => text.match(/^#!\[\s*cfg\([^\]]*\]/gm)?.join("\n") ?? "";
 
 /** Code that differs on a Mac beside tests of which none does, and a marked test elsewhere that reaches it or shows that a Mac does without. */
 const PROVED_BY = {
-  "crates/host/src/orchard/disk_room.rs": ["journeys/room-on-the-disk.rs", "a_check_waits_for_room_and_costs_no_attempt"],
   "crates/host/src/orchard/previews.rs": ["journeys/try-a-result.rs", "tries::another_program_on_its_port_ends_it"],
   "crates/runner/src/run.rs": ["crates/runner/tests/process.rs", "a_hanging_agent_that_ignores_signals_is_forced"],
   "crates/runner/src/way_out.rs": ["journeys/paid-by-use.rs", "the_page_says_whether_a_tool_is_held_to_its_gateway"],
 };
 
 /** Whether a Mac does something else with this code of Rust, or also compiles it if Linux does not. */
-const differs = (text) => !ONLY_LINUX.test(text) && SYSTEM.test(text.replaceAll(ITEMS_OF_LINUX, "").replaceAll(TESTS_OF_LINUX, ""));
+const differs = (text) => !isOfLinux({ gates: topOf(text) }) && SYSTEM.test(text.replaceAll(/^[ \t]*\/\/.*$/gm, "").replaceAll(GATE, (gate, condition, at, all) => {
+  const [linux, mac] = ["linux", "macos"].map(on => holds(condition, on));
+  // An indented one that leaves out a Mac is a part of a function that a Mac has too, unless a test follows.
+  const isWhole = all[at - 1] === "\n" || at === 0 || /^\s*#\[(?:tokio::)?test\b/.test(all.slice(at + gate.length));
+  return mac !== undefined && mac === linux || mac === false && isWhole ? "" : gate;
+}));
 const asksForSystem = /\bprocess\.platform\b|\bsys\.platform\b|\bplatform\.system\b|\bos\.uname\b|\buname\b/;
 
 const textOf = (root, file) => existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "";
 export const hasTest = ({ kind }) => ["lib", "bin", "test"].includes(kind[0]);
 
-/** The modules with a body around the function at `at`, from the outside, each with the attributes above it. */
-function around(text, at) {
-  const above = text.slice(0, at).split("\n").slice(0, -1), found = [];
-  let indent = /^[ \t]*/.exec(text.slice(at))[0].length;
-  for (let line = above.length - 1; line >= 0 && indent > 0; line--) {
-    const [, before, name] = /^([ \t]*)(?:pub(?:\([^)]*\))? )?mod (\w+) \{$/.exec(above[line]) ?? [];
-    if (name === undefined || before.length >= indent || above.slice(line).includes(before + "}")) continue;
-    let first = line;
-    while (/^[ \t]*(#\[|\/\/)/.test(above[first - 1] ?? "")) first--;
-    found.unshift({ name, gates: above.slice(first, line).join("\n") });
-    indent = before.length;
-  }
-  return found;
-}
+const indentOf = (found) => /^[ \t]*/.exec(found)[0];
+/** Up to where something reaches that begins like this at `from`, as rustfmt writes it. */
+const endOf = (text, from, indent) => {
+  const line = text.slice(from).split("\n", 1)[0];
+  const to = line.endsWith("}") ? from + line.length : text.indexOf(`\n${indent}}`, from);
+  return to < 0 ? text.length : to;
+};
+
+/** The modules with a body around what stands at `at`, from the outside, each with the attributes above it. */
+const around = (text, at) => [...text.matchAll(MODULE)]
+  .filter(found => found.index < at && at < endOf(text, found.index + found[0].length, indentOf(found[0])))
+  .map(([, gates, name]) => ({ name, gates }));
 
 /** Where the function at `at` stands inside those modules, such as `tests::`. */
 export const inside = (text, at) => around(text, at).map(({ name }) => `${name}::`).join("");
 
 /** Each test that runs by itself, with every attribute that decides where, and what stands in it. */
 const testsOf = (text) => [...text.matchAll(FUNCTION)].filter(([, above]) => TEST.test(above) && !above.includes("#[ignore")).map((found) => {
-  // As rustfmt writes it: on one line, or up to the bracket below its first letter.
-  const from = found.index + found[0].length, line = text.slice(from).split("\n", 1)[0];
-  const to = line.endsWith("}") ? from + line.length : text.indexOf(`\n${/^[ \t]*/.exec(found[0])[0]}}`, from);
+  const from = found.index + found[0].length;
   const gates = [...around(text, found.index).map(one => one.gates), found[1]].join("\n");
-  return { name: inside(text, found.index) + found[2], gates, body: text.slice(from, to < 0 ? undefined : to) };
+  return { name: inside(text, found.index) + found[2], gates, marked: found[1].includes("on_a_mac_too"), body: text.slice(from, endOf(text, from, indentOf(found[0]))).replaceAll(/^[ \t]*\/\/.*$/gm, "") };
 });
+
+/** The macros that make tests which ask for the system or which Linux does not have. Nobody sees their names here. */
+const macrosOf = (text) => [...text.matchAll(MACRO)].filter(([body]) => TEST.test(body)).filter(([body, name]) => SYSTEM.test(body)
+  || [...text.matchAll(USE)].some(use => use[2] === name && leavesOut([topOf(text), use[1], ...around(text, use.index).map(one => one.gates)].join("\n"), "linux"))).map(([, name]) => name);
 
 /** What the marks in a file say: whether it is all of it, which tests, and which marks nobody would heed. */
 export function marksIn(text) {
@@ -79,6 +110,7 @@ export function marksIn(text) {
   const marks = [...text.matchAll(MARK)];
   if (marks.length !== text.split("on_a_mac_too").length - 1) wrong.push("has a mark that is not written as scripts/on-a-mac.mjs says");
   for (const [, name] of text.matchAll(/cfg_attr\(\s*(\w+)\s*,/g)) if (!SPELLED.includes(name)) wrong.push(`has the unknown mark ${name}`);
+  if (/cfg_attr\([^\]]*\btarget_\w+[^\]]*\bignore\b/.test(text)) wrong.push("leaves a test out on some systems with ignore, which nothing here reads. Write cfg");
   let whole = false;
   const above = [...text.matchAll(FUNCTION)].map(found => ({ at: found.index, all: found[0], attributes: found[1], name: found[2] }));
   for (const mark of marks) {
@@ -172,24 +204,26 @@ export function wrongMarks(root, packages, rustFiles) {
       const below = its.flatMap(files => [...files].filter(([, { chain }]) => chain.includes(file)).map(([name]) => name));
       if (!below.some(name => TEST.test(textOf(root, name)))) wrong.push(`${file} has a mark, and no test belongs to it`);
       else if (marks.whole && !TEST.test(text)) wrong.push(`${file} has a mark for a whole file and no test itself. Mark what its modules have`);
-      if (ONLY_LINUX.test(text) || its.length > 0 && its.every(files => isOfLinux(files.get(file)))) wrong.push(`${file} has a mark, and only Linux compiles it`);
+      if (isOfLinux({ gates: topOf(text) }) || its.length > 0 && its.every(files => isOfLinux(files.get(file)))) wrong.push(`${file} has a mark, and only Linux compiles it`);
     }
     // What Linux does not compile runs nowhere without a mark, and what asks for the system expects something else there.
-    const run = testsOf(text).filter(one => !isOfLinux(one) && !ONLY_LINUX.test(text));
-    const isMarked = one => marks.whole || marks.tests.includes(one.name);
+    const top = topOf(text), all = testsOf(text);
+    const run = all.filter(one => !isOfLinux(one) && !isOfLinux({ gates: top }));
+    if (!isOfLinux({ gates: top })) wrong.push(...all.filter(one => one.marked && isOfLinux(one)).map(one => `${file} has a mark at ${one.name}, and only Linux compiles it`));
+    const isMarked = one => marks.whole || one.marked;
     for (const files of its) {
       const { chain, gates } = files.get(file);
       if (isOfLinux({ gates }) || chain.some(one => marksIn(textOf(root, one)).whole)) continue;
-      const top = `${text.match(/^#!\[cfg\(.*$/gm)?.join("\n") ?? ""}\n${gates}`;
-      const needs = run.filter(one => !isMarked(one) && (leavesOutLinux(`${top}\n${one.gates}`) || SYSTEM.test(one.body)));
+      const needs = run.filter(one => !isMarked(one) && (leavesOut(`${gates}\n${top}\n${one.gates}`, "linux") || SYSTEM.test(one.body)));
       wrong.push(...needs.map(one => `${file} has the test ${one.name}, which asks for the system or which Linux does not have, so it needs a mark`));
+      if (!marks.whole) wrong.push(...macrosOf(text).map(name => `${file} has the macro ${name}, whose tests ask for the system or are not on Linux. Write them out, each with a mark`));
       const [other, name] = PROVED_BY[file] ?? [];
       const there = name && marksIn(textOf(root, other));
       const isProved = marks.tests.length > 0 || name && textOf(root, other).includes(`fn ${name.split("::").at(-1)}(`) && (there.whole || there.tests.includes(name));
       if (run.length > 0 && needs.length === 0 && !isProved && (differs(text) || SYSTEM.test(gates))) wrong.push(`${file} has tests and code that differs by system, and none of them has a mark`);
     }
     // The one that is excused goes with pull request #366, and this with it.
-    if (marks.whole && run.length > 0 && file !== "crates/runner/tests/runner_contract.rs" && !SYSTEM.test(text) && its.every(files => !SYSTEM.test(files.get(file).gates))) wrong.push(`${file} has a mark for a whole file, and nothing in it differs by system. Mark its tests one by one`);
+    if (marks.whole && run.length > 0 && file !== "crates/runner/tests/runner_contract.rs" && !differs(text) && its.every(files => !SYSTEM.test(files.get(file).gates))) wrong.push(`${file} has a mark for a whole file, and nothing in it differs by system. Mark its tests one by one`);
   }
   for (const name of Object.keys(CONFIGS)) {
     for (const file of pageFiles(root, name)) {

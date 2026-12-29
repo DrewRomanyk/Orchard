@@ -137,6 +137,7 @@ fn the_codex_command_line() {
 
 /// The script of npm and pnpm starts a program from the package beside it. npm links to the script,
 /// pnpm writes another one that names it, and keeps each package in a place of its own.
+#[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
 #[test]
 fn codex_from_npm_or_pnpm_can_start_itself_in_its_sandbox() {
     use std::os::unix::fs::symlink;

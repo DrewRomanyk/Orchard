@@ -780,6 +780,7 @@ fn it_dies_again_and_again_at_any_moment() {
 }
 
 /// A question that waited too long while no Host ran is handed up, and starts no Lead.
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
     let mut story = Story::new(Kind::Routine, None);
@@ -994,6 +995,7 @@ fn a_branch_name_that_the_owner_chose_outlives_its_host() {
 
 /// The confirmation is stored before anything is stopped. So the next Host stops what is left, and
 /// only then the initiative is complete.
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn what_the_owner_ended_is_ended_by_the_next_host() {
     for (point, whole) in [("complete recorded", true), ("drop recorded", false)] {
@@ -1578,6 +1580,7 @@ fn dies_while_deleting(at: &str) {
 
 /// The Host lives on, but something goes wrong right after the store's change. The runs are cut off
 /// already, so no new tap can end them. The same one again does, and says the same reason.
+#[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 #[test]
 fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     let place = Place::new();

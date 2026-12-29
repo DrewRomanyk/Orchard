@@ -1418,6 +1418,7 @@ async fn a_service_worker_that_somebody_left_here_is_told_to_go() {
     );
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links on its disk")]
 #[tokio::test]
 async fn no_address_reaches_a_file_outside_the_client() {
     let dir = tempfile::tempdir().unwrap();

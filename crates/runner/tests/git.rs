@@ -63,6 +63,7 @@ fn a_copy_can_go_only_if_the_owner_has_every_commit_of_it() {
 }
 
 /// Git leaves out what it cannot read of the copy, and still says that all went well.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_copy_that_git_cannot_read_whole_stays() {
     let damage = |file: &Path, at: usize| {
@@ -203,6 +204,7 @@ fn a_full_disk_is_told_from_edits_that_cannot_be_saved() {
 }
 
 /// What was built can have all the room that the edits need, so it goes first. Everything else stays.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn only_what_the_project_ignores_goes_before_the_edits_are_kept() {
     let desk = Desk::with(|owner| {
@@ -300,6 +302,7 @@ fn a_gitignore_that_ignores_itself_still_holds_after_the_ignored_files_went() {
 }
 
 /// Not even the smallest file finds room beside Orchard's copy.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn what_is_ignored_goes_without_any_room() {
     let desk = Desk::new();
@@ -2940,6 +2943,7 @@ fn a_link_anywhere_in_the_owners_git_folder_is_refused() {
     desk.project.fetch_base(&desk.owner, "main").unwrap();
 }
 
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn a_file_that_git_leaves_out_is_named() {
     let desk = Desk::new();
@@ -2988,6 +2992,7 @@ fn a_git_that_is_too_old_is_refused_before_it_does_anything() {
     assert!(said.contains("1 passed"), "{said}");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Whether a process still runs")]
 #[test]
 fn what_a_crash_left_in_the_copy_goes_at_the_next_start() {
     let desk = Desk::new();
@@ -3029,6 +3034,7 @@ const LONG: Duration = Duration::from_secs(60);
 
 /// What an agent wrote says how to merge, and a program of that name is set up as well. Neither
 /// counts, and nothing that git writes for the answer stays.
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn files_that_do_not_fit_together_are_named_and_no_program_runs_for_it() {
     let desk = Desk::with(|owner| {
@@ -3110,6 +3116,7 @@ fn files_that_do_not_fit_together_are_named_and_no_program_runs_for_it() {
 
 /// The next worker gets both sides of what does not fit. Only marks that Orchard made hold a result
 /// back, and not other lines that look the same.
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
     let looks = "<<<<<<< mine\n=======\n>>>>>>> 1234567\n";
@@ -3361,6 +3368,7 @@ fn a_program_that_is_gone_is_not_one_that_can_run() {
     assert_eq!(programs(&with_old, &with_new), (new, old));
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn an_author_is_only_who_the_owner_says() {
     let desk = Desk::new();

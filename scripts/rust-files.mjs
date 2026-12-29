@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 
 /** `mod name;` with the attributes above it. Those with a body stand in the same file. */
-const MOD = /^[ \t]*((?:#\[[^\n]*\][^\n]*\n[ \t]*)*)(?:pub(?:\([^)]*\))? )?mod (?:r#)?(\w+);/gm;
+const MOD = /^[ \t]*((?:#\[(?:"[^"\n]*"|[^"\]])*\]\s*|\/\/[^\n]*\n\s*)*)(?:pub(?:\([^)]*\))? )?mod (?:r#)?(\w+);/gm;
 
 /**
  * Each file that a program or library is made of, by its path from `root`. `module` is its place, such as

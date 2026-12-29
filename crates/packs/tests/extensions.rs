@@ -789,6 +789,7 @@ fn run_checks_refuses_a_submodule_with_files() {
 }
 
 /// Whatever a check does to git's own files, an edit is found.
+#[cfg_attr(on_a_mac_too, doc = "Links and other kinds of files")]
 #[test]
 fn run_checks_finds_an_edit_that_git_was_told_to_hide() {
     let assume = "git update-index --assume-unchanged first";

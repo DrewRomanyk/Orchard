@@ -1202,6 +1202,13 @@ mod tests {
         assert_eq!(table.started(20), Some("Wed Dec 23 07:54:01 2026"));
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "It names a start of the computer in another way")]
+    #[test]
+    fn a_start_of_the_computer_has_one_name() {
+        let name = this_start().unwrap();
+        assert_eq!((name.len(), &name), (36, &this_start().unwrap()));
+    }
+
     /// Else a short answer would say that everything ended.
     #[cfg(not(target_os = "linux"))]
     #[cfg_attr(on_a_mac_too, doc = "Its table of processes comes from ps")]

@@ -771,6 +771,7 @@ fn the_same_folder_twice_is_one_folder() {
 
 /// Nobody would know why it is not there.
 #[cfg(unix)]
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_pack_that_cannot_be_read_is_not_passed_over() {
     use std::os::unix::fs::PermissionsExt;
@@ -1238,6 +1239,7 @@ fn a_folder_cannot_write_into_the_terminal() {
 }
 
 #[cfg(unix)]
+#[cfg_attr(on_a_mac_too, doc = "Links and other kinds of files")]
 #[test]
 fn nothing_in_a_bundle_leads_out_of_it() {
     let folder = example_bundle();

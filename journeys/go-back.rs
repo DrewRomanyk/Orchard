@@ -1284,6 +1284,7 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
 }
 
 /// Data that nobody can read is a reason to go back, and also hides what still works.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn going_back_from_data_that_nobody_can_read_needs_a_word_and_says_when_it_is_half_done() {
     let place = Place::new();

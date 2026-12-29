@@ -648,7 +648,6 @@ fn with_check(world: &World) -> (String, String, impl Fn() -> Value) {
     (project, task, check)
 }
 
-#[cfg_attr(on_a_mac_too, doc = "A check copies no downloads there")]
 #[test]
 fn a_check_waits_for_room_and_costs_no_attempt() {
     let world = World::new(PLENTY);
@@ -656,8 +655,31 @@ fn a_check_waits_for_room_and_costs_no_attempt() {
         .place
         .script("implement", &(world.until_go() + FINISH));
     let (project, _, check) = with_check(&world);
-    let prepared = world.data("prepared").join(project);
-    fs::write(prepared.join("large"), "x".repeat(200_000_000)).unwrap();
+    until("the worker runs", || !all(&world.data("work")).is_empty());
+    world.free(LITTLE);
+    world.go();
+    let says =
+        "The disk has 5 GB free, and this needs 10.1 GB, so it runs by itself once there is room.";
+    until("it says why", || check()["output"] == says);
+    assert_eq!(check()["state"], "waiting");
+    assert!(all(&world.data("checks")).is_empty());
+    fs::write(world.data("prepared").join(project).join("passes"), "").unwrap();
+    world.free(PLENTY);
+    until("it runs by itself", || check()["state"] == "pass");
+    assert_eq!(check()["attempt"], 1);
+}
+
+/// Prepared downloads are copied into a check, so they need room too. A Mac copies none.
+#[cfg_attr(on_a_mac_too, doc = "A check copies no downloads there")]
+#[test]
+fn a_check_needs_room_for_the_downloads_that_it_copies() {
+    let world = World::new(PLENTY);
+    world
+        .place
+        .script("implement", &(world.until_go() + FINISH));
+    let (project, _, check) = with_check(&world);
+    let large = world.data("prepared").join(project).join("large");
+    fs::write(large, vec![1; 200_000_000]).unwrap();
     until("the worker runs", || !all(&world.data("work")).is_empty());
     world.free(LITTLE);
     world.go();
@@ -670,13 +692,6 @@ fn a_check_waits_for_room_and_costs_no_attempt() {
         "The disk has 5 GB free, and this needs {needs}, so it runs by itself once there is room."
     );
     until("it says why", || check()["output"] == says);
-    assert_eq!(check()["state"], "waiting");
-    assert!(all(&world.data("checks")).is_empty());
-    fs::remove_file(prepared.join("large")).unwrap();
-    fs::write(prepared.join("passes"), "").unwrap();
-    world.free(PLENTY);
-    until("it runs by itself", || check()["state"] == "pass");
-    assert_eq!(check()["attempt"], 1);
 }
 
 /// What the disk did says nothing about the work. The second time the owner has to know.
@@ -927,6 +942,7 @@ fn a_run_that_filled_the_disk_frees_it_by_itself() {
 }
 
 /// Its folder stays, because no save can hold the repository in it. What was built there does not.
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn a_kept_folder_has_nothing_that_was_only_built() {
     let world = World::new(PLENTY);
@@ -1563,6 +1579,7 @@ fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
 }
 
 /// To name what is strange is only a word to the owner, so what goes wrong there stops nothing and names nothing.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn a_log_that_nobody_can_look_up_is_not_taken_for_the_owners() {
     let mut world = World::new(PLENTY);

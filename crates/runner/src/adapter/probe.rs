@@ -387,6 +387,7 @@ mod tests {
         assert!(matches!(ends, Talked::Stopped));
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
     #[test]
     fn a_tool_that_does_not_read_holds_up_nobody() {
         let limit = Duration::from_millis(300);
@@ -399,6 +400,7 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(5));
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
     #[test]
     fn a_question_ends_once_nobody_wants_the_answer() {
         let (stop, limit) = (AtomicBool::new(false), Duration::from_secs(60));

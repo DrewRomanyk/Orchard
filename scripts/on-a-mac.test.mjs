@@ -57,10 +57,13 @@ test("a mark that nobody would heed is named", () => {
     [ONE + "fn helps() {}\n" + A_TEST, /stands above none/],
     [ONE + "mod tests {}\n" + A_TEST, /stands above none/],
     [ONE + "#[ignore]\n" + A_TEST, /never runs by itself/],
+    ['#[cfg_attr(target_os = "linux", ignore)]\n' + A_TEST + ONE + "#[test]\nfn other() {}\n", /Write cfg$/],
     ["use std::fs;\n" + WHOLE + A_TEST, /does not stand at its top/],
     ["mod tests {\n    " + WHOLE + "    #[test]\n    fn works() {}\n}\n", /does not stand at its top/],
     [WHOLE + "fn helps() {}\n", /no test belongs to it/],
     ['#![cfg(target_os = "linux")]\n' + WHOLE + A_TEST, /only Linux compiles it/],
+    ['#[cfg(target_os = "linux")]\n' + ONE + A_TEST, /at works, and only Linux compiles it$/],
+    ['#[cfg(all(\n    test,\n    target_os = "linux"\n))]\nmod tests {\n    ' + ONE + "    #[test]\n    fn works() {}\n}\n", /at tests::works, and only Linux compiles it$/],
   ]) {
     write("journeys/way.rs", text);
     const said = wrong("journeys/way.rs");
@@ -78,7 +81,7 @@ test("a mark that nobody would heed is named", () => {
 test("a test that only a Mac has, and one that asks for the system, needs a mark of its own", () => {
   const needs = (text) => {
     write("journeys/way.rs", text);
-    return wrong("journeys/way.rs").flatMap(one => /has the test (\S+), .* so it needs a mark$/.exec(one)?.[1] ?? []);
+    return wrong("journeys/way.rs").map(one => /has the test (\S+), .* so it needs a mark$/.exec(one)?.[1] ?? one);
   };
   const ASKS = '#[test]\nfn asks() {\n    if cfg!(target_os = "linux") {}\n}\n';
   assert.deepEqual(needs('#[cfg(target_os = "macos")]\n' + A_TEST), ["works"]);
@@ -96,8 +99,37 @@ test("a test that only a Mac has, and one that asks for the system, needs a mark
   assert.deepEqual(needs('#[cfg(target_os = "linux")]\n' + ASKS), []);
   assert.deepEqual(needs('#![cfg(target_os = "linux")]\n' + ASKS), []);
   assert.deepEqual(needs('#![cfg(target_os = "macos")]\n#[test]\n#[ignore = "By hand"]\nfn works() {}\n'), [], "it runs nowhere by itself");
+  // However a condition is written. A mark at another test makes up for none of them.
+  const MARKED = ONE + "#[test]\nfn marked() {}\n";
+  for (const [gate, is] of [
+    ['#[cfg(target_os = "macos")]\n\n', ["tests::works"]],
+    ['#[cfg(all(\n    test,\n    target_os = "macos"\n))]\n// Why.\n', ["tests::works"]],
+    ['#[cfg(not(any(target_os = "linux", target_os = "windows")))]\n', ["tests::works"]],
+    ['#[cfg(not(all(test, target_os = "linux")))]\n', ["tests::works"]],
+    ['#[cfg(any(windows, all(unix, not(target_os = "linux"))))]\n', ["tests::works"]],
+    ['#[cfg(all(target_os = "macos", target_arch = "aarch64"))]\n', ["tests::works"]],
+    ['#[cfg(any(target_os = "linux", target_os = "android"))]\n', []],
+    ['#[cfg(all(target_os = "linux", test))]\n', []],
+    ['#[cfg(any(windows, target_arch = "x86_64"))]\n', []],
+    ['#[cfg(target_os = "macos")]\n#[doc = "A list [1]"]\n', ["tests::works"]],
+    ['// #[cfg(target_os = "macos")]\n', []],
+  ]) assert.deepEqual(needs(MARKED + gate + MOD), is, gate);
+  assert.equal(chosenOf(root, join(root, "journeys/way.rs")).has("tests::works"), false);
+  assert.deepEqual(needs(MARKED + "#[test]\nfn asks() {\n    // Not target_os.\n}\n"), []);
+  // Two of one name, of which each system has one.
+  const both = (mark) => `#[cfg(target_os = "linux")]\n${A_TEST}#[cfg(target_os = "macos")]\n${mark}${A_TEST}`;
+  assert.deepEqual([needs(both(ONE)), needs(MARKED + both(""))], [[], ["works"]]);
+  write("journeys/way.rs", `#[cfg(target_os = "linux")]\n${ONE}${A_TEST}#[cfg(target_os = "macos")]\n${A_TEST}`);
+  assert.equal(wrong("journeys/way.rs").length, 2, "the mark stands at the wrong one");
+  // Nobody sees the names that a macro makes.
+  const makes = (body, above) => `${MARKED}macro_rules! many {\n    ($name:ident) => {\n        #[test]\n        fn $name() {${body}}\n    };\n}\n${above}many!(one);\n`;
+  assert.deepEqual(needs(makes("", "")), []);
+  assert.match(needs(makes("", '#[cfg(target_os = "macos")]\n'))[0], /has the macro many/);
+  assert.match(needs(makes(' cfg!(target_os = "macos"); ', ""))[0], /has the macro many/);
   // The file itself says nothing about the system then.
   write("crates/a/src/lib.rs", '#[cfg(not(target_os = "linux"))]\nmod one;\n');
+  assert.match(wrong("crates/a/src/one.rs")[0], /has the test works/);
+  write("crates/a/src/lib.rs", '#[cfg(all(\n    test,\n    target_os = "macos"\n))]\n// Why.\nmod one;\n');
   assert.match(wrong("crates/a/src/one.rs")[0], /has the test works/);
   write("crates/a/src/lib.rs", WHOLE + '#[cfg(not(target_os = "linux"))]\nmod one;\n');
   assert.deepEqual(wrong("crates/a/src/one.rs"), []);
@@ -111,19 +143,20 @@ test("where code differs by system, a test beside it or the named one elsewhere 
   };
   assert.match(said("journeys/way.rs", A_TEST + code)[0], /none of them has a mark$/);
   assert.deepEqual(said("journeys/way.rs", ONE + A_TEST + code), []);
+  for (const some of ['all(unix, target_arch = "x86_64")', 'not(target_env = "gnu")']) assert.match(said("journeys/way.rs", `${A_TEST}#[cfg(${some})]\nfn a() {}\n`)[0], /none of them has a mark$/, some);
   assert.deepEqual(said("journeys/way.rs", code), [], "it has no test");
   assert.deepEqual(said("journeys/way.rs", `mod tests {\n    #[cfg(target_os = "linux")]\n    #[test]\n    fn works() {}\n\n    #[test]\n    fn other() {}\n}\n`), [], "only a test of Linux asks");
   // Those that are named in `PROVED_BY`.
-  write("crates/a/src/lib.rs", '#[path = "../../host/src/orchard/disk_room.rs"]\nmod room;\n');
-  const room = () => said("crates/host/src/orchard/disk_room.rs", A_TEST + code);
-  const there = "fn a_check_waits_for_room_and_costs_no_attempt() {}\n";
-  assert.match(room()[0], /none of them has a mark$/);
-  write("journeys/room-on-the-disk.rs", "#[test]\n" + there);
-  assert.match(room()[0], /none of them has a mark$/);
-  write("journeys/room-on-the-disk.rs", WHOLE + A_TEST);
-  assert.match(room()[0], /none of them has a mark$/, "that test is gone");
-  write("journeys/room-on-the-disk.rs", ONE + "#[test]\n" + there);
-  assert.deepEqual(room(), []);
+  write("crates/a/src/lib.rs", '#[path = "../../host/src/orchard/previews.rs"]\nmod previews;\n');
+  const previews = () => said("crates/host/src/orchard/previews.rs", A_TEST + code);
+  const there = (mark = "") => `mod tries {\n    ${mark}    #[test]\n    fn another_program_on_its_port_ends_it() {}\n}\n`;
+  assert.match(previews()[0], /none of them has a mark$/);
+  write("journeys/try-a-result.rs", there());
+  assert.match(previews()[0], /none of them has a mark$/);
+  write("journeys/try-a-result.rs", WHOLE + A_TEST);
+  assert.match(previews()[0], /none of them has a mark$/, "that test is gone");
+  write("journeys/try-a-result.rs", there(ONE));
+  assert.deepEqual(previews(), []);
 });
 
 test("a whole file has a mark only where it differs by system itself", () => {
@@ -131,6 +164,10 @@ test("a whole file has a mark only where it differs by system itself", () => {
   assert.match(wrong("journeys/way.rs")[0], /Mark its tests one by one$/);
   write("journeys/way.rs", WHOLE + A_TEST + 'fn a() { if cfg!(target_os = "linux") {} }\n');
   assert.deepEqual(wrong("journeys/way.rs"), []);
+  for (const nothing of ['#[cfg(target_os = "linux")]\n#[test]\nfn other() {}\n', "// Not target_os.\n"]) {
+    write("journeys/way.rs", WHOLE + A_TEST + nothing);
+    assert.match(wrong("journeys/way.rs")[0], /Mark its tests one by one$/);
+  }
   write("crates/a/src/lib.rs", '#[cfg(not(target_os = "linux"))]\nmod one;\n');
   write("crates/a/src/one.rs", WHOLE + A_TEST);
   assert.deepEqual(wrong("crates/a/src/one.rs"), []);
