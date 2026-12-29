@@ -301,26 +301,35 @@ export function useSending(at: string): boolean {
 export function focusOn(id: string | readonly string[], host?: Host, was?: Element | null): void {
   const find = () => [id].flat().map((one) => document.getElementById(one)).find((el) => el?.checkVisibility());
   const from = document.activeElement;
-  let before: Element | null | undefined;
-  const tap = () => { before = document.activeElement; };
-  addEventListener("pointerdown", tap, { capture: true, once: true });
-  const step = stepping();
-  // Only then is there time for a key. The one that is still held down belongs to the tap before.
-  let keyed: Element | null | undefined;
-  const key = ({ repeat }: KeyboardEvent) => { if (!repeat) keyed ??= document.activeElement; };
-  if (step) addEventListener("keydown", key, true);
-  void Promise.resolve(step).then(closed).then(() => {
+  const move = async () => {
+    const step = stepping(), left = step && await leavesDuring(step);
+    if (left === "away") return;
+    let before: Element | null | undefined;
+    const tap = () => { before = document.activeElement; };
+    addEventListener("pointerdown", tap, { capture: true, once: true });
+    await closed();
     removeEventListener("pointerdown", tap, true);
-    removeEventListener("keydown", key, true);
     const now = document.activeElement;
-    // The title of a page takes the focus as it comes, which is no step of the owner.
-    if (keyed !== undefined && now !== keyed && now !== document.body && now !== title()) return;
+    if (left && now === left) return;
     if (writesElsewhere(from) || (before !== undefined && now !== before && now !== document.body)) return;
     const el = find();
     if (el) arrive(el, {});
     if (el instanceof HTMLTextAreaElement && was instanceof HTMLTextAreaElement) el.setSelectionRange(was.selectionStart, was.selectionEnd);
     if (!el && host) void focusLater(find, host);
-  });
+  };
+  void move();
+}
+
+/** Where a tap or a key of the owner took the focus until this step came, if it did. "away" if they are on another page. */
+async function leavesDuring(step: NonNullable<ReturnType<typeof stepping>>): Promise<Element | "away" | undefined> {
+  let before: Element | null | undefined;
+  const acts = () => { if (before === undefined) before = document.activeElement; };
+  const kinds = ["pointerdown", "keydown"];
+  for (const kind of kinds) addEventListener(kind, acts, true);
+  const { had, away } = await step;
+  for (const kind of kinds) removeEventListener(kind, acts, true);
+  if (away) return "away";
+  return before !== undefined && had && had !== before && had !== document.body ? had : undefined;
 }
 
 /** Whatever the owner does meanwhile says that they went on, and then the focus stays with them. */
