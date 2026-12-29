@@ -19,7 +19,8 @@ patiently() {
 }
 kind=linux-x64 sum=5d362ecc578dc7c146679b841dda949d6472cbf86ff5635db7afdca1b6b3fd87
 if [ "${1:-}" = room ]; then
-  patiently sudo apt-get update -qq
+  # By itself it ends well without a network, and only warns.
+  patiently sudo apt-get -o APT::Update::Error-Mode=any update -qq
   patiently sudo apt-get install -y -qq bubblewrap socat tmux > /dev/null
   # Ubuntu lets no program do much in a namespace of its own, and these tests need it as on a Linux without that limit. Its narrower
   # way, in docs/start-on-linux.md, is not enough for the tests that play a network. An owner never needs this and should not do it.
@@ -29,7 +30,7 @@ if [ "${1:-}" = room ]; then
 fi
 bin=$HOME/.local/bin
 mkdir -p "$bin"
-patiently curl -fsSL --max-time 120 -o "$bin/mise" "https://github.com/jdx/mise/releases/download/v$version/mise-v$version-$kind"
+patiently curl -fsSL --connect-timeout 10 --max-time 60 -o "$bin/mise" "https://github.com/jdx/mise/releases/download/v$version/mise-v$version-$kind"
 echo "$sum  $bin/mise" | shasum -a 256 -c - > /dev/null
 chmod +x "$bin/mise"
 echo "$bin" >> "$GITHUB_PATH"
@@ -39,8 +40,12 @@ patiently "$bin/mise" install
 unset GITHUB_TOKEN
 if [ "${1:-}" = room ]; then
   # Two programs of tests run the real Codex against a played model. Without it they say "Not tried". It may not stand beside Node,
-  # where the journeys want no agent.
-  patiently "$bin/mise" exec -- npm install --global --prefix "$HOME/.local/share/codex" --silent --ignore-scripts @openai/codex@0.179.0
+  # where the journeys want no agent. npm ends well without the program for this system, so only a Codex that answers counts.
+  codex() {
+    rm -rf "$HOME/.local/share/codex" && "$bin/mise" exec -- npm install --global --prefix "$HOME/.local/share/codex" --silent --ignore-scripts @openai/codex@0.179.0 \
+      && "$bin/mise" exec -- "$HOME/.local/share/codex/bin/codex" --version > /dev/null
+  }
+  patiently codex
   ln -s "$HOME/.local/share/codex/bin/codex" "$bin/codex"
   # A test builds with packages that were downloaded before.
   patiently "$bin/mise" exec -- cargo fetch --quiet --locked
