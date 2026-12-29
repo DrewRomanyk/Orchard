@@ -1,7 +1,7 @@
 //! Orchard's own copy of each project, and the owner's repository beside it.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -16,13 +16,13 @@ use orchard_store::{
 };
 
 use tokio::{
-    sync::{MutexGuard, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock},
+    sync::{OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock},
     time::{Instant, timeout},
 };
 
 use super::{
     Orchard, Reply, SPACE, blocking,
-    disk_room::{is_folder, note_copy_of, refused as no_room},
+    disk_room::{note_copy_of, refused as no_room},
     fault, lock,
     merges::{Attempt, Done},
     owner::{outdated, refused},
@@ -31,24 +31,6 @@ use super::{
 use crate::types::{
     CheckCommand, CheckState, Preview, PreviewState, Problem, ProjectIdentity, Refusal, Trial,
 };
-
-/// Those that are open, by their folders.
-pub(super) type Copies = HashMap<PathBuf, Project>;
-
-fn known(copies: &Copies, folder: &Path) -> Option<Project> {
-    let known = copies.get(folder);
-    known.filter(|_| folder.join("HEAD").exists()).cloned()
-}
-
-async fn open_in(copies: &mut Copies, folder: PathBuf) -> Reply<Project> {
-    if let Some(copy) = known(copies, &folder) {
-        return Ok(copy);
-    }
-    let place = folder.clone();
-    let copy = runner(move || Project::open(&place)).await?;
-    copies.insert(folder, copy.clone());
-    Ok(copy)
-}
 
 /// How long the newest commit of a base branch is believed for showing it. Before work starts it
 /// is always read again.
@@ -457,31 +439,22 @@ impl Orchard {
 
     /// `of` is the project that the folder is a part of.
     pub(super) async fn open_copy(&self, folder: PathBuf, of: Option<&str>) -> Reply<Project> {
-        let mut copies = self.copies_held().await;
+        fault::point("copy wanted");
+        let mut copies = self.copies.lock().await;
+        fault::point("copies held");
+        if let Some(copy) = copies.get(&folder).filter(|_| folder.join("HEAD").exists()) {
+            return Ok(copy.clone());
+        }
         // Whoever began before the project was deleted would bring back a folder that nobody removes.
         if let Some(project) = of
-            && known(&copies, &folder).is_none()
             && !self.store.has_project(SPACE, project).await?
         {
             return Err(super::nothing_here("project"));
         }
-        open_in(&mut copies, folder).await
-    }
-
-    /// The same for whoever is to remove it. `None` if somebody else did, because nothing may make it again.
-    pub(super) async fn copy_if_there(&self, folder: &Path) -> Reply<Option<Project>> {
-        let mut copies = self.copies_held().await;
-        if !is_folder(folder) {
-            return Ok(None);
-        }
-        open_in(&mut copies, folder.to_owned()).await.map(Some)
-    }
-
-    async fn copies_held(&self) -> MutexGuard<'_, Copies> {
-        fault::point("copy wanted");
-        let copies = self.copies.lock().await;
-        fault::point("copies held");
-        copies
+        let place = folder.clone();
+        let copy = runner(move || Project::open(&place)).await?;
+        copies.insert(folder, copy.clone());
+        Ok(copy)
     }
 
     /// Tries the repository and its branch in a copy that is thrown away, so a mistake leaves

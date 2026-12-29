@@ -1748,57 +1748,93 @@ fn what_was_left_counts_as_cleared_once_a_clean_up_removed_it() {
     assert!(news.take(20).any(|line| line.starts_with("data: ")));
 }
 
-/// Both looked at the same copy, and one of them was first. The other neither makes it again nor says
-/// that it stayed.
+/// Only one of them clears at a time. Whoever comes second makes nothing again and says what became of
+/// everything that the other one cleared.
 #[test]
 fn a_tap_and_a_clean_up_can_be_about_the_same_things() {
     let mut world = World::new(PLENTY);
     world.place.script("thread", ANSWERS);
     let project = world.project();
-    read_a_folder(&world);
     let copies = world.data("private/folders");
-    let limits = at_once();
     let here = |world: &World| all(&world.place.path("hold.here"));
+    let fail = world.place.path("fail");
+    let fails = format!("old removed={}", fail.display());
+    // The one at the start is the only clean-up here.
+    let limits = format!("{LIMITS}|downloads=0|read copies=0|just asked=0");
+    // Between its tap and its turn, or while the clean-up is at the copy, or it cannot remove the downloads.
+    for (point, is_left) in [
+        ("clean-up begins", false),
+        ("read copy is to go", false),
+        ("clean-up begins", true),
+    ] {
+        read_a_folder(&world);
+        world.stop();
+        let own = prepare(&world, &project);
+        let (at, hold) = Hold::at(&world.place, &format!("{point}|clearing began"));
+        hold.on();
+        world.start(&[
+            ("ORCHARD_LIMITS", &limits),
+            ("ORCHARD_HOLD_AT", &at),
+            ("ORCHARD_FAIL_AT", &fails),
+        ]);
+        hold.until_there();
+        let cleans = here(&world).remove(0);
+        let shown = storage(&world);
+        let of = shown["measured"]["clearable"].as_array().unwrap();
+        let bytes = |is: &str| {
+            let found = of.iter().find(|one| one["is"] == is);
+            found.map_or(0, |one| one["bytes"].as_i64().unwrap())
+        };
+        assert!(bytes("copy") > 0, "{shown}");
+        hold.on();
+        world.host().tap(CLEAR, &all_of(&shown));
+        until("the tap is there", || here(&world).len() == 2);
+        if is_left {
+            fs::write(&fail, "").unwrap();
+        }
+        if point == "read copy is to go" {
+            // The clean-up is in the middle of it, so the tap waits.
+            let taps = here(&world).into_iter().find(|one| *one != cleans);
+            fs::remove_file(taps.unwrap()).unwrap();
+            stays("both clear at once", || {
+                all(&copies).len() == 1 && world.host().get("/api/storage")["isClearing"] == true
+            });
+            fs::remove_file(&cleans).unwrap();
+        } else {
+            fs::remove_file(&cleans).unwrap();
+            until("the clean-up was first", || {
+                all(&copies).is_empty() && !own.join("bun").exists()
+            });
+            hold.go_on();
+        }
+        let cleared = &storage(&world)["cleared"];
+        let counts = ["bytes", "later", "stayed"].map(|name| cleared[name].as_i64().unwrap());
+        let expected = match is_left {
+            true => [bytes("copy"), 1, 0],
+            false => [bytes("copy") + bytes("downloads"), 0, 0],
+        };
+        assert_eq!(counts, expected, "{point}");
+        assert!(all(&copies).is_empty(), "it was made again");
+    }
+}
 
-    // The clean-up is about to compare the copy when the tap clears it.
-    world.stop();
-    let (at, hold) = Hold::at(&world.place, "read copy is to go");
-    hold.on();
-    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
-    hold.until_there();
-    world.host().tap(CLEAR, &all_of(&storage(&world)));
-    assert_eq!(storage(&world)["cleared"]["stayed"], 0);
-    assert!(all(&copies).is_empty());
-    hold.go_on();
-    cleaned();
-    assert!(all(&copies).is_empty(), "it was made again");
-
-    // The clean-up clears everything between the tap and what it does.
-    world.stop();
-    world.start(&[]);
-    read_a_folder(&world);
+/// They are set aside first, so they must come back from there.
+#[test]
+fn downloads_that_cannot_be_moved_away_stay_where_they_are() {
+    let mut world = World::new(PLENTY);
+    let project = world.project();
     world.stop();
     let own = prepare(&world, &project);
-    let (at, hold) = Hold::at(&world.place, "clean-up begins|clearing began");
-    hold.on();
-    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
-    hold.until_there();
-    let cleans = here(&world).remove(0);
-    let shown = storage(&world);
-    let of = shown["measured"]["clearable"].as_array().unwrap();
-    assert_eq!(of.len(), 2, "{shown}");
-    let bytes: i64 = of.iter().map(|one| one["bytes"].as_i64().unwrap()).sum();
-    hold.on();
-    world.host().tap(CLEAR, &all_of(&shown));
-    until("the tap waits", || here(&world).len() == 2);
-    fs::remove_file(&cleans).unwrap();
-    until("the clean-up was first", || {
-        all(&copies).is_empty() && !own.join("bun").exists()
-    });
-    hold.go_on();
-    let cleared = &storage(&world)["cleared"];
-    let counts = ["bytes", "later", "stayed"].map(|name| cleared[name].as_i64().unwrap());
-    assert_eq!(counts, [bytes, 0, 0]);
+    let fail = world.place.path("fail");
+    let fails = format!("downloads moved={}", fail.display());
+    world.start(&[("ORCHARD_FAIL_AT", &fails)]);
+    let shown = all_of(&storage(&world));
+    fs::write(&fail, "").unwrap();
+    world.host().tap(CLEAR, &shown);
+    let now = storage(&world);
+    assert_eq!(now["cleared"]["stayed"], 1);
+    assert!(own.join("bun/large").exists());
+    assert_eq!(all_of(&now)["of"].as_array().unwrap().len(), 1);
 }
 
 /// Somebody else has the copies just as one was compared. If Orchard waited for its turn, the owner could

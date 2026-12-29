@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use orchard_runner::{Size, Tally};
+use orchard_runner::{Size, Tally, halves};
 use tokio::time::Instant;
 
 use super::{
@@ -33,6 +33,9 @@ pub struct Known {
     now: Mutex<Now>,
     /// Whoever compares what is on screen holds it.
     turn: tokio::sync::Mutex<()>,
+    /// Whoever clears something holds it, by a tap or by age. So nobody goes on with a list from which
+    /// somebody else is just clearing.
+    clearing: tokio::sync::Mutex<()>,
     /// Whoever measures holds it until their result stands in `now`, so no older one comes after it.
     measures: tokio::sync::Mutex<()>,
 }
@@ -51,6 +54,12 @@ struct Now {
     cleared: Option<Cleared>,
     /// What of it the system did not remove yet, and how much the disk has again once it is gone.
     left: Vec<(PathBuf, i64)>,
+}
+
+impl Known {
+    pub(super) async fn clears_alone(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.clearing.lock().await
+    }
 }
 
 impl Now {
@@ -238,25 +247,31 @@ impl Orchard {
 
     async fn clear(&self, all: Vec<Clearable>, at: String) {
         fault::point("clearing began");
+        let alone = self.storage.clears_alone().await;
         let (mut bytes, mut stayed, mut left) = (0, 0, vec![]);
         for one in all {
-            let gone = match self.is_closing() {
+            let went = match self.is_closing() {
                 true => return,
                 false => match one.is {
                     Clears::Downloads => self.clear_downloads(&one.id, one.version).await,
                     Clears::Copy => self.clear_copy(&one.id, one.version).await,
                 },
             };
-            match gone {
-                Ok(Went::Yes) => bytes += one.bytes,
-                Ok(Went::Later(old)) => left.push((old, one.bytes)),
-                Ok(Went::No) => stayed += 1,
-                Err(why) => {
-                    eprintln!("Something could not be cleared: {}", why.message);
-                    stayed += 1;
-                }
+            let went = went.unwrap_or_else(|why| {
+                eprintln!("Something could not be cleared: {}", why.message);
+                Went::No
+            });
+            let went = match went {
+                Went::No => self.what_became_of(&one).await,
+                went => went,
+            };
+            match went {
+                Went::Yes => bytes += one.bytes,
+                Went::Later(old) => left.push((old, one.bytes)),
+                Went::No => stayed += 1,
             }
         }
+        drop(alone);
         // Something can have waited for exactly this room.
         self.start_what_waits_for_room();
         let cleared = Cleared {
@@ -276,20 +291,26 @@ impl Orchard {
         downloads::clearable(&self.places, || !self.is_closing())
     }
 
-    /// The clean-up can have cleared them since the tap.
+    /// The clean-up can have cleared it since the tap, or only moved it away.
+    async fn what_became_of(&self, one: &Clearable) -> Went {
+        let folder = match one.is {
+            Clears::Downloads => self.places.prepared(&one.id),
+            Clears::Copy => self.places.read_copy(&one.id),
+        };
+        let places = self.places.clone();
+        let became = blocking(move || became(&places, &folder)).await;
+        became.unwrap_or(Went::No)
+    }
+
     async fn clear_downloads(&self, id: &str, was: i64) -> Reply<Went> {
         let (orchard, id) = (self.clone(), id.to_owned());
         blocking(move || {
             let all = orchard.clearable_downloads().into_iter();
             let mut found = all.filter(|(its, size)| *its == id && version(*size) == was);
-            let (folder, held) = (orchard.places.prepared(&id), &orchard.disk_room.downloads);
-            let went = found.next().map_or(Went::No, |(_, size)| {
-                downloads::clear_one(&folder, &size, held)
-            });
-            match went {
-                Went::No if downloads::are_gone(&folder, held) => Went::Yes,
-                went => went,
-            }
+            let folder = orchard.places.prepared(&id);
+            found.next().map_or(Went::No, |(_, size)| {
+                downloads::clear_one(&folder, &size, &orchard.disk_room.downloads)
+            })
         })
         .await
     }
@@ -298,15 +319,27 @@ impl Orchard {
         let all = self.read_copies().await?.into_iter();
         let mut found = all.filter(|one| !one.kept.stays && id_of(&one.copy) == id);
         let Some(one) = found.next() else {
-            // The clean-up can have cleared it since the tap.
-            let is_there = is_folder(&self.places.read_copy(id));
-            return Ok(if is_there { Went::No } else { Went::Yes });
+            return Ok(Went::No);
         };
         if one.size.is_none_or(|size| version(size) != was) {
             return Ok(Went::No);
         }
         self.forget_read_copy(&one.folder, &one.copy).await
     }
+}
+
+/// Of something that was there at the tap and was not cleared by it. Blocks.
+fn became(places: &Places, folder: &Path) -> Went {
+    let is_there = is_folder(folder) && !downloads::is_cleared(folder);
+    let beside = folder.parent().unwrap_or(folder);
+    // Set aside, it comes back.
+    let is_aside = |one: &PathBuf| one != folder && downloads::own_place(one) == folder;
+    if is_there || !places.is_inside(folder) || places.inside(beside).iter().any(is_aside) {
+        return Went::No;
+    }
+    let mut halves = halves(beside).into_iter().filter(|half| half.removed);
+    let old = halves.find(|half| downloads::own_place(&beside.join(&half.of)) == folder);
+    old.map_or(Went::Yes, |old| Went::Later(old.place))
 }
 
 /// Its name in Orchard's folder, which nobody can make another path of.
@@ -456,6 +489,7 @@ mod tests {
         let elsewhere = root.join("elsewhere");
         fill(&prepared.join("p1"));
         fill(&prepared.join(".p2.12-0.old"));
+        fill(&prepared.join("p4.12.aside"));
         fill(&elsewhere.join("p3"));
         std::os::unix::fs::symlink(elsewhere.join("p3"), prepared.join("p3")).unwrap();
         assert_eq!(offered(), ["p1"]);
@@ -463,5 +497,37 @@ mod tests {
         fs::remove_dir_all(&prepared).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &prepared).unwrap();
         assert!(offered().is_empty());
+    }
+
+    /// Whoever clears finds something gone that was there at the tap.
+    #[test]
+    fn what_is_still_there_under_any_name_does_not_count_as_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places::open(&dir.path().canonicalize().unwrap()).unwrap();
+        let (own, copy) = (places.prepared("p1"), places.read_copy("abc"));
+        let beside = |of: &Path, name: &str| of.with_file_name(name);
+        for (of, name, is_later) in [
+            (&own, "p1", false),
+            (&own, "p1.5.aside", false),
+            (&own, ".p1.5.aside.12-0.old", true),
+            (&copy, "abc.git", false),
+            (&copy, ".abc.git.12-0.old", true),
+        ] {
+            assert!(became(&places, of) == Went::Yes, "{name}");
+            let place = beside(of, name);
+            fs::create_dir_all(&place).unwrap();
+            let expected = match is_later {
+                true => Went::Later(place.clone()),
+                false => Went::No,
+            };
+            assert!(became(&places, of) == expected, "{name}");
+            fs::remove_dir(&place).unwrap();
+        }
+        // Of another one, and only the note that these were cleared.
+        fs::create_dir_all(beside(&own, "p2.5.aside")).unwrap();
+        fs::create_dir_all(beside(&own, ".p2.5.aside.12-0.old")).unwrap();
+        fs::create_dir_all(own.join("orchard")).unwrap();
+        fs::write(own.join("orchard/cleared"), "").unwrap();
+        assert!(became(&places, &own) == Went::Yes);
     }
 }

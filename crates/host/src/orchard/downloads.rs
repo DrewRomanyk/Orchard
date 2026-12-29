@@ -181,12 +181,13 @@ pub(super) fn changed_since(
     Ok(say_changed(changed.map(|file| file.path).collect()))
 }
 
-/// Whether the owner prepared these with a command of Orchard's, so that the settings say how to do
-/// it again. How anything else came here nobody knows.
-fn is_cleared(prepared: &Path) -> bool {
+/// Whether Orchard cleared these and nobody prepared any since.
+pub(super) fn is_cleared(prepared: &Path) -> bool {
     prepared.join(NOTES).join(CLEARED).is_file() && !has_notes(prepared)
 }
 
+/// Whether the owner prepared these with a command of Orchard's, so that the settings say how to do
+/// it again. How anything else came here nobody knows.
 fn has_notes(prepared: &Path) -> bool {
     let notes = prepared.join(NOTES);
     let entries = fs::read_dir(notes).into_iter().flatten().flatten();
@@ -285,6 +286,8 @@ pub(super) fn clear(places: &Places, held: &RwLock<()>, limit: &Limit, now: Syst
 pub(super) fn clearable(places: &Places, goes_on: impl Fn() -> bool) -> Vec<(String, Size)> {
     let all = places.prepared("any");
     let all = places.inside(all.parent().unwrap_or(&all)).into_iter();
+    // What a crash left set aside has another name as soon as a clean-up brings it back.
+    let all = all.filter(|folder| own_place(folder) == *folder);
     let found = all.filter(|folder| is_folder(folder) && can_come_back(folder));
     let found = found.filter_map(|folder| {
         let id = folder.file_name()?.to_str()?.to_owned();
@@ -292,13 +295,6 @@ pub(super) fn clearable(places: &Places, goes_on: impl Fn() -> bool) -> Vec<(Str
         (!id.starts_with('.')).then_some((id, size))
     });
     found.collect()
-}
-
-/// Whether somebody cleared them already. `held` as for [`clear`], because for a moment they can be set
-/// aside and come back. Blocks.
-pub(super) fn are_gone(folder: &Path, held: &RwLock<()>) -> bool {
-    let _alone = held.write().unwrap_or_else(PoisonError::into_inner);
-    !is_folder(folder) || is_cleared(folder)
 }
 
 /// They stay if anybody used them since `size` was looked up. Blocks.
@@ -337,11 +333,17 @@ fn set_aside(folder: &Path) -> orchard_runner::Result<Option<PathBuf>> {
     let aside = PathBuf::from(aside);
     fs::rename(folder, &aside)?;
     super::fault::point("downloads set aside");
-    if can_come_back(&aside) {
-        return move_away(&aside);
+    let moved = match can_come_back(&aside) {
+        true if super::fault::fails("downloads moved") => {
+            Err(std::io::Error::other("A test.").into())
+        }
+        true => move_away(&aside),
+        false => Ok(None),
+    };
+    if !matches!(moved, Ok(Some(_))) {
+        put_back(&aside, folder);
     }
-    put_back(&aside, folder);
-    Ok(None)
+    moved
 }
 
 fn put_back(aside: &Path, folder: &Path) {
@@ -368,7 +370,7 @@ fn bring_back(root: &Path, held: &RwLock<()>) {
 }
 
 /// Where the downloads of the project belong, also if a crash left these set aside.
-fn own_place(folder: &Path) -> PathBuf {
+pub(super) fn own_place(folder: &Path) -> PathBuf {
     let name = folder.file_name().unwrap_or_default().to_string_lossy();
     let own = name
         .strip_suffix(ASIDE)

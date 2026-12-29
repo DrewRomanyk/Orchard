@@ -432,6 +432,7 @@ impl Orchard {
     /// the only one of its kind has no limit, so nothing here looks at it.
     pub(super) async fn clean_up(self) {
         fault::point("clean-up begins");
+        let _alone = self.storage.clears_alone().await;
         let places = self.places.clone();
         let unnamed = fault::limit("half packs", room::HALF_PACKS);
         let swept = blocking(move || {
@@ -536,10 +537,7 @@ impl Orchard {
         folder: &orchard_store::Folder,
         copy: &Path,
     ) -> Reply<Went> {
-        // A tap and the clean-up can both be about it.
-        let Some(project) = self.copy_if_there(copy).await? else {
-            return Ok(Went::Yes);
-        };
+        let project = self.open_copy(copy.to_owned(), None).await?;
         let (path, git) = (PathBuf::from(&folder.path), PathBuf::from(&folder.git));
         let is_there = blocking(move || {
             project.is_all_in(Chosen {

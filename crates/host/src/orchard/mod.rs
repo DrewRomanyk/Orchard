@@ -216,7 +216,7 @@ pub struct Parts {
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     /// Held while conversations that are over are removed.
     forgetting: tokio::sync::Mutex<()>,
-    copies: tokio::sync::Mutex<projects::Copies>,
+    copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
     reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Shared by whoever looks into the folders of a project, and taken alone by the tap that deletes it.
     looking: Mutex<HashMap<String, Arc<tokio::sync::RwLock<()>>>>,
