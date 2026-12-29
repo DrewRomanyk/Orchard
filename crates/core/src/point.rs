@@ -286,9 +286,12 @@ impl<'a> Task<'a> {
         then.stands(Point::Merged)
     }
 
-    /// The same, and it does not either while nobody can read that. Whatever needs the code itself asks this.
+    /// The same, and it does not either while nobody can read that. The owner's yes alone brings no code
+    /// there, so whatever needs the code itself asks this.
     pub fn is_merged_now(&self, result: &str) -> bool {
-        self.said_of(Point::Merged, result) == Reading::Reached
+        let mut heard = self.heard(Point::Merged, result).into_iter();
+        self.noes(Point::Merged, result).next().is_none()
+            && heard.any(|word| word.reached && word.fresh && word.source != Source::Owner)
     }
 
     /// Whether the owner said last that this result is not merged, whatever GitHub says of its pull request.
@@ -791,6 +794,21 @@ mod tests {
         assert_eq!(task.reads(Point::Accepted), Reached);
         assert!(task.is_merged("r1") && !task.is_merged("r2"));
         assert!(!task.earlier_merge(), "r1 is a change of now");
+        // The owner can say it of what nobody can read, but that says not where the code is.
+        let mut by_owner = [words[0], says("r2", true, 3)];
+        by_owner[1].source = Source::Owner;
+        let told = Task {
+            words: &by_owner,
+            ..task
+        };
+        assert!(told.is_merged("r2") && !told.is_merged_now("r2"));
+        by_owner[0].fresh = false;
+        let unread = Task {
+            words: &by_owner,
+            ..task
+        };
+        assert!(task.is_merged_now("r1"));
+        assert!(unread.is_merged("r1") && !unread.is_merged_now("r1"));
         assert_eq!(task.done(None, 9), None);
 
         let all = [&words[..], &[says("r2", true, 3)]].concat();

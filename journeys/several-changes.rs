@@ -1012,7 +1012,7 @@ async fn a_change_that_began_waits_once_it_stands_on_another() -> Result<()> {
     let task = desk.task("Alarms").await?;
     approved(&desk, &task, &[("data", "nothing"), ("page", "nothing")]).await?;
     let page = first_of(&desk, &task, "page").await?;
-    let begun = done(desk.start(&task, page).await?);
+    let begun = done(desk.start_on(&task, page, "earlier").await?);
     desk.store.fence(&begun.worker).await?;
     assert!((desk.store.end_run(&begun.worker, Ending::Stopped, "", None)).await?);
     assert_eq!(desk.phases(&task).await?[page].1, Status::Stopped);
