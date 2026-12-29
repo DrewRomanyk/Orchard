@@ -43,7 +43,7 @@ test("the steps that are off have their place among the others", () => {
 
 test("an approved design can be approved again with other parts until there is a newer design, and a newer brief is none", () => {
   const can = (designs: number[], newest: number) => canChooseAgain({
-    stage: "build", optional: [one("phase", "Rollout")],
+    stage: "open", optional: [one("phase", "Rollout")],
     design: { publication: { number: 1, revision: 2 }, latest: { number: newest }, revisions: [] },
     designing: { brief: { number: 1 }, design: { number: designs.at(-1) }, versions: designs.map((revision) => ({ revision })) },
   } as unknown as Task);
