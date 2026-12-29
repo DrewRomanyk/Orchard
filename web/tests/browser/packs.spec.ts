@@ -264,14 +264,16 @@ test("on a phone closing leads to the page, however often one went between a ste
   const round = async () => {
     await change.click();
     await strip.getByRole("tab", { name: "Step Build" }).click();
-    // One sees at once where one is, and not only the top of the page.
-    await expect(card(page, "Build")).toBeInViewport();
+    // One sees at once where one is, and not only the top of the page, where this card is not in sight.
+    await expect(card(page, "Build")).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0);
   };
   const onThePage = async () => {
     await expect(page).toHaveURL(/#\/packs\/flow-build$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Build and review");
     await expect(shown(page, "Build")).toHaveCount(0);
   };
+  await page.setViewportSize({ width: 390, height: 420 });
   await orchard.open("packs");
   await page.getByRole("link", { name: /^Build and review/ }).click();
   await card(page, "Build").click();
