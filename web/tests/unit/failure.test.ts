@@ -1,3 +1,4 @@
+// Guards nothing
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { firstFailure } from "../../src/ui/failure.ts";

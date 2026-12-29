@@ -12,7 +12,7 @@ use crate::{
     events::HostEvent,
     identities,
     initiatives::takes_no_more,
-    left_out::{ends, is_left_out},
+    left_out::{comes_back, ends},
     rollouts::{MayMove, begin, moves},
     threads::became,
     values::{json, new_id},
@@ -295,7 +295,7 @@ impl Store {
                 None => true,
             };
         if !same
-            || !is_left_out(&mut tx, space, task, shown.left_out).await?
+            || !comes_back(&mut tx, space, task, shown.left_out).await?
             || (open, working, undecided) != (closes, stops, outdates)
         {
             return Ok(Refusal::Outdated.into());
