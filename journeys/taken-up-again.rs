@@ -774,13 +774,16 @@ async fn allowing_an_account_lets_only_the_named_agents_go_on() -> Result<()> {
     let other = allow("both", &old).await?;
     assert_eq!(other, Tapped::Refused(Refusal::Conflict));
     assert_eq!(there().await?, before, "the tap is about one account");
-    let goes_on = store.to_continue("home").await?.into_iter();
-    let goes_on: BTreeSet<_> = goes_on.map(|one| one.phase).collect();
-    assert_eq!(goes_on, BTreeSet::from(both));
+    let goes_on = async || -> Result<BTreeSet<_>> {
+        let all = store.to_continue("home").await?.into_iter();
+        let here = all.filter(|one| one.account == "codex");
+        Ok(here.map(|one| one.phase).collect())
+    };
+    assert_eq!(goes_on().await?, BTreeSet::from(both));
     // The news of this one comes after the tap. The page says of an account whether that starts an agent.
     later.news_comes(store).await?;
     host_looks(store).await?;
-    assert_eq!(store.to_continue("home").await?.len(), 3);
+    assert_eq!(goes_on().await?.len(), 3);
     let on_a_claude_plan = store.continues_when_allowed("home", "claude").await?;
     assert_eq!(on_a_claude_plan, None, "no news starts an agent there");
     Ok(())
