@@ -1792,19 +1792,31 @@ async fn news_of_what_the_owner_put_aside_is_not_named() -> Result<()> {
 }
 
 /// Its account may spend nothing either. Allowing that does not let it go on, so that page does not name it
-/// before the setting ends.
+/// before the setting ends. The end of the setting does, also if its turn went away: nobody would name it then.
 #[tokio::test]
-async fn news_that_rested_is_not_named_where_its_account_is_allowed() -> Result<()> {
-    let post = Post::open().await?;
-    let (desk, store) = (&post.desk, &post.desk.store);
-    let rests = NewsRests::begin(&post, true).await?;
-    let none = store.set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit);
-    done(none.await?);
-    assert_eq!(store.continues_when_allowed("home", "codex").await?, []);
-    assert_eq!(rests.setting_ends(desk, false).await?, [], "it asks anyway");
-    let named = store.continues_when_allowed("home", "codex").await?;
-    assert_eq!(named.len(), 1);
-    assert_eq!(named[0].phase, rests.phase);
+async fn news_that_rested_is_named_also_if_its_account_may_spend_nothing() -> Result<()> {
+    for (away, chosen) in [(false, false), (false, true), (true, false), (true, true)] {
+        let how = format!("away {away}, chosen {chosen}");
+        let post = Post::open().await?;
+        let (desk, store) = (&post.desk, &post.desk.store);
+        let rests = NewsRests::begin(&post, true).await?;
+        let none = store.set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit);
+        done(none.await?);
+        if away {
+            rests.turn_goes_away(desk).await?;
+        }
+        let allowed = async || store.continues_when_allowed("home", "codex").await;
+        assert_eq!(allowed().await?, [], "{how}");
+        assert_eq!(rests.setting_ends(desk, chosen).await?.len(), 1, "{how}");
+        let then = allowed().await?.len();
+        assert_eq!(then, usize::from(chosen && !away), "{how}");
+        done(store.allow(tap(), "codex", Budget::NotSet, &[]).await?);
+        if away {
+            desk.accept(&rests.task, 0).await?;
+        }
+        let goes = store.to_continue("home").await?.len();
+        assert_eq!(goes, usize::from(chosen), "{how}");
+    }
     Ok(())
 }
 

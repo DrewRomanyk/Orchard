@@ -605,6 +605,38 @@ async fn a_newer_word_that_starts_need_a_person_ends_an_interrupt() -> Result<()
     Ok(())
 }
 
+/// The owner says that a person starts every agent in an initiative, after they interrupted this one, and then
+/// moves its task there. An older word than the tap does not stop it, as with an answer.
+#[tokio::test]
+async fn a_newer_word_of_the_initiative_that_the_task_moves_into_ends_an_interrupt() -> Result<()> {
+    for is_newer in [false, true] {
+        let scene = Scene::begin(Kind::Task).await?;
+        let (store, project) = (&scene.desk.store, &scene.desk.project);
+        let aim = Aim {
+            name: "Quiet nights",
+            goal: "Nothing rings at night.",
+            reached_when: "",
+            wanted_by: None,
+        };
+        let to = done(store.create_initiative(tap(), project, aim).await?);
+        let there = NeedsAt::Initiative(&to);
+        if !is_newer {
+            let kept = store.always_needs_person(tap(), there, Action::Start);
+            done(kept.await?);
+        }
+        scene.interrupts().await?;
+        if is_newer {
+            let kept = store.always_needs_person(tap(), there, Action::Start);
+            done(kept.await?);
+        }
+        done(store.move_task(tap(), &scene.of, None, Some(&to)).await?);
+        scene.is_over(None).await?;
+        let begins = scene.goes_on(goes_on()).await?.is_ok();
+        assert_eq!(begins, !is_newer, "the word is newer: {is_newer}");
+    }
+    Ok(())
+}
+
 /// The owner can approve the design without the step whose agent they interrupted. The step is off then, also
 /// for whoever still looks after the interrupt. That it is on again starts nothing.
 #[tokio::test]

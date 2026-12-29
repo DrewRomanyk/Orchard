@@ -2973,6 +2973,8 @@ CREATE TABLE IF NOT EXISTS interrupts (
         'edits', 'not_same', 'refused', 'gone_back')),
     -- Orchard's own sentence for the owner, where `ended` alone does not say it.
     says TEXT NOT NULL DEFAULT '',
+    -- The same moment on the one clock. Empty for one from before that was written down.
+    turn INTEGER,
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
     CHECK (started IS NULL OR ended IS NULL)

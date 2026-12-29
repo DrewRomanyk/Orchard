@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{
-    RunFor,
+    Budget as Spending, RunFor,
     needs_person::{Action, Level},
     rollout::percent,
 };
@@ -125,10 +125,14 @@ impl Orchard {
             all.push(one(&start.task, says));
         }
         for goes_on in &then.continues {
+            let budget = self.account(&goes_on.account).await?.budget;
             let after = match () {
                 () if goes_on.away => " once it has its turn again",
                 () if goes_on.paused => " once its project goes on",
                 () if goes_on.limited => " once the limit of its account ends",
+                () if matches!(budget, Spending::NotSet | Spending::Spent) => {
+                    " once you allow its account to spend"
+                }
                 () => "",
             };
             let says = format!(

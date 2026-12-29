@@ -733,6 +733,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("rollouts", "next_turn", "INTEGER"),
         ("rollouts", "waited_for", "REAL"),
+        ("interrupts", "turn", "INTEGER"),
         (
             "workers",
             "undone_after",

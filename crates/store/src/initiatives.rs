@@ -16,6 +16,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     drops::cancel,
     home::Priorities,
+    interrupts,
     needs_person::{keep_resting, resting},
     rollouts::{RolloutsOf, watched},
     tasks::project_of,
@@ -206,6 +207,7 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
         }
+        interrupts::need_person(&mut tx, space).await?;
         keep_resting(&mut tx, space, task, rests).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
