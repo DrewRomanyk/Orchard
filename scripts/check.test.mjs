@@ -923,7 +923,7 @@ test("the parts of a divided check run together exactly what the whole one runs"
     const whole = runWith(more, [["rust-tests.mjs", 0, { isWhole: true, files: {} }]], "--quick", "HEAD");
     const planned = runWith(more, [], "--quick", "HEAD", "--plan", tell), plan = JSON.parse(readFileSync(tell, "utf8"));
     assert.deepEqual([planned.status, planned.began.filter(Boolean)], [0, []], planned.said);
-    for (const one of plan.steps) one.seconds = one.kind === "rust" ? 1500 : one.name === "Browser: test:browser, the guards" ? 1000 : 0;
+    for (const one of plan.steps) one.seconds = one.kind === "rust" ? 2000 : one.name === "Browser: test:browser, the guards" ? 1000 : 0;
     const parts = Object.values(partsOf(plan)).flat(), began = [];
     assert.deepEqual(parts.filter(one => /rust|pages|host/.test(one)), ["rust:1/2", "rust:2/2", "host", "pages:1/2", "pages:2/2"]);
     const told = parts.map((part) => {
