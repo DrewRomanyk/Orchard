@@ -30,7 +30,7 @@ import { choose, judge } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /**
- * Seconds of tests that one job takes, and how many jobs a kind may have. Each job spends a minute on its tools, and all pull requests share the places
+ * Seconds of tests that one job takes, and how many jobs a kind may have. Each job needs up to 20 seconds for its tools, and all pull requests share the places
  * of places.mjs, so there is one division for few of them and one for many. A whole check takes the `most` of each kind. The short jobs beside them can still wait.
  * The pages get up to 5 if Rust and the tests with a real Host leave them, but no more than their `most` while another check waits for a computer.
  */

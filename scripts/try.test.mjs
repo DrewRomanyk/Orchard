@@ -215,7 +215,11 @@ test("what is played comes from the commit, and who reads the order from main", 
   const [, fetch] = /name: Fetch\n[^]*?run: \|\n([^]*?)\n {6}- name/.exec(flow);
   assert(fetch.indexOf('[[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || {') < fetch.indexOf("git init"), "looked at before anything uses it");
   assert.match(fetch, /worktree add --quiet --detach "\$RUNNER_TEMP\/own" "\$GITHUB_SHA"/);
-  assert.match(flow, /exec "\$RUNNER_TEMP\/own\/scripts\/github\/ready\.sh" \$room/);
+  assert.match(flow, /exec "\$RUNNER_TEMP\/own\/scripts\/github\/ready\.sh" \$needs/);
+  // A page against its stand-in needs only Node, and all else what a check has.
+  const chooses = /^ +(case \$WHAT in .* esac)$/m.exec(flow)[1];
+  for (const [what, needs] of [["crates/store/src/lib.rs", "room"], ["scripts/try.test.mjs", "room"], ["web/tests/host/a.spec.ts", "room"], ["web/tests/a.spec.ts", "web"], ["web/tests/a.spec.ts web/tests/host/a.spec.ts", "room"]])
+    assert.equal(execFileSync("bash", ["-c", `${chooses}; echo $needs`], { env: { ...process.env, WHAT: what }, encoding: "utf8" }).trim(), needs, what);
   assert.match(flow, /run: exec mise exec -- node "\$RUNNER_TEMP\/own\/scripts\/try\.mjs" --play/);
 });
 
