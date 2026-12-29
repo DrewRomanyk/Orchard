@@ -1254,11 +1254,11 @@ test("a press on the heading of a section counts once, and only while the owner 
   await expect(section).not.toHaveAttribute("open");
 
   // Of the frame of a panel, which is a page elsewhere, this one hears only what a finger does.
-  for (const over of ["a", "button", "summary", "input", "select", "textarea", "label", "menuitemradio", "option", "tab", ...(test.info().project.name === "phone" ? ["iframe"] : [])]) {
+  for (const over of ["a", "button", "summary", "input", "select", "textarea", "label", "menuitemradio", "option", "tab", "switch", ...(test.info().project.name === "phone" ? ["iframe"] : [])]) {
     await press(heading, async ({ x, y }) => {
       await moves(true);
       await page.evaluate(({ x, y, over }) => {
-        const role = /^(menu|option|tab)/.test(over);
+        const role = /^(menu|option|tab|switch)/.test(over);
         const panel = document.querySelector('iframe[title="Panel by orchard/flag-file"]')!;
         const el = document.body.appendChild(over === "iframe" ? panel.cloneNode() as HTMLElement : document.createElement(role ? "div" : over));
         if (role) el.role = over;
