@@ -1,8 +1,11 @@
 [
   {
+    "account": "Codex in T3 Code",
     "folder": "/Users/drew/.orchard/work/p1-2",
     "generation": 2,
+    "notes": "/Users/drew/.orchard/private/plugin-notes/p1-2",
     "phaseId": "p1",
+    "plugin": "/Users/drew/orchard/runners/t3-code",
     "says": "Orchard started the agent of Build of \"Quiet hours\" through T3 Code.",
     "since": "2026-12-21T22:20:00Z"
   }

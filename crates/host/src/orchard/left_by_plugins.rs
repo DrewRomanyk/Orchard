@@ -175,3 +175,27 @@ impl Orchard {
         self.show_left_runs().await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plugin_has_a_product_only_if_all_its_accounts_name_the_same_one() {
+        let one = |plugin: &str, product: Option<&str>| OfPlugin {
+            account: String::new(),
+            plugin: plugin.into(),
+            product: product.map(Into::into),
+        };
+        let known = products(&[
+            one("a", Some("T3 Code")),
+            one("b", Some("T3 Code")),
+            one("a", Some("T3 Code")),
+            one("b", Some("Omnigent")),
+            one("c", None),
+            one("d", Some("Omnigent")),
+            one("d", None),
+        ]);
+        assert_eq!(known, BTreeMap::from([("a".into(), "T3 Code".into())]));
+    }
+}

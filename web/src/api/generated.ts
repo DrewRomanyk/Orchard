@@ -2480,6 +2480,15 @@ export type LeftRun = {
   since: string,
   /** Where it works, if it still does. An absolute path. */
   folder: string,
+  /** The name of the account that it ran on. */
+  account: string,
+  /** The folder that the plugin was attached from. It can be gone. */
+  plugin?: string,
+  /**
+   * The folder with what the plugin wrote down about this run, if it is still there. It can name the
+   * conversation. No Orchard deletes it before the project.
+   */
+  notes?: string,
 };
 
 /** Whether a connected tool may leave drafts from now on. Those that it left stay. */
