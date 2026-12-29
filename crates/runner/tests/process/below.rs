@@ -13,6 +13,11 @@ fn hide(nap: &str) -> String {
     )
 }
 
+/// For a script that may not go on before exactly this command runs, where a test would look too late.
+fn until_it_runs(nap: &str) -> String {
+    format!("until /bin/ps -A -o command= | grep -qxF '{nap}'; do sleep 0.05; done")
+}
+
 const FINISHED: &str = r#"echo '{"kind":"finished","text":""}'"#;
 const READY: &str = r#"echo '{"kind":"said","text":"ready"}'"#;
 
@@ -280,8 +285,9 @@ fn a_run_whose_guard_was_killed_is_not_confirmed() {
     // The Host has time to see the first one while the guard lives, and none to see the last.
     // The guard is the parent of both by then.
     let script = format!(
-        "(setsid {away} >/dev/null 2>&1 & sleep 1) & sleep 3; {open} & {}; sleep 0.3; kill -9 $PPID; sleep 60",
-        hide(&hidden)
+        "(setsid {away} >/dev/null 2>&1 & sleep 1) & sleep 3; {open} & {}; {}; kill -9 $PPID; sleep 60",
+        hide(&hidden),
+        until_it_runs(&hidden)
     );
     let (run, events) = stage.start_shell(&script);
     let (_, ended) = rest(&events);
@@ -343,7 +349,11 @@ fn what_the_owner_opens_after_a_killed_guard_does_not_count() {
     let stage = Stage::new();
     // Nothing ends these if the test fails, so they end soon.
     let (hidden, owners) = (nap(71), nap(72));
-    let script = format!("{}; sleep 0.3; kill -9 $PPID; sleep 60", hide(&hidden));
+    let script = format!(
+        "{}; {}; kill -9 $PPID; sleep 60",
+        hide(&hidden),
+        until_it_runs(&hidden)
+    );
     let (run, events) = stage.start_shell(&script);
     let (_, ended) = rest(&events);
     let opens = format!("exec setsid -f {owners} >/dev/null 2>&1 </dev/null");
