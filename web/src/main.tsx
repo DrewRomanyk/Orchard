@@ -8,9 +8,12 @@ import { focusOnClick } from "./ui/focus.ts";
 import { openAddress } from "./ui/route.ts";
 import { followSections } from "./ui/sections.ts";
 import { openSettings } from "./ui/settings.ts";
+import { keepTyped } from "./ui/typed.ts";
 import { openWindow } from "./ui/window.ts";
 import "./app.css";
 
+// Before anything else hears what is typed.
+keepTyped();
 openSettings();
 openWindow();
 focusOnClick();

@@ -904,3 +904,46 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
   await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
   expect(taps(orchard)).toEqual([]);
 });
+
+// In Safari an answer that has just arrived is drawn in the middle of the next letter. Here it waits for exactly that, in every browser.
+for (const [where, { at, field, news }] of Object.entries({
+  "one line": { at: "projects/new", field: "Repository folder", news: "/api/projects" },
+  "many lines": { at: PLACES["the Lead"].at, field: PLACES["the Lead"].field, news: "/api/projects" },
+  "a question above the page": { at: "tasks/t-pays?panel=artifact.t-pays.art-pull", field: "Text", news: "/api/artifacts/art-pull" },
+})) {
+  test(`letters stay while the page draws news in the middle of them: ${where}`, async ({ page, orchard }) => {
+    await page.addInitScript(() => {
+      const json = Response.prototype.json;
+      const its = { holds: false, waits: new Map<string, () => void>(), middle: undefined as string | undefined };
+      Object.assign(window, { its });
+      Response.prototype.json = async function () {
+        const value: unknown = await json.call(this);
+        if (its.holds) await new Promise<void>((go) => its.waits.set(new URL(this.url).pathname, go));
+        return value;
+      };
+    });
+    if (field === "Text") orchard.mock.artifacts.fill();
+    await orchard.open(at);
+    if (field === "Text") {
+      await page.getByText(/^All actions and permissions/).click();
+      await page.getByRole("button", { name: "Write a comment…", exact: true }).click();
+    }
+    const box = page.getByRole("textbox", { name: field, exact: true });
+    await box.fill("/first end");
+    await box.evaluate((el: HTMLInputElement) => el.setSelectionRange(6, 6));
+    await page.evaluate(() => { (window as unknown as { its: { holds: boolean } }).its.holds = true; });
+    orchard.mock.changed(["t-pays"], ["prj-orchard"], [], ["art-pull"]);
+    await expect.poll(() => page.evaluate(() => [...(window as unknown as { its: { waits: Map<string, unknown> } }).its.waits.keys()])).toContain(news);
+    await page.evaluate(() => {
+      const { its } = window as unknown as { its: { holds: boolean; waits: Map<string, () => void>; middle?: string } };
+      addEventListener("input", () => { its.holds = false; its.waits.forEach((go) => go()); }, { capture: true, once: true });
+      addEventListener("input", ({ target }) => { its.middle = (target as HTMLInputElement).value; }, { capture: true, once: true });
+    });
+    // As from dictation, which presses no key.
+    await page.keyboard.insertText(" second");
+    expect(await page.evaluate(() => (window as unknown as { its: { middle?: string } }).its.middle), "the page drew the text from before").toBe("/first end");
+    await expect(box).toHaveValue("/first second end");
+    await page.keyboard.insertText(" third");
+    await expect(box, "and they went on at the same place").toHaveValue("/first second third end");
+  });
+}
