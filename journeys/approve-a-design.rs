@@ -585,6 +585,11 @@ async fn a_design_is_never_the_work_that_a_task_leaves() -> Result<()> {
     let store = &work.desk.store;
     let left = store.accepted_commits("home", &work.desk.project).await?;
     assert!(left.is_empty(), "{left:?}");
+    // So the owner cannot go on with it and without the rest either, even if that only reads.
+    sqlx::query("UPDATE phases SET read_only=1")
+        .execute(&work.desk.raw)
+        .await?;
+    assert_eq!(work.view().await?.rest, None);
     Ok(())
 }
 
