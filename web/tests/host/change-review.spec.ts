@@ -55,7 +55,7 @@ test("what a review of the change found goes to whoever built it with one tap, a
   await finding(2).getByLabel("Your question").fill("Whose do you mean?");
   await audit(page);
 
-  // The answer to the tap is lost, and the same tap again does nothing twice.
+  // The answer to the tap is lost, and nobody sends it again.
   orchard.loseAnswers = true;
   await button(page, "Send 2 to Build").click();
   await expect(page.getByRole("alert")).toContainText("it is not known whether this happened");
@@ -88,4 +88,5 @@ test("what a review of the change found goes to whoever built it with one tap, a
   await expect(review).toContainText("Nothing to repair.");
   await button(page, "Accept").click();
   await expect(page.getByText("came after this review")).toHaveCount(0);
+  expect(taps(orchard, "/reopen"), "the lost answer led to no second tap").toHaveLength(1);
 });

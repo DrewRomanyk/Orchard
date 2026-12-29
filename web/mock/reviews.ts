@@ -12,14 +12,15 @@ export class Reviews {
   readonly #asked = new Map<string, T.SendFindings>();
   answers: Answers = ANSWERS;
 
-  /** As the store keeps it: the newest one stays, also after the work went on. */
+  /** As the store keeps it: the newest one stays, also after the work went on, until it goes back to its reviewer. */
   of(task: T.Task, isReview: (phase: T.Phase) => boolean): { changeReviews?: T.ChangeReview[] } {
     if (task.review) return {};
     const all = task.phaseDetails.flatMap((phase, i): T.ChangeReview[] => {
       const { result, run } = phase;
       if (!isReview(phase)) return [];
       const madeBy = task.phaseDetails.slice(0, i).findLast((one) => !one.readOnly)?.id;
-      if (result?.review && result.decision?.kind !== "sent_back") {
+      if (result?.decision?.kind === "sent_back") this.#kept.delete(phase.id);
+      else if (result?.review) {
         const was = this.#kept.get(phase.id);
         const by = [run, ...phase.history].find((one) => one?.generation === result.review!.generation);
         this.#kept.set(phase.id, {

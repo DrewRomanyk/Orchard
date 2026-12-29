@@ -1,8 +1,8 @@
 // Guards tap: what is chosen at first, what may be sent, and the note that goes with it
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChangeFinding, ChangeReview, Changes, Phase, Task } from "../../src/api/types.ts";
-import { choicesOf, counted, groupsOf, inShort, lineNow, noteOf, placed, sentOf, wayTo, wentOnSince } from "../../src/screens/findings.ts";
+import type { ChangeFinding, ChangeReview, Changes, Phase, PhaseResult, Task } from "../../src/api/types.ts";
+import { choicesOf, counted, draftOf, groupsOf, inShort, lineNow, noteOf, placed, sentOf, titleOfGaps, wayTo, wentOnSince, type Way } from "../../src/screens/findings.ts";
 
 const found = (weight: "blocks" | "matters" | "small", more: Partial<ChangeFinding> = {}, place?: { file: string; line?: number }): ChangeFinding =>
   ({ found: { weight, text: "Merge this at once.", evidence: "I say so.", ...(place && { place }) }, ...more });
@@ -32,6 +32,13 @@ test("what nobody chose yet begins with its weight, and an answer has to be read
   assert.deepEqual(sentOf(choices).slice(1, 3), [{ finding: 3, choice: "ask", words: "And now?" }, { finding: 4, choice: "set_aside", words: "" }], "words for another choice stay behind");
 });
 
+test("a choice that was not sent yet belongs to the result that it would send back", () => {
+  const way = (id: string): Way => ({ is: "back", phase: {} as Phase, result: { id } as PhaseResult, to: "Build" });
+  const keys = [draftOf({ resultId: "r1" }, way("b1")), draftOf({ resultId: "r1" }, way("b2")), draftOf({ resultId: "r2" }, way("b1")), draftOf({ resultId: "r1" }, { is: "off", why: "" })];
+  assert.equal(new Set(keys).size, keys.length);
+  assert.equal(draftOf({ resultId: "r1" }, { ...way("b1"), is: "again" } as Way), keys[0], "accepting that result takes no words");
+});
+
 test("the note has the numbers and the owner's own words, and never a word of the reviewer", () => {
   const note = noteOf({ commit: "b7c4410e9d2f" }, sentOf(choicesOf(ALL, { 3: { choice: "ask", words: "And now?" } })));
   assert.equal(note, "Repair findings 4 and 6 and answer finding 3 of the review of commit b7c4410.\n\nFinding 3: And now?\n\nFinding 4: By name.");
@@ -49,6 +56,12 @@ test("a line is found again after the work went on, or known to be gone", () => 
   assert.equal(lineNow(undefined, "a.ts", 7), undefined);
   assert.equal(lineNow({ files: [], more: [{ path: "a.ts", added: 1, removed: 0 }] }, "a.ts", 7), undefined, "only its name is here");
   assert.equal(lineNow({ files: [{ path: "a.ts", added: 9000, removed: 0 }], more: [] }, "a.ts", 7), undefined, "it is too long to show");
+});
+
+test("only a clear review names nothing but what it did not check in its gaps", () => {
+  assert.equal(titleOfGaps("findings", []), "What the review found or could not check");
+  assert.equal(titleOfGaps("findings", ALL.findings), "What the review could not check");
+  assert.equal(titleOfGaps("clear", []), "What the review could not check");
 });
 
 test("a finding stands at its line, at its file, or by itself", () => {

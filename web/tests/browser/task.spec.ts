@@ -1046,7 +1046,7 @@ test("the word of a review stands with who said it, and not as a check", async (
   await page.reload();
   await expect(result).toContainText("The review says: findings.");
   await expect(result).toContainText("Claude Code said this. Model: opus-made-up. It is no check of Orchard.");
-  await expect(result).toContainText("What the review could not check");
+  await expect(result).toContainText("What the review found or could not check");
   await audit(page);
 
   // Who pays for a plugin's account says nothing about the tool that ran.

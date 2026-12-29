@@ -17,7 +17,7 @@ import { continuing, factsToGoOn, goesOn, namesToGoOn, wentOn } from "./answer.t
 import { approved, designChanged, NO_BRANCHES } from "./facts.ts";
 import { Files, type Marks } from "./Files.tsx";
 import {
-  choicesOf, counted, draftOf, goes, groupOf, groupsOf, inOrder, inShort, noteOf, placed, sentOf, wayTo, wentOnSince,
+  choicesOf, counted, draftOf, goes, groupOf, groupsOf, inOrder, inShort, noteOf, placed, sentOf, titleOfGaps, wayTo, wentOnSince,
   type Choice, type Draft, type Group, type Numbered, type Placed, type Way,
 } from "./findings.ts";
 import { begins } from "./Next.tsx";
@@ -53,8 +53,8 @@ const CHOICES: Record<FindingChoice, string> = { follow: "Follow", set_aside: "S
 const GROUPS: Record<Group, string> = { open: "Open", notFollowed: "Not followed", aside: "Set aside", repaired: "Repaired" };
 
 /** The same choices and words wherever they are drawn. */
-function useChoices(review: ChangeReview) {
-  const [draft = {}, keep] = useDraft<Draft>(draftOf(review));
+function useChoices(task: Task, review: ChangeReview) {
+  const [draft = {}, keep] = useDraft<Draft>(draftOf(review, wayTo(task, review)));
   return {
     choices: choicesOf(review, draft),
     choose: (number: number, more: Draft[number]) => keep({ ...draft, [number]: { ...draft[number], ...more } }),
@@ -121,13 +121,13 @@ export function ReviewOfChange({ review, view, bar }: { review: ChangeReview; vi
         </ul>
       )}
       {has ? <Arranged review={review} view={view} as={as} since={since} groups={groups} way={way} at={at} seen={seen} see={see} leadTo={leadTo} />
-        : <p className="rounded-lg border border-border bg-muted px-4 py-3"><b>Nothing to repair.</b> The reviewer named no finding.</p>}
-      {review.gaps.length > 0 && <div className="note"><p className="font-semibold">What the review could not check</p><ul className="pl-4.5">{review.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></div>}
+        : <p className="rounded-lg border border-border bg-muted px-4 py-3">{review.word === "clear" ? <><b>Nothing to repair.</b> The reviewer named no finding.</> : <><b>No finding to choose.</b> What the review found or could not check stands below.</>}</p>}
+      {review.gaps.length > 0 && <div className="note"><p className="font-semibold">{titleOfGaps(review.word, review.findings)}</p><ul className="pl-4.5">{review.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></div>}
       <More title="What the reviewer says">{() => <Said plain by="Its own words"><Doc text={review.summary} top={4} /></Said>}</More>
       {!bar && has && way.is !== "off" && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
           <BeforeSending review={review} view={view} />
-          <div className="flex flex-wrap items-center justify-between gap-2"><Counted review={review} /><SendFindings review={review} view={view} focus={id} /></div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><Counted review={review} task={task} /><SendFindings review={review} view={view} focus={id} /></div>
         </div>
       )}
       {way.is === "off" && inOrder(groups).some(({ finding }) => groupOf(finding) !== "repaired") && <p className="text-sm text-muted-foreground"><Inert text={way.why} /> {way.to !== undefined && "You can send findings after that."}</p>}
@@ -273,8 +273,8 @@ function Code({ of: { finding: { found: { place } }, gone }, reviewed }: { of: P
 }
 
 /** One finding with what became of it and what the owner wants of it. Both arrangements draw this one. */
-function Finding({ one: { number, finding, line }, review, way, at, code, as, leadTo }: Arrangement & { one: Placed; code: ReactNode }) {
-  const { choices, choose } = useChoices(review);
+function Finding({ one: { number, finding, line }, review, view, way, at, code, as, leadTo }: Arrangement & { one: Placed; code: ReactNode }) {
+  const { choices, choose } = useChoices(view.task, review);
   const choice = choices.find((one) => one.number === number);
   const { found, chosen, answer } = finding;
   // It has them, and said nothing yet.
@@ -310,13 +310,13 @@ function Chooses({ number, of: { choice, words }, choose }: { number: number; of
   );
 }
 
-export function Counted({ review }: { review: ChangeReview }) {
-  return <span className="text-sm">{counted(useChoices(review).choices)}</span>;
+export function Counted({ review, task }: { review: ChangeReview; task: Task }) {
+  return <span className="text-sm">{counted(useChoices(task, review).choices)}</span>;
 }
 
 /** How many findings the tap would send now. While there are any, that is what comes next. */
 export function useToSend(task: Task, review: ChangeReview | undefined): number {
-  const [draft] = useDraft<Draft>(review ? draftOf(review) : "answer review");
+  const [draft] = useDraft<Draft>(review ? draftOf(review, wayTo(task, review)) : "answer review");
   return review && wayTo(task, review).is !== "off" ? choicesOf(review, draft).filter(goes).length : 0;
 }
 
@@ -348,7 +348,7 @@ export function SendFindings({ review, view, focus }: { review: ChangeReview; vi
 
 function Send({ way: { is, phase, result, to }, review, view, focus }: { way: Exclude<Way, { is: "off" }>; review: ChangeReview; view: TaskView; focus: string }) {
   const { task, project, accounts } = view;
-  const { choices } = useChoices(review);
+  const { choices } = useChoices(task, review);
   const change = useChange("task");
   const again = useReopening(task, phase, result.id);
   const account = accounts?.find(({ id }) => id === phase.run?.accountId);
@@ -369,7 +369,7 @@ function Send({ way: { is, phase, result, to }, review, view, focus }: { way: Ex
       const more = { note: noteOf(review, chosen), findings: { reviewId: was.review.id, chosen }, ...(follows === "continues" && continuing(was)) };
       const then = {
         say: (now: Task) => `${count(n, "finding")} sent to ${to}. ${follows === "continues" ? wentOn(now, phase) : ""}`.trim(),
-        shows: paths.read.task(task.id), sent: draftOf(review), focus,
+        shows: paths.read.task(task.id), sent: draftOf(review, wayTo(task, review)), focus,
       };
       if (was.back) void change.send<Task, ResultDecision>(`${paths.phase(phase.id)}/result`, { resultId: was.resultId, commit: result.commit, publication: was.publication, checks: was.checks, decision: "send_back", ...more }, then);
       else void change.send<Task, ReopenBody>(`${paths.phase(phase.id)}/reopen`, { ...reopenedAs(was), ...more }, then);

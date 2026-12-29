@@ -21,7 +21,7 @@ import { BeforeSending, Counted, reviewBy, ReviewOfChange, ReviewSays, SendFindi
 import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged, NO_BRANCHES, olderOf, steeredChanged } from "./facts.ts";
 import { Size } from "./Files.tsx";
-import { wentOnSince } from "./findings.ts";
+import { titleOfGaps, wentOnSince } from "./findings.ts";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
 import { Proof, showsOf } from "./Proof.tsx";
 import { factsOf, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
@@ -79,7 +79,7 @@ export function Result({ result, phase, view, bar = true }: {
       {!review && found.length > 0 && <Findings found={found} phase={phase} commit={result.commit} older={!waits && isOlder(task, phase)} />}
       {!review && result.gaps.length > 0 && (
         <div className={waits ? "note grid grid-cols-[minmax(0,1fr)] gap-2" : ""}>
-          <p className="font-semibold">{result.review ? "What the review could not check" : "What the worker did not show"}</p>
+          <p className="font-semibold">{result.review ? titleOfGaps(result.review.word, found) : "What the worker did not show"}</p>
           <ul className="pl-4.5">{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul>
           {waits && result.testIt && (
             <p><Button variant="link" className="h-auto px-0" onClick={() => { setTesting(true); focusOn(`test-${phase.id}`); }}>See how to test it yourself</Button></p>
@@ -330,7 +330,7 @@ function Decision({ result, phase, view, checks, review }: { result: PhaseResult
       ...(isReady(one) && !one.of.sends.onto && one.always("draft") === undefined && { draft: "As a draft" }), only: "Only accept",
     };
     dock = (
-      <Decide about={review && toSend > 0 ? <Counted review={review} /> : exact} next={next}>
+      <Decide about={review && toSend > 0 ? <Counted review={review} task={task} /> : exact} next={next}>
         {!plain && changes}
         {last && !one.refusal ? (
           <Ways<Way> plain={plain} of={ways as Record<Way, string>} value={!sends ? "only" : isReady(one) && one.draft && ways.draft ? "draft" : "open"} onValue={(way) => {

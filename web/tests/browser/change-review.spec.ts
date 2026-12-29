@@ -134,6 +134,26 @@ for (const as of ["beside", "inside"] as const) {
       expect(sent(orchard)[1]!.body).toMatchObject({ decision: "send_back", commit: SECOND, note: "Repair finding 3 of the review of commit b7c4410." });
     });
 
+    test("a tap whose answer was lost leaves no choice behind for what comes after it", async ({ page, orchard }) => {
+      finds(orchard.mock, FOUND.slice(0, 3));
+      orchard.mock.reviews.answers = ({ finding }) => (finding === 2 ? { became: "not_followed", why: "Nobody runs it there." } : { became: "answered", why: "It comes from the disk." });
+      await open(page, orchard, as);
+      await takes(page, 2, "Set aside");
+      await takes(page, 2, "Follow");
+      await takes(page, 3, "Ask");
+      await finding(page, 3).getByLabel("Your question").fill("Which order?");
+      orchard.mock.loseAnswers = true;
+      await dock(page).getByRole("button", { name: "Send 3 to Build" }).click();
+      await expect(page.getByRole("alert")).toContainText("it is not known whether this happened");
+      orchard.mock.loseAnswers = false;
+      repairs(orchard.mock);
+      await expect(finding(page, 3)).toContainText("What Build answersIt comes from the disk.");
+      await expect(finding(page, 3).getByRole("radio", { checked: true }), "an answer has to be read first").toHaveCount(0);
+      await chosen(page, 2, "Set aside");
+      await expect(page.getByRole("button", { name: /^Send \d/ }), "nothing would go a second time").toHaveAttribute("aria-disabled", "true");
+      expect(sent(orchard), "nobody sends it again").toHaveLength(1);
+    });
+
     test("each finding stands with its line, also once the lines have moved", async ({ page, orchard }) => {
       finds(orchard.mock, FOUND);
       await open(page, orchard, as);
@@ -213,10 +233,24 @@ test("a review without a finding says so calmly, with what it could not check", 
   await expect(review(page)).toContainText("It approves nothing.");
   await expect(review(page).getByRole("radio")).toHaveCount(0);
   await expect(dock(page).getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+  // One from before there was a list has what it found in there too.
   finds(orchard.mock, [], ["Nobody ran it on Windows."]);
   orchard.mock.changed(["t-index"]);
-  await expect(review(page)).toContainText("What the review could not checkNobody ran it on Windows.");
+  await expect(review(page)).toContainText("No finding to choose. What the review found or could not check stands below.");
+  await expect(review(page)).toContainText("What the review found or could not checkNobody ran it on Windows.");
+  await expect(review(page)).not.toContainText("Nothing to repair.");
   await audit(page);
+});
+
+test("a review that went back to its reviewer is none, and nothing of it can be sent", async ({ page, orchard }) => {
+  finds(orchard.mock, FOUND);
+  await open(page, orchard, "beside");
+  const [phase] = orchard.mock.phase("t-index-review");
+  phase.result!.decision = { kind: "sent_back", by: "You", at: phase.result!.at, note: "Read the tests too." } as never;
+  phase.status = "continue";
+  orchard.mock.changed(["t-index"]);
+  await expect(review(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Send \d/ })).toHaveCount(0);
 });
 
 test("once the steps before it are done, the new commit can be reviewed with one tap", async ({ page, orchard }) => {

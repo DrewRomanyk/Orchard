@@ -58,7 +58,7 @@ pub struct Sends<'a> {
 }
 
 /// The newest review of a change by one step, also after the work went on. It counts for exactly its
-/// commit, and only while its step still has it as a result.
+/// commit, and only while its step still has it as a result. One that went back to its reviewer is none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangeReview {
     pub phase: String,
@@ -159,7 +159,7 @@ pub(crate) fn in_order(findings: &str) -> Result<Vec<Finding>> {
 
 /// Which of these names no finding that this one may answer, or one twice, counted from 0. For a design
 /// that is any review of the task's designs. For a change it is only what was sent to `changes`, the step
-/// that answers.
+/// that answers, and was not set aside since.
 pub(crate) async fn unknown(
     tx: &mut SqliteConnection,
     (space, task): (&str, &str),
@@ -176,7 +176,11 @@ pub(crate) async fn unknown(
         WHERE ?3 IS NULL AND v.space=?1 AND v.task=?2
         UNION SELECT c.review, c.finding FROM finding_choices c
             JOIN results a ON a.space=c.space AND a.id=c.after
-        WHERE c.space=?1 AND a.phase=?3 AND c.choice<>'set_aside'",
+        WHERE c.space=?1 AND a.phase=?3 AND c.choice<>'set_aside'
+        AND NOT EXISTS (SELECT 1 FROM finding_choices l
+            JOIN results o ON o.space=l.space AND o.id=l.after
+            WHERE l.space=c.space AND l.review=c.review AND l.finding=c.finding AND o.rowid>a.rowid
+            AND l.choice='set_aside')",
     )
     .bind(space)
     .bind(task)
@@ -239,9 +243,9 @@ pub(crate) async fn of_change(
         JOIN runs n ON n.space=r.space AND n.phase=r.phase AND n.generation=r.generation
         WHERE p.space=?1 AND p.task=?2 AND p.review=1 AND p.designs=0
         AND NOT EXISTS (SELECT 1 FROM reviews v WHERE v.space=p.space AND v.task=p.task)
-        -- The owner did not take what they sent back.
-        AND r.rowid=(SELECT max(o.rowid) FROM results o WHERE o.space=r.space AND o.phase=r.phase
-            AND o.decision IS NOT 'sent_back')
+        -- After the owner sent the newest one back there is none, and no older one takes its place.
+        AND r.rowid=(SELECT max(o.rowid) FROM results o WHERE o.space=r.space AND o.phase=r.phase)
+        AND r.decision IS NOT 'sent_back'
         ORDER BY p.position",
     )
     .bind(space)

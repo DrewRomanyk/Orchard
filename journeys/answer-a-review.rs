@@ -97,8 +97,12 @@ fn stands(review: &ChangeReview) -> Vec<Stands> {
 
 impl Work {
     async fn new() -> Result<Self> {
+        Self::with(&STEPS).await
+    }
+
+    async fn with(steps: &[(&str, bool, bool)]) -> Result<Self> {
         let desk = Desk::open().await?;
-        let step = |(name, read_only, review)| NewPhase {
+        let step = |&(name, read_only, review): &_| NewPhase {
             name,
             purpose: "",
             proof: "",
@@ -116,7 +120,7 @@ impl Work {
             design: "At night nothing rings.",
             workflow: "feature",
             snapshot: "{}",
-            phases: &STEPS.map(step),
+            phases: &steps.iter().map(step).collect::<Vec<_>>(),
             initiative: None,
             optional: &[],
             advice: &[],
@@ -585,6 +589,110 @@ async fn only_the_agent_of_the_change_gets_findings_and_answers_them() -> Result
     Ok(())
 }
 
+/// The newest choice counts. What the owner set aside after the agent had it is not the agent's to answer.
+#[tokio::test]
+async fn what_the_owner_set_aside_since_cannot_be_repaired_behind_their_back() -> Result<()> {
+    use FindingChoice::{Follow, SetAside};
+    let (work, review) = Work::reviewed().await?;
+    let both = [chosen(1, Follow, ""), chosen(2, Follow, "")];
+    done(
+        work.sends(tap(), &work.built().await?, &review, &both)
+            .await?,
+    );
+    let builder = work.goes_on().await?.remove(0);
+    let no = [1, 2].map(|at| says(&review, at, FindingBecame::NotFollowed, "No"));
+    let mut result = work.ends(&builder, "c2", None, &[], &no).await?;
+    let repaired = [says(&review, 1, FindingBecame::Repaired, "Done after all")];
+    // Then they want it again, and it may.
+    for (commit, choice) in [("c3", SetAside), ("c4", Follow)] {
+        let sent = [chosen(1, choice, ""), chosen(2, Follow, "")];
+        let back = Decide {
+            result: &result,
+            commit: if choice == SetAside { "c2" } else { "c3" },
+            publication: 1,
+            checks: &[],
+            verdict: Verdict::SendBack,
+            note: NOTE,
+        };
+        let sends = Sends {
+            findings: Some((&review, &sent)),
+            goes_on: None,
+        };
+        done(work.desk.store.send_back_with(tap(), back, sends).await?);
+        let builder = done(work.starts(BUILD).await?);
+        if choice == SetAside {
+            let refused = work.finishes(&builder, commit, None, &[], &repaired).await;
+            assert_eq!(refused?, Finished::NoSuchFinding(0));
+            result = work.ends(&builder, commit, None, &[], &no[1..]).await?;
+            let seen = work.view().await?.change_reviews.remove(0);
+            assert_eq!(seen.findings[0].chosen.as_ref().unwrap().choice, SetAside);
+            let was = seen.findings[0].answer.as_ref().unwrap();
+            assert_eq!((was.0.became, &*was.1), (FindingBecame::NotFollowed, "c2"));
+        } else {
+            work.ends(&builder, commit, None, &[], &repaired).await?;
+            let seen = work.view().await?.change_reviews.remove(0);
+            let now = seen.findings[0].answer.as_ref().unwrap();
+            assert_eq!((now.0.became, &*now.1), (FindingBecame::Repaired, "c4"));
+        }
+    }
+    Ok(())
+}
+
+/// Each of them has its own findings and choices, and what was sent of one says nothing about the other.
+#[tokio::test]
+async fn two_steps_that_review_one_commit_stand_side_by_side() -> Result<()> {
+    let steps = [STEPS[BUILD], STEPS[REVIEW], ("Second review", true, true)];
+    let work = Work::with(&steps).await?;
+    work.passes(BUILD, "c1").await?;
+    let mut reviews = Vec::new();
+    for step in [1, 2] {
+        let reviewer = done(work.starts(step).await?);
+        let found = &three()[..step];
+        let word = Some(Word::Findings);
+        let review = work.ends(&reviewer, "c1", word, found, &[]).await?;
+        if step == 1 {
+            done(work.accepts(&review, "c1").await?);
+        }
+        reviews.push(review);
+    }
+    let seen = async || -> Result<Vec<_>> {
+        let all = work.view().await?.change_reviews;
+        let all = all.into_iter();
+        Ok(all.map(|one| (one.result.clone(), stands(&one))).collect())
+    };
+    let [first, second] = &reviews[..] else {
+        panic!("{reviews:?}")
+    };
+    let open = (None, None);
+    let expected = [
+        (first.clone(), vec![open.clone()]),
+        (second.clone(), vec![open.clone(); 2]),
+    ];
+    assert_eq!(seen().await?, expected);
+
+    let one = [chosen(1, FindingChoice::Follow, "")];
+    done(
+        work.sends(tap(), &work.built().await?, second, &one)
+            .await?,
+    );
+    let builder = work.goes_on().await?.remove(0);
+    let other = [says(first, 1, FindingBecame::Repaired, "Done")];
+    let refused = work.finishes(&builder, "c2", None, &[], &other).await?;
+    assert_eq!(refused, Finished::NoSuchFinding(0));
+    let this = [says(second, 1, FindingBecame::Repaired, "Done")];
+    work.ends(&builder, "c2", None, &[], &this).await?;
+    let repaired = (
+        Some(FindingChoice::Follow),
+        Some((FindingBecame::Repaired, "Done".into(), "c2".into())),
+    );
+    let expected = [
+        (first.clone(), vec![open.clone()]),
+        (second.clone(), vec![repaired, open]),
+    ];
+    assert_eq!(seen().await?, expected);
+    Ok(())
+}
+
 /// What the owner sent back to its reviewer is no review any more, and nothing of it can be sent to Build.
 #[tokio::test]
 async fn a_review_that_went_back_to_its_reviewer_counts_no_more() -> Result<()> {
@@ -603,6 +711,30 @@ async fn a_review_that_went_back_to_its_reviewer_counts_no_more() -> Result<()> 
     let late = work
         .sends(tap(), &work.built().await?, &review, &one)
         .await?;
+    assert_eq!(late, Tapped::Refused(Refusal::Outdated));
+
+    // Nor does an older one come back in its place, with what nobody answered then.
+    let (work, older) = Work::reviewed().await?;
+    done(
+        work.sends(tap(), &work.built().await?, &older, &one)
+            .await?,
+    );
+    let builder = work.goes_on().await?.remove(0);
+    let second = work.ends(&builder, "c2", None, &[], &[]).await?;
+    done(work.accepts(&second, "c2").await?);
+    work.passes(VERIFY, "c2").await?;
+    let reviewer = done(work.starts(REVIEW).await?);
+    let newer = work
+        .ends(&reviewer, "c2", Some(Word::Findings), &three(), &[])
+        .await?;
+    let back = Decide {
+        result: &newer,
+        commit: "c2",
+        ..back
+    };
+    done(work.desk.store.decide(tap(), back).await?);
+    assert_eq!(work.view().await?.change_reviews, []);
+    let late = work.sends(tap(), &second, &older, &one).await?;
     assert_eq!(late, Tapped::Refused(Refusal::Outdated));
     Ok(())
 }

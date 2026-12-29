@@ -36,8 +36,11 @@ export function inShort(review: Pick<ChangeReview, "findings">): string {
 /** What the owner chose or wrote for the findings of one review and did not send yet, by their numbers. */
 export type Draft = Record<number, { choice?: FindingChoice; words?: string }>;
 
-/** It begins like an answer to a worker, because it is one, so it outlives an update of Orchard. */
-export const draftOf = ({ resultId }: Pick<ChangeReview, "resultId">) => `answer review ${resultId}`;
+/**
+ * It begins like an answer to a worker, because it is one, so it outlives an update of Orchard. It belongs to the result that
+ * it would send back: once that went, also from another window or without an answer, the next one begins with nothing chosen.
+ */
+export const draftOf = ({ resultId }: Pick<ChangeReview, "resultId">, way: Way) => `answer review ${resultId}${way.is === "off" ? "" : ` of ${way.result.id}`}`;
 
 /** Nothing is chosen where the owner has to read an answer first. */
 export interface Choice { number: number; choice: FindingChoice | undefined; words: string }
@@ -51,6 +54,10 @@ function begin({ found, chosen, answer }: ChangeFinding): Omit<Choice, "number">
 /** One for each finding that is not repaired, in the order of the review. */
 export const choicesOf = (review: Pick<ChangeReview, "findings">, draft: Draft = {}): Choice[] =>
   review.findings.flatMap((finding, i) => (groupOf(finding) === "repaired" ? [] : [{ number: i + 1, ...begin(finding), ...draft[i + 1] }]));
+
+/** Before there was a list, each finding was a gap. Nobody can tell those from what was not checked. */
+export const titleOfGaps = (word: ChangeReview["word"], findings: readonly unknown[]): string =>
+  word === "findings" && findings.length === 0 ? "What the review found or could not check" : "What the review could not check";
 
 export const goes = ({ choice }: Pick<Choice, "choice">): boolean => choice === "follow" || choice === "ask";
 

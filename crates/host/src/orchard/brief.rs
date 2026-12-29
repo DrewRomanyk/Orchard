@@ -450,7 +450,8 @@ fn own_pack(folder: &Path) -> Reply<Pack> {
 const REVIEW: &str = "This phase is the independent review. Its result ends with one word in \
     `review` of finish_phase: `clear` if nothing has to be repaired before going on, otherwise \
     `findings`. Put each thing that you found into the list `findings`, with its place in the reviewed \
-    commit, and into `gaps` only what you should have looked at and could not. It is no gap that a \
+    commit, and into `gaps` only what you should have looked at and could not. That holds also if \
+    `purpose` still says that each finding is a gap. It is no gap that a \
     command of the project cannot run inside a run, because checks are Orchard's part. Name that \
     command in `summary`. `clear` goes only with empty `gaps` and findings that are all `small`. The \
     word is yours, and Orchard does not test it. It approves nothing.";
