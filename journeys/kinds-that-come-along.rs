@@ -97,8 +97,7 @@ fn a_pull_request_from_its_link_to_the_merge() {
     let gh = "#!/bin/sh\ncase \"$*\" in 'auth token --hostname github.com') echo a-made-up-token ;; *) exit 1 ;; esac";
     // The folder that is first in the `PATH` of Orchard.
     fs::create_dir_all(place.path("tools")).unwrap();
-    fs::write(place.path("tools/gh"), gh).unwrap();
-    fs::set_permissions(place.path("tools/gh"), fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&place.path("tools/gh"), gh);
 
     let host = Orchard::start(&place);
     let project = host.add_project(&place);
