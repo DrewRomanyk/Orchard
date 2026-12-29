@@ -856,6 +856,29 @@ fn a_new_right_opens_nothing_that_was_accepted_before() {
 }
 
 #[test]
+fn a_tap_after_a_right_opened_it_hears_that() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "create ready");
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    allow(&orchard, &project, ("by_itself", true, false));
+    let task = orchard.add_task(&project, "Alarms");
+    hold.on();
+    accept_all(&orchard, &task);
+    hold.until_there();
+    let path = pull_request(&task);
+    let tap = send_all(&orchard.get(&path));
+    hold.go_on();
+    desk.is_there_once(&orchard, &task);
+    let (code, why) = orchard.refused(&path, &tap);
+    let says = "Orchard sent this task's work already, as you allowed, so this tap sent nothing.";
+    assert!(code == 409 && why.contains(says), "{code}: {why}");
+    assert_eq!(desk.asked("create").len(), 1);
+}
+
+#[test]
 fn what_is_opened_another_way_since_is_out_of_date_and_nobody_can_send_it() {
     let (desk, orchard, project) = begun(None);
     let task = orchard.add_task(&project, "Alarms");
