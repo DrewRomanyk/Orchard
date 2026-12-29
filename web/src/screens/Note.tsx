@@ -97,7 +97,7 @@ export function Note({ phase, task }: { phase: Phase; task: Task }) {
         {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       {outdates && <Outdates />}
-      <Act change={change} shown={shown} off={!words.text.trim() ? "Write the note first." : waits ?? (again?.interrupt && "It is not known whether you interrupted the worker with these words. Send them again from its thread, or change them.")} onAct={(was) => void send(was)}>Leave this note</Act>
+      <Act change={change} shown={shown} off={!words.text.trim() ? "Write the note first." : waits ?? (again?.interrupt && `It is not known whether you interrupted the worker with these words. ${receiver.working ? "Send them again from its thread, or change them." : "Change them to leave them as a note."}`)} onAct={(was) => void send(was)}>Leave this note</Act>
     </>
   );
 }
