@@ -1,3 +1,4 @@
+// Guards leaves, rights, data: what is sent, that nothing is sent twice, and no token shows
 // Asks the program about a small Slack that remembers what was written. `orchard check-kind` plays the recorded cases, and
 // this has what one record cannot show: what is sent, what is never sent twice, and that a test notices each broken rule.
 import assert from "node:assert/strict";

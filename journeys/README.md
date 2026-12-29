@@ -41,7 +41,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Let another product run my agents | [`run-through-a-plugin`](run-through-a-plugin.rs), and [`plugin-runs`](plugin-runs.rs) for what a dead Host left, with a run that the test makes itself |
 | Run an agent in a closed room and free its place again | [`run-in-a-room`](run-in-a-room.rs). Linux only. A variable of debug builds opens this, because no owner can use it yet. |
 | Work on an account that is paid by use | [`paid-by-use`](paid-by-use.rs). With `-- --ignored` it takes the real Claude Code and Codex, in a network where every other address is a trap. That needs Linux, `claude`, `socat` and `codex`, and no account. |
-| Keep Orchard running as a service on Linux | [`as-a-service`](as-a-service.rs), only by hand with `-- --ignored`, in units of your own systemd |
+| Keep Orchard running as a service on Linux | [`as-a-service`](as-a-service.rs), in units of your own systemd. Checks play it only on GitHub's computers, and by hand it takes `-- --ignored`. |
 | Keep an agent away from the access to Omnigent in its room | [`real-omnigent`](real-omnigent.rs) with the real Omnigent and Codex. Linux only, by hand: [its README](../runners/omnigent/README.md#tests) has the command. |
 
 **With a real Host, and [a stand-in](host/mod.rs) for everything behind it:**
@@ -59,6 +59,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Recover my approval after losing a reply | [`recover-approval`](recover-approval.rs) |
 | Decide once, on exactly what I saw, while agents and a Lead work | [`answer-once`](answer-once.rs) |
 | Answer several questions of one agent, together or one after the other | [`several-questions`](several-questions.rs), with the data of an older Orchard |
+| Leave out a phase that this task does not need, and switch it on only by my approval | [`optional-phases`](optional-phases.rs) |
 | Repeat a worker's call without doing it twice | [`told-once`](told-once.rs) |
 | Let one run at a time have a conversation, and only one that may go on with it | [`one-conversation`](one-conversation.rs) |
 | Keep my work going when a worker dies | [`survive-handoff`](survive-handoff.rs) |
@@ -72,6 +73,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Let the Lead accept results, and stay the one who decides | [`who-accepts`](who-accepts.rs) for the setting, [`lead-accepts`](lead-accepts.rs) for each answer |
 | Say no or change a right while somebody asks for a pull request | [`a-right-to-open`](a-right-to-open.rs) |
 | End work for good, and only for what I saw | [`end-an-initiative`](end-an-initiative.rs) |
+| Take up again what I had put aside, and start its agent myself | [`taken-up-again`](taken-up-again.rs), and with programs in [`act-on-an-artifact`](act-on-an-artifact.rs) |
 | Pause a project, and let only chosen tasks go on | [`pause-a-project`](pause-a-project.rs) |
 | Write to an agent at work, and change my words or take them back until it has them | [`change-your-words`](change-your-words.rs), and [in a browser](../web/tests/host/own-words.spec.ts) |
 | Talk with an agent about something that is no task yet | [`talk-in-a-thread`](talk-in-a-thread.rs) |

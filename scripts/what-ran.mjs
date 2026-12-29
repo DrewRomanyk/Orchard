@@ -21,10 +21,19 @@ export const coveredBy = ({ state, description }) => state !== "success" ? [] : 
 export const hasRepeated = (status) => status?.state === "success" && /^Passed (the quick check|only what the changes need)(, all of [a-z, ]+)?:/.test(status.description);
 /** Of `main` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
 export const PASSED_THE_WHOLE = "Passed the whole";
+/** The status of a whole run of `main` on GitHub's computers. It has a name of its own, so that it never replaces what the owner's computer said of the same commit. */
+export const AT_GITHUB = "Linux at GitHub";
+/** Both that run the whole of `main`. */
+export const WHOLES = ["Linux", AT_GITHUB];
+/** The step of the tests that only a computer of GitHub plays, because they change the computer of whoever runs them. */
+export const ONLY_AT_GITHUB = "Rust: Orchard as a service";
 /** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */
-export const lastLinux = statuses => statuses.find(one => one.context === "Linux" && ["success", "failure"].includes(one.state));
+export const lastLinux = (statuses, context = "Linux") => statuses.find(one => one.context === context && ["success", "failure"].includes(one.state));
 /** How the status of `main` begins if each test that failed passed in all tries. Any other failure is real. */
 export const ONLY_BY_CHANCE = "Red by chance only";
+
+/** How check.mjs begins the lines of its tries after a failure. They say nothing that the failure did not. */
+export const AGAIN = "Again, ", WHOLE_FILE = "Its whole file in one process: ";
 
 /** The end of an output. */
 export const last = (text, lines = 20) => text.trimEnd().split("\n").slice(-lines).join("\n");
@@ -33,9 +42,13 @@ export const last = (text, lines = 20) => text.trimEnd().split("\n").slice(-line
 export function read(log) {
   const at = log.lastIndexOf("\nWhat ran: "), judged = at < 0 ? -1 : log.lastIndexOf("\nThe verdict: ", at);
   const [table, leftOut = ""] = at < 0 ? [""] : log.slice(at).split("\nLeft out, so this is not the whole suite:\n");
-  const steps = [...table.matchAll(/^(pass   |once   |FAIL   |not run) (.{8,9})  (.+)$/gm)].map(([, is, took, name]) => {
+  const rows = [...table.matchAll(/^(pass   |once   |FAIL   |not run) (.{8,9})  (.+)$/gm)], names = rows.map(([, , , name]) => name);
+  const steps = rows.map(([, is, took, name]) => {
     is = is.trim();
-    const from = log.indexOf(`\n== ${name}: `);
+    // "Web" also begins the line of "Web: build the page".
+    const longer = names.filter(other => other.startsWith(`${name}: `)), isOfOther = at => longer.some(other => log.startsWith(`\n== ${other}: `, at));
+    let from = log.indexOf(`\n== ${name}: `);
+    while (from >= 0 && isOfOther(from)) from = log.indexOf(`\n== ${name}: `, from + 1);
     // One that failed once had failed when its output ended.
     const said = from < 0 ? "" : log.slice(from + 1, log.indexOf(`\n${is === "once" ? "FAIL" : is} ${took}  ${name}\n`, from));
     return { is, name, took: took.trim(), said, ...count(said) };
@@ -45,8 +58,46 @@ export function read(log) {
   return { steps, ran, minutes: Math.max(1, Math.round((took ?? 0) / 60)), passed: sum("passed"), failed: sum("failed", steps.filter(one => one.is !== "once")), once: sum("failed", steps.filter(one => one.is === "once")), verdict: judged < 0 ? "" : log.slice(judged + 1, at).trimEnd(), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
 }
 
+/** The steps that had failed when an output ended, also if the check was cut before its table, and the first test that it named, with its step. */
+export function failedSoFar(log) {
+  const steps = [...log.matchAll(/^(FAIL|once) (.{8,9}) {2}(\S.*)$/gm)].filter(([, , , name]) => ![AGAIN, WHOLE_FILE].some(one => name.startsWith(one))).map(([line, , , name]) => {
+    const from = log.indexOf(`\n== ${name}: `), to = log.indexOf(`\n${line}\n`, from);
+    return { name, said: from < 0 || to < 0 ? "" : log.slice(from + 1, to) };
+  }).filter((one, at, all) => all.findIndex(other => other.name === one.name) === at);
+  const [, step, test] = /^So far: (.+) failed, first with (.+)\. The rest still runs\.$/m.exec(log) ?? [];
+  return { steps, first: test && { step, test } };
+}
+
+/** How each kind of output names its tests: rust-tests.mjs, Playwright, node, and what ORCHARD_NAME_TESTS asks of the others. */
+const NAMED = [
+  /^(?:test .+ \.\.\. (?<bad>FAILED)\n)?---- (?<name>\S+ \S+) (?:stdout|(?<out>ignored)) ----$/gm,
+  /^ +(?:✓|(?<out>-)|(?<bad>✘)) +\d+ (?<name>\[\w+\] › .+?)(?: \([\d.]+(?:ms|s|m)\))?$/gm,
+  /^ *(?<bad>not )?ok \d+ - (?<name>.+?)(?<out> # SKIP.*)?$(?!\n *---\n *duration_ms: .*\n *type: 'suite')/gm,
+  /^(?:passed|(?<out>skipped)|(?<bad>FAIL:)) (?!\d+$)(?<name>.+?)(?:(?<=\)): .*)?$/gm,
+];
+/**
+ * Every test of a whole run in a line of its own, with how it ended, so that somebody can compare two runs by name. A step that
+ * does not name as many as it counted says so, because a test that is missing here would look like one that did not run.
+ */
+export function testsIn(log) {
+  return read(log).steps.flatMap(({ is, name, said, passed, failed, skipped }) => {
+    const step = name.replace(/, \d+ of \d+$/, ""), all = passed + failed + skipped, kind = NAMED.find(one => said.search(one) >= 0);
+    // A test of Rust that found no way to try passes, and only says so. The other run may really have tried.
+    const lacks = ({ index }) => kind === NAMED[0] && /Not tried: /.test(said.slice(index).split(/^---- \S+ \S+ (?:stdout|ignored) ----$/m)[1]);
+    const its = all === 0 || !kind ? [] : [...said.matchAll(kind)].map(one => `${one.groups.bad ? "failed" : one.groups.out ? "skipped" : lacks(one) ? "not tried" : "passed"}  ${step}  ${one.groups.name}`);
+    return [...its, ...(all === 0 ? [`${is}  ${step}`] : its.length === all ? [] : [`${its.length} of ${all} named  ${step}`])];
+  }).toSorted();
+}
+/** The lines that stand in the first list more often than in the second. A name that ran twice here and once there shows. */
+export function onlyIn(one, other) {
+  const left = Map.groupBy(other, line => line);
+  return one.filter(line => !left.get(line)?.pop());
+}
+/** How the log of a job begins each of these lines. */
+export const TEST = "Test: ";
+
 /** The tests in the output of cargo, node, playwright and unittest. */
-function count(said) {
+export function count(said) {
   const sum = (...patterns) => patterns.flatMap(pattern => [...said.matchAll(pattern)]).reduce((all, [, number]) => all + Number(number), 0);
   const failed = sum(/^test result: .*; (\d+) failed;/gm, /^(?:# )?fail (\d+)$/gm, /^ +(\d+) failed$/gm);
   const skipped = sum(/^test result: .*; (\d+) ignored;/gm, /^(?:# )?skipped (\d+)$/gm, /^ +(\d+) skipped$/gm);
@@ -71,10 +122,17 @@ const QUIET_IN_NODE = /^ *(---|\.\.\.|(duration_ms|type|failureType|code|name|op
 
 /** The names of the tests that failed, in the words of rust-tests.mjs, cargo, node, playwright and unittest. */
 export function failedTests(said) {
-  const rust = failedInRust(said);
-  return rust.length > 0 ? rust : [...failedInNode(said).map(one => one.name), ...new Set([
+  const rust = failedInRust(said), early = [...said.matchAll(/^Failed just now: (.+)$/gm)].map(([, name]) => name);
+  // Whoever killed rust-tests.mjs has no list at its end.
+  return rust.length > 0 ? rust : early.length > 0 ? early : [...failedInNode(said).map(one => one.name), ...new Set([
     /^test (.+) \.\.\. FAILED$/gm, /^\s*✖ (?!failing tests)(.+?) \([\d.]+ms\)$/gm, /^ +\d+\) (\[.+?\] › .+?)[ ─]*$/gm, /^(?:FAIL|ERROR): (.+)$/gm,
   ].flatMap(pattern => [...said.replaceAll(/\x1b\[[\d;]*m/g, "").matchAll(pattern)].map(([, name]) => name)))];
+}
+
+/** The same without those that only still ran when a signal stopped rust-tests.mjs. */
+export function failedByThemselves(said) {
+  const cut = /^SIG\w+ stopped this\. .*\n((?: {4}\S.*\n)+)/m.exec(`${said}\n`)?.[1].trim().split(/\n +/) ?? [];
+  return failedTests(said).filter(name => !cut.some(one => one === name || one.endsWith(` ${name}`)));
 }
 
 /** What one test of Rust said, by the name of its program and its own. */

@@ -1,3 +1,4 @@
+// Guards tap: what is sent is what one sees
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AcceptSetting, Workflow } from "../../src/api/types.ts";

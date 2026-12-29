@@ -1,3 +1,4 @@
+// Guards room: the contract that is written down and the one that Orchard reads are the same
 //! The schemas say which keys may be missing or `null`. What Orchard reads has to agree.
 
 use serde_json::{Map, Value};

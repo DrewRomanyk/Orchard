@@ -1,3 +1,4 @@
+// Guards room, data: a program below another one ends with its run, and an end that nobody saw is not confirmed
 //! What hides from an agent's group. Linux only: there the guard takes in whatever detaches.
 
 use super::{
@@ -275,8 +276,8 @@ fn a_run_whose_guard_was_killed_is_not_confirmed() {
     }
     let stage = Stage::new();
     let (hidden, open, away) = (nap(7702), nap(7703), nap(7709));
-    // The Host has time to see the first one while the guard lives, and none to see the last. The
-    // guard is the parent of both by then.
+    // The Host has time to see the first one while the guard lives, and none to see the last.
+    // The guard is the parent of both by then.
     let script = format!(
         "(setsid {away} >/dev/null 2>&1 & sleep 1) & sleep 3; {open} & {}; sleep 0.3; kill -9 $PPID; sleep 60",
         hide(&hidden)

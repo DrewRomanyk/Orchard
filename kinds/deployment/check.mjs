@@ -1,3 +1,4 @@
+// Guards leaves, rights: no token shows, and an older commit turns a yes into a no
 // Asks the program about a small GitHub. `orchard check-kind` plays the recorded cases, and this has what is too long or
 // too fine for one record, and that a test notices each broken rule.
 import assert from "node:assert/strict";

@@ -1,5 +1,5 @@
 import type { Kind, Project } from "../api/types.ts";
-import { href, NEEDS_YOU, NEW, promptAt } from "../ui/route.ts";
+import { href, initiativeAt, NEEDS_YOU, NEW, promptAt } from "../ui/route.ts";
 import type { Work } from "./Sidebar.tsx";
 
 /** One step on the way to a page. The last one is the page itself. `own` are Orchard's words, all others are somebody's text. */
@@ -52,6 +52,7 @@ export function whereIs([first = "", id, more]: string[], { projects, tasks, thr
       : (threads ?? []).filter((one) => one.id === id).map((one): Step => ({ name: one.begins, to: href(["threads", one.id]) }));
   }
   if (first === NEW) return [own("New task", promptAt(NEW))];
+  if (first === "new-initiative") return [own("New initiative", initiativeAt(NEW))];
   if (first === "projects") {
     const all = own("Projects", href(["projects"]));
     if (id === undefined) return [all];

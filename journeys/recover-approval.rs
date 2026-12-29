@@ -1,3 +1,4 @@
+// Guards rights, tap, data: a lost answer approves nothing twice
 use orchard_store::{Approval, Outcome, Store};
 use std::collections::HashSet;
 
