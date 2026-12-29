@@ -279,9 +279,25 @@ const HEADING = "font-sans text-xl font-bold tracking-tight";
 
 const NONE = new URLSearchParams();
 
+/** Once it worked, the page to sign in takes the place of everything here. */
+function SignOut() {
+  const host = useHost();
+  const [is, set] = useState<{ goes?: boolean; why?: string }>({});
+  const tap = async () => {
+    set({ goes: true });
+    const outcome = await host.signOut();
+    set(outcome.kind === "refused" ? { why: outcome.refusal.message } : outcome.kind === "unknown" ? { why: "Orchard did not answer, so you may still be signed in. Try again." } : {});
+  };
+  return (
+    <>
+      <Button variant="outline" aria-disabled={is.goes} onClick={() => void (is.goes || tap())}>{is.goes ? "Signing out…" : "Sign out"}</Button>
+      <div role="alert" className="basis-full">{is.why !== undefined && <p className="text-sm text-destructive"><Inert text={is.why} /></p>}</div>
+    </>
+  );
+}
+
 /** The list of sections beside the chosen one. On a phone each is a page of its own. */
 export function SettingsPage({ section, params = NONE }: { section?: Section; params?: URLSearchParams }) {
-  const host = useHost();
   const { phase } = useStatus();
   const active = section ?? "appearance";
   const [title, Page] = PAGES[active];
@@ -299,7 +315,7 @@ export function SettingsPage({ section, params = NONE }: { section?: Section; pa
         </nav>
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border px-2.5 pt-4">
           <p className="text-sm text-muted-foreground">Signed in as <Inert text={phase.kind === "signed_in" ? phase.owner : ""} /></p>
-          <Button variant="outline" onClick={() => void host.signOut()}>Sign out</Button>
+          <SignOut />
         </div>
       </div>
       <div className={cn("grid max-w-(--col-reading) min-w-0 grid-cols-[minmax(0,1fr)] gap-5", !section && "max-[56rem]:hidden")}>

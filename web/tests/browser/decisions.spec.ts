@@ -1445,6 +1445,22 @@ test("signing out reaches every tab, and the next session starts empty", async (
   await other.close();
 });
 
+test("a tap at Sign out counts while the page still loads, and says it if Orchard does not answer", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  let arrives = () => {};
+  const held = new Promise<void>((done) => (arrives = done));
+  await page.route("**/api/projects", async (route) => { await held; await route.continue().catch(() => {}); });
+  await page.reload();
+  const out = page.getByRole("button", { name: "Sign out" });
+  await page.route("**/api/session", (route) => route.request().method() === "DELETE" ? route.abort() : route.continue());
+  await out.click();
+  await expect(page.getByText("Orchard did not answer, so you may still be signed in. Try again.")).toBeVisible();
+  await page.unroute("**/api/session");
+  await out.click();
+  await expect(page.getByLabel("One-time code")).toBeVisible();
+  arrives();
+});
+
 for (const how of ["the news comes before the key", "the news comes while the tab still asks who is signed in"] as const) {
   test(`a tab that is signed out comes back when the owner signs in in another one, also if ${how}`, async ({ page, orchard }) => {
     // Between two tabs a browser brings what one kept and what one said on two ways, and either can be first.

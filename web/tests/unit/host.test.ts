@@ -1223,6 +1223,63 @@ test("a page that loads again stays signed in, and signing out leaves no key", a
   assert.equal(host.status().phase.kind, "signed_out");
 });
 
+/** A page that is signed in and still loads something, with words of the owner in it. */
+async function loading() {
+  const [kept, told] = [words(), [] as unknown[]];
+  const wire = new Wire();
+  wire.held.add(`GET ${THING}`);
+  const tabs = { ...tab(), postMessage: (news: unknown) => void told.push(news) };
+  const host = new Host({ tabs, keep: wire.keep, words: kept, fetch: wire.fetch, wait: () => new Promise((done) => setImmediate(done)) });
+  await host.open();
+  host.watch(THING);
+  await settle();
+  host.setDraft("new task", "Ring only by day");
+  assert.deepEqual([host.status().phase.kind, host.status().online, kept.all.size], ["signed_in", false, 1]);
+  const isGone = () => assert.deepEqual([host.status().phase, wire.keep.read(), kept.all.size, host.draft("new task"), told], [{ kind: "signed_out" }, undefined, 0, undefined, ["ended"]]);
+  return { wire, host, isGone, asked: () => wire.calls.filter((one) => one.method === "DELETE") };
+}
+
+test("signing out counts while the page still loads", async () => {
+  const { host, isGone } = await loading();
+  assert.deepEqual(await host.signOut(), { kind: "done", value: undefined });
+  isGone();
+});
+
+test("signing out is the owner's own, also if what was loading hears of it first", async () => {
+  const { wire, host, isGone } = await loading();
+  wire.held.add("DELETE /api/session");
+  const out = host.signOut();
+  wire.reads()[0]!.answer(401, { error: "signed_out", message: "Bye" });
+  await settle();
+  isGone();
+  assert.deepEqual(await out, { kind: "done", value: undefined });
+  isGone();
+});
+
+test("signing out says that Orchard did not answer or why it refused, and the next tap goes out again", async () => {
+  const { wire, host, isGone, asked } = await loading();
+  wire.held.add("DELETE /api/session");
+  const lost = host.signOut();
+  assert.deepEqual(await host.signOut(), { kind: "ignored" }, "a double tap sends one request");
+  asked()[0]!.drop();
+  assert.deepEqual(await lost, { kind: "unknown" });
+  const refused = host.signOut();
+  asked()[1]!.answer(503, { error: "failed", message: "Not now." });
+  assert.deepEqual(await refused, { kind: "refused", refusal: { error: "failed", message: "Not now." } });
+  assert.equal(host.status().phase.kind, "signed_in");
+  assert.equal(host.draft("new task"), "Ring only by day");
+  wire.held.delete("DELETE /api/session");
+  await host.signOut();
+  isGone();
+  assert.equal(asked().length, 3);
+});
+
+test("a Host that takes the wish to sign out and stays silent counts as gone", async () => {
+  const { wire, host } = await open({ silence: 20 });
+  wire.held.add("DELETE /api/session");
+  assert.deepEqual(await host.signOut(), { kind: "unknown" });
+});
+
 /** A tab in which the key that another one kept comes late. What it drops meanwhile is gone in all of them, as in a browser. */
 async function readsLate() {
   const here = beside("token"), { wire, host } = here;

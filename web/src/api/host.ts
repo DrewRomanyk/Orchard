@@ -88,6 +88,7 @@ interface Options {
 }
 
 const NOTHING: Loaded<never> = {};
+const SIGN_OUT = "sign-out";
 /** So that a day of looking at results does not fill the memory. */
 const MOST_FILES = 40;
 
@@ -395,20 +396,35 @@ export class Host {
     this.#set({ ...this.#status, phase: { ...rest, ...(problem !== undefined && { problem }) } });
   }
 
+  /** It rests on nothing that is on screen. So it also counts while the page still loads, or waits for Orchard to come back. */
   async signOut(): Promise<Outcome<undefined>> {
-    if (!this.#status.online) return { kind: "ignored" };
+    if (this.#status.phase.kind !== "signed_in" || this.#busy.has(SIGN_OUT)) return { kind: "ignored" };
+    const life = this.#life;
+    this.#busy.add(SIGN_OUT);
     try {
-      const answer = await this.#ask("DELETE", "/api/session");
-      if (!answer.ok && answer.status !== 401) return { kind: "refused", refusal: await refusalOf(answer) };
+      const answer = await this.#inTime((signal) => this.#ask("DELETE", "/api/session", undefined, signal));
+      if (life === this.#life) {
+        if (!answer.ok && answer.status !== 401) return { kind: "refused", refusal: await refusalOf(answer) };
+        this.#leave();
+      }
     } catch {
-      this.#lost();
-      return { kind: "unknown" };
+      if (life === this.#life) {
+        this.#lost();
+        return { kind: "unknown" };
+      }
+    } finally {
+      if (life === this.#life) this.#busy.delete(SIGN_OUT);
     }
+    // Something else can have said it first, see `#end`.
+    return this.status().phase.kind === "signed_out" ? { kind: "done", value: undefined } : { kind: "ignored" };
+  }
+
+  /** The owner signed out here, so their words go, and every other tab hears of it. */
+  #leave(): void {
     if (this.#whose) this.#words.clear(this.#whose);
     this.#forgetDrafts();
     this.#end();
     this.#tabs?.postMessage("ended");
-    return { kind: "done", value: undefined };
   }
 
   /**
@@ -892,6 +908,8 @@ export class Host {
   }
 
   #end(ended?: "itself" | "elsewhere"): void {
+    // What was still loading can hear it before the tap at "Sign out" has its answer.
+    if (ended === "itself" && this.#busy.has(SIGN_OUT)) return this.#leave();
     const was = this.#key;
     // Only the tab that signs out does. Any other one can still read the old key after the next one came, and would drop that.
     if (!ended) this.#keep.drop(was);
