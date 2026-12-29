@@ -20,7 +20,8 @@ export function modulesOf(root, start) {
     chain = [...chain, name];
     files.set(name, { module, chain, gates });
     const text = readFileSync(path, "utf8"), top = topOf(text);
-    for (const [, above, child] of text.matchAll(MOD)) {
+    for (const [, all, child] of text.matchAll(MOD)) {
+      const above = all.replaceAll(/^[ \t]*\/\/.*\n/gm, "");
       const given = /#\[path = "([^"]+)"\]/.exec(above)?.[1];
       const places = given ? [join(dirname(path), given)] : [join(folder, child + ".rs"), join(folder, child, "mod.rs")];
       const found = places.find(place => existsSync(place));
@@ -29,7 +30,7 @@ export function modulesOf(root, start) {
       if (!found) continue;
       // Only a crate's first file and `mod.rs` have their modules beside them.
       const own = given || basename(found) === "mod.rs" ? dirname(found) : join(folder, child);
-      add(found, module ? `${module}::${child}` : child, own, chain, `${gates}${top && top + "\n"}${above.replaceAll(/^[ \t]*\/\/.*\n/gm, "")}`);
+      add(found, module ? `${module}::${child}` : child, own, chain, `${gates}${top && top + "\n"}${above}`);
     }
   };
   add(start, "", dirname(start), [], "");

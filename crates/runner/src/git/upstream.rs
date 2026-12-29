@@ -307,6 +307,7 @@ mod tests {
         fs::read_to_string(at("log")).unwrap()
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "It has its own git")]
     #[test]
     fn a_host_sends_nobody_on_and_gets_only_its_own_sign_in() {
         let gh =

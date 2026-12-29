@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use switch::*;
 
 /// From the folder of a stranger to an action that happened.
+#[cfg_attr(on_a_mac_too, doc = "It adds a variable to what a program gets")]
 #[test]
 fn a_kind_runs_only_with_a_yes_and_an_action_happens_once() {
     let outside = Outside::new();

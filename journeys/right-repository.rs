@@ -299,6 +299,7 @@ fn paste(command: &str) -> String {
     String::from_utf8(said).unwrap()
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git and its own sh")]
 #[test]
 fn the_owner_tests_exactly_the_result_they_see_and_that_decides_nothing() {
     let place = Place::new();

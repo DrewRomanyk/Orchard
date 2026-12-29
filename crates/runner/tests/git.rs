@@ -3816,6 +3816,7 @@ fn a_push_whose_answer_is_lost_goes_on_once_the_branch_is_there() {
     assert_eq!(there.posts(), 1);
 }
 
+#[cfg_attr(on_a_mac_too, doc = "It has its own git")]
 #[test]
 fn a_push_that_ends_without_a_clear_no_can_still_arrive() {
     let there = There::new();

@@ -325,6 +325,7 @@ mod tests {
         }
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Two wait for one lock")]
     #[test]
     fn using_an_old_link_never_costs_a_newer_one() {
         let dir = tempfile::tempdir().unwrap();
