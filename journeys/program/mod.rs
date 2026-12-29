@@ -9,6 +9,8 @@ pub mod alone;
 mod lasting;
 #[path = "../../crates/runner/tests/common/own_program.rs"]
 mod own_program;
+#[path = "../../crates/runner/tests/common/written_program.rs"]
+pub mod written_program;
 
 use std::{
     collections::BTreeMap,
@@ -32,6 +34,7 @@ use orchard_runner::{Toolbox, room::FULL};
 pub use own_program::own;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+pub use written_program::write_program;
 
 pub const STAND_IN: &str = "stand-in";
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -111,8 +114,7 @@ impl Place {
             "pre-receive",
         ] {
             let path = repo.join(".git/hooks").join(hook);
-            fs::write(&path, format!("#!/bin/sh\ntouch {:?}\n", self.hook_ran())).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(&path, &format!("#!/bin/sh\ntouch {:?}\n", self.hook_ran()));
         }
     }
 
@@ -148,10 +150,7 @@ impl Place {
 
     /// A stand-in for a real program, beside the scripts of the agents.
     pub fn program_in_scripts(&self, name: &str, script: &str) {
-        let new = self.path("new-program");
-        fs::write(&new, script).unwrap();
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(new, self.scripts().join(name)).unwrap();
+        write_program(&self.scripts().join(name), script);
     }
 
     /// Orchard's git runs this part of a shell script first. `$git` is the real one.
@@ -160,14 +159,11 @@ impl Place {
         let mut real = env::split_paths(&path).map(|folder| folder.join("git"));
         let real = real.find(|git| git.is_file()).unwrap();
         fs::create_dir_all(self.path("tools")).unwrap();
-        let new = self.path("tools/new");
         let all = format!(
             "#!/bin/sh\ngit={}\n{script}\nexec $git \"$@\"\n",
             real.display()
         );
-        fs::write(&new, all).unwrap();
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(new, self.path("tools/git")).unwrap();
+        write_program(&self.path("tools/git"), &all);
     }
 
     /// Git in the owner's repository, as the owner would use it.
@@ -270,8 +266,7 @@ impl Place {
             real.display(),
             says.display()
         );
-        fs::write(&program, script).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        write_program(&program, &script);
         (program, says)
     }
 
@@ -481,8 +476,7 @@ pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
          . \"$(dirname \"$0\")/{name}-says\"\n\
          # cmd-shim-target=/usr/bin/true\n"
     );
-    fs::write(&tool, script).unwrap();
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tool, &script);
     let line = tools.join(format!("{name}-says"));
     move |says: &str| fs::write(&line, says).unwrap()
 }
@@ -786,7 +780,26 @@ impl Orchard {
         self.send("GET", path, None).expect("Orchard answers")
     }
 
+    /// What pages are told from now on, until nothing came for too long. The first says to load everything.
+    pub fn news(&self) -> impl Iterator<Item = Value> {
+        let stream = self.request("GET", "/api/events", None);
+        let lines = BufReader::new(stream.expect("Orchard answers")).lines();
+        let began = Instant::now();
+        // It also says now and then that it is still there.
+        let lines = lines.map_while(move |line| line.ok().filter(|_| began.elapsed() < PATIENCE));
+        lines.filter_map(|line| serde_json::from_str(line.strip_prefix("data: ")?).ok())
+    }
+
     fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Option<(String, Vec<u8>)> {
+        let mut stream = self.request(method, path, body)?;
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).ok()?;
+        let end = answer.windows(4).position(|four| four == b"\r\n\r\n")? + 4;
+        let body = answer.split_off(end);
+        Some((String::from_utf8(answer).unwrap(), body))
+    }
+
+    fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Option<TcpStream> {
         let body = body.map(Value::to_string).unwrap_or_default();
         let mut stream = TcpStream::connect(("127.0.0.1", self.port())).ok()?;
         // A Mac refuses this if the Host has died since the line above.
@@ -802,11 +815,7 @@ impl Orchard {
             body.len()
         );
         stream.write_all(request.as_bytes()).ok()?;
-        let mut answer = Vec::new();
-        stream.read_to_end(&mut answer).ok()?;
-        let end = answer.windows(4).position(|four| four == b"\r\n\r\n")? + 4;
-        let body = answer.split_off(end);
-        Some((String::from_utf8(answer).unwrap(), body))
+        Some(stream)
     }
 
     pub fn try_get(&self, path: &str) -> Option<(u16, Value)> {
@@ -989,8 +998,9 @@ impl Orchard {
             .collect()
     }
 
+    /// As on the page, once it is known which commit it starts at.
     pub fn start_phase(&self, task: &str, name: &str) -> Value {
-        let task = self.task(task);
+        let task = self.until(task, name, |phase| phase["baseCommit"].is_string());
         let (path, body) = start(&task, name);
         self.tap(&path, &body)
     }

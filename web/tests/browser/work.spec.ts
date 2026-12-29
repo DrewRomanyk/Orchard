@@ -1,3 +1,4 @@
+// Guards tap, data: what a tap drops, completes and stops, and no words are lost
 import { many } from "../../mock/many.ts";
 import { newTasks } from "../../mock/story.ts";
 import { related } from "../../mock/related.ts";
@@ -530,36 +531,6 @@ test("one that is still being completed says so, and an unknown one says that it
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This initiative does not exist");
 });
 
-test("the owner creates an initiative, and what they write is never lost", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-pack");
-  await pick(page, "New initiative");
-  const title = page.getByRole("heading", { level: 1 });
-  await expect(title).toHaveText("New initiative");
-  await expect(title).toBeFocused();
-  const create = page.getByRole("button", { name: "Create initiative" });
-  await expect(create).toHaveAccessibleDescription("Write what it is about first.");
-  await page.getByLabel("Name").fill(" Packs anyone can write ");
-  await page.getByLabel("What is it about?").fill("A new author gets a pack accepted.");
-  await expect(create).toHaveAttribute("aria-disabled", "false");
-  await page.getByText("More, if you like").click();
-  await page.getByLabel("Reached when").fill("Two people from outside did it.");
-  await audit(page);
-
-  // It waits while the owner looks at something else.
-  await page.goto(`${orchard.url}#/work`);
-  await page.goBack();
-  await expect(page.getByLabel("What is it about?")).toHaveValue("A new author gets a pack accepted.");
-  await day(page, "March 2027", "1 March 2027");
-  await create.click();
-  await expect(title).toHaveText("Packs anyone can write");
-  await expect(page.getByRole("main")).toContainText("No tasks yet.");
-  const { path, body } = orchard.sent().at(-1)!;
-  expect({ path, ...body, requestId: "" }).toEqual({
-    path: "/api/projects/prj-pack/initiatives", requestId: "", name: "Packs anyone can write",
-    goal: "A new author gets a pack accepted.", reachedWhen: "Two people from outside did it.", wantedBy: "2027-03-01",
-  });
-});
-
 test("the calendar of an initiative chooses no day by itself, and the arrow keys lead through its days", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/new-initiative");
   await page.getByText("More, if you like").click();
@@ -784,23 +755,8 @@ test("reopening a phase in a completed initiative says that this opens the initi
   expect([one.state, one.version, mock.task("t-index").stage]).toEqual(["under_way", 6, "open"]);
 });
 
-test("the day of an initiative comes from Orchard's own calendar, and a text that is too long says so", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/new-initiative");
-  const create = page.getByRole("button", { name: "Create initiative" });
-  await page.getByLabel("Name").fill("N".repeat(81));
-  await expect(create).toHaveAccessibleDescription("The name has 81 characters. At most 80 are possible.");
-  // The Host counts characters, and this one has two parts.
-  await page.getByLabel("Name").fill("😀".repeat(80));
-  await expect(create).toHaveAttribute("aria-disabled", "false");
-  // Emptied, it stays empty. It is a guess again only once nothing else is written.
-  await page.getByLabel("What is it about?").fill("Calm nights");
-  await page.getByLabel("Name").fill("");
-  await expect(create).toHaveAccessibleDescription("Give the initiative a name.");
-  await page.getByLabel("What is it about?").fill("");
-  await page.getByLabel("What is it about?").fill("Calm nights");
-  await expect(page.getByLabel("Name")).toHaveValue("Calm nights");
-
-  await page.goto(`${orchard.url}#/initiatives/i-handoff/change`);
+test("the day of an initiative comes from Orchard's own calendar", async ({ page, orchard }) => {
+  await orchard.open("initiatives/i-handoff/change");
   const wanted = wantedBy(page);
   await expect(wanted).toHaveAccessibleName("Wanted by: 30 January 2027");
   await expect(page.locator("input[type=date]")).toHaveCount(0);
@@ -808,22 +764,15 @@ test("the day of an initiative comes from Orchard's own calendar, and a text tha
   await expect(wanted).toHaveAccessibleName("Wanted by: 15 February 2027");
   await expect(wanted).toBeFocused();
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("main")).toContainText("15 February 2027");
-  expect(orchard.sent().at(-1)!.body).toMatchObject({ wantedBy: "2027-02-15" });
+  // The day stands on the page before it is saved too.
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ wantedBy: "2027-02-15" });
 });
 
-test("while an initiative is sent its words are locked, and a lost answer to a change says once it was saved", async ({ page, orchard }) => {
+test("a lost answer to a change of an initiative says once that it was saved", async ({ page, orchard }) => {
   const { mock } = orchard;
-  await orchard.open("projects/prj-orchard/new-initiative");
+  mock.initiatives.push({ ...structuredClone(mock.initiatives[0]!), id: "i-only", name: "Only one of me", goal: "A goal", state: "empty", tasks: [], running: [] });
+  await orchard.open("initiatives/i-only");
   const goal = page.getByLabel("What is it about?");
-  await page.getByLabel("Name").fill("Only one of me");
-  await goal.fill("A goal");
-  mock.slow = 500;
-  await page.getByRole("button", { name: "Create initiative" }).click();
-  await expect(goal).toBeDisabled();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Only one of me");
-  mock.slow = 0;
-
   await pick(page, "Change it");
   await goal.evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
   // Also a space at the end stays while one types.

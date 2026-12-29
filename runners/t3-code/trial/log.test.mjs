@@ -1,3 +1,4 @@
+// Guards rights: a permission takes only an answer that it offers
 // node --test runners/t3-code/trial/log.test.mjs
 // What the stand-in agent cannot bring about in T3 Code, with items in the shape that T3 Code has.
 import assert from "node:assert/strict";

@@ -1,3 +1,4 @@
+// Guards rights, tap, data: who may start in a thread, a thread that becomes a task, and that a late word takes no newer reminder away
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -89,7 +90,8 @@ test("what a page says late takes away no reminder of a snooze that came after i
   // The first page has shown the answer, and its word about that takes long to arrive.
   let arrives = () => {};
   const held = new Promise<void>((go) => { arrives = go; });
-  await page.route("**/api/threads/*/seen", async (route) => { await held; await route.continue(); });
+  // It can say before that the question is on screen, and says nothing else until that one has ended.
+  await page.route("**/api/threads/*/seen", async (route) => { if (route.request().postDataJSON().newest === 2) await held; await route.continue(); });
   await orchard.open("threads/new");
   await page.getByLabel("What do you want to think over?").fill("Why is the export slow?");
   await withStandIn(page);

@@ -1,3 +1,4 @@
+// Guards tap: which answers can still be corrected before a yes
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Account, HelpRequest, Phase, Publication, Task } from "../../src/api/types.ts";

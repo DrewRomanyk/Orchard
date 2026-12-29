@@ -1,3 +1,4 @@
+// Guards rights, tap: a designer and a reviewer have only the tools listed for them, and only the owner's yes starts Build
 //! The owner writes a brief. One agent asks what is open and writes the design, in one conversation, and
 //! another one builds what the owner approved. The whole program runs, and its agents follow scripts.
 
@@ -333,6 +334,42 @@ finish
     assert!(log.contains("Only the church rings."), "{log}");
     assert!(!log.contains("Nobody sees that it is quiet."), "{log}");
     assert!(task["designing"].get("reviewAgain").is_none());
+    orchard.stop();
+}
+
+const INTERRUPTED: &str = r#"
+call get_brief {}
+remember the church
+say I am in the middle of it.
+hang
+== run 2
+recall
+call take_messages {}
+call write_design {"after": 1, "text": "Quiet from nine."}
+call finish_phase {"summary": "One switch", "gaps": [], "handled": "$ids"}
+finish
+"#;
+
+/// The owner comes with something new while it thinks, and it goes on with that in the same conversation.
+#[test]
+fn a_designer_that_the_owner_interrupts_goes_on_with_the_design() {
+    let (_place, orchard, id) = begin(INTERRUPTED);
+    let (path, body) = accept(&orchard, &orchard.task(&id), true);
+    orchard.tap(&path, &body);
+    let task = orchard.until(&id, DESIGNS, |step| {
+        step["status"] == "working" && orchard.log_text(step).contains("in the middle of it")
+    });
+    let (path, mut body) = note(&task, DESIGNS, "Children sleep at nine.");
+    body["interrupt"] = true.into();
+    orchard.tap(&path, &body);
+    let task = orchard.until_status(&id, DESIGNS, "done");
+    assert_eq!(ran(&task, DESIGNS), 2);
+    let log = orchard.log_text(phase(&task, DESIGNS));
+    for has in ["I remember: run 1, the church", "Children sleep at nine."] {
+        assert!(log.contains(has), "{log}");
+    }
+    assert_eq!(task["designing"]["design"]["text"], "Quiet from nine.");
+    assert_eq!(phase(&task, BUILDS)["status"], "blocked");
     orchard.stop();
 }
 

@@ -49,9 +49,12 @@ export class Previews {
     return undefined;
   }
 
-  /** What only the Host finds out. The address is there while it is open, the reason once it ended, and what it printed from then on. */
+  /**
+   * What only the Host finds out. The address is there while it is open, the reason once it ended, and what it printed from then on.
+   * A test that says it before its tap on "Try it" arrived would else wait for a link that never comes.
+   */
   is(state: PreviewState, more: Pick<Preview, "why" | "output"> = {}): void {
-    if (!this.one) return;
+    if (!this.one || !goesOn(this.one) && state !== "ended") throw new Error(`Nothing runs that could be ${state}. Wait first until the page shows that it starts.`);
     const { address: _, why: __, ...one } = this.one;
     // Each start has a name that no page had before.
     const address = `http://try-${this.#tries += state === "open" ? 1 : 0}.localhost:21800${one.howToTry.opens}`;

@@ -94,6 +94,10 @@ name = "end-an-initiative"
 path = "../../journeys/end-an-initiative.rs"
 
 [[test]]
+name = "taken-up-again"
+path = "../../journeys/taken-up-again.rs"
+
+[[test]]
 name = "pause-a-project"
 path = "../../journeys/pause-a-project.rs"
 
@@ -112,6 +116,10 @@ path = "../../journeys/talk-in-a-thread.rs"
 [[test]]
 name = "change-your-words"
 path = "../../journeys/change-your-words.rs"
+
+[[test]]
+name = "interrupt-an-agent"
+path = "../../journeys/interrupt-an-agent.rs"
 
 [[test]]
 name = "a-right-to-open"

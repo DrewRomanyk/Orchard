@@ -1,3 +1,4 @@
+// Guards tap, rights: a yes to a flag counts for the flag that was on screen
 import type { Locator, Page } from "@playwright/test";
 import { audit, dock, expect, part, startLater, step, test } from "./orchard.ts";
 
@@ -99,6 +100,47 @@ test("a yes after the approval counts only for the flag that was on screen as we
   await yes.click();
   await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ shown: "k1 k2", before: "m2" }] });
   await expect(flag(page)).toContainText("It waits until this change is merged.");
+});
+
+test("an open flag holds an approval that says nothing about it, until it is off or the owner's", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-guide");
+  mock.plans(task, ["Nobody can read the flag now."]);
+  const { rolloutPlans } = task;
+  mock.rolls(task, { state: "stands", now: "Nobody can say who gets the flag now, so it stands still." });
+  Object.assign(task, { rolloutPlans });
+  await orchard.open("tasks/t-guide");
+  const asks = page.getByRole("region", { name: "Approve r1" });
+  const yes = await startLater(page);
+  await expect(asks).toContainText("Orchard still watches who-pays, and somebody can have it.");
+  await expect(asks).not.toContainText("say yes to this later");
+  await expect(yes).toBeDisabled();
+  await audit(page);
+  const way = page.getByRole("list", { name: "The way of this task" });
+  await way.getByRole("link", { name: "Rollout" }).click();
+  await flag(page).getByText("Moves and what you agreed to").click();
+  await flag(page).getByRole("button", { name: "Move it myself" }).click();
+  await expect(flag(page)).toContainText("You move this flag yourself now.");
+  await way.getByRole("link", { name: "Brief" }).click();
+  await expect(await startLater(page)).toBeEnabled();
+  await expect(asks).toContainText("say yes to this later");
+  await expect(asks).not.toContainText("still watches");
+});
+
+test("a flag that somebody has is not left alone by taking the tick away", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-guide");
+  mock.plans(task);
+  const { rolloutPlans } = task;
+  mock.rolls(task);
+  Object.assign(task, { rolloutPlans });
+  await orchard.open("tasks/t-guide");
+  const yes = await startLater(page);
+  await expect(yes).toBeEnabled();
+  await page.getByRole("checkbox", { name: "Let Orchard move this flag by this schedule" }).click();
+  await expect(yes).toBeDisabled();
+  await page.getByRole("checkbox", { name: "Let Orchard move this flag by this schedule" }).click();
+  await expect(yes).toBeEnabled();
 });
 
 test("a schedule that Orchard cannot read holds the approval", async ({ page, orchard }) => {

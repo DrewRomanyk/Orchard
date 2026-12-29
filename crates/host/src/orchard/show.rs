@@ -1213,11 +1213,56 @@ pub fn run(run: &store::RunView) -> Run {
         set_aside: run.set_aside.as_ref().map(|aside| SetAside {
             reference: aside.reference.clone(),
             files: aside.files,
+            goes_along: (run.edits_to == Some(store::EditsTo::Next)).then_some(true),
+            taken_by: match run.edits_to {
+                Some(store::EditsTo::Run(next)) => Some(next),
+                _ => None,
+            },
         }),
         kept: None,
+        interrupted: run.interrupt.as_ref().map(interrupted),
         closing: (run.ended_at.is_some() && !run.settled).then_some(true),
         models: run.models.as_deref().map(models),
     }
+}
+
+fn interrupted(what: &store::InterruptView) -> Interrupted {
+    match what {
+        store::InterruptView::GoesOn => Interrupted {
+            goes_on: true,
+            why: None,
+        },
+        store::InterruptView::Over(over, says) => Interrupted {
+            goes_on: false,
+            why: Some(not_gone_on(*over, says)),
+        },
+    }
+}
+
+/// Why nothing goes on because of an interrupt. The page adds that the words wait.
+fn not_gone_on(over: store::Over, says: &str) -> String {
+    use store::Over;
+    let why = match over {
+        Over::Stopped => "You stopped it.",
+        Over::Paused => "The project was paused.",
+        Over::Dropped => "The task was dropped.",
+        Over::NewDesign => "You approved another version.",
+        Over::LeadChanged => "The Lead of the project was changed.",
+        Over::Refreshed => "You refreshed the Lead.",
+        Over::Changed => "What it worked from has changed.",
+        Over::Overtaken => "Another run began first.",
+        Over::TakenBack => "You took your words back.",
+        Over::Limit => "Its account has reached its limit.",
+        Over::SignedIn => "Another person is signed in to its account now, or nobody can say who.",
+        Over::NotConfirmed => "It is not confirmed that it ended.",
+        Over::TooLate => "Orchard was closed for too long meanwhile.",
+        Over::Edits => "What it had not saved is not all there.",
+        Over::NotSame => "The same agent could not go on.",
+        Over::Refused if says.is_empty() => "Its account cannot be used now.",
+        Over::Refused => says,
+        Over::GoneBack => "Orchard went back to older data.",
+    };
+    why.into()
 }
 
 fn result(result: &store::ResultView) -> PhaseResult {
@@ -2161,6 +2206,17 @@ pub fn inbox(
     let mut items: Vec<_> = (tasks.clone())
         .flat_map(|task| about(task, &known.tasks, around))
         .collect();
+    for one in &around.rollouts {
+        let task = known.put_away.iter().find(|task| task.id == one.task);
+        let detail = task.and_then(|task| {
+            let names = (task.title.as_str(), task.project_name.as_str());
+            rollouts::asks_although_put_away(one, &around.outside, names)
+        });
+        items.extend(
+            task.zip(detail)
+                .map(|(task, detail)| flag_asks(task, one, detail)),
+        );
+    }
     // What they looked at stands with its task.
     items.retain(|item| {
         let request = item.request_id.as_ref();
@@ -2713,6 +2769,21 @@ fn about_design(task: &store::TaskSummary, now: &store::Designing) -> Vec<InboxI
     items
 }
 
+fn flag_asks(task: &store::TaskSummary, one: &store::RolloutView, detail: String) -> InboxItem {
+    InboxItem {
+        id: format!("{}:rollout:{}", task.id, one.id),
+        section: Section::NeedsYou,
+        kind: InboxKind::Rollout,
+        title: match one.flag_title == task.title {
+            true => "Its flag stands still".into(),
+            false => format!("The flag {} stands still", one.flag_title),
+        },
+        detail,
+        at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
+        ..item(task)
+    }
+}
+
 fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
     let approved = task.publication.as_ref().map(|p| p.revision);
     let mut items = Vec::new();
@@ -2792,21 +2863,9 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
         });
     }
     for one in around.rollouts.iter().filter(|one| one.task == task.id) {
-        let Some(detail) = rollouts::asks_owner(one, &around.outside) else {
-            continue;
-        };
-        items.push(InboxItem {
-            id: format!("{}:rollout:{}", task.id, one.id),
-            section: Section::NeedsYou,
-            kind: InboxKind::Rollout,
-            title: match one.flag_title == task.title {
-                true => "Its flag stands still".into(),
-                false => format!("The flag {} stands still", one.flag_title),
-            },
-            detail,
-            at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
-            ..item(task)
-        });
+        items.extend(
+            rollouts::asks_owner(one, &around.outside).map(|detail| flag_asks(task, one, detail)),
+        );
     }
     for news in around.news.iter().filter(|news| news.task == task.id) {
         let Some((many, since)) = asks_for(news, task.plan.stage) else {
@@ -3024,7 +3083,17 @@ fn phase_item(
         ..item(task)
     };
     let ended = run.map(|run| run.detail.clone()).filter(|d| !d.is_empty());
-    let left = ended.unwrap_or_else(|| "It ended without a result.".into());
+    let not_gone_on = run.and_then(|run| match run.interrupt.as_ref()? {
+        store::InterruptView::Over(over, says) => Some(format!(
+            "You interrupted it, and it did not go on. {}",
+            not_gone_on(*over, says)
+        )),
+        store::InterruptView::GoesOn => None,
+    });
+    let left = not_gone_on
+        .clone()
+        .or(ended)
+        .unwrap_or_else(|| "It ended without a result.".into());
     // Orchard looks at it before the owner has to, unless it cannot go on.
     if let Next::Later | Next::Again(_) = &phase.tries.next
         && (!phase.tries.is_due() || around.stuck(&phase.id).is_none())
@@ -3049,6 +3118,18 @@ fn phase_item(
                 _ => "Its checks run.".into(),
             },
             at: ended.max(result).unwrap_or(base.at),
+            ..base
+        });
+    }
+    let interrupt = run.and_then(|run| run.interrupt.as_ref());
+    if let Some(store::InterruptView::GoesOn) = interrupt {
+        return Some(InboxItem {
+            section: Section::Working,
+            kind: InboxKind::Waiting,
+            detail:
+                "You interrupted it. It goes on with your words as soon as its end is confirmed."
+                    .into(),
+            at: run.and_then(|run| run.ended_at.clone()).unwrap_or(base.at),
             ..base
         });
     }
@@ -3156,6 +3237,7 @@ fn phase_item(
                 kind: InboxKind::Continue,
                 detail: stuck
                     .or(ended.map(goes_no_more))
+                    .or(not_gone_on)
                     .or(why)
                     .or(asks)
                     .or_else(|| around.stuck(&phase.id))

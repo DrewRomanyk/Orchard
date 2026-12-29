@@ -1,3 +1,4 @@
+// Guards tap: a yes in a row is for what the row said
 import type { Locator, Page } from "@playwright/test";
 import { newTasks } from "../../mock/story.ts";
 import type { Account, Proposal } from "../../src/api/types.ts";

@@ -1,3 +1,4 @@
+// Guards rights, tap, data: who accepts is what the owner set on screen, and the record keeps it
 //! The owner sets who accepts each phase of a workflow in a project, and takes it back. What
 //! the Lead may do with it is in `lead-accepts.rs`. The owner may always decide themselves.
 

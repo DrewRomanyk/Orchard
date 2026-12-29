@@ -718,8 +718,8 @@ struct Waiting {
     asked: bool,
     over: Option<Over>,
     rule: Option<AsksOwner>,
-    /// The task was dropped since, its design or its plan is another one, a newer design waits for the
-    /// owner, or earlier work was opened again.
+    /// Since then the task was dropped, the owner went on without this phase, its design or its plan is another
+    /// one, a newer design waits for the owner, or earlier work was opened again.
     changed: bool,
     /// It goes on at a Claude plan.
     taps: bool,
@@ -770,7 +770,8 @@ async fn read(
                         FROM design_versions w WHERE w.space=p.space AND w.task=p.task))
                 OR r.publication<>(SELECT max(b.number) FROM step_yeses b
                     WHERE b.space=p.space AND b.phase=p.id) OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space
-                AND d.task=p.task AND d.at>a.at) AS changed
+                AND d.task=p.task AND d.at>a.at) OR EXISTS (SELECT 1 FROM left_out o WHERE o.space=p.space
+                AND o.task=p.task AND o.at>a.at) AS changed
         FROM after_limits a JOIN limit_choices c ON c.number=a.choice
         JOIN runs r ON r.space=a.space AND r.phase=a.phase AND r.generation=a.generation
         JOIN phases p ON p.space=a.space AND p.id=a.phase

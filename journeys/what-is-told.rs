@@ -1,3 +1,4 @@
+// Guards rights, tap, data: what the owner decides on is what happened
 //! What a worker and the owner are told is what happened, also when it went wrong. Every case
 //! here was once a wrong word on the page or a missing one in a worker's messages.
 
@@ -15,7 +16,6 @@ mod taps;
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     process::Command,
     thread::sleep,
     time::{Duration, Instant},
@@ -2868,6 +2868,87 @@ fn archiving(shown: &Value) -> Value {
     })
 }
 
+/// The same words with `interrupt` end an agent, so an old screen must not be able to do that either.
+/// It works on, and nothing is written down. After that the right screen can.
+#[test]
+fn an_interrupt_is_for_the_screen_it_was_made_on() {
+    const WORKS: &str = "call get_brief {}\ncall take_messages {}\nremember the bells\n\
+        say I am in the middle of it.\nhang\n== run 2\nrecall\nhang\n";
+    let place = Place::new();
+    for role in ["implement", "lead", "thread"] {
+        place.script(role, WORKS);
+    }
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, BUILD);
+    orchard.add_lead(&project);
+    let lead = format!("/api/projects/{project}/lead");
+    let write = |generation: i64, newest: &Value| {
+        json!({
+            "text": "Leave the alarm alone.", "accountId": STAND_IN, "signedIn": STAND_IN,
+            "generation": generation, "working": generation > 0, "newest": newest,
+        })
+    };
+    orchard.tap(&format!("{lead}/messages"), &write(0, &json!(0)));
+    let begin = json!({ "text": "Why?", "accountId": STAND_IN, "signedIn": STAND_IN });
+    let thread = orchard.tap("/api/threads", &begin);
+    let thread = format!("/api/threads/{}", text(&thread["id"]));
+
+    let began = Instant::now();
+    let works = |log: &dyn Fn() -> String| {
+        while !log().contains("in the middle of it") {
+            assert!(began.elapsed().as_secs() < 60, "{}", log());
+            sleep(Duration::from_millis(40));
+        }
+    };
+    works(&|| orchard.log_text(phase(&orchard.task(&task), BUILD)));
+    for path in [&lead, &thread] {
+        works(&|| orchard.get(&format!("{path}/log")).to_string());
+    }
+    let mut to_lead = write(1, &json!(1));
+    to_lead["about"] = json!({ "kind": "task", "taskId": task, "says": "Task: Quiet hours" });
+    let there = write(1, &orchard.get(&thread)["newest"]);
+    let (notes, note) = note(&orchard.task(&task), BUILD, "Leave the alarm alone.");
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: taps::table(),
+        sent: vec![],
+    };
+    let count = |what: &str| place.number(&format!("SELECT count(*) FROM {what}"));
+    for (at, (route, path, mut body)) in (1..).zip([
+        ("POST /api/phases/:id/notes", notes, note),
+        (
+            "POST /api/projects/:id/lead/messages",
+            format!("{lead}/messages"),
+            to_lead,
+        ),
+        (
+            "POST /api/threads/:id/messages",
+            format!("{thread}/messages"),
+            there,
+        ),
+    ]) {
+        body["interrupt"] = true.into();
+        let tables = [
+            "deliveries",
+            "lead_messages",
+            "thread_messages",
+            "interrupts",
+        ];
+        let written = || tables.map(count);
+        let before = written();
+        taps.compare(route, &path, &body);
+        assert_eq!(written(), before, "{route}");
+        assert_eq!(count("interrupts"), Some(at - 1), "{route}");
+        orchard.tap(&path, &body);
+        assert_eq!(count("interrupts"), Some(at), "{route}");
+    }
+    let mut left = taps.left.iter();
+    let missed = left.find(|tap| tap.own.contains(&"interrupt".to_owned()));
+    assert!(missed.is_none(), "{:?}", missed.map(|tap| &tap.route));
+}
+
 /// The table in `docs/decisions/005-join.md` says what each tap is compared with. Here each of
 /// those fields is wrong once, on a task that goes through every tap.
 #[test]
@@ -4838,8 +4919,7 @@ models) echo "Gemini" ;;
     cat "$HOME/answer" ;;
 esac
 "#;
-    fs::write(tools.join("agy"), script).unwrap();
-    fs::set_permissions(tools.join("agy"), fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tools.join("agy"), script);
     let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
     let events = orchard.events();
     // Only an event makes a page look again.
@@ -4907,8 +4987,7 @@ models) echo "Gemini" ;;
 *) exec sleep 600 ;;
 esac
 "#;
-    fs::write(tools.join("agy"), script).unwrap();
-    fs::set_permissions(tools.join("agy"), fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tools.join("agy"), script);
     let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
     let began = Instant::now();
     loop {
