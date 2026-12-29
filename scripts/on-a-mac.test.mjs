@@ -166,6 +166,11 @@ test("a test that only a Mac has, and one that asks for the system, needs a mark
   write("crates/a/src/one.rs", A_TEST);
   write("crates/a/src/lib.rs", '// Not target_os, and not #[path = "old.rs"].\nmod one;\n');
   assert.deepEqual(wrong("crates/a/src/one.rs"), []);
+  write("crates/a/src/old.rs", "");
+  write("crates/a/src/lib.rs", '#[cfg(target_os = "macos")] // Formerly #[path = "old.rs"]\nmod one;\n');
+  assert.match(wrong("crates/a/src/one.rs")[0], /has the test works/);
+  write("crates/a/src/lib.rs", '#[cfg(target_os = "macos")]\n#[path = ".//one.rs"]\nmod other;\n');
+  assert.match(wrong("crates/a/src/one.rs")[0], /has the test works/, "no comment begins inside of a path");
   write("crates/a/src/lib.rs", '#[cfg(all(\n    test,\n    target_os = "macos"\n))]\n// Why.\nmod one;\n');
   assert.match(wrong("crates/a/src/one.rs")[0], /has the test works/);
   write("crates/a/src/lib.rs", WHOLE + '#[cfg(not(target_os = "linux"))]\nmod one;\n');

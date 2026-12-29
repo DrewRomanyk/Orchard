@@ -21,7 +21,7 @@ export function modulesOf(root, start) {
     files.set(name, { module, chain, gates });
     const text = readFileSync(path, "utf8"), top = topOf(text);
     for (const [, all, child] of text.matchAll(MOD)) {
-      const above = all.replaceAll(/^[ \t]*\/\/.*\n/gm, "");
+      const above = all.replaceAll(/("(?:[^"\\]|\\[^])*")|\/\/.*/g, "$1");
       const given = /#\[path = "([^"]+)"\]/.exec(above)?.[1];
       const places = given ? [join(dirname(path), given)] : [join(folder, child + ".rs"), join(folder, child, "mod.rs")];
       const found = places.find(place => existsSync(place));
