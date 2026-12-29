@@ -36,15 +36,19 @@ const own = () => {
 };
 
 /** What a finger, the mouse or a key went down on. The rest is there only if that was a button that sends. */
-interface Press { on: EventTarget | null; button?: HTMLElement; stand?: Stand | undefined; means?: string | undefined; early?: boolean }
+interface Press { on: EventTarget | null; nth?: number; button?: HTMLElement; stand?: Stand | undefined; means?: string | undefined; early?: boolean }
 /** What is down now, a finger or the mouse. Each by itself, because one can rest somewhere while another one taps. */
 const fingers = new Map<number, Press>();
 /**
- * What went up, and when. On a page that is busy several can go up before the first of their clicks comes, seconds late. A
- * click names its pointer. The mouse is always the same one, so there the time has to be the one of the press too. Where nothing
- * of that name waits for a click, as in the WebKit of Playwright, it belongs to the newest press without one.
+ * What went up, and when. On a page that is busy several can go up before the first of their clicks comes, seconds late. In
+ * Chrome a click has the time and the pointer of its press. In Safari it has a time of its own. There it names the finger, or
+ * the mouse, also for a finger, so that name says nothing. Then it belongs to the newest press without a click.
  */
-let lifted: { press: Press; at: number; pointer: number; clicked?: true }[] = [];
+let lifted: { press: Press; at: number; pointer: number; nth: number; clicked?: true }[] = [];
+/** The number of the mouse, always. */
+const MOUSE = 1;
+/** Counts what goes down and up, because the times of two can be the same. */
+let count = 0;
 /** Nobody taps more often than this before the first click comes. */
 const WAIT = 20;
 /** The keys that press a button, while they are down. */
@@ -70,11 +74,11 @@ const clicks = (name: string, within?: number) => {
  */
 export function followPresses(host: Pick<Host, "subscribe">): void {
   for (const kind of ["click", "keydown", "input"]) addEventListener(kind, own, true);
-  addEventListener("pointerdown", ({ target, pointerId }) => { fingers.set(pointerId, last = { on: target }); }, true);
+  addEventListener("pointerdown", ({ target, pointerId }) => { fingers.set(pointerId, last = { on: target, nth: ++count }); }, true);
   addEventListener("pointercancel", ({ pointerId }) => { fingers.delete(pointerId); }, true);
   addEventListener("pointerup", ({ pointerId, timeStamp }) => {
     // One that went down where the page could not see it, such as in a closed frame, meant nothing here.
-    lifted.push({ press: fingers.get(pointerId) ?? { on: null }, at: timeStamp, pointer: pointerId });
+    lifted.push({ press: fingers.get(pointerId) ?? { on: null }, at: timeStamp, pointer: pointerId, nth: ++count });
     lifted = lifted.slice(-WAIT);
     fingers.delete(pointerId);
   }, true);
@@ -91,11 +95,14 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
     began = undefined;
     if (detail === 0) return;
     const surely = lifted.findLast(({ at, pointer }) => at === timeStamp && pointer === pointerId);
+    const named = !surely && pointerId !== MOUSE;
     // While iOS takes a selection away it says of a tap only that it began, and gives the click all the same.
-    const down = surely ? undefined : fingers.get(pointerId);
-    const its = surely ?? lifted.findLast(({ clicked, pointer }) => !clicked && pointer === pointerId) ?? lifted.findLast(({ clicked }) => !clicked);
-    // While everything that went down is still down, none of it can click, unless it says so itself.
-    began = down ?? its?.press ?? (fingers.size ? { on: null } : undefined);
+    const down = named ? fingers.get(pointerId) : undefined;
+    const known = surely ?? (named ? lifted.findLast(({ clicked, pointer }) => !clicked && pointer === pointerId) : undefined);
+    const its = known ?? lifted.findLast(({ clicked }) => !clicked);
+    // What went down after that and is still down can be meant as well, and then nobody knows.
+    const unsure = !known && [...fingers.values()].some(({ nth }) => nth! > (its?.nth ?? 0));
+    began = down ?? (unsure ? { on: null } : its?.press);
     // One that the page makes itself leaves the browser's own to come.
     if (!isTrusted) return;
     if (down) return void fingers.delete(pointerId);
