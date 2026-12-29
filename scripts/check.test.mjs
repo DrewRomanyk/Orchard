@@ -892,15 +892,12 @@ test("a quick check puts down which tests failed, and what failed or never ran w
     appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
     const more = of([rust()], "--write");
     assert.deepEqual([more.unnamed, more.unrepeated], [[], ["journeys/answer-once.rs one_more"]]);
-    // Of a file in which all changed the list has the whole place, because it can have tests that nobody can read by themselves, and none of those is counted.
+    // Of a file in which all changed the list also has the whole place, because it can have tests that nobody can read by themselves, and none of those is counted.
     writeFileSync(join(root, "web/tests/browser/ask.spec.ts"), 'import { test } from "@playwright/test";\nfor (const how of [1, 2]) test(`new ${how}`, () => {});\n');
-    writeFileSync(join(root, "journeys/answer-once.rs"), "#[test]\nfn one_more() {}\n#[test]\nfn and_more() {}\nmany!(others);\n");
-    const whole2 = of([rust()], "--write");
-    assert.deepEqual([whole2.unnamed, whole2.unrepeated.toSorted()], [[], ["journeys/answer-once.rs *", "tests/browser/ask.spec.ts"]]);
-    assert.deepEqual(of([rust()], "--part", "rust:1/1", "--tell").unrepeated, ["journeys/answer-once.rs *"], "of what stands in this part");
-    // One that Rust ignores stands beside it, because playing the whole file says nothing about that one.
-    const again = { isWhole: true, files: { "journeys/answer-once.rs": { ran: 5, failed: ["one_more"] } }, late: [], untried: [{ source: "journeys/answer-once.rs", name: "and_more" }] };
-    assert.deepEqual(of([["--times 5", 1, again]], "--write").unrepeated.toSorted().slice(0, 2), ["journeys/answer-once.rs *", "journeys/answer-once.rs and_more"]);
+    writeFileSync(join(root, "journeys/answer-once.rs"), "#[test]\nfn one_more() {}\n#[test]\n#[ignore]\nfn asleep() {}\nmany!(others);\n");
+    const ofRust = ["journeys/answer-once.rs *", "journeys/answer-once.rs asleep", "journeys/answer-once.rs one_more"], every = of([rust()], "--write");
+    assert.deepEqual([every.unnamed, every.unrepeated.toSorted()], [[], [...ofRust, "tests/browser/ask.spec.ts"]]);
+    assert.deepEqual(of([rust()], "--part", "rust:1/1", "--tell").unrepeated.toSorted(), ofRust, "of what stands in this part");
     git("checkout", "--quiet", "web/tests/browser/ask.spec.ts", "journeys/answer-once.rs");
     // Playwright says "ok" of a test that never began, because one before it failed.
     appendFileSync(join(root, MAY), "\n");

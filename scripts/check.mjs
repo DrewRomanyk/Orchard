@@ -612,7 +612,7 @@ function look(one, report, took) {
 
 /** What this check had to repeat, and what of it did not run so often. */
 let brings = { all: [], missed: [] };
-/** The places that on-trunk.mjs has to play if the check is red. With one of a whole file it also plays the tests that nobody can read there, which `brings` cannot count. */
+/** The places that on-trunk.mjs has to play if the check is red. One of a whole file stands beside its tests: it also has those that nobody can read there, and only by its own place anybody sees that one did not run. */
 let unrepeated = [];
 const some = (names, most = 20) => `${names.slice(0, most).join(", ")}${names.length > most ? ` and ${names.length - most} more` : ""}`;
 /** Counts what found no time, and says of the new and changed tests whether all of them were repeated. */
@@ -632,15 +632,14 @@ function sayLate() {
   const unknown = steps.filter(one => one.repeats === 10 && one.items && folderOf(one) && listOf(folderOf(one))).flatMap(one => placesOf(repeats.pages.filter(({ file, times }) => times === 10 && one.parts.some(part => part.file === file)))
     .filter(place => !(one.whole ?? one.items).some(({ test }) => `web/${place}` === `${test.file}:${test.line}`)));
   const open = brought.filter(({ file, times }) => !its.some(one => one.repeats === times && (one.is === "pass" || one.isEmpty) && one.parts.some(part => part.file === file)));
-  // What Rust ignores, or compiles only for another system, ran no time here.
-  const untried = steps.filter(one => one.repeats === 5).flatMap(one => readReport(one, reportOf(one.name))?.untried ?? []).map(({ source, name }) => `${source} ${name}`).filter(place => placesOf(brought).includes(place));
-  const missed = new Set([...unknown, ...placesOf(open), ...untried,
+  const missed = new Set([...unknown, ...placesOf(open),
+    // What Rust ignores, or compiles only for another system, ran no time here.
+    ...steps.filter(one => one.repeats === 5).flatMap(one => readReport(one, reportOf(one.name))?.untried ?? []).map(({ source, name }) => `${source} ${name}`).filter(place => placesOf(brought).includes(place)),
     // Of a whole step the places are among those above.
     ...again.filter(one => one.step.repeats !== 3 && !isWhole(one)).map(({ test, file, name }) => test ? `${test.file.slice("web/".length)}:${test.line}` : `${file} ${name}`),
   ]), all = new Set([...placesOf(brought), ...missed]);
   brings = { all: [...all], missed: [...missed] };
-  const whole = open.filter(one => one.tests.some(isWholeFile)), inThem = new Set(placesOf(whole));
-  unrepeated = [...new Set([...whole.flatMap(one => one.tests), ...[...missed].filter(place => !inThem.has(place) || untried.includes(place))])];
+  unrepeated = [...open.flatMap(one => one.tests).filter(isWholeFile), ...missed];
   if (all.size > 0) console.log(`\nRepeated: ${all.size - missed.size} of ${all.size} new and changed tests${missed.size > 0 ? `. Not repeated: ${some([...missed])}` : ""}`);
   if (guarded.length > 0) console.log(`\nAll that guards ${guarded.join(", ")} ran.`);
 }

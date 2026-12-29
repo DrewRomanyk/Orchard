@@ -83,6 +83,10 @@ test("only a report that has its end says how often a test failed", () => {
   // By its place it counts on all devices, and a whole file with everything in it.
   assert.deepEqual([9, 5, 6].map(line => countIn(said, { file: PAGE.file, line }, "/x")), [{ of: 4, failed: 3 }, { of: 1, failed: 1 }, { of: 0, failed: 0 }]);
   assert.deepEqual([countIn(said, { file: PAGE.file }, "/x"), countIn(said, { file: "web/tests/browser/b.spec.ts" }, "/x")], [{ of: 5, failed: 4 }, { of: 0, failed: 0 }]);
+  // One that is skipped on each device is not hidden by the others.
+  const asleep = structuredClone(said);
+  asleep.suites[0].specs.push(spec("sleeps", ["phone", "skipped"], ["desktop", "skipped"]));
+  assert.deepEqual([countIn(asleep, { file: PAGE.file }, "/x"), countIn(asleep, { file: PAGE.file, line: 5 }, "/x"), countIn(asleep, PAGE, "/x")], [{ of: 0, failed: 0 }, { of: 1, failed: 1 }, { of: 3, failed: 2 }]);
   // Where no browser begins, each test fails on every commit.
   for (const message of ["Error: browserType.launch: Executable doesn't exist at /x", "Error: browserType.launchPersistentContext: Target closed"]) {
     const none = structuredClone(said);

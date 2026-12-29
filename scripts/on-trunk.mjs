@@ -86,10 +86,12 @@ export function countIn(said, test, root) {
   if (said.errors.length > 0) return undefined;
   const isIt = ({ title, file, line }, above) => relative(root, resolve(said.config.rootDir, file)) === test.file && (test.name ? [...above, title].join(" › ") === test.name : !test.line || line === test.line);
   const look = (suite, above) => [
-    ...(suite.specs ?? []).filter(one => isIt(one, above)).flatMap(one => one.tests),
+    ...(suite.specs ?? []).filter(one => isIt(one, above)).flatMap(({ title, tests }) => tests.map(one => ({ ...one, says: [...above, title].join(" › ") }))),
     ...(suite.suites ?? []).flatMap(inner => look(inner, [...above, inner.title])),
   ];
-  const its = said.suites.flatMap(suite => look(suite, [])).filter(({ projectName, status }) => (!test.project || projectName === test.project) && status !== "skipped");
+  const all = said.suites.flatMap(suite => look(suite, [])).filter(({ projectName }) => !test.project || projectName === test.project), its = all.filter(({ status }) => status !== "skipped");
+  // One that ran on no device stands for all at this place, because the others would hide it.
+  if (all.some(({ says }) => !its.some(one => one.says === says))) return { of: 0, failed: 0 };
   if (its.some(({ results = [] }) => results.some(({ errors = [] }) => errors.some(({ message }) => NO_BROWSER.test(message))))) return undefined;
   return { of: its.length, failed: its.filter(({ status }) => status !== "expected").length };
 }
