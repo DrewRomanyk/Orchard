@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 /** The variable of the repository that says how many jobs GitHub plays at once for everybody here. */
 export const VARIABLE = "PLACES";
 /**
@@ -14,3 +16,15 @@ export const OF_A_CHECK = 11;
 export const ofAMatrix = places => Math.max(1, Math.floor((places - OF_A_CHECK) / 2));
 /** How many tries of single tests may run at once, see try.mjs. */
 export const triesOf = places => Math.max(1, Math.floor(places / 5));
+/** The names of these places, which try.yml takes for its groups. */
+export const eachOf = many => Array.from({ length: many }, (_, at) => String(at + 1));
+
+// try.yml asks this before anything else, with the Node that the computer has. GitHub takes any word for a place, so without this there could be more tries at once.
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { PLACE = "", PLACES } = process.env, most = triesOf(placesOf(PLACES));
+  if (!eachOf(most).includes(PLACE)) {
+    // Quoted, because a line of its own could be an order to the runner.
+    console.log(`There ${most === 1 ? "is 1 place" : `are ${most} places`} for tries, so none plays in ${JSON.stringify(PLACE)}. A branch from before scripts/places.mjs counts four: merge main into it.`);
+    process.exitCode = 2;
+  }
+}

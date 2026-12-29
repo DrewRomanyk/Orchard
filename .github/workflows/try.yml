@@ -39,9 +39,6 @@ jobs:
     env:
       COMMIT: ${{ inputs.commit }}
       WHAT: ${{ inputs.what }}
-      # try.mjs refuses a place that there is not, before it plays anything.
-      PLACE: ${{ inputs.place }}
-      PLACES: ${{ vars.PLACES }}
       # As in github.yml, so that a test meets the same here as in a check.
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -57,6 +54,11 @@ jobs:
           git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main "$COMMIT" "$GITHUB_SHA"
           git worktree add --quiet --detach "$RUNNER_TEMP/own" "$GITHUB_SHA"
           git checkout --quiet --force --detach "$COMMIT"
+      - name: A place that there is
+        env:
+          PLACE: ${{ inputs.place }}
+          PLACES: ${{ vars.PLACES }}
+        run: exec node "$RUNNER_TEMP/own/scripts/places.mjs"
       - name: Tools
         env:
           GITHUB_TOKEN: ${{ github.token }}

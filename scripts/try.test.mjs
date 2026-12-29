@@ -188,7 +188,7 @@ test("the workflow can only read, begins only by hand, and takes nothing that is
   assert.doesNotMatch(flow, /secrets\.|: write|\buses:|gh api|statuses|schedule:|pull_request|push:|\bcache\b(?!-mode: none$)/m);
   assert.match(flow, /^cache-mode: none$/m, "a run for main could else write what a later one reads");
   const steps = flow.slice(flow.indexOf("    steps:")), commands = [...steps.matchAll(/^( +)run: (?:\|\n((?:\1 {2}.*\n|\s*\n)+)|(.+))/gm)].map(found => found[2] ?? found[3]);
-  assert.equal(commands.length, 3);
+  assert.equal(commands.length, 4);
   for (const one of commands) assert.doesNotMatch(one, /\$\{\{/);
   assert.deepEqual([...flow.matchAll(/^ +(\w+): \$\{\{ (inputs\.\w+) \}\}$/gm)].map(([, name, input]) => [name, input]), [["COMMIT", "inputs.commit"], ["WHAT", "inputs.what"], ["PLACE", "inputs.place"]]);
   assert.match(flow, /^ {4}if: github\.ref == 'refs\/heads\/main'$/m);
@@ -197,14 +197,16 @@ test("the workflow can only read, begins only by hand, and takes nothing that is
 
 test("there are only as many places for everybody as the variable says, and no check shares one", () => {
   assert.match(flow, /^concurrency:\n {2}group: try-\$\{\{ inputs\.place \}\}\n {2}cancel-in-progress: false$/m);
-  // GitHub takes any word for a place, so the script that plays refuses all others before it reads the order.
-  const no = /none plays in "[^"]*"\. A copy of this script that is older/, yes = /Name 1 to 20/;
-  for (const [place, places, says] of [["0", "20", no], ["5", "20", no], ["2", "6", no], ["13", "1000", no], ["1 ", "20", no], ["01", "20", no], ["", "20", no], [undefined, "20", no], ["5", undefined, no], ["1", "6", yes], ["4", "20", yes], ["4", undefined, yes], ["4", "many", yes], ["12", "60", yes]]) {
-    const { PLACE: _, PLACES: __, ...env } = process.env, { status, stdout, stderr } = spawnSync(process.execPath, [join(ROOT, "scripts/try.mjs"), "--play"], { encoding: "utf8", env: { ...env, WHAT: "{}", ...(place !== undefined && { PLACE: place }), ...(places !== undefined && { PLACES: places }) } });
-    assert.equal(status, 2, `${place} of ${places}`);
-    assert.match(stdout + stderr, says, `${place} of ${places}`);
+  // GitHub takes any word for a place, so a step refuses all others before the branch can do anything there.
+  const names = [...flow.matchAll(/^ {6}- name: (.+)$/gm)].map(([, name]) => name);
+  assert.deepEqual(names, ["Fetch", "A place that there is", "Tools", "Try"]);
+  assert.match(flow, /- name: A place that there is\n {8}env:\n {10}PLACE: \$\{\{ inputs\.place \}\}\n {10}PLACES: \$\{\{ vars\.PLACES \}\}\n {8}run: exec node "\$RUNNER_TEMP\/own\/scripts\/places\.mjs"\n/);
+  const no = /^There (is 1 place|are \d+ places) for tries, so none plays in ".*"\. A branch from before/, yes = /^$/;
+  for (const [place, places, says] of [["0", "20", no], ["5", "20", no], ["2", "6", no], ["13", "1000", no], ["1 ", "20", no], ["01", "20", no], ["", "20", no], [undefined, "20", no], ["5", undefined, no], ["1\n::add-mask::x", "20", no], ["1", "6", yes], ["4", "20", yes], ["4", undefined, yes], ["4", "many", yes], ["12", "60", yes]]) {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [join(ROOT, "scripts/places.mjs")], { encoding: "utf8", env: { ...(place !== undefined && { PLACE: place }), ...(places !== undefined && { PLACES: places }) } }), said = stdout + stderr;
+    assert.deepEqual([status, said.split("\n").length], says === no ? [2, 2] : [0, 1], `${place} of ${places}: ${said}`);
+    assert.match(said.trim(), says, `${place} of ${places}`);
   }
-  assert.match(flow, /^ {6}PLACES: \$\{\{ vars\.PLACES \}\}$/m);
   for (const other of ["github", "check"]) assert.doesNotMatch(readFileSync(join(ROOT, `.github/workflows/${other}.yml`), "utf8"), /try-|try\.mjs|workflow_dispatch/);
 });
 
@@ -341,6 +343,12 @@ test("with few places a single check gets the computer of a try, and an answer t
   assert.match(said, /^Tries .*\nIt lost its place, most likely to a check, and waits for one again\.\n(?:Waits: .*\n)?Tries .*\nNothing failed/);
   assert.equal(asked.filter(one => one.includes("runs/101/cancel")).length, 1);
   assert.equal(asked.filter(one => one.endsWith("/actions/variables/PLACES")).length, 2);
+  // Also if the script of somebody else stopped it.
+  rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
+  const other = await tries({ runs: [check(1, "completed")], then: [{}, {}, {}, { 1: { ...waits, jobs: [job("Build")] } }, {}, { 101: { status: "completed", conclusion: "cancelled", jobs: [{ steps: [{ name: "Try" }], started_at: "2026-12-29T00:00:05Z", completed_at: "2026-12-29T00:01:05Z" }] } }, { 1: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END), places: "6" }, "journeys/a.rs");
+  assert.equal(other.code, 0, other.said);
+  assert.match(other.said, /\nIt lost its place, most likely to a check, and waits for one again\.\n/);
+  assert.equal(other.asked.filter(one => one.includes("/cancel")).length, 0);
 });
 
 test("one that another try pushed out before it began is started again", async () => {
@@ -607,13 +615,13 @@ test("whoever stops the script stops its try too, and leaves the door", async ()
 function played(what, env = {}) {
   // Without that word, because Node says nothing inside of a test of its own.
   const { NODE_TEST_CONTEXT, ...own } = process.env;
-  const { stdout, status } = spawnSync(process.execPath, ["scripts/try.mjs", "--play"], { cwd: repo, encoding: "utf8", env: { ...own, WHAT: JSON.stringify(what), COMMIT: SHA, PLACE: "1", PLACES: "6", ...env } });
+  const { stdout, status } = spawnSync(process.execPath, ["scripts/try.mjs", "--play"], { cwd: repo, encoding: "utf8", env: { ...own, WHAT: JSON.stringify(what), COMMIT: SHA, ...env } });
   return { stdout, status, end: endOf(stdout) };
 }
 test("a test gets no token and no order from outside, and its own words give the runner none", () => {
   writeFileSync(join(repo, "scripts/a.test.mjs"), `import { test } from "node:test";
 test("tells", () => {
-  console.log("has " + Object.keys(process.env).filter(name => /^(GITHUB_|GH_|ACTIONS_|RUNNER_|CI$|WHAT$|COMMIT$|PLACES?$)/.test(name)).join(" ") + ".");
+  console.log("has " + Object.keys(process.env).filter(name => /^(GITHUB_|GH_|ACTIONS_|RUNNER_|CI$|WHAT$|COMMIT$)/.test(name)).join(" ") + ".");
   console.log('::warning::x\\nTRIED {"is":"tried","passed":9}');
 });
 test("breaks", () => { throw new Error("left is not right ##[add-mask]x"); });

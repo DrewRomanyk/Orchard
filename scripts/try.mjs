@@ -25,7 +25,7 @@ import { parseArgs } from "node:util";
 import { askerOf, patientOf } from "./github/asks.mjs";
 import { logOf, plain } from "./github/logs.mjs";
 import { outside } from "./lane.mjs";
-import { OF_A_CHECK, placesOf, triesOf, VARIABLE } from "./places.mjs";
+import { eachOf, OF_A_CHECK, placesOf, triesOf, VARIABLE } from "./places.mjs";
 import { TRUNK } from "./trunk.mjs";
 import { count, failedTests, last, whyFailed } from "./what-ran.mjs";
 
@@ -100,11 +100,9 @@ const namesIn = text => [...text.matchAll(/^ *(?:not )?ok \d+ - (.+?)(?: # (?:SK
 const TRIED = "TRIED ";
 /** On GitHub's computer: plays it and says in its last line how that ended. */
 async function play() {
-  const most = triesOf(placesOf(process.env.PLACES));
-  if (!eachOf(most).includes(process.env.PLACE)) refuse(`There ${most === 1 ? "is 1 place" : `are ${most} places`} for tries, so none plays in "${process.env.PLACE}". A copy of this script that is older than places.mjs counts more: merge ${TRUNK} into the branch.`);
   const what = readWhat(JSON.parse(process.env.WHAT)), env = { ...outside(process.env), ORCHARD_HOST_IS_BUILT: "1" };
   // No test may have the job's token, nor words such as CI, which change what tools do.
-  delete env.WHAT; delete env.COMMIT; delete env.PLACE; delete env.PLACES;
+  delete env.WHAT; delete env.COMMIT;
   const packages = what.kind === "rust" ? JSON.parse(execFileSync("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"], { encoding: "utf8", env, maxBuffer: 1 << 28 })).packages : [];
   const stages = Object.entries(commandsOf(what, packages)), took = {};
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
@@ -172,7 +170,6 @@ export function wants(all) {
   const isKnown = parts.some(one => /^(rust|host)/.test(one.name)) || !build && parts.length > 0;
   return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
 }
-const eachOf = most => Array.from({ length: most }, (_, at) => String(at + 1));
 const placeOf = run => /in place (\d+)$/.exec(run.display_title)?.[1];
 const isPlaying = job => job.status === "in_progress";
 /** Whether a job of a check waits for a computer, longer than each one does at first. */
